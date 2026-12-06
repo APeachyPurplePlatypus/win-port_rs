@@ -1,0 +1,15 @@
+UnitIcon
+nth_unit_with_job
+unit_is_active
+set_unit_dest
+spot_unit
+find_cargo
+guy_number_of_unit
+ColonistIcon
+next_unit
+is_colonist
+on_map
+move_rate
+has_father
+get_cargo
+get_cargo_amount

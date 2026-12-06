@@ -5,9 +5,13 @@ use crate::record::{read_i16, write_i16, Record};
 /// Size of a unit record in the original's memory and in its saved games.
 pub const UNIT_RECORD_BYTES: usize = 28;
 
+const X_OFFSET: usize = 0;
+const Y_OFFSET: usize = 1;
 const KIND_OFFSET: usize = 2;
 const OWNER_AND_FLAGS_OFFSET: usize = 3;
 const CONDITION_FLAGS_OFFSET: usize = 4;
+const MOVES_USED_OFFSET: usize = 5;
+const ORDERS_OFFSET: usize = 8;
 pub const CARGO_COUNT_OFFSET: usize = 12;
 pub const CARGO_OFFSET: usize = 13;
 /// Six bytes the game reads differently by unit kind: cargo amounts, a pioneer's tools,
@@ -32,6 +36,7 @@ impl UnitKind {
     pub const PIONEERS: UnitKind = UnitKind(2);
     pub const MISSIONARIES: UnitKind = UnitKind(3);
     pub const DRAGOONS: UnitKind = UnitKind(4);
+    pub const SCOUTS: UnitKind = UnitKind(5);
     pub const ARTILLERY: UnitKind = UnitKind(11);
     pub const FIRST_SHIP: UnitKind = UnitKind(13);
     pub const PRIVATEER: UnitKind = UnitKind(16);
@@ -47,6 +52,7 @@ pub struct Specialty(pub i8);
 impl Specialty {
     pub const PIONEER: Specialty = Specialty(20);
     pub const SOLDIER: Specialty = Specialty(21);
+    pub const SCOUT: Specialty = Specialty(22);
     pub const MISSIONARY: Specialty = Specialty(24);
 }
 
@@ -70,6 +76,14 @@ impl AsMut<[u8]> for Unit {
 impl Unit {
     pub const BLANK: Unit = Unit([0; UNIT_RECORD_BYTES]);
 
+    pub fn x(&self) -> u8 {
+        self.0[X_OFFSET]
+    }
+
+    pub fn y(&self) -> u8 {
+        self.0[Y_OFFSET]
+    }
+
     pub fn kind(&self) -> UnitKind {
         UnitKind(self.0[KIND_OFFSET])
     }
@@ -81,6 +95,10 @@ impl Unit {
     /// Low four bits: the owning nation. High four bits: flags not yet named.
     pub fn owner_and_flags(&self) -> u8 {
         self.0[OWNER_AND_FLAGS_OFFSET]
+    }
+
+    pub fn set_owner_and_flags(&mut self, owner_and_flags: u8) {
+        self.0[OWNER_AND_FLAGS_OFFSET] = owner_and_flags;
     }
 
     pub fn owner_nation(&self) -> u8 {
@@ -97,6 +115,15 @@ impl Unit {
         self.0[CONDITION_FLAGS_OFFSET]
     }
 
+    /// Thirds of a move the unit has spent this turn.
+    pub fn moves_used(&self) -> u8 {
+        self.0[MOVES_USED_OFFSET]
+    }
+
+    pub fn orders(&self) -> u8 {
+        self.0[ORDERS_OFFSET]
+    }
+
     pub fn cargo_count(&self) -> u8 {
         self.0[CARGO_COUNT_OFFSET]
     }
@@ -111,6 +138,10 @@ impl Unit {
 
     pub fn specialty(&self) -> Specialty {
         Specialty(self.0[SPECIALTY_OFFSET] as i8)
+    }
+
+    pub fn set_specialty(&mut self, specialty: Specialty) {
+        self.0[SPECIALTY_OFFSET] = specialty.0 as u8;
     }
 
     pub fn unit_above(&self) -> i16 {

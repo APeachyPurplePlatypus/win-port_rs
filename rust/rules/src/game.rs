@@ -17,6 +17,7 @@ use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, U
 
 pub const GAME_HEADER_BYTES: usize = 142;
 
+const TURN_NATION_OFFSET: usize = 20;
 const VIEW_NATION_OFFSET: usize = 22;
 const SETTLEMENT_COUNT_OFFSET: usize = 26;
 const UNIT_COUNT_OFFSET: usize = 28;
@@ -28,6 +29,11 @@ pub struct GameHeader(pub [u8; GAME_HEADER_BYTES]);
 
 impl GameHeader {
     pub const BLANK: GameHeader = GameHeader([0; GAME_HEADER_BYTES]);
+
+    /// The nation whose turn it is.
+    pub fn turn_nation(&self) -> i16 {
+        read_i16(&self.0, TURN_NATION_OFFSET)
+    }
 
     /// The nation whose view of the map is on screen.
     pub fn view_nation(&self) -> i16 {
@@ -65,6 +71,10 @@ pub struct Game {
     pub random: RandomGenerator,
     pub combat: CombatSides,
     pub current: CurrentRecords,
+    /// The top of the chain of units on the square the colony routines are working on.
+    pub colony_square_first_unit: i16,
+    /// How much the cargo slot that `find_cargo` last found holds.
+    pub found_cargo_amount: i16,
     pub text_pool: TextPool,
 }
 
@@ -91,6 +101,8 @@ impl Game {
             random: RandomGenerator::seeded_with(0),
             combat: CombatSides::NOTHING_NOTED,
             current: CurrentRecords::NONE_CHOSEN,
+            colony_square_first_unit: 0,
+            found_cargo_amount: 0,
             text_pool: TextPool::empty(),
         }
     }

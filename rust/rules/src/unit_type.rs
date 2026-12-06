@@ -8,6 +8,8 @@ use crate::unit::UnitKind;
 pub const UNIT_TYPE_RECORD_BYTES: usize = 14;
 pub const UNIT_TYPE_COUNT: usize = 24;
 
+/// The number of the picture that shows a unit of the type.
+pub const ICON_OFFSET: usize = 2;
 /// Movement allowance in thirds of a move.
 pub const MOVES_OFFSET: usize = 4;
 pub const DEFENCE_OFFSET: usize = 5;
