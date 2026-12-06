@@ -74,6 +74,10 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
    once to see the check fail. A routine without such a check is "written", not "ported".
    The oracle needs a C compiler that can build 32-bit programs (`cc -m32`, or `CC`), so the
    checks run on Linux and Windows; the Rust code itself builds everywhere.
+   **The oracle's `int` is 32 bits; the 1995 program's was 16.** The two agree only while
+   every intermediate value fits 16 bits, so write cases that stay inside that range, say in
+   the test which values were left out and why, and port the arithmetic at 16 bits (rule 2).
+   Where they would disagree, the 16-bit behaviour is the specification, not the oracle.
 10. **Claims need command output.** "Compiles", "passes its check", "runs" and "matches the
     original over a recorded game" are four different claims. State which one, and show the
     command and its result.

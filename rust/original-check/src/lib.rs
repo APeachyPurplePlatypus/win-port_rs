@@ -47,3 +47,29 @@ fn oracle_request(routine: &str, cases: &[u8]) -> Vec<u8> {
     request.extend_from_slice(cases);
     request
 }
+
+/// Fails the test unless the original `routine`, run over `oracle_input`, gives exactly
+/// `ported_results`.
+pub fn assert_matches_original(routine: &str, oracle_input: &[u8], ported_results: &[u8]) {
+    let original_results = run_original_routine(routine, oracle_input);
+    assert!(!ported_results.is_empty(), "`{routine}` was given no cases");
+    assert_eq!(
+        original_results.len(),
+        ported_results.len(),
+        "the oracle answered a different number of bytes for `{routine}`"
+    );
+    if let Some(first_difference) = first_differing_byte(&original_results, ported_results) {
+        panic!(
+            "`{routine}` differs from the original at result byte {first_difference}: \
+             the original gives {:#04x}, the port {:#04x}",
+            original_results[first_difference], ported_results[first_difference]
+        );
+    }
+}
+
+fn first_differing_byte(original_results: &[u8], ported_results: &[u8]) -> Option<usize> {
+    original_results
+        .iter()
+        .zip(ported_results)
+        .position(|(original, ported)| original != ported)
+}

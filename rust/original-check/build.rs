@@ -5,7 +5,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The original routines the oracle can run. Each is one file of the C reconstruction.
-const ORIGINAL_ROUTINES: [&str; 2] = ["use_tools", "set_owner"];
+const ORIGINAL_ROUTINES: [&str; 10] = [
+    "use_tools",
+    "set_owner",
+    "next_unit",
+    "top_unit",
+    "bottom_unit",
+    "on_map",
+    "rand_range",
+    "random_reseed",
+    "randmize",
+    "random_activate",
+];
 
 fn main() {
     let repository_root = repository_root();
