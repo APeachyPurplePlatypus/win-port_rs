@@ -1,0 +1,121 @@
+# Bugs of the 1995 game
+
+A record of the defects known in *Colonization for Windows* (1995), kept so that the Rust port
+can carry each one over on purpose. Until v1.0 the rule is the same for all of them: **the port
+behaves as the original does.** Nothing here is fixed before v1.0. After v1.0 this list is the
+work queue (issue #2).
+
+Each entry says what happens, how well it is established, and what a faithful port has to do
+to keep it. Routines are named as they are in `src/game`, `src/gfx` and `src/platform`.
+
+How well established:
+
+- **reproduced**: the real routine was compiled and run in a test, and showed the behaviour;
+- **read**: found by reading the routine, or annotated in its source comment; not run;
+- **reported**: reported by players of the DOS or Windows game; not found in the source yet.
+
+## A. Reproduced
+
+| ID | Routine | What happens | To keep it 1:1 |
+| --- | --- | --- | --- |
+| A1 | `make_fake_unit` | The throwaway unit that stands in for a defender (or for the computer's pioneer) gets five fields stamped: owner, type, home, mission, cargo count. Every other byte is whatever the slot held last. `get_defense` reads its `orders`: a leftover FORTIFIED raises an empty village's defence from 12 to 16. | The unit table must be one array with a live count, where deleting the last unit leaves its bytes in place and `delete_unit` leaves a copy of the old last record past the new end. The throwaway unit is created in that slot without clearing it. |
+| A2 | `use_tools` (through `colony_plan`) | The computer's colony plan does road and field work with a throwaway pioneer. `use_tools` takes 20 from its leftover tools byte; if fewer than 20 remain it changes the type to a colonist, and `blow_fake_unit`, which only removes the throwaway type, leaves the unit on the map. A leftover of 20 to 39 triggers it; a computer pioneer carries exactly 20. | Same slot behaviour as A1; `use_tools` does not test for the throwaway type. |
+| A3 | `use_tools` | The tools byte is unsigned 8-bit. A unit with 10 tools ends at 246 and stays a pioneer; a leftover 255 becomes 235. | `wrapping_sub(20)` on a `u8`, then the `< 20` test. Not a checked or saturating subtraction. |
+| A4 | `perform_orders_route` | A trade route skips unloading a goods the nation has boycotted at every stop, colonies included, so a route between two colonies carries it back and forth. | Test the boycott before the stop's kind, as the original does. |
+
+A5, `ask_choice`: the two string copies are allocated `STRLEN(s + 1)` bytes and then written
+whole, two bytes past the block; an empty string is read past its end. Established by reading.
+This one has no game-visible result to preserve, and Rust strings cannot reproduce it: port it
+as a correct copy.
+
+## B. Read in the source
+
+Game rules:
+
+| ID | Routine | What happens |
+| --- | --- | --- |
+| B1 | `combat_fight` | The stand-in defender is released before the losing branch runs; its index is then passed on as the winner and as the unit to promote. The code reads and writes the record one past the live count. |
+| B2 | `best_defender` | Both callers pass a nation number where a unit index is used, so units 0 to 11 stand in for the attacker when the artillery adjustments are made. |
+| B3 | `negotiate_europe` | The goods handed over are indexed by a leftover loop counter (4 in an ordinary game), not by the goods the message names. |
+| B4 | `tribe_trade` | The "last bought" marker compares a unit index with goods numbers; only units 8 and 15 clear it. |
+| B5 | `new_turn_colony` | Overflow accounting adds the goods index to the nation's total, not the amount sold. |
+| B6 | `special_kill` | The search loop steps once past its match: the tax cut is read from the next record, past the table for the last entry, and record 0 is skipped. The message it prepares is never shown. |
+| B7 | `indian_make_peace` | Arguments reversed in the anger lookup; reads the four records before the tribe table. |
+| B8 | `revolution` | A claim bit is cleared by nation number instead of by the nation's bit; nothing is cleared for nation 0. |
+| B9 | `lost_city_exploration` | The shrine outcome tests a village index where a distance was meant. |
+| B10 | `king_invasion` | The defence pass reads a unit index before it is set for that square; one rejection test can never be true. |
+| B11 | `foreign_country` | A flag is read from the record before the unit table. |
+| B12 | `job_available` | The human-colony test indexes nation records by colony index; only colonies 0 to 3 can pass. |
+| B13 | `preassign_colonist_to_field` | Reads a terrain value that is unset outside a food shortage; the price is counted twice. |
+| B14 | `map_find_continents` | A merged region's count is doubled instead of summed. |
+| B15 | `move_to`, `close_move` | The river bonus goes to every neighbour in the same row; a tie-break compares a value with itself. |
+| B16 | `colony_plan` | A teacher is paid for at a different price from the one checked; a promotion reads a stale loop variable; one score reads eight bytes before the goods-value table. |
+| B17 | `plan_move` | A centre-square bonus is tested against the map corner; a coast test reads an unset variable; a cargo amount is computed and then replaced; the missionary influence term is overwritten. |
+| B18 | `perform_orders_road` | The native alarm for building near a village is tripled at distance 1 because two tests both apply. (Possibly intended.) |
+
+Display and files:
+
+| ID | Routine | What happens |
+| --- | --- | --- |
+| B20 | `PediaWin_DoUnitArticle` | Three icons of the Free Colonist page are drawn at one position. |
+| B21 | `Popup_draw` | A wrapped row does not return to the left margin. |
+| B22 | `ReportWin_Score` | Two lines are painted whether or not drawing was asked for. |
+| B23 | `ReportWin_DoExtendedLaborReport` | The list stops at 30 colonies while the tally counts up to 48. |
+| B24 | `build_radio_buttons` | Once a caption contains `~`, the loop index and the character index are the same variable. |
+| B25 | `object_message_handler` | Returns an unset value when the window has no palette. |
+| B26 | `save_game` | Four unset bytes are written after the seed. Harmless; two saves of one game differ. |
+
+Several of these read outside their table (B1, B6, B7, B11, B16). In the original the result is
+whatever the neighbouring data holds. See "Out-of-range reads" in `AGENTS.md` for how the port
+handles them.
+
+The random generator: `random_activate` reseeds from the tick count and is called from about
+20 routines, the music check among them. In the DOS game the same pattern is blamed for runs of
+won or lost fights. It is not shown that the Windows game has such runs. The port keeps every
+reseed where the original has it.
+
+## C. Reported by players, not found in the source yet
+
+- Units move between ships that share a square without being activated
+- A unit on the demotion ladder is destroyed instead of demoted. `special_kill` was read for
+  this: it demotes dragoons, soldiers, continental army, continental cavalry and cavalry when
+  the winner is a land unit and neither square is ocean, and no path was found that destroys
+  one of them in a land fight. Unexplained.
+- European powers attack during peace without a declaration
+- A diagonal move avoids the slowdown from adjacent armed ships
+- Long routes ignore roads and lakes; native units stall when the way home is blocked
+- The tax rate resets to zero after loading a saved game
+- Rum buildings accept any number of workers
+- After independence the game still behaves as if at war with the Crown
+- Route editor: a Europe route cannot be created directly; trouble with 12 routes defined; a
+  crash after disbanding a colony that is on a route
+- Villages of one tribe turning into another's, colony names changing, units visible in
+  unexplored fog (suspected memory corruption; A1, B1 and the out-of-range items are candidates)
+
+A faithful port reproduces these without anyone having to find them, as long as each routine
+is ported as written.
+
+## D. Checked and not a bug
+
+- `delete_unit` marking a native unit's home settlement: the home byte is signed, so a unit
+  with no home (0xff, which is -1) is skipped as intended. A test confirmed it.
+
+## E. The Windows release
+
+- Water colour cycling was never switched on in 1995. The C port switches it on; it changes
+  no game state.
+- The cheat menu's Show Colony Sites item does nothing.
+- Store copies carry the first 1995 release, without the publisher's later update.
+
+## Fixes already written
+
+Branch `fix/original-game-bugs` holds fixes for A1 to A5 on the C code, a switch
+(`PORT_ORIGINAL_BUGS=1`) that restores the 1995 behaviour, and the test that reproduced A1 to
+A4. It is not merged and is not part of the baseline. The test is also the worked example of
+running one original routine natively with stubs.
+
+## Sources for section C
+
+- https://civilization.fandom.com/wiki/Bugs_(Col)
+- https://gamefaqs.gamespot.com/pc/562685-sid-meiers-colonization/faqs/1516
+- https://forums.civfanatics.com/threads/re-colonization-sid-meiers-colonization-but-with-qol-updates-and-bugfixes.700134/
