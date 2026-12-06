@@ -72,9 +72,11 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
    touch a window; those go through the host layer.
 9. **Every ported routine is checked against the original routine.** `rust/original-check`
    builds the original C files into a 32-bit program (the oracle), feeds it and the Rust
-   function the same cases, and compares every byte of the result. Add the routine to
-   `oracle/oracle.c` and to the build script's list, and write cases that cover every value
-   the routine tells apart, exhaustively where the input is small. Break the port on purpose
+   function the same cases, and compares every byte of the result. The oracle is made of
+   groups: `oracle/groups/NAME.c` holds the runners for some routines and
+   `oracle/groups/NAME.routines` lists the original routines to link for it. Add a group, or
+   add to one, and write cases that cover every value the routine tells apart, exhaustively
+   where the input is small. `oracle/oracle_support.h` says what a group may rely on. Break the port on purpose
    once to see the check fail. A routine without such a check is "written", not "ported".
    The oracle needs a C compiler that can build 32-bit programs (`cc -m32`, or `CC`), so the
    checks run on Linux and Windows; the Rust code itself builds everywhere.
@@ -112,6 +114,21 @@ needs from the host layer. Port from the top of that list. A routine counts as p
 
 Small commits, one routine or one closely tied group each.
 
+### Working in parallel
+
+Several batches can be ported at once, each on its own branch, when they are given routines
+that do not depend on each other (the call graph shows which). To keep batches from touching
+the same lines:
+
+- A batch has a name. Its oracle runners go in `oracle/groups/NAME.c` with `NAME.routines`,
+  and its tests in `rust/original-check/tests/NAME_routines.rs`. Those files are its own.
+- Its Rust code goes in new modules of `rust/rules` where it can. Adding a `pub mod` line to
+  `lib.rs`, an accessor to an existing record, or a field to `Game` is expected; keep such
+  edits to single added lines, in alphabetical or offset order, so they merge cleanly.
+- A stand-in for a host call, or a global the oracle lacks, goes in the batch's own group
+  file marked `__attribute__((weak))`, not in the shared oracle files.
+- A batch does not rename, move or reformat anything it was not given.
+
 ## Decisions made
 
 - **Platforms.** v1.0 runs on Windows, macOS and Linux. Use only libraries that support all
@@ -123,6 +140,13 @@ Small commits, one routine or one closely tied group each.
 - **Engine.** Bevy may be used for the host layer (window, drawing, sound, input) if it is
   needed. The choice is made when step 5 starts, by what fits a game that draws a 640 by 480
   palette image itself and blocks on its own message boxes. `rust/rules` never depends on it.
+
+## Licence
+
+Everything under `rust/` is licensed under the GNU General Public License, version 3
+(`rust/LICENSE`). The C reconstruction under `src/` and `include/` is not covered by it: it
+describes a commercial game and is here as the specification. Do not copy C source text into
+`rust/` beyond what a comparison needs to compile, and do not add a licence to the C tree.
 
 ## Code standard
 
