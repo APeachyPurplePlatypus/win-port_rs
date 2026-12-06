@@ -7,6 +7,7 @@ pub const UNIT_RECORD_BYTES: usize = 28;
 
 const KIND_OFFSET: usize = 2;
 const OWNER_AND_FLAGS_OFFSET: usize = 3;
+const CONDITION_FLAGS_OFFSET: usize = 4;
 pub const CARGO_COUNT_OFFSET: usize = 12;
 pub const CARGO_OFFSET: usize = 13;
 /// Six bytes the game reads differently by unit kind: cargo amounts, a pioneer's tools,
@@ -14,6 +15,8 @@ pub const CARGO_OFFSET: usize = 13;
 pub const HOLD_OFFSET: usize = 16;
 const TOOLS_OFFSET: usize = HOLD_OFFSET + 5;
 const SPECIALTY_OFFSET: usize = 23;
+/// The byte whose low half `get_unit_route` reads as a trade route: the specialty byte.
+pub const ROUTE_OFFSET: usize = SPECIALTY_OFFSET;
 const UNIT_ABOVE_OFFSET: usize = 24;
 const UNIT_BELOW_OFFSET: usize = 26;
 
@@ -28,6 +31,11 @@ impl UnitKind {
     pub const SOLDIERS: UnitKind = UnitKind(1);
     pub const PIONEERS: UnitKind = UnitKind(2);
     pub const MISSIONARIES: UnitKind = UnitKind(3);
+    pub const DRAGOONS: UnitKind = UnitKind(4);
+    pub const ARTILLERY: UnitKind = UnitKind(11);
+    pub const FIRST_SHIP: UnitKind = UnitKind(13);
+    pub const PRIVATEER: UnitKind = UnitKind(16);
+    pub const LAST_SHIP: UnitKind = UnitKind(18);
     /// The throwaway unit the game appends for one calculation and then removes.
     pub const TEMPORARY: UnitKind = UnitKind(23);
 }
@@ -38,6 +46,7 @@ pub struct Specialty(pub i8);
 
 impl Specialty {
     pub const PIONEER: Specialty = Specialty(20);
+    pub const SOLDIER: Specialty = Specialty(21);
     pub const MISSIONARY: Specialty = Specialty(24);
 }
 
@@ -81,6 +90,11 @@ impl Unit {
     pub fn set_owner_nation(&mut self, nation: u8) {
         self.0[OWNER_AND_FLAGS_OFFSET] =
             (self.owner_and_flags() & !OWNER_NATION_MASK) | (nation & OWNER_NATION_MASK);
+    }
+
+    /// Bit 0x80 marks a damaged ship or weakened artillery; the other bits are not yet named.
+    pub fn condition_flags(&self) -> u8 {
+        self.0[CONDITION_FLAGS_OFFSET]
     }
 
     pub fn cargo_count(&self) -> u8 {

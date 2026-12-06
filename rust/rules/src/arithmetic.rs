@@ -1,0 +1,134 @@
+//! Small numeric helpers the original compiled into several of its code segments.
+
+/// The original's `min_int_1018_b329`: the smaller of two numbers.
+pub fn min_int_1018_b329(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1010_e5d0`: the smaller of two numbers.
+pub fn min_int_1010_e5d0(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1048_db44`: the smaller of two numbers.
+pub fn min_int_1048_db44(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1038_8680`: the smaller of two numbers.
+pub fn min_int_1038_8680(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1030_eb20`: the smaller of two numbers.
+pub fn min_int_1030_eb20(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1020_a8ad`: the smaller of two numbers.
+pub fn min_int_1020_a8ad(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `max_int_1030_ead6`: the larger of two numbers.
+pub fn max_int_1030_ead6(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1018_b34f`: the larger of two numbers.
+pub fn max_int_1018_b34f(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1038_86a6`: the larger of two numbers.
+pub fn max_int_1038_86a6(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1020_a887`: the larger of two numbers.
+pub fn max_int_1020_a887(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1028_e350`: the larger of two numbers.
+pub fn max_int_1028_e350(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1048_dd61`: the larger of two numbers.
+pub fn max_int_1048_dd61(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+fn smaller_of(first: i16, second: i16) -> i16 {
+    first.min(second)
+}
+
+fn larger_of(first: i16, second: i16) -> i16 {
+    first.max(second)
+}
+
+/// The original's `swap_word_identity`: the number it is given, unchanged.
+pub fn swap_word_identity(word: i16) -> i16 {
+    word
+}
+
+/// The original's `xy_dist`: how far apart two squares are when a diagonal step counts as one
+/// and a half: the longer of the two offsets plus half the shorter, rounded down.
+///
+/// An offset of -32768 has no positive counterpart in 16 bits and stays negative, so it
+/// counts as the shorter one.
+pub fn xy_dist(column_offset: i16, row_offset: i16) -> i16 {
+    let column_span = span_of(column_offset);
+    let row_span = span_of(row_offset);
+    let longer_span = column_span.max(row_span);
+    let shorter_span = column_span.min(row_span);
+    (shorter_span >> 1).wrapping_add(longer_span)
+}
+
+fn span_of(offset: i16) -> i16 {
+    if offset > 0 {
+        offset
+    } else {
+        offset.wrapping_neg()
+    }
+}
+
+/// The original's `sort_16x16`: puts the first `count` keys in rising order and moves each
+/// payload with its key. Pairs with equal keys keep the order they came in.
+///
+/// Panics when `count` asks for more entries than either list holds: the original would
+/// sort whatever lies beside the lists there.
+pub fn sort_16x16(count: i16, payloads: &mut [i16], keys: &mut [i16]) {
+    let compared_entry_count = compared_entry_count(count);
+    assert_holds_compared_entries(keys.len(), compared_entry_count, "key");
+    assert_holds_compared_entries(payloads.len(), compared_entry_count, "payload");
+
+    while let Some(lower) = first_falling_pair(&keys[..compared_entry_count]) {
+        keys.swap(lower, lower + 1);
+        payloads.swap(lower, lower + 1);
+    }
+}
+
+/// How many entries the sort looks at: none unless there is a pair of neighbours. The
+/// original computes `count - 1` pairs in 16 bits, so the lowest count there is wraps round
+/// to the highest number of pairs.
+fn compared_entry_count(count: i16) -> usize {
+    let neighbour_pair_count = count.wrapping_sub(1);
+    if neighbour_pair_count <= 0 {
+        return 0;
+    }
+    neighbour_pair_count as usize + 1
+}
+
+fn assert_holds_compared_entries(entry_count: usize, compared_entry_count: usize, list_name: &str) {
+    assert!(
+        compared_entry_count <= entry_count,
+        "sort_16x16 compares {compared_entry_count} entries of a {list_name} list that holds \
+         {entry_count}"
+    );
+}
+
+fn first_falling_pair(keys: &[i16]) -> Option<usize> {
+    keys.windows(2).position(|pair| pair[0] > pair[1])
+}

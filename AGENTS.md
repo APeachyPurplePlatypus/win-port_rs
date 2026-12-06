@@ -110,7 +110,8 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
 Within steps 2 and 3, `python3 rust/port-plan/port_plan.py ready` lists the routines whose
 dependencies are all ported, the ones most other routines wait on first, each with what it
 needs from the host layer. Port from the top of that list. A routine counts as ported when
-`rust/rules` has a public function of its name, so the list updates itself.
+`rust/rules` has a public function of its name in snake case (`ColonistIcon` is
+`colonist_icon`), so the list updates itself.
 
 Small commits, one routine or one closely tied group each.
 

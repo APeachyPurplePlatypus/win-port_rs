@@ -1,0 +1,47 @@
+//! What a colonist's speciality says about it.
+
+const COLONIST: i16 = 19;
+const PIONEER: i16 = 20;
+const SOLDIER: i16 = 21;
+const SCOUT: i16 = 22;
+const MISSIONARY: i16 = 24;
+const INDENTURED_SERVANT: i16 = 25;
+const CRIMINAL: i16 = 26;
+const CONVERT: i16 = 27;
+/// A second number for a plain colonist, given to some recruits on the docks.
+const COLONIST_FROM_DOCKS: i16 = 28;
+
+/// The original's `any_spec`: whether a speciality is a trained one, which a plain colonist,
+/// an indentured servant, a criminal and a convert are not.
+pub fn any_spec(specialty: i16) -> bool {
+    !matches!(
+        specialty,
+        COLONIST | COLONIST_FROM_DOCKS | INDENTURED_SERVANT | CRIMINAL | CONVERT
+    )
+}
+
+const PIONEER_ICON: i16 = 0x3b;
+const SOLDIER_ICON: i16 = 0x3c;
+const SCOUT_ICON: i16 = 0x3d;
+const MISSIONARY_ICON: i16 = 0x3e;
+const INDENTURED_SERVANT_ICON: i16 = 0x6b;
+const CRIMINAL_ICON: i16 = 0x6c;
+const CONVERT_ICON: i16 = 0x43;
+const COLONIST_ICON: i16 = 0x65;
+/// The other specialities' icons follow one another from this number.
+const FIRST_ICON_IN_SPECIALTY_ORDER: i16 = 0x52;
+
+/// The original's `ColonistIcon`: the number of the picture that shows a speciality.
+pub fn colonist_icon(specialty: i16) -> i16 {
+    match specialty {
+        PIONEER => PIONEER_ICON,
+        SOLDIER => SOLDIER_ICON,
+        SCOUT => SCOUT_ICON,
+        MISSIONARY => MISSIONARY_ICON,
+        INDENTURED_SERVANT => INDENTURED_SERVANT_ICON,
+        CRIMINAL => CRIMINAL_ICON,
+        CONVERT => CONVERT_ICON,
+        COLONIST | COLONIST_FROM_DOCKS => COLONIST_ICON,
+        _ => specialty.wrapping_add(FIRST_ICON_IN_SPECIALTY_ORDER),
+    }
+}
