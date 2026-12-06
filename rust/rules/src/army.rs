@@ -1,7 +1,7 @@
 //! Which kind of unit a nation fields for each arm of its army.
 
 use crate::game::Game;
-use crate::nation::{NationControl, EUROPEAN_NATION_COUNT};
+use crate::nation::is_played_by_a_person;
 use crate::unit::UnitKind;
 
 const REGULARS: UnitKind = UnitKind(6);
@@ -20,8 +20,7 @@ const ARTILLERY_ARM: i16 = 3;
 /// continental troops afterwards; every other nation fields the crown's cavalry and
 /// regulars.
 ///
-/// Panics for a negative nation: the original would read whatever lies before the powers'
-/// records, and no routine has been shown to ask for one.
+/// Panics for a negative nation, as [`is_played_by_a_person`] says.
 pub fn type_of_army(game: &Game, arm: i16, nation: i16) -> UnitKind {
     match arm {
         NAVAL_ARM => MAN_O_WAR,
@@ -37,7 +36,7 @@ fn troops_of(
     continental: UnitKind,
     of_another_nation: UnitKind,
 ) -> UnitKind {
-    if !is_played_by_a_person(game, nation) {
+    if !is_played_by_a_person(&game.nation_texts, nation, "type_of_army") {
         return of_another_nation;
     }
     if game.header.is_independence_declared() {
@@ -45,15 +44,4 @@ fn troops_of(
     } else {
         UnitKind::DRAGOONS
     }
-}
-
-fn is_played_by_a_person(game: &Game, nation: i16) -> bool {
-    if nation >= i16::from(EUROPEAN_NATION_COUNT) {
-        return false;
-    }
-    assert!(
-        nation >= 0,
-        "type_of_army reads the record of nation {nation}, before the first"
-    );
-    game.nation_texts[nation as usize].control() == NationControl::HUMAN
 }

@@ -3,7 +3,7 @@
 
 use crate::arithmetic::min_int_1018_b329;
 use crate::building::{self, Building};
-use crate::colony::{Colony, BUILDING_BITS_OFFSET};
+use crate::colony::{self, Colony, BUILDING_BITS_OFFSET};
 use crate::game::Game;
 use crate::nation::has_father;
 use crate::record::{field_position, table_byte, table_byte_mut, table_i16};
@@ -291,6 +291,12 @@ pub fn building_of_job(buildings_of_jobs: &BuildingOfJobTable, job: i16) -> i16 
     i16::from(buildings_of_jobs[job as usize] as i8)
 }
 
+/// The building a building is built up into, negative for the last of its line.
+fn greater_building(game: &Game, building: i16, reader: &str) -> i16 {
+    let position = field_position::<Building>(building, building::GREATER_BUILDING_OFFSET);
+    i16::from(table_byte(&game.buildings, position, reader) as i8)
+}
+
 /// The original's `building_level`: how many buildings of a line stand in the colony, counted
 /// from the given building up through the buildings it is built up into.
 pub fn building_level(game: &Game, building: i16) -> i16 {
@@ -300,12 +306,49 @@ pub fn building_level(game: &Game, building: i16) -> i16 {
         if has_building(game, current_building) != 0 {
             standing_count = standing_count.wrapping_add(1);
         }
-        let position =
-            field_position::<Building>(current_building, building::GREATER_BUILDING_OFFSET);
-        let greater_building = table_byte(&game.buildings, position, "building_level") as i8;
-        if greater_building < 0 {
+        current_building = greater_building(game, current_building, "building_level");
+        if current_building < 0 {
             return standing_count;
         }
-        current_building = i16::from(greater_building);
     }
+}
+
+/// The original's `best_building`: the last building of a line that stands in the colony,
+/// going up from the given building for as long as each one stands; -1 when the given
+/// building does not stand.
+pub fn best_building(game: &Game, building: i16) -> i16 {
+    let mut best_building = NO_BUILDING;
+    let mut current_building = building;
+    while current_building >= 0 && has_building(game, current_building) != 0 {
+        best_building = current_building;
+        current_building = greater_building(game, current_building, "best_building");
+    }
+    best_building
+}
+
+const SECOND_TOWN_HALL: i16 = 10;
+const MOST_TOWN_HALL_LEVELS_SHOWN: i16 = 2;
+const MAP_STATUS_WITHOUT_TOWN_HALL: i16 = 2;
+
+/// The original's `colony_map_status`: a number from 2 to 4 that grows with the town halls
+/// the current colony has built past its first.
+pub fn colony_map_status(game: &Game) -> i16 {
+    let town_hall_levels = building_level(game, SECOND_TOWN_HALL);
+    min_int_1018_b329(MOST_TOWN_HALL_LEVELS_SHOWN, town_hall_levels) + MAP_STATUS_WITHOUT_TOWN_HALL
+}
+
+/// The original's `can_see`: whether a nation knows of a colony: its own, any colony when
+/// the whole map is shown, and one it has seen. Only the low byte of the nation's number
+/// is compared with the colony's owner.
+pub fn can_see(game: &Game, colony: i16, nation: i16) -> bool {
+    const ROUTINE: &str = "can_see";
+
+    let owner_position = field_position::<Colony>(colony, colony::NATION_OFFSET);
+    let owner = table_byte(&game.colonies, owner_position, ROUTINE);
+    if owner == nation as u8 || game.header.is_whole_map_shown() {
+        return true;
+    }
+    let seen_position =
+        field_position::<Colony>(colony, colony::POPULATION_SEEN_OFFSET) + i32::from(nation);
+    table_byte(&game.colonies, seen_position, ROUTINE) != 0
 }

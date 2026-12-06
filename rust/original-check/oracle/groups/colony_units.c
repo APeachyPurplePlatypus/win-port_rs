@@ -1,6 +1,7 @@
 /* colony_units.c -- oracle runners for the routines that load and unload a unit's cargo,
- * count a colony's buildings and workers, say whether a unit can move, and pick the picture
- * of a unit or of one of a colony's people.
+ * count a colony's buildings and workers and take a worker out, say whether a unit can
+ * move and what kind it is, pick the picture of a unit or of one of a colony's people, and
+ * answer a few questions about a colony, a settlement and the market.
  *
  * Each runner reads fixed-size cases from standard input and writes a fixed-size answer for
  * each; the layouts are written above the runners. See oracle_support.h.
@@ -27,6 +28,8 @@ __attribute__((weak)) MapSize g_map_size;
 #define AMOUNT_NOT_NOTED (-7)
 #define STACK_MARK 0x5a5a5a5a
 #define MARKED_STACK_WORDS 256
+#define BUILDING_BIT_BYTE_COUNT 6
+#define COLONY_JOB_COUNT 32
 
 static void fill_patterned_units(void)
 {
@@ -135,7 +138,7 @@ static void run_job_count_cases(void)
  *       height, then the unit's x, y, type, flags byte, second flags byte, moves used and
  *       orders, and the movement allowance of its type (16-bit each), then the bytes of
  *       the nations' fathers
- * answer: one byte of truth */
+ * answer: one byte of truth, for each of the three routines that take such a case */
 struct activity_case {
     i16 unit;
     i16 unit_count;
@@ -153,7 +156,7 @@ struct activity_case {
     unsigned char fathers[FATHER_BYTE_COUNT];
 };
 
-static void run_unit_is_active_cases(void)
+static void run_activity_cases(int (*is_active)(int))
 {
     struct activity_case activity_case;
     Unit *unit;
@@ -179,9 +182,13 @@ static void run_unit_is_active_cases(void)
         for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
             __builtin_memcpy(g_nations[nation].father_bits, activity_case.fathers,
                              FATHER_BYTE_COUNT);
-        write_truth(unit_is_active(activity_case.unit));
+        write_truth(is_active(activity_case.unit));
     }
 }
+
+static void run_unit_is_active_cases(void) { run_activity_cases(unit_is_active); }
+static void run_unit_special_active_cases(void) { run_activity_cases(unit_special_active); }
+static void run_enemy_is_active_cases(void) { run_activity_cases(enemy_is_active); }
 
 /* case: the unit, its type, its speciality, its second flags byte, the picture of its type
  *       (16-bit each)
@@ -255,12 +262,247 @@ static void run_get_icon_cases(void)
     }
 }
 
+/* The first colony record is the one the game was last asked for; every byte of it that the
+ * case does not give is zero.
+ * case: for each building the building it is built up into (one signed byte each), the
+ *       colony's BUILDING_BIT_BYTE_COUNT bytes of building bits, then the building (16-bit)
+ * answer: the routine's result (16-bit); colony_map_status takes no building */
+struct standing_buildings_case {
+    signed char greater_buildings[BUILDING_COUNT];
+    unsigned char building_bits[BUILDING_BIT_BYTE_COUNT];
+    i16 building;
+};
+
+static int read_standing_buildings_case(struct standing_buildings_case *buildings_case)
+{
+    int index;
+
+    if (!read_exactly(buildings_case, sizeof *buildings_case))
+        return 0;
+    for (index = 0; index < BUILDING_COUNT; index++)
+        g_buildings[index].next_level = buildings_case->greater_buildings[index];
+    __builtin_memset(&g_colonies[0], 0, sizeof(Colony));
+    __builtin_memcpy(g_colonies[0].flags, buildings_case->building_bits, BUILDING_BIT_BYTE_COUNT);
+    g_cur_colony_idx = 0;
+    return 1;
+}
+
+static void run_best_building_cases(void)
+{
+    struct standing_buildings_case buildings_case;
+
+    while (read_standing_buildings_case(&buildings_case))
+        write_i16(best_building(buildings_case.building));
+}
+
+static void run_colony_map_status_cases(void)
+{
+    struct standing_buildings_case buildings_case;
+
+    while (read_standing_buildings_case(&buildings_case))
+        write_i16(colony_map_status());
+}
+
+/* The first colony record is current; every byte of it that the case does not give is zero.
+ * case: the byte the colony's population holds, the top unit of the colony's square, the
+ *       building, then for each of the first CHAINED_UNIT_COUNT units the unit below it and
+ *       its type (16-bit each), then for each building the building it is built up from and
+ *       the job worked in it, the job of every unit type (one signed byte each), and the job
+ *       of each of the colony's COLONY_JOB_COUNT colonists (one byte each)
+ * answer: the routine's result (16-bit) */
+struct workers_case {
+    i16 population;
+    i16 first_unit;
+    i16 building;
+    i16 units[CHAINED_UNIT_COUNT][2];
+    signed char lesser_buildings[BUILDING_COUNT];
+    signed char jobs_of_buildings[BUILDING_COUNT];
+    signed char type_jobs[UNIT_TYPE_COUNT];
+    unsigned char colonist_jobs[COLONY_JOB_COUNT];
+};
+
+static void run_guys_at_building_cases(void)
+{
+    struct workers_case workers_case;
+    int index;
+
+    while (read_exactly(&workers_case, sizeof workers_case)) {
+        __builtin_memset(&g_colonies[0], 0, sizeof(Colony));
+        g_cur_colony_rec = &g_colonies[0];
+        g_cur_colony_rec->pop = (signed char)workers_case.population;
+        __builtin_memcpy(g_cur_colony_rec->jobs, workers_case.colonist_jobs, COLONY_JOB_COUNT);
+        g_tile_first_unit = workers_case.first_unit;
+        for (index = 0; index < CHAINED_UNIT_COUNT; index++) {
+            g_units[index].link2 = workers_case.units[index][0];
+            g_units[index].type = (unsigned char)workers_case.units[index][1];
+        }
+        for (index = 0; index < BUILDING_COUNT; index++) {
+            g_buildings[index].prev_level = workers_case.lesser_buildings[index];
+            g_job_of_building[index] = workers_case.jobs_of_buildings[index];
+        }
+        for (index = 0; index < UNIT_TYPE_COUNT; index++)
+            g_unit_type_class[index] = workers_case.type_jobs[index];
+        write_i16(guys_at_building(workers_case.building));
+    }
+}
+
+/* case: the byte the current colony's population holds, the person, the job (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_job_transfer_type_cases(void)
+{
+    i16 arguments[3];
+
+    g_cur_colony_rec = &g_colonies[0];
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_cur_colony_rec->pop = (signed char)arguments[0];
+        write_i16(job_transfer_type(arguments[1], arguments[2]));
+    }
+}
+
+/* The first colony record is current and holds its pattern apart from its population.
+ * case: the colonist, the byte the colony's population holds, what the game holds for
+ *       "the job menu is at work" (16-bit each)
+ * answer: every byte of the colony's record */
+static void run_delete_colonist_cases(void)
+{
+    i16 arguments[3];
+
+    g_cur_colony_rec = &g_colonies[0];
+    while (read_exactly(arguments, sizeof arguments)) {
+        fill_with_pattern(g_colonies, sizeof(Colony), COLONY_UNITS_COLONY_PATTERN_SALT);
+        g_cur_colony_rec->pop = (signed char)arguments[1];
+        g_job_popup_active = arguments[2];
+        delete_colonist(arguments[0]);
+        write_exactly(g_colonies, sizeof(Colony));
+    }
+}
+
+/* case: the speciality (16-bit)
+ * answer: the routine's result (16-bit) */
+static void run_job_index_cases(void)
+{
+    i16 specialty;
+
+    while (read_exactly(&specialty, sizeof specialty))
+        write_i16(job_index(specialty));
+}
+
+/* The next two take one unit.
+ * case: the unit, its type (16-bit each)
+ * answer: one byte of truth */
+static void run_unit_kind_question_cases(int (*is_of_kinds)(int))
+{
+    i16 arguments[2];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_units[arguments[0]].type = (unsigned char)arguments[1];
+        write_truth(is_of_kinds(arguments[0]));
+    }
+}
+
+static void run_is_armed_cases(void) { run_unit_kind_question_cases(is_armed); }
+static void run_is_horse_cases(void) { run_unit_kind_question_cases(is_horse); }
+
+/* Every European nation has Magellan or none of the fathers.
+ * case: the unit, its type, the byte its slot count holds, the movement allowance of its
+ *       type, its flags byte, whether the nations have Magellan (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_blockade_speed_cases(void)
+{
+    static const unsigned char only_magellan[FATHER_BYTE_COUNT] = { 0x20, 0, 0, 0 };
+    i16 arguments[6];
+    Unit *unit;
+    int nation;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        unit = &g_units[arguments[0]];
+        unit->type = (unsigned char)arguments[1];
+        unit->cargo_count = (unsigned char)arguments[2];
+        g_unit_types[unit->type].moves = (unsigned char)arguments[3];
+        unit->flags = (unsigned char)arguments[4];
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++) {
+            __builtin_memset(g_nations[nation].father_bits, 0, FATHER_BYTE_COUNT);
+            if (arguments[5])
+                __builtin_memcpy(g_nations[nation].father_bits, only_magellan, FATHER_BYTE_COUNT);
+        }
+        write_i16(blockade_speed(arguments[0]));
+    }
+}
+
+/* case: the colony, the nation, the byte the colony's owner holds, what the game holds for
+ *       "the whole map is shown", then the colony's byte for each European nation
+ *       (16-bit each)
+ * answer: one byte of truth */
+static void run_can_see_cases(void)
+{
+    i16 arguments[4 + EUROPEAN_NATION_COUNT];
+    Colony *colony;
+    int nation;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        colony = &g_colonies[arguments[0]];
+        colony->nation = (unsigned char)arguments[2];
+        g_game.reveal_all = arguments[3];
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            colony->hist_pop[nation] = (unsigned char)arguments[4 + nation];
+        write_truth(can_see(arguments[0], arguments[1]));
+    }
+}
+
+/* case: the amount, the current nation, the level of difficulty, then who controls each
+ *       European nation (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_cargo_diff_adjust_cases(void)
+{
+    i16 arguments[3 + EUROPEAN_NATION_COUNT];
+    int nation;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_cur_nation = arguments[1];
+        g_game.difficulty = (unsigned char)arguments[2];
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            g_nation_text[nation].control = (signed char)arguments[3 + nation];
+        write_i16(cargo_diff_adjust(arguments[0]));
+    }
+}
+
+/* case: the settlement, the byte its owner holds, its flags byte, the level of the owner's
+ *       tribe (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_base_defenders_cases(void)
+{
+    i16 arguments[4];
+    Settlement *settlement;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        settlement = &g_settlements[arguments[0]];
+        settlement->owner = (unsigned char)arguments[1];
+        settlement->flags = (unsigned char)arguments[2];
+        g_tribes[settlement->owner - 4].level = (unsigned char)arguments[3];
+        write_i16(base_defenders(arguments[0]));
+    }
+}
+
 const struct oracle_runner colony_units_runners[] = {
     { "unload_cargo", run_unload_cargo_cases },
     { "stow_cargo", run_stow_cargo_cases },
     { "building_level", run_building_level_cases },
     { "job_count", run_job_count_cases },
     { "unit_is_active", run_unit_is_active_cases },
+    { "unit_special_active", run_unit_special_active_cases },
+    { "enemy_is_active", run_enemy_is_active_cases },
+    { "best_building", run_best_building_cases },
+    { "colony_map_status", run_colony_map_status_cases },
+    { "guys_at_building", run_guys_at_building_cases },
+    { "job_transfer_type", run_job_transfer_type_cases },
+    { "delete_colonist", run_delete_colonist_cases },
+    { "job_index", run_job_index_cases },
+    { "is_armed", run_is_armed_cases },
+    { "is_horse", run_is_horse_cases },
+    { "blockade_speed", run_blockade_speed_cases },
+    { "can_see", run_can_see_cases },
+    { "cargo_diff_adjust", run_cargo_diff_adjust_cases },
+    { "base_defenders", run_base_defenders_cases },
     { "UnitIcon", run_UnitIcon_cases },
     { "get_icon", run_get_icon_cases },
 };

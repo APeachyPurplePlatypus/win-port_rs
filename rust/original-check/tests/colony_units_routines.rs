@@ -1,16 +1,27 @@
-//! The routines that load and unload a unit's cargo, count a colony's buildings and workers,
-//! say whether a unit can move, and pick the picture of a unit or of one of a colony's
-//! people give the same results as the original ones.
+//! The routines that load and unload a unit's cargo, count a colony's buildings and workers
+//! and take a worker out, say whether a unit can move and what kind it is, pick the picture
+//! of a unit or of one of a colony's people, and answer a few questions about a colony, a
+//! settlement and the market give the same results as the original ones.
 
 use colonization_rules::cargo::{stow_cargo, unload_cargo};
+use colonization_rules::colonist::job_index;
 use colonization_rules::colony::COLONY_RECORD_BYTES;
-use colonization_rules::colony_facts::{building_level, BUILDING_COUNT};
-use colonization_rules::colony_people::job_count;
+use colonization_rules::colony_facts::{
+    best_building, building_level, can_see, colony_map_status, BUILDING_COUNT,
+};
+use colonization_rules::colony_people::{
+    delete_colonist, guys_at_building, job_count, job_transfer_type,
+};
 use colonization_rules::game::Game;
 use colonization_rules::icon::{get_icon, unit_icon};
+use colonization_rules::market::cargo_diff_adjust;
+use colonization_rules::nation::NationControl;
 use colonization_rules::unit::{Unit, UnitKind, UNIT_RECORD_BYTES};
-use colonization_rules::unit_facts::unit_is_active;
+use colonization_rules::unit_facts::{
+    blockade_speed, enemy_is_active, is_armed, is_horse, unit_is_active, unit_special_active,
+};
 use colonization_rules::unit_type::UNIT_TYPE_COUNT;
+use colonization_rules::village::base_defenders;
 use original_check::{assert_matches_original, pattern_byte};
 
 /// These match `oracle/groups/colony_units.c`.
@@ -36,13 +47,22 @@ const UNIT_SPECIALTY_OFFSET: usize = 23;
 const UNIT_TYPE_ICON_OFFSET: usize = 2;
 const UNIT_TYPE_MOVES_OFFSET: usize = 4;
 const UNIT_TYPE_HOLDS_OFFSET: usize = 7;
+const BUILDING_LESSER_BUILDING_OFFSET: usize = 3;
 const BUILDING_GREATER_BUILDING_OFFSET: usize = 4;
+const COLONY_NATION_OFFSET: usize = 26;
 const COLONY_POPULATION_OFFSET: usize = 31;
 const COLONY_JOBS_OFFSET: usize = 32;
 const COLONY_SPECIALTIES_OFFSET: usize = 64;
+const COLONY_BUILDING_BITS_OFFSET: usize = 132;
+const COLONY_POPULATION_SEEN_OFFSET: usize = 186;
 const NATION_FATHER_BITS_OFFSET: usize = 7;
 const HEADER_TURN_NATION_OFFSET: usize = 20;
 const HEADER_UNIT_COUNT_OFFSET: usize = 28;
+const HEADER_IS_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
+const HEADER_DIFFICULTY_OFFSET: usize = 38;
+const SETTLEMENT_OWNER_OFFSET: usize = 2;
+const SETTLEMENT_FLAGS_OFFSET: usize = 3;
+const TRIBE_LEVEL_OFFSET: usize = 2;
 
 const NO_UNIT: i16 = -1;
 const EVERY_BYTE: std::ops::RangeInclusive<i16> = 0..=255;
@@ -373,8 +393,10 @@ impl ActivityCase {
 /// A unit that can move, changed one way at a time: unit numbers outside and at the edges of
 /// the count; each nation's turn with owners that match, differ, and match only in the low
 /// byte; squares on each side of each edge of the map; every order; every kind sound and
-/// damaged; and moves used on each side of the allowance for land units and ships with and
-/// without Magellan.
+/// damaged; moves used on each side of the allowance for land units and ships with and
+/// without Magellan; and units off the map, in and beside the column kept for a nation's
+/// trade routes and on each side of the column a signed byte calls negative, with and
+/// without a trade route to follow.
 ///
 /// Left out: native owners, whose fathers `move_rate`'s own comparison covers.
 fn activity_cases() -> Vec<ActivityCase> {
@@ -397,6 +419,9 @@ fn activity_cases() -> Vec<ActivityCase> {
     const KINDS_ON_LAND_AND_SEA: [u8; 4] = [0, 13, 18, 19];
     const MOVES_OF_KIND: [u8; 6] = [0, 1, 3, 252, 253, 255];
     const MOVES_USED: [u8; 9] = [0, 1, 2, 3, 4, 252, 253, 254, 255];
+    const COLUMNS_OFF_MAP: [u8; 8] = [127, 128, 235, 236, 237, 238, 239, 255];
+    const ORDERS_NEAR_TRADE_ROUTE: [u8; 3] = [0, 2, 3];
+    const TURN_NATIONS_AND_OWNERS: [(i16, u8); 3] = [(1, 0x01), (2, 0xf2), (1, 0x02)];
 
     let mut cases = Vec::new();
     for (unit_index, unit_count) in UNITS_AND_COUNTS {
@@ -432,6 +457,19 @@ fn activity_cases() -> Vec<ActivityCase> {
             });
         }
     }
+    for x in COLUMNS_OFF_MAP {
+        for orders in ORDERS_NEAR_TRADE_ROUTE {
+            for (turn_nation, owner_and_flags) in TURN_NATIONS_AND_OWNERS {
+                cases.push(ActivityCase {
+                    x,
+                    orders,
+                    turn_nation,
+                    owner_and_flags,
+                    ..ACTIVE
+                });
+            }
+        }
+    }
     for kind in KINDS_ON_LAND_AND_SEA {
         for fathers in [NO_FATHERS, ONLY_MAGELLAN] {
             for moves_of_kind in MOVES_OF_KIND {
@@ -450,17 +488,31 @@ fn activity_cases() -> Vec<ActivityCase> {
     cases
 }
 
-#[test]
-fn unit_is_active_matches_the_original() {
+fn assert_activity_matches(routine: &str, is_active: fn(&Game, i16) -> bool) {
     let mut game = Game::blank();
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     for case in activity_cases() {
         oracle_input.extend(case.oracle_input());
         case.set_up(&mut game);
-        ported_results.push(u8::from(unit_is_active(&game, case.unit_index)));
+        ported_results.push(u8::from(is_active(&game, case.unit_index)));
     }
-    assert_matches_original("unit_is_active", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn unit_is_active_matches_the_original() {
+    assert_activity_matches("unit_is_active", unit_is_active);
+}
+
+#[test]
+fn unit_special_active_matches_the_original() {
+    assert_activity_matches("unit_special_active", unit_special_active);
+}
+
+#[test]
+fn enemy_is_active_matches_the_original() {
+    assert_activity_matches("enemy_is_active", enemy_is_active);
 }
 
 /// Every kind with every speciality, sound and damaged, for two pictures of the kind.
@@ -702,4 +754,469 @@ fn a_soldier_working_inside_has_no_picture() {
         kind_jobs: USUAL_KIND_JOBS,
     };
     get_icon(&case.game(), case.person_number);
+}
+
+/// A colony's six bytes of building bits.
+type BuildingBits = [u8; 6];
+
+/// No building, every building, a scattering, and the second and third town halls alone,
+/// together and with the first.
+const BUILDING_BIT_SETS: [BuildingBits; 7] = [
+    [0; 6],
+    [0xff; 6],
+    [0xa5, 0x3c, 0x5a, 0xc3, 0x0f, 0xf0],
+    [0x00, 0x04, 0, 0, 0, 0],
+    [0x00, 0x08, 0, 0, 0, 0],
+    [0x00, 0x0c, 0, 0, 0, 0],
+    [0x00, 0x0e, 0, 0, 0, 0],
+];
+
+/// A game whose first colony is the one last asked for and has the given buildings.
+fn game_with_buildings(greater_buildings: &GreaterBuildings, building_bits: &BuildingBits) -> Game {
+    let mut game = Game::blank();
+    for (building, greater_building) in game.buildings.iter_mut().zip(greater_buildings) {
+        building.0[BUILDING_GREATER_BUILDING_OFFSET] = *greater_building as u8;
+    }
+    game.colonies[0].0[COLONY_BUILDING_BITS_OFFSET..][..6].copy_from_slice(building_bits);
+    game.current.colony_requested = 0;
+    game
+}
+
+fn standing_buildings_case(
+    greater_buildings: &GreaterBuildings,
+    building_bits: &BuildingBits,
+    building: i16,
+) -> Vec<u8> {
+    let mut input: Vec<u8> = greater_buildings.map(|greater| greater as u8).to_vec();
+    input.extend(building_bits);
+    extend_with_i16s(&mut input, &[building]);
+    input
+}
+
+/// Every building of each arrangement with each set of buildings standing, and negative
+/// buildings, which nothing is read for.
+///
+/// Left out: buildings past the last, as for `building_level`.
+#[test]
+fn best_building_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for greater_buildings in greater_building_arrangements() {
+        for building_bits in BUILDING_BIT_SETS {
+            let game = game_with_buildings(&greater_buildings, &building_bits);
+            for building in (-3..BUILDING_COUNT).chain([i16::MIN]) {
+                oracle_input.extend(standing_buildings_case(
+                    &greater_buildings,
+                    &building_bits,
+                    building,
+                ));
+                extend_with_i16s(&mut ported_results, &[best_building(&game, building)]);
+            }
+        }
+    }
+    assert_matches_original("best_building", &oracle_input, &ported_results);
+}
+
+/// Each arrangement with each set of buildings standing, which between them give no, one
+/// and two town halls past the first and lines that go on past the third.
+#[test]
+fn colony_map_status_matches_the_original() {
+    const BUILDING_NOT_USED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for greater_buildings in greater_building_arrangements() {
+        for building_bits in BUILDING_BIT_SETS {
+            let game = game_with_buildings(&greater_buildings, &building_bits);
+            oracle_input.extend(standing_buildings_case(
+                &greater_buildings,
+                &building_bits,
+                BUILDING_NOT_USED,
+            ));
+            extend_with_i16s(&mut ported_results, &[colony_map_status(&game)]);
+        }
+    }
+    assert_matches_original("colony_map_status", &oracle_input, &ported_results);
+}
+
+const COLONY_JOB_COUNT: usize = 32;
+/// A square with ships among its colonists, under the usual jobs.
+const KINDS_ON_SQUARE_WITH_SHIPS: [u8; CHAINED_UNIT_COUNT] = [1, 13, 4, 14, 2, 5, 3, 0];
+
+/// Buildings in lines of three, so that the first three are the stockade's line.
+fn lesser_buildings_in_lines_of_three() -> [i8; BUILDING_COUNT as usize] {
+    std::array::from_fn(|building| {
+        if building % 3 == 0 {
+            -1
+        } else {
+            building as i8 - 1
+        }
+    })
+}
+
+/// Each building is worked in by one of twenty jobs, the last of which no colonist of the
+/// cases has, and every seventh building by nobody.
+fn jobs_of_buildings() -> [i8; BUILDING_COUNT as usize] {
+    std::array::from_fn(|building| {
+        if building % 7 == 3 {
+            -1
+        } else {
+            (building % 20) as i8
+        }
+    })
+}
+
+fn colonist_jobs() -> [u8; COLONY_JOB_COUNT] {
+    std::array::from_fn(|colonist| (colonist * 5 % 19) as u8)
+}
+
+/// Every building, for colonies of no, few, a full list's worth and more colonists than
+/// the list has entries, over squares of colonists and of colonists and ships walked from
+/// the top, from the middle and from "no unit".
+#[test]
+fn guys_at_building_matches_the_original() {
+    const POPULATIONS: [i8; 4] = [0, 3, 32, 40];
+    const FIRST_UNITS: [i16; 3] = [0, 5, NO_UNIT];
+
+    let lesser_buildings = lesser_buildings_in_lines_of_three();
+    let jobs_of_buildings = jobs_of_buildings();
+    let colonist_jobs = colonist_jobs();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for kinds_on_square in [USUAL_KINDS_ON_SQUARE, KINDS_ON_SQUARE_WITH_SHIPS] {
+        let mut game = Game::blank();
+        game.current.colony_record = 0;
+        game.colonies[0].0[COLONY_JOBS_OFFSET..][..COLONY_JOB_COUNT]
+            .copy_from_slice(&colonist_jobs);
+        for (index, kind) in kinds_on_square.into_iter().enumerate() {
+            let unit = &mut game.units.records[index];
+            unit.set_unit_below(PictureCase::unit_below(index));
+            unit.set_kind(UnitKind(kind));
+        }
+        for building in 0..BUILDING_COUNT as usize {
+            game.buildings[building].0[BUILDING_LESSER_BUILDING_OFFSET] =
+                lesser_buildings[building] as u8;
+            game.job_of_building[building] = jobs_of_buildings[building] as u8;
+        }
+        for (kind_job, job) in game.unit_type_jobs.iter_mut().zip(USUAL_KIND_JOBS) {
+            kind_job.0[0] = job as u8;
+        }
+        for population in POPULATIONS {
+            game.colonies[0].0[COLONY_POPULATION_OFFSET] = population as u8;
+            for first_unit in FIRST_UNITS {
+                game.colony_square_first_unit = first_unit;
+                for building in 0..BUILDING_COUNT {
+                    extend_with_i16s(
+                        &mut oracle_input,
+                        &[i16::from(population), first_unit, building],
+                    );
+                    for (index, kind) in kinds_on_square.into_iter().enumerate() {
+                        let unit = [PictureCase::unit_below(index), i16::from(kind)];
+                        extend_with_i16s(&mut oracle_input, &unit);
+                    }
+                    oracle_input.extend(lesser_buildings.map(|lesser| lesser as u8));
+                    oracle_input.extend(jobs_of_buildings.map(|job| job as u8));
+                    oracle_input.extend(USUAL_KIND_JOBS.map(|job| job as u8));
+                    oracle_input.extend(colonist_jobs);
+
+                    let guys = guys_at_building(&game, building);
+                    extend_with_i16s(&mut ported_results, &[guys]);
+                }
+            }
+        }
+    }
+    assert_matches_original("guys_at_building", &oracle_input, &ported_results);
+}
+
+/// People on each side of the last colonist inside, for colonies of several sizes and a
+/// negative one, with jobs on each side of the first job done outside.
+#[test]
+fn job_transfer_type_matches_the_original() {
+    const POPULATIONS: [i8; 5] = [0, 1, 5, -3, 127];
+    const PEOPLE: [i16; 13] = [i16::MIN, -4, -3, -1, 0, 1, 4, 5, 6, 126, 127, 128, i16::MAX];
+    const JOBS: [i16; 8] = [i16::MIN, -1, 0, 18, 19, 20, 255, i16::MAX];
+
+    let mut game = Game::blank();
+    game.current.colony_record = 0;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for population in POPULATIONS {
+        game.colonies[0].0[COLONY_POPULATION_OFFSET] = population as u8;
+        for person_number in PEOPLE {
+            for job in JOBS {
+                extend_with_i16s(
+                    &mut oracle_input,
+                    &[i16::from(population), person_number, job],
+                );
+                let transfer = job_transfer_type(&game, person_number, job);
+                extend_with_i16s(&mut ported_results, &[transfer as i16]);
+            }
+        }
+    }
+    assert_matches_original("job_transfer_type", &oracle_input, &ported_results);
+}
+
+/// Every colonist of colonies of many sizes, the entry before the first (whose move
+/// overwrites the population), entries past the last, and a number that only its low byte
+/// makes a colonist's, with the job menu at work and not.
+///
+/// Left out: entries further before the first, which lie before the colony table.
+#[test]
+fn delete_colonist_matches_the_original() {
+    const POPULATIONS: [i8; 12] = [0, 1, 2, 3, 4, 5, 32, 33, 100, 127, -1, -128];
+    const JOB_MENU_STATES: [i16; 4] = [0, 1, -1, 256];
+    const MOST_COLONISTS_TRIED_FROM_THE_FIRST: i16 = 34;
+    const NUMBER_WITH_A_COLONISTS_LOW_BYTE: i16 = 256 + 2;
+
+    let mut patterned_game = Game::blank();
+    for (offset, byte) in patterned_game.colonies[0].0.iter_mut().enumerate() {
+        *byte = pattern_byte(offset, COLONY_PATTERN_SALT);
+    }
+    patterned_game.current.colony_record = 0;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for population in POPULATIONS {
+        let population_as_i16 = i16::from(population);
+        let near_the_first = -1..=population_as_i16.min(MOST_COLONISTS_TRIED_FROM_THE_FIRST) + 1;
+        let near_the_last = population_as_i16 - 2..=population_as_i16;
+        let colonists = near_the_first
+            .chain(near_the_last)
+            .filter(|colonist| *colonist >= -1)
+            .chain([NUMBER_WITH_A_COLONISTS_LOW_BYTE]);
+        for colonist in colonists {
+            for job_menu_state in JOB_MENU_STATES {
+                extend_with_i16s(
+                    &mut oracle_input,
+                    &[colonist, population_as_i16, job_menu_state],
+                );
+
+                let mut game = patterned_game.clone();
+                game.colonies[0].0[COLONY_POPULATION_OFFSET] = population as u8;
+                game.job_popup_active = job_menu_state;
+                delete_colonist(&mut game, colonist);
+                ported_results.extend(game.colonies[0].0);
+            }
+        }
+    }
+    assert_matches_original("delete_colonist", &oracle_input, &ported_results);
+}
+
+#[test]
+fn job_index_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for specialty in (-5..=300).chain([i16::MIN, i16::MAX]) {
+        extend_with_i16s(&mut oracle_input, &[specialty]);
+        extend_with_i16s(&mut ported_results, &[job_index(specialty)]);
+    }
+    assert_matches_original("job_index", &oracle_input, &ported_results);
+}
+
+/// Every byte a unit's kind can be.
+fn assert_kind_question_matches(routine: &str, is_of_kinds: fn(&Game, i16) -> bool) {
+    const UNIT_INDEX: i16 = 3;
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for kind in u8::MIN..=u8::MAX {
+        extend_with_i16s(&mut oracle_input, &[UNIT_INDEX, i16::from(kind)]);
+        game.units.records[UNIT_INDEX as usize].set_kind(UnitKind(kind));
+        ported_results.push(u8::from(is_of_kinds(&game, UNIT_INDEX)));
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn is_armed_matches_the_original() {
+    assert_kind_question_matches("is_armed", is_armed);
+}
+
+#[test]
+fn is_horse_matches_the_original() {
+    assert_kind_question_matches("is_horse", is_horse);
+}
+
+/// Every kind with small and large movement allowances, owners with and without Magellan,
+/// and cargo that takes the speed to and below its floor.
+#[test]
+fn blockade_speed_matches_the_original() {
+    const UNIT_INDEX: i16 = 3;
+    const SLOT_COUNTS: [u8; 9] = [0, 1, 2, 6, 60, 64, 65, 129, 255];
+    const MOVES_OF_KIND: [u8; 5] = [0, 1, 12, 252, 255];
+    const OWNERS: [u8; 2] = [0, 1];
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for kind in 0..UNIT_KIND_COUNT as u8 {
+        for slot_count in SLOT_COUNTS {
+            for moves_of_kind in MOVES_OF_KIND {
+                for owner in OWNERS {
+                    for fathers in [NO_FATHERS, ONLY_MAGELLAN] {
+                        let has_magellan = i16::from(fathers == ONLY_MAGELLAN);
+                        let arguments = [
+                            UNIT_INDEX,
+                            i16::from(kind),
+                            i16::from(slot_count),
+                            i16::from(moves_of_kind),
+                            i16::from(owner),
+                            has_magellan,
+                        ];
+                        extend_with_i16s(&mut oracle_input, &arguments);
+
+                        let unit = &mut game.units.records[UNIT_INDEX as usize];
+                        unit.0[UNIT_KIND_OFFSET] = kind;
+                        unit.0[UNIT_CARGO_COUNT_OFFSET] = slot_count;
+                        unit.0[UNIT_FLAGS_OFFSET] = owner;
+                        game.unit_types[usize::from(kind)].0[UNIT_TYPE_MOVES_OFFSET] =
+                            moves_of_kind;
+                        for nation in &mut game.nations[..4] {
+                            nation.0[NATION_FATHER_BITS_OFFSET..][..4].copy_from_slice(&fathers);
+                        }
+                        let speed = blockade_speed(&game, UNIT_INDEX);
+                        extend_with_i16s(&mut ported_results, &[speed]);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("blockade_speed", &oracle_input, &ported_results);
+}
+
+/// The first and the last colony, owned by each power and by none, asked about by each
+/// power, with the whole map shown and not, seen by no power, one, another and all. For
+/// the first colony also a nation whose low byte alone is a power's, and a negative one.
+///
+/// Left out: nations whose byte would lie outside the colony table.
+#[test]
+fn can_see_matches_the_original() {
+    const FIRST_COLONY: i16 = 0;
+    const LAST_COLONY: i16 = 47;
+    const OWNERS: [u8; 5] = [0, 1, 2, 3, 255];
+    const WHOLE_MAP_STATES: [i16; 4] = [0, 1, -1, 256];
+    const POWERS_THAT_HAVE_SEEN: [[u8; 4]; 4] = [[0; 4], [5, 0, 0, 0], [0, 0, 0, 9], [1; 4]];
+    const POWERS: std::ops::Range<i16> = 0..4;
+    const NATIONS_PAST_THE_POWERS: [i16; 3] = [-1, 256, 257];
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for colony in [FIRST_COLONY, LAST_COLONY] {
+        let extra_nations: &[i16] = if colony == FIRST_COLONY {
+            &NATIONS_PAST_THE_POWERS
+        } else {
+            &[]
+        };
+        for nation in POWERS.chain(extra_nations.iter().copied()) {
+            for owner in OWNERS {
+                for whole_map_state in WHOLE_MAP_STATES {
+                    for seen in POWERS_THAT_HAVE_SEEN {
+                        extend_with_i16s(
+                            &mut oracle_input,
+                            &[colony, nation, i16::from(owner), whole_map_state],
+                        );
+                        extend_with_i16s(&mut oracle_input, &seen.map(i16::from));
+
+                        let record = &mut game.colonies[colony as usize];
+                        record.0[COLONY_NATION_OFFSET] = owner;
+                        record.0[COLONY_POPULATION_SEEN_OFFSET..][..4].copy_from_slice(&seen);
+                        game.header.0[HEADER_IS_WHOLE_MAP_SHOWN_OFFSET..][..2]
+                            .copy_from_slice(&whole_map_state.to_le_bytes());
+                        ported_results.push(u8::from(can_see(&game, colony, nation)));
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("can_see", &oracle_input, &ported_results);
+}
+
+/// Each level of difficulty with amounts up to a thousand each way, and the largest byte a
+/// level can be with small amounts, for each current nation and nations past the powers,
+/// played by a person, by the computer and withdrawn.
+///
+/// Left out: amounts whose product with the level's sixteenths does not fit 16 bits, where
+/// the oracle's wider `int` gives a different quotient; and negative current nations, which
+/// the port refuses.
+#[test]
+fn cargo_diff_adjust_matches_the_original() {
+    const CURRENT_NATIONS: [i16; 7] = [0, 1, 2, 3, 4, 5, 100];
+    const CONTROLS: [[i8; 4]; 3] = [[0, 1, 1, 1], [1, 0, 2, 0], [1; 4]];
+    const LARGEST_DIFFICULTY_BYTE: u8 = 255;
+
+    let amounts_for_a_usual_level = (-1000..=1000).step_by(7).chain([-1023, 1023]);
+    let mut difficulties_and_amounts: Vec<(u8, i16)> = Vec::new();
+    for amount in amounts_for_a_usual_level {
+        for difficulty in 0..=4 {
+            difficulties_and_amounts.push((difficulty, amount));
+        }
+    }
+    for amount in -8..=8 {
+        difficulties_and_amounts.push((LARGEST_DIFFICULTY_BYTE, amount));
+    }
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for controls in CONTROLS {
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(controls) {
+            nation_text.set_control(NationControl(control));
+        }
+        for current_nation in CURRENT_NATIONS {
+            game.current.nation = current_nation;
+            for (difficulty, amount) in &difficulties_and_amounts {
+                extend_with_i16s(
+                    &mut oracle_input,
+                    &[*amount, current_nation, i16::from(*difficulty)],
+                );
+                extend_with_i16s(&mut oracle_input, &controls.map(i16::from));
+
+                game.header.0[HEADER_DIFFICULTY_OFFSET] = *difficulty;
+                let adjustment = cargo_diff_adjust(&game, *amount);
+                extend_with_i16s(&mut ported_results, &[adjustment]);
+            }
+        }
+    }
+    assert_matches_original("cargo_diff_adjust", &oracle_input, &ported_results);
+}
+
+/// The first and the last settlement, owned by each tribe at levels up to the largest byte,
+/// a capital and not.
+///
+/// Left out: owners that are not tribes, whose level would be read outside the tribes'
+/// table.
+#[test]
+fn base_defenders_matches_the_original() {
+    const SETTLEMENTS: [i16; 2] = [0, 83];
+    const TRIBE_OWNERS: std::ops::RangeInclusive<u8> = 4..=11;
+    const FLAGS_BYTES: [u8; 4] = [0x00, 0x04, 0xfb, 0xff];
+    const LEVELS: [u8; 5] = [0, 1, 2, 3, 255];
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for settlement in SETTLEMENTS {
+        for owner in TRIBE_OWNERS {
+            for flags in FLAGS_BYTES {
+                for level in LEVELS {
+                    let arguments = [
+                        settlement,
+                        i16::from(owner),
+                        i16::from(flags),
+                        i16::from(level),
+                    ];
+                    extend_with_i16s(&mut oracle_input, &arguments);
+
+                    let record = &mut game.settlements[settlement as usize];
+                    record.0[SETTLEMENT_OWNER_OFFSET] = owner;
+                    record.0[SETTLEMENT_FLAGS_OFFSET] = flags;
+                    game.tribes[usize::from(owner - 4)].0[TRIBE_LEVEL_OFFSET] = level;
+                    let defenders = base_defenders(&game, settlement);
+                    extend_with_i16s(&mut ported_results, &[defenders]);
+                }
+            }
+        }
+    }
+    assert_matches_original("base_defenders", &oracle_input, &ported_results);
 }

@@ -42,3 +42,4 @@ pub mod unit_chain;
 pub mod unit_facts;
 pub mod unit_table;
 pub mod unit_type;
+pub mod village;

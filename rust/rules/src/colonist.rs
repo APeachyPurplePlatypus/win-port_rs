@@ -46,3 +46,13 @@ pub fn colonist_icon(specialty: i16) -> i16 {
         _ => specialty.wrapping_add(FIRST_ICON_IN_SPECIALTY_ORDER),
     }
 }
+
+/// The original's `job_index`: a speciality with the docks' second number for a plain
+/// colonist turned into the usual one.
+pub fn job_index(specialty: i16) -> i16 {
+    if specialty == COLONIST_FROM_DOCKS {
+        COLONIST
+    } else {
+        specialty
+    }
+}

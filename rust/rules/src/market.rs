@@ -2,7 +2,7 @@
 
 use crate::arithmetic::max_int_1048_dd61;
 use crate::game::Game;
-use crate::nation::{Nation, PRICES_OFFSET};
+use crate::nation::{is_played_by_a_person, Nation, PRICES_OFFSET};
 use crate::record::{field_position, table_byte, Record};
 
 pub const GOODS_TRADE_RECORD_BYTES: usize = 10;
@@ -56,4 +56,27 @@ fn price_for_current_nation(game: &Game, goods: i16, routine: &str) -> i16 {
     let first_price = field_position::<Nation>(game.current.nation, PRICES_OFFSET);
     let price = table_byte(&game.nations, first_price + i32::from(goods), routine) as i8;
     i16::from(price)
+}
+
+const DIFFICULTY_WITH_NO_ADJUSTMENT: i16 = 2;
+/// The adjustment is a number of sixteen-hundredths of the amount for each level.
+const SIXTEENTHS_SHIFT: u32 = 4;
+const PERCENT_SCALE: i16 = 100;
+
+/// The original's `cargo_diff_adjust`: how much the level of difficulty adds to the effect an
+/// amount of goods traded in Europe has on prices. For the current nation, when a person
+/// plays it, that is 16% of the amount for each level above the middle one and as much less
+/// for each level below; for any other nation it is that of the easiest level.
+///
+/// The product is kept in 16 bits before it is divided.
+pub fn cargo_diff_adjust(game: &Game, amount: i16) -> i16 {
+    let is_players_nation =
+        is_played_by_a_person(&game.nation_texts, game.current.nation, "cargo_diff_adjust");
+    let difficulty = if is_players_nation {
+        i16::from(game.header.difficulty())
+    } else {
+        0
+    };
+    let sixteenths = (difficulty - DIFFICULTY_WITH_NO_ADJUSTMENT) << SIXTEENTHS_SHIFT;
+    sixteenths.wrapping_mul(amount) / PERCENT_SCALE
 }

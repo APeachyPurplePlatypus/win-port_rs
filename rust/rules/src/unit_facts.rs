@@ -1,5 +1,6 @@
 //! Questions about one unit that its record and its kind's table entry answer.
 
+use crate::arithmetic::max_int_1030_ead6;
 use crate::cargo::{get_cargo, get_cargo_amount, FULL_SLOT_AMOUNT};
 use crate::game::Game;
 use crate::map::on_map;
@@ -93,23 +94,124 @@ pub fn cargo_holds_free(game: &Game, unit_index: i16, goods: i16) -> CargoRoom {
     room
 }
 
+fn is_unit_number_in_use(game: &Game, unit_index: i16) -> bool {
+    unit_index >= 0 && unit_index < game.header.unit_count()
+}
+
+/// Only the low byte of the number of the nation whose turn it is is compared.
+fn is_of_turn_nation(game: &Game, unit: &Unit) -> bool {
+    unit.owner_nation() == game.header.turn_nation() as u8
+}
+
+fn is_waiting(unit: &Unit) -> bool {
+    matches!(unit.orders(), Orders::SENTRY | Orders::FORTIFIED)
+}
+
+fn is_laid_up(unit: &Unit) -> bool {
+    unit.is_damaged() && unit.kind() != UnitKind::ARTILLERY
+}
+
+fn has_moves_left(game: &Game, unit_index: i16) -> bool {
+    move_rate(game, unit_index) > unit_record(game, unit_index).moves_used()
+}
+
+fn can_be_moved_now(game: &Game, unit_index: i16) -> bool {
+    let unit = unit_record(game, unit_index);
+    is_of_turn_nation(game, unit)
+        && !is_waiting(unit)
+        && !is_laid_up(unit)
+        && has_moves_left(game, unit_index)
+}
+
+fn is_unit_on_map(game: &Game, unit: &Unit) -> bool {
+    on_map(game.map_size, i16::from(unit.x()), i16::from(unit.y()))
+}
+
 /// The original's `unit_is_active`: whether a unit can be given a move now. It must be a
 /// unit of the nation whose turn it is, on the map, neither on sentry nor fortified, not a
 /// damaged ship, and with part of its movement allowance left.
 pub fn unit_is_active(game: &Game, unit_index: i16) -> bool {
-    if unit_index < 0 || game.header.unit_count() <= unit_index {
+    is_unit_number_in_use(game, unit_index)
+        && is_unit_on_map(game, unit_record(game, unit_index))
+        && can_be_moved_now(game, unit_index)
+}
+
+/// Added to a nation's number, in a byte, for the column the game gives a unit of the
+/// nation that follows a trade route while off the map.
+const OFF_MAP_ROUTE_COLUMN_BASE: u8 = 236;
+
+fn is_following_route_off_map(unit: &Unit) -> bool {
+    unit.orders() == Orders::TRADE_ROUTE
+        && unit.x() == unit.owner_nation().wrapping_add(OFF_MAP_ROUTE_COLUMN_BASE)
+}
+
+/// The original's `unit_special_active`: [`unit_is_active`], which also accepts a unit off
+/// the map that follows a trade route from the column kept for its nation.
+pub fn unit_special_active(game: &Game, unit_index: i16) -> bool {
+    if !is_unit_number_in_use(game, unit_index) {
         return false;
     }
     let unit = unit_record(game, unit_index);
-    if !on_map(game.map_size, i16::from(unit.x()), i16::from(unit.y())) {
+    (is_unit_on_map(game, unit) || is_following_route_off_map(unit))
+        && can_be_moved_now(game, unit_index)
+}
+
+/// The original's `enemy_is_active`: whether a unit of the nation whose turn it is still has
+/// a move to make, whatever its orders. A unit whose column, read as a signed byte, is
+/// negative is off the map and has none.
+pub fn enemy_is_active(game: &Game, unit_index: i16) -> bool {
+    if !is_unit_number_in_use(game, unit_index) {
         return false;
     }
-    // Only the low byte of the nation's number is compared.
-    let is_of_turn_nation = unit.owner_nation() == game.header.turn_nation() as u8;
-    let is_waiting = matches!(unit.orders(), Orders::SENTRY | Orders::FORTIFIED);
-    let is_laid_up = unit.is_damaged() && unit.kind() != UnitKind::ARTILLERY;
-    is_of_turn_nation
-        && !is_waiting
-        && !is_laid_up
-        && move_rate(game, unit_index) > unit.moves_used()
+    let unit = unit_record(game, unit_index);
+    let is_off_map = (unit.x() as i8) < 0;
+    !is_off_map
+        && is_of_turn_nation(game, unit)
+        && !is_laid_up(unit)
+        && has_moves_left(game, unit_index)
+}
+
+const BLOCKADE_SPEED_ABOVE_MOVES: i16 = 3;
+const GALLEON_BLOCKADE_BONUS: i16 = 3;
+const BLOCKADE_SPEED_LOST_PER_CARGO_SLOT: i16 = 4;
+const LEAST_BLOCKADE_SPEED: i16 = 1;
+
+/// The original's `blockade_speed`: how fast a ship is at running or holding a blockade:
+/// three more than its movement allowance, doubled for a privateer, three more again for a
+/// galleon, less four for each cargo slot in use, and never below one.
+pub fn blockade_speed(game: &Game, unit_index: i16) -> i16 {
+    let unit = unit_record(game, unit_index);
+    let unladen_speed = i16::from(move_rate(game, unit_index)) + BLOCKADE_SPEED_ABOVE_MOVES;
+    let speed_of_kind = match unit.kind() {
+        UnitKind::PRIVATEER => unladen_speed * 2,
+        UnitKind::GALLEON => unladen_speed + GALLEON_BLOCKADE_BONUS,
+        _ => unladen_speed,
+    };
+    let lost_to_cargo = i16::from(unit.cargo_count()) * BLOCKADE_SPEED_LOST_PER_CARGO_SLOT;
+    max_int_1030_ead6(LEAST_BLOCKADE_SPEED, speed_of_kind - lost_to_cargo)
+}
+
+/// The original's `is_armed`: whether a unit's kind carries weapons: soldiers, dragoons,
+/// artillery, armed braves and mounted warriors.
+pub fn is_armed(game: &Game, unit_index: i16) -> bool {
+    matches!(
+        unit_record(game, unit_index).kind(),
+        UnitKind::SOLDIERS
+            | UnitKind::DRAGOONS
+            | UnitKind::ARTILLERY
+            | UnitKind::ARMED_BRAVES
+            | UnitKind::MOUNTED_WARRIORS
+    )
+}
+
+/// The original's `is_horse`: whether a unit's kind rides: dragoons, scouts, mounted braves
+/// and mounted warriors.
+pub fn is_horse(game: &Game, unit_index: i16) -> bool {
+    matches!(
+        unit_record(game, unit_index).kind(),
+        UnitKind::DRAGOONS
+            | UnitKind::SCOUTS
+            | UnitKind::MOUNTED_BRAVES
+            | UnitKind::MOUNTED_WARRIORS
+    )
 }

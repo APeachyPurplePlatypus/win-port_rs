@@ -94,3 +94,18 @@ pub fn has_father(nations: &NationTable, nation: i16, father: i16) -> bool {
     let father_bit = 1u8 << (father % BITS_PER_BYTE);
     table_byte(nations, position, "has_father") & father_bit != 0
 }
+
+/// Whether a nation is a European power that a person plays.
+///
+/// Panics, naming `reader`, for a negative nation: the original would read whatever lies
+/// before the powers' records, and no routine has been shown to ask for one.
+pub fn is_played_by_a_person(nation_texts: &NationTextTable, nation: i16, reader: &str) -> bool {
+    if nation >= i16::from(EUROPEAN_NATION_COUNT) {
+        return false;
+    }
+    assert!(
+        nation >= 0,
+        "{reader} reads the record of nation {nation}, before the first"
+    );
+    nation_texts[nation as usize].control() == NationControl::HUMAN
+}

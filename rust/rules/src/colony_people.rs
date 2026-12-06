@@ -4,12 +4,15 @@
 //! specialities the colony record keeps, then the colonist units standing on its square,
 //! from the top.
 
-use crate::colony::{Colony, JOBS_OFFSET, SPECIALTIES_OFFSET};
+use crate::colonist::COLONIST;
+use crate::colony::{Colony, JOBS_OFFSET, SPECIALTIES_OFFSET, WORKPLACES_OFFSET, WORKPLACE_COUNT};
+use crate::colony_facts::{base_building, job_of_building, set_building};
 use crate::game::Game;
 use crate::record::{field_position, table_byte, table_byte_mut};
+use crate::teaching::{get_progress, set_progress};
 use crate::unit::{Unit, SPECIALTY_OFFSET};
-use crate::unit_chain::nth_unit_with_job;
-use crate::unit_facts::job_of_unit;
+use crate::unit_chain::{next_unit, nth_unit_with_job};
+use crate::unit_facts::{is_colonist, job_of_unit};
 
 /// Where one of the colony's people is kept.
 enum Person {
@@ -105,4 +108,114 @@ pub fn job_count(game: &Game, job: i16) -> i16 {
     let population = i16::from(game.colonies[game.current.colony_record].population());
     let colonists_with_job = (0..population).filter(|colonist| get_job(game, *colonist) == job);
     colonists_with_job.count() as i16
+}
+
+const STOCKADE: i16 = 0;
+
+fn colonists_on_square(game: &Game) -> i16 {
+    let mut colonist_count: i16 = 0;
+    let mut unit_index = game.colony_square_first_unit;
+    while unit_index >= 0 {
+        if is_colonist(game, unit_index) {
+            colonist_count = colonist_count.wrapping_add(1);
+        }
+        unit_index = next_unit(&game.units, unit_index);
+    }
+    colonist_count
+}
+
+/// The original's `guys_at_building`: how many of the current colony's colonists work in a
+/// building; none for a building nobody works in. For the stockade and the buildings it is
+/// built up into, the answer is the colonist units on the colony's square, as a negative
+/// number.
+pub fn guys_at_building(game: &Game, building: i16) -> i16 {
+    if base_building(game, building) == STOCKADE {
+        return colonists_on_square(game).wrapping_neg();
+    }
+    let job = job_of_building(&game.job_of_building, building);
+    if job < 0 {
+        return 0;
+    }
+    job_count(game, job)
+}
+
+/// What giving a job to one of a colony's people does to where the person is, numbered as
+/// the original numbers them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobTransfer {
+    StaysInside = 0,
+    StaysOutside = 1,
+    LeavesColony = 2,
+    EntersColony = 3,
+}
+
+/// The original's `job_transfer_type`: whether a job takes one of the current colony's
+/// people into the colony, out of it, or neither. Jobs from the plain colonist's up are
+/// done outside.
+pub fn job_transfer_type(game: &Game, person_number: i16, job: i16) -> JobTransfer {
+    let population = i16::from(game.colonies[game.current.colony_record].population());
+    let works_inside = population > person_number;
+    let is_job_inside = job < COLONIST;
+    match (works_inside, is_job_inside) {
+        (true, true) => JobTransfer::StaysInside,
+        (true, false) => JobTransfer::LeavesColony,
+        (false, false) => JobTransfer::StaysOutside,
+        (false, true) => JobTransfer::EntersColony,
+    }
+}
+
+fn move_list_entry_down(game: &mut Game, list_offset: usize, entry: i16, routine: &str) {
+    let source = position_in_current_colony(game, list_offset, entry + 1);
+    let moved_byte = table_byte(&game.colonies, source, routine);
+    let destination = position_in_current_colony(game, list_offset, entry);
+    *table_byte_mut(&mut game.colonies, destination, routine) = moved_byte;
+}
+
+const NOBODY: i8 = -1;
+
+/// Frees the place a removed colonist worked at and gives the colonists numbered after it
+/// their new numbers. Only the low byte of the colonist's number is compared.
+fn renumber_workplaces(colony: &mut Colony, removed_colonist: i8) {
+    for workplace in &mut colony.0[WORKPLACES_OFFSET..][..WORKPLACE_COUNT] {
+        let colonist_there = *workplace as i8;
+        if colonist_there == removed_colonist {
+            *workplace = NOBODY as u8;
+        } else if colonist_there > removed_colonist {
+            *workplace = (colonist_there - 1) as u8;
+        }
+    }
+}
+
+const BELLS_FOR_FULL_SUPPORT_PER_COLONIST: i32 = 100;
+const LEAST_POPULATION_FOR_A_STOCKADE: i8 = 3;
+
+/// The original's `delete_colonist`: takes a colonist out of those working inside the
+/// current colony. The colonists numbered after it move down one, the place it worked at
+/// is freed, and the colony's population and the bells it needs for full support fall.
+/// When the job menu is doing this and fewer than three colonists are left, the colony
+/// loses its stockade.
+pub fn delete_colonist(game: &mut Game, colonist: i16) {
+    const ROUTINE: &str = "delete_colonist";
+
+    let mut entry = colonist;
+    // The population is read afresh for every entry: moving a job into the entry before
+    // the first overwrites the population itself.
+    while entry < i16::from(game.colonies[game.current.colony_record].population()) - 1 {
+        move_list_entry_down(game, JOBS_OFFSET, entry, ROUTINE);
+        move_list_entry_down(game, SPECIALTIES_OFFSET, entry, ROUTINE);
+        let progress_moved_down = get_progress(game, entry + 1);
+        set_progress(game, entry, progress_moved_down);
+        entry += 1;
+    }
+    let colony = &mut game.colonies[game.current.colony_record];
+    renumber_workplaces(colony, colonist as i8);
+    let population_left = colony.population().wrapping_sub(1);
+    colony.set_population(population_left);
+    let bells_for_full_support = colony
+        .bells_for_full_support()
+        .wrapping_sub(BELLS_FOR_FULL_SUPPORT_PER_COLONIST);
+    colony.set_bells_for_full_support(bells_for_full_support);
+    if game.job_popup_active != 0 && population_left < LEAST_POPULATION_FOR_A_STOCKADE {
+        set_building(game, STOCKADE, false);
+    }
 }
