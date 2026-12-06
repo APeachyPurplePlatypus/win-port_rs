@@ -34,3 +34,8 @@ pub fn map_dist(first_x: i16, first_y: i16, second_x: i16, second_y: i16) -> i16
     let row_offset = first_y.wrapping_sub(second_y);
     xy_dist(column_offset, row_offset)
 }
+
+/// The original's `map_check`: always zero. The 1995 program's body does nothing else.
+pub fn map_check() -> i16 {
+    0
+}

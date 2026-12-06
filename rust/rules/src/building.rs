@@ -7,6 +7,9 @@ pub const BUILDING_RECORD_BYTES: usize = 12;
 
 /// The number of the stored text that names the building.
 pub const NAME_OFFSET: usize = 0;
+/// A signed byte: the tools the building costs, in tens.
+pub const TOOLS_OFFSET: usize = 7;
+pub const HAMMERS_OFFSET: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Building(pub [u8; BUILDING_RECORD_BYTES]);

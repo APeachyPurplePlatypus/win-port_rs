@@ -6,7 +6,7 @@ use crate::building::{self, Building};
 use crate::colony::{Colony, BUILDING_BITS_OFFSET};
 use crate::game::Game;
 use crate::nation::has_father;
-use crate::record::{field_position, table_i16, Record};
+use crate::record::{field_position, table_byte, table_byte_mut, table_i16};
 use crate::text::strings;
 use crate::unit_type::{self, UnitType};
 
@@ -45,25 +45,6 @@ pub fn set_building(game: &mut Game, building: i16, is_built: bool) {
     } else {
         *building_bits &= !building_bit;
     }
-}
-
-/// The byte at `byte_position` counted from the start of the table's first record, to write.
-///
-/// Panics, naming `writer`, when the position is outside the table, as `record::table_byte`
-/// does for a read.
-fn table_byte_mut<'table, R: Record + AsMut<[u8]>>(
-    table: &'table mut [R],
-    byte_position: i32,
-    writer: &str,
-) -> &'table mut u8 {
-    let table_byte_count = (table.len() * R::BYTE_COUNT) as i32;
-    assert!(
-        (0..table_byte_count).contains(&byte_position),
-        "{writer} writes byte {byte_position} of a table that holds {table_byte_count}"
-    );
-    let record_index = byte_position as usize / R::BYTE_COUNT;
-    let offset_in_record = byte_position as usize % R::BYTE_COUNT;
-    &mut table[record_index].as_mut()[offset_in_record]
 }
 
 /// What kind of thing a colony's construction item is, numbered as the original numbers them.
@@ -176,3 +157,85 @@ pub fn get_production_name(game: &Game, item: i16) -> &[u8] {
     };
     strings(&game.text_pool, name)
 }
+
+/// The original's `colony_has_building`: the building's bit in a colony's record, so zero
+/// when the colony lacks the building and the bit's own value when it has it. A negative
+/// building is no building. Neither number is checked further.
+pub fn colony_has_building(game: &Game, colony: i16, building: i16) -> i16 {
+    if building < 0 {
+        return 0;
+    }
+    let byte_with_the_building = i32::from(building >> BITS_PER_BYTE_SHIFT);
+    let position = field_position::<Colony>(colony, BUILDING_BITS_OFFSET) + byte_with_the_building;
+    let building_bit = 1u8 << (building & BIT_IN_BYTE_MASK);
+    let building_bits = table_byte(&game.colonies, position, "colony_has_building");
+    i16::from(building_bits & building_bit)
+}
+
+/// What a construction item costs to build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProductionCost {
+    pub hammers: i16,
+    pub tools: i16,
+}
+
+const TOOLS_PER_COST_UNIT: i16 = 10;
+const UNIT_HAMMERS_SHIFT: u32 = 5;
+const LEAST_UNIT_HAMMERS: i16 = 39;
+const NEXT_LEAST_UNIT_HAMMERS: i16 = 52;
+
+/// The original's `get_production_cost`: the hammers and tools a construction item costs;
+/// nothing for an item that is neither a building nor a unit. The original hands the tools
+/// back through a pointer the caller may leave out; here both come back together.
+pub fn get_production_cost(game: &Game, item: i16) -> ProductionCost {
+    let production = get_production_class(item);
+    match production.class {
+        ProductionClass::Building => building_cost(game, production.index),
+        ProductionClass::Unit => unit_cost(game, production.index),
+        ProductionClass::Nothing => ProductionCost {
+            hammers: 0,
+            tools: 0,
+        },
+    }
+}
+
+fn building_cost(game: &Game, building_index: i16) -> ProductionCost {
+    const ROUTINE: &str = "get_production_cost";
+
+    let hammers_position = field_position::<Building>(building_index, building::HAMMERS_OFFSET);
+    let tools_position = field_position::<Building>(building_index, building::TOOLS_OFFSET);
+    let tools_in_tens = table_byte(&game.buildings, tools_position, ROUTINE) as i8;
+    ProductionCost {
+        hammers: table_i16(&game.buildings, hammers_position, ROUTINE),
+        tools: i16::from(tools_in_tens) * TOOLS_PER_COST_UNIT,
+    }
+}
+
+fn unit_cost(game: &Game, unit_kind: i16) -> ProductionCost {
+    const ROUTINE: &str = "get_production_cost";
+
+    let hammers_position = field_position::<UnitType>(unit_kind, unit_type::HAMMERS_OFFSET);
+    let tools_position = field_position::<UnitType>(unit_kind, unit_type::TOOLS_OFFSET);
+    let hammers_in_thirty_twos = table_byte(&game.unit_types, hammers_position, ROUTINE);
+    let tools_in_tens = table_byte(&game.unit_types, tools_position, ROUTINE);
+    ProductionCost {
+        hammers: raised_to_least_unit_hammers(
+            i16::from(hammers_in_thirty_twos) << UNIT_HAMMERS_SHIFT,
+        ),
+        tools: i16::from(tools_in_tens) * TOOLS_PER_COST_UNIT,
+    }
+}
+
+/// The original raises a cost below 39 to 39 and one from 39 to 51 to 52.
+fn raised_to_least_unit_hammers(hammers: i16) -> i16 {
+    if hammers < LEAST_UNIT_HAMMERS {
+        LEAST_UNIT_HAMMERS
+    } else if hammers < NEXT_LEAST_UNIT_HAMMERS {
+        NEXT_LEAST_UNIT_HAMMERS
+    } else {
+        hammers
+    }
+}
+
+/// The original's `reset_colony`: does nothing. Its body in the 1995 program is empty.
+pub fn reset_colony() {}
