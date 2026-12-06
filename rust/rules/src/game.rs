@@ -15,6 +15,7 @@ use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
 use crate::random::RandomGenerator;
+use crate::ranking::Standings;
 use crate::record::read_i16;
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
@@ -36,6 +37,8 @@ const COLONY_COUNT_OFFSET: usize = 30;
 const IS_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
 const DIFFICULTY_OFFSET: usize = 38;
 const MOTHER_COUNTRY_OFFSET: usize = 82;
+/// Four bytes of bits, one bit for each full-screen picture already shown.
+pub const WOODCUTS_SEEN_OFFSET: usize = 138;
 
 const INDEPENDENCE_DECLARED_FLAG: i16 = 0x0001;
 
@@ -140,6 +143,7 @@ pub struct Game {
     pub misc_words: MiscWords,
     pub goods_trade: GoodsTradeTable,
     pub buildings: BuildingTable,
+    pub standings: Standings,
     /// The top unit on the current colony's square.
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
@@ -182,6 +186,7 @@ impl Game {
             misc_words: [0; MISC_WORD_COUNT],
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
+            standings: Standings::BLANK,
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
             job_popup_active: 0,

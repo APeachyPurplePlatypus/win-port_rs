@@ -1,0 +1,60 @@
+//! How the four European powers rank against each other.
+
+use crate::arithmetic::sort_16x16;
+use crate::game::Game;
+use crate::nation::EUROPEAN_NATION_COUNT;
+use crate::treasury::check_gold;
+
+const NATION_COUNT: usize = EUROPEAN_NATION_COUNT as usize;
+const SCORE_PER_COLONY: i16 = 2;
+const GOLD_PER_SCORE_POINT: i32 = 100;
+
+/// What the game keeps about each European power's standing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Standings {
+    /// How many colonists each power has.
+    pub populations: [u8; NATION_COUNT],
+    pub colony_counts: [u8; NATION_COUNT],
+    pub military_powers: [u16; NATION_COUNT],
+    /// The powers from the weakest to the strongest.
+    pub nations_by_rank: [i16; NATION_COUNT],
+    /// Each power's place in that order, 0 for the weakest.
+    pub ranks: [u16; NATION_COUNT],
+}
+
+impl Standings {
+    pub const BLANK: Standings = Standings {
+        populations: [0; NATION_COUNT],
+        colony_counts: [0; NATION_COUNT],
+        military_powers: [0; NATION_COUNT],
+        nations_by_rank: [0; NATION_COUNT],
+        ranks: [0; NATION_COUNT],
+    };
+}
+
+/// The original's `set_ranks`: orders the European powers by a score of their colonists,
+/// colonies, gold and military power, and notes each one's place.
+pub fn set_ranks(game: &mut Game) {
+    let mut scores = [0; NATION_COUNT];
+    for (nation, score) in scores.iter_mut().enumerate() {
+        game.standings.nations_by_rank[nation] = nation as i16;
+        *score = score_of(game, nation);
+    }
+    sort_16x16(
+        NATION_COUNT as i16,
+        &mut game.standings.nations_by_rank,
+        &mut scores,
+    );
+    for (rank, nation) in game.standings.nations_by_rank.into_iter().enumerate() {
+        game.standings.ranks[nation as usize] = rank as u16;
+    }
+}
+
+fn score_of(game: &Game, nation: usize) -> i16 {
+    let standings = &game.standings;
+    let score_for_gold = (check_gold(&game.nations, nation as i16) / GOLD_PER_SCORE_POINT) as i16;
+    i16::from(standings.populations[nation])
+        .wrapping_add(i16::from(standings.colony_counts[nation]) * SCORE_PER_COLONY)
+        .wrapping_add(score_for_gold)
+        .wrapping_add(standings.military_powers[nation] as i16)
+}

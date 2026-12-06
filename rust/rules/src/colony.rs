@@ -20,6 +20,8 @@ pub const WORKPLACES_OFFSET: usize = 112;
 pub const WORKPLACE_COUNT: usize = 20;
 /// One bit per building the colony has, numbered from the low bit of the first byte.
 pub const BUILDING_BITS_OFFSET: usize = 132;
+/// Two bytes of bits, one bit for each kind of goods the custom house sells.
+pub const CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;
 /// One byte per European power, non-zero for a power that has seen the colony.
 pub const POPULATION_SEEN_OFFSET: usize = 186;
