@@ -7,3 +7,9 @@ pub trait MessageBoard {
     /// yet, so it is passed through unchanged.
     fn show_message(&mut self, text_key: &str, original_argument: i16) -> i16;
 }
+
+/// How long the program has been running.
+pub trait TickClock {
+    /// The count the original reads when it reseeds its random numbers from elapsed time.
+    fn ticks(&mut self) -> i32;
+}

@@ -6,7 +6,7 @@ use colonization_rules::ownership::set_owner;
 use colonization_rules::pioneer::use_tools;
 use colonization_rules::unit::{Unit, UNIT_RECORD_BYTES};
 use colonization_rules::unit_table::UnitTable;
-use original_check::run_original_routine;
+use original_check::assert_matches_original;
 
 const UNIT_UNDER_TEST: usize = 0;
 const KIND_OFFSET: usize = 2;
@@ -121,17 +121,7 @@ fn use_tools_matches_the_original() {
     let oracle_input: Vec<u8> = cases.iter().flat_map(UseToolsCase::oracle_input).collect();
     let ported_results: Vec<u8> = cases.iter().flat_map(UseToolsCase::ported_result).collect();
 
-    let original_results = run_original_routine("use_tools", &oracle_input);
-
-    assert_eq!(
-        original_results.len(),
-        ported_results.len(),
-        "the oracle answered every case"
-    );
-    assert!(
-        original_results == ported_results,
-        "use_tools differs from the original"
-    );
+    assert_matches_original("use_tools", &oracle_input, &ported_results);
 }
 
 /// Nations in range, and values outside it that the routine must mask the same way.
@@ -154,15 +144,5 @@ fn set_owner_matches_the_original() {
         }
     }
 
-    let original_results = run_original_routine("set_owner", &oracle_input);
-
-    assert_eq!(
-        original_results.len(),
-        ported_results.len(),
-        "the oracle answered every case"
-    );
-    assert!(
-        original_results == ported_results,
-        "set_owner differs from the original"
-    );
+    assert_matches_original("set_owner", &oracle_input, &ported_results);
 }
