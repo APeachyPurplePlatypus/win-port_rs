@@ -1,7 +1,7 @@
 //! What a unit carries.
 
 use crate::game::Game;
-use crate::record::{field_position, table_byte};
+use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::unit::{Unit, CARGO_OFFSET, HOLD_OFFSET};
 use crate::unit_table::UnitTable;
 
@@ -71,4 +71,31 @@ pub fn job_cargo(job: i16) -> &'static [i16] {
         DRAGOON_JOB => &[MUSKETS, HORSES],
         _ => &[],
     }
+}
+
+const UPPER_HALF: i16 = 0xf0;
+const LOWER_HALF: i16 = 0x0f;
+
+/// The original's `set_cargo`: puts goods in one of a unit's cargo slots and returns what
+/// the byte the slot shares was worked out to be, before it was cut to a byte.
+///
+/// The goods are not kept to their half of the byte, so a number above 15 or below zero
+/// also sets bits of the neighbouring slot and of the returned value.
+pub fn set_cargo(units: &mut UnitTable, unit_index: i16, slot: i16, goods: i16) -> i16 {
+    let position = field_position::<Unit>(unit_index, CARGO_OFFSET) + i32::from(slot >> 1);
+    let shared_byte = table_byte_mut(&mut units.records, position, "set_cargo");
+    let is_upper_half = slot & 1 != 0;
+    let combined = if is_upper_half {
+        (i16::from(*shared_byte) & LOWER_HALF) | (goods << GOODS_BITS)
+    } else {
+        (i16::from(*shared_byte) & UPPER_HALF) | goods
+    };
+    *shared_byte = combined as u8;
+    combined
+}
+
+/// The original's `set_cargo_amount`: sets how much one of a unit's cargo slots holds.
+pub fn set_cargo_amount(units: &mut UnitTable, unit_index: i16, slot: i16, amount: i16) {
+    let position = field_position::<Unit>(unit_index, HOLD_OFFSET) + i32::from(slot);
+    *table_byte_mut(&mut units.records, position, "set_cargo_amount") = amount as u8;
 }

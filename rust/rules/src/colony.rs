@@ -7,6 +7,10 @@ pub const COLONY_TABLE_CAPACITY: usize = 48;
 
 const NATION_OFFSET: usize = 26;
 const POPULATION_OFFSET: usize = 31;
+/// One byte per colonist working inside the colony: the job.
+pub const JOBS_OFFSET: usize = 32;
+/// One byte per colonist working inside the colony: the speciality.
+pub const SPECIALTIES_OFFSET: usize = 64;
 /// Half a byte per colonist: how far the colonist has got in being taught.
 pub const TEACHING_PROGRESS_OFFSET: usize = 96;
 /// One bit per building the colony has, numbered from the low bit of the first byte.

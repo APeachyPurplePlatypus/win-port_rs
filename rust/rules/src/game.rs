@@ -2,7 +2,9 @@
 
 use crate::building::{Building, BuildingTable};
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
-use crate::colony_facts::{JobOfBuildingTable, BUILDING_COUNT};
+use crate::colony_facts::{
+    BuildingOfJobTable, JobOfBuildingTable, BUILDING_COUNT, BUILDING_JOB_COUNT,
+};
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::map::MapSize;
@@ -87,6 +89,7 @@ pub struct Game {
     pub settlements: SettlementTable,
     pub routes: RouteTable,
     pub job_of_building: JobOfBuildingTable,
+    pub building_of_job: BuildingOfJobTable,
     pub random: RandomGenerator,
     pub combat: CombatSides,
     pub current: CurrentRecords,
@@ -125,6 +128,7 @@ impl Game {
             settlements: [Settlement::BLANK; SETTLEMENT_TABLE_CAPACITY],
             routes: [Route::BLANK; ROUTE_TABLE_CAPACITY],
             job_of_building: [0; BUILDING_COUNT as usize],
+            building_of_job: [0; BUILDING_JOB_COUNT as usize],
             random: RandomGenerator::seeded_with(0),
             combat: CombatSides::NOTHING_NOTED,
             current: CurrentRecords::NONE_CHOSEN,
