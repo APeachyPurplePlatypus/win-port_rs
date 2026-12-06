@@ -16,6 +16,7 @@ pub mod pioneer;
 pub mod random;
 pub mod record;
 pub mod settlement;
+pub mod text;
 pub mod tribe;
 pub mod unit;
 pub mod unit_chain;

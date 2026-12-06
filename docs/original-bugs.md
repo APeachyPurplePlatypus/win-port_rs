@@ -64,6 +64,7 @@ Display and files:
 | B24 | `build_radio_buttons` | Once a caption contains `~`, the loop index and the character index are the same variable. |
 | B25 | `object_message_handler` | Returns an unset value when the window has no palette. |
 | B26 | `save_game` | Four unset bytes are written after the seed. Harmless; two saves of one game differ. |
+| B60 | `strings` | The range test lets a number equal to the count of stored texts through, so the answer is whatever the pool holds after the last stored text; a negative number that is not above the count is counted down through zero as a 16-bit count of texts to step over. The port reads within the pool's own bytes and stops, naming the routine, when the walk would leave them. |
 
 Several of these read outside their table (B1, B6, B7, B11, B16). In the original the result is
 whatever the neighbouring data holds. See "Out-of-range reads" in `AGENTS.md` for how the port
