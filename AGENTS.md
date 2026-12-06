@@ -138,9 +138,11 @@ the same lines:
   No converter and no repackaged assets for now.
 - **Features.** v1.0 has exactly the features of the decompiled 1995 game. The C port's
   additions (water colour cycling, paced unit slides, its bug fixes) are not part of v1.0.
-- **Engine.** Bevy may be used for the host layer (window, drawing, sound, input) if it is
-  needed. The choice is made when step 5 starts, by what fits a game that draws a 640 by 480
-  palette image itself and blocks on its own message boxes. `rust/rules` never depends on it.
+- **Engine.** Not chosen yet; it is chosen when step 5 starts. The working assumption for
+  v1.0 is a light stack (a window and input library, a way to show one finished image, a
+  sound library), because the game draws its own 640 by 480 palette image and blocks on its
+  own message boxes. Bevy is allowed and is reconsidered after v1.0. `rust/rules` never
+  depends on any of them.
 
 ## Licence
 

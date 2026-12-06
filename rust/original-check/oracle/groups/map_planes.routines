@@ -1,0 +1,10 @@
+map_loc
+map_get
+feature_loc
+feature_get
+continent_loc
+site_loc
+site_get
+map_dist
+map_index_in_range
+xy_dist

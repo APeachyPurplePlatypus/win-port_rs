@@ -86,7 +86,9 @@ fn append_text(line: &mut [u8], addition: &[u8], routine: &str) {
 const SPACE: &[u8] = b" ";
 const COMMA_AND_SPACE: &[u8] = b", ";
 const COLON_AND_SPACE: &[u8] = b": ";
+const FULL_STOP_AND_TWO_SPACES: &[u8] = b".  ";
 const PERCENT_SIGN: &[u8] = b"%";
+const PLUS_SIGN: &[u8] = b"+";
 const OPENING_PARENTHESIS: &[u8] = b"(";
 const CLOSING_PARENTHESIS: &[u8] = b")";
 
@@ -105,9 +107,24 @@ pub fn colon_string(line: &mut [u8]) {
     append_text(line, COLON_AND_SPACE, "colon_string");
 }
 
+/// The original's `period_string`: adds a full stop and two spaces to the line.
+pub fn period_string(line: &mut [u8]) {
+    append_text(line, FULL_STOP_AND_TWO_SPACES, "period_string");
+}
+
 /// The original's `percent_string`: adds a percent sign to the line.
 pub fn percent_string(line: &mut [u8]) {
     append_text(line, PERCENT_SIGN, "percent_string");
+}
+
+/// The original's `plus_string`: adds a plus sign to the line.
+pub fn plus_string(line: &mut [u8]) {
+    append_text(line, PLUS_SIGN, "plus_string");
+}
+
+/// The original's `say_string`: adds the stored text with the given number to the line.
+pub fn say_string(line: &mut [u8], pool: &TextPool, number: i16) {
+    append_text(line, strings(pool, number), "say_string");
 }
 
 /// The original's `open_string`: adds an opening parenthesis to the line.

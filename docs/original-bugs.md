@@ -52,6 +52,12 @@ Game rules:
 | B16 | `colony_plan` | A teacher is paid for at a different price from the one checked; a promotion reads a stale loop variable; one score reads eight bytes before the goods-value table. |
 | B17 | `plan_move` | A centre-square bonus is tested against the map corner; a coast test reads an unset variable; a cargo amount is computed and then replaced; the missionary influence term is overwritten. |
 | B18 | `perform_orders_road` | The native alarm for building near a village is tripled at distance 1 because two tests both apply. (Possibly intended.) |
+| B40 | `cargo_holds_free` | Part-filled cargo slots are ignored whenever the unit has any free slot, and the slots and room come out negative when the cargo count is above the unit type's holds. (Reproduced in the port; not marked in the C.) |
+| B41 | `move_rate` | The extra movement a founding father gives is added in one byte, so an allowance of 253 to 255 wraps round to a small number. (Reproduced in the port; not marked in the C.) |
+| B70 | `feature_get` | Only the row is tested, and against the standard map's 72 rows instead of the map's height; the column is not tested at all. A column off the map gives the feature byte of a square in a neighbouring row, and on a map taller than 72 rows the rows from 72 on always read as zero. `map_get` and `site_get` test both against the map's size. The port reads within the plane's own bytes and stops, naming the routine, when the square's byte would be outside them. (Reproduced in the port; the C comment states the row test without marking it.) |
+| B80 | `set_progress` | The progress is capped at 15 but has no floor, and its whole low byte is written: a negative progress for an even-numbered colonist also sets bits of the next colonist's progress. No caller is known to pass one. (Reproduced in the port; not marked in the C.) |
+| B81 | `field_index` | The distances from the colony are compared as single bytes, so a square 256 columns or rows away counts as the field it lines up with. No caller is known to pass one. (Reproduced in the port; not marked in the C.) |
+| B82 | `build_another_colony` | The divisor is 4 minus the leader's second trait and is not tested: a trait of 4 divides by zero, which stops the 1995 program. Whether the game's data holds such a trait is not established. The port stops there too, naming the routine. (Not marked in the C; not run in the comparison.) |
 
 Display and files:
 

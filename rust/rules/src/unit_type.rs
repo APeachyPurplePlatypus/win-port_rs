@@ -8,12 +8,20 @@ use crate::unit::UnitKind;
 pub const UNIT_TYPE_RECORD_BYTES: usize = 14;
 pub const UNIT_TYPE_COUNT: usize = 24;
 
+/// The number of the stored text that names the type.
+pub const NAME_OFFSET: usize = 0;
+/// The number of the picture that shows a unit of the type.
+pub const ICON_OFFSET: usize = 2;
 /// Movement allowance in thirds of a move.
 pub const MOVES_OFFSET: usize = 4;
 pub const DEFENCE_OFFSET: usize = 5;
 pub const ATTACK_OFFSET: usize = 6;
 /// How many cargo slots a unit of the type has.
 pub const HOLDS_OFFSET: usize = 7;
+/// The hammers a unit of the type costs to build, in thirty-seconds of the cost.
+pub const HAMMERS_OFFSET: usize = 9;
+/// The tools a unit of the type costs to build, in tens.
+pub const TOOLS_OFFSET: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitType(pub [u8; UNIT_TYPE_RECORD_BYTES]);
