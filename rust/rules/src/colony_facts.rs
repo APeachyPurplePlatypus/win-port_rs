@@ -290,3 +290,22 @@ pub fn building_of_job(buildings_of_jobs: &BuildingOfJobTable, job: i16) -> i16 
     );
     i16::from(buildings_of_jobs[job as usize] as i8)
 }
+
+/// The original's `building_level`: how many buildings of a line stand in the colony, counted
+/// from the given building up through the buildings it is built up into.
+pub fn building_level(game: &Game, building: i16) -> i16 {
+    let mut standing_count: i16 = 0;
+    let mut current_building = building;
+    loop {
+        if has_building(game, current_building) != 0 {
+            standing_count = standing_count.wrapping_add(1);
+        }
+        let position =
+            field_position::<Building>(current_building, building::GREATER_BUILDING_OFFSET);
+        let greater_building = table_byte(&game.buildings, position, "building_level") as i8;
+        if greater_building < 0 {
+            return standing_count;
+        }
+        current_building = i16::from(greater_building);
+    }
+}

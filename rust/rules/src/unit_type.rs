@@ -11,6 +11,8 @@ pub const UNIT_TYPE_COUNT: usize = 24;
 /// Movement allowance in thirds of a move.
 /// The number of the stored text that names the unit kind.
 pub const NAME_OFFSET: usize = 0;
+/// The number of the picture that shows a unit of the kind.
+pub const ICON_OFFSET: usize = 2;
 pub const MOVES_OFFSET: usize = 4;
 pub const DEFENCE_OFFSET: usize = 5;
 pub const ATTACK_OFFSET: usize = 6;

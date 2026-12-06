@@ -5,9 +5,13 @@ use crate::record::{read_i16, write_i16, Record};
 /// Size of a unit record in the original's memory and in its saved games.
 pub const UNIT_RECORD_BYTES: usize = 28;
 
+const X_OFFSET: usize = 0;
+const Y_OFFSET: usize = 1;
 const KIND_OFFSET: usize = 2;
 pub const OWNER_AND_FLAGS_OFFSET: usize = 3;
 const CONDITION_FLAGS_OFFSET: usize = 4;
+const MOVES_USED_OFFSET: usize = 5;
+const ORDERS_OFFSET: usize = 8;
 pub const CARGO_COUNT_OFFSET: usize = 12;
 pub const CARGO_OFFSET: usize = 13;
 /// Six bytes the game reads differently by unit kind: cargo amounts, a pioneer's tools,
@@ -21,6 +25,7 @@ const UNIT_ABOVE_OFFSET: usize = 24;
 const UNIT_BELOW_OFFSET: usize = 26;
 
 const OWNER_NATION_MASK: u8 = 0x0f;
+const DAMAGED_FLAG: u8 = 0x80;
 
 /// What kind of unit a record is. Any byte value can occur in a record, so this is not an enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +37,9 @@ impl UnitKind {
     pub const PIONEERS: UnitKind = UnitKind(2);
     pub const MISSIONARIES: UnitKind = UnitKind(3);
     pub const DRAGOONS: UnitKind = UnitKind(4);
+    pub const SCOUTS: UnitKind = UnitKind(5);
+    pub const CONTINENTAL_CAVALRY: UnitKind = UnitKind(7);
+    pub const CONTINENTAL_ARMY: UnitKind = UnitKind(9);
     pub const ARTILLERY: UnitKind = UnitKind(11);
     pub const FIRST_SHIP: UnitKind = UnitKind(13);
     pub const PRIVATEER: UnitKind = UnitKind(16);
@@ -47,7 +55,17 @@ pub struct Specialty(pub i8);
 impl Specialty {
     pub const PIONEER: Specialty = Specialty(20);
     pub const SOLDIER: Specialty = Specialty(21);
+    pub const SCOUT: Specialty = Specialty(22);
     pub const MISSIONARY: Specialty = Specialty(24);
+}
+
+/// What a unit has been told to do. Any byte value can occur in a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Orders(pub u8);
+
+impl Orders {
+    pub const SENTRY: Orders = Orders(1);
+    pub const FORTIFIED: Orders = Orders(6);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +87,14 @@ impl AsMut<[u8]> for Unit {
 
 impl Unit {
     pub const BLANK: Unit = Unit([0; UNIT_RECORD_BYTES]);
+
+    pub fn x(&self) -> u8 {
+        self.0[X_OFFSET]
+    }
+
+    pub fn y(&self) -> u8 {
+        self.0[Y_OFFSET]
+    }
 
     pub fn kind(&self) -> UnitKind {
         UnitKind(self.0[KIND_OFFSET])
@@ -97,8 +123,26 @@ impl Unit {
         self.0[CONDITION_FLAGS_OFFSET]
     }
 
+    /// Whether the unit is a damaged ship or weakened artillery.
+    pub fn is_damaged(&self) -> bool {
+        self.condition_flags() & DAMAGED_FLAG != 0
+    }
+
+    /// How much of this turn's movement allowance is spent, in thirds of a move.
+    pub fn moves_used(&self) -> u8 {
+        self.0[MOVES_USED_OFFSET]
+    }
+
+    pub fn orders(&self) -> Orders {
+        Orders(self.0[ORDERS_OFFSET])
+    }
+
     pub fn cargo_count(&self) -> u8 {
         self.0[CARGO_COUNT_OFFSET]
+    }
+
+    pub fn set_cargo_count(&mut self, cargo_count: u8) {
+        self.0[CARGO_COUNT_OFFSET] = cargo_count;
     }
 
     pub fn tools(&self) -> u8 {
