@@ -91,6 +91,7 @@ const OPENING_PARENTHESIS: &[u8] = b"(";
 const CLOSING_PARENTHESIS: &[u8] = b")";
 const SENTENCE_END: &[u8] = b".  ";
 const PLUS_SIGN: &[u8] = b"+";
+const MINUS_SIGN: &[u8] = b"-";
 
 /// The original's `space_string`: adds a space to the line.
 pub fn space_string(line: &mut [u8]) {
@@ -130,6 +131,11 @@ pub fn period_string(line: &mut [u8]) {
 /// The original's `plus_string`: adds a plus sign to the line.
 pub fn plus_string(line: &mut [u8]) {
     append_text(line, PLUS_SIGN, "plus_string");
+}
+
+/// The original's `minus_string`: adds a minus sign to the line.
+pub fn minus_string(line: &mut [u8]) {
+    append_text(line, MINUS_SIGN, "minus_string");
 }
 
 /// The original's `say_string`: adds the stored text with the given number to the line.

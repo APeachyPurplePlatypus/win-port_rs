@@ -1,6 +1,6 @@
 //! The four European powers: their records, who plays them, and which founding fathers they have.
 
-use crate::record::{field_position, table_byte, Record};
+use crate::record::{field_position, table_byte, table_byte_mut, Record};
 
 /// Nations numbered below this are the four European powers; the rest are native tribes.
 pub const EUROPEAN_NATION_COUNT: u8 = 4;
@@ -9,6 +9,8 @@ pub const NATION_RECORD_BYTES: usize = 316;
 pub const NATION_TEXT_RECORD_BYTES: usize = 52;
 
 const FATHER_BITS_OFFSET: usize = 7;
+/// How many founding fathers the nation has.
+pub const FATHER_COUNT_OFFSET: usize = 20;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 pub const GOLD_OFFSET: usize = 42;
 pub const TREATIES_OFFSET: usize = 52;
@@ -17,6 +19,8 @@ pub const PRICES_OFFSET: usize = 76;
 const CONTROL_OFFSET: usize = 49;
 
 const BITS_PER_BYTE: i16 = 8;
+const BITS_PER_BYTE_SHIFT: u32 = 3;
+const BIT_IN_BYTE_MASK: i16 = 7;
 
 /// The numbers a European power keeps: taxes, treasury, founding fathers, treaties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,4 +112,19 @@ pub fn is_played_by_a_person(nation_texts: &NationTextTable, nation: i16, reader
         "{reader} reads the record of nation {nation}, before the first"
     );
     nation_texts[nation as usize].control() == NationControl::HUMAN
+}
+
+/// The original's `set_father`: gives a nation a founding father or takes one away. Neither
+/// the nation nor the father is checked: a father past the last changes a bit of whatever
+/// follows the nation's fathers.
+pub fn set_father(nations: &mut NationTable, nation: i16, father: i16, is_given: bool) {
+    let byte_with_the_father = i32::from(father >> BITS_PER_BYTE_SHIFT);
+    let position = field_position::<Nation>(nation, FATHER_BITS_OFFSET) + byte_with_the_father;
+    let father_bit = 1u8 << (father & BIT_IN_BYTE_MASK);
+    let father_bits = table_byte_mut(nations, position, "set_father");
+    if is_given {
+        *father_bits |= father_bit;
+    } else {
+        *father_bits &= !father_bit;
+    }
 }

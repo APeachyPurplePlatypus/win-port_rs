@@ -7,7 +7,7 @@
 use crate::colonist::COLONIST;
 use crate::colony::{Colony, JOBS_OFFSET, SPECIALTIES_OFFSET, WORKPLACES_OFFSET, WORKPLACE_COUNT};
 use crate::colony_facts::{base_building, job_of_building, set_building};
-use crate::game::Game;
+use crate::game::{Game, PendingLandUse};
 use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::teaching::{get_progress, set_progress};
 use crate::unit::{Unit, SPECIALTY_OFFSET};
@@ -218,4 +218,14 @@ pub fn delete_colonist(game: &mut Game, colonist: i16) {
     if game.job_popup_active != 0 && population_left < LEAST_POPULATION_FOR_A_STOCKADE {
         set_building(game, STOCKADE, false);
     }
+}
+
+/// The original's `arm_indians`: notes the square of the colony screen's map that a colonist
+/// is about to be put to work on.
+pub fn arm_indians(game: &mut Game, column: i16, row: i16) {
+    game.pending_land_use = PendingLandUse {
+        is_noted: 1,
+        column,
+        row,
+    };
 }

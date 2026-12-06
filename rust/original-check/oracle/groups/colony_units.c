@@ -266,7 +266,7 @@ static void run_get_icon_cases(void)
  * case does not give is zero.
  * case: for each building the building it is built up into (one signed byte each), the
  *       colony's BUILDING_BIT_BYTE_COUNT bytes of building bits, then the building (16-bit)
- * answer: the routine's result (16-bit); colony_map_status takes no building */
+ * answer: the routine's result (16-bit); only best_building takes the building */
 struct standing_buildings_case {
     signed char greater_buildings[BUILDING_COUNT];
     unsigned char building_bits[BUILDING_BIT_BYTE_COUNT];
@@ -295,13 +295,17 @@ static void run_best_building_cases(void)
         write_i16(best_building(buildings_case.building));
 }
 
-static void run_colony_map_status_cases(void)
+static void run_colony_fact_cases(int (*fact_of_colony)(void))
 {
     struct standing_buildings_case buildings_case;
 
     while (read_standing_buildings_case(&buildings_case))
-        write_i16(colony_map_status());
+        write_i16(fact_of_colony());
 }
+
+static void run_colony_map_status_cases(void) { run_colony_fact_cases(colony_map_status); }
+static void run_colony_max_size_cases(void) { run_colony_fact_cases(colony_max_size); }
+static void run_get_colony_defense_cases(void) { run_colony_fact_cases(get_colony_defense); }
 
 /* The first colony record is current; every byte of it that the case does not give is zero.
  * case: the byte the colony's population holds, the top unit of the colony's square, the
@@ -493,6 +497,8 @@ const struct oracle_runner colony_units_runners[] = {
     { "enemy_is_active", run_enemy_is_active_cases },
     { "best_building", run_best_building_cases },
     { "colony_map_status", run_colony_map_status_cases },
+    { "colony_max_size", run_colony_max_size_cases },
+    { "get_colony_defense", run_get_colony_defense_cases },
     { "guys_at_building", run_guys_at_building_cases },
     { "job_transfer_type", run_job_transfer_type_cases },
     { "delete_colonist", run_delete_colonist_cases },

@@ -352,3 +352,30 @@ pub fn can_see(game: &Game, colony: i16, nation: i16) -> bool {
         field_position::<Colony>(colony, colony::POPULATION_SEEN_OFFSET) + i32::from(nation);
     table_byte(&game.colonies, seen_position, ROUTINE) != 0
 }
+
+const FORT: i16 = 1;
+const FORTRESS: i16 = 2;
+const STOCKADE: i16 = 0;
+
+/// The original's `get_colony_defense`: how many of the stockade, the fort and the fortress
+/// the current colony has.
+pub fn get_colony_defense(game: &Game) -> i16 {
+    let fortifications = [STOCKADE, FORT, FORTRESS];
+    let standing = fortifications
+        .into_iter()
+        .filter(|building| has_building(game, *building) != 0);
+    standing.count() as i16
+}
+
+const LARGEST_COLONY: i16 = 32;
+
+/// The original's `colony_max_size`: how many colonists the current colony may hold, by the
+/// number [`colony_map_status`] gives.
+pub fn colony_max_size(game: &Game) -> i16 {
+    match colony_map_status(game) {
+        1 => 4,
+        2 => 8,
+        3 => 12,
+        _ => LARGEST_COLONY,
+    }
+}

@@ -6,6 +6,7 @@
 pub mod arithmetic;
 pub mod army;
 pub mod building;
+pub mod calendar;
 pub mod cargo;
 pub mod colonist;
 pub mod colony;
@@ -17,6 +18,7 @@ pub mod diplomacy;
 pub mod game;
 pub mod host;
 pub mod icon;
+pub mod independence;
 pub mod map;
 pub mod market;
 pub mod message_arguments;

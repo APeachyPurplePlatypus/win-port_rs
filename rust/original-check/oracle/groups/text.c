@@ -98,6 +98,7 @@ static void run_open_string_cases(void) { run_piece_cases(open_string); }
 static void run_close_string_cases(void) { run_piece_cases(close_string); }
 static void run_period_string_cases(void) { run_piece_cases(period_string); }
 static void run_plus_string_cases(void) { run_piece_cases(plus_string); }
+static void run_minus_string_cases(void) { run_piece_cases(minus_string); }
 
 /* case: the line buffer's LINE_BYTES bytes, the number (16-bit)
  * answer: the line buffer's bytes afterwards */
@@ -156,6 +157,7 @@ const struct oracle_runner text_runners[] = {
     { "close_string", run_close_string_cases },
     { "period_string", run_period_string_cases },
     { "plus_string", run_plus_string_cases },
+    { "minus_string", run_minus_string_cases },
     { "say_number", run_say_number_cases },
     { "say_string", run_say_string_cases },
     { "text_close", run_text_close_cases },

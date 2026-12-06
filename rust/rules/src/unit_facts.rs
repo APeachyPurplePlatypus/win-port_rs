@@ -2,9 +2,11 @@
 
 use crate::arithmetic::max_int_1030_ead6;
 use crate::cargo::{get_cargo, get_cargo_amount, FULL_SLOT_AMOUNT};
+use crate::colony::{self, Colony};
 use crate::game::Game;
 use crate::map::on_map;
 use crate::nation::has_father;
+use crate::record::{field_position, table_byte};
 use crate::unit::{Orders, Unit, UnitKind};
 use crate::unit_type::{unit_type_byte, unit_type_job, HOLDS_OFFSET, MOVES_OFFSET};
 
@@ -136,24 +138,23 @@ pub fn unit_is_active(game: &Game, unit_index: i16) -> bool {
         && can_be_moved_now(game, unit_index)
 }
 
-/// Added to a nation's number, in a byte, for the column the game gives a unit of the
-/// nation that follows a trade route while off the map.
-const OFF_MAP_ROUTE_COLUMN_BASE: u8 = 236;
+/// Added to a nation's number, in a byte, for the column the game gives the nation's units
+/// that are in Europe.
+const EUROPE_COLUMN_BASE: u8 = 236;
 
-fn is_following_route_off_map(unit: &Unit) -> bool {
-    unit.orders() == Orders::TRADE_ROUTE
-        && unit.x() == unit.owner_nation().wrapping_add(OFF_MAP_ROUTE_COLUMN_BASE)
+fn is_in_europe(unit: &Unit) -> bool {
+    unit.x() == unit.owner_nation().wrapping_add(EUROPE_COLUMN_BASE)
 }
 
-/// The original's `unit_special_active`: [`unit_is_active`], which also accepts a unit off
-/// the map that follows a trade route from the column kept for its nation.
+/// The original's `unit_special_active`: [`unit_is_active`], which also accepts a unit in
+/// Europe that follows a trade route.
 pub fn unit_special_active(game: &Game, unit_index: i16) -> bool {
     if !is_unit_number_in_use(game, unit_index) {
         return false;
     }
     let unit = unit_record(game, unit_index);
-    (is_unit_on_map(game, unit) || is_following_route_off_map(unit))
-        && can_be_moved_now(game, unit_index)
+    let is_trading_from_europe = unit.orders() == Orders::TRADE_ROUTE && is_in_europe(unit);
+    (is_unit_on_map(game, unit) || is_trading_from_europe) && can_be_moved_now(game, unit_index)
 }
 
 /// The original's `enemy_is_active`: whether a unit of the nation whose turn it is still has
@@ -215,3 +216,24 @@ pub fn is_horse(game: &Game, unit_index: i16) -> bool {
             | UnitKind::MOUNTED_WARRIORS
     )
 }
+
+/// The number that stands for Europe where a colony's number is asked for.
+pub const EUROPE: i16 = 999;
+
+/// The original's `in_port`: whether a unit is in a colony, or in Europe when the colony's
+/// number is [`EUROPE`].
+pub fn in_port(game: &Game, unit_index: i16, colony: i16) -> bool {
+    const ROUTINE: &str = "in_port";
+
+    let unit = unit_record(game, unit_index);
+    if colony == EUROPE {
+        return is_in_europe(unit);
+    }
+    let colony_x_position = field_position::<Colony>(colony, colony::X_OFFSET);
+    let colony_y_position = field_position::<Colony>(colony, colony::Y_OFFSET);
+    unit.x() == table_byte(&game.colonies, colony_x_position, ROUTINE)
+        && unit.y() == table_byte(&game.colonies, colony_y_position, ROUTINE)
+}
+
+/// The original's `free_galleon`: does nothing. Its body in the 1995 program is empty.
+pub fn free_galleon(_unit_index: i16) {}

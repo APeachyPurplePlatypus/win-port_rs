@@ -97,6 +97,16 @@ pub fn max_int_1060_63f4(first: i16, second: i16) -> i16 {
 
 const SHIFT_COUNT_MASK: u32 = 0x1f;
 
+/// The original's `max_long_1018_b375`: the larger of two 32-bit numbers.
+pub fn max_long_1018_b375(first: i32, second: i32) -> i32 {
+    first.max(second)
+}
+
+/// The original's `min_long_1018_b3a3`: the smaller of two 32-bit numbers.
+pub fn min_long_1018_b3a3(first: i32, second: i32) -> i32 {
+    first.min(second)
+}
+
 /// `value << count` as the original computes it: in a 16-bit register, on a processor that
 /// uses only the low five bits of the count, so counts of 16 to 31 give zero.
 pub fn shift_left_in_sixteen_bits(value: u16, count: i16) -> u16 {

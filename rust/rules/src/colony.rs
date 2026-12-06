@@ -5,6 +5,8 @@ use crate::record::{read_i32, write_i32, Record};
 pub const COLONY_RECORD_BYTES: usize = 202;
 pub const COLONY_TABLE_CAPACITY: usize = 48;
 
+pub const X_OFFSET: usize = 0;
+pub const Y_OFFSET: usize = 1;
 pub const NATION_OFFSET: usize = 26;
 const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.

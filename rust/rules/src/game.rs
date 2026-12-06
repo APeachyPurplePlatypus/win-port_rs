@@ -26,6 +26,7 @@ use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, U
 pub const GAME_HEADER_BYTES: usize = 142;
 
 const GAME_FLAGS_OFFSET: usize = 2;
+const YEAR_OFFSET: usize = 10;
 const TURN_NATION_OFFSET: usize = 20;
 const VIEW_NATION_OFFSET: usize = 22;
 const PLAYER_NATION_OFFSET: usize = 24;
@@ -47,6 +48,10 @@ impl GameHeader {
 
     pub fn is_independence_declared(&self) -> bool {
         read_i16(&self.0, GAME_FLAGS_OFFSET) & INDEPENDENCE_DECLARED_FLAG != 0
+    }
+
+    pub fn year(&self) -> i16 {
+        read_i16(&self.0, YEAR_OFFSET)
     }
 
     /// The nation whose turn it is.
@@ -92,6 +97,24 @@ impl GameHeader {
     }
 }
 
+/// The square of the colony screen's map that a colonist is about to be put to work on,
+/// noted so that a tribe that claims the land can object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingLandUse {
+    /// Non-zero while a square is noted.
+    pub is_noted: i16,
+    pub column: i16,
+    pub row: i16,
+}
+
+impl PendingLandUse {
+    pub const NONE: PendingLandUse = PendingLandUse {
+        is_noted: 0,
+        column: 0,
+        row: 0,
+    };
+}
+
 #[derive(Clone)]
 pub struct Game {
     pub header: GameHeader,
@@ -121,6 +144,7 @@ pub struct Game {
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
     pub found_cargo_amount: i16,
+    pub pending_land_use: PendingLandUse,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
     pub job_popup_active: i16,
     pub message_arguments: MessageArguments,
@@ -161,6 +185,7 @@ impl Game {
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
             job_popup_active: 0,
+            pending_land_use: PendingLandUse::NONE,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
         }

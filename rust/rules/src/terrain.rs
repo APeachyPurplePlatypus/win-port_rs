@@ -24,3 +24,21 @@ pub fn terrain_fix_2(map_mode: i16, terrain: i16) -> i8 {
     };
     seen_kind as i8
 }
+
+const HIGH_GROUND_FLAG: i16 = 0x20;
+const MOUNTAINS_FLAG: i16 = 0x80;
+const MOUNTAINS: i16 = 27;
+const HILLS: i16 = 28;
+
+/// The original's `terrain_type`: the kind of terrain in a map square's terrain byte, with
+/// hills and mountains, which the byte marks by flags, given their own numbers.
+pub fn terrain_type(terrain: i16) -> i16 {
+    if terrain & HIGH_GROUND_FLAG == 0 {
+        return terrain & TERRAIN_KIND_MASK;
+    }
+    if terrain & MOUNTAINS_FLAG != 0 {
+        MOUNTAINS
+    } else {
+        HILLS
+    }
+}
