@@ -1,0 +1,52 @@
+name: rust
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: rust
+    shell: bash
+
+jobs:
+  compare-with-original:
+    # The full check: every ported routine against the original C routine. It needs a C
+    # compiler that can build 32-bit programs, which the Linux runner has once gcc-multilib is in.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the 32-bit C compiler support
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Install the Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - name: Formatting
+        run: cargo fmt --check
+      - name: Lints
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests, including the comparison with the original
+        run: cargo test
+      - name: The call graph is up to date
+        run: python3 port-plan/port_plan.py check
+
+  build-on-other-platforms:
+    # The rules crate builds and passes its own tests on the other two platforms v1.0 supports.
+    # The comparison with the original is left to the Linux job.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - name: Lints
+        run: cargo clippy -p colonization-rules --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test -p colonization-rules
