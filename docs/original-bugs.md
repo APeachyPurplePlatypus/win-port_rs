@@ -54,6 +54,7 @@ Game rules:
 | B18 | `perform_orders_road` | The native alarm for building near a village is tripled at distance 1 because two tests both apply. (Possibly intended.) |
 | B40 | `cargo_holds_free` | Part-filled cargo slots are ignored whenever the unit has any free slot, and the slots and room come out negative when the cargo count is above the unit type's holds. (Reproduced in the port; not marked in the C.) |
 | B41 | `move_rate` | The extra movement a founding father gives is added in one byte, so an allowance of 253 to 255 wraps round to a small number. (Reproduced in the port; not marked in the C.) |
+| B70 | `feature_get` | Only the row is tested, and against the standard map's 72 rows instead of the map's height; the column is not tested at all. A column off the map gives the feature byte of a square in a neighbouring row, and on a map taller than 72 rows the rows from 72 on always read as zero. `map_get` and `site_get` test both against the map's size. The port reads within the plane's own bytes and stops, naming the routine, when the square's byte would be outside them. (Reproduced in the port; the C comment states the row test without marking it.) |
 
 Display and files:
 

@@ -14,6 +14,7 @@ pub mod diplomacy;
 pub mod game;
 pub mod host;
 pub mod map;
+pub mod map_planes;
 pub mod nation;
 pub mod ownership;
 pub mod pioneer;
