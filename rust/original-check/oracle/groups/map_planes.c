@@ -314,15 +314,19 @@ static void run_stack_check_cases(void)
     }
 }
 
-/* case: a stack case, the unit (16-bit)
+/* case: a stack case, the unit, then the width and the height the map is given in place of
+ *       the small map's, the planes staying as they are (16-bit each)
  * answer: the routine's result (16-bit) */
 static void run_get_unit_region_cases(void)
 {
     struct stack_case stack_case;
-    i16 unit;
+    i16 arguments[3];
 
-    while (read_stack_case(&stack_case) && read_exactly(&unit, sizeof unit))
-        write_i16(get_unit_region(unit));
+    while (read_stack_case(&stack_case) && read_exactly(arguments, sizeof arguments)) {
+        g_map_size.w = arguments[1];
+        g_map_size.h = arguments[2];
+        write_i16(get_unit_region(arguments[0]));
+    }
 }
 
 /* case: a stack case, the unit (16-bit)

@@ -695,24 +695,44 @@ fn stack_check_matches_the_original() {
     assert_matches_original("stack_check", &oracle_input, &ported_results);
 }
 
-/// A unit on every square of the small map, one column and row past it, and off the map.
+/// A map as wide as a plane allows, so that columns past 127 are on it.
+const WIDE_MAP: MapSize = MapSize {
+    width: 200,
+    height: 20,
+};
+
+/// A unit on every square of the small map, one column and row past it, and off the map;
+/// then on squares of a wide map in columns past 127, where a column read as a signed byte
+/// would be off the map.
 #[test]
 fn get_unit_region_matches_the_original() {
     const UNIT: i16 = 0;
     const KINDS: [u8; STACK_UNIT_COUNT] = [0; STACK_UNIT_COUNT];
 
-    let coordinates = (0..=8).chain([OFF_MAP]);
+    let small_map_coordinates = (0..=8).chain([OFF_MAP]);
+    let mut squares = Vec::new();
+    for y in small_map_coordinates.clone() {
+        for x in small_map_coordinates.clone() {
+            squares.push((SMALL_MAP_WITH_PLACES, x, y));
+        }
+    }
+    for y in 1..WIDE_MAP.height as u8 {
+        for x in (128..WIDE_MAP.width as u8).step_by(7) {
+            squares.push((WIDE_MAP, x, y));
+        }
+    }
+
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
-    for y in coordinates.clone() {
-        for x in coordinates.clone() {
-            let mut case = stack_case(KINDS, 0, &[]);
-            case.units[UNIT as usize].x = x;
-            case.units[UNIT as usize].y = y;
-            oracle_input.extend(case.oracle_input());
-            extend_with_i16s(&mut oracle_input, &[UNIT]);
-            extend_with_i16s(&mut ported_results, &[get_unit_region(&case.game(), UNIT)]);
-        }
+    for (map_size, x, y) in squares {
+        let mut case = stack_case(KINDS, 0, &[]);
+        case.units[UNIT as usize].x = x;
+        case.units[UNIT as usize].y = y;
+        oracle_input.extend(case.oracle_input());
+        extend_with_i16s(&mut oracle_input, &[UNIT, map_size.width, map_size.height]);
+        let mut game = case.game();
+        game.map_size = map_size;
+        extend_with_i16s(&mut ported_results, &[get_unit_region(&game, UNIT)]);
     }
     assert_matches_original("get_unit_region", &oracle_input, &ported_results);
 }
