@@ -31,6 +31,8 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
   - `rust/rules`: the game rules. No dependencies, no operating-system calls.
   - `rust/original-check`: runs ported routines beside the original C routines and compares
     the results (rule 9).
+  - `rust/port-plan`: `port_plan.py` and the call graph it writes: which original routine
+    depends on which, what is ported, and what is ready to port next.
 
 ## Rules
 
@@ -93,8 +95,12 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
 6. A whole recorded game compared with the original at every turn boundary. That comparison,
    passing, is v1.0.
 
-Take the cheapest open item of the current step. Small commits, one routine or one closely
-tied group each.
+Within steps 2 and 3, `python3 rust/port-plan/port_plan.py ready` lists the routines whose
+dependencies are all ported, the ones most other routines wait on first, each with what it
+needs from the host layer. Port from the top of that list. A routine counts as ported when
+`rust/rules` has a public function of its name, so the list updates itself.
+
+Small commits, one routine or one closely tied group each.
 
 ## Decisions made
 
@@ -128,7 +134,9 @@ The code must be understandable with every comment deleted. Work in this order.
    public item. No commented-out code, no banners, no change notes.
 
 Errors fail loudly and say which value was wrong. Configuration lives in one named place.
-`cargo fmt` and `cargo clippy --all-targets` are clean before a commit.
+`cargo fmt` and `cargo clippy --all-targets` are clean before a commit. The `rust` workflow
+runs both, the tests and the comparison with the original on every pull request, and builds
+the rules on Windows and macOS.
 
 ## Publishing
 
