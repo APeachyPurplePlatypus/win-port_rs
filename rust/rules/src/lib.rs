@@ -3,6 +3,7 @@
 //! Nothing in this crate talks to the operating system. A routine that the original let
 //! open a message box or read the clock asks its caller for a trait from [`host`] instead.
 
+pub mod arithmetic;
 pub mod cargo;
 pub mod colony;
 pub mod current;
