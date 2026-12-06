@@ -4,7 +4,9 @@
 //! open a message box or read the clock asks its caller for a trait from [`host`] instead.
 
 pub mod cargo;
+pub mod colonist;
 pub mod colony;
+pub mod combat_strength;
 pub mod current;
 pub mod diplomacy;
 pub mod game;
@@ -17,6 +19,9 @@ pub mod random;
 pub mod record;
 pub mod settlement;
 pub mod tribe;
+pub mod tribe_reach;
 pub mod unit;
 pub mod unit_chain;
+pub mod unit_facts;
 pub mod unit_table;
+pub mod unit_type;
