@@ -13,9 +13,9 @@
 //! not with the 1995 library itself.
 
 use colonization_rules::text::{
-    close_string, colon_string, comma_string, open_string, percent_string, period_string,
-    plus_string, say_number, say_string, space_string, strings, text_close, TextPool,
-    BEYOND_COUNT_TEXT_BYTES,
+    close_string, colon_string, comma_string, minus_string, open_string, percent_string,
+    period_string, plus_string, say_number, say_string, space_string, strings, text_close,
+    TextPool, BEYOND_COUNT_TEXT_BYTES,
 };
 use original_check::assert_matches_original;
 
@@ -221,6 +221,11 @@ fn period_string_matches_the_original() {
 #[test]
 fn plus_string_matches_the_original() {
     assert_piece_matches("plus_string", 1, plus_string);
+}
+
+#[test]
+fn minus_string_matches_the_original() {
+    assert_piece_matches("minus_string", 1, minus_string);
 }
 
 /// A minus sign and five digits.

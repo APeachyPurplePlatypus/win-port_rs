@@ -7,7 +7,8 @@ use colonization_rules::cargo::{stow_cargo, unload_cargo};
 use colonization_rules::colonist::job_index;
 use colonization_rules::colony::COLONY_RECORD_BYTES;
 use colonization_rules::colony_facts::{
-    best_building, building_level, can_see, colony_map_status, BUILDING_COUNT,
+    best_building, building_level, can_see, colony_map_status, colony_max_size, get_colony_defense,
+    BUILDING_COUNT,
 };
 use colonization_rules::colony_people::{
     delete_colonist, guys_at_building, job_count, job_transfer_type,
@@ -759,9 +760,9 @@ fn a_soldier_working_inside_has_no_picture() {
 /// A colony's six bytes of building bits.
 type BuildingBits = [u8; 6];
 
-/// No building, every building, a scattering, and the second and third town halls alone,
-/// together and with the first.
-const BUILDING_BIT_SETS: [BuildingBits; 7] = [
+/// No building, every building, a scattering, the second and third town halls alone,
+/// together and with the first, and one, two and all three fortifications.
+const BUILDING_BIT_SETS: [BuildingBits; 11] = [
     [0; 6],
     [0xff; 6],
     [0xa5, 0x3c, 0x5a, 0xc3, 0x0f, 0xf0],
@@ -769,6 +770,10 @@ const BUILDING_BIT_SETS: [BuildingBits; 7] = [
     [0x00, 0x08, 0, 0, 0, 0],
     [0x00, 0x0c, 0, 0, 0, 0],
     [0x00, 0x0e, 0, 0, 0, 0],
+    [0x01, 0, 0, 0, 0, 0],
+    [0x04, 0, 0, 0, 0, 0],
+    [0x05, 0, 0, 0, 0, 0],
+    [0x07, 0, 0, 0, 0, 0],
 ];
 
 /// A game whose first colony is the one last asked for and has the given buildings.
@@ -817,10 +822,10 @@ fn best_building_matches_the_original() {
     assert_matches_original("best_building", &oracle_input, &ported_results);
 }
 
-/// Each arrangement with each set of buildings standing, which between them give no, one
-/// and two town halls past the first and lines that go on past the third.
-#[test]
-fn colony_map_status_matches_the_original() {
+/// Each arrangement with each set of buildings standing. Between them they give no, one and
+/// two town halls past the first, lines that go on past the third, and each number of
+/// fortifications.
+fn assert_colony_fact_matches(routine: &str, fact_of_colony: fn(&Game) -> i16) {
     const BUILDING_NOT_USED: i16 = 0;
 
     let mut oracle_input = Vec::new();
@@ -833,10 +838,27 @@ fn colony_map_status_matches_the_original() {
                 &building_bits,
                 BUILDING_NOT_USED,
             ));
-            extend_with_i16s(&mut ported_results, &[colony_map_status(&game)]);
+            extend_with_i16s(&mut ported_results, &[fact_of_colony(&game)]);
         }
     }
-    assert_matches_original("colony_map_status", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn colony_map_status_matches_the_original() {
+    assert_colony_fact_matches("colony_map_status", colony_map_status);
+}
+
+/// `colony_map_status` never gives the number for the smallest size, so that size is not
+/// compared.
+#[test]
+fn colony_max_size_matches_the_original() {
+    assert_colony_fact_matches("colony_max_size", colony_max_size);
+}
+
+#[test]
+fn get_colony_defense_matches_the_original() {
+    assert_colony_fact_matches("get_colony_defense", get_colony_defense);
 }
 
 const COLONY_JOB_COUNT: usize = 32;

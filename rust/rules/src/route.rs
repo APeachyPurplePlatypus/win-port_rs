@@ -121,3 +121,20 @@ pub fn set_unit_route(units: &mut UnitTable, unit_index: i16, route: i16) {
     let shared_byte = table_byte_mut(&mut units.records, position, "set_unit_route");
     *shared_byte = (*shared_byte & DESTINATION_MASK) | (route as u8 & ROUTE_MASK);
 }
+
+const LOW_HALF_MASK: u8 = 0x0f;
+const HIGH_HALF_MASK: u8 = 0xf0;
+
+/// The original's `set_num_orders`: records how many orders one of the current stop's two
+/// lists holds. A count past 15 is cut to its low four bits.
+pub fn set_num_orders(game: &mut Game, orders: StopOrders, count: i16) {
+    let position = game
+        .current
+        .route_stop_position
+        .wrapping_add(STOP_ORDER_COUNTS_OFFSET);
+    let counts = table_byte_mut(&mut game.routes, i32::from(position), "set_num_orders");
+    *counts = match orders {
+        StopOrders::HighHalf => (*counts & LOW_HALF_MASK) | (count << ORDER_COUNT_BITS) as u8,
+        StopOrders::LowHalf => (*counts & HIGH_HALF_MASK) | (count as u8 & LOW_HALF_MASK),
+    };
+}

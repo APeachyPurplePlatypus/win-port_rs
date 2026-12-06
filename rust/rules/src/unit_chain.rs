@@ -6,6 +6,7 @@
 use crate::game::Game;
 use crate::unit_facts::{is_colonist, is_ship};
 use crate::unit_table::UnitTable;
+use crate::unit_type::{unit_type_byte, HOLDS_OFFSET};
 
 const NO_UNIT: i16 = -1;
 
@@ -84,4 +85,29 @@ pub fn any_ship_in_stack(units: &UnitTable, unit_index: i16) -> bool {
         current_unit = next_unit(units, current_unit);
     }
     false
+}
+
+/// The original's `nth_noncarrier_in_chain`: the unit that is number `number`, counted from
+/// zero and from the top, among the units on a unit's square whose kind has no cargo slots;
+/// -1 when the square has fewer.
+pub fn nth_noncarrier_in_chain(game: &Game, unit_index: i16, number: i16) -> i16 {
+    let mut noncarriers_passed: i16 = 0;
+    let mut current_unit = top_unit(&game.units, unit_index);
+    while current_unit >= 0 {
+        let kind = game.units.records[current_unit as usize].kind();
+        let slots_of_kind = unit_type_byte(
+            &game.unit_types,
+            kind,
+            HOLDS_OFFSET,
+            "nth_noncarrier_in_chain",
+        );
+        if slots_of_kind == 0 {
+            if noncarriers_passed == number {
+                return current_unit;
+            }
+            noncarriers_passed = noncarriers_passed.wrapping_add(1);
+        }
+        current_unit = next_unit(&game.units, current_unit);
+    }
+    NO_UNIT
 }

@@ -4,7 +4,8 @@ use crate::colonist::{colonist_icon, COLONIST, COLONIST_FROM_DOCKS, DRAGOON, SOL
 use crate::colony_people::{get_job, get_specialty};
 use crate::game::Game;
 use crate::unit::{Specialty, UnitKind};
-use crate::unit_chain::nth_unit_with_job;
+use crate::unit_chain::{next_unit, nth_unit_with_job, top_unit};
+use crate::unit_facts::is_ship;
 use crate::unit_type::{unit_type_byte, ICON_OFFSET};
 
 const WEAKENED_ARTILLERY_ICON: i16 = 0x42;
@@ -122,4 +123,38 @@ pub fn get_icon(game: &Game, person_number: i16) -> i16 {
         UNTRAINED_FOR_JOB_ICON_BASE
     };
     job.wrapping_add(icon_base)
+}
+
+/// What [`pick_ship_in_chain`] finds: the unit that stands for a square and its picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShownUnit {
+    pub unit_index: i16,
+    pub icon: i16,
+}
+
+fn first_ship_on_square(game: &Game, unit_index: i16) -> Option<i16> {
+    let mut current_unit = top_unit(&game.units, unit_index);
+    while current_unit >= 0 {
+        if is_ship(game.units.records[current_unit as usize].kind()) {
+            return Some(current_unit);
+        }
+        current_unit = next_unit(&game.units, current_unit);
+    }
+    None
+}
+
+/// The original's `pick_ship_in_chain`: the unit to show for a unit's square and its
+/// picture: the unit itself, or, when a ship is wanted, the first ship on the square from
+/// the top if there is one. The original hands the unit back through a pointer.
+pub fn pick_ship_in_chain(game: &Game, unit_index: i16, is_ship_wanted: bool) -> ShownUnit {
+    let ship = if is_ship_wanted {
+        first_ship_on_square(game, unit_index)
+    } else {
+        None
+    };
+    let shown_unit = ship.unwrap_or(unit_index);
+    ShownUnit {
+        unit_index: shown_unit,
+        icon: unit_icon(game, shown_unit),
+    }
 }
