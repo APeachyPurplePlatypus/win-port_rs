@@ -5,6 +5,7 @@ use crate::colony_facts::{JobOfBuildingTable, BUILDING_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::map::MapSize;
+use crate::map_planes::MapPlanes;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::random::RandomGenerator;
 use crate::record::read_i16;
@@ -51,6 +52,7 @@ impl GameHeader {
 pub struct Game {
     pub header: GameHeader,
     pub map_size: MapSize,
+    pub map_planes: MapPlanes,
     pub map_mode: i16,
     pub units: UnitTable,
     pub unit_types: UnitTypeTable,
@@ -77,6 +79,7 @@ impl Game {
                 width: 0,
                 height: 0,
             },
+            map_planes: MapPlanes::empty(),
             map_mode: 0,
             units: UnitTable::empty(),
             unit_types: [UnitType::BLANK; UNIT_TYPE_COUNT],
