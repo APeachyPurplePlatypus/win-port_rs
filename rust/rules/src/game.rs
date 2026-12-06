@@ -7,6 +7,7 @@ use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_N
 use crate::random::RandomGenerator;
 use crate::record::read_i16;
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
+use crate::text::TextPool;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 
@@ -54,6 +55,7 @@ pub struct Game {
     pub settlements: SettlementTable,
     pub random: RandomGenerator,
     pub current: CurrentRecords,
+    pub text_pool: TextPool,
 }
 
 impl Game {
@@ -73,6 +75,7 @@ impl Game {
             settlements: [Settlement::BLANK; SETTLEMENT_TABLE_CAPACITY],
             random: RandomGenerator::seeded_with(0),
             current: CurrentRecords::NONE_CHOSEN,
+            text_pool: TextPool::empty(),
         }
     }
 }

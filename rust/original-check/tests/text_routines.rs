@@ -1,0 +1,323 @@
+//! The routines that fetch a stored text and build a line of text give the same results as
+//! the original ones.
+//!
+//! The pool, the text for a number past the count and the line buffers are filled by the
+//! cases themselves, never with the game's own texts. Cases in which the original would read
+//! or write outside the bytes it was given are left out of the comparison: the port refuses
+//! those, which the tests at the end show, and what the original does there depends on what
+//! lies beside the buffer.
+//!
+//! The original routines call two routines of the 1995 runtime library, one that appends a
+//! text and one that writes an int in decimal. The oracle links stand-ins for them, so these
+//! comparisons show that the port agrees with the game's routines on top of those stand-ins,
+//! not with the 1995 library itself.
+
+use colonization_rules::text::{
+    close_string, colon_string, comma_string, open_string, percent_string, say_number,
+    space_string, strings, text_close, TextPool, BEYOND_COUNT_TEXT_BYTES,
+};
+use original_check::assert_matches_original;
+
+/// The pool size the oracle's `strings` runner reads with each case.
+const POOL_BYTES: usize = 32;
+const ANSWER_FROM_BEYOND_COUNT_TEXT: i16 = -1;
+
+/// A pool whose bytes all differ and are not zero, except for a terminator at each of
+/// `terminator_positions`.
+fn pool_with_terminators_at(terminator_positions: &[usize]) -> Vec<u8> {
+    let mut pool: Vec<u8> = (0..POOL_BYTES).map(|position| position as u8 + 1).collect();
+    for position in terminator_positions {
+        pool[*position] = 0;
+    }
+    pool
+}
+
+struct StringsCase {
+    pool: TextPool,
+    number: i16,
+}
+
+impl StringsCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut input = self.pool.bytes.clone();
+        input.extend(self.pool.count.to_le_bytes());
+        input.extend(self.pool.beyond_count_text);
+        input.extend(self.number.to_le_bytes());
+        input
+    }
+
+    fn ported_result(&self) -> Vec<u8> {
+        let text = strings(&self.pool, self.number);
+
+        let pool_addresses = self.pool.bytes.as_ptr_range();
+        let start_in_pool = if pool_addresses.contains(&text.as_ptr()) {
+            (text.as_ptr() as usize - pool_addresses.start as usize) as i16
+        } else {
+            ANSWER_FROM_BEYOND_COUNT_TEXT
+        };
+        let mut result = Vec::new();
+        result.extend(start_in_pool.to_le_bytes());
+        result.extend((text.len() as i16).to_le_bytes());
+        result.extend(text);
+        result.resize(2 + 2 + POOL_BYTES, 0);
+        result
+    }
+}
+
+/// Every count from below zero to past the texts the pool holds, with every number that
+/// either is past the count or names a text that ends inside the pool. That includes the
+/// number equal to the count (B60) and negative numbers above a negative count.
+///
+/// Left out: a negative number not above the count. The 1995 program steps over 65,536 minus
+/// that many texts and the 32-bit oracle over four thousand million; both leave the pool.
+/// Also left out: a number that steps past the last terminator in the pool.
+fn strings_cases() -> Vec<StringsCase> {
+    /// Texts of several lengths, empty texts side by side, one text filling the pool, and
+    /// the pool's first byte a terminator. Each ends with a terminator in the last byte.
+    const TERMINATOR_LAYOUTS: [&[usize]; 4] = [
+        &[3, 4, 10, 31],
+        &[0, 1, 2, 31],
+        &[31],
+        &[5, 11, 17, 23, 29, 30, 31],
+    ];
+    /// An empty text, a full one, and one with a second terminator inside it.
+    const BEYOND_COUNT_TEXTS: [[u8; BEYOND_COUNT_TEXT_BYTES]; 3] = [
+        [0, 0x91, 0x92, 0x93, 0x94],
+        [0xa1, 0xa2, 0xa3, 0xa4, 0],
+        [0xb1, 0xb2, 0, 0xb3, 0],
+    ];
+
+    let mut cases = Vec::new();
+    for terminator_positions in TERMINATOR_LAYOUTS {
+        let texts_in_pool = terminator_positions.len() as i16;
+        for beyond_count_text in BEYOND_COUNT_TEXTS {
+            for count in -3..=texts_in_pool + 1 {
+                for number in -4..=texts_in_pool + 3 {
+                    let is_past_count = number > count;
+                    let names_text_in_pool = (0..texts_in_pool).contains(&number);
+                    if !is_past_count && !names_text_in_pool {
+                        continue;
+                    }
+                    cases.push(StringsCase {
+                        pool: TextPool {
+                            bytes: pool_with_terminators_at(terminator_positions),
+                            count,
+                            beyond_count_text,
+                        },
+                        number,
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn strings_matches_the_original() {
+    let cases = strings_cases();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(StringsCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(StringsCase::ported_result).collect();
+    assert_matches_original("strings", &oracle_input, &ported_results);
+}
+
+/// The line buffer size the oracle's line runners read with each case.
+const LINE_BYTES: usize = 24;
+
+type Line = [u8; LINE_BYTES];
+
+/// What a line buffer holds after the terminator of its text.
+#[derive(Clone, Copy)]
+enum AfterText {
+    /// Bytes that all differ and are not zero, so a write past the new terminator shows.
+    DistinctBytes,
+    Zeros,
+    /// Distinct bytes with one more terminator in the buffer's last byte.
+    SecondTerminator,
+}
+
+const AFTER_TEXTS: [AfterText; 3] = [
+    AfterText::DistinctBytes,
+    AfterText::Zeros,
+    AfterText::SecondTerminator,
+];
+
+/// A line buffer holding a text of `text_length` bytes that all differ.
+fn line_holding(text_length: usize, after_text: AfterText) -> Line {
+    const FIRST_BYTE_AFTER_TEXT: u8 = 0x80;
+
+    let mut line: Line = std::array::from_fn(|position| match after_text {
+        _ if position < text_length => position as u8 + 1,
+        AfterText::Zeros => 0,
+        _ => FIRST_BYTE_AFTER_TEXT + position as u8,
+    });
+    line[text_length] = 0;
+    if matches!(after_text, AfterText::SecondTerminator) {
+        line[LINE_BYTES - 1] = 0;
+    }
+    line
+}
+
+/// Every line a piece of `piece_length` bytes still fits: each text length from empty to
+/// the longest that leaves room, with each kind of content after the text.
+///
+/// Left out: longer texts, where the original writes past the buffer.
+fn lines_with_room_for(piece_length: usize) -> Vec<Line> {
+    let longest_text = LINE_BYTES - 1 - piece_length;
+    let mut lines = Vec::new();
+    for text_length in 0..=longest_text {
+        lines.extend(AFTER_TEXTS.map(|after_text| line_holding(text_length, after_text)));
+    }
+    lines
+}
+
+fn assert_piece_matches(routine: &str, piece_length: usize, add_piece: fn(&mut [u8])) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for mut line in lines_with_room_for(piece_length) {
+        oracle_input.extend(line);
+        add_piece(&mut line);
+        ported_results.extend(line);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn space_string_matches_the_original() {
+    assert_piece_matches("space_string", 1, space_string);
+}
+
+#[test]
+fn comma_string_matches_the_original() {
+    assert_piece_matches("comma_string", 2, comma_string);
+}
+
+#[test]
+fn colon_string_matches_the_original() {
+    assert_piece_matches("colon_string", 2, colon_string);
+}
+
+#[test]
+fn percent_string_matches_the_original() {
+    assert_piece_matches("percent_string", 1, percent_string);
+}
+
+#[test]
+fn open_string_matches_the_original() {
+    assert_piece_matches("open_string", 1, open_string);
+}
+
+#[test]
+fn close_string_matches_the_original() {
+    assert_piece_matches("close_string", 1, close_string);
+}
+
+/// A minus sign and five digits.
+const LONGEST_NUMBER_LENGTH: usize = 6;
+
+/// Every 16-bit number added to one short text, then numbers of every length and sign added
+/// to every line that has room for the longest number. Nothing is left out for width: the
+/// routine takes a 16-bit int and does no arithmetic on it before the library call.
+fn say_number_cases() -> Vec<(Line, i16)> {
+    const SHORT_TEXT_LENGTH: usize = 3;
+    const NUMBERS_OF_EVERY_LENGTH: [i16; 14] = [
+        0,
+        9,
+        10,
+        99,
+        100,
+        999,
+        1000,
+        9999,
+        10000,
+        i16::MAX,
+        -1,
+        -10,
+        -9999,
+        i16::MIN,
+    ];
+
+    let short_line = line_holding(SHORT_TEXT_LENGTH, AfterText::DistinctBytes);
+    let mut cases: Vec<(Line, i16)> = (i16::MIN..=i16::MAX)
+        .map(|number| (short_line, number))
+        .collect();
+    for line in lines_with_room_for(LONGEST_NUMBER_LENGTH) {
+        cases.extend(NUMBERS_OF_EVERY_LENGTH.map(|number| (line, number)));
+    }
+    cases
+}
+
+#[test]
+fn say_number_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (mut line, number) in say_number_cases() {
+        oracle_input.extend(line);
+        oracle_input.extend(number.to_le_bytes());
+        say_number(&mut line, number);
+        ported_results.extend(line);
+    }
+    assert_matches_original("say_number", &oracle_input, &ported_results);
+}
+
+/// `text_close` takes nothing and changes nothing, so the comparison can only show that both
+/// return: each side answers a case's one byte after its call.
+#[test]
+fn text_close_matches_the_original() {
+    let markers = [0x5a, 0xa5];
+    let mut ported_results = Vec::new();
+    for marker in markers {
+        text_close();
+        ported_results.push(marker);
+    }
+    assert_matches_original("text_close", &markers, &ported_results);
+}
+
+fn pool_of_two_texts(count: i16) -> TextPool {
+    TextPool {
+        bytes: pool_with_terminators_at(&[3, 9]),
+        count,
+        beyond_count_text: [0; BEYOND_COUNT_TEXT_BYTES],
+    }
+}
+
+#[test]
+#[should_panic(expected = "strings finds no end")]
+fn strings_refuses_to_read_past_the_pool() {
+    strings(&pool_of_two_texts(2), 2);
+}
+
+#[test]
+#[should_panic(expected = "strings finds no end")]
+fn strings_refuses_a_negative_number_not_above_the_count() {
+    strings(&pool_of_two_texts(-1), -1);
+}
+
+#[test]
+#[should_panic(expected = "strings finds no end")]
+fn strings_refuses_a_beyond_count_text_without_a_terminator() {
+    let mut pool = pool_of_two_texts(2);
+    pool.beyond_count_text = [1; BEYOND_COUNT_TEXT_BYTES];
+    strings(&pool, 3);
+}
+
+#[test]
+#[should_panic(expected = "comma_string would write byte 24")]
+fn a_piece_that_does_not_fit_the_line_is_refused() {
+    let mut line = line_holding(LINE_BYTES - 2, AfterText::DistinctBytes);
+    comma_string(&mut line);
+}
+
+#[test]
+#[should_panic(expected = "say_number would write byte 24")]
+fn a_number_that_does_not_fit_the_line_is_refused() {
+    let mut line = line_holding(LINE_BYTES - 3, AfterText::Zeros);
+    say_number(&mut line, 100);
+}
+
+#[test]
+#[should_panic(expected = "space_string finds no end")]
+fn a_line_without_a_terminator_is_refused() {
+    let mut line = [1; LINE_BYTES];
+    space_string(&mut line);
+}
