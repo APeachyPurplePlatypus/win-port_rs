@@ -111,3 +111,13 @@ pub fn get_num_orders(game: &Game, orders: StopOrders) -> i16 {
         StopOrders::LowHalf => i16::from(counts) & ORDER_COUNT_MASK,
     }
 }
+
+const DESTINATION_MASK: u8 = 0xf0;
+
+/// The original's `set_unit_route`: puts a unit on a trade route, leaving its destination
+/// as it was.
+pub fn set_unit_route(units: &mut UnitTable, unit_index: i16, route: i16) {
+    let position = field_position::<Unit>(unit_index, ROUTE_OFFSET);
+    let shared_byte = table_byte_mut(&mut units.records, position, "set_unit_route");
+    *shared_byte = (*shared_byte & DESTINATION_MASK) | (route as u8 & ROUTE_MASK);
+}

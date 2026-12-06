@@ -7,6 +7,8 @@ pub const BUILDING_RECORD_BYTES: usize = 12;
 
 /// The number of the stored text that names the building.
 pub const NAME_OFFSET: usize = 0;
+/// A signed byte: the building this one is built up from, negative for a first building.
+pub const LESSER_BUILDING_OFFSET: usize = 3;
 /// A signed byte: the tools the building costs, in tens.
 pub const TOOLS_OFFSET: usize = 7;
 pub const HAMMERS_OFFSET: usize = 10;

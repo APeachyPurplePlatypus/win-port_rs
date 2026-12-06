@@ -14,7 +14,7 @@ pub const CARGO_OFFSET: usize = 13;
 /// a native unit's turn stamp.
 pub const HOLD_OFFSET: usize = 16;
 const TOOLS_OFFSET: usize = HOLD_OFFSET + 5;
-const SPECIALTY_OFFSET: usize = 23;
+pub const SPECIALTY_OFFSET: usize = 23;
 /// The byte whose low half `get_unit_route` reads as a trade route: the specialty byte.
 pub const ROUTE_OFFSET: usize = SPECIALTY_OFFSET;
 const UNIT_ABOVE_OFFSET: usize = 24;

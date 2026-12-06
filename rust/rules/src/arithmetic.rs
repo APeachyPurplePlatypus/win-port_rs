@@ -117,6 +117,11 @@ pub fn swap_word_identity(word: i16) -> i16 {
     word
 }
 
+/// The original's `swap`: exchanges two numbers.
+pub fn swap(first: &mut i16, second: &mut i16) {
+    std::mem::swap(first, second);
+}
+
 /// The original's `xy_dist`: how far apart two squares are when a diagonal step counts as one
 /// and a half: the longer of the two offsets plus half the shorter, rounded down.
 ///

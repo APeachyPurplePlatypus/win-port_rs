@@ -17,6 +17,13 @@ pub const BUILDING_COUNT: i16 = 42;
 /// files.
 pub type JobOfBuildingTable = [u8; BUILDING_COUNT as usize];
 
+/// How many jobs are worked in a building.
+pub const BUILDING_JOB_COUNT: i16 = 19;
+
+/// One signed byte per job worked in a building: the first building it is worked in. The
+/// values come from the game's own files.
+pub type BuildingOfJobTable = [u8; BUILDING_JOB_COUNT as usize];
+
 const STORAGE_WITHOUT_WAREHOUSE: i16 = 100;
 const STORAGE_PER_WAREHOUSE_LEVEL: i16 = 100;
 
@@ -239,3 +246,47 @@ fn raised_to_least_unit_hammers(hammers: i16) -> i16 {
 
 /// The original's `reset_colony`: does nothing. Its body in the 1995 program is empty.
 pub fn reset_colony() {}
+
+/// The original's `has_building`: [`colony_has_building`] for the colony number the game
+/// was last asked to make current, which is used unchecked even when the game settled on
+/// another colony's record.
+pub fn has_building(game: &Game, building: i16) -> i16 {
+    colony_has_building(game, game.current.colony_requested, building)
+}
+
+/// The original's `base_building`: the first building of the line a building belongs to,
+/// found by stepping down through the buildings it is built up from. A negative building is
+/// handed back unchanged.
+pub fn base_building(game: &Game, building: i16) -> i16 {
+    if building < 0 {
+        return building;
+    }
+    let mut current_building = building;
+    loop {
+        let position =
+            field_position::<Building>(current_building, building::LESSER_BUILDING_OFFSET);
+        let lesser_building = table_byte(&game.buildings, position, "base_building") as i8;
+        if lesser_building < 0 {
+            return current_building;
+        }
+        current_building = i16::from(lesser_building);
+    }
+}
+
+const NO_BUILDING: i16 = -1;
+
+/// The original's `building_of_job`: the first building a job is worked in, -1 for a job
+/// worked elsewhere.
+///
+/// Panics for a negative job: the original would read whatever lies before its table, and
+/// no routine has been shown to ask for one.
+pub fn building_of_job(buildings_of_jobs: &BuildingOfJobTable, job: i16) -> i16 {
+    if job >= BUILDING_JOB_COUNT {
+        return NO_BUILDING;
+    }
+    assert!(
+        job >= 0,
+        "building_of_job reads entry {job} of a table that holds {BUILDING_JOB_COUNT}"
+    );
+    i16::from(buildings_of_jobs[job as usize] as i8)
+}

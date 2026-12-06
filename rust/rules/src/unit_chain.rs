@@ -4,7 +4,7 @@
 //! routine here hands such an index back unchanged, as the original does.
 
 use crate::game::Game;
-use crate::unit_facts::is_colonist;
+use crate::unit_facts::{is_colonist, is_ship};
 use crate::unit_table::UnitTable;
 
 const NO_UNIT: i16 = -1;
@@ -72,4 +72,16 @@ pub fn guy_number_of_unit(game: &Game, sought_unit: i16) -> i16 {
         unit_index = next_unit(&game.units, unit_index);
     }
     guy_number
+}
+
+/// The original's `any_ship_in_stack`: whether any unit on a unit's square is a ship.
+pub fn any_ship_in_stack(units: &UnitTable, unit_index: i16) -> bool {
+    let mut current_unit = top_unit(units, unit_index);
+    while current_unit >= 0 {
+        if is_ship(units.records[current_unit as usize].kind()) {
+            return true;
+        }
+        current_unit = next_unit(units, current_unit);
+    }
+    false
 }
