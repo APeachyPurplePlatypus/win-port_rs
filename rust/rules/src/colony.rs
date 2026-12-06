@@ -6,6 +6,9 @@ pub const COLONY_RECORD_BYTES: usize = 202;
 pub const COLONY_TABLE_CAPACITY: usize = 48;
 
 const NATION_OFFSET: usize = 26;
+/// One bit per building the colony has, numbered from the low bit of the first byte.
+pub const BUILDING_BITS_OFFSET: usize = 132;
+const WAREHOUSE_LEVEL_OFFSET: usize = 149;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Colony(pub [u8; COLONY_RECORD_BYTES]);
@@ -29,6 +32,10 @@ impl Colony {
 
     pub fn nation(&self) -> u8 {
         self.0[NATION_OFFSET]
+    }
+
+    pub fn warehouse_level(&self) -> u8 {
+        self.0[WAREHOUSE_LEVEL_OFFSET]
     }
 }
 

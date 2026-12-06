@@ -29,6 +29,15 @@ pub struct CurrentRecords {
     pub settlement_record: usize,
     /// The European power last asked for. The original does not check it.
     pub nation: i16,
+    /// The trade route last asked for. The original does not check it.
+    pub route: i16,
+    /// Where the current route's record starts, in bytes from the start of the route table,
+    /// modulo 65536 as the original's 16-bit pointer arithmetic leaves it.
+    pub route_record_position: u16,
+    /// The stop of a trade route last asked for. The original does not check it.
+    pub route_stop: i16,
+    /// Where the current stop's entry starts, counted as `route_record_position` is.
+    pub route_stop_position: u16,
 }
 
 impl CurrentRecords {
@@ -43,6 +52,10 @@ impl CurrentRecords {
         settlement_requested: 0,
         settlement_record: FALLBACK_RECORD,
         nation: 0,
+        route: 0,
+        route_record_position: 0,
+        route_stop: 0,
+        route_stop_position: 0,
     };
 }
 

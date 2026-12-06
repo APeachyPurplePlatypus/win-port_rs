@@ -5,6 +5,7 @@
 
 pub mod cargo;
 pub mod colony;
+pub mod colony_facts;
 pub mod current;
 pub mod diplomacy;
 pub mod game;
@@ -15,7 +16,10 @@ pub mod ownership;
 pub mod pioneer;
 pub mod random;
 pub mod record;
+pub mod route;
 pub mod settlement;
+pub mod terrain;
+pub mod treasury;
 pub mod tribe;
 pub mod unit;
 pub mod unit_chain;

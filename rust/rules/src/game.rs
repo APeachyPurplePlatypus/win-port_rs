@@ -1,11 +1,13 @@
 //! The whole state of one game: the original's global data as a single value.
 
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
+use crate::colony_facts::{JobOfBuildingTable, BUILDING_COUNT};
 use crate::current::CurrentRecords;
 use crate::map::MapSize;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::random::RandomGenerator;
 use crate::record::read_i16;
+use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
@@ -46,12 +48,15 @@ impl GameHeader {
 pub struct Game {
     pub header: GameHeader,
     pub map_size: MapSize,
+    pub map_mode: i16,
     pub units: UnitTable,
     pub colonies: ColonyTable,
     pub nations: NationTable,
     pub nation_texts: NationTextTable,
     pub tribes: TribeTable,
     pub settlements: SettlementTable,
+    pub routes: RouteTable,
+    pub job_of_building: JobOfBuildingTable,
     pub random: RandomGenerator,
     pub current: CurrentRecords,
 }
@@ -65,12 +70,15 @@ impl Game {
                 width: 0,
                 height: 0,
             },
+            map_mode: 0,
             units: UnitTable::empty(),
             colonies: [Colony::BLANK; COLONY_TABLE_CAPACITY],
             nations: [Nation::BLANK; EUROPEAN_NATION_COUNT as usize],
             nation_texts: [NationText::BLANK; EUROPEAN_NATION_COUNT as usize],
             tribes: [Tribe::BLANK; TRIBE_COUNT],
             settlements: [Settlement::BLANK; SETTLEMENT_TABLE_CAPACITY],
+            routes: [Route::BLANK; ROUTE_TABLE_CAPACITY],
+            job_of_building: [0; BUILDING_COUNT as usize],
             random: RandomGenerator::seeded_with(0),
             current: CurrentRecords::NONE_CHOSEN,
         }
