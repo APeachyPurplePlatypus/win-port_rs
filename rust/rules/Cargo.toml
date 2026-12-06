@@ -3,4 +3,5 @@ name = "colonization-rules"
 version = "0.0.0"
 description = "The game rules of Colonization for Windows (1995), ported routine by routine"
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
