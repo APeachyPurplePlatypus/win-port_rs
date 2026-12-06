@@ -1,3 +1,4 @@
+/* PORT: a trade route unloads boycotted goods at a colony. The 1995 code skipped a boycotted goods at every stop, so a wagon train or ship on a route between two colonies carried it back and forth for ever; the boycott is the Crown's, and only the Europe stop (999) refuses the goods now. PORT_ORIGINAL_BUGS=1 keeps the old behaviour. */
 /* PORT: score is cleared whole, sizeof score: the code clears 0x20 bytes, 16 of Borland's 2-byte ints, and as int (sort_16x16 takes int *) that left half of it stack garbage (W6). */
 /* PORT: explicit pointer casts where Borland C++ converted implicitly (W1), lines 120, 131 of the imported file. */
 /* perform_orders_route: candidate for 1028:b2a1 (1159 bytes).  Verdict: RELOCATABLE.
@@ -30,6 +31,7 @@
  */
 
 #include "colonization.h"
+#include "port/bugfix.h"
 
 #include "units.h"
 #include "records.h"
@@ -114,7 +116,7 @@ void perform_orders_route(int u, int at_stop)
     count = get_num_orders(0);
     for (i = 0; i < count; i++) {
         good = get_order(i);
-        if (boycott(good) == 0) {
+        if (boycott(good) == 0 || (site != 999 && port_bugfixes())) {   /* PORT: see the top of the file */
             do {
                 slot = find_cargo(u, good);
                 if (slot >= 0) {

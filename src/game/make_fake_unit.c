@@ -1,3 +1,4 @@
+/* PORT: the throwaway unit starts from a cleared record. The 1995 code stamps five fields and leaves the rest as whatever the slot held last -- a copy of an earlier unit -- so the stand-in defender of an empty colony or village could inherit ORDERS_FORTIFIED (get_defense adds its bonus), and colony_plan's stand-in pioneer could inherit a tools count that use_tools turns into a real colonist. PORT_ORIGINAL_BUGS=1 keeps the old behaviour. */
 /* make_fake_unit: candidate for 1020:8ca7 (147 bytes).  Verdict: RELOCATABLE.
  * name-source: sibling-build
  * size-source: 147, not the census 142. The trailing 5 bytes are the dead second epilogue.
@@ -23,6 +24,7 @@
  */
 
 #include "colonization.h"
+#include "port/bugfix.h"
 
 #include "units.h"
 #include "records.h"
@@ -41,6 +43,12 @@ int make_fake_unit(int icon, int x, int y, int owner, int strength)
     make_fake_type(icon, strength);
     u = g_game.unit_count;
     g_game.unit_count++;
+    if (port_bugfixes()) {   /* PORT: see the top of the file */
+        memset_rtl(&g_units[u], 0, sizeof g_units[u]);
+        g_units[u].orders = ORDERS_NONE;
+        g_units[u].link = -1;
+        g_units[u].link2 = -1;
+    }
     set_owner(u, owner);
     g_units[u].type = UNIT_TEMPORARY;
     g_units[u].home = 0xff;

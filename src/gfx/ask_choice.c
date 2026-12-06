@@ -1,3 +1,4 @@
+/* PORT: the two string copies get room for the whole string. The 1995 code asks for STRLEN(s + 1) bytes, two short of what STRCPY then writes, and reads past an empty string; on a native heap that is a write past the block. */
 /* PORT: this file's own declarations of FrameInfoRect, GameWin_Init, MSGetWinSize_of_1068_df03, build_window_with_port, end_dialog_with_value, radio_init, set_dialog_result, show_window_1068_db76 removed: the header declares them from the definition (W1 step 3). */
 /* ask_choice: candidate for 1068:cd4a (1272 bytes).  Verdict: RELOCATABLE.
  * flags: -ml -WS -Od -Ot -3 -P
@@ -82,9 +83,9 @@ extern "C" int ask_choice(char *msg, char *options, void *parent)
     char *msgcopy;
     char *optcopy;
 
-    msgcopy = new char[STRLEN(msg + 1)];
+    msgcopy = new char[STRLEN(msg) + 1];   /* PORT: see the top of the file */
     STRCPY(msgcopy, msg);
-    optcopy = new char[STRLEN(options + 1)];
+    optcopy = new char[STRLEN(options) + 1];   /* PORT: see the top of the file */
     STRCPY(optcopy, options);
     game_font_set_1068_de7b(&font, 0, 0x11);
     set_button_font_1068_dec9(&font);

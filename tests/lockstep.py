@@ -269,7 +269,8 @@ def native(save, turns, seconds=1800, calls=None):
     # same where the driver has virtual desktops (winemac does not)
     subprocess.run([sys.executable, os.path.join(ROOT, "tools", "run_port.py"), "--seconds", str(seconds),
                     "--desktop", "640x480"],
-                   env=dict(os.environ, PORT_LOCKSTEP=wine_path(work), PORT_RUN_DIR=os.path.join(work, "run"),
+                   env=dict(os.environ, PORT_ORIGINAL_BUGS="1",   # the comparison is with the 1995 game, bugs and all
+                            PORT_LOCKSTEP=wine_path(work), PORT_RUN_DIR=os.path.join(work, "run"),
                             **({"PORT_MSTRACE": wine_path(os.path.join(work, "native.calls")),
                                 "PORT_MSTRACE_N": "200000000"} if calls else {})))
     cps = native_checkpoints(os.path.join(work, "native.cp"))

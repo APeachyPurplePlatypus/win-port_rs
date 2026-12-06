@@ -1,3 +1,4 @@
+/* PORT: two guards. The tools byte is unsigned, so a unit with fewer than 20 tools wrapped to 236 or more and kept working for nothing; it now ends at 0 and reverts like any other. And colony_plan's throwaway pioneer (UNIT_TEMPORARY) is left alone: the 1995 code could turn it into a real colonist, which blow_fake_unit then no longer removed, leaving a unit nobody made. PORT_ORIGINAL_BUGS=1 keeps the old behaviour. */
 /* use_tools: candidate for 1028:a250 (212 bytes, 2 callers).  Verdict: RELOCATABLE.
  * name-source: sibling-build
  *
@@ -13,6 +14,7 @@
  */
 
 #include "colonization.h"
+#include "port/bugfix.h"
 
 #include "control.h"
 #include "jobs.h"
@@ -26,6 +28,12 @@ void use_tools(int u)
 {
     int unit = u;
 
+    if (port_bugfixes()) {   /* PORT: see the top of the file */
+        if (g_units[unit].type == UNIT_TEMPORARY)
+            return;
+        if (g_units[unit].hold.w.tools < 20)
+            g_units[unit].hold.w.tools = 20;
+    }
     g_units[unit].hold.w.tools -= 20;
     if (g_units[unit].hold.w.tools < 20) {
         g_units[unit].hold.w.tools = 0;
