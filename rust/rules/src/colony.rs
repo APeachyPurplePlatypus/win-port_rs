@@ -8,6 +8,9 @@ pub const COLONY_TABLE_CAPACITY: usize = 48;
 pub const X_OFFSET: usize = 0;
 pub const Y_OFFSET: usize = 1;
 pub const NATION_OFFSET: usize = 26;
+const STATUS_OFFSET: usize = 28;
+/// The status flag of a colony that ships can reach.
+const PORT_FLAG: u8 = 0x40;
 const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.
 pub const JOBS_OFFSET: usize = 32;
@@ -48,8 +51,21 @@ impl AsMut<[u8]> for Colony {
 impl Colony {
     pub const BLANK: Colony = Colony([0; COLONY_RECORD_BYTES]);
 
+    pub fn x(&self) -> u8 {
+        self.0[X_OFFSET]
+    }
+
+    pub fn y(&self) -> u8 {
+        self.0[Y_OFFSET]
+    }
+
     pub fn nation(&self) -> u8 {
         self.0[NATION_OFFSET]
+    }
+
+    /// Whether ships can reach the colony.
+    pub fn is_port(&self) -> bool {
+        self.0[STATUS_OFFSET] & PORT_FLAG != 0
     }
 
     /// How many colonists work inside the colony.

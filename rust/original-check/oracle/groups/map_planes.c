@@ -1,5 +1,5 @@
 /* map_planes.c -- oracle runners for the routines that read and change the map's four planes
- * of one byte for each square.
+ * of one byte for each square, and for routines about the units and the places on it.
  *
  * Each runner reads fixed-size cases from standard input and writes a fixed-size answer for
  * each; the layouts are written above the runners. See oracle_support.h.
@@ -25,6 +25,13 @@ extern void square_region_set(int x, int y, int region);
 extern void site_routine(void);
 extern int terrain_is_ocean(int x, int y);
 extern int land_region_at(int x, int y);
+extern int terrain_at(int x, int y);
+extern char owner_of(int x, int y);
+extern int stack_check(int unit, int kind);
+extern int get_unit_region(int u);
+extern void pick_up_unit(int u);
+extern int find_close_colony(int x, int y, int nation, int land);
+extern int find_close_village(int x, int y, int nation, int land);
 
 __attribute__((weak)) MapSize g_map_size;
 
@@ -183,6 +190,265 @@ static void run_land_region_at_cases(void)
     }
 }
 
+/* case: as for terrain_is_ocean
+ * answer: the routine's result (16-bit) */
+static void run_terrain_at_cases(void)
+{
+    i16 arguments[5];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_terrain_case(arguments);
+        write_i16(terrain_at(arguments[2], arguments[3]));
+    }
+}
+
+static unsigned char owner_of_as_byte(int x, int y)
+{
+    return (unsigned char)owner_of(x, y);
+}
+
+static void run_owner_of_cases(void) { run_square_reader_cases(owner_of_as_byte); }
+
+#define SMALL_MAP_WIDTH 8
+#define SMALL_MAP_HEIGHT 8
+#define SMALL_MAP_BYTES (SMALL_MAP_WIDTH * SMALL_MAP_HEIGHT)
+
+/* Makes the map the small one, with the given bytes for its terrain and its continents. */
+static void prepare_small_map(const unsigned char *terrain, const unsigned char *continents)
+{
+    prepare_planes(SMALL_MAP_WIDTH, SMALL_MAP_HEIGHT, 1);
+    __builtin_memcpy(planes[0], terrain, SMALL_MAP_BYTES);
+    __builtin_memcpy(planes[2], continents, SMALL_MAP_BYTES);
+}
+
+#define STACK_UNIT_COUNT 8
+#define UNIT_TYPE_COUNT 24
+#define FATHER_BYTES 4
+#define COMBAT_SIDE_COUNT 2
+
+struct stack_unit {
+    i16 above;
+    i16 below;
+    unsigned char x;
+    unsigned char y;
+    unsigned char type;
+    unsigned char owner_and_flags;
+    unsigned char condition;
+    unsigned char cargo_count;
+    unsigned char specialty;
+    unsigned char unused;
+};
+
+/* The start of every case about a square's units on the small map: every byte of the first
+ * STACK_UNIT_COUNT units that the case does not give is zero.
+ *   the small map's terrain and its continents; for each of the first STACK_UNIT_COUNT
+ *   units the units above and below it (16-bit each), its column, row, type, owner and
+ *   flags, condition flags, cargo count and specialty and one unused byte; the attack,
+ *   defence, cargo slots and hammers of every unit type (one byte each); each European
+ *   nation's father bits */
+struct stack_case {
+    unsigned char terrain[SMALL_MAP_BYTES];
+    unsigned char continents[SMALL_MAP_BYTES];
+    struct stack_unit units[STACK_UNIT_COUNT];
+    unsigned char type_attack[UNIT_TYPE_COUNT];
+    unsigned char type_defence[UNIT_TYPE_COUNT];
+    unsigned char type_holds[UNIT_TYPE_COUNT];
+    unsigned char type_hammers[UNIT_TYPE_COUNT];
+    unsigned char father_bits[EUROPEAN_NATION_COUNT][FATHER_BYTES];
+};
+
+static int read_stack_case(struct stack_case *stack_case)
+{
+    int index;
+
+    if (!read_exactly(stack_case, sizeof *stack_case))
+        return 0;
+    prepare_small_map(stack_case->terrain, stack_case->continents);
+    __builtin_memset(g_units, 0, STACK_UNIT_COUNT * sizeof(Unit));
+    for (index = 0; index < STACK_UNIT_COUNT; index++) {
+        const struct stack_unit *given = &stack_case->units[index];
+        Unit *unit = &g_units[index];
+
+        unit->link = given->above;
+        unit->link2 = given->below;
+        unit->x = given->x;
+        unit->y = given->y;
+        unit->type = given->type;
+        unit->flags = given->owner_and_flags;
+        unit->flags2 = given->condition;
+        unit->cargo_count = given->cargo_count;
+        unit->spec = (char)given->specialty;
+    }
+    for (index = 0; index < UNIT_TYPE_COUNT; index++) {
+        g_unit_types[index].attack = stack_case->type_attack[index];
+        g_unit_types[index].defence = stack_case->type_defence[index];
+        g_unit_types[index].holds = stack_case->type_holds[index];
+        g_unit_types[index].hammers = stack_case->type_hammers[index];
+    }
+    for (index = 0; index < EUROPEAN_NATION_COUNT; index++)
+        __builtin_memcpy(g_nations[index].father_bits, stack_case->father_bits[index],
+                         FATHER_BYTES);
+    return 1;
+}
+
+/* Before each case nothing is noted about either side of a fight.
+ * case: a stack case, the unit, the tally (16-bit each)
+ * answer: the routine's result, then what is noted about each side: both flag words and
+ *         both base strengths (16-bit each) */
+static void run_stack_check_cases(void)
+{
+    struct stack_case stack_case;
+    i16 arguments[2];
+    int side;
+
+    while (read_stack_case(&stack_case) && read_exactly(arguments, sizeof arguments)) {
+        for (side = 0; side < COMBAT_SIDE_COUNT; side++) {
+            g_combat_flags[side] = 0;
+            g_combat_str[side] = 0;
+        }
+        write_i16(stack_check(arguments[0], arguments[1]));
+        for (side = 0; side < COMBAT_SIDE_COUNT; side++)
+            write_i16(g_combat_flags[side]);
+        for (side = 0; side < COMBAT_SIDE_COUNT; side++)
+            write_i16(g_combat_str[side]);
+    }
+}
+
+/* case: a stack case, the unit, then the width and the height the map is given in place of
+ *       the small map's, the planes staying as they are (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_get_unit_region_cases(void)
+{
+    struct stack_case stack_case;
+    i16 arguments[3];
+
+    while (read_stack_case(&stack_case) && read_exactly(arguments, sizeof arguments)) {
+        g_map_size.w = arguments[1];
+        g_map_size.h = arguments[2];
+        write_i16(get_unit_region(arguments[0]));
+    }
+}
+
+/* case: a stack case, the unit (16-bit)
+ * answer: every byte of the first STACK_UNIT_COUNT units, then the small map's part of the
+ *         feature plane */
+static void run_pick_up_unit_cases(void)
+{
+    struct stack_case stack_case;
+    i16 unit;
+
+    while (read_stack_case(&stack_case) && read_exactly(&unit, sizeof unit)) {
+        pick_up_unit(unit);
+        write_exactly(g_units, STACK_UNIT_COUNT * sizeof(Unit));
+        write_exactly(planes[1], SMALL_MAP_BYTES);
+    }
+}
+
+#define LISTED_PLACE_COUNT 6
+#define NOT_SET 0x5a5a
+#define SETTLEMENT_RECORD_BEFORE 3
+#define TRIBE_BEFORE 5
+
+struct place {
+    unsigned char x;
+    unsigned char y;
+    unsigned char owner;
+    unsigned char status;
+};
+
+/* The start of both cases about the nearest place:
+ *   the small map's terrain and its continents; the column, row, owner and status of each
+ *   of the first LISTED_PLACE_COUNT places (one byte each); how many places exist, the
+ *   square's column and row, the nation, the body of land, the viewing nation (16-bit
+ *   each); who controls each European nation (one byte each) */
+struct nearest_case {
+    unsigned char terrain[SMALL_MAP_BYTES];
+    unsigned char continents[SMALL_MAP_BYTES];
+    struct place places[LISTED_PLACE_COUNT];
+    i16 count;
+    i16 x;
+    i16 y;
+    i16 nation;
+    i16 land;
+    i16 view_nation;
+    signed char controls[EUROPEAN_NATION_COUNT];
+};
+
+static int read_nearest_case(struct nearest_case *nearest_case)
+{
+    int nation;
+
+    if (!read_exactly(nearest_case, sizeof *nearest_case))
+        return 0;
+    prepare_small_map(nearest_case->terrain, nearest_case->continents);
+    g_game.view_nation = nearest_case->view_nation;
+    for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+        g_nation_text[nation].control = nearest_case->controls[nation];
+    g_nearest_dist = NOT_SET;
+    return 1;
+}
+
+/* Before each case the distance holds NOT_SET and the grid marks are flagged done.
+ * case: a nearest case, its places being colonies
+ * answer: the routine's result, the distance noted, the colony number remembered, the
+ *         colony record chosen (16-bit each), whether it is the viewing player's, whether
+ *         the grid marks are still flagged done (one byte each) */
+static void run_find_close_colony_cases(void)
+{
+    struct nearest_case nearest_case;
+    int index;
+
+    while (read_nearest_case(&nearest_case)) {
+        g_game.colony_count = nearest_case.count;
+        for (index = 0; index < LISTED_PLACE_COUNT; index++) {
+            g_colonies[index].x = nearest_case.places[index].x;
+            g_colonies[index].y = nearest_case.places[index].y;
+            g_colonies[index].nation = nearest_case.places[index].owner;
+            g_colonies[index].status = nearest_case.places[index].status;
+        }
+        g_grid_marks_done = 1;
+        write_i16(find_close_colony(nearest_case.x, nearest_case.y, nearest_case.nation,
+                                    nearest_case.land));
+        write_i16(g_nearest_dist);
+        write_i16(g_cur_colony_idx);
+        write_i16((int)(g_cur_colony_rec - g_colonies));
+        write_truth(g_cur_colony_is_players);
+        write_truth(g_grid_marks_done);
+    }
+}
+
+/* Before each case the distance and the settlement number remembered hold NOT_SET,
+ * settlement record SETTLEMENT_RECORD_BEFORE is current and so is tribe TRIBE_BEFORE.
+ * case: a nearest case, its places being settlements; their status is not used
+ * answer: the routine's result, the distance noted, the settlement number remembered, the
+ *         settlement record chosen, then the current tribe: its number, its nation and its
+ *         record (16-bit each) */
+static void run_find_close_village_cases(void)
+{
+    struct nearest_case nearest_case;
+    int index;
+
+    while (read_nearest_case(&nearest_case)) {
+        g_game.settlement_count = nearest_case.count;
+        for (index = 0; index < LISTED_PLACE_COUNT; index++) {
+            g_settlements[index].x = nearest_case.places[index].x;
+            g_settlements[index].y = nearest_case.places[index].y;
+            g_settlements[index].owner = nearest_case.places[index].owner;
+        }
+        g_cur_settlement = NOT_SET;
+        g_cur_settlement_rec = &g_settlements[SETTLEMENT_RECORD_BEFORE];
+        set_tribe(TRIBE_BEFORE);
+        write_i16(find_close_village(nearest_case.x, nearest_case.y, nearest_case.nation,
+                                     nearest_case.land));
+        write_i16(g_nearest_dist);
+        write_i16(g_cur_settlement);
+        write_i16((int)(g_cur_settlement_rec - g_settlements));
+        write_i16(g_cur_tribe);
+        write_i16(g_cur_tribe_nation);
+        write_i16((int)(g_cur_tribe_rec - g_tribes));
+    }
+}
+
 const struct oracle_runner map_planes_runners[] = {
     { "map_get", run_map_get_cases },
     { "map_loc", run_map_loc_cases },
@@ -199,5 +465,12 @@ const struct oracle_runner map_planes_runners[] = {
     { "site_routine", run_site_routine_cases },
     { "terrain_is_ocean", run_terrain_is_ocean_cases },
     { "land_region_at", run_land_region_at_cases },
+    { "terrain_at", run_terrain_at_cases },
+    { "owner_of", run_owner_of_cases },
+    { "stack_check", run_stack_check_cases },
+    { "get_unit_region", run_get_unit_region_cases },
+    { "pick_up_unit", run_pick_up_unit_cases },
+    { "find_close_colony", run_find_close_colony_cases },
+    { "find_close_village", run_find_close_village_cases },
 };
 const unsigned map_planes_runner_count = sizeof map_planes_runners / sizeof map_planes_runners[0];

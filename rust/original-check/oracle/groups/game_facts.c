@@ -121,6 +121,22 @@ static void run_set_treaty_cases(void)
     }
 }
 
+/* The European nations' records hold their pattern before each case.
+ * case: the nation (16-bit), the gold it has, the amount to add (32-bit each)
+ * answer: every byte of the European nations' records */
+static void run_add_gold_cases(void)
+{
+    i16 nation;
+    i32 amounts[2];
+
+    while (read_exactly(&nation, sizeof nation) && read_exactly(amounts, sizeof amounts)) {
+        fill_patterned_nations();
+        g_nations[nation].gold = amounts[0];
+        add_gold(nation, amounts[1]);
+        write_exactly(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation));
+    }
+}
+
 /* The European nations' and the tribes' records hold their patterns before each case.
  * case: the nation, the other nation, the terms (16-bit each)
  * answer: the routine's result (16-bit), then every byte of the European nations' records
@@ -264,6 +280,7 @@ const struct oracle_runner game_facts_runners[] = {
     { "min_long_1018_b3a3", run_min_long_cases },
     { "set_father", run_set_father_cases },
     { "set_treaty", run_set_treaty_cases },
+    { "add_gold", run_add_gold_cases },
     { "treaty_on", run_treaty_on_cases },
     { "treaty_off", run_treaty_off_cases },
     { "set_num_orders", run_set_num_orders_cases },
