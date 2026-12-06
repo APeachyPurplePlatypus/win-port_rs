@@ -14,6 +14,10 @@ pub const DEFENCE_OFFSET: usize = 5;
 pub const ATTACK_OFFSET: usize = 6;
 /// How many cargo slots a unit of the type has.
 pub const HOLDS_OFFSET: usize = 7;
+/// The hammers a unit of the type costs to build, in thirty-seconds of the cost.
+pub const HAMMERS_OFFSET: usize = 9;
+/// The tools a unit of the type costs to build, in tens.
+pub const TOOLS_OFFSET: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitType(pub [u8; UNIT_TYPE_RECORD_BYTES]);

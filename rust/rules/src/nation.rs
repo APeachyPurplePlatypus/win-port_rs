@@ -13,6 +13,8 @@ pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 pub const GOLD_OFFSET: usize = 42;
 pub const TREATIES_OFFSET: usize = 52;
 const CONTROL_OFFSET: usize = 49;
+/// One signed byte per goods: its price in the power's home market.
+pub const PRICES_OFFSET: usize = 76;
 
 const BITS_PER_BYTE: i16 = 8;
 

@@ -54,6 +54,9 @@ Game rules:
 | B18 | `perform_orders_road` | The native alarm for building near a village is tripled at distance 1 because two tests both apply. (Possibly intended.) |
 | B40 | `cargo_holds_free` | Part-filled cargo slots are ignored whenever the unit has any free slot, and the slots and room come out negative when the cargo count is above the unit type's holds. (Reproduced in the port; not marked in the C.) |
 | B41 | `move_rate` | The extra movement a founding father gives is added in one byte, so an allowance of 253 to 255 wraps round to a small number. (Reproduced in the port; not marked in the C.) |
+| B80 | `set_progress` | The progress is capped at 15 but has no floor, and its whole low byte is written: a negative progress for an even-numbered colonist also sets bits of the next colonist's progress. No caller is known to pass one. (Reproduced in the port; not marked in the C.) |
+| B81 | `field_index` | The distances from the colony are compared as single bytes, so a square 256 columns or rows away counts as the field it lines up with. No caller is known to pass one. (Reproduced in the port; not marked in the C.) |
+| B82 | `build_another_colony` | The divisor is 4 minus the leader's second trait and is not tested: a trait of 4 divides by zero, which stops the 1995 program. Whether the game's data holds such a trait is not established. The port stops there too, naming the routine. (Not marked in the C; not run in the comparison.) |
 
 Display and files:
 

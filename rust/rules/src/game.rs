@@ -1,9 +1,14 @@
 //! The whole state of one game: the original's global data as a single value.
 
+use crate::building::{Building, BuildingTable};
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::colony_facts::{JobOfBuildingTable, BUILDING_COUNT};
+use crate::colony_fields::ColonyFieldOffsets;
+use crate::colony_production::{BuildingOfJobTable, JOB_WITH_BUILDING_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
+use crate::expansion::{LeaderTraits, LeaderTraitsTable, NationCensus};
+use crate::goods::{Goods, GoodsTable, GOODS_COUNT};
 use crate::map::MapSize;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::random::RandomGenerator;
@@ -62,6 +67,12 @@ pub struct Game {
     pub settlements: SettlementTable,
     pub routes: RouteTable,
     pub job_of_building: JobOfBuildingTable,
+    pub building_of_job: BuildingOfJobTable,
+    pub buildings: BuildingTable,
+    pub goods: GoodsTable,
+    pub colony_field_offsets: ColonyFieldOffsets,
+    pub leader_traits: LeaderTraitsTable,
+    pub nation_census: NationCensus,
     pub random: RandomGenerator,
     pub combat: CombatSides,
     pub current: CurrentRecords,
@@ -88,6 +99,12 @@ impl Game {
             settlements: [Settlement::BLANK; SETTLEMENT_TABLE_CAPACITY],
             routes: [Route::BLANK; ROUTE_TABLE_CAPACITY],
             job_of_building: [0; BUILDING_COUNT as usize],
+            building_of_job: [0; JOB_WITH_BUILDING_COUNT as usize],
+            buildings: [Building::BLANK; BUILDING_COUNT as usize],
+            goods: [Goods::BLANK; GOODS_COUNT],
+            colony_field_offsets: ColonyFieldOffsets::BLANK,
+            leader_traits: [LeaderTraits::BLANK; EUROPEAN_NATION_COUNT as usize],
+            nation_census: NationCensus::BLANK,
             random: RandomGenerator::seeded_with(0),
             combat: CombatSides::NOTHING_NOTED,
             current: CurrentRecords::NONE_CHOSEN,
