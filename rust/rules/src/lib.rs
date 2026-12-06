@@ -23,6 +23,7 @@ pub mod host;
 pub mod icon;
 pub mod independence;
 pub mod map;
+pub mod map_planes;
 pub mod market;
 pub mod message_arguments;
 pub mod music;

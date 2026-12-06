@@ -46,3 +46,45 @@ pub fn set_treaty(
     *treaty_byte = treaty as u8;
     treaty
 }
+
+/// The original's `treaty_on`: adds the given terms to the treaty each of two nations holds
+/// with the other, and returns the first nation's treaty as it now is.
+pub fn treaty_on(
+    nations: &mut NationTable,
+    tribes: &mut TribeTable,
+    nation: i16,
+    other_nation: i16,
+    terms: i16,
+) -> i16 {
+    change_treaty_both_ways(nations, tribes, nation, other_nation, |treaty| {
+        treaty | terms
+    })
+}
+
+/// The original's `treaty_off`: takes the given terms out of the treaty each of two nations
+/// holds with the other, and returns the first nation's treaty as it now is.
+pub fn treaty_off(
+    nations: &mut NationTable,
+    tribes: &mut TribeTable,
+    nation: i16,
+    other_nation: i16,
+    terms: i16,
+) -> i16 {
+    change_treaty_both_ways(nations, tribes, nation, other_nation, |treaty| {
+        treaty & !terms
+    })
+}
+
+fn change_treaty_both_ways(
+    nations: &mut NationTable,
+    tribes: &mut TribeTable,
+    nation: i16,
+    other_nation: i16,
+    changed: impl Fn(i16) -> i16,
+) -> i16 {
+    let own_treaty = changed(get_treaty(nations, tribes, nation, other_nation));
+    let own_result = set_treaty(nations, tribes, nation, other_nation, own_treaty);
+    let others_treaty = changed(get_treaty(nations, tribes, other_nation, nation));
+    set_treaty(nations, tribes, other_nation, nation, others_treaty);
+    own_result
+}

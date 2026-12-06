@@ -163,6 +163,16 @@ pub fn say_long(line: &mut [u8], number: i32) {
     append_text(line, number_text, "say_long");
 }
 
+/// The sign the game's font draws as its mark for gold.
+const GOLD_SIGN: &[u8] = b"\xa4";
+
+/// The original's `say_bucks`: adds an amount of gold to the line: the number and the sign
+/// for gold.
+pub fn say_bucks(line: &mut [u8], amount: i32) {
+    say_long(line, amount);
+    append_text(line, GOLD_SIGN, "say_bucks");
+}
+
 /// The original's `spacer`: adds `count` spaces to the line, none when the count is not
 /// positive.
 pub fn spacer(line: &mut [u8], count: i16) {

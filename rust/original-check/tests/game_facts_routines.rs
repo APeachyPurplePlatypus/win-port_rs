@@ -5,14 +5,14 @@
 use colonization_rules::arithmetic::{max_long_1018_b375, min_long_1018_b3a3};
 use colonization_rules::calendar::century;
 use colonization_rules::colony_people::arm_indians;
-use colonization_rules::diplomacy::set_treaty;
+use colonization_rules::diplomacy::{set_treaty, treaty_off, treaty_on};
 use colonization_rules::game::{Game, PendingLandUse};
 use colonization_rules::icon::pick_ship_in_chain;
 use colonization_rules::independence::freedom_level;
-use colonization_rules::nation::{set_father, NationControl, NATION_RECORD_BYTES};
+use colonization_rules::nation::{set_father, NationControl, NationTable, NATION_RECORD_BYTES};
 use colonization_rules::route::{set_dest, set_num_orders, set_route, StopOrders};
 use colonization_rules::terrain::terrain_type;
-use colonization_rules::tribe::TRIBE_RECORD_BYTES;
+use colonization_rules::tribe::{TribeTable, TRIBE_RECORD_BYTES};
 use colonization_rules::unit::UnitKind;
 use colonization_rules::unit_chain::nth_noncarrier_in_chain;
 use colonization_rules::unit_facts::{free_galleon, in_port, EUROPE};
@@ -300,6 +300,51 @@ fn set_treaty_matches_the_original() {
         }
     }
     assert_matches_original("set_treaty", &oracle_input, &ported_results);
+}
+
+type TreatyChange =
+    fn(&mut NationTable, &mut TribeTable, nation: i16, other_nation: i16, terms: i16) -> i16;
+
+/// Every nation's treaty with every nation, itself included, changed by no terms, one flag,
+/// another, a full byte and numbers wider than a byte.
+fn assert_treaty_change_matches(routine: &str, change_treaty: TreatyChange) {
+    const NATION_COUNT: i16 = 12;
+    const TERMS: [i16; 6] = [0, 0x01, 0x40, 0xff, 0x1a5, -1];
+
+    let patterned_game = game_with_patterned_nations_and_tribes();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for nation in 0..NATION_COUNT {
+        for other_nation in 0..NATION_COUNT {
+            for terms in TERMS {
+                extend_with_i16s(&mut oracle_input, &[nation, other_nation, terms]);
+                let mut game = patterned_game.clone();
+                let returned = change_treaty(
+                    &mut game.nations,
+                    &mut game.tribes,
+                    nation,
+                    other_nation,
+                    terms,
+                );
+                extend_with_i16s(&mut ported_results, &[returned]);
+                extend_with_nations(&mut ported_results, &game);
+                for tribe in &game.tribes {
+                    ported_results.extend(tribe.0);
+                }
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn treaty_on_matches_the_original() {
+    assert_treaty_change_matches("treaty_on", treaty_on);
+}
+
+#[test]
+fn treaty_off_matches_the_original() {
+    assert_treaty_change_matches("treaty_off", treaty_off);
 }
 
 /// One stop of the first route and one of the last, with every byte its order counts can
