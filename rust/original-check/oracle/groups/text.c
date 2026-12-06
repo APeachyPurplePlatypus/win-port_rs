@@ -146,6 +146,19 @@ static void run_say_long_cases(void)
     }
 }
 
+/* case: the line buffer's LINE_BYTES bytes, the amount (32-bit)
+ * answer: the line buffer's bytes afterwards */
+static void run_say_bucks_cases(void)
+{
+    char line[LINE_BYTES];
+    i32 amount;
+
+    while (read_exactly(line, sizeof line) && read_exactly(&amount, sizeof amount)) {
+        say_bucks(line, amount);
+        write_exactly(line, sizeof line);
+    }
+}
+
 /* case: the line buffer's LINE_BYTES bytes, how many spaces (16-bit)
  * answer: the line buffer's bytes afterwards */
 static void run_spacer_cases(void)
@@ -206,6 +219,7 @@ const struct oracle_runner text_runners[] = {
     { "minus_string", run_minus_string_cases },
     { "say_number", run_say_number_cases },
     { "say_long", run_say_long_cases },
+    { "say_bucks", run_say_bucks_cases },
     { "spacer", run_spacer_cases },
     { "say_string", run_say_string_cases },
     { "text_close", run_text_close_cases },

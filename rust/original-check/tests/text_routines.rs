@@ -14,8 +14,8 @@
 
 use colonization_rules::text::{
     close_string, colon_string, comma_string, minus_string, open_string, percent_string,
-    period_string, plus_string, say_long, say_number, say_string, space_string, spacer, strings,
-    text_close, TextPool, BEYOND_COUNT_TEXT_BYTES,
+    period_string, plus_string, say_bucks, say_long, say_number, say_string, space_string, spacer,
+    strings, text_close, TextPool, BEYOND_COUNT_TEXT_BYTES,
 };
 use original_check::assert_matches_original;
 
@@ -332,6 +332,37 @@ fn say_long_matches_the_original() {
         ported_results.extend(line);
     }
     assert_matches_original("say_long", &oracle_input, &ported_results);
+}
+
+/// Amounts of every length and sign added to every line that has room for the longest and
+/// the sign for gold.
+#[test]
+fn say_bucks_matches_the_original() {
+    const GOLD_SIGN_LENGTH: usize = 1;
+    const AMOUNTS: [i32; 9] = [
+        0,
+        7,
+        -7,
+        100,
+        65_536,
+        -65_536,
+        1_234_567,
+        i32::MAX,
+        i32::MIN,
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for line in lines_with_room_for(LONGEST_LONG_NUMBER_LENGTH + GOLD_SIGN_LENGTH) {
+        for amount in AMOUNTS {
+            let mut line = line;
+            oracle_input.extend(line);
+            oracle_input.extend(amount.to_le_bytes());
+            say_bucks(&mut line, amount);
+            ported_results.extend(line);
+        }
+    }
+    assert_matches_original("say_bucks", &oracle_input, &ported_results);
 }
 
 /// Every count of spaces from below nothing to as many as fit, added to every line.

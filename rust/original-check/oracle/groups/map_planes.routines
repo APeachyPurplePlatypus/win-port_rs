@@ -1,0 +1,17 @@
+map_get
+map_loc
+feature_get
+feature_loc
+feature_set
+map_plane1_test_bits
+continent_get
+continent_loc
+continent_at
+square_region_set
+site_get
+site_loc
+site_routine
+terrain_is_ocean
+land_region_at
+map_index_in_range
+on_map

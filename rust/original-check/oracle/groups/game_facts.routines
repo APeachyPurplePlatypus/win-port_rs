@@ -17,3 +17,6 @@ top_unit
 next_unit
 UnitIcon
 ColonistIcon
+treaty_on
+treaty_off
+get_treaty

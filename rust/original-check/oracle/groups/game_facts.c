@@ -121,6 +121,26 @@ static void run_set_treaty_cases(void)
     }
 }
 
+/* The European nations' and the tribes' records hold their patterns before each case.
+ * case: the nation, the other nation, the terms (16-bit each)
+ * answer: the routine's result (16-bit), then every byte of the European nations' records
+ *         and of the tribes' */
+static void run_treaty_change_cases(int (*change_treaty)(int, int, int))
+{
+    i16 arguments[3];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        fill_patterned_nations();
+        fill_with_pattern(g_tribes, TRIBE_COUNT * sizeof(Tribe), GAME_FACTS_TRIBE_PATTERN_SALT);
+        write_i16(change_treaty(arguments[0], arguments[1], arguments[2]));
+        write_exactly(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation));
+        write_exactly(g_tribes, TRIBE_COUNT * sizeof(Tribe));
+    }
+}
+
+static void run_treaty_on_cases(void) { run_treaty_change_cases(treaty_on); }
+static void run_treaty_off_cases(void) { run_treaty_change_cases(treaty_off); }
+
 /* case: the route and the stop to make current, the byte the stop's order counts hold, the
  *       routine's two arguments (16-bit each)
  * answer: the byte the stop's order counts hold afterwards */
@@ -244,6 +264,8 @@ const struct oracle_runner game_facts_runners[] = {
     { "min_long_1018_b3a3", run_min_long_cases },
     { "set_father", run_set_father_cases },
     { "set_treaty", run_set_treaty_cases },
+    { "treaty_on", run_treaty_on_cases },
+    { "treaty_off", run_treaty_off_cases },
     { "set_num_orders", run_set_num_orders_cases },
     { "terrain_type", run_terrain_type_cases },
     { "arm_indians", run_arm_indians_cases },
