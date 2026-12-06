@@ -6,6 +6,7 @@ use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::map::MapSize;
 use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
+use crate::message_arguments::MessageArguments;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
@@ -93,6 +94,7 @@ pub struct Game {
     pub nation_adjectives: NationAdjectives,
     pub misc_words: MiscWords,
     pub goods_trade: GoodsTradeTable,
+    pub message_arguments: MessageArguments,
     /// The group of tunes the music is playing from.
     pub mood: i16,
 }
@@ -125,6 +127,7 @@ impl Game {
             nation_adjectives: [0; EUROPEAN_NATION_COUNT as usize],
             misc_words: [0; MISC_WORD_COUNT],
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
+            message_arguments: MessageArguments::BLANK,
             mood: 0,
         }
     }

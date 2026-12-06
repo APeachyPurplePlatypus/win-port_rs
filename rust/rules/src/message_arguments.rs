@@ -1,0 +1,289 @@
+//! What a message is filled in with: the names and numbers the game sets before it shows a
+//! text that has places for them.
+
+pub const NAME_SLOT_COUNT: usize = 7;
+pub const NAME_SLOT_BYTES: usize = 80;
+pub const NUMBER_COUNT: usize = 6;
+
+const NAME_TABLE_BYTES: usize = NAME_SLOT_COUNT * NAME_SLOT_BYTES;
+const NUMBER_BYTES: usize = 4;
+const TERMINATOR: u8 = 0;
+
+/// The names and numbers waiting to be put into the next message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageArguments {
+    /// The name slots end to end, each a text ended by a zero byte.
+    pub names: [u8; NAME_TABLE_BYTES],
+    pub numbers: [i32; NUMBER_COUNT],
+}
+
+impl MessageArguments {
+    pub const BLANK: MessageArguments = MessageArguments {
+        names: [0; NAME_TABLE_BYTES],
+        numbers: [0; NUMBER_COUNT],
+    };
+}
+
+/// Where entry `index` of a table starts, in bytes from the table's start, as the original's
+/// 16-bit arithmetic leaves it.
+fn entry_position(index: i16, entry_bytes: usize) -> usize {
+    usize::from(index.wrapping_mul(entry_bytes as i16) as u16)
+}
+
+/// Copies `name` and a terminator to the start of a name slot. The original checks neither
+/// the slot nor the length, so a name too long for its slot runs on into the next one.
+///
+/// Panics, naming `routine`, when the copy would leave the name slots: the original would
+/// write over whatever lies beside them, and no routine has been shown to do so.
+fn store_name(arguments: &mut MessageArguments, slot: i16, name: &[u8], routine: &str) {
+    let start = entry_position(slot, NAME_SLOT_BYTES);
+    let terminator_position = start + name.len();
+    assert!(
+        terminator_position < NAME_TABLE_BYTES,
+        "{routine} would write byte {terminator_position} of name slots that hold \
+         {NAME_TABLE_BYTES}"
+    );
+    arguments.names[start..terminator_position].copy_from_slice(name);
+    arguments.names[terminator_position] = TERMINATOR;
+}
+
+/// Panics, naming `routine`, when the number is not one of the message's: the original
+/// would write over whatever lies beside them, and no routine has been shown to do so.
+fn store_number(arguments: &mut MessageArguments, index: i16, number: i32, routine: &str) {
+    let position = entry_position(index, NUMBER_BYTES);
+    assert!(
+        position < NUMBER_COUNT * NUMBER_BYTES,
+        "{routine} would write number {index} of a message that takes {NUMBER_COUNT}"
+    );
+    arguments.numbers[position / NUMBER_BYTES] = number;
+}
+
+/// The original's `set_name_slot`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot");
+}
+
+/// The original's `set_name_slot_1008_cdca`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1008_cdca(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1008_cdca");
+}
+
+/// The original's `set_name_slot_1010_e658`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1010_e658(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1010_e658");
+}
+
+/// The original's `set_name_slot_1018_b3f6`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1018_b3f6(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1018_b3f6");
+}
+
+/// The original's `set_name_slot_1020_a94a`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1020_a94a(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1020_a94a");
+}
+
+/// The original's `set_name_slot_1028_e412`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1028_e412(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1028_e412");
+}
+
+/// The original's `set_name_slot_1038_8775`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1038_8775(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1038_8775");
+}
+
+/// The original's `set_name_slot_1048_de36`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1048_de36(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1048_de36");
+}
+
+/// The original's `set_name_slot_1050_8e3a`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1050_8e3a(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1050_8e3a");
+}
+
+/// The original's `set_name_slot_1058_c2a5`: sets one of the names for the next message. `name` is the text
+/// without its terminator.
+pub fn set_name_slot_1058_c2a5(arguments: &mut MessageArguments, slot: i16, name: &[u8]) {
+    store_name(arguments, slot, name, "set_name_slot_1058_c2a5");
+}
+
+/// The original's `set_text_arg`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(arguments, index, i32::from(number), "set_text_arg");
+}
+
+/// The original's `set_text_arg_i_1008_cda6`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1008_cda6(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1008_cda6",
+    );
+}
+
+/// The original's `set_text_arg_i_1010_ebb0`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1010_ebb0(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1010_ebb0",
+    );
+}
+
+/// The original's `set_text_arg_i_1018_b472`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1018_b472(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1018_b472",
+    );
+}
+
+/// The original's `set_text_arg_i_1020_a926`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1020_a926(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1020_a926",
+    );
+}
+
+/// The original's `set_text_arg_i_1028_e3ee`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1028_e3ee(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1028_e3ee",
+    );
+}
+
+/// The original's `set_text_arg_i_1030_eb46`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1030_eb46(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1030_eb46",
+    );
+}
+
+/// The original's `set_text_arg_i_1038_86cc`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1038_86cc(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1038_86cc",
+    );
+}
+
+/// The original's `set_text_arg_i_1048_db6a`: sets one of the numbers for the next message from a 16-bit number.
+pub fn set_text_arg_i_1048_db6a(arguments: &mut MessageArguments, index: i16, number: i16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_i_1048_db6a",
+    );
+}
+
+/// The original's `set_text_arg_b_1008_ce52`: sets one of the numbers for the next message from an unsigned byte.
+pub fn set_text_arg_b_1008_ce52(arguments: &mut MessageArguments, index: i16, number: u8) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_b_1008_ce52",
+    );
+}
+
+/// The original's `set_text_arg_b_1030_eb6a`: sets one of the numbers for the next message from an unsigned byte.
+pub fn set_text_arg_b_1030_eb6a(arguments: &mut MessageArguments, index: i16, number: u8) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_b_1030_eb6a",
+    );
+}
+
+/// The original's `set_text_arg_char_1020_a973`: sets one of the numbers for the next message from a signed byte.
+pub fn set_text_arg_char_1020_a973(arguments: &mut MessageArguments, index: i16, number: i8) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_char_1020_a973",
+    );
+}
+
+/// The original's `set_text_arg_char_1048_de8f`: sets one of the numbers for the next message from a signed byte.
+pub fn set_text_arg_char_1048_de8f(arguments: &mut MessageArguments, index: i16, number: i8) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_char_1048_de8f",
+    );
+}
+
+/// The original's `set_text_arg_l_1020_aa27`: sets one of the numbers for the next message from a 32-bit number.
+pub fn set_text_arg_l_1020_aa27(arguments: &mut MessageArguments, index: i16, number: i32) {
+    store_number(arguments, index, number, "set_text_arg_l_1020_aa27");
+}
+
+/// The original's `set_text_arg_l_1030_ec2f`: sets one of the numbers for the next message from a 32-bit number.
+pub fn set_text_arg_l_1030_ec2f(arguments: &mut MessageArguments, index: i16, number: i32) {
+    store_number(arguments, index, number, "set_text_arg_l_1030_ec2f");
+}
+
+/// The original's `set_text_arg_l_1048_db8e`: sets one of the numbers for the next message from a 32-bit number.
+pub fn set_text_arg_l_1048_db8e(arguments: &mut MessageArguments, index: i16, number: i32) {
+    store_number(arguments, index, number, "set_text_arg_l_1048_db8e");
+}
+
+/// The original's `set_text_arg_u_1020_a9de`: sets one of the numbers for the next message from an unsigned 16-bit number.
+pub fn set_text_arg_u_1020_a9de(arguments: &mut MessageArguments, index: i16, number: u16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_u_1020_a9de",
+    );
+}
+
+/// The original's `set_text_arg_u_1028_e3ca`: sets one of the numbers for the next message from an unsigned 16-bit number.
+pub fn set_text_arg_u_1028_e3ca(arguments: &mut MessageArguments, index: i16, number: u16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_u_1028_e3ca",
+    );
+}
+
+/// The original's `set_text_arg_u_1030_eafc`: sets one of the numbers for the next message from an unsigned 16-bit number.
+pub fn set_text_arg_u_1030_eafc(arguments: &mut MessageArguments, index: i16, number: u16) {
+    store_number(
+        arguments,
+        index,
+        i32::from(number),
+        "set_text_arg_u_1030_eafc",
+    );
+}

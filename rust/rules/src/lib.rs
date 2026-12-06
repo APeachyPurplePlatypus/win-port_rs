@@ -15,6 +15,7 @@ pub mod game;
 pub mod host;
 pub mod map;
 pub mod market;
+pub mod message_arguments;
 pub mod music;
 pub mod nation;
 pub mod nation_words;
