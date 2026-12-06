@@ -1,0 +1,49 @@
+//! Runs original routines through the oracle program that this crate's build script compiles.
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+const ORACLE_PROGRAM: &str = env!("ORIGINAL_ORACLE");
+/// The oracle reads the routine's name from a field of this size, padded with zeros.
+const ROUTINE_NAME_BYTES: usize = 32;
+
+/// Runs `routine` of the original game over `cases` and returns its results, both as the
+/// fixed-size records described beside that routine in `oracle/oracle.c`.
+///
+/// Panics when the oracle cannot be run or does not know the routine.
+pub fn run_original_routine(routine: &str, cases: &[u8]) -> Vec<u8> {
+    let mut oracle = Command::new(ORACLE_PROGRAM)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("could not start the oracle {ORACLE_PROGRAM}: {error}"));
+
+    let mut oracle_input = oracle.stdin.take().expect("the oracle's input is piped");
+    let request = oracle_request(routine, cases);
+    let sender = std::thread::spawn(move || oracle_input.write_all(&request));
+
+    let finished = oracle
+        .wait_with_output()
+        .unwrap_or_else(|error| panic!("the oracle did not finish `{routine}`: {error}"));
+    sender
+        .join()
+        .expect("the thread sending cases does not panic")
+        .unwrap_or_else(|error| panic!("could not send the cases for `{routine}`: {error}"));
+    assert!(
+        finished.status.success(),
+        "the oracle failed on `{routine}` ({}); is the routine in oracle.c?",
+        finished.status
+    );
+    finished.stdout
+}
+
+fn oracle_request(routine: &str, cases: &[u8]) -> Vec<u8> {
+    assert!(
+        routine.len() < ROUTINE_NAME_BYTES,
+        "the routine name `{routine}` does not fit the oracle's {ROUTINE_NAME_BYTES}-byte name field"
+    );
+    let mut request = vec![0u8; ROUTINE_NAME_BYTES];
+    request[..routine.len()].copy_from_slice(routine.as_bytes());
+    request.extend_from_slice(cases);
+    request
+}

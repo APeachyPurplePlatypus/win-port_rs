@@ -16,3 +16,5 @@ tests/golden/runs/
 status/lockstep.json.lock
 status/*.lock
 dist/
+# the Rust port's build output
+rust/target/
