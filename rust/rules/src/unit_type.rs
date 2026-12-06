@@ -1,0 +1,83 @@
+//! The unit-type table: what every unit of one kind has in common.
+//!
+//! The game fills both tables from its own files when it starts, so they hold no values here.
+
+use crate::record::{field_position, table_byte, Record};
+use crate::unit::UnitKind;
+
+pub const UNIT_TYPE_RECORD_BYTES: usize = 14;
+pub const UNIT_TYPE_COUNT: usize = 24;
+
+/// Movement allowance in thirds of a move.
+pub const MOVES_OFFSET: usize = 4;
+pub const DEFENCE_OFFSET: usize = 5;
+pub const ATTACK_OFFSET: usize = 6;
+/// How many cargo slots a unit of the type has.
+pub const HOLDS_OFFSET: usize = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitType(pub [u8; UNIT_TYPE_RECORD_BYTES]);
+
+impl Record for UnitType {
+    const BYTE_COUNT: usize = UNIT_TYPE_RECORD_BYTES;
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsMut<[u8]> for UnitType {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+impl UnitType {
+    pub const BLANK: UnitType = UnitType([0; UNIT_TYPE_RECORD_BYTES]);
+}
+
+pub type UnitTypeTable = [UnitType; UNIT_TYPE_COUNT];
+
+/// One byte of a unit kind's record. Panics, naming `reader`, for a kind past the table.
+pub fn unit_type_byte(
+    unit_types: &UnitTypeTable,
+    kind: UnitKind,
+    field_offset: usize,
+    reader: &str,
+) -> u8 {
+    let position = field_position::<UnitType>(i16::from(kind.0), field_offset);
+    table_byte(unit_types, position, reader)
+}
+
+pub const UNIT_TYPE_JOB_RECORD_BYTES: usize = 1;
+
+/// The job a unit kind's colonist does, as a signed byte; negative for a kind that is not a
+/// colonist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitTypeJob(pub [u8; UNIT_TYPE_JOB_RECORD_BYTES]);
+
+impl Record for UnitTypeJob {
+    const BYTE_COUNT: usize = UNIT_TYPE_JOB_RECORD_BYTES;
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsMut<[u8]> for UnitTypeJob {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+impl UnitTypeJob {
+    pub const BLANK: UnitTypeJob = UnitTypeJob([0; UNIT_TYPE_JOB_RECORD_BYTES]);
+}
+
+pub type UnitTypeJobTable = [UnitTypeJob; UNIT_TYPE_COUNT];
+
+/// The job byte of a unit kind. Panics, naming `reader`, for a kind past the table.
+pub fn unit_type_job(unit_type_jobs: &UnitTypeJobTable, kind: UnitKind, reader: &str) -> i8 {
+    let position = field_position::<UnitTypeJob>(i16::from(kind.0), 0);
+    table_byte(unit_type_jobs, position, reader) as i8
+}

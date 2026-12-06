@@ -2,6 +2,7 @@
 
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::colony_facts::{JobOfBuildingTable, BUILDING_COUNT};
+use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::map::MapSize;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
@@ -12,6 +13,7 @@ use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::text::TextPool;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
+use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
 
 pub const GAME_HEADER_BYTES: usize = 142;
 
@@ -51,6 +53,8 @@ pub struct Game {
     pub map_size: MapSize,
     pub map_mode: i16,
     pub units: UnitTable,
+    pub unit_types: UnitTypeTable,
+    pub unit_type_jobs: UnitTypeJobTable,
     pub colonies: ColonyTable,
     pub nations: NationTable,
     pub nation_texts: NationTextTable,
@@ -59,6 +63,7 @@ pub struct Game {
     pub routes: RouteTable,
     pub job_of_building: JobOfBuildingTable,
     pub random: RandomGenerator,
+    pub combat: CombatSides,
     pub current: CurrentRecords,
     pub text_pool: TextPool,
 }
@@ -74,6 +79,8 @@ impl Game {
             },
             map_mode: 0,
             units: UnitTable::empty(),
+            unit_types: [UnitType::BLANK; UNIT_TYPE_COUNT],
+            unit_type_jobs: [UnitTypeJob::BLANK; UNIT_TYPE_COUNT],
             colonies: [Colony::BLANK; COLONY_TABLE_CAPACITY],
             nations: [Nation::BLANK; EUROPEAN_NATION_COUNT as usize],
             nation_texts: [NationText::BLANK; EUROPEAN_NATION_COUNT as usize],
@@ -82,6 +89,7 @@ impl Game {
             routes: [Route::BLANK; ROUTE_TABLE_CAPACITY],
             job_of_building: [0; BUILDING_COUNT as usize],
             random: RandomGenerator::seeded_with(0),
+            combat: CombatSides::NOTHING_NOTED,
             current: CurrentRecords::NONE_CHOSEN,
             text_pool: TextPool::empty(),
         }
