@@ -1,0 +1,78 @@
+//! The whole state of one game: the original's global data as a single value.
+
+use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
+use crate::current::CurrentRecords;
+use crate::map::MapSize;
+use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
+use crate::random::RandomGenerator;
+use crate::record::read_i16;
+use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
+use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
+use crate::unit_table::UnitTable;
+
+pub const GAME_HEADER_BYTES: usize = 142;
+
+const VIEW_NATION_OFFSET: usize = 22;
+const SETTLEMENT_COUNT_OFFSET: usize = 26;
+const UNIT_COUNT_OFFSET: usize = 28;
+const COLONY_COUNT_OFFSET: usize = 30;
+
+/// The game's own record of itself: the turn, the options, and how many of each thing exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameHeader(pub [u8; GAME_HEADER_BYTES]);
+
+impl GameHeader {
+    pub const BLANK: GameHeader = GameHeader([0; GAME_HEADER_BYTES]);
+
+    /// The nation whose view of the map is on screen.
+    pub fn view_nation(&self) -> i16 {
+        read_i16(&self.0, VIEW_NATION_OFFSET)
+    }
+
+    pub fn settlement_count(&self) -> i16 {
+        read_i16(&self.0, SETTLEMENT_COUNT_OFFSET)
+    }
+
+    pub fn unit_count(&self) -> i16 {
+        read_i16(&self.0, UNIT_COUNT_OFFSET)
+    }
+
+    pub fn colony_count(&self) -> i16 {
+        read_i16(&self.0, COLONY_COUNT_OFFSET)
+    }
+}
+
+#[derive(Clone)]
+pub struct Game {
+    pub header: GameHeader,
+    pub map_size: MapSize,
+    pub units: UnitTable,
+    pub colonies: ColonyTable,
+    pub nations: NationTable,
+    pub nation_texts: NationTextTable,
+    pub tribes: TribeTable,
+    pub settlements: SettlementTable,
+    pub random: RandomGenerator,
+    pub current: CurrentRecords,
+}
+
+impl Game {
+    /// A game with every record zeroed, as the original's data is before a game is set up.
+    pub fn blank() -> Game {
+        Game {
+            header: GameHeader::BLANK,
+            map_size: MapSize {
+                width: 0,
+                height: 0,
+            },
+            units: UnitTable::empty(),
+            colonies: [Colony::BLANK; COLONY_TABLE_CAPACITY],
+            nations: [Nation::BLANK; EUROPEAN_NATION_COUNT as usize],
+            nation_texts: [NationText::BLANK; EUROPEAN_NATION_COUNT as usize],
+            tribes: [Tribe::BLANK; TRIBE_COUNT],
+            settlements: [Settlement::BLANK; SETTLEMENT_TABLE_CAPACITY],
+            random: RandomGenerator::seeded_with(0),
+            current: CurrentRecords::NONE_CHOSEN,
+        }
+    }
+}

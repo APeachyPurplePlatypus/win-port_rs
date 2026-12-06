@@ -1,7 +1,61 @@
-//! Who plays a nation, and which nations are European powers.
+//! The four European powers: their records, who plays them, and which founding fathers they have.
+
+use crate::record::{field_position, table_byte, Record};
 
 /// Nations numbered below this are the four European powers; the rest are native tribes.
 pub const EUROPEAN_NATION_COUNT: u8 = 4;
+
+pub const NATION_RECORD_BYTES: usize = 316;
+pub const NATION_TEXT_RECORD_BYTES: usize = 52;
+
+const FATHER_BITS_OFFSET: usize = 7;
+pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
+pub const TREATIES_OFFSET: usize = 52;
+const CONTROL_OFFSET: usize = 49;
+
+const BITS_PER_BYTE: i16 = 8;
+
+/// The numbers a European power keeps: taxes, treasury, founding fathers, treaties.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Nation(pub [u8; NATION_RECORD_BYTES]);
+
+impl Record for Nation {
+    const BYTE_COUNT: usize = NATION_RECORD_BYTES;
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsMut<[u8]> for Nation {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+impl Nation {
+    pub const BLANK: Nation = Nation([0; NATION_RECORD_BYTES]);
+}
+
+pub type NationTable = [Nation; EUROPEAN_NATION_COUNT as usize];
+
+/// A European power's names and who plays it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NationText(pub [u8; NATION_TEXT_RECORD_BYTES]);
+
+impl NationText {
+    pub const BLANK: NationText = NationText([0; NATION_TEXT_RECORD_BYTES]);
+
+    pub fn control(&self) -> NationControl {
+        NationControl(self.0[CONTROL_OFFSET] as i8)
+    }
+
+    pub fn set_control(&mut self, control: NationControl) {
+        self.0[CONTROL_OFFSET] = control.0 as u8;
+    }
+}
+
+pub type NationTextTable = [NationText; EUROPEAN_NATION_COUNT as usize];
 
 /// The byte the game keeps per European power to say who is playing it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +69,25 @@ impl NationControl {
 
 pub type EuropeanControls = [NationControl; EUROPEAN_NATION_COUNT as usize];
 
+pub fn european_controls(nation_texts: &NationTextTable) -> EuropeanControls {
+    nation_texts.map(|nation_text| nation_text.control())
+}
+
 pub fn is_played_by_human(nation: u8, controls: &EuropeanControls) -> bool {
     nation < EUROPEAN_NATION_COUNT && controls[nation as usize] == NationControl::HUMAN
+}
+
+/// The original's `has_father`: whether a nation has the founding father numbered `father`.
+/// A negative number means "no father needed" and is always true; a native nation has none.
+pub fn has_father(nations: &NationTable, nation: i16, father: i16) -> bool {
+    if father < 0 {
+        return true;
+    }
+    if nation >= i16::from(EUROPEAN_NATION_COUNT) {
+        return false;
+    }
+    let byte_with_the_father = FATHER_BITS_OFFSET as i32 + i32::from(father / BITS_PER_BYTE);
+    let position = field_position::<Nation>(nation, 0) + byte_with_the_father;
+    let father_bit = 1u8 << (father % BITS_PER_BYTE);
+    table_byte(nations, position, "has_father") & father_bit != 0
 }

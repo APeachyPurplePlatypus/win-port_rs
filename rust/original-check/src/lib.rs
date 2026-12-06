@@ -73,3 +73,17 @@ fn first_differing_byte(original_results: &[u8], ported_results: &[u8]) -> Optio
         .zip(ported_results)
         .position(|(original, ported)| original != ported)
 }
+
+/// Salts for [`pattern_byte`], one per table the oracle fills. They match `oracle/oracle.c`.
+pub const UNIT_PATTERN_SALT: usize = 7;
+pub const NATION_PATTERN_SALT: usize = 101;
+pub const TRIBE_PATTERN_SALT: usize = 53;
+
+const PATTERN_STEP: usize = 31;
+const PATTERN_MODULUS: usize = 251;
+
+/// The byte the oracle puts at `position` of a table it fills for routines that only read it:
+/// every byte depends on where it is, so reading the wrong one shows.
+pub fn pattern_byte(position: usize, salt: usize) -> u8 {
+    ((position * PATTERN_STEP + salt) % PATTERN_MODULUS) as u8
+}

@@ -27,14 +27,14 @@ pub fn use_tools(
         return;
     }
     unit.set_tools(0);
-    unit.kind = kind_without_tools(unit);
+    unit.set_kind(kind_without_tools(unit));
     if is_played_by_human(unit.owner_nation(), controls) {
         messages.show_message(USED_UP_TOOLS_TEXT_KEY, USED_UP_TOOLS_MESSAGE_ARGUMENT);
     }
 }
 
 fn kind_without_tools(unit: &Unit) -> UnitKind {
-    if unit.specialty == Specialty::MISSIONARY {
+    if unit.specialty() == Specialty::MISSIONARY {
         UnitKind::MISSIONARIES
     } else {
         UnitKind::COLONISTS
