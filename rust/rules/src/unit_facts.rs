@@ -1,9 +1,10 @@
 //! Questions about one unit that its record and its kind's table entry answer.
 
-use crate::cargo::{get_cargo, get_cargo_amount};
+use crate::cargo::{get_cargo, get_cargo_amount, FULL_SLOT_AMOUNT};
 use crate::game::Game;
+use crate::map::on_map;
 use crate::nation::has_father;
-use crate::unit::{Unit, UnitKind};
+use crate::unit::{Orders, Unit, UnitKind};
 use crate::unit_type::{unit_type_byte, unit_type_job, HOLDS_OFFSET, MOVES_OFFSET};
 
 const FERDINAND_MAGELLAN: i16 = 5;
@@ -50,8 +51,6 @@ pub fn is_colonist(game: &Game, unit_index: i16) -> bool {
     unit_type_job(&game.unit_type_jobs, kind, "is_colonist") >= 0
 }
 
-const FULL_SLOT_AMOUNT: i16 = 100;
-
 /// What [`cargo_holds_free`] finds: the slots a goods can go into and the amount they take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CargoRoom {
@@ -92,4 +91,25 @@ pub fn cargo_holds_free(game: &Game, unit_index: i16, goods: i16) -> CargoRoom {
         }
     }
     room
+}
+
+/// The original's `unit_is_active`: whether a unit can be given a move now. It must be a
+/// unit of the nation whose turn it is, on the map, neither on sentry nor fortified, not a
+/// damaged ship, and with part of its movement allowance left.
+pub fn unit_is_active(game: &Game, unit_index: i16) -> bool {
+    if unit_index < 0 || game.header.unit_count() <= unit_index {
+        return false;
+    }
+    let unit = unit_record(game, unit_index);
+    if !on_map(game.map_size, i16::from(unit.x()), i16::from(unit.y())) {
+        return false;
+    }
+    // Only the low byte of the nation's number is compared.
+    let is_of_turn_nation = unit.owner_nation() == game.header.turn_nation() as u8;
+    let is_waiting = matches!(unit.orders(), Orders::SENTRY | Orders::FORTIFIED);
+    let is_laid_up = unit.is_damaged() && unit.kind() != UnitKind::ARTILLERY;
+    is_of_turn_nation
+        && !is_waiting
+        && !is_laid_up
+        && move_rate(game, unit_index) > unit.moves_used()
 }

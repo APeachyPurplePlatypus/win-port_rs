@@ -1,15 +1,16 @@
 //! What a colonist's speciality says about it.
 
-const COLONIST: i16 = 19;
+pub const COLONIST: i16 = 19;
 const PIONEER: i16 = 20;
-const SOLDIER: i16 = 21;
+pub const SOLDIER: i16 = 21;
 const SCOUT: i16 = 22;
+pub const DRAGOON: i16 = 23;
 const MISSIONARY: i16 = 24;
 const INDENTURED_SERVANT: i16 = 25;
 const CRIMINAL: i16 = 26;
 const CONVERT: i16 = 27;
 /// A second number for a plain colonist, given to some recruits on the docks.
-const COLONIST_FROM_DOCKS: i16 = 28;
+pub const COLONIST_FROM_DOCKS: i16 = 28;
 
 /// The original's `any_spec`: whether a speciality is a trained one, which a plain colonist,
 /// an indentured servant, a criminal and a convert are not.

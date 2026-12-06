@@ -98,3 +98,11 @@ pub fn set_specialty(game: &mut Game, person_number: i16, specialty: i16) {
     };
     *specialty_byte = stored_specialty as u8;
 }
+
+/// The original's `job_count`: how many of the colonists working inside the current colony
+/// do a job.
+pub fn job_count(game: &Game, job: i16) -> i16 {
+    let population = i16::from(game.colonies[game.current.colony_record].population());
+    let colonists_with_job = (0..population).filter(|colonist| get_job(game, *colonist) == job);
+    colonists_with_job.count() as i16
+}

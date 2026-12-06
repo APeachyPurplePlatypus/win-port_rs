@@ -1,9 +1,11 @@
 //! What a unit carries.
 
+use crate::arithmetic::min_int_1018_b329;
 use crate::game::Game;
 use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::unit::{Unit, CARGO_OFFSET, HOLD_OFFSET};
 use crate::unit_table::UnitTable;
+use crate::unit_type::{unit_type_byte, HOLDS_OFFSET};
 
 /// Returned by [`get_cargo`] for a slot the unit is not using.
 pub const EMPTY_SLOT: i16 = -1;
@@ -98,4 +100,80 @@ pub fn set_cargo(units: &mut UnitTable, unit_index: i16, slot: i16, goods: i16) 
 pub fn set_cargo_amount(units: &mut UnitTable, unit_index: i16, slot: i16, amount: i16) {
     let position = field_position::<Unit>(unit_index, HOLD_OFFSET) + i32::from(slot);
     *table_byte_mut(&mut units.records, position, "set_cargo_amount") = amount as u8;
+}
+
+fn used_slot_count(units: &UnitTable, unit_index: i16) -> u8 {
+    units.records[unit_index as usize].cargo_count()
+}
+
+/// The original's `unload_cargo`: takes one cargo slot away from a unit, moving the later
+/// slots down one, and returns the goods it held. The game notes how much it held. An
+/// unused slot gives [`EMPTY_SLOT`] and changes nothing.
+pub fn unload_cargo(game: &mut Game, unit_index: i16, slot: i16) -> i16 {
+    let goods = get_cargo(&game.units, unit_index, slot);
+    if goods < 0 {
+        return goods;
+    }
+    game.found_cargo_amount = get_cargo_amount(&game.units, unit_index, slot);
+    let units = &mut game.units;
+    let mut emptied_slot = slot;
+    // The count is read afresh for every slot: moving an amount into a slot before the
+    // first can overwrite the count itself.
+    while emptied_slot < i16::from(used_slot_count(units, unit_index)) - 1 {
+        let following_slot = emptied_slot + 1;
+        let goods_moved_down = get_cargo(units, unit_index, following_slot);
+        set_cargo(units, unit_index, emptied_slot, goods_moved_down);
+        let amount_moved_down = get_cargo_amount(units, unit_index, following_slot);
+        set_cargo_amount(units, unit_index, emptied_slot, amount_moved_down);
+        emptied_slot = following_slot;
+    }
+    let slot_count_left = used_slot_count(units, unit_index).wrapping_sub(1);
+    units.records[unit_index as usize].set_cargo_count(slot_count_left);
+    goods
+}
+
+/// What a full cargo slot holds.
+pub const FULL_SLOT_AMOUNT: i16 = 100;
+
+fn top_up_slots_holding(units: &mut UnitTable, unit_index: i16, goods: i16, amount: i16) -> i16 {
+    let mut amount_left = amount;
+    let used_slot_count = i16::from(units.records[unit_index as usize].cargo_count());
+    for slot in 0..used_slot_count {
+        if get_cargo(units, unit_index, slot) != goods {
+            continue;
+        }
+        let amount_held = get_cargo_amount(units, unit_index, slot);
+        let room = FULL_SLOT_AMOUNT - amount_held;
+        if room == 0 {
+            continue;
+        }
+        // A slot holding more than a full load has negative room, and gives goods back.
+        let amount_added = min_int_1018_b329(room, amount_left);
+        set_cargo_amount(units, unit_index, slot, amount_held + amount_added);
+        amount_left = amount_left.wrapping_sub(amount_added);
+    }
+    amount_left
+}
+
+/// The original's `stow_cargo`: loads goods onto a unit. Slots already holding the goods are
+/// filled up first; what is left goes into one new slot, however much it is, when the unit's
+/// kind has a slot to spare, and is lost when it has none.
+///
+/// Returns the slots the unit used before any new one. When nothing was left for a new
+/// slot the original returns a value it never set, which no caller reads: `None` here.
+pub fn stow_cargo(game: &mut Game, unit_index: i16, goods: i16, amount: i16) -> Option<i16> {
+    let amount_left = top_up_slots_holding(&mut game.units, unit_index, goods, amount);
+    if amount_left == 0 {
+        return None;
+    }
+    let unit = game.units.records[unit_index as usize];
+    let used_slot_count = unit.cargo_count();
+    let new_slot = i16::from(used_slot_count);
+    let slots_of_kind = unit_type_byte(&game.unit_types, unit.kind(), HOLDS_OFFSET, "stow_cargo");
+    if i16::from(slots_of_kind) > new_slot {
+        set_cargo(&mut game.units, unit_index, new_slot, goods);
+        set_cargo_amount(&mut game.units, unit_index, new_slot, amount_left);
+        game.units.records[unit_index as usize].set_cargo_count(used_slot_count.wrapping_add(1));
+    }
+    Some(new_slot)
 }

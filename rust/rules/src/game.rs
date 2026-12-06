@@ -26,6 +26,7 @@ use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, U
 pub const GAME_HEADER_BYTES: usize = 142;
 
 const GAME_FLAGS_OFFSET: usize = 2;
+const TURN_NATION_OFFSET: usize = 20;
 const VIEW_NATION_OFFSET: usize = 22;
 const PLAYER_NATION_OFFSET: usize = 24;
 const SETTLEMENT_COUNT_OFFSET: usize = 26;
@@ -44,6 +45,11 @@ impl GameHeader {
 
     pub fn is_independence_declared(&self) -> bool {
         read_i16(&self.0, GAME_FLAGS_OFFSET) & INDEPENDENCE_DECLARED_FLAG != 0
+    }
+
+    /// The nation whose turn it is.
+    pub fn turn_nation(&self) -> i16 {
+        read_i16(&self.0, TURN_NATION_OFFSET)
     }
 
     /// The nation whose view of the map is on screen.

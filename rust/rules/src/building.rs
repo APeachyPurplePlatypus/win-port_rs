@@ -10,6 +10,8 @@ pub const NAME_OFFSET: usize = 0;
 /// A signed byte: the building this one is built up from, negative for a first building.
 pub const LESSER_BUILDING_OFFSET: usize = 3;
 /// A signed byte: the tools the building costs, in tens.
+/// The building this one is built up into, as a signed byte; negative for the last of a line.
+pub const GREATER_BUILDING_OFFSET: usize = 4;
 pub const TOOLS_OFFSET: usize = 7;
 pub const HAMMERS_OFFSET: usize = 10;
 

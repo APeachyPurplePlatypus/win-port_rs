@@ -16,6 +16,7 @@ pub mod current;
 pub mod diplomacy;
 pub mod game;
 pub mod host;
+pub mod icon;
 pub mod map;
 pub mod market;
 pub mod message_arguments;
