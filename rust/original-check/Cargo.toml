@@ -1,0 +1,9 @@
+[package]
+name = "original-check"
+version = "0.0.0"
+description = "Runs ported routines beside the original C routines and compares the results"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+colonization-rules = { path = "../rules" }

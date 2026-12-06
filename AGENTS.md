@@ -27,14 +27,18 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
   only repairs something a modern compiler broke.
 - `docs/DEVELOPING.md`: how the C port is built and measured. `tools/`, `tests/`, `status/`
   belong to the C port.
-- `rust/`: the Rust port. It does not exist yet; the first Rust change creates it as a Cargo
-  workspace.
+- `rust/`: the Rust port, a Cargo workspace.
+  - `rust/rules`: the game rules. No dependencies, no operating-system calls.
+  - `rust/original-check`: runs ported routines beside the original C routines and compares
+    the results (rule 9).
 
 ## Rules
 
-1. **Port, do not improve.** One Rust function per original routine, with the original's name
-   in snake case. Keep its order of operations, its integer widths and its side effects. Do not
-   merge routines, reorder tests or simplify arithmetic until v1.0 is out.
+1. **Port the behaviour exactly; write it legibly.** Every original routine has one public
+   Rust function with the original's name in snake case, so the two can be found from each
+   other. Its results, side effects, calls to the host and use of random numbers match the
+   original for every input. Inside that, follow "Code standard" below: the Rust does not
+   have to look like the C.
 2. **Integer widths are part of the behaviour.** The game's `int` is 16 bits, its `long` 32.
    Use the width the record or the routine uses (`u8`, `i8`, `i16`, `u16`, `i32`), and write
    every wrap and truncation out: `wrapping_add`, `wrapping_sub`, `as u8`. A debug-build
@@ -60,17 +64,22 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
 8. **Game state is one value.** The original's globals become fields of a state struct that is
    passed in. No `static mut`. No game rule may call the operating system, read the clock or
    touch a window; those go through the host layer.
-9. **Every ported routine is checked against the original routine.** Compile the C file
-   natively (32-bit) with stubs for what it calls, run both with the same inputs, compare the
-   whole state afterwards. The test on branch `fix/original-game-bugs` shows the C side of
-   this. A routine without such a check is "written", not "ported".
+9. **Every ported routine is checked against the original routine.** `rust/original-check`
+   builds the original C files into a 32-bit program (the oracle), feeds it and the Rust
+   function the same cases, and compares every byte of the result. Add the routine to
+   `oracle/oracle.c` and to the build script's list, and write cases that cover every value
+   the routine tells apart, exhaustively where the input is small. Break the port on purpose
+   once to see the check fail. A routine without such a check is "written", not "ported".
+   The oracle needs a C compiler that can build 32-bit programs (`cc -m32`, or `CC`), so the
+   checks run on Linux and Windows; the Rust code itself builds everywhere.
 10. **Claims need command output.** "Compiles", "passes its check", "runs" and "matches the
     original over a recorded game" are four different claims. State which one, and show the
     command and its result.
 11. **Never commit game files**: no executables, data files, disc images, saved games,
     recordings or extracted art. Tests that need them read them from a path given at run time.
 12. **Ask a person** about licensing, anything that needs visual or aesthetic judgement, and
-    any item under "Open decisions" below. Do not ask about what a test can answer.
+    anything that would change an entry of "Decisions made" below. Do not ask about what a
+    test can answer.
 
 ## Order of work
 
@@ -87,15 +96,39 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
 Take the cheapest open item of the current step. Small commits, one routine or one closely
 tied group each.
 
-## Open decisions
+## Decisions made
 
-These are for a person. Do not settle them in passing:
+- **Platforms.** v1.0 runs on Windows, macOS and Linux. Use only libraries that support all
+  three, and nothing platform-specific outside the host layer.
+- **Data files.** The program reads the original game's own data files, as the original does.
+  No converter and no repackaged assets for now.
+- **Features.** v1.0 has exactly the features of the decompiled 1995 game. The C port's
+  additions (water colour cycling, paced unit slides, its bug fixes) are not part of v1.0.
+- **Engine.** Bevy may be used for the host layer (window, drawing, sound, input) if it is
+  needed. The choice is made when step 5 starts, by what fits a game that draws a 640 by 480
+  palette image itself and blocks on its own message boxes. `rust/rules` never depends on it.
 
-- which crates provide the window, drawing and sound;
-- whether the Rust program reads the original data files directly or through a converter;
-- the supported platforms for v1.0;
-- whether the C port's additions that change no game state (water colour cycling, paced unit
-  slides) are carried into v1.0.
+## Code standard
+
+The code must be understandable with every comment deleted. Work in this order.
+
+1. **Structure.** A function does one thing; a module has one job that fits in a sentence.
+   Decisions (calculating, deciding) are kept apart from actions (files, window, sound).
+   Dependencies are passed in. Shallow nesting, early returns. No logic written twice. Nothing
+   built for a need that is not there yet.
+2. **Names.** Functions are verbs that state the outcome, variables are nouns that say what
+   they hold, booleans read as questions. No abbreviations to decode. Every number or string
+   with a meaning is a named constant. The same word for the same thing everywhere. The
+   original's routine name is kept on the public function (rule 1); helpers under it are named
+   for what they do.
+3. **The no-comment test.** Reread with comments stripped. If a reader would have to stop and
+   work something out, rename, extract or restructure. Do not fix it with a comment.
+4. **Comments, only then.** Why, not what: a rule of the game, a constraint from outside the
+   code, a warning. `BUG(1995)` comments (rule 4) belong here. A short doc comment on each
+   public item. No commented-out code, no banners, no change notes.
+
+Errors fail loudly and say which value was wrong. Configuration lives in one named place.
+`cargo fmt` and `cargo clippy --all-targets` are clean before a commit.
 
 ## Publishing
 
