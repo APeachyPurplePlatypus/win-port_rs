@@ -13,8 +13,9 @@
 //! not with the 1995 library itself.
 
 use colonization_rules::text::{
-    close_string, colon_string, comma_string, open_string, percent_string, say_number,
-    space_string, strings, text_close, TextPool, BEYOND_COUNT_TEXT_BYTES,
+    close_string, colon_string, comma_string, open_string, percent_string, period_string,
+    plus_string, say_number, say_string, space_string, strings, text_close, TextPool,
+    BEYOND_COUNT_TEXT_BYTES,
 };
 use original_check::assert_matches_original;
 
@@ -212,6 +213,16 @@ fn close_string_matches_the_original() {
     assert_piece_matches("close_string", 1, close_string);
 }
 
+#[test]
+fn period_string_matches_the_original() {
+    assert_piece_matches("period_string", 3, period_string);
+}
+
+#[test]
+fn plus_string_matches_the_original() {
+    assert_piece_matches("plus_string", 1, plus_string);
+}
+
 /// A minus sign and five digits.
 const LONGEST_NUMBER_LENGTH: usize = 6;
 
@@ -258,6 +269,50 @@ fn say_number_matches_the_original() {
         ported_results.extend(line);
     }
     assert_matches_original("say_number", &oracle_input, &ported_results);
+}
+
+/// Each stored text, and the text for a number past the count, added to every line it still
+/// fits. The pool holds texts of 3, 0, 5 and 20 bytes; the numbers asked for are each of
+/// them and one past the count.
+///
+/// Left out: lines too full for the text, where the original writes past the buffer, and
+/// the numbers `strings` itself cannot be compared on.
+#[test]
+fn say_string_matches_the_original() {
+    const TERMINATOR_POSITIONS: [usize; 4] = [3, 4, 10, 31];
+    const STORED_TEXT_COUNT: i16 = TERMINATOR_POSITIONS.len() as i16;
+    const BEYOND_COUNT_TEXT: [u8; BEYOND_COUNT_TEXT_BYTES] = [0xa1, 0xa2, 0, 0xa3, 0];
+
+    let pool = TextPool {
+        bytes: pool_with_terminators_at(&TERMINATOR_POSITIONS),
+        count: STORED_TEXT_COUNT,
+        beyond_count_text: BEYOND_COUNT_TEXT,
+    };
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for number in 0..=STORED_TEXT_COUNT + 1 {
+        if number == STORED_TEXT_COUNT {
+            continue;
+        }
+        let added_length = strings(&pool, number).len();
+        for mut line in lines_with_room_for(added_length) {
+            oracle_input.extend(&pool.bytes);
+            oracle_input.extend(pool.count.to_le_bytes());
+            oracle_input.extend(pool.beyond_count_text);
+            oracle_input.extend(line);
+            oracle_input.extend(number.to_le_bytes());
+            say_string(&mut line, &pool, number);
+            ported_results.extend(line);
+        }
+    }
+    assert_matches_original("say_string", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "say_string would write byte 24")]
+fn a_stored_text_that_does_not_fit_the_line_is_refused() {
+    let mut line = line_holding(LINE_BYTES - 3, AfterText::Zeros);
+    say_string(&mut line, &pool_of_two_texts(2), 0);
 }
 
 /// `text_close` takes nothing and changes nothing, so the comparison can only show that both

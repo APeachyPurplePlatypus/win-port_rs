@@ -77,7 +77,7 @@ static void run_strings_cases(void)
 
 #define LINE_BYTES 24
 
-/* The next six add a fixed piece to a line.
+/* The next eight add a fixed piece to a line.
  * case: the line buffer's LINE_BYTES bytes
  * answer: the same bytes afterwards */
 static void run_piece_cases(void (*add_piece)(char *))
@@ -96,6 +96,8 @@ static void run_colon_string_cases(void) { run_piece_cases(colon_string); }
 static void run_percent_string_cases(void) { run_piece_cases(percent_string); }
 static void run_open_string_cases(void) { run_piece_cases(open_string); }
 static void run_close_string_cases(void) { run_piece_cases(close_string); }
+static void run_period_string_cases(void) { run_piece_cases(period_string); }
+static void run_plus_string_cases(void) { run_piece_cases(plus_string); }
 
 /* case: the line buffer's LINE_BYTES bytes, the number (16-bit)
  * answer: the line buffer's bytes afterwards */
@@ -106,6 +108,27 @@ static void run_say_number_cases(void)
 
     while (read_exactly(line, sizeof line) && read_exactly(&number, sizeof number)) {
         say_number(line, number);
+        write_exactly(line, sizeof line);
+    }
+}
+
+/* case: the pool's POOL_BYTES bytes, the count of stored texts (16-bit), the
+ *       BEYOND_COUNT_TEXT_BYTES bytes of the text for a number past the count, the line
+ *       buffer's LINE_BYTES bytes, the number of the text to add (16-bit)
+ * answer: the line buffer's bytes afterwards */
+static void run_say_string_cases(void)
+{
+    static char pool[POOL_BYTES];
+    i16 count;
+    char line[LINE_BYTES];
+    i16 asked_for;
+
+    g_text_pool.ptr = pool;
+    while (read_exactly(pool, sizeof pool) && read_exactly(&count, sizeof count)
+           && read_exactly(g_str_null, BEYOND_COUNT_TEXT_BYTES)
+           && read_exactly(line, sizeof line) && read_exactly(&asked_for, sizeof asked_for)) {
+        g_text_count = count;
+        say_string(line, asked_for);
         write_exactly(line, sizeof line);
     }
 }
@@ -131,7 +154,10 @@ const struct oracle_runner text_runners[] = {
     { "percent_string", run_percent_string_cases },
     { "open_string", run_open_string_cases },
     { "close_string", run_close_string_cases },
+    { "period_string", run_period_string_cases },
+    { "plus_string", run_plus_string_cases },
     { "say_number", run_say_number_cases },
+    { "say_string", run_say_string_cases },
     { "text_close", run_text_close_cases },
 };
 const unsigned text_runner_count = sizeof text_runners / sizeof text_runners[0];

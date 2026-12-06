@@ -1,2 +1,4 @@
 on_map
 map_index_in_range
+map_dist
+xy_dist

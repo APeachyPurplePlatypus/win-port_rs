@@ -4,9 +4,11 @@
 //! one. Each test says which inputs that difference rules out.
 
 use colonization_rules::arithmetic::{
-    max_int_1018_b34f, max_int_1020_a887, max_int_1028_e350, max_int_1030_ead6, max_int_1038_86a6,
-    max_int_1048_dd61, min_int_1010_e5d0, min_int_1018_b329, min_int_1020_a8ad, min_int_1030_eb20,
-    min_int_1038_8680, min_int_1048_db44, sort_16x16, swap_word_identity, xy_dist,
+    max_int_1010_e632, max_int_1018_b34f, max_int_1020_a887, max_int_1028_e350, max_int_1030_ead6,
+    max_int_1038_86a6, max_int_1040_445d, max_int_1048_dd61, max_int_1060_63f4, min_int_1010_e5d0,
+    min_int_1018_b329, min_int_1020_a8ad, min_int_1028_e376, min_int_1030_eb20, min_int_1038_8680,
+    min_int_1038_e446, min_int_1040_4483, min_int_1048_db44, min_int_1058_be68, sort_16x16,
+    swap_word_identity, xy_dist,
 };
 use original_check::assert_matches_original;
 
@@ -87,6 +89,13 @@ two_number_routine_tests! {
     max_int_1020_a887_matches_the_original: max_int_1020_a887;
     max_int_1028_e350_matches_the_original: max_int_1028_e350;
     max_int_1048_dd61_matches_the_original: max_int_1048_dd61;
+    min_int_1028_e376_matches_the_original: min_int_1028_e376;
+    min_int_1040_4483_matches_the_original: min_int_1040_4483;
+    min_int_1058_be68_matches_the_original: min_int_1058_be68;
+    min_int_1038_e446_matches_the_original: min_int_1038_e446;
+    max_int_1010_e632_matches_the_original: max_int_1010_e632;
+    max_int_1040_445d_matches_the_original: max_int_1040_445d;
+    max_int_1060_63f4_matches_the_original: max_int_1060_63f4;
 }
 
 #[test]

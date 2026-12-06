@@ -12,6 +12,8 @@ const FATHER_BITS_OFFSET: usize = 7;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 pub const GOLD_OFFSET: usize = 42;
 pub const TREATIES_OFFSET: usize = 52;
+/// One signed byte per kind of goods: its price in Europe.
+pub const PRICES_OFFSET: usize = 76;
 const CONTROL_OFFSET: usize = 49;
 
 const BITS_PER_BYTE: i16 = 8;

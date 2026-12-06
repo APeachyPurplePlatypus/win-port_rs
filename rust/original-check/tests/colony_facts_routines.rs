@@ -3,7 +3,8 @@
 
 use colonization_rules::colony::Colony;
 use colonization_rules::colony_facts::{
-    get_production_class, get_warehouse, job_of_building, set_building, BUILDING_COUNT,
+    colony_rebel, get_production_class, get_production_name, get_warehouse, job_of_building,
+    set_building, BUILDING_COUNT,
 };
 use colonization_rules::game::Game;
 use colonization_rules::record::Record;
@@ -13,7 +14,13 @@ use colonization_rules::treasury::check_gold;
 use original_check::{assert_matches_original, pattern_byte, NATION_PATTERN_SALT};
 
 const COLONY_WAREHOUSE_LEVEL_OFFSET: usize = 149;
+const COLONY_NATION_OFFSET: usize = 26;
+const COLONY_BELLS_OFFSET: usize = 194;
+const COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
 const NATION_GOLD_OFFSET: usize = 42;
+/// The byte of a nation record, and the bit in it, that say the nation has Simon Bolivar.
+const NATION_BOLIVAR_OFFSET: usize = 9;
+const NATION_BOLIVAR_BIT: u8 = 0x04;
 const UNIT_ROUTE_OFFSET: usize = 23;
 
 /// Matches `oracle/groups/colony_facts.c`.
@@ -299,4 +306,168 @@ fn get_unit_route_matches_the_original() {
         }
     }
     assert_matches_original("get_unit_route", &oracle_input, &ported_results);
+}
+
+struct ColonyRebelCase {
+    colony_record: usize,
+    owner: u8,
+    /// The European power given Simon Bolivar, if any.
+    bolivar_holder: Option<usize>,
+    bells: i32,
+    bells_for_full_support: i32,
+}
+
+impl ColonyRebelCase {
+    const NO_NATION: i16 = -1;
+    const BOLIVAR_SUPPORT_BONUS: i64 = 20;
+
+    /// Whether the 32-bit oracle and the 16-bit game agree: the bells times a hundred must
+    /// fit 32 bits, and the percentage must fit 16 bits with and without Bolivar's bonus.
+    fn fits_both_widths(&self) -> bool {
+        let scaled_bells = i64::from(self.bells) * 100;
+        if i32::try_from(scaled_bells).is_err() {
+            return false;
+        }
+        if self.bells_for_full_support <= 0 {
+            return true;
+        }
+        let percent = scaled_bells / i64::from(self.bells_for_full_support);
+        i16::try_from(percent).is_ok()
+            && i16::try_from(percent + Self::BOLIVAR_SUPPORT_BONUS).is_ok()
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let bolivar_holder = self
+            .bolivar_holder
+            .map_or(Self::NO_NATION, |nation| nation as i16);
+        let mut input = Vec::new();
+        extend_with_i16s(
+            &mut input,
+            &[
+                self.colony_record as i16,
+                i16::from(self.owner),
+                bolivar_holder,
+            ],
+        );
+        input.extend(self.bells.to_le_bytes());
+        input.extend(self.bells_for_full_support.to_le_bytes());
+        input
+    }
+
+    fn ported_result(&self) -> i16 {
+        let mut game = Game::blank();
+        if let Some(nation) = self.bolivar_holder {
+            game.nations[nation].0[NATION_BOLIVAR_OFFSET] = NATION_BOLIVAR_BIT;
+        }
+        let colony = &mut game.colonies[self.colony_record].0;
+        colony[COLONY_NATION_OFFSET] = self.owner;
+        colony[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&self.bells.to_le_bytes());
+        colony[COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET..][..4]
+            .copy_from_slice(&self.bells_for_full_support.to_le_bytes());
+        game.current.colony_record = self.colony_record;
+        colony_rebel(&game)
+    }
+}
+
+/// Bells and bells needed on each side of every boundary the routine has: no bells needed
+/// or a negative count, percentages below 80, from 80 to 99, at 100 and above, negative
+/// ones, and counts too large for 16 bits. Each is tried for every owner kind (each
+/// European power, a tribe, the largest byte) with Simon Bolivar held by nobody, by the
+/// owner or by another power.
+///
+/// Left out: cases in which the bells times a hundred overflow 32 bits or the percentage,
+/// with or without the bonus, overflows 16 bits.
+#[test]
+fn colony_rebel_matches_the_original() {
+    const COLONY_RECORDS: [usize; 2] = [0, 47];
+    const OWNERS: [u8; 7] = [0, 1, 2, 3, 4, 11, 255];
+    const BOLIVAR_HOLDERS: [Option<usize>; 5] = [None, Some(0), Some(1), Some(2), Some(3)];
+    const BELLS: [i32; 16] = [
+        -70_000, -1000, -1, 0, 1, 49, 79, 80, 81, 99, 100, 101, 200, 1000, 70_000, 21_474_836,
+    ];
+    const BELLS_FOR_FULL_SUPPORT: [i32; 10] =
+        [-5, 0, 1, 2, 3, 100, 200, 32_767, 70_000, 21_474_836];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for colony_record in COLONY_RECORDS {
+        for owner in OWNERS {
+            for bolivar_holder in BOLIVAR_HOLDERS {
+                for bells in BELLS {
+                    for bells_for_full_support in BELLS_FOR_FULL_SUPPORT {
+                        let case = ColonyRebelCase {
+                            colony_record,
+                            owner,
+                            bolivar_holder,
+                            bells,
+                            bells_for_full_support,
+                        };
+                        if !case.fits_both_widths() {
+                            continue;
+                        }
+                        oracle_input.extend(case.oracle_input());
+                        extend_with_i16s(&mut ported_results, &[case.ported_result()]);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("colony_rebel", &oracle_input, &ported_results);
+}
+
+/// These match `oracle/groups/colony_facts.c`.
+const NAME_TEXT_COUNT: usize = 8;
+const NAME_TEXT_BYTES: usize = 4;
+const NOTHING_NAME: i16 = 6;
+const MISC_NOTHING: usize = 32;
+const NAME_OFFSET: usize = 0;
+
+fn building_name(building: usize) -> i16 {
+    (building % NAME_TEXT_COUNT) as i16
+}
+
+fn unit_type_name(unit_type: usize) -> i16 {
+    ((unit_type * 3 + 1) % NAME_TEXT_COUNT) as i16
+}
+
+fn game_with_production_names() -> Game {
+    let mut game = Game::blank();
+    game.text_pool.bytes = (0..NAME_TEXT_COUNT * NAME_TEXT_BYTES)
+        .map(|position| {
+            let is_terminator = (position + 1) % NAME_TEXT_BYTES == 0;
+            if is_terminator {
+                0
+            } else {
+                b'a' + position as u8
+            }
+        })
+        .collect();
+    game.text_pool.count = NAME_TEXT_COUNT as i16;
+    for (index, building) in game.buildings.iter_mut().enumerate() {
+        building.0[NAME_OFFSET..][..2].copy_from_slice(&building_name(index).to_le_bytes());
+    }
+    for (index, unit_type) in game.unit_types.iter_mut().enumerate() {
+        unit_type.0[NAME_OFFSET..][..2].copy_from_slice(&unit_type_name(index).to_le_bytes());
+    }
+    game.misc_words[MISC_NOTHING] = NOTHING_NAME;
+    game
+}
+
+/// Every 16-bit construction item: the negative ones, each building, each unit that can be
+/// built, and everything past them. Nothing is left out: the only arithmetic is the
+/// subtraction `get_production_class` does on an item past the buildings, which fits 16 bits.
+#[test]
+fn get_production_name_matches_the_original() {
+    let game = game_with_production_names();
+    let pool_start = game.text_pool.bytes.as_ptr() as usize;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for item in EVERY_I16 {
+        extend_with_i16s(&mut oracle_input, &[item]);
+        let name = get_production_name(&game, item);
+        let start_in_pool = (name.as_ptr() as usize - pool_start) as i16;
+        extend_with_i16s(&mut ported_results, &[start_in_pool]);
+    }
+    assert_matches_original("get_production_name", &oracle_input, &ported_results);
 }

@@ -4,6 +4,7 @@
 //! open a message box or read the clock asks its caller for a trait from [`host`] instead.
 
 pub mod arithmetic;
+pub mod building;
 pub mod cargo;
 pub mod colonist;
 pub mod colony;
@@ -14,7 +15,11 @@ pub mod diplomacy;
 pub mod game;
 pub mod host;
 pub mod map;
+pub mod market;
+pub mod message_arguments;
+pub mod music;
 pub mod nation;
+pub mod nation_words;
 pub mod ownership;
 pub mod pioneer;
 pub mod random;
