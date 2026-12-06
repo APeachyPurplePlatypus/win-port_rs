@@ -11,7 +11,8 @@ routine depends on another when the other's name appears in its body: a call, or
 taken. That reading is slightly generous (a local variable that shares a routine's name counts),
 which is the safe direction for ordering work.
 
-A routine is "ported" when rust/rules has a public function of the same name, and "ready" when
+A routine is "ported" when rust/rules has a public function of the same name (in snake case,
+so `ColonistIcon` is `colonist_icon`), and "ready" when
 it is not ported, belongs to the game layer, and every game routine it depends on is ported.
 Routines it needs from the gfx and platform layers are listed beside it as its host calls: those
 are what the Rust host layer has to offer before the routine can run.
@@ -38,6 +39,7 @@ CHARACTER_LITERAL = re.compile(r"'(\\.|[^'\\])*'")
 BODY_START = re.compile(r"^\{|\)[^;{}]*\{\s*$", re.M)
 IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*\b")
 METHOD_CALL = re.compile(r"(?:->|\.)\s*([A-Za-z_]\w*)\s*\(")
+WORD_START_INSIDE_NAME = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 RUST_PUBLIC_FUNCTION = re.compile(r"^\s*pub fn ([a-z_][a-z0-9_]*)", re.M)
 
 
@@ -107,12 +109,17 @@ def load_call_graph():
     return json.loads(CALL_GRAPH_FILE.read_text())
 
 
+def rust_name_of(original_name):
+    """The snake-case name a routine has in Rust: `ColonistIcon` is `colonist_icon`."""
+    return WORD_START_INSIDE_NAME.sub("_", original_name).lower()
+
+
 def find_ported_routines(call_graph):
     """Original routine names that rust/rules implements as public functions."""
     rust_function_names = set()
     for rust_file in sorted(RUST_RULES_SOURCE.rglob("*.rs")):
         rust_function_names.update(RUST_PUBLIC_FUNCTION.findall(rust_file.read_text()))
-    return {name for name in call_graph if name in rust_function_names}
+    return {name for name in call_graph if rust_name_of(name) in rust_function_names}
 
 
 def find_ready_routines(call_graph, ported_routines):
