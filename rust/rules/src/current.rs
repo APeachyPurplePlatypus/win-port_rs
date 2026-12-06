@@ -4,6 +4,7 @@
 //! is current instead of taking it as an argument. For each kind it remembers the number it
 //! was asked for and, separately, the record it settled on.
 
+use crate::arithmetic::shift_left_in_sixteen_bits;
 use crate::game::Game;
 use crate::nation::{
     european_controls, is_played_by_human, Nation, BOYCOTTED_GOODS_OFFSET, EUROPEAN_NATION_COUNT,
@@ -124,14 +125,5 @@ pub fn set_europe(game: &mut Game, nation: i16) {
 pub fn boycott(game: &Game, goods: i16) -> bool {
     let position = field_position::<Nation>(game.current.nation, BOYCOTTED_GOODS_OFFSET);
     let boycotted_goods = table_i16(&game.nations, position, "boycott");
-    boycotted_goods & sixteen_bit_flag(goods) != 0
-}
-
-const SHIFT_COUNT_MASK: u32 = 0x1f;
-
-/// `1 << bit_number` as the original computes it: in a 16-bit register, on a processor that
-/// uses only the low five bits of the shift count, so counts of 16 to 31 give zero.
-fn sixteen_bit_flag(bit_number: i16) -> i16 {
-    let shift_count = bit_number as u32 & SHIFT_COUNT_MASK;
-    (1u16.checked_shl(shift_count).unwrap_or(0)) as i16
+    boycotted_goods & shift_left_in_sixteen_bits(1, goods) as i16 != 0
 }

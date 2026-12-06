@@ -52,3 +52,24 @@ pub fn nth_unit_with_job(game: &Game, colonist_number: i16) -> i16 {
     }
     NO_UNIT
 }
+
+/// The original's `guy_number_of_unit`: the number a colonist standing on the current
+/// colony's square has among the colony's people: those working inside come first, then
+/// the colonists on the square from the top. -1 for a unit that is not such a colonist.
+pub fn guy_number_of_unit(game: &Game, sought_unit: i16) -> i16 {
+    let population = i16::from(game.colonies[game.current.colony_record].population());
+    let mut colonists_passed: i16 = 0;
+    let mut guy_number = NO_UNIT;
+    let mut unit_index = game.colony_square_first_unit;
+    // A negative number found for the unit does not end the walk, as in the original.
+    while unit_index >= 0 && guy_number < 0 {
+        if is_colonist(game, unit_index) {
+            if unit_index == sought_unit {
+                guy_number = population.wrapping_add(colonists_passed);
+            }
+            colonists_passed = colonists_passed.wrapping_add(1);
+        }
+        unit_index = next_unit(&game.units, unit_index);
+    }
+    guy_number
+}

@@ -6,6 +6,9 @@ pub const COLONY_RECORD_BYTES: usize = 202;
 pub const COLONY_TABLE_CAPACITY: usize = 48;
 
 const NATION_OFFSET: usize = 26;
+const POPULATION_OFFSET: usize = 31;
+/// Half a byte per colonist: how far the colonist has got in being taught.
+pub const TEACHING_PROGRESS_OFFSET: usize = 96;
 /// One bit per building the colony has, numbered from the low bit of the first byte.
 pub const BUILDING_BITS_OFFSET: usize = 132;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;
@@ -34,6 +37,11 @@ impl Colony {
 
     pub fn nation(&self) -> u8 {
         self.0[NATION_OFFSET]
+    }
+
+    /// How many colonists work inside the colony.
+    pub fn population(&self) -> i8 {
+        self.0[POPULATION_OFFSET] as i8
     }
 
     pub fn warehouse_level(&self) -> u8 {

@@ -98,6 +98,8 @@ pub struct Game {
     pub buildings: BuildingTable,
     /// The top unit on the current colony's square.
     pub colony_square_first_unit: i16,
+    /// How much the cargo slot last found by `find_cargo` holds.
+    pub found_cargo_amount: i16,
     pub message_arguments: MessageArguments,
     /// The group of tunes the music is playing from.
     pub mood: i16,
@@ -133,6 +135,7 @@ impl Game {
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             colony_square_first_unit: 0,
+            found_cargo_amount: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
         }

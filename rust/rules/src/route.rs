@@ -1,7 +1,7 @@
 //! Trade routes: their records, which route and stop are current, and the route a unit is on.
 
 use crate::game::Game;
-use crate::record::{field_position, table_byte, Record};
+use crate::record::{field_position, table_byte, table_byte_mut, Record};
 use crate::unit::{Unit, ROUTE_OFFSET};
 use crate::unit_table::UnitTable;
 
@@ -11,6 +11,8 @@ pub const ROUTE_TABLE_CAPACITY: usize = 12;
 /// Where a route record keeps its stops, one after another.
 pub const STOPS_OFFSET: usize = 34;
 pub const STOP_BYTES: usize = 10;
+/// Where a stop keeps its two counts of orders, half a signed byte each.
+const STOP_ORDER_COUNTS_OFFSET: u16 = 2;
 
 /// A trade route: its name, whether it goes by sea, and its stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,4 +64,50 @@ pub fn get_unit_route(units: &UnitTable, unit_index: i16) -> i16 {
     let position = field_position::<Unit>(unit_index, ROUTE_OFFSET);
     let route_byte = table_byte(&units.records, position, "get_unit_route");
     i16::from(route_byte & ROUTE_MASK)
+}
+
+const DESTINATION_BITS: u32 = 4;
+
+/// The original's `get_unit_dest`: the destination kept in the upper half of the byte a unit
+/// shares with its trade route. The byte is signed, so destinations of eight and above come
+/// back negative.
+pub fn get_unit_dest(units: &UnitTable, unit_index: i16) -> i16 {
+    let position = field_position::<Unit>(unit_index, ROUTE_OFFSET);
+    let shared_byte = table_byte(&units.records, position, "get_unit_dest") as i8;
+    i16::from(shared_byte >> DESTINATION_BITS)
+}
+
+/// The original's `set_unit_dest`: keeps a destination in the upper half of the byte a unit
+/// shares with its trade route, leaving the route as it was.
+pub fn set_unit_dest(units: &mut UnitTable, unit_index: i16, destination: i16) {
+    let position = field_position::<Unit>(unit_index, ROUTE_OFFSET);
+    let shared_byte = table_byte_mut(&mut units.records, position, "set_unit_dest");
+    *shared_byte = (*shared_byte & ROUTE_MASK) | (destination << DESTINATION_BITS) as u8;
+}
+
+/// Which of a stop's two lists of orders is meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopOrders {
+    /// The list counted in the low half of the stop's count byte.
+    LowHalf,
+    /// The list counted in the high half.
+    HighHalf,
+}
+
+const ORDER_COUNT_BITS: u32 = 4;
+const ORDER_COUNT_MASK: i16 = 0x0f;
+
+/// The original's `get_num_orders`: how many orders one of the current stop's two lists
+/// holds. The count byte is signed, so a high-half count of eight and above comes back
+/// negative.
+pub fn get_num_orders(game: &Game, orders: StopOrders) -> i16 {
+    let position = game
+        .current
+        .route_stop_position
+        .wrapping_add(STOP_ORDER_COUNTS_OFFSET);
+    let counts = table_byte(&game.routes, i32::from(position), "get_num_orders") as i8;
+    match orders {
+        StopOrders::HighHalf => i16::from(counts >> ORDER_COUNT_BITS),
+        StopOrders::LowHalf => i16::from(counts) & ORDER_COUNT_MASK,
+    }
 }

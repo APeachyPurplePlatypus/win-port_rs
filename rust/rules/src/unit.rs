@@ -6,7 +6,7 @@ use crate::record::{read_i16, write_i16, Record};
 pub const UNIT_RECORD_BYTES: usize = 28;
 
 const KIND_OFFSET: usize = 2;
-const OWNER_AND_FLAGS_OFFSET: usize = 3;
+pub const OWNER_AND_FLAGS_OFFSET: usize = 3;
 const CONDITION_FLAGS_OFFSET: usize = 4;
 pub const CARGO_COUNT_OFFSET: usize = 12;
 pub const CARGO_OFFSET: usize = 13;

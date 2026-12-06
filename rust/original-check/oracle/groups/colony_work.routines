@@ -1,0 +1,12 @@
+colony_has_building
+get_production_cost
+get_production_class
+get_progress
+set_progress
+min_int_1018_b329
+get_num_orders
+set_dest
+set_route
+map_check
+reset_colony
+get_transit_loc

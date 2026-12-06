@@ -95,6 +95,15 @@ pub fn max_int_1060_63f4(first: i16, second: i16) -> i16 {
     larger_of(first, second)
 }
 
+const SHIFT_COUNT_MASK: u32 = 0x1f;
+
+/// `value << count` as the original computes it: in a 16-bit register, on a processor that
+/// uses only the low five bits of the count, so counts of 16 to 31 give zero.
+pub fn shift_left_in_sixteen_bits(value: u16, count: i16) -> u16 {
+    let used_count = count as u32 & SHIFT_COUNT_MASK;
+    value.checked_shl(used_count).unwrap_or(0)
+}
+
 fn smaller_of(first: i16, second: i16) -> i16 {
     first.min(second)
 }
