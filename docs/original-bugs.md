@@ -52,6 +52,8 @@ Game rules:
 | B16 | `colony_plan` | A teacher is paid for at a different price from the one checked; a promotion reads a stale loop variable; one score reads eight bytes before the goods-value table. |
 | B17 | `plan_move` | A centre-square bonus is tested against the map corner; a coast test reads an unset variable; a cargo amount is computed and then replaced; the missionary influence term is overwritten. |
 | B18 | `perform_orders_road` | The native alarm for building near a village is tripled at distance 1 because two tests both apply. (Possibly intended.) |
+| B40 | `cargo_holds_free` | Part-filled cargo slots are ignored whenever the unit has any free slot, and the slots and room come out negative when the cargo count is above the unit type's holds. (Reproduced in the port; not marked in the C.) |
+| B41 | `move_rate` | The extra movement a founding father gives is added in one byte, so an allowance of 253 to 255 wraps round to a small number. (Reproduced in the port; not marked in the C.) |
 
 Display and files:
 
