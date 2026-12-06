@@ -1,6 +1,6 @@
 //! The ported map routines give the same results as the original ones.
 
-use colonization_rules::map::{map_index_in_range, on_map, MapSize};
+use colonization_rules::map::{map_dist, map_index_in_range, on_map, MapSize};
 use original_check::assert_matches_original;
 
 /// The standard map, degenerate maps, and the largest a 16-bit size can be. The most negative
@@ -53,4 +53,45 @@ fn on_map_matches_the_original() {
 #[test]
 fn map_index_in_range_matches_the_original() {
     assert_square_test_matches("map_index_in_range", map_index_in_range);
+}
+
+/// Squares of the standard map and its edges, squares off it on both sides, and the two
+/// furthest apart whose offset still fits 16 bits.
+const DISTANCE_COORDINATES: [i16; 12] = [-16384, -3, -1, 0, 1, 2, 5, 57, 58, 71, 255, 16383];
+
+/// Whether the 32-bit oracle and the 16-bit game agree on the distance for these offsets:
+/// the longer offset plus half the shorter must fit 16 bits.
+fn distance_fits_sixteen_bits(column_offset: i16, row_offset: i16) -> bool {
+    let column_span = i32::from(column_offset).abs();
+    let row_span = i32::from(row_offset).abs();
+    let distance = column_span.max(row_span) + column_span.min(row_span) / 2;
+    distance <= i32::from(i16::MAX)
+}
+
+/// Every pair of squares made of those coordinates, in both orders, so each offset is tried
+/// positive, negative and zero.
+///
+/// Left out: pairs whose distance does not fit 16 bits. The coordinates are chosen so that
+/// no offset itself overflows.
+#[test]
+fn map_dist_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for first_x in DISTANCE_COORDINATES {
+        for first_y in DISTANCE_COORDINATES {
+            for second_x in DISTANCE_COORDINATES {
+                for second_y in DISTANCE_COORDINATES {
+                    if !distance_fits_sixteen_bits(first_x - second_x, first_y - second_y) {
+                        continue;
+                    }
+                    for value in [first_x, first_y, second_x, second_y] {
+                        oracle_input.extend(value.to_le_bytes());
+                    }
+                    let distance = map_dist(first_x, first_y, second_x, second_y);
+                    ported_results.extend(distance.to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original("map_dist", &oracle_input, &ported_results);
 }

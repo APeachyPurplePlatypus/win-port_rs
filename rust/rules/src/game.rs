@@ -5,7 +5,11 @@ use crate::colony_facts::{JobOfBuildingTable, BUILDING_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::map::MapSize;
+use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
+use crate::nation_words::{
+    MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
+};
 use crate::random::RandomGenerator;
 use crate::record::read_i16;
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
@@ -17,10 +21,15 @@ use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, U
 
 pub const GAME_HEADER_BYTES: usize = 142;
 
+const GAME_FLAGS_OFFSET: usize = 2;
 const VIEW_NATION_OFFSET: usize = 22;
+const PLAYER_NATION_OFFSET: usize = 24;
 const SETTLEMENT_COUNT_OFFSET: usize = 26;
 const UNIT_COUNT_OFFSET: usize = 28;
 const COLONY_COUNT_OFFSET: usize = 30;
+const MOTHER_COUNTRY_OFFSET: usize = 82;
+
+const INDEPENDENCE_DECLARED_FLAG: i16 = 0x0001;
 
 /// The game's own record of itself: the turn, the options, and how many of each thing exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,9 +38,18 @@ pub struct GameHeader(pub [u8; GAME_HEADER_BYTES]);
 impl GameHeader {
     pub const BLANK: GameHeader = GameHeader([0; GAME_HEADER_BYTES]);
 
+    pub fn is_independence_declared(&self) -> bool {
+        read_i16(&self.0, GAME_FLAGS_OFFSET) & INDEPENDENCE_DECLARED_FLAG != 0
+    }
+
     /// The nation whose view of the map is on screen.
     pub fn view_nation(&self) -> i16 {
         read_i16(&self.0, VIEW_NATION_OFFSET)
+    }
+
+    /// The nation the human player leads.
+    pub fn player_nation(&self) -> i16 {
+        read_i16(&self.0, PLAYER_NATION_OFFSET)
     }
 
     pub fn settlement_count(&self) -> i16 {
@@ -44,6 +62,11 @@ impl GameHeader {
 
     pub fn colony_count(&self) -> i16 {
         read_i16(&self.0, COLONY_COUNT_OFFSET)
+    }
+
+    /// The nation whose crown the player's colonies belong to.
+    pub fn mother_country(&self) -> i16 {
+        read_i16(&self.0, MOTHER_COUNTRY_OFFSET)
     }
 }
 
@@ -66,6 +89,12 @@ pub struct Game {
     pub combat: CombatSides,
     pub current: CurrentRecords,
     pub text_pool: TextPool,
+    pub tribe_words: TribeWordsTable,
+    pub nation_adjectives: NationAdjectives,
+    pub misc_words: MiscWords,
+    pub goods_trade: GoodsTradeTable,
+    /// The group of tunes the music is playing from.
+    pub mood: i16,
 }
 
 impl Game {
@@ -92,6 +121,11 @@ impl Game {
             combat: CombatSides::NOTHING_NOTED,
             current: CurrentRecords::NONE_CHOSEN,
             text_pool: TextPool::empty(),
+            tribe_words: [TribeWords::BLANK; TRIBE_COUNT],
+            nation_adjectives: [0; EUROPEAN_NATION_COUNT as usize],
+            misc_words: [0; MISC_WORD_COUNT],
+            goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
+            mood: 0,
         }
     }
 }

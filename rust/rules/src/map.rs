@@ -1,4 +1,6 @@
-//! The size of the map and which squares are inside it.
+//! The size of the map, which squares are inside it, and how far apart two squares are.
+
+use crate::arithmetic::xy_dist;
 
 /// The map's size in squares, border squares included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,4 +22,15 @@ pub fn map_index_in_range(map_size: MapSize, x: i16, y: i16) -> bool {
     let last_column = map_size.width.wrapping_sub(1);
     let last_row = map_size.height.wrapping_sub(1);
     x >= 0 && y >= 0 && x <= last_column && y <= last_row
+}
+
+/// The original's `map_dist`: how far apart two squares are, a diagonal step counting as one
+/// and a half.
+///
+/// The original makes each offset positive before it hands them to `xy_dist`, which does the
+/// same again and is unchanged by it, so the offsets are handed over as they are.
+pub fn map_dist(first_x: i16, first_y: i16, second_x: i16, second_y: i16) -> i16 {
+    let column_offset = first_x.wrapping_sub(second_x);
+    let row_offset = first_y.wrapping_sub(second_y);
+    xy_dist(column_offset, row_offset)
 }

@@ -120,6 +120,11 @@ pub fn close_string(line: &mut [u8]) {
     append_text(line, CLOSING_PARENTHESIS, "close_string");
 }
 
+/// The original's `say_string`: adds the stored text with the given number to the line.
+pub fn say_string(line: &mut [u8], pool: &TextPool, number: i16) {
+    append_text(line, strings(pool, number), "say_string");
+}
+
 const DECIMAL_BASE: u16 = 10;
 /// A minus sign and the five digits of the largest 16-bit magnitude.
 const LONGEST_NUMBER_BYTES: usize = 6;

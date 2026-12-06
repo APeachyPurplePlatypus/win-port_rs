@@ -1,8 +1,10 @@
 //! Facts about a colony and its buildings: storage room, which buildings stand, what a
 //! construction item is, and the job each building gives.
 
+use crate::arithmetic::min_int_1018_b329;
 use crate::colony::{Colony, BUILDING_BITS_OFFSET};
 use crate::game::Game;
+use crate::nation::has_father;
 use crate::record::{field_position, Record};
 
 /// How many kinds of building a colony can have.
@@ -118,4 +120,33 @@ pub fn job_of_building(jobs_of_buildings: &JobOfBuildingTable, building: i16) ->
         "job_of_building reads entry {building} of a table that holds {BUILDING_COUNT}"
     );
     i16::from(jobs_of_buildings[building as usize] as i8)
+}
+
+const SIMON_BOLIVAR: i16 = 18;
+const BOLIVAR_SUPPORT_BONUS: i16 = 20;
+const FULL_SUPPORT_PERCENT: i16 = 100;
+const PERCENT_SCALE: i32 = 100;
+
+/// The original's `colony_rebel`: the share of the current colony, in percent, that backs
+/// independence. It is the colony's bells against the bells needed for full support, raised
+/// when the colony's nation has Simon Bolivar, and never more than 100.
+pub fn colony_rebel(game: &Game) -> i16 {
+    let colony = &game.colonies[game.current.colony_record];
+    let owner_has_bolivar = has_father(&game.nations, i16::from(colony.nation()), SIMON_BOLIVAR);
+
+    let mut support_percent = support_percent_from_bells(colony);
+    if owner_has_bolivar {
+        support_percent = support_percent.wrapping_add(BOLIVAR_SUPPORT_BONUS);
+    }
+    min_int_1018_b329(FULL_SUPPORT_PERCENT, support_percent)
+}
+
+/// The original works the percentage out in 32 bits and keeps the low 16.
+fn support_percent_from_bells(colony: &Colony) -> i16 {
+    let bells_for_full_support = colony.bells_for_full_support();
+    if bells_for_full_support <= 0 {
+        return 0;
+    }
+    let scaled_bells = colony.bells().wrapping_mul(PERCENT_SCALE);
+    (scaled_bells / bells_for_full_support) as i16
 }

@@ -15,6 +15,15 @@ pub fn read_i16(record_bytes: &[u8], offset: usize) -> i16 {
     i16::from_le_bytes([record_bytes[offset], record_bytes[offset + 1]])
 }
 
+pub fn read_i32(record_bytes: &[u8], offset: usize) -> i32 {
+    i32::from_le_bytes([
+        record_bytes[offset],
+        record_bytes[offset + 1],
+        record_bytes[offset + 2],
+        record_bytes[offset + 3],
+    ])
+}
+
 pub fn write_i16(record_bytes: &mut [u8], offset: usize, value: i16) {
     record_bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
 }

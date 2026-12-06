@@ -1,6 +1,6 @@
 //! One colony record and the table of colonies.
 
-use crate::record::Record;
+use crate::record::{read_i32, Record};
 
 pub const COLONY_RECORD_BYTES: usize = 202;
 pub const COLONY_TABLE_CAPACITY: usize = 48;
@@ -9,6 +9,8 @@ const NATION_OFFSET: usize = 26;
 /// One bit per building the colony has, numbered from the low bit of the first byte.
 pub const BUILDING_BITS_OFFSET: usize = 132;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;
+const BELLS_OFFSET: usize = 194;
+const BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Colony(pub [u8; COLONY_RECORD_BYTES]);
@@ -36,6 +38,16 @@ impl Colony {
 
     pub fn warehouse_level(&self) -> u8 {
         self.0[WAREHOUSE_LEVEL_OFFSET]
+    }
+
+    /// The liberty bells the colony has gathered.
+    pub fn bells(&self) -> i32 {
+        read_i32(&self.0, BELLS_OFFSET)
+    }
+
+    /// The bells at which every colonist backs independence.
+    pub fn bells_for_full_support(&self) -> i32 {
+        read_i32(&self.0, BELLS_FOR_FULL_SUPPORT_OFFSET)
     }
 }
 

@@ -7,3 +7,4 @@ open_string
 close_string
 say_number
 text_close
+say_string

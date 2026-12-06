@@ -81,6 +81,34 @@ static void run_job_of_building_cases(void)
     }
 }
 
+#define NO_NATION (-1)
+#define SIMON_BOLIVAR_BYTE 2
+#define SIMON_BOLIVAR_BIT 0x04
+
+/* Before each case no European power has a founding father.
+ * case: the colony record to make current, the nation that owns it, the European power to
+ *       give Simon Bolivar or NO_NATION (16-bit each), the colony's bells, the bells for
+ *       full support (32-bit each)
+ * answer: the percentage (16-bit) */
+static void run_colony_rebel_cases(void)
+{
+    i16 arguments[3];
+    i32 bells[2];
+    int nation;
+
+    while (read_exactly(arguments, sizeof arguments) && read_exactly(bells, sizeof bells)) {
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            __builtin_memset(g_nations[nation].father_bits, 0, sizeof g_nations[nation].father_bits);
+        if (arguments[2] != NO_NATION)
+            g_nations[arguments[2]].father_bits[SIMON_BOLIVAR_BYTE] = SIMON_BOLIVAR_BIT;
+        g_cur_colony_rec = &g_colonies[arguments[0]];
+        g_cur_colony_rec->nation = (unsigned char)arguments[1];
+        g_cur_colony_rec->bells = bells[0];
+        g_cur_colony_rec->bells_cap = bells[1];
+        write_i16(colony_rebel());
+    }
+}
+
 /* case: the map mode, the terrain byte (16-bit each)
  * answer: the terrain kind (one byte) */
 static void run_terrain_fix_2_cases(void)
@@ -156,6 +184,7 @@ const struct oracle_runner colony_facts_runners[] = {
     { "get_production_class", run_get_production_class_cases },
     { "set_building", run_set_building_cases },
     { "job_of_building", run_job_of_building_cases },
+    { "colony_rebel", run_colony_rebel_cases },
     { "terrain_fix_2", run_terrain_fix_2_cases },
     { "set_dest", run_set_dest_cases },
     { "set_route", run_set_route_cases },
