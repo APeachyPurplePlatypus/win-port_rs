@@ -74,6 +74,42 @@ pub fn table_i16<R: Record>(table: &[R], byte_position: i32, reader: &str) -> i1
     ])
 }
 
+/// Writes a 16-bit value with its first byte at `byte_position` of the table. See
+/// [`table_byte_mut`].
+pub fn write_table_i16<R: Record + AsMut<[u8]>>(
+    table: &mut [R],
+    byte_position: i32,
+    value: i16,
+    writer: &str,
+) {
+    for (offset, byte) in value.to_le_bytes().into_iter().enumerate() {
+        *table_byte_mut(table, byte_position + offset as i32, writer) = byte;
+    }
+}
+
+/// The 32-bit value whose first byte is at `byte_position` of the table. See [`table_byte`].
+pub fn table_i32<R: Record>(table: &[R], byte_position: i32, reader: &str) -> i32 {
+    i32::from_le_bytes([
+        table_byte(table, byte_position, reader),
+        table_byte(table, byte_position + 1, reader),
+        table_byte(table, byte_position + 2, reader),
+        table_byte(table, byte_position + 3, reader),
+    ])
+}
+
+/// Writes a 32-bit value with its first byte at `byte_position` of the table. See
+/// [`table_byte_mut`].
+pub fn write_table_i32<R: Record + AsMut<[u8]>>(
+    table: &mut [R],
+    byte_position: i32,
+    value: i32,
+    writer: &str,
+) {
+    for (offset, byte) in value.to_le_bytes().into_iter().enumerate() {
+        *table_byte_mut(table, byte_position + offset as i32, writer) = byte;
+    }
+}
+
 /// Where a field of one record sits in its table, as a byte position for [`table_byte`].
 pub fn field_position<R: Record>(record_index: i16, field_offset: usize) -> i32 {
     i32::from(record_index) * R::BYTE_COUNT as i32 + field_offset as i32

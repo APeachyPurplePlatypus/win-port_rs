@@ -143,20 +143,36 @@ pub fn say_string(line: &mut [u8], pool: &TextPool, number: i16) {
     append_text(line, strings(pool, number), "say_string");
 }
 
-const DECIMAL_BASE: u16 = 10;
-/// A minus sign and the five digits of the largest 16-bit magnitude.
-const LONGEST_NUMBER_BYTES: usize = 6;
+const DECIMAL_BASE: u32 = 10;
+/// A minus sign and the ten digits of the largest 32-bit magnitude.
+const LONGEST_NUMBER_BYTES: usize = 11;
 
 /// The original's `say_number`: adds a number to the line in decimal, with a minus sign
 /// when it is negative.
 pub fn say_number(line: &mut [u8], number: i16) {
     let mut number_bytes = [0; LONGEST_NUMBER_BYTES];
-    let number_text = write_decimal(number, &mut number_bytes);
+    let number_text = write_decimal(i32::from(number), &mut number_bytes);
     append_text(line, number_text, "say_number");
 }
 
+/// The original's `say_long`: adds a 32-bit number to the line in decimal, with a minus sign
+/// when it is negative.
+pub fn say_long(line: &mut [u8], number: i32) {
+    let mut number_bytes = [0; LONGEST_NUMBER_BYTES];
+    let number_text = write_decimal(number, &mut number_bytes);
+    append_text(line, number_text, "say_long");
+}
+
+/// The original's `spacer`: adds `count` spaces to the line, none when the count is not
+/// positive.
+pub fn spacer(line: &mut [u8], count: i16) {
+    for _ in 0..count {
+        space_string(line);
+    }
+}
+
 /// Writes `number` at the end of `number_bytes` and returns the part written.
-fn write_decimal(number: i16, number_bytes: &mut [u8; LONGEST_NUMBER_BYTES]) -> &[u8] {
+fn write_decimal(number: i32, number_bytes: &mut [u8; LONGEST_NUMBER_BYTES]) -> &[u8] {
     let mut start = number_bytes.len();
     let mut digits_left = number.unsigned_abs();
     loop {

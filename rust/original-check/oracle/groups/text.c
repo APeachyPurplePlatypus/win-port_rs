@@ -42,6 +42,26 @@ __attribute__((weak)) char *LTOA1(int value, char *buffer, int radix)
     return buffer;
 }
 
+/* The library's 32-bit number to text, for base 10 only, which is all say_long asks for. */
+__attribute__((weak)) void ltoa_rtl(long value, char *buffer, int radix)
+{
+    char reversed_digits[MOST_DIGITS];
+    int digit_count = 0;
+    unsigned long magnitude = value < 0 ? 0UL - (unsigned long)value : (unsigned long)value;
+    char *out = buffer;
+
+    (void)radix;
+    do {
+        reversed_digits[digit_count++] = (char)('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude != 0);
+    if (value < 0)
+        *out++ = '-';
+    while (digit_count != 0)
+        *out++ = reversed_digits[--digit_count];
+    *out = 0;
+}
+
 #define POOL_BYTES 32
 #define BEYOND_COUNT_TEXT_BYTES 5
 #define ANSWER_FROM_BEYOND_COUNT_TEXT (-1)
@@ -113,6 +133,32 @@ static void run_say_number_cases(void)
     }
 }
 
+/* case: the line buffer's LINE_BYTES bytes, the number (32-bit)
+ * answer: the line buffer's bytes afterwards */
+static void run_say_long_cases(void)
+{
+    char line[LINE_BYTES];
+    i32 number;
+
+    while (read_exactly(line, sizeof line) && read_exactly(&number, sizeof number)) {
+        say_long(line, number);
+        write_exactly(line, sizeof line);
+    }
+}
+
+/* case: the line buffer's LINE_BYTES bytes, how many spaces (16-bit)
+ * answer: the line buffer's bytes afterwards */
+static void run_spacer_cases(void)
+{
+    char line[LINE_BYTES];
+    i16 count;
+
+    while (read_exactly(line, sizeof line) && read_exactly(&count, sizeof count)) {
+        spacer(line, count);
+        write_exactly(line, sizeof line);
+    }
+}
+
 /* case: the pool's POOL_BYTES bytes, the count of stored texts (16-bit), the
  *       BEYOND_COUNT_TEXT_BYTES bytes of the text for a number past the count, the line
  *       buffer's LINE_BYTES bytes, the number of the text to add (16-bit)
@@ -159,6 +205,8 @@ const struct oracle_runner text_runners[] = {
     { "plus_string", run_plus_string_cases },
     { "minus_string", run_minus_string_cases },
     { "say_number", run_say_number_cases },
+    { "say_long", run_say_long_cases },
+    { "spacer", run_spacer_cases },
     { "say_string", run_say_string_cases },
     { "text_close", run_text_close_cases },
 };

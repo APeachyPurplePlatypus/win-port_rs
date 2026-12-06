@@ -10,6 +10,8 @@ pub const GOODS_KIND_COUNT: usize = 16;
 
 /// A signed byte: how much more Europe asks for the goods than their price.
 const SPREAD_OFFSET: usize = 4;
+/// An unsigned byte: how many times an amount traded is doubled for its effect on prices.
+pub const PRICE_EFFECT_SHIFT_OFFSET: usize = 8;
 
 /// The numbers the game's files give for trading one kind of goods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

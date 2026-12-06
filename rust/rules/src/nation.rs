@@ -8,6 +8,8 @@ pub const EUROPEAN_NATION_COUNT: u8 = 4;
 pub const NATION_RECORD_BYTES: usize = 316;
 pub const NATION_TEXT_RECORD_BYTES: usize = 52;
 
+/// A signed byte: the tax rate in percent.
+pub const TAX_OFFSET: usize = 1;
 const FATHER_BITS_OFFSET: usize = 7;
 /// How many founding fathers the nation has.
 pub const FATHER_COUNT_OFFSET: usize = 20;
@@ -16,6 +18,16 @@ pub const GOLD_OFFSET: usize = 42;
 pub const TREATIES_OFFSET: usize = 52;
 /// One signed byte per kind of goods: its price in Europe.
 pub const PRICES_OFFSET: usize = 76;
+/// One 16-bit number per kind of goods: the trade that has built up towards a change of
+/// the goods' price.
+pub const PRICE_PRESSURE_OFFSET: usize = 92;
+/// One 32-bit number per kind of goods: the gold the nation has made from them.
+pub const TRADE_GOLD_OFFSET: usize = 124;
+/// One 32-bit number per kind of goods: how much of them the nation has sold, less what it
+/// has bought.
+pub const TRADE_AMOUNT_OFFSET: usize = 188;
+/// A second count kept in step with the first.
+pub const SOLD_AMOUNT_OFFSET: usize = 252;
 const CONTROL_OFFSET: usize = 49;
 
 const BITS_PER_BYTE: i16 = 8;

@@ -11,3 +11,5 @@ say_string
 period_string
 plus_string
 minus_string
+say_long
+spacer

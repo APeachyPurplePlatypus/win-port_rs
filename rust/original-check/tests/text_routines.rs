@@ -14,8 +14,8 @@
 
 use colonization_rules::text::{
     close_string, colon_string, comma_string, minus_string, open_string, percent_string,
-    period_string, plus_string, say_number, say_string, space_string, strings, text_close,
-    TextPool, BEYOND_COUNT_TEXT_BYTES,
+    period_string, plus_string, say_long, say_number, say_string, space_string, spacer, strings,
+    text_close, TextPool, BEYOND_COUNT_TEXT_BYTES,
 };
 use original_check::assert_matches_original;
 
@@ -274,6 +274,88 @@ fn say_number_matches_the_original() {
         ported_results.extend(line);
     }
     assert_matches_original("say_number", &oracle_input, &ported_results);
+}
+
+/// A minus sign and ten digits.
+const LONGEST_LONG_NUMBER_LENGTH: usize = 11;
+
+/// Numbers of every length and sign, and the extremes, added to every line that has room
+/// for the longest; then numbers spread over the whole 32-bit range added to one short text.
+/// Nothing is left out for width: the routine does no arithmetic before the library call.
+#[test]
+fn say_long_matches_the_original() {
+    const SHORT_TEXT_LENGTH: usize = 3;
+    const SPREAD_STEP: usize = 65_521;
+    const MAGNITUDES_OF_EVERY_LENGTH: [i32; 19] = [
+        9,
+        10,
+        99,
+        100,
+        999,
+        1000,
+        9999,
+        10_000,
+        99_999,
+        100_000,
+        999_999,
+        1_000_000,
+        9_999_999,
+        10_000_000,
+        99_999_999,
+        100_000_000,
+        999_999_999,
+        1_000_000_000,
+        i32::MAX,
+    ];
+
+    let mut numbers = vec![0, i32::MIN];
+    for magnitude in MAGNITUDES_OF_EVERY_LENGTH {
+        numbers.extend([magnitude, -magnitude]);
+    }
+    let mut cases: Vec<(Line, i32)> = Vec::new();
+    for line in lines_with_room_for(LONGEST_LONG_NUMBER_LENGTH) {
+        cases.extend(numbers.iter().map(|number| (line, *number)));
+    }
+    let short_line = line_holding(SHORT_TEXT_LENGTH, AfterText::DistinctBytes);
+    cases.extend(
+        (i32::MIN..=i32::MAX)
+            .step_by(SPREAD_STEP)
+            .map(|number| (short_line, number)),
+    );
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (mut line, number) in cases {
+        oracle_input.extend(line);
+        oracle_input.extend(number.to_le_bytes());
+        say_long(&mut line, number);
+        ported_results.extend(line);
+    }
+    assert_matches_original("say_long", &oracle_input, &ported_results);
+}
+
+/// Every count of spaces from below nothing to as many as fit, added to every line.
+///
+/// Left out: counts that do not fit the line, where the original writes past the buffer.
+#[test]
+fn spacer_matches_the_original() {
+    const COUNTS_BELOW_NOTHING: [i16; 3] = [i16::MIN, -2, -1];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for mut line in lines_with_room_for(0) {
+        let text_length = line.iter().position(|byte| *byte == 0).unwrap_or(0);
+        let most_spaces = (LINE_BYTES - 1 - text_length) as i16;
+        for count in COUNTS_BELOW_NOTHING.into_iter().chain(0..=most_spaces) {
+            let line_before = line;
+            oracle_input.extend(line);
+            oracle_input.extend(count.to_le_bytes());
+            spacer(&mut line, count);
+            ported_results.extend(line);
+            line = line_before;
+        }
+    }
+    assert_matches_original("spacer", &oracle_input, &ported_results);
 }
 
 /// Each stored text, and the text for a number past the count, added to every line it still
