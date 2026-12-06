@@ -1,7 +1,9 @@
 //! The routines that give the word for a nation give the same results as the original ones.
 
 use colonization_rules::game::Game;
-use colonization_rules::nation_words::{get_adjective, get_name, TRIBE_WORDS_RECORD_BYTES};
+use colonization_rules::nation_words::{
+    get_adjective, get_name, get_true_adjective, TRIBE_WORDS_RECORD_BYTES,
+};
 use original_check::{assert_matches_original, pattern_byte};
 
 const GAME_FLAGS_OFFSET: usize = 2;
@@ -93,6 +95,43 @@ fn get_name_matches_the_original() {
 #[test]
 fn get_adjective_matches_the_original() {
     assert_word_routine_matches("get_adjective", get_adjective);
+}
+
+/// Every nation from the first European power to the last tribe, with the game's flags and
+/// the two sides set every way `get_adjective` tells apart, none of which may change the
+/// answer here.
+///
+/// Left out: negative nations and nations past the last tribe, which the port refuses.
+#[test]
+fn get_true_adjective_matches_the_original() {
+    const FLAGS: [i16; 3] = [0, 1, -1];
+    const SIDES: std::ops::RangeInclusive<i16> = -1..=4;
+
+    let mut game = game_with_patterned_words();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for flags in FLAGS {
+        for player_nation in SIDES {
+            for mother_country in SIDES {
+                for nation in 0..=LAST_TRIBE_NATION {
+                    for value in [flags, player_nation, mother_country, nation] {
+                        oracle_input.extend(value.to_le_bytes());
+                    }
+                    write_header_i16(&mut game, GAME_FLAGS_OFFSET, flags);
+                    write_header_i16(&mut game, PLAYER_NATION_OFFSET, player_nation);
+                    write_header_i16(&mut game, MOTHER_COUNTRY_OFFSET, mother_country);
+                    ported_results.extend(get_true_adjective(&game, nation).to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original("get_true_adjective", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "get_true_adjective reads adjective -1")]
+fn a_negative_nation_has_no_true_adjective() {
+    get_true_adjective(&Game::blank(), -1);
 }
 
 #[test]

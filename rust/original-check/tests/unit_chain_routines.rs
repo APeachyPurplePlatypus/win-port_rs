@@ -1,8 +1,10 @@
 //! The ported unit-chain routines give the same results as the original ones.
 
-use colonization_rules::unit_chain::{bottom_unit, next_unit, top_unit};
+use colonization_rules::game::Game;
+use colonization_rules::unit::UnitKind;
+use colonization_rules::unit_chain::{bottom_unit, next_unit, nth_unit_with_job, top_unit};
 use colonization_rules::unit_table::UnitTable;
-use original_check::assert_matches_original;
+use original_check::{assert_matches_original, pattern_byte};
 
 /// How many units the oracle links up for each case.
 const CHAINED_UNIT_COUNT: usize = 8;
@@ -98,4 +100,65 @@ fn top_unit_matches_the_original() {
 #[test]
 fn bottom_unit_matches_the_original() {
     assert_chain_routine_matches("bottom_unit", bottom_unit);
+}
+
+/// Matches `oracle/groups/unit_chain.c`.
+const UNIT_TYPE_JOB_PATTERN_SALT: usize = 211;
+
+/// The kind of each chained unit. Under the pattern the oracle gives the kinds' jobs, kinds
+/// 2 to 5 and 10 are colonists and kinds 0, 1 and 6 to 9 are not.
+type Kinds = [u8; CHAINED_UNIT_COUNT];
+
+const KIND_ARRANGEMENTS: [Kinds; 4] = [
+    [2, 3, 4, 5, 10, 2, 3, 4],
+    [0, 1, 6, 7, 8, 9, 0, 1],
+    [2, 0, 3, 1, 6, 4, 7, 5],
+    [0, 0, 0, 2, 0, 0, 0, 10],
+];
+
+fn game_with_stacks(links: &Links, kinds: &Kinds) -> Game {
+    let mut game = Game::blank();
+    game.units = table_linked_by(links);
+    for (unit, kind) in game.units.records.iter_mut().zip(kinds) {
+        unit.set_kind(UnitKind(*kind));
+    }
+    for (kind, job) in game.unit_type_jobs.iter_mut().enumerate() {
+        job.0[0] = pattern_byte(kind, UNIT_TYPE_JOB_PATTERN_SALT);
+    }
+    game
+}
+
+/// Every stack arrangement with squares of all colonists, none, and mixes; the square's top
+/// unit as each chained unit and as "no unit"; and every colonist number from below zero to
+/// past the longest stack.
+///
+/// Left out: stacks whose links form a ring, which neither program leaves when the colonist
+/// asked for is not there.
+#[test]
+fn nth_unit_with_job_matches_the_original() {
+    const FIRST_UNITS: [i16; 10] = [0, 1, 2, 3, 4, 5, 6, 7, -1, -2];
+    const COLONIST_NUMBERS: std::ops::RangeInclusive<i16> = -2..=CHAINED_UNIT_COUNT as i16;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for links in stack_arrangements() {
+        for kinds in KIND_ARRANGEMENTS {
+            let mut game = game_with_stacks(&links, &kinds);
+            for first_unit in FIRST_UNITS {
+                for colonist_number in COLONIST_NUMBERS {
+                    for ((_unit_above, unit_below), kind) in links.iter().zip(kinds) {
+                        oracle_input.extend(unit_below.to_le_bytes());
+                        oracle_input.extend(i16::from(kind).to_le_bytes());
+                    }
+                    oracle_input.extend(first_unit.to_le_bytes());
+                    oracle_input.extend(colonist_number.to_le_bytes());
+
+                    game.colony_square_first_unit = first_unit;
+                    let found = nth_unit_with_job(&game, colonist_number);
+                    ported_results.extend(found.to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original("nth_unit_with_job", &oracle_input, &ported_results);
 }

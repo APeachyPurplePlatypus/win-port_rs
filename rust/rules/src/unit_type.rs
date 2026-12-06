@@ -9,6 +9,8 @@ pub const UNIT_TYPE_RECORD_BYTES: usize = 14;
 pub const UNIT_TYPE_COUNT: usize = 24;
 
 /// Movement allowance in thirds of a move.
+/// The number of the stored text that names the unit kind.
+pub const NAME_OFFSET: usize = 0;
 pub const MOVES_OFFSET: usize = 4;
 pub const DEFENCE_OFFSET: usize = 5;
 pub const ATTACK_OFFSET: usize = 6;

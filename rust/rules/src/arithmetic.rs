@@ -60,6 +60,41 @@ pub fn max_int_1048_dd61(first: i16, second: i16) -> i16 {
     larger_of(first, second)
 }
 
+/// The original's `min_int_1028_e376`: the smaller of two numbers.
+pub fn min_int_1028_e376(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1040_4483`: the smaller of two numbers.
+pub fn min_int_1040_4483(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1058_be68`: the smaller of two numbers.
+pub fn min_int_1058_be68(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1038_e446`: the smaller of two numbers.
+pub fn min_int_1038_e446(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `max_int_1010_e632`: the larger of two numbers.
+pub fn max_int_1010_e632(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1040_445d`: the larger of two numbers.
+pub fn max_int_1040_445d(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1060_63f4`: the larger of two numbers.
+pub fn max_int_1060_63f4(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
 fn smaller_of(first: i16, second: i16) -> i16 {
     first.min(second)
 }

@@ -80,7 +80,7 @@ pub fn get_adjective(game: &Game, nation: i16) -> i16 {
 
 fn word_for_nation(game: &Game, nation: i16, form: &WordForm) -> i16 {
     if nation >= i16::from(EUROPEAN_NATION_COUNT) {
-        return tribe_word(game, nation, form);
+        return tribe_word(game, nation, form.tribe_word_offset, form.routine);
     }
     if game.header.is_independence_declared() {
         if game.header.player_nation() == nation {
@@ -93,10 +93,21 @@ fn word_for_nation(game: &Game, nation: i16, form: &WordForm) -> i16 {
     european_adjective(game, nation, form.routine)
 }
 
-fn tribe_word(game: &Game, nation: i16, form: &WordForm) -> i16 {
+/// The original's `get_true_adjective`: the adjective a nation had from the start, whatever
+/// the war of independence has since made of it.
+pub fn get_true_adjective(game: &Game, nation: i16) -> i16 {
+    const ROUTINE: &str = "get_true_adjective";
+
+    if nation >= i16::from(EUROPEAN_NATION_COUNT) {
+        return tribe_word(game, nation, TRIBE_ADJECTIVE_OFFSET, ROUTINE);
+    }
+    european_adjective(game, nation, ROUTINE)
+}
+
+fn tribe_word(game: &Game, nation: i16, word_offset: usize, routine: &str) -> i16 {
     let tribe = nation - i16::from(EUROPEAN_NATION_COUNT);
-    let position = field_position::<TribeWords>(tribe, form.tribe_word_offset);
-    table_i16(&game.tribe_words, position, form.routine)
+    let position = field_position::<TribeWords>(tribe, word_offset);
+    table_i16(&game.tribe_words, position, routine)
 }
 
 /// Panics, naming `routine`, for a negative nation: the original would read whatever lies

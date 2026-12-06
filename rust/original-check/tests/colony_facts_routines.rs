@@ -3,8 +3,8 @@
 
 use colonization_rules::colony::Colony;
 use colonization_rules::colony_facts::{
-    colony_rebel, get_production_class, get_warehouse, job_of_building, set_building,
-    BUILDING_COUNT,
+    colony_rebel, get_production_class, get_production_name, get_warehouse, job_of_building,
+    set_building, BUILDING_COUNT,
 };
 use colonization_rules::game::Game;
 use colonization_rules::record::Record;
@@ -413,4 +413,61 @@ fn colony_rebel_matches_the_original() {
         }
     }
     assert_matches_original("colony_rebel", &oracle_input, &ported_results);
+}
+
+/// These match `oracle/groups/colony_facts.c`.
+const NAME_TEXT_COUNT: usize = 8;
+const NAME_TEXT_BYTES: usize = 4;
+const NOTHING_NAME: i16 = 6;
+const MISC_NOTHING: usize = 32;
+const NAME_OFFSET: usize = 0;
+
+fn building_name(building: usize) -> i16 {
+    (building % NAME_TEXT_COUNT) as i16
+}
+
+fn unit_type_name(unit_type: usize) -> i16 {
+    ((unit_type * 3 + 1) % NAME_TEXT_COUNT) as i16
+}
+
+fn game_with_production_names() -> Game {
+    let mut game = Game::blank();
+    game.text_pool.bytes = (0..NAME_TEXT_COUNT * NAME_TEXT_BYTES)
+        .map(|position| {
+            let is_terminator = (position + 1) % NAME_TEXT_BYTES == 0;
+            if is_terminator {
+                0
+            } else {
+                b'a' + position as u8
+            }
+        })
+        .collect();
+    game.text_pool.count = NAME_TEXT_COUNT as i16;
+    for (index, building) in game.buildings.iter_mut().enumerate() {
+        building.0[NAME_OFFSET..][..2].copy_from_slice(&building_name(index).to_le_bytes());
+    }
+    for (index, unit_type) in game.unit_types.iter_mut().enumerate() {
+        unit_type.0[NAME_OFFSET..][..2].copy_from_slice(&unit_type_name(index).to_le_bytes());
+    }
+    game.misc_words[MISC_NOTHING] = NOTHING_NAME;
+    game
+}
+
+/// Every 16-bit construction item: the negative ones, each building, each unit that can be
+/// built, and everything past them. Nothing is left out: the only arithmetic is the
+/// subtraction `get_production_class` does on an item past the buildings, which fits 16 bits.
+#[test]
+fn get_production_name_matches_the_original() {
+    let game = game_with_production_names();
+    let pool_start = game.text_pool.bytes.as_ptr() as usize;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for item in EVERY_I16 {
+        extend_with_i16s(&mut oracle_input, &[item]);
+        let name = get_production_name(&game, item);
+        let start_in_pool = (name.as_ptr() as usize - pool_start) as i16;
+        extend_with_i16s(&mut ported_results, &[start_in_pool]);
+    }
+    assert_matches_original("get_production_name", &oracle_input, &ported_results);
 }

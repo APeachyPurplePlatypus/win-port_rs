@@ -109,6 +109,38 @@ static void run_colony_rebel_cases(void)
     }
 }
 
+#define UNIT_TYPE_COUNT 24
+#define MISC_NOTHING 32
+#define NAME_TEXT_COUNT 8
+#define NAME_TEXT_BYTES 4
+/* Which stored text names each thing: every text is the name of some building and of some
+ * unit kind, and neighbours in a table never share one. */
+#define BUILDING_NAME(building) ((building) % NAME_TEXT_COUNT)
+#define UNIT_TYPE_NAME(type) (((type) * 3 + 1) % NAME_TEXT_COUNT)
+#define NOTHING_NAME 6
+
+/* The pool holds NAME_TEXT_COUNT texts of NAME_TEXT_BYTES bytes each, terminator included.
+ * case: the construction item (16-bit)
+ * answer: where in the pool its name starts (16-bit) */
+static void run_get_production_name_cases(void)
+{
+    static char pool[NAME_TEXT_COUNT * NAME_TEXT_BYTES];
+    i16 item;
+    int index;
+
+    for (index = 0; index < (int)sizeof pool; index++)
+        pool[index] = (char)((index + 1) % NAME_TEXT_BYTES == 0 ? 0 : 'a' + index);
+    g_text_pool.ptr = pool;
+    g_text_count = NAME_TEXT_COUNT;
+    for (index = 0; index < BUILDING_COUNT; index++)
+        g_buildings[index].name = BUILDING_NAME(index);
+    for (index = 0; index < UNIT_TYPE_COUNT; index++)
+        g_unit_types[index].name = UNIT_TYPE_NAME(index);
+    g_misc_words[MISC_NOTHING] = NOTHING_NAME;
+    while (read_exactly(&item, sizeof item))
+        write_i16((int)(get_production_name(item) - pool));
+}
+
 /* case: the map mode, the terrain byte (16-bit each)
  * answer: the terrain kind (one byte) */
 static void run_terrain_fix_2_cases(void)
@@ -185,6 +217,7 @@ const struct oracle_runner colony_facts_runners[] = {
     { "set_building", run_set_building_cases },
     { "job_of_building", run_job_of_building_cases },
     { "colony_rebel", run_colony_rebel_cases },
+    { "get_production_name", run_get_production_name_cases },
     { "terrain_fix_2", run_terrain_fix_2_cases },
     { "set_dest", run_set_dest_cases },
     { "set_route", run_set_route_cases },

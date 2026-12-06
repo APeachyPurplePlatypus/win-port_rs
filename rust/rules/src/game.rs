@@ -1,5 +1,6 @@
 //! The whole state of one game: the original's global data as a single value.
 
+use crate::building::{Building, BuildingTable};
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::colony_facts::{JobOfBuildingTable, BUILDING_COUNT};
 use crate::combat_strength::CombatSides;
@@ -94,6 +95,9 @@ pub struct Game {
     pub nation_adjectives: NationAdjectives,
     pub misc_words: MiscWords,
     pub goods_trade: GoodsTradeTable,
+    pub buildings: BuildingTable,
+    /// The top unit on the current colony's square.
+    pub colony_square_first_unit: i16,
     pub message_arguments: MessageArguments,
     /// The group of tunes the music is playing from.
     pub mood: i16,
@@ -127,6 +131,8 @@ impl Game {
             nation_adjectives: [0; EUROPEAN_NATION_COUNT as usize],
             misc_words: [0; MISC_WORD_COUNT],
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
+            buildings: [Building::BLANK; BUILDING_COUNT as usize],
+            colony_square_first_unit: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
         }

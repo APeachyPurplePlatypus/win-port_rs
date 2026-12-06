@@ -2,10 +2,13 @@
 //! construction item is, and the job each building gives.
 
 use crate::arithmetic::min_int_1018_b329;
+use crate::building::{self, Building};
 use crate::colony::{Colony, BUILDING_BITS_OFFSET};
 use crate::game::Game;
 use crate::nation::has_father;
-use crate::record::{field_position, Record};
+use crate::record::{field_position, table_i16, Record};
+use crate::text::strings;
+use crate::unit_type::{self, UnitType};
 
 /// How many kinds of building a colony can have.
 pub const BUILDING_COUNT: i16 = 42;
@@ -149,4 +152,27 @@ fn support_percent_from_bells(colony: &Colony) -> i16 {
     }
     let scaled_bells = colony.bells().wrapping_mul(PERCENT_SCALE);
     (scaled_bells / bells_for_full_support) as i16
+}
+
+/// Where the miscellaneous words keep the word for no construction item at all.
+const MISC_NOTHING: usize = 32;
+
+/// The original's `get_production_name`: the stored text that names a construction item: the
+/// building's name, the unit kind's name, or "Nothing" for an item that is neither.
+pub fn get_production_name(game: &Game, item: i16) -> &[u8] {
+    const ROUTINE: &str = "get_production_name";
+
+    let production = get_production_class(item);
+    let name = match production.class {
+        ProductionClass::Building => {
+            let position = field_position::<Building>(production.index, building::NAME_OFFSET);
+            table_i16(&game.buildings, position, ROUTINE)
+        }
+        ProductionClass::Unit => {
+            let position = field_position::<UnitType>(production.index, unit_type::NAME_OFFSET);
+            table_i16(&game.unit_types, position, ROUTINE)
+        }
+        ProductionClass::Nothing => game.misc_words[MISC_NOTHING],
+    };
+    strings(&game.text_pool, name)
 }

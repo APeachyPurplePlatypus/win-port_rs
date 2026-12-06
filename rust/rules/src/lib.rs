@@ -4,6 +4,7 @@
 //! open a message box or read the clock asks its caller for a trait from [`host`] instead.
 
 pub mod arithmetic;
+pub mod building;
 pub mod cargo;
 pub mod colonist;
 pub mod colony;

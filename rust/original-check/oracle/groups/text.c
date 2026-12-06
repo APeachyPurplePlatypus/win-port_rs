@@ -77,7 +77,7 @@ static void run_strings_cases(void)
 
 #define LINE_BYTES 24
 
-/* The next six add a fixed piece to a line.
+/* The next eight add a fixed piece to a line.
  * case: the line buffer's LINE_BYTES bytes
  * answer: the same bytes afterwards */
 static void run_piece_cases(void (*add_piece)(char *))
@@ -96,6 +96,8 @@ static void run_colon_string_cases(void) { run_piece_cases(colon_string); }
 static void run_percent_string_cases(void) { run_piece_cases(percent_string); }
 static void run_open_string_cases(void) { run_piece_cases(open_string); }
 static void run_close_string_cases(void) { run_piece_cases(close_string); }
+static void run_period_string_cases(void) { run_piece_cases(period_string); }
+static void run_plus_string_cases(void) { run_piece_cases(plus_string); }
 
 /* case: the line buffer's LINE_BYTES bytes, the number (16-bit)
  * answer: the line buffer's bytes afterwards */
@@ -152,6 +154,8 @@ const struct oracle_runner text_runners[] = {
     { "percent_string", run_percent_string_cases },
     { "open_string", run_open_string_cases },
     { "close_string", run_close_string_cases },
+    { "period_string", run_period_string_cases },
+    { "plus_string", run_plus_string_cases },
     { "say_number", run_say_number_cases },
     { "say_string", run_say_string_cases },
     { "text_close", run_text_close_cases },

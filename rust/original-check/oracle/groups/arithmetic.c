@@ -27,6 +27,13 @@ static void run_max_int_1038_86a6_cases(void) { run_two_number_cases(max_int_103
 static void run_max_int_1020_a887_cases(void) { run_two_number_cases(max_int_1020_a887); }
 static void run_max_int_1028_e350_cases(void) { run_two_number_cases(max_int_1028_e350); }
 static void run_max_int_1048_dd61_cases(void) { run_two_number_cases(max_int_1048_dd61); }
+static void run_min_int_1028_e376_cases(void) { run_two_number_cases(min_int_1028_e376); }
+static void run_min_int_1040_4483_cases(void) { run_two_number_cases(min_int_1040_4483); }
+static void run_min_int_1058_be68_cases(void) { run_two_number_cases(min_int_1058_be68); }
+static void run_min_int_1038_e446_cases(void) { run_two_number_cases(min_int_1038_e446); }
+static void run_max_int_1010_e632_cases(void) { run_two_number_cases(max_int_1010_e632); }
+static void run_max_int_1040_445d_cases(void) { run_two_number_cases(max_int_1040_445d); }
+static void run_max_int_1060_63f4_cases(void) { run_two_number_cases(max_int_1060_63f4); }
 static void run_xy_dist_cases(void) { run_two_number_cases(xy_dist); }
 
 /* case: a number (16-bit)
@@ -79,6 +86,13 @@ const struct oracle_runner arithmetic_runners[] = {
     { "max_int_1020_a887", run_max_int_1020_a887_cases },
     { "max_int_1028_e350", run_max_int_1028_e350_cases },
     { "max_int_1048_dd61", run_max_int_1048_dd61_cases },
+    { "min_int_1028_e376", run_min_int_1028_e376_cases },
+    { "min_int_1040_4483", run_min_int_1040_4483_cases },
+    { "min_int_1058_be68", run_min_int_1058_be68_cases },
+    { "min_int_1038_e446", run_min_int_1038_e446_cases },
+    { "max_int_1010_e632", run_max_int_1010_e632_cases },
+    { "max_int_1040_445d", run_max_int_1040_445d_cases },
+    { "max_int_1060_63f4", run_max_int_1060_63f4_cases },
     { "swap_word_identity", run_swap_word_identity_cases },
     { "xy_dist", run_xy_dist_cases },
     { "sort_16x16", run_sort_16x16_cases },

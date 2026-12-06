@@ -8,3 +8,5 @@ close_string
 say_number
 text_close
 say_string
+period_string
+plus_string

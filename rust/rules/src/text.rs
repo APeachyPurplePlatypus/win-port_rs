@@ -89,6 +89,8 @@ const COLON_AND_SPACE: &[u8] = b": ";
 const PERCENT_SIGN: &[u8] = b"%";
 const OPENING_PARENTHESIS: &[u8] = b"(";
 const CLOSING_PARENTHESIS: &[u8] = b")";
+const SENTENCE_END: &[u8] = b".  ";
+const PLUS_SIGN: &[u8] = b"+";
 
 /// The original's `space_string`: adds a space to the line.
 pub fn space_string(line: &mut [u8]) {
@@ -118,6 +120,16 @@ pub fn open_string(line: &mut [u8]) {
 /// The original's `close_string`: adds a closing parenthesis to the line.
 pub fn close_string(line: &mut [u8]) {
     append_text(line, CLOSING_PARENTHESIS, "close_string");
+}
+
+/// The original's `period_string`: ends a sentence on the line with a period and two spaces.
+pub fn period_string(line: &mut [u8]) {
+    append_text(line, SENTENCE_END, "period_string");
+}
+
+/// The original's `plus_string`: adds a plus sign to the line.
+pub fn plus_string(line: &mut [u8]) {
+    append_text(line, PLUS_SIGN, "plus_string");
 }
 
 /// The original's `say_string`: adds the stored text with the given number to the line.
