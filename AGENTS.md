@@ -53,14 +53,18 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
    of `docs/original-bugs.md`, put `// BUG(1995) <ID>: <one line>` above the code that
    reproduces it. A newly found bug gets an entry first, then the comment. Never fix one
    silently, and never fix one before v1.0.
-5. **Out-of-range reads and writes need a recorded decision.** Rust will panic where the
-   original read a neighbouring table. For each one, either reproduce the original result (the
-   game's globals have a known layout: `import/layout.json`, `import/addresses.json`) or
-   substitute a fixed value, and say which in the bug's entry. Never let it panic, and never
-   wrap it in `unsafe` to make it compile.
+5. **Out-of-range reads and writes need a recorded decision.** Many original routines index
+   past the field or the record they name. Inside a table that is reproduced exactly: records
+   are held as their bytes, and `record::table_byte` reads by byte position within the whole
+   table, as the original's pointer arithmetic does. A read that would leave the table stops
+   with a message naming the routine, until someone shows the original really does it; then
+   either reproduce the result (the globals' layout is in `import/layout.json` and
+   `import/addresses.json`) or substitute a fixed value, and say which in the bug's entry.
+   Never wrap such a read in `unsafe` to make it compile.
 6. **The unit table keeps its bytes.** Several original behaviours depend on a deleted unit's
-   record staying in memory past the live count (entries A1, A2, B1). Model the table as a
-   fixed array of records plus a count, not as a `Vec` that drops what it removes.
+   record staying in memory past the live count (entries A1, A2, B1). The table is a fixed
+   array of records, and the count is in the game header, as in the original. Never a `Vec`
+   that drops what it removes.
 7. **Random numbers are part of the behaviour.** Port the generator and every reseed where the
    original has it. The same seed and the same inputs must give the same game.
 8. **Game state is one value.** The original's globals become fields of a state struct that is
@@ -89,8 +93,10 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
 
 ## Order of work
 
-1. Records and globals: the structs of `include/gen/colonization.h` as Rust types with the same
-   field order and widths, and the state struct.
+1. Records and globals: each record of `include/gen/colonization.h` as a Rust type that holds
+   the record's bytes and gives its fields names through accessors, and the `Game` value that
+   holds them all. A field gets an accessor when a ported routine first needs it, at the
+   offset and width the generated header gives; measure the offset, do not count it by hand.
 2. Leaf routines of the rules (those that call nothing, or only other ported routines), each
    with its check against the C routine.
 3. Upwards through the call graph until a full turn runs without a window.

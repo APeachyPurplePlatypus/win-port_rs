@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The original routines the oracle can run. Each is one file of the C reconstruction.
-const ORIGINAL_ROUTINES: [&str; 10] = [
+const ORIGINAL_ROUTINES: [&str; 22] = [
     "use_tools",
     "set_owner",
     "next_unit",
@@ -16,6 +16,18 @@ const ORIGINAL_ROUTINES: [&str; 10] = [
     "random_reseed",
     "randmize",
     "random_activate",
+    "map_index_in_range",
+    "set_colony",
+    "set_tribe",
+    "set_village",
+    "set_europe",
+    "boycott",
+    "has_father",
+    "get_treaty",
+    "pissed",
+    "get_cargo",
+    "get_cargo_amount",
+    "piss_factor",
 ];
 
 fn main() {

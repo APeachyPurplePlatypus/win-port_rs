@@ -56,10 +56,9 @@ fn stack_arrangements() -> Vec<Links> {
 fn table_linked_by(links: &Links) -> UnitTable {
     let mut units = UnitTable::empty();
     for (unit, (unit_above, unit_below)) in units.records.iter_mut().zip(links) {
-        unit.unit_above = *unit_above;
-        unit.unit_below = *unit_below;
+        unit.set_unit_above(*unit_above);
+        unit.set_unit_below(*unit_below);
     }
-    units.live_count = CHAINED_UNIT_COUNT as i16;
     units
 }
 

@@ -40,8 +40,7 @@ fn distinctive_record() -> [u8; UNIT_RECORD_BYTES] {
 
 fn table_holding(record: &[u8; UNIT_RECORD_BYTES]) -> UnitTable {
     let mut units = UnitTable::empty();
-    units.records[UNIT_UNDER_TEST] = Unit::from_record_bytes(record);
-    units.live_count = 1;
+    units.records[UNIT_UNDER_TEST] = Unit(*record);
     units
 }
 
@@ -62,7 +61,7 @@ impl UseToolsCase {
         let mut messages = RecordedMessages::default();
         use_tools(&mut units, &self.controls, UNIT_UNDER_TEST, &mut messages);
 
-        let mut result = units.records[UNIT_UNDER_TEST].to_record_bytes().to_vec();
+        let mut result = units.records[UNIT_UNDER_TEST].0.to_vec();
         result.push(messages.shown_count);
         result.extend(messages.last_argument.to_le_bytes());
         result
@@ -140,7 +139,7 @@ fn set_owner_matches_the_original() {
 
             let mut units = table_holding(&record);
             set_owner(&mut units, UNIT_UNDER_TEST, new_owner);
-            ported_results.extend(units.records[UNIT_UNDER_TEST].to_record_bytes());
+            ported_results.extend(units.records[UNIT_UNDER_TEST].0);
         }
     }
 
