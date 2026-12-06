@@ -32,6 +32,8 @@ const PLAYER_NATION_OFFSET: usize = 24;
 const SETTLEMENT_COUNT_OFFSET: usize = 26;
 const UNIT_COUNT_OFFSET: usize = 28;
 const COLONY_COUNT_OFFSET: usize = 30;
+const IS_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
+const DIFFICULTY_OFFSET: usize = 38;
 const MOTHER_COUNTRY_OFFSET: usize = 82;
 
 const INDEPENDENCE_DECLARED_FLAG: i16 = 0x0001;
@@ -74,6 +76,16 @@ impl GameHeader {
         read_i16(&self.0, COLONY_COUNT_OFFSET)
     }
 
+    /// Whether the whole map is shown to every nation.
+    pub fn is_whole_map_shown(&self) -> bool {
+        read_i16(&self.0, IS_WHOLE_MAP_SHOWN_OFFSET) != 0
+    }
+
+    /// The level of difficulty, from 0 for the easiest.
+    pub fn difficulty(&self) -> u8 {
+        self.0[DIFFICULTY_OFFSET]
+    }
+
     /// The nation whose crown the player's colonies belong to.
     pub fn mother_country(&self) -> i16 {
         read_i16(&self.0, MOTHER_COUNTRY_OFFSET)
@@ -109,6 +121,8 @@ pub struct Game {
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
     pub found_cargo_amount: i16,
+    /// Non-zero while the colony screen's job menu is changing a colonist's job.
+    pub job_popup_active: i16,
     pub message_arguments: MessageArguments,
     /// The group of tunes the music is playing from.
     pub mood: i16,
@@ -146,6 +160,7 @@ impl Game {
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
+            job_popup_active: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
         }

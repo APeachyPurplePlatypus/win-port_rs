@@ -1,12 +1,25 @@
 //! One native settlement record and the table of settlements.
 
+use crate::record::Record;
+
 pub const SETTLEMENT_RECORD_BYTES: usize = 18;
 pub const SETTLEMENT_TABLE_CAPACITY: usize = 84;
 
-const OWNER_OFFSET: usize = 2;
+pub const OWNER_OFFSET: usize = 2;
+pub const FLAGS_OFFSET: usize = 3;
+/// The flag of the settlement a tribe's chief lives in.
+pub const CAPITAL_FLAG: u8 = 0x04;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settlement(pub [u8; SETTLEMENT_RECORD_BYTES]);
+
+impl Record for Settlement {
+    const BYTE_COUNT: usize = SETTLEMENT_RECORD_BYTES;
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 impl Settlement {
     pub const BLANK: Settlement = Settlement([0; SETTLEMENT_RECORD_BYTES]);

@@ -42,8 +42,12 @@ impl UnitKind {
     pub const CONTINENTAL_ARMY: UnitKind = UnitKind(9);
     pub const ARTILLERY: UnitKind = UnitKind(11);
     pub const FIRST_SHIP: UnitKind = UnitKind(13);
+    pub const GALLEON: UnitKind = UnitKind(15);
     pub const PRIVATEER: UnitKind = UnitKind(16);
     pub const LAST_SHIP: UnitKind = UnitKind(18);
+    pub const ARMED_BRAVES: UnitKind = UnitKind(20);
+    pub const MOUNTED_BRAVES: UnitKind = UnitKind(21);
+    pub const MOUNTED_WARRIORS: UnitKind = UnitKind(22);
     /// The throwaway unit the game appends for one calculation and then removes.
     pub const TEMPORARY: UnitKind = UnitKind(23);
 }
@@ -65,6 +69,7 @@ pub struct Orders(pub u8);
 
 impl Orders {
     pub const SENTRY: Orders = Orders(1);
+    pub const TRADE_ROUTE: Orders = Orders(2);
     pub const FORTIFIED: Orders = Orders(6);
 }
 

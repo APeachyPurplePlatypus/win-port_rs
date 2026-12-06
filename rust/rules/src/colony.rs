@@ -1,11 +1,11 @@
 //! One colony record and the table of colonies.
 
-use crate::record::{read_i32, Record};
+use crate::record::{read_i32, write_i32, Record};
 
 pub const COLONY_RECORD_BYTES: usize = 202;
 pub const COLONY_TABLE_CAPACITY: usize = 48;
 
-const NATION_OFFSET: usize = 26;
+pub const NATION_OFFSET: usize = 26;
 const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.
 pub const JOBS_OFFSET: usize = 32;
@@ -13,9 +13,14 @@ pub const JOBS_OFFSET: usize = 32;
 pub const SPECIALTIES_OFFSET: usize = 64;
 /// Half a byte per colonist: how far the colonist has got in being taught.
 pub const TEACHING_PROGRESS_OFFSET: usize = 96;
+/// One signed byte per place of work: the colonist working there, negative for nobody.
+pub const WORKPLACES_OFFSET: usize = 112;
+pub const WORKPLACE_COUNT: usize = 20;
 /// One bit per building the colony has, numbered from the low bit of the first byte.
 pub const BUILDING_BITS_OFFSET: usize = 132;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;
+/// One byte per European power, non-zero for a power that has seen the colony.
+pub const POPULATION_SEEN_OFFSET: usize = 186;
 const BELLS_OFFSET: usize = 194;
 const BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
 
@@ -48,6 +53,10 @@ impl Colony {
         self.0[POPULATION_OFFSET] as i8
     }
 
+    pub fn set_population(&mut self, population: i8) {
+        self.0[POPULATION_OFFSET] = population as u8;
+    }
+
     pub fn warehouse_level(&self) -> u8 {
         self.0[WAREHOUSE_LEVEL_OFFSET]
     }
@@ -60,6 +69,10 @@ impl Colony {
     /// The bells at which every colonist backs independence.
     pub fn bells_for_full_support(&self) -> i32 {
         read_i32(&self.0, BELLS_FOR_FULL_SUPPORT_OFFSET)
+    }
+
+    pub fn set_bells_for_full_support(&mut self, bells: i32) {
+        write_i32(&mut self.0, BELLS_FOR_FULL_SUPPORT_OFFSET, bells);
     }
 }
 

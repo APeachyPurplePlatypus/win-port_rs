@@ -28,6 +28,10 @@ pub fn write_i16(record_bytes: &mut [u8], offset: usize, value: i16) {
     record_bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
 }
 
+pub fn write_i32(record_bytes: &mut [u8], offset: usize, value: i32) {
+    record_bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
 /// The byte at `byte_position` counted from the start of the table's first record.
 ///
 /// Panics, naming `reader`, when the position is outside the table: the original would read
