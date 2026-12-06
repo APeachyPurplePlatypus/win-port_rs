@@ -15,6 +15,15 @@ pub fn read_i16(record_bytes: &[u8], offset: usize) -> i16 {
     i16::from_le_bytes([record_bytes[offset], record_bytes[offset + 1]])
 }
 
+pub fn read_i32(record_bytes: &[u8], offset: usize) -> i32 {
+    i32::from_le_bytes([
+        record_bytes[offset],
+        record_bytes[offset + 1],
+        record_bytes[offset + 2],
+        record_bytes[offset + 3],
+    ])
+}
+
 pub fn write_i16(record_bytes: &mut [u8], offset: usize, value: i16) {
     record_bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
 }
@@ -32,6 +41,24 @@ pub fn table_byte<R: Record>(table: &[R], byte_position: i32, reader: &str) -> u
     let record_index = byte_position as usize / R::BYTE_COUNT;
     let offset_in_record = byte_position as usize % R::BYTE_COUNT;
     table[record_index].bytes()[offset_in_record]
+}
+
+/// The byte at `byte_position` counted from the start of the table's first record, to write.
+///
+/// Panics, naming `writer`, when the position is outside the table, as [`table_byte`] does for a read.
+pub fn table_byte_mut<'table, R: Record + AsMut<[u8]>>(
+    table: &'table mut [R],
+    byte_position: i32,
+    writer: &str,
+) -> &'table mut u8 {
+    let table_byte_count = (table.len() * R::BYTE_COUNT) as i32;
+    assert!(
+        (0..table_byte_count).contains(&byte_position),
+        "{writer} writes byte {byte_position} of a table that holds {table_byte_count}"
+    );
+    let record_index = byte_position as usize / R::BYTE_COUNT;
+    let offset_in_record = byte_position as usize % R::BYTE_COUNT;
+    &mut table[record_index].as_mut()[offset_in_record]
 }
 
 /// The 16-bit value whose first byte is at `byte_position` of the table. See [`table_byte`].

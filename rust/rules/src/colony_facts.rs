@@ -3,7 +3,7 @@
 
 use crate::colony::{Colony, BUILDING_BITS_OFFSET};
 use crate::game::Game;
-use crate::record::{field_position, Record};
+use crate::record::{field_position, table_byte_mut};
 
 /// How many kinds of building a colony can have.
 pub const BUILDING_COUNT: i16 = 42;
@@ -40,25 +40,6 @@ pub fn set_building(game: &mut Game, building: i16, is_built: bool) {
     } else {
         *building_bits &= !building_bit;
     }
-}
-
-/// The byte at `byte_position` counted from the start of the table's first record, to write.
-///
-/// Panics, naming `writer`, when the position is outside the table, as `record::table_byte`
-/// does for a read.
-fn table_byte_mut<'table, R: Record + AsMut<[u8]>>(
-    table: &'table mut [R],
-    byte_position: i32,
-    writer: &str,
-) -> &'table mut u8 {
-    let table_byte_count = (table.len() * R::BYTE_COUNT) as i32;
-    assert!(
-        (0..table_byte_count).contains(&byte_position),
-        "{writer} writes byte {byte_position} of a table that holds {table_byte_count}"
-    );
-    let record_index = byte_position as usize / R::BYTE_COUNT;
-    let offset_in_record = byte_position as usize % R::BYTE_COUNT;
-    &mut table[record_index].as_mut()[offset_in_record]
 }
 
 /// What kind of thing a colony's construction item is, numbered as the original numbers them.
