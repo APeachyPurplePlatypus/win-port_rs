@@ -151,6 +151,8 @@ pub struct Game {
     /// How much the cargo slot last found by `find_cargo` holds.
     pub found_cargo_amount: i16,
     pub pending_land_use: PendingLandUse,
+    /// How far away the place last found by `find_close_colony` or `find_close_village` is.
+    pub nearest_distance: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
     pub job_popup_active: i16,
     pub message_arguments: MessageArguments,
@@ -194,6 +196,7 @@ impl Game {
             found_cargo_amount: 0,
             job_popup_active: 0,
             pending_land_use: PendingLandUse::NONE,
+            nearest_distance: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
         }

@@ -5,6 +5,8 @@ use crate::record::Record;
 pub const SETTLEMENT_RECORD_BYTES: usize = 18;
 pub const SETTLEMENT_TABLE_CAPACITY: usize = 84;
 
+const X_OFFSET: usize = 0;
+const Y_OFFSET: usize = 1;
 pub const OWNER_OFFSET: usize = 2;
 pub const FLAGS_OFFSET: usize = 3;
 /// The flag of the settlement a tribe's chief lives in.
@@ -23,6 +25,14 @@ impl Record for Settlement {
 
 impl Settlement {
     pub const BLANK: Settlement = Settlement([0; SETTLEMENT_RECORD_BYTES]);
+
+    pub fn x(&self) -> u8 {
+        self.0[X_OFFSET]
+    }
+
+    pub fn y(&self) -> u8 {
+        self.0[Y_OFFSET]
+    }
 
     /// The nation number of the tribe that owns the settlement.
     pub fn owner(&self) -> u8 {

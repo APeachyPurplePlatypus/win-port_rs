@@ -1,13 +1,19 @@
-//! The routines that read and change the map's four planes give the same results as the
-//! original ones.
+//! The routines that read and change the map's four planes, and routines about the units and
+//! the places on the map, give the same results as the original ones.
 
+use colonization_rules::current::set_tribe;
 use colonization_rules::game::Game;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_planes::{
     continent_at, continent_get, continent_loc, feature_get, feature_loc, feature_set,
-    land_region_at, map_get, map_loc, map_plane1_test_bits, site_get, site_loc, site_routine,
-    square_region_set, terrain_is_ocean, MapPlanes,
+    land_region_at, map_get, map_loc, map_plane1_test_bits, owner_of, site_get, site_loc,
+    site_routine, square_region_set, terrain_at, terrain_is_ocean, MapPlanes,
 };
+use colonization_rules::nation::NationControl;
+use colonization_rules::nearest::{find_close_colony, find_close_village};
+use colonization_rules::stack::stack_check;
+use colonization_rules::unit_chain::pick_up_unit;
+use colonization_rules::unit_facts::get_unit_region;
 use original_check::{assert_matches_original, pattern_byte};
 
 /// These match `oracle/groups/map_planes.c`.
@@ -390,4 +396,545 @@ fn land_region_at_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[region]);
     }
     assert_matches_original("land_region_at", &oracle_input, &ported_results);
+}
+
+#[test]
+fn terrain_at_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in terrain_cases() {
+        oracle_input.extend(case.oracle_input());
+        let terrain = terrain_at(&case.game(), case.square.x, case.square.y);
+        extend_with_i16s(&mut ported_results, &[terrain]);
+    }
+    assert_matches_original("terrain_at", &oracle_input, &ported_results);
+}
+
+#[test]
+fn owner_of_matches_the_original() {
+    assert_reader_matches(
+        "owner_of",
+        |game, x, y| owner_of(game, x, y) as u8,
+        every_square,
+    );
+}
+
+/// These match `oracle/groups/map_planes.c`.
+const SMALL_MAP_WITH_PLACES: MapSize = MapSize {
+    width: 8,
+    height: 8,
+};
+const SMALL_MAP_BYTES: usize = 64;
+const STACK_UNIT_COUNT: usize = 8;
+const UNIT_TYPE_COUNT: usize = 24;
+const NOT_SET: i16 = 0x5a5a;
+const SETTLEMENT_RECORD_BEFORE: usize = 3;
+const TRIBE_BEFORE: i16 = 5;
+
+const OCEAN: u8 = 25;
+const SEA_LANE: u8 = 26;
+const GRASSLAND: u8 = 2;
+const NO_UNIT: i16 = -1;
+const OFF_MAP: u8 = 255;
+
+const UNIT_X_OFFSET: usize = 0;
+const UNIT_Y_OFFSET: usize = 1;
+const UNIT_KIND_OFFSET: usize = 2;
+const UNIT_OWNER_AND_FLAGS_OFFSET: usize = 3;
+const UNIT_CONDITION_OFFSET: usize = 4;
+const UNIT_CARGO_COUNT_OFFSET: usize = 12;
+const UNIT_SPECIALTY_OFFSET: usize = 23;
+const UNIT_ABOVE_OFFSET: usize = 24;
+const UNIT_BELOW_OFFSET: usize = 26;
+const UNIT_TYPE_DEFENCE_OFFSET: usize = 5;
+const UNIT_TYPE_ATTACK_OFFSET: usize = 6;
+const UNIT_TYPE_HOLDS_OFFSET: usize = 7;
+const UNIT_TYPE_HAMMERS_OFFSET: usize = 9;
+const NATION_FATHER_BITS_OFFSET: usize = 7;
+const FATHER_BYTES: usize = 4;
+const EUROPEAN_NATION_COUNT: usize = 4;
+
+/// The small map's terrain: land, with ocean in the three columns from the sixth and one
+/// square of sea lane and one of ocean among the land.
+fn small_map_terrain() -> [u8; SMALL_MAP_BYTES] {
+    const FIRST_OCEAN_COLUMN: usize = 5;
+    const SEA_LANE_SQUARE: usize = 3 + 6 * 8;
+    const OCEAN_SQUARE_AMONG_LAND: usize = 1 + 5 * 8;
+
+    let mut terrain = [GRASSLAND; SMALL_MAP_BYTES];
+    for (position, byte) in terrain.iter_mut().enumerate() {
+        if position % 8 >= FIRST_OCEAN_COLUMN {
+            *byte = OCEAN;
+        }
+    }
+    terrain[SEA_LANE_SQUARE] = SEA_LANE;
+    terrain[OCEAN_SQUARE_AMONG_LAND] = OCEAN;
+    terrain
+}
+
+/// The small map's continent bytes: a body of land for each quarter of the map, and an
+/// owner that changes from square to square.
+fn small_map_continents() -> [u8; SMALL_MAP_BYTES] {
+    std::array::from_fn(|position| {
+        let (x, y) = (position % 8, position / 8);
+        let region = 1 + x / 4 + 2 * (y / 4);
+        let owner = (position * 7 + 3) % 16;
+        (owner << 4 | region) as u8
+    })
+}
+
+fn game_with_small_map() -> Game {
+    let mut game = game_with_patterned_planes(SMALL_MAP_WITH_PLACES);
+    game.map.terrain[..SMALL_MAP_BYTES].copy_from_slice(&small_map_terrain());
+    game.map.continents[..SMALL_MAP_BYTES].copy_from_slice(&small_map_continents());
+    game
+}
+
+#[derive(Clone, Copy)]
+struct StackUnit {
+    above: i16,
+    below: i16,
+    x: u8,
+    y: u8,
+    kind: u8,
+    owner_and_flags: u8,
+    condition: u8,
+    cargo_count: u8,
+    specialty: u8,
+}
+
+impl StackUnit {
+    const ALONE_AT_ORIGIN: StackUnit = StackUnit {
+        above: NO_UNIT,
+        below: NO_UNIT,
+        x: 0,
+        y: 0,
+        kind: 0,
+        owner_and_flags: 0,
+        condition: 0,
+        cargo_count: 0,
+        specialty: 0,
+    };
+}
+
+#[derive(Clone, Copy)]
+struct StackCase {
+    units: [StackUnit; STACK_UNIT_COUNT],
+    type_attack: [u8; UNIT_TYPE_COUNT],
+    type_defence: [u8; UNIT_TYPE_COUNT],
+    type_holds: [u8; UNIT_TYPE_COUNT],
+    type_hammers: [u8; UNIT_TYPE_COUNT],
+    father_bits: [[u8; FATHER_BYTES]; EUROPEAN_NATION_COUNT],
+}
+
+impl StackCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        const UNUSED: u8 = 0;
+
+        let mut input = Vec::new();
+        input.extend(small_map_terrain());
+        input.extend(small_map_continents());
+        for unit in self.units {
+            extend_with_i16s(&mut input, &[unit.above, unit.below]);
+            input.extend([
+                unit.x,
+                unit.y,
+                unit.kind,
+                unit.owner_and_flags,
+                unit.condition,
+                unit.cargo_count,
+                unit.specialty,
+                UNUSED,
+            ]);
+        }
+        input.extend(self.type_attack);
+        input.extend(self.type_defence);
+        input.extend(self.type_holds);
+        input.extend(self.type_hammers);
+        input.extend(self.father_bits.concat());
+        input
+    }
+
+    fn game(&self) -> Game {
+        let mut game = game_with_small_map();
+        for (record, unit) in game.units.records.iter_mut().zip(self.units) {
+            record.0[UNIT_X_OFFSET] = unit.x;
+            record.0[UNIT_Y_OFFSET] = unit.y;
+            record.0[UNIT_KIND_OFFSET] = unit.kind;
+            record.0[UNIT_OWNER_AND_FLAGS_OFFSET] = unit.owner_and_flags;
+            record.0[UNIT_CONDITION_OFFSET] = unit.condition;
+            record.0[UNIT_CARGO_COUNT_OFFSET] = unit.cargo_count;
+            record.0[UNIT_SPECIALTY_OFFSET] = unit.specialty;
+            record.0[UNIT_ABOVE_OFFSET..UNIT_ABOVE_OFFSET + 2]
+                .copy_from_slice(&unit.above.to_le_bytes());
+            record.0[UNIT_BELOW_OFFSET..UNIT_BELOW_OFFSET + 2]
+                .copy_from_slice(&unit.below.to_le_bytes());
+        }
+        for (kind, unit_type) in game.unit_types.iter_mut().enumerate() {
+            unit_type.0[UNIT_TYPE_ATTACK_OFFSET] = self.type_attack[kind];
+            unit_type.0[UNIT_TYPE_DEFENCE_OFFSET] = self.type_defence[kind];
+            unit_type.0[UNIT_TYPE_HOLDS_OFFSET] = self.type_holds[kind];
+            unit_type.0[UNIT_TYPE_HAMMERS_OFFSET] = self.type_hammers[kind];
+        }
+        for (nation, father_bits) in game.nations.iter_mut().zip(self.father_bits) {
+            nation.0[NATION_FATHER_BITS_OFFSET..NATION_FATHER_BITS_OFFSET + FATHER_BYTES]
+                .copy_from_slice(&father_bits);
+        }
+        game
+    }
+}
+
+/// Joins the units of each chain to each other, the first of a chain on top.
+fn units_chained(mut units: [StackUnit; STACK_UNIT_COUNT], chains: &[&[usize]]) -> [StackUnit; 8] {
+    for chain in chains {
+        for pair in chain.windows(2) {
+            units[pair[0]].below = pair[1] as i16;
+            units[pair[1]].above = pair[0] as i16;
+        }
+    }
+    units
+}
+
+/// How the eight units are joined: all on one square, on two squares, and each alone.
+const CHAIN_ARRANGEMENTS: [&[&[usize]]; 3] = [
+    &[&[3, 1, 4, 0, 6, 2, 7, 5]],
+    &[&[2, 5, 0, 7, 1], &[6, 3, 4]],
+    &[],
+];
+
+/// A land square, an ocean square, off the map, and the map's border.
+const UNIT_PLACES: [(u8, u8); 4] = [(2, 2), (6, 3), (OFF_MAP, OFF_MAP), (0, 3)];
+
+/// Eight units of the given kinds. `variant` moves each unit's place, specialty, damage,
+/// cargo and owner along, so that over the variants every kind meets every mix of them.
+fn stack_case(kinds: [u8; STACK_UNIT_COUNT], variant: usize, chains: &[&[usize]]) -> StackCase {
+    const VETERAN_SOLDIER: u8 = 21;
+    const EXPERT_FARMER: u8 = 0;
+    const DAMAGED: u8 = 0x80;
+    const FLAG_ABOVE_OWNER: u8 = 0x40;
+    const ATTACKS: [u8; 4] = [0, 1, 2, 5];
+    const HOLDS: [u8; 6] = [2, 4, 6, 1, 3, 5];
+    /// Francis Drake is father 13; the second and the fourth nation have him.
+    const DRAKE_BITS: [u8; FATHER_BYTES] = [0, 0x20, 0, 0];
+
+    let units = std::array::from_fn(|unit| {
+        let turn = unit + variant;
+        let (x, y) = UNIT_PLACES[turn % UNIT_PLACES.len()];
+        StackUnit {
+            x,
+            y,
+            kind: kinds[unit],
+            owner_and_flags: (turn % 4) as u8 | FLAG_ABOVE_OWNER,
+            condition: if (unit / 2 + variant).is_multiple_of(2) {
+                DAMAGED
+            } else {
+                0
+            },
+            cargo_count: (turn % 3) as u8,
+            specialty: if turn.is_multiple_of(2) {
+                VETERAN_SOLDIER
+            } else {
+                EXPERT_FARMER
+            },
+            ..StackUnit::ALONE_AT_ORIGIN
+        }
+    });
+    StackCase {
+        units: units_chained(units, chains),
+        type_attack: std::array::from_fn(|kind| ATTACKS[(kind + variant) % ATTACKS.len()]),
+        type_defence: std::array::from_fn(|kind| (kind % 5) as u8 + 1),
+        type_holds: std::array::from_fn(|kind| HOLDS[(kind + variant) % HOLDS.len()]),
+        type_hammers: std::array::from_fn(|kind| (kind * 9 + 1) as u8),
+        father_bits: [[0; FATHER_BYTES], DRAKE_BITS, [0; FATHER_BYTES], DRAKE_BITS],
+    }
+}
+
+/// Every kind of unit in three squads, and a squad of the kinds the tallies single out,
+/// each in every variant and joined in every arrangement.
+fn stack_cases() -> Vec<StackCase> {
+    const SQUADS: [[u8; STACK_UNIT_COUNT]; 4] = [
+        [0, 1, 2, 3, 4, 5, 6, 7],
+        [8, 9, 10, 11, 12, 13, 14, 15],
+        [16, 17, 18, 19, 20, 21, 22, 23],
+        [1, 4, 16, 16, 13, 11, 6, 18],
+    ];
+    const VARIANT_COUNT: usize = 4;
+
+    let mut cases = Vec::new();
+    for kinds in SQUADS {
+        for variant in 0..VARIANT_COUNT {
+            cases.extend(CHAIN_ARRANGEMENTS.map(|chains| stack_case(kinds, variant, chains)));
+        }
+    }
+    cases
+}
+
+/// Each stack case, started from each of its units and from no unit, with every tally the
+/// routine knows and the numbers around and between them.
+///
+/// Left out: unit kinds past the last, whose numbers would be read outside the table of
+/// unit types.
+#[test]
+fn stack_check_matches_the_original() {
+    let tallies = (-1..=15).chain([100]);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for tally in tallies {
+        for case in stack_cases() {
+            for unit in NO_UNIT..STACK_UNIT_COUNT as i16 {
+                oracle_input.extend(case.oracle_input());
+                extend_with_i16s(&mut oracle_input, &[unit, tally]);
+                let mut game = case.game();
+                let total = stack_check(&mut game, unit, tally);
+                extend_with_i16s(&mut ported_results, &[total]);
+                extend_with_i16s(&mut ported_results, &game.combat.flags);
+                extend_with_i16s(&mut ported_results, &game.combat.base_strengths);
+            }
+        }
+    }
+    assert_matches_original("stack_check", &oracle_input, &ported_results);
+}
+
+/// A unit on every square of the small map, one column and row past it, and off the map.
+#[test]
+fn get_unit_region_matches_the_original() {
+    const UNIT: i16 = 0;
+    const KINDS: [u8; STACK_UNIT_COUNT] = [0; STACK_UNIT_COUNT];
+
+    let coordinates = (0..=8).chain([OFF_MAP]);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for y in coordinates.clone() {
+        for x in coordinates.clone() {
+            let mut case = stack_case(KINDS, 0, &[]);
+            case.units[UNIT as usize].x = x;
+            case.units[UNIT as usize].y = y;
+            oracle_input.extend(case.oracle_input());
+            extend_with_i16s(&mut oracle_input, &[UNIT]);
+            extend_with_i16s(&mut ported_results, &[get_unit_region(&case.game(), UNIT)]);
+        }
+    }
+    assert_matches_original("get_unit_region", &oracle_input, &ported_results);
+}
+
+/// Each unit of eight picked up: from the top, the middle and the bottom of a square, and
+/// standing alone, on land, on the ocean, on the border and off the map.
+#[test]
+fn pick_up_unit_matches_the_original() {
+    const KINDS: [u8; STACK_UNIT_COUNT] = [0, 1, 2, 3, 13, 14, 15, 16];
+    const VARIANT_COUNT: usize = 4;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chains in CHAIN_ARRANGEMENTS {
+        for variant in 0..VARIANT_COUNT {
+            let case = stack_case(KINDS, variant, chains);
+            for unit in 0..STACK_UNIT_COUNT as i16 {
+                oracle_input.extend(case.oracle_input());
+                extend_with_i16s(&mut oracle_input, &[unit]);
+                let mut game = case.game();
+                pick_up_unit(&mut game, unit);
+                for record in &game.units.records[..STACK_UNIT_COUNT] {
+                    ported_results.extend(record.0);
+                }
+                ported_results.extend(&game.map.features[..SMALL_MAP_BYTES]);
+            }
+        }
+    }
+    assert_matches_original("pick_up_unit", &oracle_input, &ported_results);
+}
+
+const LISTED_PLACE_COUNT: usize = 6;
+const HEADER_VIEW_NATION_OFFSET: usize = 22;
+const HEADER_SETTLEMENT_COUNT_OFFSET: usize = 26;
+const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+const COLONY_NATION_OFFSET: usize = 26;
+const COLONY_STATUS_OFFSET: usize = 28;
+const SETTLEMENT_OWNER_OFFSET: usize = 2;
+const PLACE_X_OFFSET: usize = 0;
+const PLACE_Y_OFFSET: usize = 1;
+
+#[derive(Clone, Copy)]
+struct Place {
+    x: u8,
+    y: u8,
+    owner: u8,
+    status: u8,
+}
+
+#[derive(Clone, Copy)]
+struct NearestCase {
+    places: [Place; LISTED_PLACE_COUNT],
+    count: i16,
+    x: i16,
+    y: i16,
+    nation: i16,
+    land: i16,
+    view_nation: i16,
+    controls: [i8; EUROPEAN_NATION_COUNT],
+}
+
+impl NearestCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut input = Vec::new();
+        input.extend(small_map_terrain());
+        input.extend(small_map_continents());
+        for place in self.places {
+            input.extend([place.x, place.y, place.owner, place.status]);
+        }
+        extend_with_i16s(
+            &mut input,
+            &[
+                self.count,
+                self.x,
+                self.y,
+                self.nation,
+                self.land,
+                self.view_nation,
+            ],
+        );
+        input.extend(self.controls.map(|control| control as u8));
+        input
+    }
+
+    fn game(&self) -> Game {
+        let mut game = game_with_small_map();
+        set_header_i16(&mut game, HEADER_VIEW_NATION_OFFSET, self.view_nation);
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control));
+        }
+        game.nearest_distance = NOT_SET;
+        game
+    }
+}
+
+fn set_header_i16(game: &mut Game, offset: usize, value: i16) {
+    game.header.0[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Six places: two on the same square, so the later one wins the tie; one on a square of
+/// ocean; one on the map's border; owners that repeat; and ports and others.
+fn places_owned_by(owners: [u8; LISTED_PLACE_COUNT]) -> [Place; LISTED_PLACE_COUNT] {
+    const SQUARES: [(u8, u8); LISTED_PLACE_COUNT] =
+        [(1, 1), (2, 6), (5, 2), (1, 5), (1, 1), (0, 0)];
+    const STATUSES: [u8; LISTED_PLACE_COUNT] = [0x40, 0x00, 0x40, 0x41, 0xbf, 0xff];
+
+    std::array::from_fn(|place| Place {
+        x: SQUARES[place].0,
+        y: SQUARES[place].1,
+        owner: owners[place],
+        status: STATUSES[place],
+    })
+}
+
+/// No, one, some and all of the places existing; squares on the map, on its border and off
+/// it; each of the given nations; and no body of land, each one of the map, the request for
+/// ports on the square's own, and bodies no place is on.
+fn nearest_cases(owners: [u8; LISTED_PLACE_COUNT], nations: [i16; 6]) -> Vec<NearestCase> {
+    const COUNTS: [i16; 4] = [0, 1, 3, 6];
+    const SQUARES: [(i16, i16); 7] = [(1, 1), (3, 3), (6, 5), (0, 0), (7, 7), (-3, 4), (20, 20)];
+    const LANDS: [i16; 7] = [-1, 1, 2, 3, -2, 0, 7];
+    const VIEWS: [(i16, [i8; EUROPEAN_NATION_COUNT]); 2] = [(0, [0, 1, 1, 1]), (1, [1, 1, 0, 2])];
+
+    let mut cases = Vec::new();
+    for count in COUNTS {
+        for (x, y) in SQUARES {
+            for nation in nations {
+                for land in LANDS {
+                    cases.extend(VIEWS.map(|(view_nation, controls)| NearestCase {
+                        places: places_owned_by(owners),
+                        count,
+                        x,
+                        y,
+                        nation,
+                        land,
+                        view_nation,
+                        controls,
+                    }));
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// Colonies of three nations, asked for with no nation, each of them, a nation with none,
+/// and a number whose low byte is a nation.
+#[test]
+fn find_close_colony_matches_the_original() {
+    const OWNERS: [u8; LISTED_PLACE_COUNT] = [0, 1, 0, 2, 1, 0];
+    const NATIONS: [i16; 6] = [-1, 0, 1, 2, 3, 0x101];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in nearest_cases(OWNERS, NATIONS) {
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        set_header_i16(&mut game, HEADER_COLONY_COUNT_OFFSET, case.count);
+        for (colony, place) in game.colonies.iter_mut().zip(case.places) {
+            colony.0[PLACE_X_OFFSET] = place.x;
+            colony.0[PLACE_Y_OFFSET] = place.y;
+            colony.0[COLONY_NATION_OFFSET] = place.owner;
+            colony.0[COLONY_STATUS_OFFSET] = place.status;
+        }
+        game.current.are_grid_marks_done = true;
+
+        let found = find_close_colony(&mut game, case.x, case.y, case.nation, case.land);
+
+        let current = game.current;
+        extend_with_i16s(
+            &mut ported_results,
+            &[
+                found,
+                game.nearest_distance,
+                current.colony_requested,
+                current.colony_record as i16,
+            ],
+        );
+        ported_results.push(u8::from(current.is_colony_of_viewing_player));
+        ported_results.push(u8::from(current.are_grid_marks_done));
+    }
+    assert_matches_original("find_close_colony", &oracle_input, &ported_results);
+}
+
+/// Settlements of four tribes, asked for with no nation, each of three of them, a tribe
+/// with none, and a number whose low byte is a tribe's nation. The request for ports is
+/// only another negative number here.
+#[test]
+fn find_close_village_matches_the_original() {
+    const OWNERS: [u8; LISTED_PLACE_COUNT] = [4, 5, 4, 6, 5, 11];
+    const NATIONS: [i16; 6] = [-1, 4, 5, 6, 9, 0x105];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in nearest_cases(OWNERS, NATIONS) {
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        set_header_i16(&mut game, HEADER_SETTLEMENT_COUNT_OFFSET, case.count);
+        for (settlement, place) in game.settlements.iter_mut().zip(case.places) {
+            settlement.0[PLACE_X_OFFSET] = place.x;
+            settlement.0[PLACE_Y_OFFSET] = place.y;
+            settlement.0[SETTLEMENT_OWNER_OFFSET] = place.owner;
+        }
+        game.current.settlement_requested = NOT_SET;
+        game.current.settlement_record = SETTLEMENT_RECORD_BEFORE;
+        set_tribe(&mut game, TRIBE_BEFORE);
+
+        let found = find_close_village(&mut game, case.x, case.y, case.nation, case.land);
+
+        let current = game.current;
+        extend_with_i16s(
+            &mut ported_results,
+            &[
+                found,
+                game.nearest_distance,
+                current.settlement_requested,
+                current.settlement_record as i16,
+                current.tribe_requested,
+                current.tribe_nation,
+                current.tribe_record as i16,
+            ],
+        );
+    }
+    assert_matches_original("find_close_village", &oracle_input, &ported_results);
 }

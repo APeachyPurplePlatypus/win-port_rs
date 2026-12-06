@@ -5,6 +5,7 @@
 
 use crate::game::Game;
 use crate::map::{map_index_in_range, on_map, MapSize};
+use crate::terrain::terrain_type;
 
 /// The four planes, each holding one byte for every square, row after row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +39,9 @@ impl MapPlanes {
 /// The original stops looking at this row whatever the map's height is.
 const ROWS_FEATURE_GET_ALLOWS: i16 = 72;
 const REGION_MASK: u8 = 0x0f;
+const OWNER_SHIFT: u32 = 4;
+const OWNER_FOR_NOBODY: u8 = 15;
+const NOBODY: i8 = -1;
 const NO_REGION: i16 = -1;
 
 const TERRAIN_KIND_MASK: u8 = 0x1f;
@@ -199,4 +203,23 @@ pub fn land_region_at(game: &Game, x: i16, y: i16) -> i16 {
         return NO_REGION;
     }
     i16::from(continent_at(game, x, y))
+}
+
+/// The original's `terrain_at`: the kind of terrain on a square, with hills and mountains
+/// given their own numbers. The map's border and everything off the map count as ocean.
+pub fn terrain_at(game: &Game, x: i16, y: i16) -> i16 {
+    if !on_map(game.map_size, x, y) {
+        return i16::from(OCEAN);
+    }
+    terrain_type(i16::from(map_get(game, x, y)))
+}
+
+/// The original's `owner_of`: the nation that holds a square, or -1 when nobody does. A
+/// square off the map is held by the first nation, because its continent byte reads as zero.
+pub fn owner_of(game: &Game, x: i16, y: i16) -> i8 {
+    let owner = continent_get(game, x, y) >> OWNER_SHIFT;
+    if owner == OWNER_FOR_NOBODY {
+        return NOBODY;
+    }
+    owner as i8
 }

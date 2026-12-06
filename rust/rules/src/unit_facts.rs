@@ -5,6 +5,7 @@ use crate::cargo::{get_cargo, get_cargo_amount, FULL_SLOT_AMOUNT};
 use crate::colony::{self, Colony};
 use crate::game::Game;
 use crate::map::on_map;
+use crate::map_planes::land_region_at;
 use crate::nation::has_father;
 use crate::record::{field_position, table_byte};
 use crate::unit::{Orders, Unit, UnitKind};
@@ -237,3 +238,10 @@ pub fn in_port(game: &Game, unit_index: i16, colony: i16) -> bool {
 
 /// The original's `free_galleon`: does nothing. Its body in the 1995 program is empty.
 pub fn free_galleon(_unit_index: i16) {}
+
+/// The original's `get_unit_region`: the number of the body of land a unit stands on, or -1
+/// when it is on water or not on the map.
+pub fn get_unit_region(game: &Game, unit_index: i16) -> i16 {
+    let unit = unit_record(game, unit_index);
+    land_region_at(game, i16::from(unit.x()), i16::from(unit.y()))
+}

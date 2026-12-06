@@ -12,6 +12,7 @@ use colonization_rules::independence::freedom_level;
 use colonization_rules::nation::{set_father, NationControl, NationTable, NATION_RECORD_BYTES};
 use colonization_rules::route::{set_dest, set_num_orders, set_route, StopOrders};
 use colonization_rules::terrain::terrain_type;
+use colonization_rules::treasury::add_gold;
 use colonization_rules::tribe::{TribeTable, TRIBE_RECORD_BYTES};
 use colonization_rules::unit::UnitKind;
 use colonization_rules::unit_chain::nth_noncarrier_in_chain;
@@ -300,6 +301,40 @@ fn set_treaty_matches_the_original() {
         }
     }
     assert_matches_original("set_treaty", &oracle_input, &ported_results);
+}
+
+/// Each nation with gold at and around both limits and far from them, given and charged
+/// amounts that keep it between the limits, reach them and pass them.
+///
+/// Left out: sums past 32 bits, which the original wraps and the oracle's compiler leaves
+/// undefined.
+#[test]
+fn add_gold_matches_the_original() {
+    const GOLD_BEFORE: [i32; 8] = [0, 5, 500_000, 999_999, 1_000_000, -5, i32::MAX, i32::MIN];
+    const AMOUNTS: [i32; 9] = [0, 1, -1, 10, -10, 999_999, -999_999, i32::MAX, i32::MIN];
+    const NATION_GOLD_OFFSET: usize = 42;
+
+    let patterned_game = game_with_patterned_nations_and_tribes();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for nation in 0..EUROPEAN_NATION_COUNT as i16 {
+        for gold_before in GOLD_BEFORE {
+            for amount in AMOUNTS {
+                if gold_before.checked_add(amount).is_none() {
+                    continue;
+                }
+                extend_with_i16s(&mut oracle_input, &[nation]);
+                oracle_input.extend(gold_before.to_le_bytes());
+                oracle_input.extend(amount.to_le_bytes());
+                let mut game = patterned_game.clone();
+                game.nations[nation as usize].0[NATION_GOLD_OFFSET..NATION_GOLD_OFFSET + 4]
+                    .copy_from_slice(&gold_before.to_le_bytes());
+                add_gold(&mut game.nations, nation, amount);
+                extend_with_nations(&mut ported_results, &game);
+            }
+        }
+    }
+    assert_matches_original("add_gold", &oracle_input, &ported_results);
 }
 
 type TreatyChange =

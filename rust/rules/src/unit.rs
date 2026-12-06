@@ -26,6 +26,7 @@ const UNIT_BELOW_OFFSET: usize = 26;
 
 const OWNER_NATION_MASK: u8 = 0x0f;
 const DAMAGED_FLAG: u8 = 0x80;
+const OFF_MAP: u8 = 0xff;
 
 /// What kind of unit a record is. Any byte value can occur in a record, so this is not an enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +39,9 @@ impl UnitKind {
     pub const MISSIONARIES: UnitKind = UnitKind(3);
     pub const DRAGOONS: UnitKind = UnitKind(4);
     pub const SCOUTS: UnitKind = UnitKind(5);
+    pub const REGULARS: UnitKind = UnitKind(6);
     pub const CONTINENTAL_CAVALRY: UnitKind = UnitKind(7);
+    pub const CAVALRY: UnitKind = UnitKind(8);
     pub const CONTINENTAL_ARMY: UnitKind = UnitKind(9);
     pub const ARTILLERY: UnitKind = UnitKind(11);
     pub const FIRST_SHIP: UnitKind = UnitKind(13);
@@ -99,6 +102,12 @@ impl Unit {
 
     pub fn y(&self) -> u8 {
         self.0[Y_OFFSET]
+    }
+
+    /// Takes the unit off the map: both its column and its row become the byte for -1.
+    pub fn set_off_map(&mut self) {
+        self.0[X_OFFSET] = OFF_MAP;
+        self.0[Y_OFFSET] = OFF_MAP;
     }
 
     pub fn kind(&self) -> UnitKind {
