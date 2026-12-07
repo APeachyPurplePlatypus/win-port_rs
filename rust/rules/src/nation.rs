@@ -13,12 +13,18 @@ pub const FLAGS_OFFSET: usize = 0;
 pub const HALVES_UPKEPT_BUILDINGS_FLAG: u8 = 0x10;
 /// A signed byte: the tax rate in percent.
 pub const TAX_OFFSET: usize = 1;
+/// Three bytes: the speciality of each colonist waiting on the power's docks.
+pub const DOCKS_OFFSET: usize = 2;
 const FATHER_BITS_OFFSET: usize = 7;
 /// How many founding fathers the nation has.
 pub const FATHER_COUNT_OFFSET: usize = 20;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 pub const GOLD_OFFSET: usize = 42;
 pub const TREATIES_OFFSET: usize = 52;
+/// The state of the generator that draws the power's next recruit.
+pub const RECRUIT_GENERATOR_OFFSET: usize = 68;
+/// A number added to each of the power's draws.
+pub const RECRUIT_SHIFT_OFFSET: usize = 69;
 /// One signed byte per kind of goods: its price in Europe.
 pub const PRICES_OFFSET: usize = 76;
 /// One 16-bit number per kind of goods: the trade that has built up towards a change of

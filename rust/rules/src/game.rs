@@ -24,6 +24,7 @@ use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
+use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
 use crate::random::RandomGenerator;
 use crate::ranking::Standings;
 use crate::record::{read_i16, write_i16};
@@ -203,6 +204,8 @@ pub struct Game {
     pub site_buildings: [i8; SITE_COUNT],
     /// The liberty bells the current colony's printing press and newspaper add.
     pub bells_extra: u8,
+    /// What can be bought in Europe besides goods and people.
+    pub purchases: PurchaseTable,
     /// What every colony's order of building is reseeded from, with the colony's place.
     pub seed_base: i32,
     /// How many colonists of each speciality the nation last counted by `collect_stats_1` has.
@@ -286,6 +289,7 @@ impl Game {
             site_slots: [0; SITE_COUNT],
             site_buildings: [0; SITE_COUNT],
             bells_extra: 0,
+            purchases: [Purchase::BLANK; PURCHASE_COUNT],
             seed_base: 0,
             specialty_tally: [0; SPECIALTY_TALLY_COUNT],
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],

@@ -2,7 +2,7 @@
 //! it short of, and what follows from it.
 
 use crate::colony::{self, Colony};
-use crate::colony_facts::{building_level, has_building, job_of_building};
+use crate::colony_facts::{building_level, building_of_job, has_building, job_of_building};
 use crate::colony_people::guys_at_building;
 use crate::game::Game;
 use crate::record::{field_position, table_i16, Record};
@@ -303,4 +303,20 @@ pub fn output_of_building(game: &Game, building: i16) -> BuildingOutput {
         picture,
         extra: 0,
     }
+}
+
+const LEVELS_THAT_USE_ALL_THEY_MAKE: i16 = 2;
+
+/// The original's `factory_cash_flow`: tallies the raw goods the current colony uses up in
+/// making `finished_goods`: as much as it makes of them, or two thirds of that where the
+/// building they are made in is built up past its second level.
+pub fn factory_cash_flow(game: &mut Game, raw_goods: i16, finished_goods: i16) {
+    let made = game.cash_flow.production[tally_entry(finished_goods, "factory_cash_flow")];
+    let workshop = building_of_job(&game.building_of_job, finished_goods);
+    let used = if building_level(game, workshop) > LEVELS_THAT_USE_ALL_THEY_MAKE {
+        made.wrapping_mul(2) / 3
+    } else {
+        made
+    };
+    simple_cash_flow(game, raw_goods, used);
 }

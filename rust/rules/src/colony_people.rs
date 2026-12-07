@@ -4,6 +4,7 @@
 //! specialities the colony record keeps, then the colonist units standing on its square,
 //! from the top.
 
+use crate::arithmetic::sort_pairs_by_key;
 use crate::colonist::COLONIST;
 use crate::colony::{Colony, JOBS_OFFSET, SPECIALTIES_OFFSET, WORKPLACES_OFFSET, WORKPLACE_COUNT};
 use crate::colony_facts::{base_building, job_of_building, set_building};
@@ -323,6 +324,80 @@ pub fn collect_stats_1(game: &mut Game, nation: i16) {
         for colonist in 0..i16::from(record.population()) {
             let specialty = get_specialty(game, colonist);
             tally_specialty(game, specialty);
+        }
+    }
+}
+
+const MOST_COLONISTS_SORTED: usize = 32;
+
+/// Where each colonist of a colony stands once the colonists are in the order of their
+/// jobs, colonists with the same job staying in the order they were in.
+struct NewPlaces {
+    places: [u8; MOST_COLONISTS_SORTED],
+    population: usize,
+}
+
+impl NewPlaces {
+    /// Panics for a number past the colony's colonists: the original reads a byte of its
+    /// stack that it never set.
+    fn of(&self, colonist: i16, what: &str) -> u8 {
+        assert!(
+            (0..self.population as i16).contains(&colonist),
+            "sort_colonists_by_profession moves {what} {colonist} of {} colonists",
+            self.population
+        );
+        self.places[colonist as usize]
+    }
+}
+
+fn current_colony_bytes(game: &Game, offset: usize) -> [u8; MOST_COLONISTS_SORTED] {
+    let colony = &game.colonies[game.current.colony_record];
+    std::array::from_fn(|entry| colony.0[offset + entry])
+}
+
+/// The original's `sort_colonists_by_profession`: puts the current colony's colonists in
+/// the order of their jobs, read as signed bytes, and carries along their specialities,
+/// how far each has been taught, who is picked on the colony screen and who works each
+/// place. A colony of fewer than two is left alone.
+pub fn sort_colonists_by_profession(game: &mut Game) {
+    let population = i16::from(game.colonies[game.current.colony_record].population());
+    if population < 2 {
+        return;
+    }
+    assert!(
+        population as usize <= MOST_COLONISTS_SORTED,
+        "sort_colonists_by_profession sorts {population} colonists, and has room for {MOST_COLONISTS_SORTED}"
+    );
+    let population = population as usize;
+    let specialties = current_colony_bytes(game, SPECIALTIES_OFFSET);
+    let progress: [i16; MOST_COLONISTS_SORTED] =
+        std::array::from_fn(|colonist| get_progress(game, colonist as i16));
+    let mut jobs = current_colony_bytes(game, JOBS_OFFSET).map(|job| job as i8);
+    let mut colonists_in_order: [i8; MOST_COLONISTS_SORTED] =
+        std::array::from_fn(|colonist| colonist as i8);
+    sort_pairs_by_key(population as i16, &mut colonists_in_order, &mut jobs);
+
+    let mut new_places = NewPlaces {
+        places: [0; MOST_COLONISTS_SORTED],
+        population,
+    };
+    for (place, colonist) in colonists_in_order[..population].iter().enumerate() {
+        new_places.places[*colonist as usize] = place as u8;
+    }
+    for colonist in 0..population {
+        let new_place = usize::from(new_places.places[colonist]);
+        let colony = &mut game.colonies[game.current.colony_record];
+        colony.0[SPECIALTIES_OFFSET + new_place] = specialties[colonist];
+        colony.0[JOBS_OFFSET + colonist] = jobs[colonist] as u8;
+        set_progress(game, new_place as i16, progress[colonist]);
+    }
+    game.selected_colonist = i16::from(new_places.of(game.selected_colonist, "picked colonist"));
+    for workplace in 0..WORKPLACE_COUNT {
+        let worker =
+            game.colonies[game.current.colony_record].0[WORKPLACES_OFFSET + workplace] as i8;
+        if worker >= 0 {
+            let new_place = new_places.of(i16::from(worker), "worker");
+            game.colonies[game.current.colony_record].0[WORKPLACES_OFFSET + workplace] = new_place;
         }
     }
 }
