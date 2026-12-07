@@ -7,6 +7,7 @@
 use crate::colonist::COLONIST;
 use crate::colony::{Colony, JOBS_OFFSET, SPECIALTIES_OFFSET, WORKPLACES_OFFSET, WORKPLACE_COUNT};
 use crate::colony_facts::{base_building, job_of_building, set_building};
+use crate::colony_fields::get_field;
 use crate::game::{Game, PendingLandUse};
 use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::teaching::{get_progress, set_progress};
@@ -228,4 +229,47 @@ pub fn arm_indians(game: &mut Game, column: i16, row: i16) {
         column,
         row,
     };
+}
+
+const NO_COLONIST: i16 = -1;
+
+/// The original's `nth_guy_in_job`: the colonist inside the current colony who is the
+/// `number`th, counted from zero, of those doing a job; -1 when there are fewer.
+pub fn nth_guy_in_job(game: &Game, job: u8, number: i16) -> i16 {
+    let population = i16::from(game.colonies[game.current.colony_record].population());
+    (0..population)
+        .filter(|colonist| get_job(game, *colonist) == i16::from(job))
+        .zip(0i16..)
+        .find(|(_colonist, number_in_job)| *number_in_job == number)
+        .map_or(NO_COLONIST, |(colonist, _number_in_job)| colonist)
+}
+
+/// The original's `specialty_count`: how many of the colonists inside the current colony
+/// have a speciality.
+pub fn specialty_count(game: &Game, specialty: i16) -> i16 {
+    let population = i16::from(game.colonies[game.current.colony_record].population());
+    let colonists_with_specialty =
+        (0..population).filter(|colonist| get_specialty(game, *colonist) == specialty);
+    colonists_with_specialty.count() as i16
+}
+
+/// The job and the speciality of someone who works a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldWork {
+    pub job: i16,
+    pub specialty: i16,
+}
+
+/// The original's `get_yield_type`: the job and the speciality of whoever works a place of
+/// the colony screen's map, or nothing when nobody does. The original answers -1 for the
+/// job then and leaves the speciality unset.
+pub fn get_yield_type(game: &Game, column: i16, row: i16) -> Option<FieldWork> {
+    let colonist = i16::from(get_field(game, column, row));
+    if colonist < 0 {
+        return None;
+    }
+    Some(FieldWork {
+        job: get_job(game, colonist),
+        specialty: get_specialty(game, colonist),
+    })
 }

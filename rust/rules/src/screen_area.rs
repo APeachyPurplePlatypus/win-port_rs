@@ -185,3 +185,14 @@ pub fn rect_height_1060_8b0b(area: &Rect) -> i16 {
 pub fn rect_height_1060_aeaf(area: &Rect) -> i16 {
     area.height()
 }
+
+/// The original's `inShipyard`: whether a point of the colony screen is inside the
+/// shipyard's part of it, edges excluded.
+pub fn in_shipyard(x: i16, y: i16) -> bool {
+    const LEFT_EDGE: i16 = 0x11c;
+    const RIGHT_EDGE: i16 = 0x1bf;
+    const TOP_EDGE: i16 = 0x102;
+    const BOTTOM_EDGE: i16 = 0x192;
+
+    x > LEFT_EDGE && x < RIGHT_EDGE && y > TOP_EDGE && y < BOTTOM_EDGE
+}
