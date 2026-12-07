@@ -15,7 +15,8 @@
 //! which a test at the end shows.
 
 use colonization_rules::text_edit::{
-    btoi, cut_at_newline, max_char_ptr, pascal_to_c, strip_char, trim_right, xtoi,
+    btoi, cut_at_newline, fileio_purge_all_spaces, max_char_ptr, pascal_to_c, strip_char,
+    to_pascal_string, to_upper, to_upper_char, trim_right, xtoi,
 };
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -178,6 +179,57 @@ fn max_char_ptr_matches_the_original() {
         }
     }
     assert_matches_original("max_char_ptr", &oracle_input, &ported_results);
+}
+
+/// Every 16-bit number.
+#[test]
+fn to_upper_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for character in i16::MIN..=i16::MAX {
+        oracle_input.extend(character.to_le_bytes());
+        ported_results.extend(to_upper(character).to_le_bytes());
+    }
+    assert_matches_original("to_upper", &oracle_input, &ported_results);
+}
+
+/// Every character.
+#[test]
+fn to_upper_char_matches_the_original() {
+    let oracle_input: Vec<u8> = (0..=u8::MAX).collect();
+    let ported_results: Vec<u8> = oracle_input
+        .iter()
+        .map(|byte| to_upper_char(*byte))
+        .collect();
+    assert_matches_original("to_upper_char", &oracle_input, &ported_results);
+}
+
+/// Every text of up to seven characters from two letters, and every length the buffer
+/// holds. Texts of more than 127 characters are left out: the buffer the oracle reads is
+/// shorter, and the port refuses them, which a test at the end shows.
+#[test]
+fn to_pascal_string_matches_the_original() {
+    let mut texts = every_text_of(b"ab", 7);
+    texts.extend((8..TEXT_BYTES).map(|length| run_of(b'c', length)));
+    assert_tidied_text_matches("to_pascal_string", to_pascal_string, &texts);
+}
+
+/// Every text of up to eight characters from a space, a tab and a letter.
+#[test]
+fn fileio_purge_all_spaces_matches_the_original() {
+    assert_tidied_text_matches(
+        "fileio_purge_all_spaces",
+        fileio_purge_all_spaces,
+        &every_text_of(b" \ta", 8),
+    );
+}
+
+#[test]
+#[should_panic(expected = "to_pascal_string is given a text of 128 characters")]
+fn to_pascal_string_refuses_a_text_a_signed_byte_cannot_count() {
+    let mut text = [b'a'; 129];
+    text[128] = 0;
+    to_pascal_string(&mut text);
 }
 
 #[test]

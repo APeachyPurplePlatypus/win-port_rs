@@ -10,6 +10,11 @@ const TAB: u8 = b'\t';
 const NEWLINE: u8 = b'\n';
 const HIGHEST_PLAIN_CHARACTER: u8 = 0x7f;
 const BITS_PER_HEXADECIMAL_DIGIT: u32 = 4;
+const CASE_DISTANCE: u8 = b'a' - b'A';
+/// The longest text whose length the original keeps in a signed byte.
+const LONGEST_COUNTED_TEXT: usize = 127;
+/// The original tidies a text through a buffer of this many bytes.
+const TIDYING_BUFFER_BYTES: usize = 0x100;
 
 /// The original's `btoi`: the number the text's leading binary digits spell, 0 when it has
 /// none. Whatever follows the digits is passed over.
@@ -120,4 +125,61 @@ pub fn max_char_ptr<'a>(first: &'a i8, second: &'a i8) -> &'a i8 {
     } else {
         second
     }
+}
+
+/// The original's `to_upper_char`: the capital of a small letter from a to z, and any other
+/// character unchanged.
+pub fn to_upper_char(character: u8) -> u8 {
+    if character.is_ascii_lowercase() {
+        character - CASE_DISTANCE
+    } else {
+        character
+    }
+}
+
+/// The original's `to_upper`: [`to_upper_char`] for a character held in a 16-bit number.
+/// A number that is no small letter comes back unchanged.
+pub fn to_upper(character: i16) -> i16 {
+    match u8::try_from(character) {
+        Ok(byte) => i16::from(to_upper_char(byte)),
+        Err(_) => character,
+    }
+}
+
+/// The original's `to_pascal_string`: turns a text ended by a zero byte into one that
+/// starts with its own length, in the same bytes. The length takes the place of the first
+/// character and the last character that of the zero byte.
+///
+/// Panics for a text longer than 127 characters: the original keeps the length in a signed
+/// byte and copies by it, so it would copy nothing or run far past the text.
+pub fn to_pascal_string(text: &mut [u8]) {
+    let length = terminated_text(text, 0, "to_pascal_string").len();
+    assert!(
+        length <= LONGEST_COUNTED_TEXT,
+        "to_pascal_string is given a text of {length} characters, more than a signed byte counts"
+    );
+    text.copy_within(0..length, 1);
+    text[0] = length as u8;
+}
+
+/// The original's `fileio_purge_all_spaces`: takes the spaces and tabs off both ends of the
+/// text. The bytes of the trailing ones become zero; the rest of the buffer is left alone.
+///
+/// Panics when what is left does not fit the 256 bytes the original copies it through.
+pub fn fileio_purge_all_spaces(text: &mut [u8]) {
+    const ROUTINE: &str = "fileio_purge_all_spaces";
+
+    trim_right(text);
+    let length = terminated_text(text, 0, ROUTINE).len();
+    let leading_blank_count = text[..length]
+        .iter()
+        .take_while(|character| is_blank(**character))
+        .count();
+    let kept_length = length - leading_blank_count;
+    assert!(
+        kept_length < TIDYING_BUFFER_BYTES,
+        "{ROUTINE} would copy {kept_length} characters through a buffer of \
+         {TIDYING_BUFFER_BYTES} bytes"
+    );
+    text.copy_within(leading_blank_count..=length, 0);
 }

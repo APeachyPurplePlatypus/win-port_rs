@@ -18,6 +18,15 @@ __attribute__((weak)) char *STRCAT(char *destination, char *source)
     return destination;
 }
 
+__attribute__((weak)) unsigned STRLEN(const char *text)
+{
+    unsigned length = 0;
+
+    while (text[length] != 0)
+        length++;
+    return length;
+}
+
 #define MOST_DIGITS 16
 
 __attribute__((weak)) char *LTOA1(int value, char *buffer, int radix)
@@ -119,6 +128,39 @@ static void run_close_string_cases(void) { run_piece_cases(close_string); }
 static void run_period_string_cases(void) { run_piece_cases(period_string); }
 static void run_plus_string_cases(void) { run_piece_cases(plus_string); }
 static void run_minus_string_cases(void) { run_piece_cases(minus_string); }
+
+static void run_append_lbrace_cases(void) { run_piece_cases(append_lbrace); }
+static void run_append_rbrace_cases(void) { run_piece_cases(append_rbrace); }
+static void run_times_string_cases(void) { run_piece_cases(times_string); }
+static void run_append_newline_cases(void) { run_piece_cases(append_newline); }
+
+/* case: the line buffer's LINE_BYTES bytes, the number (16-bit)
+ * answer: the line buffer's bytes afterwards */
+static void run_say_binary_cases(void)
+{
+    char line[LINE_BYTES];
+    i16 number;
+
+    while (read_exactly(line, sizeof line) && read_exactly(&number, sizeof number)) {
+        say_binary(line, number);
+        write_exactly(line, sizeof line);
+    }
+}
+
+/* case: the line buffer's LINE_BYTES bytes, the number (16-bit), the count of digits (16-bit)
+ * answer: the line buffer's bytes afterwards */
+static void run_append_number_padded_cases(void)
+{
+    char line[LINE_BYTES];
+    i16 number;
+    i16 digit_count;
+
+    while (read_exactly(line, sizeof line) && read_exactly(&number, sizeof number)
+           && read_exactly(&digit_count, sizeof digit_count)) {
+        append_number_padded(line, number, digit_count);
+        write_exactly(line, sizeof line);
+    }
+}
 
 /* case: the line buffer's LINE_BYTES bytes, the number (16-bit)
  * answer: the line buffer's bytes afterwards */
@@ -242,5 +284,11 @@ const struct oracle_runner text_runners[] = {
     { "spacer", run_spacer_cases },
     { "say_string", run_say_string_cases },
     { "text_close", run_text_close_cases },
+    { "append_lbrace", run_append_lbrace_cases },
+    { "append_rbrace", run_append_rbrace_cases },
+    { "times_string", run_times_string_cases },
+    { "append_newline", run_append_newline_cases },
+    { "say_binary", run_say_binary_cases },
+    { "append_number_padded", run_append_number_padded_cases },
 };
 const unsigned text_runner_count = sizeof text_runners / sizeof text_runners[0];
