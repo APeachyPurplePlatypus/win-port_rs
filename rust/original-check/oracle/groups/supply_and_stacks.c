@@ -347,7 +347,52 @@ static void run_anti_revolution_cases(void)
     }
 }
 
+#define RAW_GOODS_MADE 7
+#define WORKSHOP_LINE_LENGTH 3
+
+/* Before each case the first SUPPLIED_COLONY_COUNT colonies hold their pattern, the colony
+ * makes RAW_GOODS_MADE of the raw goods, and what is used, the deficits and the shortfalls
+ * are as before analyze_cash_flow's cases. The workshop is the first of a line of
+ * WORKSHOP_LINE_LENGTH buildings numbered one after the other.
+ * case: the raw goods, the finished goods, how much of the finished goods is made, how much
+ *       of the raw goods is in stock, the colony, the workshop the finished goods are made
+ *       in (16-bit each), then the buildings the colony has, a bit each (six bytes)
+ * answer: what is used, the deficits and the shortfalls, twenty numbers each (16-bit) */
+static void run_factory_cash_flow_cases(void)
+{
+    i16 arguments[6];
+    unsigned char building_bits[BUILDING_BITS_BYTE_COUNT];
+    int goods;
+    int level;
+
+    while (read_exactly(arguments, sizeof arguments)
+           && read_exactly(building_bits, sizeof building_bits)) {
+        fill_supplied_colonies();
+        for (goods = 0; goods < TALLIED_GOODS_COUNT; goods++) {
+            g_prod[goods] = 0;
+            g_consumption[goods] = CONSUMPTION_BEFORE + goods;
+            g_deficit[goods] = DEFICIT_BEFORE + goods;
+            g_shortfall[goods] = SHORTFALL_BEFORE + goods;
+        }
+        for (level = 0; level < WORKSHOP_LINE_LENGTH; level++)
+            g_buildings[arguments[5] + level].next_level =
+                level + 1 < WORKSHOP_LINE_LENGTH ? arguments[5] + level + 1 : -1;
+        g_building_of_job[arguments[1]] = (signed char)arguments[5];
+        g_cur_colony_idx = arguments[4];
+        g_cur_colony_rec = &g_colonies[arguments[4]];
+        __builtin_memcpy(g_cur_colony_rec->flags, building_bits, sizeof building_bits);
+        g_prod[arguments[0]] = RAW_GOODS_MADE;
+        g_prod[arguments[1]] = arguments[2];
+        put_in_stock(g_cur_colony_rec, arguments[0], arguments[3]);
+        factory_cash_flow(arguments[0], arguments[1]);
+        write_tally(g_consumption);
+        write_tally(g_deficit);
+        write_tally(g_shortfall);
+    }
+}
+
 const struct oracle_runner supply_and_stacks_runners[] = {
+    { "factory_cash_flow", run_factory_cash_flow_cases },
     { "analyze_cash_flow", run_analyze_cash_flow_cases },
     { "cargo_free", run_cargo_free_cases },
     { "net_cargo_change", run_net_cargo_change_cases },

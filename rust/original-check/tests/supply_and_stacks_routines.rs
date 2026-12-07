@@ -3,8 +3,8 @@
 //! as the original ones.
 
 use colonization_rules::cash_flow::{
-    ai_sell, analyze_cash_flow, cargo_free, needs_a_building, net_cargo_change, simple_cash_flow,
-    BUILD_NEED_RECORD_BYTES, TALLIED_GOODS_COUNT,
+    ai_sell, analyze_cash_flow, cargo_free, factory_cash_flow, needs_a_building, net_cargo_change,
+    simple_cash_flow, BUILD_NEED_RECORD_BYTES, TALLIED_GOODS_COUNT,
 };
 use colonization_rules::colony_facts::build_me_a;
 use colonization_rules::colony_people::collect_stats_1;
@@ -643,6 +643,95 @@ fn simple_cash_flow_matches_the_original() {
         }
     }
     assert_matches_original("simple_cash_flow", &oracle_input, &ported_results);
+}
+
+/// The five pairs of raw and finished goods the game asks about, and a pair of the same
+/// kind; the finished goods made in amounts that divide by three and that do not, and a
+/// negative one; the raw goods stocked or not; in a colony with none of the workshop's
+/// line, its first, its first two, all three, and the last two alone; in the first colony
+/// and another.
+///
+/// Left out: finished goods no building makes, for which the original counts the levels of
+/// a building numbered -1, and amounts whose double does not fit sixteen bits.
+#[test]
+fn factory_cash_flow_matches_the_original() {
+    const RAW_GOODS_MADE: i16 = 7;
+    const WORKSHOP_LINE_LENGTH: usize = 3;
+    const RAW_AND_FINISHED: [(i16, i16); 6] =
+        [(6, 14), (1, 9), (2, 10), (3, 11), (4, 12), (13, 13)];
+    const MADE: [i16; 6] = [0, 3, 4, 20, 301, -5];
+    const STOCKED: [i16; 2] = [0, 6];
+    const WORKSHOPS: [usize; 2] = [5, 38];
+    const LEVELS_STANDING: [[bool; WORKSHOP_LINE_LENGTH]; 5] = [
+        [false, false, false],
+        [true, false, false],
+        [true, true, false],
+        [true, true, true],
+        [false, true, true],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (raw_goods, finished_goods) in RAW_AND_FINISHED {
+        for made in MADE {
+            for stocked in STOCKED {
+                for workshop in WORKSHOPS {
+                    for levels_standing in LEVELS_STANDING {
+                        for colony in [0, 2] {
+                            let buildings_standing: Vec<usize> = (0..WORKSHOP_LINE_LENGTH)
+                                .filter(|level| levels_standing[*level])
+                                .map(|level| workshop + level)
+                                .collect();
+                            let building_bits = building_bits_with(&buildings_standing);
+                            extend_with_i16s(
+                                &mut oracle_input,
+                                &[
+                                    raw_goods,
+                                    finished_goods,
+                                    made,
+                                    stocked,
+                                    colony as i16,
+                                    workshop as i16,
+                                ],
+                            );
+                            oracle_input.extend(building_bits);
+
+                            let mut game = game_with_supplied_colonies();
+                            for entry in 0..TALLIED_GOODS_COUNT {
+                                game.cash_flow.consumption[entry] =
+                                    CONSUMPTION_BEFORE + entry as i16;
+                                game.cash_flow.deficit[entry] = DEFICIT_BEFORE + entry as i16;
+                                game.cash_flow.shortfall[entry] = SHORTFALL_BEFORE + entry as i16;
+                            }
+                            for level in 0..WORKSHOP_LINE_LENGTH {
+                                let is_last = level + 1 == WORKSHOP_LINE_LENGTH;
+                                game.buildings[workshop + level].0[BUILDING_GREATER_OFFSET] =
+                                    if is_last {
+                                        0xff
+                                    } else {
+                                        (workshop + level + 1) as u8
+                                    };
+                            }
+                            game.building_of_job[finished_goods as usize] = workshop as u8;
+                            game.current.colony_requested = colony as i16;
+                            game.current.colony_record = colony;
+                            game.colonies[colony].0[COLONY_BUILDING_BITS_OFFSET..]
+                                [..BUILDING_BITS_BYTE_COUNT]
+                                .copy_from_slice(&building_bits);
+                            game.cash_flow.production[raw_goods as usize] = RAW_GOODS_MADE;
+                            game.cash_flow.production[finished_goods as usize] = made;
+                            put_in_stock(&mut game, colony, raw_goods, stocked);
+                            factory_cash_flow(&mut game, raw_goods, finished_goods);
+                            extend_with_i16s(&mut ported_results, &game.cash_flow.consumption);
+                            extend_with_i16s(&mut ported_results, &game.cash_flow.deficit);
+                            extend_with_i16s(&mut ported_results, &game.cash_flow.shortfall);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("factory_cash_flow", &oracle_input, &ported_results);
 }
 
 /// A unit as collect_stats_1 sees it: the byte that holds its owner, its kind and its

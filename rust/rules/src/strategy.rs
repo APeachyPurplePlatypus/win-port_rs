@@ -280,3 +280,7 @@ pub fn clear_plan(plans: &mut PlanTable, strategies: &StrategyTable, nation: i16
         );
     }
 }
+
+/// The original's `strategy_routine`: does nothing. The original reads the nation whose
+/// view is shown and drops it; whatever it once reported is gone.
+pub fn strategy_routine() {}
