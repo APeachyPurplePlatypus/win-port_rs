@@ -93,3 +93,8 @@ try_to_build
 compute_yield
 colony_rebel
 max_int_1018_b34f
+intern
+treaty_on
+treaty_off
+get_treaty
+set_treaty

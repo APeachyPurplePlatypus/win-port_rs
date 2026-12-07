@@ -22,6 +22,7 @@ pub mod combat_strength;
 pub mod construction;
 pub mod current;
 pub mod custom_house;
+pub mod defeat;
 pub mod diplomacy;
 pub mod directions;
 pub mod docks;

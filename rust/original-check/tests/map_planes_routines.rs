@@ -10,6 +10,7 @@ use colonization_rules::construction::{
     count_eligible_builds, eligible_to_build, nth_eligible_build, try_to_build,
 };
 use colonization_rules::current::set_tribe;
+use colonization_rules::defeat::intern;
 use colonization_rules::directions::{
     adjacent_foreign_owner, count_plane1_around, field_index, in_view, scan_for_terrain,
     water_access, which_move, zoc, zoc_2, zoc_4, StepTables,
@@ -1366,6 +1367,114 @@ fn delete_unit_matches_the_original() {
         }
     }
     assert_matches_original("delete_unit", &oracle_input, &ported_results);
+}
+
+const TREATY_BYTES_WITH_EUROPEANS: usize = 4;
+const TREATIES_BEFORE: [[u8; TREATY_BYTES_WITH_EUROPEANS]; EUROPEAN_NATION_COUNT] = [
+    [0x00, 0xff, 0x0b, 0x60],
+    [0x6b, 0x04, 0x94, 0x01],
+    [0x02, 0x08, 0x20, 0x40],
+    [0xf4, 0x9f, 0x10, 0x80],
+];
+const CONTROLS_BEFORE: [i8; EUROPEAN_NATION_COUNT] = [0, 1, 2, -3];
+
+/// Each European power taken out, with the units joined in every arrangement and owned by
+/// the four powers in turn, by tribes, and all by the power itself; with all eight units
+/// existing, seven, three and none, and the selected unit none, the first and the last; the
+/// two sides of the war being every pair of powers, the power itself included. Every treaty
+/// a power holds with another starts with a different set of terms, and the powers start
+/// played in every way and one in none the game knows.
+///
+/// Left out: sides that are not European powers, which the game never has; a nation that is
+/// no European power and a count of units past the table, which the port refuses.
+#[test]
+fn intern_matches_the_original() {
+    const KINDS: [u8; STACK_UNIT_COUNT] = [0, 1, 2, 3, 13, 14, 15, 16];
+    const VARIANT_COUNT: usize = 3;
+    const UNIT_COUNTS: [i16; 4] = [8, 7, 3, 0];
+    const TRIBE_FLAG: u8 = 0x04;
+    const OWNER_MASK: u8 = 0x0f;
+    const HEADER_PLAYER_NATION_OFFSET: usize = 24;
+    const HEADER_MOTHER_COUNTRY_OFFSET: usize = 82;
+    const NATION_TEXT_CONTROL_OFFSET: usize = 49;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (arrangement, chains) in CHAIN_ARRANGEMENTS.into_iter().enumerate() {
+        for variant in 0..VARIANT_COUNT {
+            for nation in 0..EUROPEAN_NATION_COUNT as i16 {
+                let mut case = stack_case(KINDS, variant + arrangement, chains);
+                for unit in &mut case.units {
+                    match variant {
+                        1 => unit.owner_and_flags |= TRIBE_FLAG,
+                        2 => {
+                            unit.owner_and_flags =
+                                (unit.owner_and_flags & !OWNER_MASK) | nation as u8
+                        }
+                        _ => {}
+                    }
+                }
+                for unit_count in UNIT_COUNTS {
+                    for selected_unit in [0, 1, 7] {
+                        for player_nation in 0..EUROPEAN_NATION_COUNT as i16 {
+                            for mother_country in 0..EUROPEAN_NATION_COUNT as i16 {
+                                let removal = RemovalCase {
+                                    stack: case,
+                                    unit: nation,
+                                    unit_count,
+                                    selected_unit,
+                                };
+                                oracle_input.extend(removal.oracle_input());
+                                extend_with_i16s(
+                                    &mut oracle_input,
+                                    &[player_nation, mother_country],
+                                );
+                                oracle_input.extend(TREATIES_BEFORE.concat());
+                                oracle_input.extend(CONTROLS_BEFORE.map(|control| control as u8));
+
+                                let mut game = removal.game();
+                                set_header_i16(
+                                    &mut game,
+                                    HEADER_PLAYER_NATION_OFFSET,
+                                    player_nation,
+                                );
+                                set_header_i16(
+                                    &mut game,
+                                    HEADER_MOTHER_COUNTRY_OFFSET,
+                                    mother_country,
+                                );
+                                for (index, record) in game.nations.iter_mut().enumerate() {
+                                    record.0[NATION_TREATIES_OFFSET..]
+                                        [..TREATY_BYTES_WITH_EUROPEANS]
+                                        .copy_from_slice(&TREATIES_BEFORE[index]);
+                                    game.nation_texts[index].0[NATION_TEXT_CONTROL_OFFSET] =
+                                        CONTROLS_BEFORE[index] as u8;
+                                }
+                                intern(&mut game, nation);
+                                extend_with_removal_answer(&mut ported_results, &game);
+                                for record in &game.nations {
+                                    ported_results.extend(
+                                        &record.0[NATION_TREATIES_OFFSET..]
+                                            [..TREATY_BYTES_WITH_EUROPEANS],
+                                    );
+                                }
+                                for text in &game.nation_texts {
+                                    ported_results.push(text.0[NATION_TEXT_CONTROL_OFFSET]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("intern", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "intern marks nation 4 defeated in a table that holds 4")]
+fn intern_refuses_a_nation_that_is_no_european_power() {
+    intern(&mut Game::blank(), 4);
 }
 
 /// Every unit of a square removed, started from each unit of eight and from no unit, with

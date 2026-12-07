@@ -43,6 +43,7 @@ extern int lost_city_at(int x, int y);
 extern int find_village(int x, int y);
 extern void move_to_bottom(int u);
 extern void delete_unit(int u);
+extern void intern(int nation);
 extern void kill_stack(int u);
 extern void blow_fake_unit(void);
 extern int cargo_check(int u, int need, int last_ship);
@@ -691,6 +692,36 @@ static void run_delete_unit_cases(void)
     while (read_removal_case(arguments)) {
         delete_unit(arguments[0]);
         write_removal_answer();
+    }
+}
+
+/* case: a removal case whose unit is the nation to take out; the player's nation, the
+ *       mother country (16-bit each); the treaties each European nation holds with each of
+ *       the four, then who plays each (one byte each)
+ * answer: a removal answer; the treaties each European nation holds with each of the four,
+ *         then who plays each (one byte each) */
+static void run_intern_cases(void)
+{
+    i16 arguments[3];
+    i16 sides[2];
+    unsigned char treaties[EUROPEAN_NATION_COUNT][sizeof g_nations[0].rel];
+    signed char controls[EUROPEAN_NATION_COUNT];
+    int nation;
+
+    while (read_removal_case(arguments) && read_exactly(sides, sizeof sides)
+           && read_exactly(treaties, sizeof treaties) && read_exactly(controls, sizeof controls)) {
+        g_game.player_nation = sides[0];
+        g_game.mother_country_idx = sides[1];
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++) {
+            __builtin_memcpy(g_nations[nation].rel, treaties[nation], sizeof treaties[nation]);
+            g_nation_text[nation].control = controls[nation];
+        }
+        intern(arguments[0]);
+        write_removal_answer();
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            write_exactly(g_nations[nation].rel, sizeof g_nations[nation].rel);
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            write_exactly(&g_nation_text[nation].control, 1);
     }
 }
 
@@ -1626,6 +1657,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "find_village", run_find_village_cases },
     { "move_to_bottom", run_move_to_bottom_cases },
     { "delete_unit", run_delete_unit_cases },
+    { "intern", run_intern_cases },
     { "kill_stack", run_kill_stack_cases },
     { "blow_fake_unit", run_blow_fake_unit_cases },
     { "cargo_check", run_cargo_check_cases },
