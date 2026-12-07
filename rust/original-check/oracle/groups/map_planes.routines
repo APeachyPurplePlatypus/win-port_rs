@@ -90,3 +90,6 @@ map_init
 create_village
 base_defenders
 try_to_build
+compute_yield
+colony_rebel
+max_int_1018_b34f

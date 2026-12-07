@@ -1,5 +1,7 @@
 //! Kinds of terrain.
 
+use crate::record::Record;
+
 /// The part of a map square's terrain byte that says what kind of terrain it is.
 const TERRAIN_KIND_MASK: i16 = 0x1f;
 const FIRST_FOREST: i16 = 8;
@@ -62,3 +64,27 @@ pub fn terrain_tile_index(terrain: i16) -> i8 {
         _ => TILE_OF_KINDS_PAST_SEA_LANE,
     }
 }
+
+pub const TERRAIN_FACTS_RECORD_BYTES: usize = 16;
+pub const TERRAIN_FACTS_COUNT: usize = 29;
+/// One byte for each kind of goods a square of the terrain yields. The record has five and
+/// the lumber after them; the game reads on past those for the kinds that follow.
+pub const YIELDS_OFFSET: usize = 7;
+
+/// What the game's files say about a kind of terrain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainFacts(pub [u8; TERRAIN_FACTS_RECORD_BYTES]);
+
+impl Record for TerrainFacts {
+    const BYTE_COUNT: usize = TERRAIN_FACTS_RECORD_BYTES;
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl TerrainFacts {
+    pub const BLANK: TerrainFacts = TerrainFacts([0; TERRAIN_FACTS_RECORD_BYTES]);
+}
+
+pub type TerrainFactsTable = [TerrainFacts; TERRAIN_FACTS_COUNT];

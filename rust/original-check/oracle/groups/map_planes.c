@@ -73,6 +73,7 @@ extern int zoc(int x, int y, int n);
 extern int try_to_build(int item);
 extern void map_init(void);
 extern int create_village(int nation, int x, int y);
+extern int compute_yield(int col, int row, int *kind_out, int flag);
 
 __attribute__((weak)) MapSize g_map_size;
 __attribute__((weak)) unsigned char g_nation_unit_count[EUROPEAN_NATION_COUNT];
@@ -1230,6 +1231,89 @@ static int read_field_case(struct surroundings_case *surroundings)
     return 1;
 }
 
+#define TERRAIN_FACTS_BYTES (29 * 16)
+#define TERRAIN_FACTS_PATTERN_SALT 293
+#define YIELD_WORKER_COUNT 3
+#define DEPLETION_ROLLS_BEFORE 254
+#define DOCKS_BIT 0x40
+#define KIND_NOT_SET 0x5555
+
+struct yield_case {
+    unsigned char terrain_byte;
+    unsigned char feature_byte;
+    unsigned char job;
+    unsigned char specialty;
+    unsigned char population;
+    unsigned char nation;
+    unsigned char status;
+    unsigned char has_docks;
+    unsigned char father_bits[FATHER_BYTES];
+    i32 bells;
+    i32 bells_for_full_support;
+    i16 control;
+    i16 difficulty;
+    i16 scenery_seed;
+    i16 is_catch_counted_as_food;
+    i16 bonus_resource;
+    i16 yield_modulus;
+};
+
+/* The facts about the kinds of terrain hold a pattern, each byte reduced modulo the case's
+ * modulus. The first YIELD_WORKER_COUNT colonists all have the case's job and speciality.
+ * There are no settlements, and DEPLETION_ROLLS_BEFORE rolls are counted beforehand.
+ * case: a field case: the column, the row, one number not used; then the terrain byte and
+ *       the feature byte put on the place's square, the job, the speciality, the colony's
+ *       population, its nation, its status, whether it has docks (one byte each), the
+ *       fathers its nation has (four bytes), its bells and the bells it needs for full
+ *       support (32-bit each), who controls its nation, the level of difficulty, the
+ *       scenery seed, whether the catch is counted as food, the bonus resource of every
+ *       kind of terrain and the modulus (16-bit each)
+ * answer: the routine's result, the kind it reports (16-bit each), then the rolls counted
+ *         (one byte) */
+static void run_compute_yield_cases(void)
+{
+    struct surroundings_case surroundings;
+    struct yield_case given;
+    int position;
+    int x;
+    int y;
+    int kind;
+
+    while (read_field_case(&surroundings) && read_exactly(&given, sizeof given)) {
+        x = g_cur_colony_rec->x + surroundings.arguments[0] - 2;
+        y = g_cur_colony_rec->y + surroundings.arguments[1] - 2;
+        planes[0][x + y * SMALL_MAP_WIDTH] = given.terrain_byte;
+        planes[1][x + y * SMALL_MAP_WIDTH] = given.feature_byte;
+        fill_with_pattern(g_terrain_rows, TERRAIN_FACTS_BYTES, TERRAIN_FACTS_PATTERN_SALT);
+        for (position = 0; position < TERRAIN_FACTS_BYTES; position++)
+            ((unsigned char *)g_terrain_rows)[position] %= given.yield_modulus;
+        for (position = 0; position < TERRAIN_BONUS_COUNT; position++)
+            g_terrain_bonus[position] = given.bonus_resource;
+        for (position = 0; position < YIELD_WORKER_COUNT; position++) {
+            g_cur_colony_rec->jobs[position] = given.job;
+            g_cur_colony_rec->spec[position] = given.specialty;
+        }
+        g_cur_colony_idx = CURRENT_COLONY;
+        g_cur_colony_rec->pop = (signed char)given.population;
+        g_cur_colony_rec->nation = given.nation;
+        g_cur_colony_rec->status = given.status;
+        g_cur_colony_rec->flags[0] = given.has_docks ? DOCKS_BIT : 0;
+        g_cur_colony_rec->bells = given.bells;
+        g_cur_colony_rec->bells_cap = given.bells_for_full_support;
+        __builtin_memcpy(g_nations[given.nation].father_bits, given.father_bits, FATHER_BYTES);
+        g_nation_text[given.nation].control = (signed char)given.control;
+        g_game.difficulty = (unsigned char)given.difficulty;
+        g_game.settlement_count = 0;
+        g_scenery_seed = given.scenery_seed;
+        g_depletion_rolls = DEPLETION_ROLLS_BEFORE;
+        kind = KIND_NOT_SET;
+        write_i16(compute_yield(surroundings.arguments[0], surroundings.arguments[1], &kind,
+                                given.is_catch_counted_as_food));
+        write_i16(kind);
+        write_exactly(&g_depletion_rolls, 1);
+    }
+}
+
 /* case: a field case: the column, the row, one number not used
  * answer: the routine's result (one byte) */
 static void run_get_field_cases(void)
@@ -1553,6 +1637,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "zoc_4", run_zoc_4_cases },
     { "get_valid_square", run_get_valid_square_cases },
     { "get_yield_type", run_get_yield_type_cases },
+    { "compute_yield", run_compute_yield_cases },
     { "get_valid_square_2", run_get_valid_square_2_cases },
     { "square_ok", run_square_ok_cases },
     { "scan_for_one_terrain", run_scan_for_one_terrain_cases },

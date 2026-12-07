@@ -48,7 +48,7 @@ pub fn compute_colonist_yield(game: &Game, colonist: i16) -> ColonistYield {
     let job = get_job(game, colonist);
     let specialty = get_specialty(game, colonist);
     let is_expert = specialty == job;
-    let penalty = tory_penalty(game);
+    let penalty = tory_penalty(game, ROUTINE);
     let workshop = building_of_job(&game.building_of_job, job);
     let is_halved = is_output_halved(game, workshop);
     let rate = rate_of_specialty(specialty);
@@ -149,7 +149,7 @@ fn current_colony(game: &Game) -> &Colony {
 
 /// What the colony's Tories take from each worker, less one for each of the two marks of
 /// rebel support the colony has. Only a nation led by a person has Tories to count.
-fn tory_penalty(game: &Game) -> i16 {
+pub(crate) fn tory_penalty(game: &Game, routine: &str) -> i16 {
     const DIVISOR_FOR_COMPUTER: i16 = 10;
 
     let colony = current_colony(game);
@@ -168,7 +168,7 @@ fn tory_penalty(game: &Game) -> i16 {
     };
     assert!(
         divisor != 0,
-        "{ROUTINE} divides by zero at difficulty {}",
+        "{routine} divides by zero at difficulty {}",
         game.header.difficulty()
     );
 
