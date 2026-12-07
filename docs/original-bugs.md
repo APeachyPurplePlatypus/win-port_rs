@@ -69,6 +69,7 @@ Display and files:
 | B26 | `save_game` | Four unset bytes are written after the seed. Harmless; two saves of one game differ. |
 | B60 | `strings` | The range test lets a number equal to the count of stored texts through, so the answer is whatever the pool holds after the last stored text; a negative number that is not above the count is counted down through zero as a 16-bit count of texts to step over. The port reads within the pool's own bytes and stops, naming the routine, when the walk would leave them. |
 | B61 | `heap_get` | Asking a heap for more bytes than it has left is reported to a routine whose body is empty, and the bytes are handed out all the same, past the end of the heap's block; the count of bytes left wraps below zero. The port reproduces the counts and stops at the routine that would then write past the block, until the original is shown to do so. |
+| B62 | `expand_text_template` | For a `%HEX` place the count of zeros to put before the digits is four less the digit count, worked out without a sign, so a number of more than four hexadecimal digits (any above 65,535, and every negative one) gets about 65,536 zeros, written far past the end of the message. The port stops there, until the original is shown to reach it. |
 
 Several of these read outside their table (B1, B6, B7, B11, B16). In the original the result is
 whatever the neighbouring data holds. See "Out-of-range reads" in `AGENTS.md` for how the port

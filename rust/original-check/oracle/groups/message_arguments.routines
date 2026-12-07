@@ -28,3 +28,7 @@ set_text_arg_u_1020_a9de
 set_text_arg_u_1028_e3ca
 set_text_arg_u_1030_eafc
 popup_say
+expand_text_template
+ATOL_1050_8de2
+say_string
+strings
