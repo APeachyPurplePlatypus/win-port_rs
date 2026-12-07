@@ -58,6 +58,7 @@ static void run_nth_unit_with_job_cases(void)
 }
 
 static void run_unit_chain_count_cases(void) { run_unit_chain_cases(unit_chain_count); }
+static void run_place_in_stack_cases(void) { run_unit_chain_cases(place_in_stack); }
 
 struct kinds_case {
     i16 links[CHAINED_UNIT_COUNT][2];
@@ -127,6 +128,7 @@ static void run_unit_swap_links_cases(void)
 const struct oracle_runner unit_chain_runners[] = {
     { "unit_swap_links", run_unit_swap_links_cases },
     { "unit_chain_count", run_unit_chain_count_cases },
+    { "place_in_stack", run_place_in_stack_cases },
     { "count_units_of_type", run_count_units_of_type_cases },
     { "nth_in_chain", run_nth_in_chain_cases },
     { "next_unit", run_next_unit_cases },

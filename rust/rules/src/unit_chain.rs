@@ -230,3 +230,15 @@ pub fn unit_swap_links(units: &mut UnitTable, unit_index: i16, other_index: i16)
     units.records[second as usize].set_unit_above(second_above);
     units.records[second as usize].set_unit_below(second_below);
 }
+
+/// The original's `place_in_stack`: how many units stand above a unit on its square; -1
+/// for "no unit".
+pub fn place_in_stack(units: &UnitTable, unit_index: i16) -> i16 {
+    let mut units_passed: i16 = -1;
+    let mut current_index = unit_index;
+    while current_index >= 0 {
+        current_index = units.records[current_index as usize].unit_above();
+        units_passed = units_passed.wrapping_add(1);
+    }
+    units_passed
+}

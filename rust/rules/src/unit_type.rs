@@ -26,6 +26,7 @@ pub const HAMMERS_OFFSET: usize = 9;
 pub const FLAGS_OFFSET: usize = 13;
 /// The tools the unit kind costs, in tens.
 pub const TOOLS_OFFSET: usize = 10;
+pub const GUNS_OFFSET: usize = 11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitType(pub [u8; UNIT_TYPE_RECORD_BYTES]);

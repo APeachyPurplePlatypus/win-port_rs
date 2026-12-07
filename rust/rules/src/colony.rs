@@ -11,7 +11,7 @@ pub const NATION_OFFSET: usize = 26;
 const STATUS_OFFSET: usize = 28;
 /// The status flag of a colony that ships can reach.
 const PORT_FLAG: u8 = 0x40;
-const POPULATION_OFFSET: usize = 31;
+pub const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.
 pub const JOBS_OFFSET: usize = 32;
 /// One byte per colonist working inside the colony: the speciality.
@@ -31,6 +31,9 @@ const WAREHOUSE_LEVEL_OFFSET: usize = 149;
 /// One 16-bit amount per kind of goods.
 pub const STOCK_OFFSET: usize = 154;
 pub const POPULATION_SEEN_OFFSET: usize = 186;
+/// One byte for each European power: how far it last saw the colony's first line of
+/// buildings built up.
+pub const BUILDINGS_SEEN_OFFSET: usize = 190;
 const BELLS_OFFSET: usize = 194;
 const BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
 

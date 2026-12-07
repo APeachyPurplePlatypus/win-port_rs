@@ -1,6 +1,6 @@
 //! Questions about one unit that its record and its kind's table entry answer.
 
-use crate::arithmetic::max_int_1030_ead6;
+use crate::arithmetic::{max_int_1030_ead6, xy_dist};
 use crate::cargo::{get_cargo, get_cargo_amount, FULL_SLOT_AMOUNT};
 use crate::colony::{self, Colony};
 use crate::game::Game;
@@ -9,7 +9,7 @@ use crate::map_planes::land_region_at;
 use crate::nation::has_father;
 use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::unit::{self, Orders, Unit, UnitKind};
-use crate::unit_type::{unit_type_byte, unit_type_job, HOLDS_OFFSET, MOVES_OFFSET};
+use crate::unit_type::{self, unit_type_byte, unit_type_job, HOLDS_OFFSET, MOVES_OFFSET};
 
 const FERDINAND_MAGELLAN: i16 = 5;
 /// Moves are counted in thirds, so this is one whole move.
@@ -258,4 +258,126 @@ pub fn orders_sentry(game: &mut Game) {
 pub fn clear_selected_orders(game: &mut Game) {
     let position = field_position::<Unit>(game.header.selected_unit(), unit::ORDERS_OFFSET);
     *table_byte_mut(&mut game.units.records, position, "clear_selected_orders") = Orders::NONE.0;
+}
+
+/// The original's `unspot_unit`: clears the flags a unit keeps beside its owner, which say
+/// who has seen it. "No unit" is left alone.
+pub fn unspot_unit(game: &mut Game, unit_index: i16) {
+    if unit_index < 0 {
+        return;
+    }
+    let position = field_position::<Unit>(unit_index, unit::OWNER_AND_FLAGS_OFFSET);
+    *table_byte_mut(&mut game.units.records, position, "unspot_unit") &= unit::OWNER_NATION_MASK;
+}
+
+/// The original's `order_to`: sends a unit on a mission to a square. Only the low byte of
+/// each number is kept.
+pub fn order_to(game: &mut Game, unit_index: i16, mission: i16, x: i16, y: i16) {
+    let orders_given = [
+        (unit::MISSION_OFFSET, mission as u8),
+        (unit::ORDERS_OFFSET, Orders::MISSION.0),
+        (unit::DESTINATION_X_OFFSET, x as u8),
+        (unit::DESTINATION_Y_OFFSET, y as u8),
+    ];
+    for (field_offset, byte) in orders_given {
+        let position = field_position::<Unit>(unit_index, field_offset);
+        *table_byte_mut(&mut game.units.records, position, "order_to") = byte;
+    }
+}
+
+/// The original's `check_for_colonist`: notes that a unit is a colonist, and that it is a
+/// pioneer. What was noted before is never taken back.
+pub fn check_for_colonist(
+    game: &Game,
+    unit_index: i16,
+    is_colonist_found: &mut bool,
+    is_pioneer_found: &mut bool,
+) {
+    if job_of_unit(game, unit_index) >= 0 {
+        *is_colonist_found = true;
+    }
+    if unit_record(game, unit_index).kind() == UnitKind::PIONEERS {
+        *is_pioneer_found = true;
+    }
+}
+
+const NOTHING: u8 = 0;
+const HAMMERS_OF_TEMPORARY_KIND: u8 = 1;
+
+/// The original's `make_fake_type`: makes the temporary kind of unit one that looks as
+/// asked and attacks and defends with the given strength, has no name, moves, holds or
+/// guns, and costs one hammer. Only the low bytes of the icon and the strength are kept.
+pub fn make_fake_type(game: &mut Game, icon: i16, strength: i16) {
+    let fields = [
+        (unit_type::NAME_OFFSET, NOTHING),
+        (unit_type::NAME_OFFSET + 1, NOTHING),
+        (unit_type::ICON_OFFSET, icon as u8),
+        (unit_type::DEFENCE_OFFSET, strength as u8),
+        (unit_type::ATTACK_OFFSET, strength as u8),
+        (unit_type::HOLDS_OFFSET, NOTHING),
+        (unit_type::MOVES_OFFSET, NOTHING),
+        (unit_type::GUNS_OFFSET, NOTHING),
+        (unit_type::HAMMERS_OFFSET, HAMMERS_OF_TEMPORARY_KIND),
+    ];
+    let temporary_kind = &mut game.unit_types[UnitKind::TEMPORARY.0 as usize];
+    for (field_offset, byte) in fields {
+        temporary_kind.0[field_offset] = byte;
+    }
+}
+
+const FARTHEST_DISTANCE: i16 = 9999;
+const NO_UNIT_FOUND: i16 = -1;
+
+/// The original's `find_my_close_unit`: the unit of a nation nearest to a square, leaving
+/// out one unit; the last of those equally near, and -1 when the nation has no other unit.
+/// How far it is, 9999 for none, is noted in the game.
+pub fn find_my_close_unit(game: &mut Game, nation: u8, unit_left_out: i16, x: i16, y: i16) -> i16 {
+    let mut nearest_unit = NO_UNIT_FOUND;
+    let mut nearest_distance = FARTHEST_DISTANCE;
+    for unit_index in 0..game.header.unit_count() {
+        let unit = unit_record(game, unit_index);
+        if unit.owner_nation() != nation || unit_index == unit_left_out {
+            continue;
+        }
+        let distance = xy_dist(
+            x.wrapping_sub(i16::from(unit.x())),
+            y.wrapping_sub(i16::from(unit.y())),
+        );
+        if distance <= nearest_distance {
+            nearest_unit = unit_index;
+            nearest_distance = distance;
+        }
+    }
+    game.nearest_unit_distance = nearest_distance;
+    nearest_unit
+}
+
+/// The original's `get_next_active_unit`: the next unit after a unit, going round from the
+/// last to the first, that can be given orders now; the unit itself when no other can and
+/// it can; -1 when none can. From a number that is no unit's the search starts at the
+/// first unit.
+pub fn get_next_active_unit(game: &Game, unit_index: i16) -> i16 {
+    let unit_count = game.header.unit_count();
+    let is_unit_given = unit_index >= 0 && unit_index < unit_count;
+    if !is_unit_given && unit_count == 0 {
+        return NO_UNIT_FOUND;
+    }
+    let (unit_before_first_looked_at, last_unit_looked_at) = if is_unit_given {
+        (unit_index, unit_index)
+    } else {
+        (NO_UNIT_FOUND, unit_count.wrapping_sub(1))
+    };
+    let mut candidate = unit_before_first_looked_at;
+    loop {
+        candidate = candidate.wrapping_add(1);
+        if candidate >= unit_count {
+            candidate = 0;
+        }
+        if unit_special_active(game, candidate) {
+            return candidate;
+        }
+        if candidate == last_unit_looked_at {
+            return NO_UNIT_FOUND;
+        }
+    }
 }

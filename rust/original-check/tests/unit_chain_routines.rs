@@ -3,8 +3,8 @@
 use colonization_rules::game::Game;
 use colonization_rules::unit::UnitKind;
 use colonization_rules::unit_chain::{
-    bottom_unit, count_units_of_type, next_unit, nth_in_chain, nth_unit_with_job, top_unit,
-    unit_chain_count, unit_swap_links,
+    bottom_unit, count_units_of_type, next_unit, nth_in_chain, nth_unit_with_job, place_in_stack,
+    top_unit, unit_chain_count, unit_swap_links,
 };
 use colonization_rules::unit_table::UnitTable;
 use original_check::{assert_matches_original, pattern_byte};
@@ -255,4 +255,9 @@ fn unit_swap_links_matches_the_original() {
 fn no_unit_is_not_swapped() {
     let mut units = UnitTable::empty();
     unit_swap_links(&mut units, NO_UNIT, 0);
+}
+
+#[test]
+fn place_in_stack_matches_the_original() {
+    assert_chain_routine_matches("place_in_stack", place_in_stack);
 }
