@@ -32,6 +32,7 @@ pub mod field_yield;
 pub mod file_names;
 pub mod fortification;
 pub mod game;
+pub mod heap;
 pub mod host;
 pub mod icon;
 pub mod immigration;

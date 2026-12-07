@@ -6,6 +6,7 @@
 //! the game's routines on top of that stand-in, not with the 1995 library itself.
 
 use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
 use colonization_rules::message_arguments::{
     self, MessageArguments, NAME_SLOT_BYTES, NAME_SLOT_COUNT, NUMBER_COUNT,
 };
@@ -325,7 +326,7 @@ fn popup_say_matches_the_original() {
     pool.resize(POOL_BYTES, 0);
     let mut patterned_game = Game::blank();
     patterned_game.message_arguments = patterned_arguments();
-    patterned_game.text_pool.bytes = pool.clone();
+    patterned_game.text_pool.heap = Heap::locked_over(pool.clone());
     patterned_game.text_pool.count = STORED_TEXT_COUNT;
     patterned_game.text_pool.beyond_count_text = BEYOND_COUNT_TEXT;
 

@@ -5,7 +5,7 @@
  */
 #include "oracle_support.h"
 
-/* Stand-ins for the two routines of the 1995 runtime library that these routines call. They
+/* Stand-ins for the routines of the 1995 runtime library that these routines call. They
  * follow the C port's src/host/borland_rtl.c: the number is taken as a 16-bit int. */
 __attribute__((weak)) char *STRCAT(char *destination, char *source)
 {
@@ -13,6 +13,15 @@ __attribute__((weak)) char *STRCAT(char *destination, char *source)
 
     while (*end != 0)
         end++;
+    while ((*end++ = *source++) != 0)
+        ;
+    return destination;
+}
+
+__attribute__((weak)) char *STRCPY(char *destination, char *source)
+{
+    char *end = destination;
+
     while ((*end++ = *source++) != 0)
         ;
     return destination;
@@ -272,6 +281,102 @@ static void run_say_braced_cases(void)
     }
 }
 
+#define STORE_HANDLE 6
+#define STORE_BLOCK_BYTES 64
+#define STORED_TEXT_BYTES 16
+
+/* The pool's heap travels as: whether it owns its block, whether it has one, whether the
+ * block is locked (one byte each), how much is handed out, how large the block is and how
+ * much is left (16-bit each); then the count of stored texts (16-bit). */
+struct pool_state {
+    unsigned char owns_block;
+    unsigned char has_block;
+    unsigned char is_locked;
+    unsigned char kind;
+    u16 used;
+    u16 size;
+    u16 avail;
+    i16 count;
+};
+
+static char store_block[STORE_BLOCK_BYTES];
+
+static int read_pool(void)
+{
+    struct pool_state state;
+
+    if (!read_exactly(&state, sizeof state))
+        return 0;
+    memory_by_handle[STORE_HANDLE] = store_block;
+    g_text_pool.kind = state.kind;
+    g_text_pool.owns_handle = (char)state.owns_block;
+    g_text_pool.handle = state.has_block ? STORE_HANDLE : 0;
+    g_text_pool.ptr = state.is_locked ? store_block : 0;
+    g_text_pool.used = state.used;
+    g_text_pool.size = state.size;
+    g_text_pool.avail = state.avail;
+    g_text_count = state.count;
+    return 1;
+}
+
+static void write_pool(void)
+{
+    struct pool_state state;
+
+    state.owns_block = (unsigned char)g_text_pool.owns_handle;
+    state.has_block = g_text_pool.handle != 0;
+    state.is_locked = g_text_pool.ptr != 0;
+    state.kind = g_text_pool.kind;
+    state.used = g_text_pool.used;
+    state.size = g_text_pool.size;
+    state.avail = g_text_pool.avail;
+    state.count = (i16)g_text_count;
+    write_exactly(&state, sizeof state);
+}
+
+/* case: the pool, the size to ask for (16-bit)
+ * answer: the pool afterwards */
+static void run_strings_init_cases(void)
+{
+    u16 size;
+
+    while (read_pool() && read_exactly(&size, sizeof size)) {
+        strings_init(size);
+        write_pool();
+    }
+}
+
+/* The heap's handle is left as it was, so whether the pool has a block is not part of the
+ * answer.
+ * case: the pool
+ * answer: whether the block is still locked (one byte), how much is handed out, how large
+ *         the block is and how much is left (16-bit each), the count of stored texts (16-bit) */
+static void run_strings_shutdown_cases(void)
+{
+    while (read_pool()) {
+        strings_shutdown();
+        write_truth(g_text_pool.ptr != 0);
+        write_i16(g_text_pool.used);
+        write_i16(g_text_pool.size);
+        write_i16(g_text_pool.avail);
+        write_i16(g_text_count);
+    }
+}
+
+/* case: the pool, its block's STORE_BLOCK_BYTES bytes, the text's STORED_TEXT_BYTES bytes
+ * answer: the text's number (16-bit), the pool afterwards, the block's bytes afterwards */
+static void run_strings_store_cases(void)
+{
+    char text[STORED_TEXT_BYTES];
+
+    while (read_pool() && read_exactly(store_block, sizeof store_block)
+           && read_exactly(text, sizeof text)) {
+        write_i16(strings_store(text));
+        write_pool();
+        write_exactly(store_block, sizeof store_block);
+    }
+}
+
 /* text_close takes nothing and changes nothing, so all this shows is that it returns.
  * case: one byte
  * answer: the same byte, written after the call */
@@ -303,6 +408,9 @@ const struct oracle_runner text_runners[] = {
     { "spacer", run_spacer_cases },
     { "say_string", run_say_string_cases },
     { "say_braced", run_say_braced_cases },
+    { "strings_init", run_strings_init_cases },
+    { "strings_shutdown", run_strings_shutdown_cases },
+    { "strings_store", run_strings_store_cases },
     { "text_close", run_text_close_cases },
     { "append_lbrace", run_append_lbrace_cases },
     { "append_rbrace", run_append_rbrace_cases },

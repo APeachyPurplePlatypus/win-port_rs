@@ -23,3 +23,6 @@ append_newline
 say_binary
 append_number_padded
 say_braced
+strings_init
+strings_shutdown
+strings_store

@@ -95,12 +95,6 @@ __attribute__((weak)) unsigned char g_nation_ships_in_transit[EUROPEAN_NATION_CO
 
 static unsigned char planes[PLANE_COUNT][PLANE_BYTES];
 
-/* The stand-in for locking a block of memory: a plane's handle is its number plus one. */
-__attribute__((weak)) void *MSHLock(int handle)
-{
-    return planes[handle - 1];
-}
-
 /* Every plane holds its pattern, the pattern of plane N salted with the shared salt plus N.
  * A plane the case leaves unlocked has no pointer yet, so the routine locks it itself. */
 static void prepare_planes(int width, int height, int are_locked)
@@ -111,6 +105,8 @@ static void prepare_planes(int width, int height, int are_locked)
         fill_with_pattern(planes[plane], PLANE_BYTES, MAP_PLANE_PATTERN_SALT + (unsigned)plane);
     g_map_size.w = width;
     g_map_size.h = height;
+    for (plane = 0; plane < PLANE_COUNT; plane++)
+        memory_by_handle[plane + 1] = planes[plane];
     g_plane0_handle = 1;
     g_plane1_handle = 2;
     g_plane2_handle = 3;

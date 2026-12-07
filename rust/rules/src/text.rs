@@ -3,6 +3,8 @@
 //! The game's texts are loaded into one pool and fetched by number. A line for the screen is
 //! built piece by piece in a buffer the caller owns, each routine adding to what is there.
 
+use crate::heap::{heap_create, heap_destroy, heap_get, Heap};
+
 pub(crate) const TERMINATOR: u8 = 0;
 
 /// How many bytes the original sets aside for the text [`strings`] gives for a number past
@@ -12,8 +14,9 @@ pub const BEYOND_COUNT_TEXT_BYTES: usize = 5;
 /// The texts loaded from the game's files, end to end, each followed by its terminator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextPool {
-    /// The whole allocation: the stored texts, then whatever the rest of it holds.
-    pub bytes: Vec<u8>,
+    /// The block the texts are stored in: the stored texts, then whatever the rest of it
+    /// holds.
+    pub heap: Heap,
     /// How many texts have been stored.
     pub count: i16,
     /// The text for a number past the count. It is part of the game's program file.
@@ -24,7 +27,7 @@ impl TextPool {
     /// The pool before anything is loaded.
     pub fn empty() -> TextPool {
         TextPool {
-            bytes: Vec::new(),
+            heap: Heap::unallocated(),
             count: 0,
             beyond_count_text: [TERMINATOR; BEYOND_COUNT_TEXT_BYTES],
         }
@@ -60,11 +63,54 @@ pub fn strings(pool: &TextPool, number: i16) -> &[u8] {
     // BUG(1995) B60: a number equal to the count is let through, and a negative one is
     // counted down through zero as an unsigned 16-bit count of texts to step over.
     let texts_to_step_over = number as u16;
+    let stored = pool.heap.locked_memory(READER);
     let mut start = 0;
     for _ in 0..texts_to_step_over {
-        start += terminated_text(&pool.bytes, start, READER).len() + 1;
+        start += terminated_text(stored, start, READER).len() + 1;
     }
-    terminated_text(&pool.bytes, start, READER)
+    terminated_text(stored, start, READER)
+}
+
+/// What the text pool's heap is numbered as among the game's heaps.
+const TEXT_POOL_HEAP_KIND: i16 = 2;
+
+/// The original's `strings_init`: gives the pool a new block of `size` bytes and no texts.
+pub fn strings_init(pool: &mut TextPool, size: u16) {
+    heap_create(&mut pool.heap, TEXT_POOL_HEAP_KIND, size);
+    pool.count = 0;
+}
+
+/// The original's `strings_shutdown`: gives the pool's block up.
+pub fn strings_shutdown(pool: &mut TextPool) {
+    heap_destroy(&mut pool.heap);
+}
+
+/// The original's `strings_store`: stores the text after the ones the pool holds and gives
+/// its number.
+///
+/// Panics when the text would be written past the end of the pool's block, which the
+/// original does without a check (B61) and has not been shown to do.
+pub fn strings_store(pool: &mut TextPool, text: &[u8]) -> i16 {
+    const ROUTINE: &str = "strings_store";
+
+    let text = terminated_text(text, 0, ROUTINE);
+    let stored_length = text.len() + 1;
+    let stored_length_16_bit = u16::try_from(stored_length)
+        .unwrap_or_else(|_| panic!("{ROUTINE} is given a text of {} bytes", text.len()));
+    let start = heap_get(&mut pool.heap, stored_length_16_bit);
+    let end = start + stored_length;
+    let block = pool.heap.locked_memory_mut(ROUTINE);
+    assert!(
+        end <= block.len(),
+        "{ROUTINE} would write byte {end} of a pool of {} bytes",
+        block.len()
+    );
+    block[start..end - 1].copy_from_slice(text);
+    block[end - 1] = TERMINATOR;
+
+    let number = pool.count;
+    pool.count = pool.count.wrapping_add(1);
+    number
 }
 
 /// Writes `addition` and a terminator over the terminator of the text in `line`.
