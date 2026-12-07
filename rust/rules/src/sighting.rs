@@ -1,6 +1,9 @@
 //! Which European powers have seen a unit.
 
 use crate::arithmetic::shift_left_in_sixteen_bits;
+use crate::directions::in_view;
+use crate::game::Game;
+use crate::nation::EUROPEAN_NATION_COUNT;
 use crate::record::{field_position, table_byte_mut};
 use crate::unit::{Unit, OWNER_AND_FLAGS_OFFSET};
 use crate::unit_chain::{next_unit, top_unit};
@@ -28,5 +31,16 @@ pub fn spot_stack(units: &mut UnitTable, unit_index: i16, nation: i16) {
     while current_unit >= 0 {
         spot_unit(units, current_unit, nation);
         current_unit = next_unit(units, current_unit);
+    }
+}
+
+/// The original's `possibly_spot_stack`: every European power that has a unit or a colony
+/// beside a unit's square sees all the units on that square.
+pub fn possibly_spot_stack(game: &mut Game, unit_index: i16) {
+    let unit = game.units.records[unit_index as usize];
+    for nation in 0..i16::from(EUROPEAN_NATION_COUNT) {
+        if in_view(game, i16::from(unit.x()), i16::from(unit.y()), nation) {
+            spot_stack(&mut game.units, unit_index, nation);
+        }
     }
 }

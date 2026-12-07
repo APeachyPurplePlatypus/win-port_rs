@@ -59,3 +59,9 @@ resource_at
 region_build_factor
 set_course_for_europe
 get_voyage_delay
+get_field
+set_indian
+possibly_spot_stack
+unfortify
+spot_stack
+spot_unit

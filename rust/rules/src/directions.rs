@@ -30,7 +30,8 @@ impl StepTables {
         field_row_steps: [0; FIELD_COUNT + 1],
     };
 
-    fn neighbour(&self, x: i16, y: i16, direction: usize) -> (i16, i16) {
+    /// The square one step from a square in a direction.
+    pub fn neighbour(&self, x: i16, y: i16, direction: usize) -> (i16, i16) {
         (
             i16::from(self.column_steps[direction]).wrapping_add(x),
             i16::from(self.row_steps[direction]).wrapping_add(y),

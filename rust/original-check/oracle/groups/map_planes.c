@@ -58,6 +58,10 @@ extern int resource_at(int x, int y);
 extern int region_build_factor(int nation, int region);
 extern void set_course_for_europe(int u);
 extern int get_voyage_delay(int u, int tile_x, int unused1);
+extern char get_field(int x, int y);
+extern void set_indian(int x, int y, int bits);
+extern void unfortify(int nation, int owner);
+extern void possibly_spot_stack(int u);
 
 __attribute__((weak)) MapSize g_map_size;
 __attribute__((weak)) unsigned char g_nation_unit_count[EUROPEAN_NATION_COUNT];
@@ -967,6 +971,111 @@ static void run_get_voyage_delay_cases(void)
     }
 }
 
+#define CURRENT_COLONY 1
+#define FIELD_COUNT 20
+
+/* The start of both cases about the current colony's fields; colony CURRENT_COLONY is
+ * current:
+ *   a surroundings case; the colony's column and row; who works each of its fields (one
+ *   byte each) */
+static int read_field_case(struct surroundings_case *surroundings)
+{
+    struct {
+        unsigned char x;
+        unsigned char y;
+        signed char workers[FIELD_COUNT];
+    } colony;
+
+    if (!(read_surroundings_case(surroundings) && read_exactly(&colony, sizeof colony)))
+        return 0;
+    g_cur_colony_rec = &g_colonies[CURRENT_COLONY];
+    g_cur_colony_rec->x = colony.x;
+    g_cur_colony_rec->y = colony.y;
+    __builtin_memcpy(g_cur_colony_rec->slots, colony.workers, FIELD_COUNT);
+    return 1;
+}
+
+/* case: a field case: the column, the row, one number not used
+ * answer: the routine's result (one byte) */
+static void run_get_field_cases(void)
+{
+    struct surroundings_case surroundings;
+    char worker;
+
+    while (read_field_case(&surroundings)) {
+        worker = get_field(surroundings.arguments[0], surroundings.arguments[1]);
+        write_exactly(&worker, sizeof worker);
+    }
+}
+
+/* case: a field case: the column, the row, whether the claim is settled
+ * answer: the small map's part of the feature plane */
+static void run_set_indian_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_field_case(&surroundings)) {
+        set_indian(surroundings.arguments[0], surroundings.arguments[1],
+                   surroundings.arguments[2]);
+        write_exactly(planes[1], SMALL_MAP_BYTES);
+    }
+}
+
+/* The start of both cases about units among their surroundings; every byte of the first
+ * STACK_UNIT_COUNT units that the case does not give is zero:
+ *   a surroundings case; for each of the first STACK_UNIT_COUNT units what a stack case
+ *   gives, its specialty byte not used; each of those units' orders, then the attack of
+ *   every unit type (one byte each) */
+static int read_units_in_surroundings(struct surroundings_case *surroundings)
+{
+    struct stack_unit units[STACK_UNIT_COUNT];
+    unsigned char orders[STACK_UNIT_COUNT];
+    unsigned char attacks[UNIT_TYPE_COUNT];
+    int index;
+
+    if (!(read_surroundings_case(surroundings) && read_exactly(units, sizeof units)
+          && read_exactly(orders, sizeof orders) && read_exactly(attacks, sizeof attacks)))
+        return 0;
+    __builtin_memset(g_units, 0, STACK_UNIT_COUNT * sizeof(Unit));
+    for (index = 0; index < STACK_UNIT_COUNT; index++) {
+        g_units[index].link = units[index].above;
+        g_units[index].link2 = units[index].below;
+        g_units[index].x = units[index].x;
+        g_units[index].y = units[index].y;
+        g_units[index].type = units[index].type;
+        g_units[index].flags = units[index].owner_and_flags;
+        g_units[index].orders = orders[index];
+    }
+    for (index = 0; index < UNIT_TYPE_COUNT; index++)
+        g_unit_types[index].attack = attacks[index];
+    return 1;
+}
+
+/* case: units in surroundings: the unit, two numbers not used
+ * answer: every byte of the first STACK_UNIT_COUNT units */
+static void run_possibly_spot_stack_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_units_in_surroundings(&surroundings)) {
+        possibly_spot_stack(surroundings.arguments[0]);
+        write_exactly(g_units, STACK_UNIT_COUNT * sizeof(Unit));
+    }
+}
+
+/* case: units in surroundings: the nation, the owner, how many units exist
+ * answer: every byte of the first STACK_UNIT_COUNT units */
+static void run_unfortify_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_units_in_surroundings(&surroundings)) {
+        g_game.unit_count = surroundings.arguments[2];
+        unfortify(surroundings.arguments[0], surroundings.arguments[1]);
+        write_exactly(g_units, STACK_UNIT_COUNT * sizeof(Unit));
+    }
+}
+
 const struct oracle_runner map_planes_runners[] = {
     { "map_get", run_map_get_cases },
     { "map_loc", run_map_loc_cases },
@@ -1016,5 +1125,9 @@ const struct oracle_runner map_planes_runners[] = {
     { "region_build_factor", run_region_build_factor_cases },
     { "set_course_for_europe", run_set_course_for_europe_cases },
     { "get_voyage_delay", run_get_voyage_delay_cases },
+    { "get_field", run_get_field_cases },
+    { "set_indian", run_set_indian_cases },
+    { "possibly_spot_stack", run_possibly_spot_stack_cases },
+    { "unfortify", run_unfortify_cases },
 };
 const unsigned map_planes_runner_count = sizeof map_planes_runners / sizeof map_planes_runners[0];

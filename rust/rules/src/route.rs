@@ -1,7 +1,7 @@
 //! Trade routes: their records, which route and stop are current, and the route a unit is on.
 
 use crate::game::Game;
-use crate::record::{field_position, table_byte, table_byte_mut, Record};
+use crate::record::{field_position, table_byte, table_byte_mut, write_table_i16, Record};
 use crate::unit::{Unit, ROUTE_OFFSET};
 use crate::unit_table::UnitTable;
 
@@ -137,4 +137,33 @@ pub fn set_num_orders(game: &mut Game, orders: StopOrders, count: i16) {
         StopOrders::HighHalf => (*counts & LOW_HALF_MASK) | (count << ORDER_COUNT_BITS) as u8,
         StopOrders::LowHalf => (*counts & HIGH_HALF_MASK) | (count as u8 & LOW_HALF_MASK),
     };
+}
+
+const FIRST_ORDER_OF_SECOND_LIST: i16 = 6;
+const FIRST_LIST_OFFSET: u16 = 6;
+const SECOND_LIST_OFFSET: u16 = 3;
+
+/// The original's `new_dest`: makes a colony the destination of the current stop and
+/// empties both of the stop's lists of orders.
+pub fn new_dest(game: &mut Game, colony: i16) {
+    let stop_position = i32::from(game.current.route_stop_position);
+    write_table_i16(&mut game.routes, stop_position, colony, "new_dest");
+    set_num_orders(game, StopOrders::HighHalf, 0);
+    set_num_orders(game, StopOrders::LowHalf, 0);
+}
+
+/// The original's `orders_pointer`: where the byte holding one of the current stop's orders
+/// is, counted in bytes from the start of the route table as the current stop is. Two
+/// orders share a byte; the first six are of one list and the rest of the other. The number
+/// is not checked.
+pub fn orders_pointer(game: &Game, order: i16) -> u16 {
+    let (order_in_list, list_offset) = if order >= FIRST_ORDER_OF_SECOND_LIST {
+        (order - FIRST_ORDER_OF_SECOND_LIST, SECOND_LIST_OFFSET)
+    } else {
+        (order, FIRST_LIST_OFFSET)
+    };
+    game.current
+        .route_stop_position
+        .wrapping_add((order_in_list >> 1) as u16)
+        .wrapping_add(list_offset)
 }

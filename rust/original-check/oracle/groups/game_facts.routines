@@ -23,3 +23,5 @@ get_treaty
 add_gold
 check_gold
 subtract_gold
+new_dest
+orders_pointer
