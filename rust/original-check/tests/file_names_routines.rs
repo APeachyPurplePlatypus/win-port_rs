@@ -11,7 +11,10 @@
 //! The one for capitals changes the letters a to z and nothing else, which is what the
 //! library's documentation says of its own.
 
-use colonization_rules::file_names::{ensure_extension, join_path, set_file_extension};
+use colonization_rules::file_names::{
+    build_save_game_name, ensure_extension, join_path, save_slot_file_name, set_file_extension,
+};
+use colonization_rules::game::Game;
 use original_check::{assert_matches_original, pattern_byte};
 
 const NAME_BYTES: usize = 24;
@@ -135,4 +138,80 @@ fn join_path_refuses_a_folder_too_long_for_the_original_buffer() {
     let mut folder = [b'a'; 80];
     folder[79] = 0;
     join_path(&mut [0; 128], &folder, b"f\0");
+}
+
+/// A buffer that holds a name already and one that holds none, with each of several values
+/// the routine never reads.
+#[test]
+fn save_slot_file_name_matches_the_original() {
+    const NAMES_BEFORE: [&[u8]; 3] = [b"", b"old.dat", b"a_name_longer_than_new"];
+    const UNREAD_VALUES: [i16; 4] = [0, 1, -1, i16::MAX];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for name_before in NAMES_BEFORE {
+        for unread in UNREAD_VALUES {
+            let mut name: [u8; NAME_BYTES] = buffer_holding(name_before);
+            oracle_input.extend(name);
+            oracle_input.extend(unread.to_le_bytes());
+            save_slot_file_name(&mut name, unread);
+            ported_results.extend(name);
+        }
+    }
+    assert_matches_original("save_slot_file_name", &oracle_input, &ported_results);
+}
+
+const HEADER_YEAR_OFFSET: usize = 10;
+const HEADER_PLAYER_NATION_OFFSET: usize = 24;
+
+fn set_header_i16(game: &mut Game, offset: usize, value: i16) {
+    game.header.0[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Each of the four nations with years of every count of digits, the game's first and
+/// last, the 16-bit limits and a negative one.
+///
+/// Left out: a player's nation that is not one of the four, where the original builds the
+/// name on whatever its buffer held. The port refuses it.
+#[test]
+fn build_save_game_name_matches_the_original() {
+    const YEARS: [i16; 12] = [
+        0,
+        1,
+        9,
+        10,
+        999,
+        1492,
+        1850,
+        9999,
+        10000,
+        i16::MAX,
+        -1,
+        i16::MIN,
+    ];
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for player_nation in 0..4 {
+        for year in YEARS {
+            set_header_i16(&mut game, HEADER_PLAYER_NATION_OFFSET, player_nation);
+            set_header_i16(&mut game, HEADER_YEAR_OFFSET, year);
+            let mut name: [u8; NAME_BYTES] = buffer_holding(b"old.dat");
+            oracle_input.extend(name);
+            oracle_input.extend(player_nation.to_le_bytes());
+            oracle_input.extend(year.to_le_bytes());
+            build_save_game_name(&game, &mut name);
+            ported_results.extend(name);
+        }
+    }
+    assert_matches_original("BuildSaveGameName", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "BuildSaveGameName has no name for player nation 4")]
+fn build_save_game_name_refuses_a_nation_that_is_not_one_of_the_four() {
+    let mut game = Game::blank();
+    set_header_i16(&mut game, HEADER_PLAYER_NATION_OFFSET, 4);
+    build_save_game_name(&game, &mut [0; NAME_BYTES]);
 }

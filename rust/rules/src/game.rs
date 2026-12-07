@@ -35,6 +35,7 @@ use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::strategy::{Plan, PlanTable, StrategyTable, PLAN_COUNT, STRATEGY_COUNT};
 use crate::terrain::{TerrainFacts, TerrainFactsTable, TERRAIN_FACTS_COUNT};
 use crate::text::TextPool;
+use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
@@ -260,6 +261,8 @@ pub struct Game {
     pub next_mood: i16,
     /// Sixteen numbered marks a list of choices keeps, one bit each.
     pub check_mask: i16,
+    /// Where the game is in the text file it has loaded.
+    pub text_reader: TextReader,
 }
 
 impl Game {
@@ -335,6 +338,7 @@ impl Game {
             mood: 0,
             next_mood: 0,
             check_mask: 0,
+            text_reader: TextReader::empty(),
         }
     }
 }

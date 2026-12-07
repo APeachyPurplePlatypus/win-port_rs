@@ -145,7 +145,7 @@ pub fn say_string(line: &mut [u8], pool: &TextPool, number: i16) {
 
 const DECIMAL_BASE: u32 = 10;
 /// A minus sign and the ten digits of the largest 32-bit magnitude.
-const LONGEST_NUMBER_BYTES: usize = 11;
+pub(crate) const LONGEST_NUMBER_BYTES: usize = 11;
 
 /// The original's `say_number`: adds a number to the line in decimal, with a minus sign
 /// when it is negative.
@@ -195,6 +195,14 @@ pub fn append_lbrace(line: &mut [u8]) {
 /// The original's `append_rbrace`: adds a closing brace to the line.
 pub fn append_rbrace(line: &mut [u8]) {
     append_text(line, CLOSING_BRACE, "append_rbrace");
+}
+
+/// The original's `say_braced`: adds the text with the given number to the line, between
+/// braces.
+pub fn say_braced(line: &mut [u8], pool: &TextPool, number: i16) {
+    append_lbrace(line);
+    append_text(line, strings(pool, number), "say_braced");
+    append_rbrace(line);
 }
 
 /// The original's `times_string`: adds the sign for "times" to the line.
@@ -255,7 +263,7 @@ pub fn append_number_padded(line: &mut [u8], number: i16, digit_count: i16) {
 }
 
 /// Writes `number` at the end of `number_bytes` and returns the part written.
-fn write_decimal(number: i32, number_bytes: &mut [u8; LONGEST_NUMBER_BYTES]) -> &[u8] {
+pub(crate) fn write_decimal(number: i32, number_bytes: &mut [u8; LONGEST_NUMBER_BYTES]) -> &[u8] {
     let mut start = number_bytes.len();
     let mut digits_left = number.unsigned_abs();
     loop {

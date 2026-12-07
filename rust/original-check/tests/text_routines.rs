@@ -16,8 +16,8 @@ use colonization_rules::game::Game;
 use colonization_rules::text::{
     append_lbrace, append_newline, append_number_padded, append_rbrace, close_string, colon_string,
     comma_string, minus_string, open_string, percent_string, period_string, plus_string,
-    say_binary, say_bucks, say_long, say_number, say_string, space_string, spacer, strings,
-    text_close, times_string, TextPool, BEYOND_COUNT_TEXT_BYTES,
+    say_binary, say_braced, say_bucks, say_long, say_number, say_string, space_string, spacer,
+    strings, text_close, times_string, TextPool, BEYOND_COUNT_TEXT_BYTES,
 };
 use colonization_rules::treasury::say_my_bucks;
 use original_check::assert_matches_original;
@@ -506,6 +506,40 @@ fn spacer_matches_the_original() {
         }
     }
     assert_matches_original("spacer", &oracle_input, &ported_results);
+}
+
+/// The texts `say_string` is compared on, each on every line with room for it and its two
+/// braces.
+#[test]
+fn say_braced_matches_the_original() {
+    const TERMINATOR_POSITIONS: [usize; 4] = [3, 4, 10, 31];
+    const STORED_TEXT_COUNT: i16 = TERMINATOR_POSITIONS.len() as i16;
+    const BEYOND_COUNT_TEXT: [u8; BEYOND_COUNT_TEXT_BYTES] = [0xa1, 0xa2, 0, 0xa3, 0];
+    const BRACE_COUNT: usize = 2;
+
+    let pool = TextPool {
+        bytes: pool_with_terminators_at(&TERMINATOR_POSITIONS),
+        count: STORED_TEXT_COUNT,
+        beyond_count_text: BEYOND_COUNT_TEXT,
+    };
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for number in 0..=STORED_TEXT_COUNT + 1 {
+        if number == STORED_TEXT_COUNT {
+            continue;
+        }
+        let added_length = strings(&pool, number).len() + BRACE_COUNT;
+        for mut line in lines_with_room_for(added_length) {
+            oracle_input.extend(&pool.bytes);
+            oracle_input.extend(pool.count.to_le_bytes());
+            oracle_input.extend(pool.beyond_count_text);
+            oracle_input.extend(line);
+            oracle_input.extend(number.to_le_bytes());
+            say_braced(&mut line, &pool, number);
+            ported_results.extend(line);
+        }
+    }
+    assert_matches_original("say_braced", &oracle_input, &ported_results);
 }
 
 /// Each stored text, and the text for a number past the count, added to every line it still

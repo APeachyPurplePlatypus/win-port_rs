@@ -1,10 +1,12 @@
 //! Putting the name of one of the game's files together.
 //!
-//! A name is a text ended by a zero byte, in a buffer the caller owns. Every routine here
-//! ends by turning the small letters a to z of the whole name into capitals, as the 1995
-//! runtime library's routine for that does; no other character changes.
+//! A name is a text ended by a zero byte, in a buffer the caller owns. The routines that
+//! take a name from the caller end by turning the small letters a to z of the whole name
+//! into capitals, as the 1995 runtime library's routine for that does; no other character
+//! changes. The two that name a saved game write their own letters as they are.
 
-use crate::text::{append_text, terminated_text, TERMINATOR};
+use crate::game::Game;
+use crate::text::{append_text, terminated_text, write_decimal, LONGEST_NUMBER_BYTES, TERMINATOR};
 
 const DOT: u8 = b'.';
 const BACKSLASH: u8 = b'\\';
@@ -78,4 +80,39 @@ pub fn join_path(destination: &mut [u8], folder: &[u8], file_name: &[u8]) {
     }
     append_text(destination, terminated_text(file_name, 0, ROUTINE), ROUTINE);
     capitalise(destination, ROUTINE);
+}
+
+const SAVE_SLOT_FILE_NAME: &[u8] = b"COLONY.SAV";
+
+/// The original's `save_slot_file_name`: writes the name the saved games' files share. The
+/// original takes a second value and never reads it.
+pub fn save_slot_file_name(name: &mut [u8], _unread: i16) {
+    name[0] = TERMINATOR;
+    append_text(name, SAVE_SLOT_FILE_NAME, "save_slot_file_name");
+}
+
+/// What a saved game's name starts with, by the nation the player leads.
+const NATION_PREFIXES: [&[u8]; 4] = [b"eng", b"fra", b"spa", b"dut"];
+const SAVED_GAME_EXTENSION: &[u8] = b".sav";
+
+/// The original's `BuildSaveGameName`: writes the name of the file for saving this game:
+/// the player's nation, the year and the extension.
+///
+/// Panics when the player's nation is not one of the four: the original would then build
+/// the name on whatever its own buffer happened to hold.
+pub fn build_save_game_name(game: &Game, name: &mut [u8]) {
+    const ROUTINE: &str = "BuildSaveGameName";
+
+    let player_nation = game.header.player_nation();
+    let prefix = usize::try_from(player_nation)
+        .ok()
+        .and_then(|nation| NATION_PREFIXES.get(nation))
+        .unwrap_or_else(|| panic!("{ROUTINE} has no name for player nation {player_nation}"));
+    let mut year_bytes = [0; LONGEST_NUMBER_BYTES];
+    let year = write_decimal(i32::from(game.header.year()), &mut year_bytes);
+
+    name[0] = TERMINATOR;
+    append_text(name, prefix, ROUTINE);
+    append_text(name, year, ROUTINE);
+    append_text(name, SAVED_GAME_EXTENSION, ROUTINE);
 }

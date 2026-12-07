@@ -68,6 +68,7 @@ pub mod teaching;
 pub mod terrain;
 pub mod text;
 pub mod text_edit;
+pub mod text_reader;
 pub mod transit;
 pub mod treasury;
 pub mod tribe;
