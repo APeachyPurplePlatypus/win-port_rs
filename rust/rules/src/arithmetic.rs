@@ -197,6 +197,12 @@ pub fn max_abs(first: i16, second: i16) -> i16 {
     larger_of(magnitude(first), magnitude(second))
 }
 
+/// The original's `minimax`: a number raised to at least `lowest`, then lowered to at most
+/// `highest`; so `highest` when the two bounds cross.
+pub fn minimax(number: i16, lowest: i16, highest: i16) -> i16 {
+    min_int_1040_aadd(max_int_1040_aab7(number, lowest), highest)
+}
+
 /// `value << count` as the original computes it: in a 16-bit register, on a processor that
 /// uses only the low five bits of the count, so counts of 16 to 31 give zero.
 pub fn shift_left_in_sixteen_bits(value: u16, count: i16) -> u16 {

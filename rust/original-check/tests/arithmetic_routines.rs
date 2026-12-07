@@ -10,7 +10,7 @@ use colonization_rules::arithmetic::{
     min_int_1008_ce76, min_int_1010_e5d0, min_int_1018_b329, min_int_1020_a8ad, min_int_1020_e715,
     min_int_1028_e376, min_int_1030_eb20, min_int_1038_8680, min_int_1038_e446, min_int_1040_4483,
     min_int_1040_aadd, min_int_1048_db44, min_int_1050_91c4, min_int_1058_be68, min_int_1060_641a,
-    sort_16x16, swap_word_identity, xy_dist,
+    minimax, sort_16x16, swap_word_identity, xy_dist,
 };
 use colonization_rules::directions::bearing_adjacent;
 use original_check::assert_matches_original;
@@ -291,4 +291,24 @@ fn bearing_adjacent_matches_the_original() {
         &every_pair_of(&directions),
         |direction, other_direction| i16::from(bearing_adjacent(direction, other_direction)),
     );
+}
+
+/// Numbers below, on, between and above bounds that lie the right way round, meet and
+/// cross, at the ends of what 16 bits hold as well.
+#[test]
+fn minimax_matches_the_original() {
+    let numbers = [i16::MIN, -32_767, -9, -2, -1, 0, 1, 2, 9, 32_766, i16::MAX];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for number in &numbers {
+        for lowest in &numbers {
+            for highest in &numbers {
+                for argument in [number, lowest, highest] {
+                    oracle_input.extend(argument.to_le_bytes());
+                }
+                ported_results.extend(minimax(*number, *lowest, *highest).to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original("minimax", &oracle_input, &ported_results);
 }

@@ -7,6 +7,7 @@
 
 /* The shared header does not declare these. */
 extern int max_abs(int dx, int dy);
+extern int minimax(int value, int lo, int hi);
 extern int bearing_adjacent(int dir, int last_dir);
 
 /* case: the routine's two arguments (16-bit each)
@@ -51,6 +52,16 @@ static void run_min_int_1050_91c4_cases(void) { run_two_number_cases(min_int_105
 static void run_max_abs_cases(void) { run_two_number_cases(max_abs); }
 static void run_bearing_adjacent_cases(void) { run_two_number_cases(bearing_adjacent); }
 static void run_xy_dist_cases(void) { run_two_number_cases(xy_dist); }
+
+/* case: a number, the lowest and the highest it may be (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_minimax_cases(void)
+{
+    i16 arguments[3];
+
+    while (read_exactly(arguments, sizeof arguments))
+        write_i16(minimax(arguments[0], arguments[1], arguments[2]));
+}
 
 /* case: a number (16-bit)
  * answer: the routine's result (16-bit) */
@@ -123,6 +134,7 @@ const struct oracle_runner arithmetic_runners[] = {
     { "max_abs", run_max_abs_cases },
     { "bearing_adjacent", run_bearing_adjacent_cases },
     { "xy_dist", run_xy_dist_cases },
+    { "minimax", run_minimax_cases },
     { "sort_16x16", run_sort_16x16_cases },
 };
 const unsigned arithmetic_runner_count = sizeof arithmetic_runners / sizeof arithmetic_runners[0];
