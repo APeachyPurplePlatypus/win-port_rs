@@ -10,6 +10,9 @@ const TAB: u8 = b'\t';
 const NEWLINE: u8 = b'\n';
 const HIGHEST_PLAIN_CHARACTER: u8 = 0x7f;
 const BITS_PER_HEXADECIMAL_DIGIT: u32 = 4;
+const DECIMAL_BASE: u32 = 10;
+/// How far below zero a 32-bit number goes.
+const MOST_NEGATIVE_MAGNITUDE: i64 = 1 << 31;
 const CASE_DISTANCE: u8 = b'a' - b'A';
 /// The longest text whose length the original keeps in a signed byte.
 const LONGEST_COUNTED_TEXT: usize = 127;
@@ -60,6 +63,89 @@ fn hexadecimal_digit(character: u8) -> Option<i16> {
     );
     let digit = (character as char).to_digit(16)?;
     Some(digit as i16)
+}
+
+/// The characters the 1995 runtime library passes over before a number.
+fn is_passed_over_before_number(character: u8) -> bool {
+    matches!(character, b'\t'..=b'\r' | SPACE)
+}
+
+/// The number the 1995 runtime library reads from the start of a text: blanks, an optional
+/// sign, then decimal digits; 0 when no digit follows. Whatever follows the digits is
+/// passed over.
+///
+/// Panics, naming `routine`, on a character above 0x7f among those it looks at, which the
+/// library looks up before the start of its table of character classes, and on a number
+/// that does not fit 32 bits: what the library gives for either has not been shown.
+fn number_read_by_runtime_library(text: &[u8], routine: &str) -> i32 {
+    let characters = terminated_text(text, 0, routine);
+    let mut looked_at = characters.iter().copied().inspect(|character| {
+        assert!(
+            *character <= HIGHEST_PLAIN_CHARACTER,
+            "{routine} looks up character {character:#04x}, which lies before the table of \
+             character classes"
+        )
+    });
+    let mut next = looked_at.next();
+    while next.is_some_and(is_passed_over_before_number) {
+        next = looked_at.next();
+    }
+    let is_negative = next == Some(b'-');
+    if is_negative || next == Some(b'+') {
+        next = looked_at.next();
+    }
+    let mut magnitude: i64 = 0;
+    while let Some(digit) = next.and_then(|character| (character as char).to_digit(10)) {
+        magnitude = magnitude * i64::from(DECIMAL_BASE) + i64::from(digit);
+        assert!(
+            magnitude <= MOST_NEGATIVE_MAGNITUDE,
+            "{routine} reads a number past 32 bits"
+        );
+        next = looked_at.next();
+    }
+    let number = if is_negative { -magnitude } else { magnitude };
+    i32::try_from(number).unwrap_or_else(|_| panic!("{routine} reads {number}, past 32 bits"))
+}
+
+/// The original's `ATOL_1008_d87e`: the decimal number at the start of the text.
+pub fn atol_1008_d87e(text: &[u8]) -> i32 {
+    number_read_by_runtime_library(text, "ATOL_1008_d87e")
+}
+
+/// The original's `ATOL_1028_e4e9`: the decimal number at the start of the text.
+pub fn atol_1028_e4e9(text: &[u8]) -> i32 {
+    number_read_by_runtime_library(text, "ATOL_1028_e4e9")
+}
+
+/// The original's `ATOL_1040_a82d`: the decimal number at the start of the text.
+pub fn atol_1040_a82d(text: &[u8]) -> i32 {
+    number_read_by_runtime_library(text, "ATOL_1040_a82d")
+}
+
+/// The original's `ATOL_1050_8de2`: the low 16 bits of the decimal number at the start of
+/// the text.
+pub fn atol_1050_8de2(text: &[u8]) -> i16 {
+    number_read_by_runtime_library(text, "ATOL_1050_8de2") as i16
+}
+
+const PREFIX_LENGTH: usize = 2;
+
+/// The original's `stoi`: the low 16 bits of the number the text spells: hexadecimal
+/// after `0x`, binary after `0b`, decimal after `0d` or with none of them. The letter of
+/// the prefix may be a capital.
+pub fn stoi(text: &[u8]) -> i16 {
+    let has_prefix = text[0] == b'0';
+    let prefix_letter = if has_prefix {
+        to_upper_char(text[1])
+    } else {
+        TERMINATOR
+    };
+    match prefix_letter {
+        b'X' => xtoi(&text[PREFIX_LENGTH..]),
+        b'B' => btoi(&text[PREFIX_LENGTH..]),
+        b'D' => atol_1040_a82d(&text[PREFIX_LENGTH..]) as i16,
+        _ => atol_1040_a82d(text) as i16,
+    }
 }
 
 /// The original's `trim_right`: ends the text before its trailing spaces and tabs, putting a

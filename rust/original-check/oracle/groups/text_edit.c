@@ -8,6 +8,7 @@
 
 extern int btoi(char *text);
 extern int xtoi(char *text);
+extern int stoi(char *text);
 
 #define TEXT_BYTES 16
 #define PLAIN_CHARACTER_COUNT 128
@@ -71,6 +72,24 @@ __attribute__((weak)) void *memcpy_rtl(void *destination, void *source, unsigned
     return destination;
 }
 
+/* The library's text to number, as its documentation has it: blanks, an optional sign,
+ * decimal digits. The cases hold no number past 32 bits. */
+__attribute__((weak)) long ATOL(void *text)
+{
+    const char *character = text;
+    int is_negative;
+    long number = 0;
+
+    while ((*character >= '\t' && *character <= '\r') || *character == ' ')
+        character++;
+    is_negative = *character == '-';
+    if (*character == '-' || *character == '+')
+        character++;
+    for (; *character >= '0' && *character <= '9'; character++)
+        number = number * 10 + (is_negative ? -(*character - '0') : *character - '0');
+    return number;
+}
+
 /* case: the text's TEXT_BYTES bytes
  * answer: the number read, its low 16 bits */
 static void run_number_cases(int (*read_number)(char *))
@@ -84,6 +103,27 @@ static void run_number_cases(int (*read_number)(char *))
 
 static void run_btoi_cases(void) { run_number_cases(btoi); }
 static void run_xtoi_cases(void) { run_number_cases(xtoi); }
+
+static int atol_1050_8de2_of(char *text) { return ATOL_1050_8de2(text); }
+static void run_stoi_cases(void) { run_number_cases(stoi); }
+static void run_atol_1050_8de2_cases(void) { run_number_cases(atol_1050_8de2_of); }
+
+/* case: the text's TEXT_BYTES bytes
+ * answer: the number read (32-bit) */
+static void run_long_number_cases(long (*read_number)(void *))
+{
+    char text[TEXT_BYTES];
+
+    while (read_exactly(text, sizeof text)) {
+        long number = read_number(text);
+
+        write_exactly(&number, sizeof number);
+    }
+}
+
+static void run_atol_1008_d87e_cases(void) { run_long_number_cases(ATOL_1008_d87e); }
+static void run_atol_1028_e4e9_cases(void) { run_long_number_cases(ATOL_1028_e4e9); }
+static void run_atol_1040_a82d_cases(void) { run_long_number_cases(ATOL_1040_a82d); }
 
 /* case: the text's TEXT_BYTES bytes
  * answer: the bytes afterwards */
@@ -204,6 +244,11 @@ const struct oracle_runner text_edit_runners[] = {
     { "fileio_purge_all_spaces", run_fileio_purge_all_spaces_cases },
     { "btoi", run_btoi_cases },
     { "xtoi", run_xtoi_cases },
+    { "stoi", run_stoi_cases },
+    { "ATOL_1008_d87e", run_atol_1008_d87e_cases },
+    { "ATOL_1028_e4e9", run_atol_1028_e4e9_cases },
+    { "ATOL_1040_a82d", run_atol_1040_a82d_cases },
+    { "ATOL_1050_8de2", run_atol_1050_8de2_cases },
     { "trim_right", run_trim_right_cases },
     { "strip_char", run_strip_char_cases },
     { "cut_at_newline", run_cut_at_newline_cases },

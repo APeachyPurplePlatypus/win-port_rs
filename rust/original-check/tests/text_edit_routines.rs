@@ -15,8 +15,9 @@
 //! which a test at the end shows.
 
 use colonization_rules::text_edit::{
-    btoi, cut_at_newline, fileio_purge_all_spaces, max_char_ptr, pascal_to_c, strip_char,
-    to_pascal_string, to_upper, to_upper_char, trim_right, xtoi,
+    atol_1008_d87e, atol_1028_e4e9, atol_1040_a82d, atol_1050_8de2, btoi, cut_at_newline,
+    fileio_purge_all_spaces, max_char_ptr, pascal_to_c, stoi, strip_char, to_pascal_string,
+    to_upper, to_upper_char, trim_right, xtoi,
 };
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -249,4 +250,98 @@ fn pascal_to_c_refuses_a_length_that_reaches_the_end_of_the_buffer() {
 fn trim_right_refuses_a_text_without_an_end() {
     let mut unended_text = *b"a ";
     trim_right(&mut unended_text);
+}
+
+/// Texts that show each thing the runtime library's reading of a number tells apart: each
+/// blank it passes over, each sign, digits followed by something else, a letter after a
+/// zero that is no prefix, and the limits of 16 and 32 bits.
+const NUMBER_TEXTS: [&[u8]; 26] = [
+    b"+12",
+    b" \t-45",
+    b"\n\r\x0b\x0c 5",
+    b"--5",
+    b"+-5",
+    b"- 5",
+    b"12 34",
+    b"7,8",
+    b"0d-7",
+    b"0D99",
+    b"0B101",
+    b"0XfF",
+    b"0x",
+    b"0H10",
+    b"0o17",
+    b"00x1",
+    b"32767",
+    b"32768",
+    b"65535",
+    b"65536",
+    b"70000",
+    b"-32768",
+    b"-32769",
+    b"999999999",
+    b"2147483647",
+    b"-2147483648",
+];
+
+/// Every text of up to four characters from the digits and letters a prefix is made of,
+/// a digit of each base, a space and a minus sign; then [`NUMBER_TEXTS`].
+fn number_texts() -> Vec<Vec<u8>> {
+    let mut texts = every_text_of(b"019xbdF -", 4);
+    texts.extend(NUMBER_TEXTS.map(<[u8]>::to_vec));
+    texts
+}
+
+/// The oracle's `stoi` keeps 32 bits where the original keeps 16, so the low 16 bits are
+/// compared, as for the other readers.
+#[test]
+fn stoi_matches_the_original() {
+    assert_number_read_matches("stoi", stoi, &number_texts());
+}
+
+#[test]
+fn atol_1050_8de2_matches_the_original() {
+    assert_number_read_matches("ATOL_1050_8de2", atol_1050_8de2, &number_texts());
+}
+
+/// The oracle's stand-in for the runtime library's routine reads blanks, a sign and
+/// decimal digits, as the library's documentation says of its own.
+///
+/// Left out: numbers past 32 bits and characters above 0x7f, which the port refuses.
+fn assert_long_number_read_matches(routine: &str, read_number: fn(&[u8]) -> i32) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for text in number_texts() {
+        let buffer = buffer_holding(&text);
+        oracle_input.extend(buffer);
+        ported_results.extend(read_number(&buffer).to_le_bytes());
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn atol_1008_d87e_matches_the_original() {
+    assert_long_number_read_matches("ATOL_1008_d87e", atol_1008_d87e);
+}
+
+#[test]
+fn atol_1028_e4e9_matches_the_original() {
+    assert_long_number_read_matches("ATOL_1028_e4e9", atol_1028_e4e9);
+}
+
+#[test]
+fn atol_1040_a82d_matches_the_original() {
+    assert_long_number_read_matches("ATOL_1040_a82d", atol_1040_a82d);
+}
+
+#[test]
+#[should_panic(expected = "ATOL_1040_a82d reads 2147483648, past 32 bits")]
+fn atol_refuses_a_number_past_32_bits() {
+    atol_1040_a82d(b"2147483648\0");
+}
+
+#[test]
+#[should_panic(expected = "ATOL_1008_d87e looks up character 0x80")]
+fn atol_refuses_a_character_before_the_class_table() {
+    atol_1008_d87e(b" \x80\0");
 }

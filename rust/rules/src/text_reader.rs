@@ -5,7 +5,7 @@
 //! copied one by one into a second shared buffer.
 
 use crate::text::{terminated_text, TERMINATOR};
-use crate::text_edit::fileio_purge_all_spaces;
+use crate::text_edit::{fileio_purge_all_spaces, stoi};
 
 /// How many bytes each of the two shared buffers holds.
 pub const READER_BUFFER_BYTES: usize = 80;
@@ -123,6 +123,28 @@ pub fn text_item_get(reader: &mut TextReader) -> &[u8] {
     reader.field[length] = TERMINATOR;
     fileio_purge_all_spaces(&mut reader.field);
     terminated_text(&reader.field, 0, ROUTINE)
+}
+
+/// The original's `text_item_number`: reads the line's next field and gives the number it
+/// spells, as [`stoi`] reads it.
+pub fn text_item_number(reader: &mut TextReader) -> i16 {
+    text_item_get(reader);
+    stoi(&reader.field)
+}
+
+/// The original's `text_item_binary`: reads the line's next field and gives the low eight
+/// bits of the number its leading binary digits spell, 0 when it has none.
+pub fn text_item_binary(reader: &mut TextReader) -> u8 {
+    text_item_get(reader)
+        .iter()
+        .map_while(|character| match character {
+            b'0' => Some(0),
+            b'1' => Some(1),
+            _ => None,
+        })
+        .fold(0, |number: u8, digit| {
+            number.wrapping_mul(2).wrapping_add(digit)
+        })
 }
 
 /// The original's `text_buf_seek_end`: leaves no field of the line to be read.

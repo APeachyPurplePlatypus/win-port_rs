@@ -8,6 +8,10 @@
 
 #define LOADED_TEXT_BYTES 128
 #define READER_BUFFER_BYTES 80
+#define CLASS_DIGIT 2
+
+extern unsigned char _ctype[257];
+extern int text_item_number(void);
 
 /* Stand-ins for what these routines take from the 1995 runtime library. */
 __attribute__((weak)) char *STRCHR(const char *text, int wanted)
@@ -74,6 +78,29 @@ static void run_text_item_get_cases(void)
     }
 }
 
+/* case: as for text_item_get
+ * answer: the number read (16-bit), the field buffer's bytes afterwards, the field cursor's
+ *         place afterwards (16-bit) */
+static void run_field_number_cases(int (*read_field_number)(void))
+{
+    i16 cursor;
+    int digit;
+
+    for (digit = '0'; digit <= '9'; digit++)
+        _ctype[digit + 1] = CLASS_DIGIT;
+    while (read_exactly(g_text_buf, READER_BUFFER_BYTES) && read_exactly(&cursor, sizeof cursor)
+           && read_exactly(g_field, READER_BUFFER_BYTES)) {
+        g_text_cursor = g_text_buf + cursor;
+        write_i16(read_field_number());
+        write_exactly(g_field, READER_BUFFER_BYTES);
+        write_i16((int)(g_text_cursor - g_text_buf));
+    }
+}
+
+static int text_item_binary_as_int(void) { return text_item_binary(); }
+static void run_text_item_number_cases(void) { run_field_number_cases(text_item_number); }
+static void run_text_item_binary_cases(void) { run_field_number_cases(text_item_binary_as_int); }
+
 /* case: the line buffer's READER_BUFFER_BYTES bytes
  * answer: the field cursor's place in the line buffer (16-bit) */
 static void run_text_buf_seek_end_cases(void)
@@ -88,6 +115,8 @@ static void run_text_buf_seek_end_cases(void)
 const struct oracle_runner text_reader_runners[] = {
     { "text_get", run_text_get_cases },
     { "text_item_get", run_text_item_get_cases },
+    { "text_item_number", run_text_item_number_cases },
+    { "text_item_binary", run_text_item_binary_cases },
     { "text_buf_seek_end", run_text_buf_seek_end_cases },
 };
 const unsigned text_reader_runner_count =
