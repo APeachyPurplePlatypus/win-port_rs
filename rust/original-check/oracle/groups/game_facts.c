@@ -15,6 +15,15 @@
 #define EUROPE 999
 #define NOTHING_NOTED (-9)
 
+/* The shared header does not declare these. */
+extern int get_order(int slot);
+extern void additional_spotting(int u, int bits);
+extern int job_name(int spec);
+extern int job_available(int job);
+
+/* A table the generated list of globals lacks. */
+__attribute__((weak)) SpecRec g_spec_recs[28];
+
 /* case: the nation, the level of difficulty, the year, the game's flags, the fathers the
  *       nation has, then who controls each European nation (16-bit each)
  * answer: the routine's result (16-bit) */
@@ -217,6 +226,110 @@ static void run_orders_pointer_cases(void)
     }
 }
 
+#define ROUTE_COUNT 12
+#define ROUTE_PATTERN_SALT 67
+
+/* The route table holds its pattern.
+ * case: the route and the stop to make current, the order (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_get_order_cases(void)
+{
+    i16 arguments[3];
+
+    fill_with_pattern(g_routes, ROUTE_COUNT * sizeof(RouteRec), ROUTE_PATTERN_SALT);
+    while (read_exactly(arguments, sizeof arguments)) {
+        set_dest(arguments[0]);
+        set_route(arguments[1]);
+        write_i16(get_order(arguments[2]));
+    }
+}
+
+#define SPOTTED_UNIT_PATTERN_SALT 71
+
+/* The first CHAINED_UNIT_COUNT units hold their pattern apart from the unit below each.
+ * case: the unit, the flags, then for each of the first CHAINED_UNIT_COUNT units the unit
+ *       below it (16-bit each)
+ * answer: every byte of the first CHAINED_UNIT_COUNT units */
+static void run_additional_spotting_cases(void)
+{
+    i16 arguments[2 + CHAINED_UNIT_COUNT];
+    int index;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        fill_with_pattern(g_units, CHAINED_UNIT_COUNT * sizeof(Unit), SPOTTED_UNIT_PATTERN_SALT);
+        for (index = 0; index < CHAINED_UNIT_COUNT; index++)
+            g_units[index].link2 = arguments[2 + index];
+        additional_spotting(arguments[0], arguments[1]);
+        write_exactly(g_units, CHAINED_UNIT_COUNT * sizeof(Unit));
+    }
+}
+
+#define SPECIALTY_COUNT 28
+#define SPECIALTY_PATTERN_SALT 73
+
+/* The table of specialities holds its pattern.
+ * case: the speciality (16-bit)
+ * answer: the routine's result (16-bit) */
+static void run_job_name_cases(void)
+{
+    i16 specialty;
+
+    fill_with_pattern(g_spec_recs, SPECIALTY_COUNT * sizeof(SpecRec), SPECIALTY_PATTERN_SALT);
+    while (read_exactly(&specialty, sizeof specialty))
+        write_i16(job_name(specialty));
+}
+
+#define SELECTED_COLONIST 1
+#define POPULATION_WITH_THE_SELECTED_COLONIST 3
+#define JOBS_WITH_A_BUILDING 19
+#define GOODS_KIND_COUNT 16
+#define BUILDING_BYTE_COUNT 6
+
+/* The colony of the given number is current and every byte of it that the case does not
+ * give is zero; the selected colonist works inside it. Every school in the table of
+ * specialities is zero but the one given.
+ * case: the job; the selected colonist's speciality; the speciality whose school is given,
+ *       and that school; the byte the job's entry in the table of buildings holds, when
+ *       the job has one; the number of the current colony; who controls each European
+ *       nation (16-bit each); the colony's stock of each kind of goods (16-bit each); the
+ *       colony's building bits (one byte each)
+ * answer: the routine's result (16-bit) */
+static void run_job_available_cases(void)
+{
+    struct {
+        i16 job;
+        i16 specialty;
+        i16 schooled_specialty;
+        i16 school;
+        i16 building_of_job;
+        i16 colony;
+        i16 controls[EUROPEAN_NATION_COUNT];
+        i16 stock[GOODS_KIND_COUNT];
+        unsigned char buildings[BUILDING_BYTE_COUNT];
+    } job_case;
+    Colony *colony;
+    int nation;
+
+    while (read_exactly(&job_case, sizeof job_case)) {
+        colony = &g_colonies[job_case.colony];
+        __builtin_memset(colony, 0, sizeof *colony);
+        g_cur_colony_idx = job_case.colony;
+        g_cur_colony_rec = colony;
+        colony->pop = POPULATION_WITH_THE_SELECTED_COLONIST;
+        colony->spec[SELECTED_COLONIST] = (unsigned char)job_case.specialty;
+        __builtin_memcpy(colony->stock, job_case.stock, sizeof colony->stock);
+        __builtin_memcpy(colony->flags, job_case.buildings, BUILDING_BYTE_COUNT);
+        g_selected_colonist = SELECTED_COLONIST;
+        __builtin_memset(g_spec_recs, 0, SPECIALTY_COUNT * sizeof(SpecRec));
+        g_spec_recs[job_case.schooled_specialty].school = job_case.school;
+        if (job_case.job >= 0 && job_case.job < JOBS_WITH_A_BUILDING)
+            g_building_of_job[job_case.job] = (signed char)job_case.building_of_job;
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            g_nation_text[nation].control = (signed char)job_case.controls[nation];
+        write_i16(job_available(job_case.job));
+    }
+}
+
 /* case: a map square's terrain byte, as the int the routine takes (16-bit)
  * answer: the routine's result (16-bit) */
 static void run_terrain_type_cases(void)
@@ -331,6 +444,10 @@ const struct oracle_runner game_facts_runners[] = {
     { "set_num_orders", run_set_num_orders_cases },
     { "new_dest", run_new_dest_cases },
     { "orders_pointer", run_orders_pointer_cases },
+    { "get_order", run_get_order_cases },
+    { "additional_spotting", run_additional_spotting_cases },
+    { "job_name", run_job_name_cases },
+    { "job_available", run_job_available_cases },
     { "terrain_type", run_terrain_type_cases },
     { "arm_indians", run_arm_indians_cases },
     { "free_galleon", run_free_galleon_cases },

@@ -4,15 +4,18 @@
 
 use colonization_rules::arithmetic::{max_long_1018_b375, min_long_1018_b3a3};
 use colonization_rules::calendar::century;
+use colonization_rules::colonist::{job_name, SPECIALTY_COUNT, SPECIALTY_RECORD_BYTES};
 use colonization_rules::colony_people::arm_indians;
 use colonization_rules::diplomacy::{set_treaty, treaty_off, treaty_on};
 use colonization_rules::game::{Game, PendingLandUse};
 use colonization_rules::icon::pick_ship_in_chain;
 use colonization_rules::independence::freedom_level;
+use colonization_rules::job_choice::job_available;
 use colonization_rules::nation::{set_father, NationControl, NationTable, NATION_RECORD_BYTES};
 use colonization_rules::route::{
-    new_dest, orders_pointer, set_dest, set_num_orders, set_route, StopOrders,
+    get_order, new_dest, orders_pointer, set_dest, set_num_orders, set_route, StopOrders,
 };
+use colonization_rules::sighting::additional_spotting;
 use colonization_rules::terrain::terrain_type;
 use colonization_rules::treasury::{add_gold, subtract_gold};
 use colonization_rules::tribe::{TribeTable, TRIBE_RECORD_BYTES};
@@ -688,4 +691,303 @@ fn orders_pointer_matches_the_original() {
         }
     }
     assert_matches_original("orders_pointer", &oracle_input, &ported_results);
+}
+
+/// Every order of both lists and the numbers around them, for the first stop of the first
+/// route, the last stop of the last and one between, in a route table that holds a pattern.
+///
+/// Left out: orders so far from the lists that their byte lies outside the route table,
+/// which the port refuses.
+#[test]
+fn get_order_matches_the_original() {
+    const ROUTE_PATTERN_SALT: usize = 67;
+    const ROUTES_AND_STOPS: [(i16, i16); 3] = [(0, 0), (5, 1), (11, 3)];
+
+    let mut patterned_game = Game::blank();
+    for (index, route) in patterned_game.routes.iter_mut().enumerate() {
+        for (offset, byte) in route.0.iter_mut().enumerate() {
+            *byte = pattern_byte(index * ROUTE_RECORD_BYTES + offset, ROUTE_PATTERN_SALT);
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (route, stop) in ROUTES_AND_STOPS {
+        for order in -8..=18 {
+            extend_with_i16s(&mut oracle_input, &[route, stop, order]);
+            let mut game = patterned_game.clone();
+            set_dest(&mut game, route);
+            set_route(&mut game, stop);
+            extend_with_i16s(&mut ported_results, &[get_order(&game, order)]);
+        }
+    }
+    assert_matches_original("get_order", &oracle_input, &ported_results);
+}
+
+/// No unit and each of eight units, alone on their squares, in one stack and in three,
+/// given no flag, one, several, flags past the low byte and every flag.
+#[test]
+fn additional_spotting_matches_the_original() {
+    const SPOTTED_UNIT_PATTERN_SALT: usize = 71;
+    const UNIT_RECORD_BYTES: usize = 28;
+    const UNIT_BELOW_OFFSET: usize = 26;
+    const UNITS_BELOW: [[i16; CHAINED_UNIT_COUNT]; 3] = [
+        [NO_UNIT; CHAINED_UNIT_COUNT],
+        [1, 2, 3, 4, 5, 6, 7, NO_UNIT],
+        [3, 0, NO_UNIT, 6, NO_UNIT, 4, NO_UNIT, 2],
+    ];
+    const FLAGS: [i16; 5] = [0, 0x10, 0xa4, 0x1f00, -1];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for units_below in UNITS_BELOW {
+        let mut stacked_game = Game::blank();
+        let stacked_units = &mut stacked_game.units.records[..CHAINED_UNIT_COUNT];
+        for (index, unit) in stacked_units.iter_mut().enumerate() {
+            for (offset, byte) in unit.0.iter_mut().enumerate() {
+                *byte = pattern_byte(
+                    index * UNIT_RECORD_BYTES + offset,
+                    SPOTTED_UNIT_PATTERN_SALT,
+                );
+            }
+            unit.0[UNIT_BELOW_OFFSET..][..2].copy_from_slice(&units_below[index].to_le_bytes());
+        }
+        for unit_index in NO_UNIT..CHAINED_UNIT_COUNT as i16 {
+            for flags in FLAGS {
+                extend_with_i16s(&mut oracle_input, &[unit_index, flags]);
+                extend_with_i16s(&mut oracle_input, &units_below);
+                let mut game = stacked_game.clone();
+                additional_spotting(&mut game.units, unit_index, flags);
+                for unit in &game.units.records[..CHAINED_UNIT_COUNT] {
+                    ported_results.extend(unit.0);
+                }
+            }
+        }
+    }
+    assert_matches_original("additional_spotting", &oracle_input, &ported_results);
+}
+
+/// Every speciality, and the docks' second number for a plain colonist, in a table that
+/// holds a pattern.
+///
+/// Left out: numbers outside the table, which the port refuses.
+#[test]
+fn job_name_matches_the_original() {
+    const SPECIALTY_PATTERN_SALT: usize = 73;
+
+    let mut game = Game::blank();
+    for (index, specialty) in game.specialties.iter_mut().enumerate() {
+        for (offset, byte) in specialty.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * SPECIALTY_RECORD_BYTES + offset,
+                SPECIALTY_PATTERN_SALT,
+            );
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for specialty in 0..=SPECIALTY_COUNT as i16 {
+        extend_with_i16s(&mut oracle_input, &[specialty]);
+        extend_with_i16s(&mut ported_results, &[job_name(&game, specialty)]);
+    }
+    assert_matches_original("job_name", &oracle_input, &ported_results);
+}
+
+const GOODS_KIND_COUNT: usize = 16;
+const BUILDING_BYTE_COUNT: usize = 6;
+const NO_BUILDINGS: [u8; BUILDING_BYTE_COUNT] = [0; BUILDING_BYTE_COUNT];
+
+#[derive(Clone, Copy)]
+struct JobCase {
+    job: i16,
+    specialty: i16,
+    schooled_specialty: i16,
+    school: i16,
+    building_of_job: i16,
+    colony: i16,
+    controls: [i8; EUROPEAN_NATION_COUNT],
+    stock: [i16; GOODS_KIND_COUNT],
+    buildings: [u8; BUILDING_BYTE_COUNT],
+}
+
+impl JobCase {
+    const SELECTED_COLONIST: i16 = 1;
+    const POPULATION: u8 = 3;
+    const COLONY_POPULATION_OFFSET: usize = 31;
+    const COLONY_SPECIALTIES_OFFSET: usize = 64;
+    const COLONY_BUILDINGS_OFFSET: usize = 132;
+    const COLONY_STOCK_OFFSET: usize = 154;
+    const SPECIALTY_SCHOOL_OFFSET: usize = 4;
+    const JOBS_WITH_A_BUILDING: std::ops::Range<i16> = 0..19;
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut input = Vec::new();
+        extend_with_i16s(
+            &mut input,
+            &[
+                self.job,
+                self.specialty,
+                self.schooled_specialty,
+                self.school,
+                self.building_of_job,
+                self.colony,
+            ],
+        );
+        extend_with_i16s(&mut input, &self.controls.map(i16::from));
+        extend_with_i16s(&mut input, &self.stock);
+        input.extend(self.buildings);
+        input
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        game.current.colony_requested = self.colony;
+        game.current.colony_record = self.colony as usize;
+        game.selected_colonist = JobCase::SELECTED_COLONIST;
+        let colony = &mut game.colonies[self.colony as usize].0;
+        colony[JobCase::COLONY_POPULATION_OFFSET] = JobCase::POPULATION;
+        colony[JobCase::COLONY_SPECIALTIES_OFFSET + JobCase::SELECTED_COLONIST as usize] =
+            self.specialty as u8;
+        colony[JobCase::COLONY_BUILDINGS_OFFSET..][..BUILDING_BYTE_COUNT]
+            .copy_from_slice(&self.buildings);
+        for (goods, amount) in self.stock.into_iter().enumerate() {
+            colony[JobCase::COLONY_STOCK_OFFSET + 2 * goods..][..2]
+                .copy_from_slice(&amount.to_le_bytes());
+        }
+        game.specialties[self.schooled_specialty as usize].0[JobCase::SPECIALTY_SCHOOL_OFFSET..]
+            [..2]
+            .copy_from_slice(&self.school.to_le_bytes());
+        if JobCase::JOBS_WITH_A_BUILDING.contains(&self.job) {
+            game.building_of_job[self.job as usize] = self.building_of_job as u8;
+        }
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control));
+        }
+        game
+    }
+}
+
+fn standing(buildings: &[usize]) -> [u8; BUILDING_BYTE_COUNT] {
+    let mut building_bits = NO_BUILDINGS;
+    for building in buildings {
+        building_bits[building / 8] |= 1 << (building % 8);
+    }
+    building_bits
+}
+
+/// Three families of cases. Jobs worked in a building: with no building of their own, with
+/// one that stands and with one that does not. The teacher: for colonists of four
+/// specialities, the docks' second plain colonist among them, taught in each kind of
+/// school and in none, in colonies with and without a college and a university. Jobs a
+/// colonist leaves the colony as: for a tradesman, a plain colonist, a missionary and a
+/// convert, in colonies whose numbers are those of nations a person plays, of nations the
+/// computer plays, of a defeated nation and of no nation,
+/// with and without a church, with enough of every kind of equipment, one short of each
+/// kind in turn, none, and amounts below nothing.
+///
+/// Left out: negative jobs, which the port refuses.
+#[test]
+fn job_available_matches_the_original() {
+    const WORKPLACE: usize = 5;
+    const ANOTHER_BUILDING: usize = 20;
+    const COLLEGE: usize = 13;
+    const UNIVERSITY: usize = 14;
+    const CHURCH: usize = 37;
+    const TEACHER: i16 = 18;
+    const HORSES: usize = 8;
+    const TOOLS: usize = 14;
+    const MUSKETS: usize = 15;
+    const USUAL: JobCase = JobCase {
+        job: 0,
+        specialty: 3,
+        schooled_specialty: 3,
+        school: 1,
+        building_of_job: -1,
+        colony: 0,
+        controls: [1; EUROPEAN_NATION_COUNT],
+        stock: [0; GOODS_KIND_COUNT],
+        buildings: NO_BUILDINGS,
+    };
+
+    let mut cases = Vec::new();
+
+    for job in [0, 5, 17, TEACHER] {
+        for building_of_job in [-1, WORKPLACE as i16] {
+            for buildings in [
+                standing(&[]),
+                standing(&[WORKPLACE]),
+                standing(&[ANOTHER_BUILDING]),
+                standing(&[WORKPLACE, ANOTHER_BUILDING]),
+            ] {
+                cases.push(JobCase {
+                    job,
+                    building_of_job,
+                    buildings,
+                    ..USUAL
+                });
+            }
+        }
+    }
+
+    for (specialty, schooled_specialty) in [(3, 3), (19, 19), (25, 25), (28, 25), (3, 4)] {
+        for school in 0..=5 {
+            for buildings in [
+                standing(&[]),
+                standing(&[COLLEGE]),
+                standing(&[UNIVERSITY]),
+                standing(&[COLLEGE, UNIVERSITY]),
+            ] {
+                cases.push(JobCase {
+                    job: TEACHER,
+                    specialty,
+                    schooled_specialty,
+                    school,
+                    buildings,
+                    ..USUAL
+                });
+            }
+        }
+    }
+
+    let mut stocks = Vec::new();
+    let mut enough = [0; GOODS_KIND_COUNT];
+    enough[HORSES] = 50;
+    enough[TOOLS] = 20;
+    enough[MUSKETS] = 50;
+    stocks.push(enough);
+    for goods in [HORSES, TOOLS, MUSKETS] {
+        let mut one_short = enough;
+        one_short[goods] -= 1;
+        stocks.push(one_short);
+    }
+    stocks.push([0; GOODS_KIND_COUNT]);
+    stocks.push([-1; GOODS_KIND_COUNT]);
+    stocks.push([i16::MAX; GOODS_KIND_COUNT]);
+    for job in [19, 20, 21, 22, 23, 24, 25, 26, 27, 300] {
+        for specialty in [3, 19, 24, 27] {
+            for colony in 0..=5 {
+                for controls in [[0, 1, 0, 0], [1, 0, 2, 1]] {
+                    for buildings in [standing(&[]), standing(&[CHURCH])] {
+                        cases.extend(stocks.iter().map(|stock| JobCase {
+                            job,
+                            specialty,
+                            colony,
+                            controls,
+                            stock: *stock,
+                            buildings,
+                            ..USUAL
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in cases {
+        oracle_input.extend(case.oracle_input());
+        let availability = job_available(&case.game(), case.job);
+        extend_with_i16s(&mut ported_results, &[availability as i16]);
+    }
+    assert_matches_original("job_available", &oracle_input, &ported_results);
 }

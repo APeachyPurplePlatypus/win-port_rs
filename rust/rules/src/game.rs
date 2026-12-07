@@ -1,6 +1,7 @@
 //! The whole state of one game: the original's global data as a single value.
 
 use crate::building::{Building, BuildingTable};
+use crate::colonist::{Specialty, SpecialtyTable, SPECIALTY_COUNT};
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::colony_facts::{
     BuildingOfJobTable, JobOfBuildingTable, BUILDING_COUNT, BUILDING_JOB_COUNT,
@@ -162,6 +163,7 @@ pub struct Game {
     pub misc_words: MiscWords,
     pub goods_trade: GoodsTradeTable,
     pub buildings: BuildingTable,
+    pub specialties: SpecialtyTable,
     pub standings: Standings,
     pub steps: StepTables,
     pub regions: RegionCensus,
@@ -181,6 +183,8 @@ pub struct Game {
     pub foreign_owner: i16,
     /// What decides where rumours of lost cities are; zero for none anywhere.
     pub scenery_seed: i16,
+    /// The one of the current colony's people picked on the colony screen.
+    pub selected_colonist: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
     pub job_popup_active: i16,
     pub message_arguments: MessageArguments,
@@ -219,6 +223,7 @@ impl Game {
             misc_words: [0; MISC_WORD_COUNT],
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
+            specialties: [Specialty::BLANK; SPECIALTY_COUNT],
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
             regions: RegionCensus::BLANK,
@@ -232,6 +237,7 @@ impl Game {
             ocean_y: 0,
             foreign_owner: 0,
             scenery_seed: 0,
+            selected_colonist: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
         }

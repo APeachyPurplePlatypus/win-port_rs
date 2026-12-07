@@ -5,7 +5,7 @@
 use colonization_rules::colony::COLONY_RECORD_BYTES;
 use colonization_rules::custom_house::{custom_sell, custom_set};
 use colonization_rules::docks::get_unit_loc;
-use colonization_rules::europe_trade::{traffic_from_europe, traffic_to_europe};
+use colonization_rules::europe_trade::{cargo_from_europe, traffic_from_europe, traffic_to_europe};
 use colonization_rules::game::Game;
 use colonization_rules::nation::{NationControl, NATION_RECORD_BYTES};
 use colonization_rules::ranking::set_ranks;
@@ -234,6 +234,52 @@ fn traffic_from_europe_matches_the_original() {
         traffic_from_europe,
         TradeCase::purchase_is_the_same_at_both_widths,
     );
+}
+
+/// Every trade of `trade_cases`, its amount being the amount wanted, for a unit whose kind
+/// has no cargo slot and one whose kind has two. The buyer starts with gold that pays for
+/// some of the purchases and not for others.
+///
+/// Left out: what `traffic_from_europe` leaves out, judged by the amount bought, which is a
+/// hundred at most.
+#[test]
+fn cargo_from_europe_matches_the_original() {
+    const BUYING_UNIT: i16 = 2;
+    const BUYING_UNIT_KIND: u8 = 14;
+    const MOST_BOUGHT_AT_ONCE: i16 = 100;
+    const GOLD_BEFORE_BUYING: i32 = 5000;
+    const UNIT_KIND_OFFSET: usize = 2;
+    const UNIT_TYPE_HOLDS_OFFSET: usize = 7;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for trade in trade_cases() {
+        let purchase = TradeCase {
+            amount: trade.amount.min(MOST_BOUGHT_AT_ONCE),
+            ..trade
+        };
+        if !purchase.purchase_is_the_same_at_both_widths() {
+            continue;
+        }
+        for slots_of_kind in [0u8, 2] {
+            oracle_input.extend(trade.oracle_input());
+            extend_with_i16s(&mut oracle_input, &[i16::from(slots_of_kind)]);
+
+            let mut game = trade.game();
+            game.nations[trade.nation as usize].0[NATION_GOLD_OFFSET..][..4]
+                .copy_from_slice(&GOLD_BEFORE_BUYING.to_le_bytes());
+            game.units.records[BUYING_UNIT as usize].0[UNIT_KIND_OFFSET] = BUYING_UNIT_KIND;
+            game.unit_types[usize::from(BUYING_UNIT_KIND)].0[UNIT_TYPE_HOLDS_OFFSET] =
+                slots_of_kind;
+            let cost = cargo_from_europe(&mut game, BUYING_UNIT, trade.goods, trade.amount);
+            extend_with_i16s(&mut ported_results, &[cost]);
+            for nation in &game.nations {
+                ported_results.extend(nation.0);
+            }
+            ported_results.extend(game.units.records[BUYING_UNIT as usize].0);
+        }
+    }
+    assert_matches_original("cargo_from_europe", &oracle_input, &ported_results);
 }
 
 /// Every unit number from before the first to past the second row and the extremes, with

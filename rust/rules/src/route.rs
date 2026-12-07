@@ -167,3 +167,18 @@ pub fn orders_pointer(game: &Game, order: i16) -> u16 {
         .wrapping_add((order_in_list >> 1) as u16)
         .wrapping_add(list_offset)
 }
+
+const HALF_BYTE_BITS: u32 = 4;
+
+/// The original's `get_order`: one of the current stop's orders. An odd-numbered order is
+/// the high half of the byte it shares with the order before it.
+pub fn get_order(game: &Game, order: i16) -> i16 {
+    let position = i32::from(orders_pointer(game, order));
+    let shared_byte = table_byte(&game.routes, position, "get_order");
+    let is_high_half = order & 1 != 0;
+    if is_high_half {
+        i16::from(shared_byte >> HALF_BYTE_BITS)
+    } else {
+        i16::from(shared_byte & LOW_HALF_MASK)
+    }
+}

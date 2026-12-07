@@ -19,6 +19,7 @@ __attribute__((weak)) unsigned char g_nation_colony_count[EUROPEAN_NATION_COUNT]
 
 extern void traffic_to_europe(int good, int amount);
 extern void traffic_from_europe(int good, int amount);
+extern int cargo_from_europe(int unit, int good, int want);
 extern void get_unit_loc(int index, int x, int *band, int *pos, int *row_y, int *p6, int *p7);
 extern int woodcut_get(int n);
 extern int custom_sell(int n);
@@ -30,23 +31,33 @@ extern void set_ranks(void);
  *       shift, the nation's tax, the nation's price for the goods, the goods' spread, then
  *       who controls each European nation (16-bit each)
  * answer: the nation table's bytes afterwards */
-static void run_traffic_cases(void (*record_trade)(int, int))
+#define TRADE_ARGUMENT_COUNT (8 + EUROPEAN_NATION_COUNT)
+
+static int read_trade_case(i16 *arguments)
 {
-    i16 arguments[8 + EUROPEAN_NATION_COUNT];
     int nation;
 
-    while (read_exactly(arguments, sizeof arguments)) {
-        fill_with_pattern(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation),
-                          EUROPE_TRADE_NATION_PATTERN_SALT);
-        g_cur_nation = arguments[2];
-        g_cur_nation_rec = &g_nations[arguments[2]];
-        g_game.difficulty = (unsigned char)arguments[3];
-        g_goods[arguments[0]].shift = (unsigned char)arguments[4];
-        g_cur_nation_rec->tax = (signed char)arguments[5];
-        g_cur_nation_rec->price[arguments[0]] = (signed char)arguments[6];
-        g_goods[arguments[0]].spread = (signed char)arguments[7];
-        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
-            g_nation_text[nation].control = (signed char)arguments[8 + nation];
+    if (!read_exactly(arguments, TRADE_ARGUMENT_COUNT * sizeof *arguments))
+        return 0;
+    fill_with_pattern(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation),
+                      EUROPE_TRADE_NATION_PATTERN_SALT);
+    g_cur_nation = arguments[2];
+    g_cur_nation_rec = &g_nations[arguments[2]];
+    g_game.difficulty = (unsigned char)arguments[3];
+    g_goods[arguments[0]].shift = (unsigned char)arguments[4];
+    g_cur_nation_rec->tax = (signed char)arguments[5];
+    g_cur_nation_rec->price[arguments[0]] = (signed char)arguments[6];
+    g_goods[arguments[0]].spread = (signed char)arguments[7];
+    for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+        g_nation_text[nation].control = (signed char)arguments[8 + nation];
+    return 1;
+}
+
+static void run_traffic_cases(void (*record_trade)(int, int))
+{
+    i16 arguments[TRADE_ARGUMENT_COUNT];
+
+    while (read_trade_case(arguments)) {
         record_trade(arguments[0], arguments[1]);
         write_exactly(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation));
     }
@@ -54,6 +65,32 @@ static void run_traffic_cases(void (*record_trade)(int, int))
 
 static void run_traffic_to_europe_cases(void) { run_traffic_cases(traffic_to_europe); }
 static void run_traffic_from_europe_cases(void) { run_traffic_cases(traffic_from_europe); }
+
+#define BUYING_UNIT 2
+#define BUYING_UNIT_TYPE 14
+#define GOLD_BEFORE_BUYING 5000
+
+/* Every byte of the buying unit that the case does not give is zero, and the buying nation
+ * has GOLD_BEFORE_BUYING.
+ * case: a trade case, whose amount is the amount wanted; then the slots a unit of the buying
+ *       unit's type has (16-bit)
+ * answer: the routine's result (16-bit), the nation table's bytes, then the buying unit's */
+static void run_cargo_from_europe_cases(void)
+{
+    i16 arguments[TRADE_ARGUMENT_COUNT];
+    i16 slots_of_type;
+    Unit *unit = &g_units[BUYING_UNIT];
+
+    while (read_trade_case(arguments) && read_exactly(&slots_of_type, sizeof slots_of_type)) {
+        __builtin_memset(unit, 0, sizeof *unit);
+        unit->type = BUYING_UNIT_TYPE;
+        g_unit_types[BUYING_UNIT_TYPE].holds = (unsigned char)slots_of_type;
+        g_cur_nation_rec->gold = GOLD_BEFORE_BUYING;
+        write_i16(cargo_from_europe(BUYING_UNIT, arguments[0], arguments[1]));
+        write_exactly(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation));
+        write_exactly(unit, sizeof *unit);
+    }
+}
 
 #define UNIT_LOCATION_RESULT_COUNT 5
 
@@ -158,6 +195,7 @@ static void run_set_ranks_cases(void)
 const struct oracle_runner europe_trade_runners[] = {
     { "traffic_to_europe", run_traffic_to_europe_cases },
     { "traffic_from_europe", run_traffic_from_europe_cases },
+    { "cargo_from_europe", run_cargo_from_europe_cases },
     { "get_unit_loc", run_get_unit_loc_cases },
     { "woodcut_get", run_woodcut_get_cases },
     { "custom_sell", run_custom_sell_cases },

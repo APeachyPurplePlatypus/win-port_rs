@@ -25,3 +25,9 @@ check_gold
 subtract_gold
 new_dest
 orders_pointer
+get_order
+additional_spotting
+job_name
+job_index
+job_available
+job_cargo

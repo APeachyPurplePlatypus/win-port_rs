@@ -1,7 +1,8 @@
 //! What buying and selling goods in Europe does to every power's market and to the trading
 //! power's own records of its trade.
 
-use crate::arithmetic::shift_left_in_sixteen_bits;
+use crate::arithmetic::{min_int_1048_db44, shift_left_in_sixteen_bits};
+use crate::cargo::stow_cargo;
 use crate::game::Game;
 use crate::market::{
     cargo_diff_adjust, europe_ask_price, europe_bid_price, GoodsTrade, PRICE_EFFECT_SHIFT_OFFSET,
@@ -13,6 +14,7 @@ use crate::nation::{
 use crate::record::{
     field_position, table_byte, table_i16, table_i32, write_table_i16, write_table_i32,
 };
+use crate::treasury::subtract_gold;
 
 const NETHERLANDS: i16 = 3;
 const PRESSURE_ENTRY_BYTES: i32 = 2;
@@ -104,4 +106,18 @@ fn add_to_current_nation_total(
         total.wrapping_add(change),
         routine,
     );
+}
+
+const MOST_BOUGHT_AT_ONCE: i16 = 100;
+
+/// The original's `cargo_from_europe`: the current European power buys goods in Europe, a
+/// hundred at most, and a unit takes them aboard. The power pays whether or not the unit
+/// has room. Returns what was paid.
+pub fn cargo_from_europe(game: &mut Game, unit_index: i16, goods: i16, wanted_amount: i16) -> i16 {
+    let amount = min_int_1048_db44(wanted_amount, MOST_BOUGHT_AT_ONCE);
+    let cost = amount.wrapping_mul(europe_ask_price(game, goods));
+    subtract_gold(&mut game.nations, game.current.nation, i32::from(cost));
+    traffic_from_europe(game, goods, amount);
+    stow_cargo(game, unit_index, goods, amount);
+    cost
 }

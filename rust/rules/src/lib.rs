@@ -25,6 +25,7 @@ pub mod game;
 pub mod host;
 pub mod icon;
 pub mod independence;
+pub mod job_choice;
 pub mod map;
 pub mod map_planes;
 pub mod market;
