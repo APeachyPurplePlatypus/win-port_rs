@@ -33,6 +33,7 @@ use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::strategy::{Plan, PlanTable, StrategyTable, PLAN_COUNT, STRATEGY_COUNT};
+use crate::terrain::{TerrainFacts, TerrainFactsTable, TERRAIN_FACTS_COUNT};
 use crate::text::TextPool;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
@@ -204,6 +205,8 @@ pub struct Game {
     pub site_buildings: [i8; SITE_COUNT],
     /// The liberty bells the current colony's printing press and newspaper add.
     pub bells_extra: u8,
+    /// How often this turn ore or silver was taken from a square with a resource of it.
+    pub depletion_rolls: u8,
     /// What can be bought in Europe besides goods and people.
     pub purchases: PurchaseTable,
     /// What every colony's order of building is reseeded from, with the colony's place.
@@ -221,6 +224,7 @@ pub struct Game {
     pub fields_reached: FieldsReached,
     /// The bonus resource each kind of terrain can have.
     pub terrain_bonuses: TerrainBonuses,
+    pub terrain_facts: TerrainFactsTable,
     /// The top unit on the current colony's square.
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
@@ -289,6 +293,7 @@ impl Game {
             site_slots: [0; SITE_COUNT],
             site_buildings: [0; SITE_COUNT],
             bells_extra: 0,
+            depletion_rolls: 0,
             purchases: [Purchase::BLANK; PURCHASE_COUNT],
             seed_base: 0,
             specialty_tally: [0; SPECIALTY_TALLY_COUNT],
@@ -299,6 +304,7 @@ impl Game {
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],
+            terrain_facts: [TerrainFacts::BLANK; TERRAIN_FACTS_COUNT],
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
             job_popup_active: 0,

@@ -14,6 +14,7 @@ use colonization_rules::directions::{
     adjacent_foreign_owner, count_plane1_around, field_index, in_view, scan_for_terrain,
     water_access, which_move, zoc, zoc_2, zoc_4, StepTables,
 };
+use colonization_rules::field_yield::compute_yield;
 use colonization_rules::fortification::unfortify;
 use colonization_rules::game::Game;
 use colonization_rules::host::TickClock;
@@ -3310,4 +3311,246 @@ fn valid_port_matches_the_original() {
         }
     }
     assert_matches_original("valid_port", &oracle_input, &ported_results);
+}
+
+/// Picks from lists in a fixed order that looks shuffled, so that the cases of one test mix
+/// their choices without the test listing every combination.
+struct Shuffler(u32);
+
+impl Shuffler {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0
+    }
+
+    fn pick<T: Copy>(&mut self, choices: &[T]) -> T {
+        choices[(self.next() >> 8) as usize % choices.len()]
+    }
+}
+
+struct YieldCase {
+    field: FieldCase,
+    terrain_byte: u8,
+    feature_byte: u8,
+    job: u8,
+    specialty: u8,
+    population: u8,
+    nation: u8,
+    status: u8,
+    has_docks: bool,
+    father_bits: [u8; 4],
+    bells: i32,
+    bells_for_full_support: i32,
+    control: i16,
+    difficulty: i16,
+    scenery_seed: i16,
+    is_catch_counted_as_food: i16,
+    bonus_resource: i16,
+    yield_modulus: i16,
+}
+
+impl YieldCase {
+    const WORKER_COUNT: usize = 3;
+    const NOBODY: i8 = -1;
+    const TERRAIN_FACTS_PATTERN_SALT: usize = 293;
+    const DEPLETION_ROLLS_BEFORE: u8 = 254;
+    const DOCKS_BIT: u8 = 0x40;
+
+    /// The first colonists take turns at the fields, and every fifth field is left alone.
+    fn workers() -> [i8; FIELD_COUNT] {
+        std::array::from_fn(|field| {
+            if field % 5 == 4 {
+                YieldCase::NOBODY
+            } else {
+                (field % YieldCase::WORKER_COUNT) as i8
+            }
+        })
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut input = self.field.oracle_input();
+        input.truncate(input.len() - FIELD_COUNT);
+        input.extend(YieldCase::workers().map(|worker| worker as u8));
+        input.extend([
+            self.terrain_byte,
+            self.feature_byte,
+            self.job,
+            self.specialty,
+            self.population,
+            self.nation,
+            self.status,
+            u8::from(self.has_docks),
+        ]);
+        input.extend(self.father_bits);
+        input.extend(self.bells.to_le_bytes());
+        input.extend(self.bells_for_full_support.to_le_bytes());
+        extend_with_i16s(
+            &mut input,
+            &[
+                self.control,
+                self.difficulty,
+                self.scenery_seed,
+                self.is_catch_counted_as_food,
+                self.bonus_resource,
+                self.yield_modulus,
+            ],
+        );
+        input
+    }
+
+    fn game(&self) -> Game {
+        const COLONY_NATION_OFFSET: usize = 26;
+        const COLONY_STATUS_OFFSET: usize = 28;
+        const COLONY_POPULATION_OFFSET: usize = 31;
+        const COLONY_JOBS_OFFSET: usize = 32;
+        const COLONY_SPECIALTIES_OFFSET: usize = 64;
+        const COLONY_BUILDING_BITS_OFFSET: usize = 132;
+        const COLONY_BELLS_OFFSET: usize = 194;
+        const COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
+        const NATION_TEXT_CONTROL_OFFSET: usize = 49;
+        const HEADER_DIFFICULTY_OFFSET: usize = 38;
+
+        let mut game = self.field.game();
+        let [column, row, _] = self.field.surroundings.arguments;
+        let x = i16::from(self.field.colony_square.0) + column - 2;
+        let y = i16::from(self.field.colony_square.1) + row - 2;
+        let square = (x + y * SMALL_MAP_WITH_PLACES.width) as usize;
+        game.map.terrain[square] = self.terrain_byte;
+        game.map.features[square] = self.feature_byte;
+        for (kind, facts) in game.terrain_facts.iter_mut().enumerate() {
+            for (offset, byte) in facts.0.iter_mut().enumerate() {
+                let patterned =
+                    pattern_byte(kind * 16 + offset, YieldCase::TERRAIN_FACTS_PATTERN_SALT);
+                *byte = (i16::from(patterned) % self.yield_modulus) as u8;
+            }
+        }
+        game.terrain_bonuses = [self.bonus_resource; 32];
+        game.current.colony_requested = CURRENT_COLONY as i16;
+        let colony = &mut game.colonies[CURRENT_COLONY].0;
+        for worker in 0..YieldCase::WORKER_COUNT {
+            colony[COLONY_JOBS_OFFSET + worker] = self.job;
+            colony[COLONY_SPECIALTIES_OFFSET + worker] = self.specialty;
+        }
+        for (field, worker) in YieldCase::workers().into_iter().enumerate() {
+            colony[COLONY_WORKPLACES_OFFSET + field] = worker as u8;
+        }
+        colony[COLONY_POPULATION_OFFSET] = self.population;
+        colony[COLONY_NATION_OFFSET] = self.nation;
+        colony[COLONY_STATUS_OFFSET] = self.status;
+        colony[COLONY_BUILDING_BITS_OFFSET] = if self.has_docks {
+            YieldCase::DOCKS_BIT
+        } else {
+            0
+        };
+        colony[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&self.bells.to_le_bytes());
+        colony[COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET..][..4]
+            .copy_from_slice(&self.bells_for_full_support.to_le_bytes());
+        let nation = usize::from(self.nation);
+        game.nations[nation].0[NATION_FATHER_BITS_OFFSET..][..4].copy_from_slice(&self.father_bits);
+        game.nation_texts[nation].0[NATION_TEXT_CONTROL_OFFSET] = self.control as u8;
+        game.header.0[HEADER_DIFFICULTY_OFFSET] = self.difficulty as u8;
+        game.scenery_seed = self.scenery_seed;
+        game.depletion_rolls = YieldCase::DEPLETION_ROLLS_BEFORE;
+        game
+    }
+}
+
+/// Forty thousand colonists at work: at every place of the colony screen's map, by the land
+/// and by the sea, on every kind of terrain with and without rivers, roads, plowing and
+/// mined-out ground, at each outdoor job, as experts, converts and neither, in colonies of different sizes and loyalties, with and
+/// without docks, Henry Hudson and Simon Bolivar, played by a person or the computer at
+/// every level of difficulty, with each bonus resource and with terrain that yields little,
+/// more, and a lot. Every eighth is a fisherman where every square with a resource has
+/// fish, which add nothing to a catch of nothing.
+///
+/// Left out: colonies whose fields lie off the map, where the port refuses to read from
+/// outside the plane; fields worked by a unit on the colony's square; a nation past the
+/// four powers; and jobs done indoors, whose yield on hills the original reads from past
+/// the facts about terrain.
+#[test]
+fn compute_yield_matches_the_original() {
+    const CASE_COUNT: usize = 40_000;
+    const NOT_USED: i16 = 0;
+    const TERRAIN_BYTES: [u8; 24] = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 16, 23, 24, 25, 26, 0x42, 0xc2, 0x49, 0x21, 0xa3, 0x59,
+        0xd9, 0x45, 0xc4,
+    ];
+    const FEATURE_BYTES: [u8; 8] = [0, 0x02, 0x08, 0x04, 0x40, 0x4c, 0x44, 0x0c];
+    const JOBS: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 7, 8];
+    const OTHER_SPECIALTIES: [u8; 4] = [27, 19, 0, 8];
+    const POPULATIONS: [u8; 4] = [3, 8, 30, 127];
+    const STATUSES: [u8; 5] = [0, 0x02, 0x04, 0x06, 0x80];
+    const BELLS: [(i32, i32); 5] = [(0, 0), (50, 100), (100, 100), (10, 200), (300, 200)];
+    const FATHERS: [[u8; 4]; 4] = [[0; 4], [0, 0x01, 0, 0], [0, 0, 0x04, 0], [0xff; 4]];
+    const FLAGS: [i16; 3] = [0, 1, 0x100];
+    const BONUS_RESOURCES: [i16; 9] = [0, 1, 2, 4, 6, 7, 9, 12, 13];
+    const YIELD_MODULI: [i16; 3] = [3, 7, 256];
+    const FISHERMAN: u8 = 8;
+    const FISH_RESOURCE: i16 = 7;
+
+    let fields: Vec<FieldCase> = field_cases(&[NOT_USED], &[(3, 3), (5, 4)])
+        .into_iter()
+        .filter(|field| {
+            let [column, row, _] = field.surroundings.arguments;
+            (0..=4).contains(&column) && (0..=4).contains(&row)
+        })
+        .collect();
+    let mut shuffler = Shuffler(0x2545_f491);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case_number in 0..CASE_COUNT {
+        let field = &fields[case_number % fields.len()];
+        let [column, row, _] = field.surroundings.arguments;
+        let is_fishing_for_the_resource = case_number.is_multiple_of(8);
+        let job = if is_fishing_for_the_resource {
+            FISHERMAN
+        } else {
+            shuffler.pick(&JOBS)
+        };
+        let is_expert = shuffler.next().is_multiple_of(3);
+        let (bells, bells_for_full_support) = shuffler.pick(&BELLS);
+        let case = YieldCase {
+            field: FieldCase {
+                surroundings: SurroundingsCase {
+                    steps: field.surroundings.steps,
+                    continents: field.surroundings.continents,
+                    arguments: field.surroundings.arguments,
+                },
+                colony_square: field.colony_square,
+            },
+            terrain_byte: shuffler.pick(&TERRAIN_BYTES),
+            feature_byte: shuffler.pick(&FEATURE_BYTES),
+            job,
+            specialty: if is_expert {
+                job
+            } else {
+                shuffler.pick(&OTHER_SPECIALTIES)
+            },
+            population: shuffler.pick(&POPULATIONS),
+            nation: shuffler.pick(&[0, 1, 2, 3]),
+            status: shuffler.pick(&STATUSES),
+            has_docks: shuffler.pick(&[false, true, true]),
+            father_bits: shuffler.pick(&FATHERS),
+            bells,
+            bells_for_full_support,
+            control: shuffler.pick(&[0, 1]),
+            difficulty: shuffler.pick(&[0, 1, 2, 3, 4]),
+            scenery_seed: (shuffler.next() % 48) as i16 - 3,
+            is_catch_counted_as_food: shuffler.pick(&FLAGS),
+            bonus_resource: if is_fishing_for_the_resource {
+                FISH_RESOURCE
+            } else {
+                shuffler.pick(&BONUS_RESOURCES)
+            },
+            yield_modulus: shuffler.pick(&YIELD_MODULI),
+        };
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        let made = compute_yield(&mut game, column, row, case.is_catch_counted_as_food != 0);
+        extend_with_i16s(&mut ported_results, &[made.amount, made.kind]);
+        ported_results.push(game.depletion_rolls);
+    }
+    assert_matches_original("compute_yield", &oracle_input, &ported_results);
 }
