@@ -9,7 +9,7 @@ use colonization_rules::europe_trade::{cargo_from_europe, traffic_from_europe, t
 use colonization_rules::game::Game;
 use colonization_rules::nation::{NationControl, NATION_RECORD_BYTES};
 use colonization_rules::ranking::set_ranks;
-use colonization_rules::woodcut::woodcut_get;
+use colonization_rules::woodcut::{woodcut_get, woodcut_set};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// These match `oracle/groups/europe_trade.c`.
@@ -342,6 +342,42 @@ fn woodcut_get_matches_the_original() {
         }
     }
     assert_matches_original("woodcut_get", &oracle_input, &ported_results);
+}
+
+/// Every picture number whose bit is inside the game's record, noted as shown, as shown by
+/// other non-zero numbers of both signs, and as not shown, with four arrangements of the pictures shown
+/// beforehand.
+///
+/// Left out: numbers past the last picture and before the record, which the port refuses.
+#[test]
+fn woodcut_set_matches_the_original() {
+    const SHOWN: [[u8; 4]; 4] = [
+        [0; 4],
+        [0xff; 4],
+        [0x01, 0x80, 0x55, 0xaa],
+        [0xa5, 0x3c, 0x00, 0xf1],
+    ];
+    const LAST_PICTURE: i16 = 32;
+
+    let first_number_in_record = 1 - HEADER_WOODCUTS_SEEN_OFFSET as i16 * BITS_PER_BYTE;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for shown in SHOWN {
+        for picture_number in first_number_in_record..=LAST_PICTURE {
+            for is_shown in [1, 0x100, -1, 0] {
+                extend_with_i16s(&mut oracle_input, &[picture_number, is_shown]);
+                oracle_input.extend(shown);
+                let mut game = Game::blank();
+                for (offset, byte) in game.header.0.iter_mut().enumerate() {
+                    *byte = pattern_byte(offset, GAME_PATTERN_SALT);
+                }
+                game.header.0[HEADER_WOODCUTS_SEEN_OFFSET..].copy_from_slice(&shown);
+                woodcut_set(&mut game, picture_number, is_shown);
+                ported_results.extend(game.header.0);
+            }
+        }
+    }
+    assert_matches_original("woodcut_set", &oracle_input, &ported_results);
 }
 
 fn game_with_patterned_colonies() -> Game {

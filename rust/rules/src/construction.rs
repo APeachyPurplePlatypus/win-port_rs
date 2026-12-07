@@ -1,11 +1,14 @@
 //! What the current colony may build.
 
 use crate::building::{Building, LEAST_POPULATION_OFFSET, LESSER_BUILDING_OFFSET};
+use crate::colony;
 use crate::colony_facts::{get_production_class, get_warehouse, has_building, ProductionClass};
 use crate::colony_fields::reached_field_count;
 use crate::game::Game;
+use crate::host::TickClock;
 use crate::map_planes::terrain_is_ocean;
 use crate::nation::has_father;
+use crate::random::{random_activate, random_reseed};
 use crate::record::{field_position, table_byte};
 use crate::unit::UnitKind;
 
@@ -145,4 +148,46 @@ pub fn nth_eligible_build(game: &Game, number: i16) -> i16 {
 
 fn eligible_items(game: &Game) -> impl Iterator<Item = i16> + '_ {
     CONSTRUCTION_ITEMS.filter(|item| eligible_to_build(game, *item) != 0)
+}
+
+const BEING_PLANNED_FLAG: u8 = 0x80;
+
+/// The original's `try_to_build`: sets the current colony to building what it can of a
+/// building it lacks: the building itself if it may build that, or else the nearest
+/// building under it in its line that it lacks and may build. True when nothing was set:
+/// the colony has the building or one under it, or the line ran out. When something was
+/// set, the top flag of the colony's status is cleared.
+pub fn try_to_build(game: &mut Game, item: i16) -> bool {
+    const ROUTINE: &str = "try_to_build";
+
+    if item < 0 || has_building(game, item) != 0 {
+        return true;
+    }
+    let is_item_set = if eligible_to_build(game, item) != 0 {
+        game.colonies[game.current.colony_record].0[colony::CONSTRUCTION_ITEM_OFFSET] = item as u8;
+        true
+    } else {
+        let lesser_position = field_position::<Building>(item, LESSER_BUILDING_OFFSET);
+        let lesser_building = table_byte(&game.buildings, lesser_position, ROUTINE) as i8;
+        !try_to_build(game, i16::from(lesser_building))
+    };
+    if is_item_set {
+        game.colonies[game.current.colony_record].0[colony::STATUS_OFFSET] &= !BEING_PLANNED_FLAG;
+    }
+    !is_item_set
+}
+
+const BITS_OF_A_BYTE: u32 = 8;
+
+/// The original's `reset_building_sequence`: reseeds the random numbers from the clock and
+/// then from the current colony's place, so that what the colony builds follows the same
+/// order each time.
+pub fn reset_building_sequence(game: &mut Game, clock: &mut dyn TickClock) {
+    random_activate(&mut game.random, clock);
+    let colony = &game.colonies[game.current.colony_record];
+    let row_in_high_byte = (u16::from(colony.y()) << BITS_OF_A_BYTE) as i16;
+    let seed = i32::from(colony.x())
+        .wrapping_add(game.seed_base)
+        .wrapping_add(i32::from(row_in_high_byte));
+    random_reseed(&mut game.random, seed);
 }

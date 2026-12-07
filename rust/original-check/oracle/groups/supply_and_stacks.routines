@@ -19,3 +19,6 @@ get_specialty
 nth_unit_with_job
 job_of_unit
 anti_revolution
+add_pickup
+clear_pickup
+simple_cash_flow

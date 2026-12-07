@@ -70,6 +70,7 @@ extern void set_indian(int x, int y, int bits);
 extern void unfortify(int nation, int owner);
 extern void possibly_spot_stack(int u);
 extern int zoc(int x, int y, int n);
+extern int try_to_build(int item);
 extern void map_init(void);
 extern int create_village(int nation, int x, int y);
 
@@ -1380,6 +1381,20 @@ static void run_eligible_to_build_cases(void)
         write_i16(eligible_to_build(surroundings.arguments[0]));
 }
 
+/* case: a construction case: the item, two numbers not used
+ * answer: one byte of truth, then the item the colony is building and its status (one byte
+ *         each) */
+static void run_try_to_build_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_construction_case(&surroundings, 1)) {
+        write_truth(try_to_build(surroundings.arguments[0]));
+        write_exactly(&g_cur_colony_rec->item, 1);
+        write_exactly(&g_cur_colony_rec->status, 1);
+    }
+}
+
 /* case: a construction case: three numbers not used
  * answer: the routine's result (16-bit) */
 static void run_count_eligible_builds_cases(void)
@@ -1550,6 +1565,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "adjacent_foreign_owner", run_adjacent_foreign_owner_cases },
     { "zoc_2", run_zoc_2_cases },
     { "zoc", run_zoc_cases },
+    { "try_to_build", run_try_to_build_cases },
     { "map_init", run_map_init_cases },
     { "create_village", run_create_village_cases },
     { "colony_tile_nibble", run_colony_tile_nibble_cases },

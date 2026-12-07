@@ -5,7 +5,7 @@ use crate::arithmetic::min_int_1018_b329;
 use crate::building::{self, Building};
 use crate::colony::{self, Colony, BUILDING_BITS_OFFSET};
 use crate::current::set_colony;
-use crate::game::Game;
+use crate::game::{Game, SITE_COUNT, SITE_KIND_COUNT};
 use crate::nation::has_father;
 use crate::record::{field_position, table_byte, table_byte_mut, table_i16};
 use crate::text::strings;
@@ -506,4 +506,79 @@ pub fn build_me_a(game: &mut Game, number: i16) -> i8 {
     let colony = &mut game.colonies[game.current.colony_record];
     colony.0[colony::STATUS_OFFSET] &= !STATUS_FLAG_CLEARED_BY_BUILD_ME_A;
     number.wrapping_add(BUILD_ME_A_RESULT_BASE) as i8
+}
+
+/// The original's `setup_building`: says where a building stands in its line: the building
+/// it is built up from, another that must stand first, the building it is built up into
+/// and the line itself, whose kind becomes the building's. Only the low byte of each is
+/// kept.
+pub fn setup_building(
+    game: &mut Game,
+    building: i16,
+    lesser_building: i16,
+    prerequisite: i16,
+    greater_building: i16,
+    family: i16,
+) {
+    const ROUTINE: &str = "setup_building";
+
+    assert!(
+        (0..SITE_KIND_COUNT as i16).contains(&family),
+        "{ROUTINE} is given line {family}, and there are {SITE_KIND_COUNT}"
+    );
+    let places_in_line = [
+        (building::LESSER_BUILDING_OFFSET, lesser_building),
+        (building::PREREQUISITE_OFFSET, prerequisite),
+        (building::GREATER_BUILDING_OFFSET, greater_building),
+        (building::FAMILY_OFFSET, family),
+    ];
+    for (field_offset, value) in places_in_line {
+        let position = field_position::<Building>(building, field_offset);
+        *table_byte_mut(&mut game.buildings, position, ROUTINE) = value as u8;
+    }
+    let kind_position = field_position::<Building>(building, building::KIND_OFFSET);
+    game.site_kinds[family as usize] = table_byte(&game.buildings, kind_position, ROUTINE);
+}
+
+const NO_SITE: i16 = -1;
+
+/// The place on the colony screen where the line a building belongs to is drawn.
+fn site_of_line(game: &Game, building: i16, routine: &str) -> i16 {
+    let family_position = field_position::<Building>(building, building::FAMILY_OFFSET);
+    let family = table_byte(&game.buildings, family_position, routine) as i8;
+    assert!(
+        (0..SITE_COUNT as i8).contains(&family),
+        "{routine} finds building {building} in line {family}, and {SITE_COUNT} have a place"
+    );
+    i16::from(game.site_slots[family as usize])
+}
+
+/// The original's `building_class_if_own`: the place on the colony screen of a building
+/// the current colony has, when it is the building drawn there; -1 otherwise.
+pub fn building_class_if_own(game: &Game, building: i16) -> i16 {
+    const ROUTINE: &str = "building_class_if_own";
+
+    if has_building(game, building) == 0 {
+        return NO_SITE;
+    }
+    let site = site_of_line(game, building, ROUTINE);
+    assert!(
+        (0..SITE_COUNT as i16).contains(&site),
+        "{ROUTINE} looks at place {site}, and there are {SITE_COUNT}"
+    );
+    if game.site_buildings[site as usize] == building as i8 {
+        site
+    } else {
+        NO_SITE
+    }
+}
+
+/// The original's `building_class_value`: the place on the colony screen of a building's
+/// line, when the current colony has the first building of the line; -1 otherwise.
+pub fn building_class_value(game: &Game, building: i16) -> i16 {
+    let first_of_line = base_building(game, building);
+    if has_building(game, first_of_line) == 0 {
+        return NO_SITE;
+    }
+    site_of_line(game, first_of_line, "building_class_value")
 }

@@ -28,6 +28,7 @@ pub mod fortification;
 pub mod game;
 pub mod host;
 pub mod icon;
+pub mod immigration;
 pub mod independence;
 pub mod job_choice;
 pub mod map;

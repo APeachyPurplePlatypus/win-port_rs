@@ -2,7 +2,8 @@
 //! it short of, and what follows from it.
 
 use crate::colony::{self, Colony};
-use crate::colony_facts::{building_level, has_building};
+use crate::colony_facts::{building_level, has_building, job_of_building};
+use crate::colony_people::guys_at_building;
 use crate::game::Game;
 use crate::record::{field_position, table_i16, Record};
 
@@ -183,4 +184,123 @@ pub fn needs_a_building(game: &Game, need: i16) -> bool {
         0
     };
     level_built < level_needed
+}
+
+/// The original's `simple_cash_flow`: [`analyze_cash_flow`] for a kind of goods with what
+/// the current colony makes and stocks of them. Tools count as made only as far as the
+/// colony is not short of ore.
+pub fn simple_cash_flow(game: &mut Game, goods: i16, used: i16) {
+    const ROUTINE: &str = "simple_cash_flow";
+
+    let made = game.cash_flow.production[tally_entry(goods, ROUTINE)];
+    let ore_shortfall = game.cash_flow.shortfall[ORE as usize];
+    let made_with_the_ore_there_is = if goods == TOOLS {
+        made.wrapping_sub(ore_shortfall)
+    } else {
+        made
+    };
+    let stock = stock_of_current_colony(game, goods, ROUTINE);
+    analyze_cash_flow(game, goods, made_with_the_ore_there_is, used, stock);
+}
+
+const STABLES: i16 = 17;
+const PRINTING_PRESS: i16 = 19;
+const NEWSPAPER: i16 = 20;
+
+const DISTILLER: i16 = 9;
+const TOBACCONIST: i16 = 10;
+const WEAVER: i16 = 11;
+const FUR_TRADER: i16 = 12;
+const CARPENTER: i16 = 13;
+const BLACKSMITH: i16 = 14;
+const GUNSMITH: i16 = 15;
+const PREACHER: i16 = 16;
+const STATESMAN: i16 = 17;
+
+const HAMMERS: i16 = 16;
+const CROSSES: i16 = 17;
+const BELLS: i16 = 18;
+const NO_GOODS: i16 = -1;
+
+const NO_PICTURE: i16 = 0;
+const HORSES_PICTURE: i16 = 0x1f;
+const HAMMERS_PICTURE: i16 = 0x37;
+const CROSSES_PICTURE: i16 = 0x39;
+const BELLS_PICTURE: i16 = 0x3f;
+/// The picture of the goods a job makes comes this far after the job's number.
+const GOODS_PICTURES_AFTER_JOBS: i16 = 0x17;
+
+/// What one of the current colony's buildings puts out this turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildingOutput {
+    pub amount: i16,
+    /// The kind of goods made by the people working in the building, -1 for none.
+    pub goods: i16,
+    pub picture: i16,
+    /// Always nothing: the original never gives it another value.
+    pub extra: i16,
+}
+
+/// The kind of goods and the picture for a job done inside a building.
+fn goods_and_picture_of_job(job: i16) -> (i16, i16) {
+    match job {
+        DISTILLER | TOBACCONIST | WEAVER | FUR_TRADER | BLACKSMITH | GUNSMITH => {
+            (job, job + GOODS_PICTURES_AFTER_JOBS)
+        }
+        CARPENTER => (HAMMERS, HAMMERS_PICTURE),
+        PREACHER => (CROSSES, CROSSES_PICTURE),
+        STATESMAN => (BELLS, BELLS_PICTURE),
+        _ => (NO_GOODS, NO_PICTURE),
+    }
+}
+
+/// The original's `output_of_building`: what a building of the current colony puts out
+/// this turn. A printing press or a newspaper gives the bells the two add, the stables the
+/// horses bred, and any other building what the job done in it makes, a statesman's bells
+/// without those the press and the newspaper add. A building where no job is done, or a
+/// stockade with units before it, gives nothing.
+pub fn output_of_building(game: &Game, building: i16) -> BuildingOutput {
+    let production = &game.cash_flow.production;
+    let bells_from_the_press = i16::from(game.bells_extra);
+    let nothing = BuildingOutput {
+        amount: 0,
+        goods: NO_GOODS,
+        picture: NO_PICTURE,
+        extra: 0,
+    };
+    if building == PRINTING_PRESS || building == NEWSPAPER {
+        return BuildingOutput {
+            amount: bells_from_the_press,
+            picture: BELLS_PICTURE,
+            ..nothing
+        };
+    }
+    if building == STABLES {
+        return BuildingOutput {
+            amount: production[HORSES as usize],
+            picture: HORSES_PICTURE,
+            ..nothing
+        };
+    }
+    let job = job_of_building(&game.job_of_building, building);
+    if job < 0 || guys_at_building(game, building) < 0 {
+        return nothing;
+    }
+    let (goods, picture) = goods_and_picture_of_job(job);
+    let made = if goods > 0 {
+        production[goods as usize]
+    } else {
+        0
+    };
+    let amount = if job == STATESMAN {
+        made.wrapping_sub(bells_from_the_press)
+    } else {
+        made
+    };
+    BuildingOutput {
+        amount,
+        goods,
+        picture,
+        extra: 0,
+    }
 }

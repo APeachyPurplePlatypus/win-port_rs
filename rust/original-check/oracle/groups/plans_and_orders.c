@@ -77,6 +77,17 @@ static void run_add_plan_cases(void)
     }
 }
 
+static void run_add_strategy_cases(void)
+{
+    struct plans_case given;
+
+    while (read_plans_case(&given)) {
+        add_strategy(given.arguments[0], given.arguments[1], given.arguments[2],
+                     given.arguments[3], given.arguments[4]);
+        write_plans_and_strategies();
+    }
+}
+
 static void run_clear_plan_cases(void)
 {
     struct plans_case given;
@@ -296,6 +307,7 @@ const struct oracle_runner plans_and_orders_runners[] = {
     { "push_plan", run_push_plan_cases },
     { "at_plan", run_at_plan_cases },
     { "add_plan", run_add_plan_cases },
+    { "add_strategy", run_add_strategy_cases },
     { "clear_plan", run_clear_plan_cases },
     { "kill_strategy", run_kill_strategy_cases },
     { "push_strategy", run_push_strategy_cases },

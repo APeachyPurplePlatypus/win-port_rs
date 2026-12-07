@@ -1,0 +1,13 @@
+setup_building
+building_class_if_own
+building_class_value
+has_building
+colony_has_building
+base_building
+reset_building_sequence
+random_activate
+randmize
+random_reseed
+europe_religious_threshold
+job_of_unit
+sort_pairs_by_key

@@ -6,8 +6,9 @@ use colonization_rules::colony_facts::set_see;
 use colonization_rules::game::Game;
 use colonization_rules::map::MapSize;
 use colonization_rules::strategy::{
-    add_plan, at_plan, clear_plan, kill_plan, kill_strategy, push_plan, push_strategy, Plan,
-    PLANS_OF_A_NATION, PLAN_COUNT, PLAN_RECORD_BYTES, STRATEGIES_OF_A_NATION, STRATEGY_COUNT,
+    add_plan, add_strategy, at_plan, clear_plan, kill_plan, kill_strategy, push_plan,
+    push_strategy, Plan, PLANS_OF_A_NATION, PLAN_COUNT, PLAN_RECORD_BYTES, STRATEGIES_OF_A_NATION,
+    STRATEGY_COUNT,
 };
 use colonization_rules::unit_facts::{
     check_for_colonist, find_my_close_unit, get_next_active_unit, make_fake_type, order_to,
@@ -348,6 +349,73 @@ fn add_plan_matches_the_original() {
     assert_plans_routine_matches("add_plan", &cases, |game, arguments| {
         add_plan(
             &mut game.plans,
+            arguments[0],
+            arguments[1],
+            arguments[2],
+            arguments[3],
+            arguments[4],
+        );
+    });
+}
+
+/// Strategies in the order the game keeps them, the most important first, each for a
+/// square and a kind of its own, with the last `empty_count` places empty.
+fn ranked_strategy_row(empty_count: usize) -> StrategyRow {
+    std::array::from_fn(|place| {
+        if place >= STRATEGIES_OF_A_NATION - empty_count {
+            EMPTY_PLAN
+        } else {
+            plan(
+                (place % 4) as i8,
+                (place / 4) as i8,
+                (place % 3) as i8,
+                100 - 5 * place as i8,
+            )
+        }
+    })
+}
+
+/// For each European power, in ranked strategies with empty places at the end, ranked
+/// strategies that fill the row, and a row of empty places: a strategy the power has with
+/// a higher priority, the same and a lower; a new one that matters more than any, as much
+/// as one in the middle, less than any, nothing, and less than nothing; and numbers of
+/// which only the low bytes are kept.
+#[test]
+fn add_strategy_matches_the_original() {
+    const NEW_STRATEGIES: [(i16, i16, i16, i16); 11] = [
+        (3, 1, 1, 50),
+        (3, 1, 1, 65),
+        (3, 1, 1, 120),
+        (7, 7, 4, 127),
+        (7, 7, 4, 80),
+        (7, 7, 4, 20),
+        (7, 7, 4, 0),
+        (7, 7, 4, -5),
+        (2, 0, 2, 98),
+        (0x103, 0x201, 0x101, 0x150),
+        (6, 6, -1, 60),
+    ];
+
+    let mut cases = Vec::new();
+    for nation in 0..EUROPEAN_NATION_COUNT {
+        let rows = [
+            ranked_strategy_row(3),
+            ranked_strategy_row(0),
+            [EMPTY_PLAN; STRATEGIES_OF_A_NATION],
+        ];
+        for row in rows {
+            for (x, y, kind, priority) in NEW_STRATEGIES {
+                cases.push((
+                    patterned_plans(),
+                    strategies_with_row(nation, &row),
+                    vec![nation, x, y, kind, priority],
+                ));
+            }
+        }
+    }
+    assert_plans_routine_matches("add_strategy", &cases, |game, arguments| {
+        add_strategy(
+            &mut game.strategies,
             arguments[0],
             arguments[1],
             arguments[2],

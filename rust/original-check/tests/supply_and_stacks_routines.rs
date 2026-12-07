@@ -3,14 +3,16 @@
 //! as the original ones.
 
 use colonization_rules::cash_flow::{
-    ai_sell, analyze_cash_flow, cargo_free, needs_a_building, net_cargo_change,
+    ai_sell, analyze_cash_flow, cargo_free, needs_a_building, net_cargo_change, simple_cash_flow,
     BUILD_NEED_RECORD_BYTES, TALLIED_GOODS_COUNT,
 };
 use colonization_rules::colony_facts::build_me_a;
 use colonization_rules::colony_people::collect_stats_1;
 use colonization_rules::game::{Game, SPECIALTY_TALLY_COUNT};
 use colonization_rules::independence::anti_revolution;
-use colonization_rules::pickup::{push_pickup, Pickup, PICKUP_COUNT, PICKUP_RECORD_BYTES};
+use colonization_rules::pickup::{
+    add_pickup, clear_pickup, push_pickup, Pickup, PICKUP_COUNT, PICKUP_RECORD_BYTES,
+};
 use colonization_rules::stack::{issue_stack_orders, unspot_stack};
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -502,6 +504,145 @@ fn push_pickup_matches_the_original() {
 #[should_panic(expected = "push_pickup")]
 fn no_room_is_made_before_the_list() {
     push_pickup(&mut [Pickup::BLANK; PICKUP_COUNT], -1);
+}
+
+const PICKUP_VALUE_OFFSET: usize = 2;
+
+/// A list whose entries are worth less and less, with the last `empty_count` places empty.
+fn ranked_pickups(empty_count: usize) -> [Pickup; PICKUP_COUNT] {
+    std::array::from_fn(|place| {
+        let is_empty = place >= PICKUP_COUNT - empty_count;
+        let colony: i16 = if is_empty { -1 } else { place as i16 * 2 };
+        let value: i16 = 1000 - 60 * place as i16;
+        let mut pickup = Pickup([0, 0, 0, 0, place as u8 + 1, 0x90 + place as u8]);
+        pickup.0[..2].copy_from_slice(&colony.to_le_bytes());
+        pickup.0[PICKUP_VALUE_OFFSET..][..2].copy_from_slice(&value.to_le_bytes());
+        pickup
+    })
+}
+
+fn pickup_bytes(pickups: &[Pickup; PICKUP_COUNT]) -> Vec<u8> {
+    pickups.iter().flat_map(|pickup| pickup.0).collect()
+}
+
+/// In ranked lists with empty places at the end, a full one and a patterned one: a colony
+/// worth more than any, as much as one in the middle, a little more than it, less than
+/// any, and a negative amount; with loads and troops of which only the low byte is kept, and negative ones.
+#[test]
+fn add_pickup_matches_the_original() {
+    const NEW_PICKUPS: [(i16, i16, i16, i16); 8] = [
+        (46, 600, -2, -2),
+        (40, 2000, 3, 0),
+        (41, 700, 1, 2),
+        (42, 701, -1, 0x1ff),
+        (43, 50, 0x105, 7),
+        (44, -5, 2, 2),
+        (-3, 500, 1, 1),
+        (45, i16::MIN, 0, 0),
+    ];
+
+    let patterned: [Pickup; PICKUP_COUNT] = std::array::from_fn(|entry| {
+        Pickup(std::array::from_fn(|offset| {
+            pattern_byte(
+                entry * PICKUP_RECORD_BYTES + offset,
+                PICKUP_PATTERN_SALTS[0],
+            )
+        }))
+    });
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for pickups in [
+        ranked_pickups(4),
+        ranked_pickups(0),
+        ranked_pickups(16),
+        patterned,
+    ] {
+        for (colony, value, loads, troops) in NEW_PICKUPS {
+            oracle_input.extend(pickup_bytes(&pickups));
+            extend_with_i16s(&mut oracle_input, &[colony, value, loads, troops]);
+            let mut added_to = pickups;
+            add_pickup(&mut added_to, colony, value, loads, troops);
+            ported_results.extend(pickup_bytes(&added_to));
+        }
+    }
+    assert_matches_original("add_pickup", &oracle_input, &ported_results);
+}
+
+/// Two patterned lists and a ranked one.
+#[test]
+fn clear_pickup_matches_the_original() {
+    let mut lists = vec![ranked_pickups(4)];
+    for salt in PICKUP_PATTERN_SALTS {
+        lists.push(std::array::from_fn(|entry| {
+            Pickup(std::array::from_fn(|offset| {
+                pattern_byte(entry * PICKUP_RECORD_BYTES + offset, salt)
+            }))
+        }));
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for pickups in lists {
+        oracle_input.extend(pickup_bytes(&pickups));
+        let mut cleared = pickups;
+        clear_pickup(&mut cleared);
+        ported_results.extend(pickup_bytes(&cleared));
+    }
+    assert_matches_original("clear_pickup", &oracle_input, &ported_results);
+}
+
+/// Tools, the kinds on either side of them, ore itself, the first kind and one the colony
+/// only tallies; used, made and stocked in small and large amounts; with the colony short
+/// of no ore, some, and a negative amount; in the first colony and another.
+#[test]
+fn simple_cash_flow_matches_the_original() {
+    const ORE: usize = 6;
+    const GOODS: [i16; 6] = [0, 6, 13, 14, 15, 18];
+    const USED: [i16; 3] = [0, 9, 150];
+    const MADE: [i16; 3] = [0, 6, 20];
+    const STOCKED: [i16; 3] = [0, 4, 200];
+    const ORE_SHORTFALLS: [i16; 3] = [0, 5, -2];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for goods in GOODS {
+        for used in USED {
+            for made in MADE {
+                for stocked in STOCKED {
+                    for ore_shortfall in ORE_SHORTFALLS {
+                        for colony_record in [0, 2] {
+                            extend_with_i16s(
+                                &mut oracle_input,
+                                &[
+                                    goods,
+                                    used,
+                                    made,
+                                    stocked,
+                                    ore_shortfall,
+                                    colony_record as i16,
+                                ],
+                            );
+                            let mut game = game_with_supplied_colonies();
+                            for entry in 0..TALLIED_GOODS_COUNT {
+                                game.cash_flow.consumption[entry] =
+                                    CONSUMPTION_BEFORE + entry as i16;
+                                game.cash_flow.deficit[entry] = DEFICIT_BEFORE + entry as i16;
+                                game.cash_flow.shortfall[entry] = SHORTFALL_BEFORE + entry as i16;
+                            }
+                            game.cash_flow.shortfall[ORE] = ore_shortfall;
+                            game.current.colony_record = colony_record;
+                            game.cash_flow.production[goods as usize] = made;
+                            put_in_stock(&mut game, colony_record, goods, stocked);
+                            simple_cash_flow(&mut game, goods, used);
+                            extend_with_i16s(&mut ported_results, &game.cash_flow.consumption);
+                            extend_with_i16s(&mut ported_results, &game.cash_flow.deficit);
+                            extend_with_i16s(&mut ported_results, &game.cash_flow.shortfall);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("simple_cash_flow", &oracle_input, &ported_results);
 }
 
 /// A unit as collect_stats_1 sees it: the byte that holds its owner, its kind and its

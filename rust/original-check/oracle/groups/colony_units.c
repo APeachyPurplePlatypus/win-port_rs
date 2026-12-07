@@ -325,28 +325,67 @@ struct workers_case {
     unsigned char colonist_jobs[COLONY_JOB_COUNT];
 };
 
+static int read_workers_case(struct workers_case *workers_case)
+{
+    int index;
+
+    if (!read_exactly(workers_case, sizeof *workers_case))
+        return 0;
+    __builtin_memset(&g_colonies[0], 0, sizeof(Colony));
+    g_cur_colony_rec = &g_colonies[0];
+    g_cur_colony_rec->pop = (signed char)workers_case->population;
+    __builtin_memcpy(g_cur_colony_rec->jobs, workers_case->colonist_jobs, COLONY_JOB_COUNT);
+    g_tile_first_unit = workers_case->first_unit;
+    for (index = 0; index < CHAINED_UNIT_COUNT; index++) {
+        g_units[index].link2 = workers_case->units[index][0];
+        g_units[index].type = (unsigned char)workers_case->units[index][1];
+    }
+    for (index = 0; index < BUILDING_COUNT; index++) {
+        g_buildings[index].prev_level = workers_case->lesser_buildings[index];
+        g_job_of_building[index] = workers_case->jobs_of_buildings[index];
+    }
+    for (index = 0; index < UNIT_TYPE_COUNT; index++)
+        g_unit_type_class[index] = workers_case->type_jobs[index];
+    return 1;
+}
+
 static void run_guys_at_building_cases(void)
 {
     struct workers_case workers_case;
-    int index;
 
-    while (read_exactly(&workers_case, sizeof workers_case)) {
-        __builtin_memset(&g_colonies[0], 0, sizeof(Colony));
-        g_cur_colony_rec = &g_colonies[0];
-        g_cur_colony_rec->pop = (signed char)workers_case.population;
-        __builtin_memcpy(g_cur_colony_rec->jobs, workers_case.colonist_jobs, COLONY_JOB_COUNT);
-        g_tile_first_unit = workers_case.first_unit;
-        for (index = 0; index < CHAINED_UNIT_COUNT; index++) {
-            g_units[index].link2 = workers_case.units[index][0];
-            g_units[index].type = (unsigned char)workers_case.units[index][1];
-        }
-        for (index = 0; index < BUILDING_COUNT; index++) {
-            g_buildings[index].prev_level = workers_case.lesser_buildings[index];
-            g_job_of_building[index] = workers_case.jobs_of_buildings[index];
-        }
-        for (index = 0; index < UNIT_TYPE_COUNT; index++)
-            g_unit_type_class[index] = workers_case.type_jobs[index];
+    while (read_workers_case(&workers_case))
         write_i16(guys_at_building(workers_case.building));
+}
+
+#define TALLIED_GOODS_COUNT 20
+#define LEAST_AMOUNT_MADE 40
+#define AMOUNT_MADE_STEP 7
+#define NOTE_BEFORE 0x5a5a
+
+/* Before each case the colony makes LEAST_AMOUNT_MADE of the first kind of goods and
+ * AMOUNT_MADE_STEP more of each kind after it, the amount of every second kind negative.
+ * case: a case about workers, then the bells the press and the newspaper add (16-bit)
+ * answer: the routine's result, then the goods, the picture and the extra number it notes,
+ *         NOTE_BEFORE beforehand (16-bit each) */
+static void run_output_of_building_cases(void)
+{
+    struct workers_case workers_case;
+    i16 bells_extra;
+    int goods;
+    int amount;
+    int notes[3];
+
+    while (read_workers_case(&workers_case) && read_exactly(&bells_extra, sizeof bells_extra)) {
+        for (goods = 0; goods < TALLIED_GOODS_COUNT; goods++) {
+            amount = LEAST_AMOUNT_MADE + AMOUNT_MADE_STEP * goods;
+            g_prod[goods] = goods % 2 ? -amount : amount;
+        }
+        g_bells_extra = (unsigned char)bells_extra;
+        notes[0] = notes[1] = notes[2] = NOTE_BEFORE;
+        write_i16(output_of_building(workers_case.building, &notes[0], &notes[1], &notes[2]));
+        write_i16(notes[0]);
+        write_i16(notes[1]);
+        write_i16(notes[2]);
     }
 }
 
@@ -500,6 +539,7 @@ const struct oracle_runner colony_units_runners[] = {
     { "colony_max_size", run_colony_max_size_cases },
     { "get_colony_defense", run_get_colony_defense_cases },
     { "guys_at_building", run_guys_at_building_cases },
+    { "output_of_building", run_output_of_building_cases },
     { "job_transfer_type", run_job_transfer_type_cases },
     { "delete_colonist", run_delete_colonist_cases },
     { "job_index", run_job_index_cases },

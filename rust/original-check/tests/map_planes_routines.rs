@@ -1,12 +1,13 @@
 //! The routines that read and change the map's four planes, and routines about the units and
 //! the places on the map, give the same results as the original ones.
 
+use colonization_rules::colony_facts::has_building;
 use colonization_rules::colony_fields::{
     colonist_find, colony_owns_tile, get_field, get_indian, set_indian,
 };
 use colonization_rules::colony_people::get_yield_type;
 use colonization_rules::construction::{
-    count_eligible_builds, eligible_to_build, nth_eligible_build,
+    count_eligible_builds, eligible_to_build, nth_eligible_build, try_to_build,
 };
 use colonization_rules::current::set_tribe;
 use colonization_rules::directions::{
@@ -2531,7 +2532,7 @@ fn colony_owns_tile_matches_the_original() {
     assert_matches_original("colony_owns_tile", &oracle_input, &ported_results);
 }
 
-/// Every construction item, the numbers on each side of them and one far past them. Each
+/// Cases about every construction item, the numbers on each side of them and one far past them. Each
 /// is asked about in a colony where the rules allow all that can be allowed, and in
 /// colonies that differ from it in one thing: too few people, as a signed and as an
 /// unsigned byte; the building it is built up from standing and missing; the building, or
@@ -2542,8 +2543,7 @@ fn colony_owns_tile_matches_the_original() {
 /// under construction while the unit numbered as the item is a soldier, and while it is
 /// not. The docks are also asked about with the colony on four squares, with one to three
 /// town halls, both sets of steps and two sets of numbers of fields reached.
-#[test]
-fn eligible_to_build_matches_the_original() {
+fn construction_item_cases() -> Vec<(SurroundingsCase, ConstructionSite)> {
     const ARMOURY: usize = 3;
     const DOCKS: i16 = 6;
     const SHIPYARD: usize = 8;
@@ -2695,9 +2695,14 @@ fn eligible_to_build_matches_the_original() {
         }
     }
 
+    cases
+}
+
+#[test]
+fn eligible_to_build_matches_the_original() {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
-    for (surroundings, site) in cases {
+    for (surroundings, site) in construction_item_cases() {
         let item = surroundings.arguments[0];
         oracle_input.extend(surroundings.oracle_input());
         oracle_input.extend(site.oracle_input());
@@ -2706,6 +2711,46 @@ fn eligible_to_build_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[eligible_to_build(&game, item)]);
     }
     assert_matches_original("eligible_to_build", &oracle_input, &ported_results);
+}
+
+/// The cases about every construction item, each in a colony whose status has its top flag
+/// set and one where it is clear.
+///
+/// Left out: an item past the buildings that the colony lacks and may not build, whose
+/// line would be read from past the buildings' table.
+#[test]
+fn try_to_build_matches_the_original() {
+    const BEING_PLANNED_FLAG: u8 = 0x80;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (surroundings, site_as_given) in construction_item_cases() {
+        for status in [
+            site_as_given.status | BEING_PLANNED_FLAG,
+            site_as_given.status & !BEING_PLANNED_FLAG,
+        ] {
+            let site = ConstructionSite {
+                status,
+                ..site_as_given
+            };
+            let item = surroundings.arguments[0];
+            let mut game = surroundings.game();
+            site.build_into(&mut game, Some(item));
+            let is_line_past_the_table = item >= BUILDING_COUNT
+                && has_building(&game, item) == 0
+                && eligible_to_build(&game, item) == 0;
+            if is_line_past_the_table {
+                continue;
+            }
+            oracle_input.extend(surroundings.oracle_input());
+            oracle_input.extend(site.oracle_input());
+            ported_results.push(u8::from(try_to_build(&mut game, item)));
+            let colony = &game.colonies[CURRENT_COLONY].0;
+            ported_results.push(colony[ConstructionSite::COLONY_ITEM_OFFSET]);
+            ported_results.push(colony[COLONY_STATUS_OFFSET]);
+        }
+    }
+    assert_matches_original("try_to_build", &oracle_input, &ported_results);
 }
 
 /// Colonies that may build much, little and nothing but "nothing": with every workshop and
