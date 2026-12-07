@@ -13,7 +13,11 @@ const CONDITION_FLAGS_OFFSET: usize = 4;
 const MOVES_USED_OFFSET: usize = 5;
 /// A signed byte: the native settlement a native unit comes from, negative for none.
 const HOME_OFFSET: usize = 6;
+/// A signed byte: what a unit on a mission is out to do.
+const MISSION_OFFSET: usize = 7;
 const ORDERS_OFFSET: usize = 8;
+const DESTINATION_X_OFFSET: usize = 9;
+const DESTINATION_Y_OFFSET: usize = 10;
 pub const CARGO_COUNT_OFFSET: usize = 12;
 pub const CARGO_OFFSET: usize = 13;
 /// Six bytes the game reads differently by unit kind: cargo amounts, a pioneer's tools,
@@ -76,6 +80,7 @@ impl Orders {
     pub const SENTRY: Orders = Orders(1);
     pub const TRADE_ROUTE: Orders = Orders(2);
     pub const FORTIFIED: Orders = Orders(6);
+    pub const MISSION: Orders = Orders(11);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +165,19 @@ impl Unit {
 
     pub fn orders(&self) -> Orders {
         Orders(self.0[ORDERS_OFFSET])
+    }
+
+    pub fn set_orders(&mut self, orders: Orders) {
+        self.0[ORDERS_OFFSET] = orders.0;
+    }
+
+    pub fn set_mission(&mut self, mission: i8) {
+        self.0[MISSION_OFFSET] = mission as u8;
+    }
+
+    pub fn set_destination(&mut self, x: u8, y: u8) {
+        self.0[DESTINATION_X_OFFSET] = x;
+        self.0[DESTINATION_Y_OFFSET] = y;
     }
 
     pub fn cargo_count(&self) -> u8 {

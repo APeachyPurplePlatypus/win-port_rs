@@ -6,6 +6,7 @@ use colonization_rules::directions::{
     field_index, in_view, water_access, which_move, zoc_4, StepTables,
 };
 use colonization_rules::game::Game;
+use colonization_rules::host::TickClock;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_planes as planes;
 use colonization_rules::map_planes::{
@@ -15,11 +16,15 @@ use colonization_rules::map_planes::{
 };
 use colonization_rules::nation::NationControl;
 use colonization_rules::nearest::{find_close_colony, find_close_village, find_village};
+use colonization_rules::random::RandomGenerator;
+use colonization_rules::regions::{region_build_factor, RegionCensus};
+use colonization_rules::resources::{resource_at, resource_bonus};
 use colonization_rules::stack::cargo_check;
 use colonization_rules::stack::stack_check;
 use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
 use colonization_rules::unit_facts::get_unit_region;
 use colonization_rules::unit_removal::{blow_fake_unit, delete_unit, kill_stack};
+use colonization_rules::voyage::{get_voyage_delay, set_course_for_europe};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// These match `oracle/groups/map_planes.c`.
@@ -1700,4 +1705,332 @@ fn get_valid_square_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[x, y]);
     }
     assert_matches_original("get_valid_square", &oracle_input, &ported_results);
+}
+
+/// Every pair of a resource and a kind of goods, from one before the first of each to past
+/// the last.
+#[test]
+fn resource_bonus_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for resource in -1..=15 {
+        for goods in -1..=17 {
+            extend_with_i16s(&mut oracle_input, &[resource, goods]);
+            extend_with_i16s(&mut ported_results, &[resource_bonus(resource, goods)]);
+        }
+    }
+    assert_matches_original("resource_bonus", &oracle_input, &ported_results);
+}
+
+const TERRAIN_BONUS_COUNT: usize = 32;
+const DEPLETED_FEATURE: u8 = 0x04;
+
+/// Every square of a map of twenty by twenty and one column and row around it, with no
+/// seed and four seeds; on open ground, forest, hills, mountains and water, whose entries
+/// in the table of bonuses are nought, the resource that can be depleted and others; whole
+/// and depleted; held by nobody, and with a tribe's settlement and a colony on it.
+#[test]
+fn resource_at_matches_the_original() {
+    const MAP: MapSize = MapSize {
+        width: 20,
+        height: 20,
+    };
+    const SEEDS: [i16; 5] = [0, 1, 77, -300, i16::MAX];
+    const NOBODYS: u8 = 0xf1;
+    const TRIBES: u8 = 0x51;
+    const POWERS: u8 = 0x11;
+    const GROUNDS: [(u8, u8, u8); 16] = [
+        (0, 0, NOBODYS),
+        (7, 0, NOBODYS),
+        (24, 0, NOBODYS),
+        (1, 0, NOBODYS),
+        (1, DEPLETED_FEATURE, NOBODYS),
+        (2, 0, NOBODYS),
+        (2, DEPLETED_FEATURE | 0x81, NOBODYS),
+        (2 | 0x40, 0, NOBODYS),
+        (10, 0, NOBODYS),
+        (23, DEPLETED_FEATURE, NOBODYS),
+        (10 | 0x20, 0, NOBODYS),
+        (3 | 0xa0, 0, NOBODYS),
+        (OCEAN, 0, NOBODYS),
+        (SEA_LANE, 0, NOBODYS),
+        (1, SETTLEMENT_FEATURE, TRIBES),
+        (1, SETTLEMENT_FEATURE, POWERS),
+    ];
+    const BONUSES_IN_TURN: [i16; 4] = [0, 12, 7, 3];
+
+    let bonuses: [i16; TERRAIN_BONUS_COUNT] =
+        std::array::from_fn(|terrain| BONUSES_IN_TURN[terrain % 4]);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for y in -1..=MAP.height {
+        for x in -1..=MAP.width {
+            for seed in SEEDS {
+                for (terrain, feature, continent) in GROUNDS {
+                    let square = Square {
+                        map_size: MAP,
+                        x,
+                        y,
+                    };
+                    extend_with_i16s(&mut oracle_input, &square_arguments(square));
+                    extend_with_i16s(
+                        &mut oracle_input,
+                        &[
+                            i16::from(terrain),
+                            i16::from(feature),
+                            i16::from(continent),
+                            seed,
+                        ],
+                    );
+                    extend_with_i16s(&mut oracle_input, &bonuses);
+                    let mut game = game_with_patterned_planes(MAP);
+                    if square.is_on_the_map() {
+                        let position = (x + y * MAP.width) as usize;
+                        game.map.terrain[position] = terrain;
+                        game.map.features[position] = feature;
+                        game.map.continents[position] = continent;
+                    }
+                    game.scenery_seed = seed;
+                    game.terrain_bonuses = bonuses;
+                    extend_with_i16s(&mut ported_results, &[resource_at(&game, x, y)]);
+                }
+            }
+        }
+    }
+    assert_matches_original("resource_at", &oracle_input, &ported_results);
+}
+
+/// Bodies of land of sizes around each multiple of twelve, large and negative; with three
+/// spreads of settlements and colonies, among them bodies with no place, with only
+/// settlements, with only another nation's colonies and with more places than room, and a
+/// body of a negative size with no place on it; for
+/// each European power, each body of land and none.
+///
+/// Left out: nations outside the four and bodies of land past the sixteenth, whose counts
+/// the original reads from outside its tables.
+#[test]
+fn region_build_factor_matches_the_original() {
+    const REGION_COUNT: usize = 16;
+    const SIZES: [i16; REGION_COUNT] = [
+        0, 11, 12, 13, 23, 24, 25, 36, 48, 120, 1200, -1, -12, -13, 35, 60,
+    ];
+    const SPREAD_COUNT: usize = 3;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for spread in 0..SPREAD_COUNT {
+        let census = RegionCensus {
+            sizes: SIZES,
+            settlement_counts: std::array::from_fn(|region| ((region + spread) % 4) as u8),
+            colony_counts: std::array::from_fn(|nation| {
+                std::array::from_fn(|region| {
+                    let has_colonies = (region / 2 + nation + spread).is_multiple_of(5);
+                    if has_colonies {
+                        (1 + nation + spread) as u8
+                    } else {
+                        0
+                    }
+                })
+            }),
+        };
+        for nation in 0..EUROPEAN_NATION_COUNT as i16 {
+            for region in [-5, -1].into_iter().chain(0..REGION_COUNT as i16) {
+                extend_with_i16s(&mut oracle_input, &census.sizes);
+                oracle_input.extend(census.settlement_counts);
+                oracle_input.extend(census.colony_counts.as_flattened());
+                extend_with_i16s(&mut oracle_input, &[nation, region]);
+                extend_with_i16s(
+                    &mut ported_results,
+                    &[region_build_factor(&census, nation, region)],
+                );
+            }
+        }
+    }
+    assert_matches_original("region_build_factor", &oracle_input, &ported_results);
+}
+
+const UNIT_ORDERS_OFFSET: usize = 8;
+
+/// The small map as ocean with sea lanes on the squares that are picked.
+fn ocean_with_sea_lanes(is_sea_lane: fn(usize, usize) -> bool) -> [u8; SMALL_MAP_BYTES] {
+    std::array::from_fn(|position| {
+        if is_sea_lane(position % 8, position / 8) {
+            SEA_LANE
+        } else {
+            OCEAN
+        }
+    })
+}
+
+/// A ship on every square of the small map, off it, and past its edge exactly as far from
+/// the last column as the search does not reach; owned by each European power, with
+/// no orders, a trade route and other orders; the map having no sea lane, sea lanes
+/// everywhere, one, and sea lanes in two columns, in two rows and on a few squares, so that
+/// each part of a ring finds one first somewhere; units of every nation standing on every
+/// third square; and two spreads of who plays which power.
+///
+/// Left out: a ship of a tribe's nation, whose count of ships on their way the original
+/// keeps outside its table.
+#[test]
+fn set_course_for_europe_matches_the_original() {
+    const SHIP: i16 = 0;
+    const SEA_LANE_SPREADS: [fn(usize, usize) -> bool; 6] = [
+        |_, _| false,
+        |_, _| true,
+        |x, y| (x, y) == (7, 3),
+        |x, _| x == 1 || x == 6,
+        |_, y| y == 1 || y == 6,
+        |x, y| [(2, 5), (5, 2), (3, 3), (3, 0)].contains(&(x, y)),
+    ];
+    const ORDERS: [u8; 3] = [0, 2, 5];
+    const CONTROLS: [[i8; EUROPEAN_NATION_COUNT]; 2] = [[0, 1, 1, 2], [1, 0, 0, 0]];
+    const IN_TRANSIT: [u8; EUROPEAN_NATION_COUNT] = [0, 3, 255, 9];
+    const FLAG_ABOVE_OWNER: u8 = 0x40;
+    const COLUMN_EIGHT_FROM_THE_LAST: u8 = 15;
+
+    let places = (0..8u8).chain([COLUMN_EIGHT_FROM_THE_LAST, OFF_MAP]);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for is_sea_lane in SEA_LANE_SPREADS {
+        let terrain = ocean_with_sea_lanes(is_sea_lane);
+        for y in places.clone() {
+            for x in places.clone() {
+                for owner in 0..EUROPEAN_NATION_COUNT as u8 {
+                    let orders = ORDERS[(usize::from(x) + usize::from(owner)) % ORDERS.len()];
+                    let controls = CONTROLS[usize::from(y) % CONTROLS.len()];
+                    oracle_input.extend(terrain);
+                    oracle_input.extend(small_map_features());
+                    oracle_input.extend(small_map_continents());
+                    oracle_input.extend([x, y, owner | FLAG_ABOVE_OWNER, orders]);
+                    oracle_input.extend(controls.map(|control| control as u8));
+                    oracle_input.extend(IN_TRANSIT);
+
+                    let mut game = game_with_small_map();
+                    game.map.terrain[..SMALL_MAP_BYTES].copy_from_slice(&terrain);
+                    game.map.features[..SMALL_MAP_BYTES].copy_from_slice(&small_map_features());
+                    let ship = &mut game.units.records[SHIP as usize];
+                    ship.0[UNIT_X_OFFSET] = x;
+                    ship.0[UNIT_Y_OFFSET] = y;
+                    ship.0[UNIT_OWNER_AND_FLAGS_OFFSET] = owner | FLAG_ABOVE_OWNER;
+                    ship.0[UNIT_ORDERS_OFFSET] = orders;
+                    for (nation_text, control) in game.nation_texts.iter_mut().zip(controls) {
+                        nation_text.set_control(NationControl(control));
+                    }
+                    game.standings.ships_in_transit = IN_TRANSIT;
+
+                    set_course_for_europe(&mut game, SHIP);
+
+                    ported_results.extend(game.units.records[SHIP as usize].0);
+                    ported_results.extend(game.standings.ships_in_transit);
+                }
+            }
+        }
+    }
+    assert_matches_original("set_course_for_europe", &oracle_input, &ported_results);
+}
+
+struct ClockReporting {
+    ticks: i32,
+}
+
+impl TickClock for ClockReporting {
+    fn ticks(&mut self) -> i32 {
+        self.ticks
+    }
+}
+
+/// Four hundred clock readings, so that rolls on both sides of ninety come up, each with a
+/// column at and around the one where the second roll is made; a ship of each kind the
+/// routine names and another, owned by each European power; nations with two ships, three
+/// and more; with and without Ferdinand Magellan; played by a person and not. Then every
+/// seed a clock reading can give, for a nation whose voyage the roll alone decides.
+///
+/// Left out: a ship of a tribe's nation, whose count of ships the original reads from
+/// outside its table.
+#[test]
+fn get_voyage_delay_matches_the_original() {
+    const SHIP: i16 = 0;
+    const COLUMNS: [i16; 5] = [-1, 0, 2, 3, 40];
+    const KINDS: [u8; 4] = [13, 15, 16, 14];
+    const SHIP_COUNTS: [[u8; EUROPEAN_NATION_COUNT]; 2] = [[2, 3, 4, 200], [3, 2, 3, 0]];
+    const MAGELLAN_BITS: [u8; FATHER_BYTES] = [0x20, 0, 0, 0];
+    const EVERY_FATHER_BUT_MAGELLAN: [u8; FATHER_BYTES] = [0xdf, 0xff, 0xff, 0xff];
+    const CONTROLS: [[i8; EUROPEAN_NATION_COUNT]; 2] = [[0, 1, 1, 2], [1, 0, 0, 0]];
+    const FLAG_ABOVE_OWNER: u8 = 0x40;
+    const EVERY_SEED_A_CLOCK_GIVES: i32 = 0x7fff;
+
+    struct VoyageCase {
+        ticks: i32,
+        column: i16,
+        kind: u8,
+        owner: u8,
+        ship_counts: [u8; EUROPEAN_NATION_COUNT],
+        father_bits: [[u8; FATHER_BYTES]; EUROPEAN_NATION_COUNT],
+        controls: [i8; EUROPEAN_NATION_COUNT],
+    }
+
+    let mut cases = Vec::new();
+    for ticks in 0..400i32 {
+        for column in COLUMNS {
+            for owner in 0..EUROPEAN_NATION_COUNT as u8 {
+                let turn = ticks as usize + usize::from(owner);
+                cases.push(VoyageCase {
+                    ticks,
+                    column,
+                    kind: KINDS[turn % KINDS.len()],
+                    owner,
+                    ship_counts: SHIP_COUNTS[(turn / 4) % 2],
+                    father_bits: std::array::from_fn(|nation| {
+                        if (nation + turn / 16).is_multiple_of(4) {
+                            MAGELLAN_BITS
+                        } else {
+                            EVERY_FATHER_BUT_MAGELLAN
+                        }
+                    }),
+                    controls: CONTROLS[(turn / 8) % 2],
+                });
+            }
+        }
+    }
+    cases.extend((0..=EVERY_SEED_A_CLOCK_GIVES).map(|ticks| VoyageCase {
+        ticks,
+        column: 3,
+        kind: KINDS[0],
+        owner: 1,
+        ship_counts: SHIP_COUNTS[0],
+        father_bits: [EVERY_FATHER_BUT_MAGELLAN; EUROPEAN_NATION_COUNT],
+        controls: CONTROLS[0],
+    }));
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in cases {
+        oracle_input.extend(case.ticks.to_le_bytes());
+        extend_with_i16s(&mut oracle_input, &[case.column]);
+        oracle_input.extend([case.kind, case.owner | FLAG_ABOVE_OWNER]);
+        oracle_input.extend(case.ship_counts);
+        oracle_input.extend(case.father_bits.concat());
+        oracle_input.extend(case.controls.map(|control| control as u8));
+
+        let mut game = Game::blank();
+        game.random = RandomGenerator { state: 0xdead_beef };
+        let ship = &mut game.units.records[SHIP as usize];
+        ship.0[UNIT_KIND_OFFSET] = case.kind;
+        ship.0[UNIT_OWNER_AND_FLAGS_OFFSET] = case.owner | FLAG_ABOVE_OWNER;
+        game.standings.ship_counts = case.ship_counts;
+        for (nation, bits) in game.nations.iter_mut().zip(case.father_bits) {
+            nation.0[NATION_FATHER_BITS_OFFSET..NATION_FATHER_BITS_OFFSET + FATHER_BYTES]
+                .copy_from_slice(&bits);
+        }
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(case.controls) {
+            nation_text.set_control(NationControl(control));
+        }
+
+        let mut clock = ClockReporting { ticks: case.ticks };
+        let delay = get_voyage_delay(&mut game, &mut clock, SHIP, case.column);
+
+        extend_with_i16s(&mut ported_results, &[delay]);
+        ported_results.extend(game.random.state.to_le_bytes());
+    }
+    assert_matches_original("get_voyage_delay", &oracle_input, &ported_results);
 }

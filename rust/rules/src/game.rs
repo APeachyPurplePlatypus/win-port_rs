@@ -19,6 +19,8 @@ use crate::nation_words::{
 use crate::random::RandomGenerator;
 use crate::ranking::Standings;
 use crate::record::{read_i16, write_i16};
+use crate::regions::RegionCensus;
+use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::text::TextPool;
@@ -162,6 +164,9 @@ pub struct Game {
     pub buildings: BuildingTable,
     pub standings: Standings,
     pub steps: StepTables,
+    pub regions: RegionCensus,
+    /// The bonus resource each kind of terrain can have.
+    pub terrain_bonuses: TerrainBonuses,
     /// The top unit on the current colony's square.
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
@@ -216,6 +221,8 @@ impl Game {
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
+            regions: RegionCensus::BLANK,
+            terrain_bonuses: [0; TERRAIN_BONUS_COUNT],
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
             job_popup_active: 0,

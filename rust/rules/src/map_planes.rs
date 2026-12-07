@@ -54,10 +54,10 @@ const NOBODY: i8 = -1;
 const NO_REGION: i16 = -1;
 
 const TERRAIN_KIND_MASK: u8 = 0x1f;
-const FIRST_FOREST: u8 = 8;
-const ARCTIC: u8 = 24;
+pub const FIRST_FOREST: u8 = 8;
+pub const ARCTIC: u8 = 24;
 const OCEAN: u8 = 25;
-const SEA_LANE: u8 = 26;
+pub const SEA_LANE: u8 = 26;
 
 /// Where a square's byte is in a plane. The original adds the column and the row's start to
 /// a 16-bit pointer without checking either, so the place is whatever those sums wrap to.
