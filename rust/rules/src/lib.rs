@@ -42,6 +42,7 @@ pub mod map_view;
 pub mod market;
 pub mod message_arguments;
 pub mod music;
+pub mod named_lines;
 pub mod nation;
 pub mod nation_words;
 pub mod nearest;

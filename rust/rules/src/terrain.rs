@@ -69,6 +69,7 @@ pub const TERRAIN_FACTS_RECORD_BYTES: usize = 16;
 pub const TERRAIN_FACTS_COUNT: usize = 29;
 /// One byte for each kind of goods a square of the terrain yields. The record has five and
 /// the lumber after them; the game reads on past those for the kinds that follow.
+pub const NAME_OFFSET: usize = 0;
 pub const YIELDS_OFFSET: usize = 7;
 
 /// What the game's files say about a kind of terrain.

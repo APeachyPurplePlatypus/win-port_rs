@@ -131,3 +131,23 @@ fn european_adjective(game: &Game, nation: i16, routine: &str) -> i16 {
     );
     game.nation_adjectives[nation as usize]
 }
+
+/// The original's `get_america_name`: the name a European power gives its land in the New
+/// World. Once independence is declared the mother country goes by the player's.
+///
+/// Panics for a nation that is no European power, whose name the original would read from
+/// beside the table.
+pub fn get_america_name(game: &Game, nation: i16) -> &[u8] {
+    let named_nation =
+        if game.header.is_independence_declared() && game.header.mother_country() == nation {
+            game.header.player_nation()
+        } else {
+            nation
+        };
+    assert!(
+        (0..i16::from(EUROPEAN_NATION_COUNT)).contains(&named_nation),
+        "get_america_name reads the land of nation {named_nation} in a table that holds \
+         {EUROPEAN_NATION_COUNT}"
+    );
+    game.nation_texts[named_nation as usize].country()
+}

@@ -38,6 +38,8 @@ pub const TRADE_AMOUNT_OFFSET: usize = 188;
 /// A second count kept in step with the first.
 pub const SOLD_AMOUNT_OFFSET: usize = 252;
 const CONTROL_OFFSET: usize = 49;
+const COUNTRY_OFFSET: usize = 24;
+const COUNTRY_BYTES: usize = 24;
 
 const BITS_PER_BYTE: i16 = 8;
 const BITS_PER_BYTE_SHIFT: u32 = 3;
@@ -73,6 +75,12 @@ pub struct NationText(pub [u8; NATION_TEXT_RECORD_BYTES]);
 
 impl NationText {
     pub const BLANK: NationText = NationText([0; NATION_TEXT_RECORD_BYTES]);
+
+    /// The name the power gives its land in the New World, in the bytes the record keeps
+    /// for it.
+    pub fn country(&self) -> &[u8] {
+        &self.0[COUNTRY_OFFSET..COUNTRY_OFFSET + COUNTRY_BYTES]
+    }
 
     pub fn control(&self) -> NationControl {
         NationControl(self.0[CONTROL_OFFSET] as i8)
