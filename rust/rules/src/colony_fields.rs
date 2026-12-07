@@ -1,16 +1,17 @@
 //! The squares around the current colony that its people work.
 
+use crate::arithmetic::magnitude;
 use crate::colony::{Colony, WORKPLACES_OFFSET};
 use crate::colony_facts::colony_map_status;
 use crate::directions::field_index;
 use crate::game::Game;
 use crate::map::on_map;
-use crate::map_planes::feature_set;
+use crate::map_planes::{feature_get, feature_set};
 use crate::record::{field_position, table_byte};
 
 const NOBODY: i8 = -1;
 /// The feature bit of land that has been paid for or taken from the tribe that claimed it.
-const CLAIM_SETTLED_FEATURE: i16 = 0x10;
+const CLAIM_SETTLED_FEATURE: u8 = 0x10;
 /// Where the colony itself is on the colony screen's map of five squares by five.
 const MIDDLE_OF_COLONY_MAP: i16 = 2;
 
@@ -35,7 +36,7 @@ pub fn set_indian(game: &mut Game, column: i16, row: i16, is_settled: bool) {
     let colony = game.colonies[game.current.colony_record];
     let x = column.wrapping_add(i16::from(colony.x()) - MIDDLE_OF_COLONY_MAP);
     let y = row.wrapping_add(i16::from(colony.y()) - MIDDLE_OF_COLONY_MAP);
-    feature_set(game, x, y, CLAIM_SETTLED_FEATURE, is_settled);
+    feature_set(game, x, y, i16::from(CLAIM_SETTLED_FEATURE), is_settled);
 }
 
 const COLONY_MAP_SIDE: i16 = 5;
@@ -94,4 +95,41 @@ pub fn colony_owns_tile(game: &Game, x: i16, y: i16) -> bool {
             colony.x().wrapping_add(*column_step as u8) == x as u8
                 && colony.y().wrapping_add(*row_step as u8) == y as u8
         })
+}
+
+/// The original's `get_indian`: whether the square at a place of the colony screen's map is
+/// land whose claim is settled. A place that is not a field never is.
+pub fn get_indian(game: &Game, column: i16, row: i16) -> bool {
+    if field_index(&game.steps, column, row) < 0 {
+        return false;
+    }
+    let colony = game.colonies[game.current.colony_record];
+    let x = column.wrapping_add(i16::from(colony.x()) - MIDDLE_OF_COLONY_MAP);
+    let y = row.wrapping_add(i16::from(colony.y()) - MIDDLE_OF_COLONY_MAP);
+    feature_get(game, x, y) & CLAIM_SETTLED_FEATURE != 0
+}
+
+/// The reaches [`on_colony_map`] knows, numbered as the original numbers them. Any other
+/// number is the widest reach.
+pub const BESIDE_THE_COLONY: i16 = 1;
+pub const AROUND_THE_COLONY: i16 = 2;
+pub const AROUND_AND_TWO_STRAIGHT: i16 = 3;
+
+/// The original's `on_colony_map`: whether a square so many columns and rows from a colony
+/// is within a reach: beside it; around it; around it and two squares straight from it; or,
+/// widest, anywhere not two or more squares away both ways.
+pub fn on_colony_map(column_distance: i16, row_distance: i16, reach: i16) -> bool {
+    let columns = magnitude(column_distance);
+    let rows = magnitude(row_distance);
+    let steps = columns.wrapping_add(rows);
+
+    let is_beside = steps <= 1;
+    let is_around = is_beside || (columns < 2 && rows < 2);
+    let is_around_or_two_straight = is_around || steps <= 2;
+    match reach {
+        BESIDE_THE_COLONY => is_beside,
+        AROUND_THE_COLONY => is_around,
+        AROUND_AND_TWO_STRAIGHT => is_around_or_two_straight,
+        _ => is_around_or_two_straight || columns < 2 || rows < 2,
+    }
 }

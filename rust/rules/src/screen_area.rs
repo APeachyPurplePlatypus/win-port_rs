@@ -6,3 +6,182 @@
 pub fn in_box(x: i16, y: i16, left: i16, top: i16, width: i16, height: i16) -> bool {
     x > left && y > top && left.wrapping_add(width) > x && top.wrapping_add(height) > y
 }
+
+/// An area of the screen by its edges, which are inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i16,
+    pub top: i16,
+    pub right: i16,
+    pub bottom: i16,
+}
+
+impl Rect {
+    fn width(&self) -> i16 {
+        self.right.wrapping_sub(self.left)
+    }
+
+    fn height(&self) -> i16 {
+        self.bottom.wrapping_sub(self.top)
+    }
+}
+
+/// The original's `InRect`: whether a point is inside an area, its edges included.
+pub fn in_rect(area: &Rect, x: i16, y: i16) -> bool {
+    (area.left..=area.right).contains(&x) && (area.top..=area.bottom).contains(&y)
+}
+
+/// The original's `rect_width_1008_d5cf`: how far an area's right edge is from its left.
+pub fn rect_width_1008_d5cf(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1010_2ea8`: how far an area's right edge is from its left.
+pub fn rect_width_1010_2ea8(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1010_ed6c`: how far an area's right edge is from its left.
+pub fn rect_width_1010_ed6c(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1020_b01f`: how far an area's right edge is from its left.
+pub fn rect_width_1020_b01f(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1030_e4e5`: how far an area's right edge is from its left.
+pub fn rect_width_1030_e4e5(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1038_8967`: how far an area's right edge is from its left.
+pub fn rect_width_1038_8967(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1038_dfbd`: how far an area's right edge is from its left.
+pub fn rect_width_1038_dfbd(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1040_44e8`: how far an area's right edge is from its left.
+pub fn rect_width_1040_44e8(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1040_a903`: how far an area's right edge is from its left.
+pub fn rect_width_1040_a903(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1048_d69b`: how far an area's right edge is from its left.
+pub fn rect_width_1048_d69b(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1048_daca`: how far an area's right edge is from its left.
+pub fn rect_width_1048_daca(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1050_830c`: how far an area's right edge is from its left.
+pub fn rect_width_1050_830c(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1058_bd2d`: how far an area's right edge is from its left.
+pub fn rect_width_1058_bd2d(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1060_63b5`: how far an area's right edge is from its left.
+pub fn rect_width_1060_63b5(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1060_8865`: how far an area's right edge is from its left.
+pub fn rect_width_1060_8865(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_width_1060_ae90`: how far an area's right edge is from its left.
+pub fn rect_width_1060_ae90(area: &Rect) -> i16 {
+    area.width()
+}
+
+/// The original's `rect_height_1008_d5ee`: how far an area's bottom edge is from its top.
+pub fn rect_height_1008_d5ee(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1010_2ec7`: how far an area's bottom edge is from its top.
+pub fn rect_height_1010_2ec7(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1010_ed8b`: how far an area's bottom edge is from its top.
+pub fn rect_height_1010_ed8b(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1020_b03e`: how far an area's bottom edge is from its top.
+pub fn rect_height_1020_b03e(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1030_e9b2`: how far an area's bottom edge is from its top.
+pub fn rect_height_1030_e9b2(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1038_8986`: how far an area's bottom edge is from its top.
+pub fn rect_height_1038_8986(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1038_dfdc`: how far an area's bottom edge is from its top.
+pub fn rect_height_1038_dfdc(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1040_aa80`: how far an area's bottom edge is from its top.
+pub fn rect_height_1040_aa80(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1048_d6ba`: how far an area's bottom edge is from its top.
+pub fn rect_height_1048_d6ba(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1048_dae9`: how far an area's bottom edge is from its top.
+pub fn rect_height_1048_dae9(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1050_832b`: how far an area's bottom edge is from its top.
+pub fn rect_height_1050_832b(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1058_bd4c`: how far an area's bottom edge is from its top.
+pub fn rect_height_1058_bd4c(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1060_63d4`: how far an area's bottom edge is from its top.
+pub fn rect_height_1060_63d4(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1060_8b0b`: how far an area's bottom edge is from its top.
+pub fn rect_height_1060_8b0b(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1060_aeaf`: how far an area's bottom edge is from its top.
+pub fn rect_height_1060_aeaf(area: &Rect) -> i16 {
+    area.height()
+}

@@ -326,6 +326,22 @@ pub fn best_building(game: &Game, building: i16) -> i16 {
     best_building
 }
 
+/// The original's `colony_building_level`: [`building_level`] for any colony: how many
+/// buildings of a line stand in it, counted from the given building up.
+pub fn colony_building_level(game: &Game, colony: i16, building: i16) -> i16 {
+    let mut standing_count: i16 = 0;
+    let mut current_building = building;
+    loop {
+        if colony_has_building(game, colony, current_building) != 0 {
+            standing_count = standing_count.wrapping_add(1);
+        }
+        current_building = greater_building(game, current_building, "colony_building_level");
+        if current_building < 0 {
+            return standing_count;
+        }
+    }
+}
+
 const SECOND_TOWN_HALL: i16 = 10;
 const MOST_TOWN_HALL_LEVELS_SHOWN: i16 = 2;
 const MAP_STATUS_WITHOUT_TOWN_HALL: i16 = 2;

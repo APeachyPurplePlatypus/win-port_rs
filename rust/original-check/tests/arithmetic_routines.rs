@@ -4,13 +4,15 @@
 //! one. Each test says which inputs that difference rules out.
 
 use colonization_rules::arithmetic::{
-    max_int_1008_ce9c, max_int_1010_e632, max_int_1018_b34f, max_int_1020_a887, max_int_1028_e350,
-    max_int_1030_ead6, max_int_1038_86a6, max_int_1038_e46c, max_int_1040_445d, max_int_1040_aab7,
-    max_int_1048_dd61, max_int_1058_c226, max_int_1060_63f4, min_int_1008_ce76, min_int_1010_e5d0,
-    min_int_1018_b329, min_int_1020_a8ad, min_int_1028_e376, min_int_1030_eb20, min_int_1038_8680,
-    min_int_1038_e446, min_int_1040_4483, min_int_1048_db44, min_int_1058_be68, min_int_1060_641a,
-    sort_16x16, swap_word_identity, xy_dist,
+    max_abs, max_int_1008_ce9c, max_int_1010_e632, max_int_1018_b34f, max_int_1020_a887,
+    max_int_1028_e350, max_int_1030_ead6, max_int_1038_86a6, max_int_1038_e46c, max_int_1040_445d,
+    max_int_1040_aab7, max_int_1048_dd61, max_int_1050_836b, max_int_1058_c226, max_int_1060_63f4,
+    min_int_1008_ce76, min_int_1010_e5d0, min_int_1018_b329, min_int_1020_a8ad, min_int_1020_e715,
+    min_int_1028_e376, min_int_1030_eb20, min_int_1038_8680, min_int_1038_e446, min_int_1040_4483,
+    min_int_1040_aadd, min_int_1048_db44, min_int_1050_91c4, min_int_1058_be68, min_int_1060_641a,
+    minimax, sort_16x16, swap_word_identity, xy_dist,
 };
+use colonization_rules::directions::bearing_adjacent;
 use original_check::assert_matches_original;
 
 /// Every number near zero, where the sign and the halving of `xy_dist` change.
@@ -97,6 +99,10 @@ two_number_routine_tests! {
     max_int_1010_e632_matches_the_original: max_int_1010_e632;
     max_int_1040_445d_matches_the_original: max_int_1040_445d;
     max_int_1060_63f4_matches_the_original: max_int_1060_63f4;
+    max_int_1050_836b_matches_the_original: max_int_1050_836b;
+    min_int_1020_e715_matches_the_original: min_int_1020_e715;
+    min_int_1040_aadd_matches_the_original: min_int_1040_aadd;
+    min_int_1050_91c4_matches_the_original: min_int_1050_91c4;
     max_int_1008_ce9c_matches_the_original: max_int_1008_ce9c;
     max_int_1038_e46c_matches_the_original: max_int_1038_e46c;
     max_int_1040_aab7_matches_the_original: max_int_1040_aab7;
@@ -259,4 +265,50 @@ fn sort_16x16_refuses_a_count_past_its_lists() {
     let mut payloads = PAYLOADS;
     let mut keys = [0; SORT_CAPACITY];
     sort_16x16(9, &mut payloads, &mut keys);
+}
+
+/// Left out: the lowest number, which has no magnitude in 16 bits and has one in the
+/// oracle's wider `int`.
+#[test]
+fn max_abs_matches_the_original() {
+    let numbers: Vec<i16> = telling_numbers()
+        .into_iter()
+        .filter(|number| *number != i16::MIN)
+        .collect();
+    assert_two_number_routine_matches("max_abs", &every_pair_of(&numbers), max_abs);
+}
+
+/// Every pair of directions, the numbers around them, and the ends of what 16 bits hold.
+///
+/// Left out: the highest and the lowest number as the second direction, whose neighbours
+/// wrap in 16 bits and do not in the oracle's wider `int`, though the same three low bits
+/// are compared either way.
+#[test]
+fn bearing_adjacent_matches_the_original() {
+    let directions: Vec<i16> = (-9..=17).chain([-32_767, 32_766]).collect();
+    assert_two_number_routine_matches(
+        "bearing_adjacent",
+        &every_pair_of(&directions),
+        |direction, other_direction| i16::from(bearing_adjacent(direction, other_direction)),
+    );
+}
+
+/// Numbers below, on, between and above bounds that lie the right way round, meet and
+/// cross, at the ends of what 16 bits hold as well.
+#[test]
+fn minimax_matches_the_original() {
+    let numbers = [i16::MIN, -32_767, -9, -2, -1, 0, 1, 2, 9, 32_766, i16::MAX];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for number in &numbers {
+        for lowest in &numbers {
+            for highest in &numbers {
+                for argument in [number, lowest, highest] {
+                    oracle_input.extend(argument.to_le_bytes());
+                }
+                ported_results.extend(minimax(*number, *lowest, *highest).to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original("minimax", &oracle_input, &ported_results);
 }

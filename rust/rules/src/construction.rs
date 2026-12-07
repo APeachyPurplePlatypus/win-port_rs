@@ -123,3 +123,26 @@ fn is_kept_as_item_under_construction(game: &Game, item: i16, building_or_kind: 
     unit_numbered_as_the_item.kind() != UnitKind::SOLDIERS
         || has_building(game, building_or_kind) == 0
 }
+
+/// The first construction item is -1, which is no item, and the last is the last unit.
+const CONSTRUCTION_ITEMS: std::ops::Range<i16> = -1..49;
+const NO_SUCH_CHOICE: i16 = -2;
+
+/// The original's `count_eligible_builds`: how many construction items the current colony
+/// may build, "nothing" among them.
+pub fn count_eligible_builds(game: &Game) -> i16 {
+    eligible_items(game).count() as i16
+}
+
+/// The original's `nth_eligible_build`: the construction item with the given number,
+/// counted from zero, among those the current colony may build; -2 when there are fewer.
+pub fn nth_eligible_build(game: &Game, number: i16) -> i16 {
+    eligible_items(game)
+        .zip(0i16..)
+        .find(|(_item, item_number)| *item_number == number)
+        .map_or(NO_SUCH_CHOICE, |(item, _item_number)| item)
+}
+
+fn eligible_items(game: &Game) -> impl Iterator<Item = i16> + '_ {
+    CONSTRUCTION_ITEMS.filter(|item| eligible_to_build(game, *item) != 0)
+}

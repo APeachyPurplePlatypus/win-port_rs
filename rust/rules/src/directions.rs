@@ -143,3 +143,13 @@ pub fn zoc_4(game: &mut Game, x: i16, y: i16, nation: i16) -> bool {
     }
     game.foreign_owner >= 0
 }
+
+const DIRECTION_MASK: i16 = 7;
+
+/// The original's `bearing_adjacent`: whether a direction is the next one round the
+/// compass, either way, from another.
+pub fn bearing_adjacent(direction: i16, other_direction: i16) -> bool {
+    let next_clockwise = other_direction.wrapping_add(1) & DIRECTION_MASK;
+    let next_anticlockwise = other_direction.wrapping_sub(1) & DIRECTION_MASK;
+    next_clockwise == direction || next_anticlockwise == direction
+}

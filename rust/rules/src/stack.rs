@@ -7,7 +7,9 @@ use crate::map_planes::terrain_is_ocean;
 use crate::unit::{Specialty, Unit, UnitKind};
 use crate::unit_chain::{move_to_bottom, next_unit, top_unit};
 use crate::unit_facts::is_ship;
-use crate::unit_type::{unit_type_byte, ATTACK_OFFSET, HAMMERS_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
+use crate::unit_type::{
+    unit_type_byte, ATTACK_OFFSET, FLAGS_OFFSET, HAMMERS_OFFSET, HOLDS_OFFSET, SIZE_OFFSET,
+};
 
 /// The tallies [`stack_check`] knows, numbered as the original numbers them. Any other
 /// number tallies nothing.
@@ -164,4 +166,27 @@ pub fn cargo_check(
             .find(|room| **room >= room_needed && **room != 0)
     };
     room_found.map_or(0, |room| i16::from(*room))
+}
+
+const CARRIED_AS_PASSENGER_FLAG: u8 = 0x40;
+const NO_UNIT: i16 = -1;
+
+/// The original's `passenger`: among a unit and those below it on its square, the unit of
+/// the highest kind whose kind is flagged as one carried as a passenger, the first of them
+/// when several are of that kind; -1 when there is none.
+pub fn passenger(game: &Game, unit_index: i16) -> i16 {
+    let mut best_unit = NO_UNIT;
+    let mut current_unit = unit_index;
+    while current_unit >= 0 {
+        let kind = game.units.records[current_unit as usize].kind();
+        let kind_flags = unit_type_byte(&game.unit_types, kind, FLAGS_OFFSET, "passenger");
+        let is_passenger = kind_flags & CARRIED_AS_PASSENGER_FLAG != 0;
+        if is_passenger
+            && (best_unit < 0 || kind.0 > game.units.records[best_unit as usize].kind().0)
+        {
+            best_unit = current_unit;
+        }
+        current_unit = next_unit(&game.units, current_unit);
+    }
+    best_unit
 }
