@@ -59,6 +59,7 @@ extern int region_build_factor(int nation, int region);
 extern void set_course_for_europe(int u);
 extern int get_voyage_delay(int u, int tile_x, int unused1);
 extern char get_field(int x, int y);
+extern int colonist_find(char colonist, int *px, int *py);
 extern void set_indian(int x, int y, int bits);
 extern void unfortify(int nation, int owner);
 extern void possibly_spot_stack(int u);
@@ -1008,6 +1009,26 @@ static void run_get_field_cases(void)
     }
 }
 
+/* Before each case the two places the routine sets hold NOT_SET.
+ * case: a field case: the colonist, two numbers not used
+ * answer: the routine's result, then the column and the row it set (16-bit each) */
+static void run_colonist_find_cases(void)
+{
+    struct surroundings_case surroundings;
+    int column;
+    int row;
+    int is_found;
+
+    while (read_field_case(&surroundings)) {
+        column = NOT_SET;
+        row = NOT_SET;
+        is_found = colonist_find((char)surroundings.arguments[0], &column, &row);
+        write_i16(is_found);
+        write_i16(column);
+        write_i16(row);
+    }
+}
+
 /* case: a field case: the column, the row, whether the claim is settled
  * answer: the small map's part of the feature plane */
 static void run_set_indian_cases(void)
@@ -1126,6 +1147,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "set_course_for_europe", run_set_course_for_europe_cases },
     { "get_voyage_delay", run_get_voyage_delay_cases },
     { "get_field", run_get_field_cases },
+    { "colonist_find", run_colonist_find_cases },
     { "set_indian", run_set_indian_cases },
     { "possibly_spot_stack", run_possibly_spot_stack_cases },
     { "unfortify", run_unfortify_cases },

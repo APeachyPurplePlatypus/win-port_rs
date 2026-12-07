@@ -27,6 +27,8 @@ pub const BUILDING_BITS_OFFSET: usize = 132;
 pub const CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;
 /// One byte per European power, non-zero for a power that has seen the colony.
+/// One 16-bit amount per kind of goods.
+pub const STOCK_OFFSET: usize = 154;
 pub const POPULATION_SEEN_OFFSET: usize = 186;
 const BELLS_OFFSET: usize = 194;
 const BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;

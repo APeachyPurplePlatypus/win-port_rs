@@ -44,3 +44,14 @@ pub fn possibly_spot_stack(game: &mut Game, unit_index: i16) {
         }
     }
 }
+
+/// The original's `additional_spotting`: sets flags on a unit and on every unit below it on
+/// its square. Only the low byte of the flags is kept.
+pub fn additional_spotting(units: &mut UnitTable, unit_index: i16, flags: i16) {
+    let mut current_unit = unit_index;
+    while current_unit >= 0 {
+        let position = field_position::<Unit>(current_unit, OWNER_AND_FLAGS_OFFSET);
+        *table_byte_mut(&mut units.records, position, "additional_spotting") |= flags as u8;
+        current_unit = next_unit(units, current_unit);
+    }
+}

@@ -1,14 +1,41 @@
 //! What a colonist's speciality says about it.
 
+use crate::game::Game;
+use crate::record::{field_position, table_i16, Record};
+
+pub const SPECIALTY_RECORD_BYTES: usize = 8;
+pub const SPECIALTY_COUNT: usize = 28;
+
+const NAME_OFFSET: usize = 0;
+pub const SCHOOL_OFFSET: usize = 4;
+
+/// What the game's files say of a speciality: its name, and the school that teaches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Specialty(pub [u8; SPECIALTY_RECORD_BYTES]);
+
+impl Record for Specialty {
+    const BYTE_COUNT: usize = SPECIALTY_RECORD_BYTES;
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Specialty {
+    pub const BLANK: Specialty = Specialty([0; SPECIALTY_RECORD_BYTES]);
+}
+
+pub type SpecialtyTable = [Specialty; SPECIALTY_COUNT];
+
 pub const COLONIST: i16 = 19;
 const PIONEER: i16 = 20;
 pub const SOLDIER: i16 = 21;
 const SCOUT: i16 = 22;
 pub const DRAGOON: i16 = 23;
-const MISSIONARY: i16 = 24;
-const INDENTURED_SERVANT: i16 = 25;
+pub const MISSIONARY: i16 = 24;
+pub const INDENTURED_SERVANT: i16 = 25;
 const CRIMINAL: i16 = 26;
-const CONVERT: i16 = 27;
+pub const CONVERT: i16 = 27;
 /// A second number for a plain colonist, given to some recruits on the docks.
 pub const COLONIST_FROM_DOCKS: i16 = 28;
 
@@ -55,4 +82,10 @@ pub fn job_index(specialty: i16) -> i16 {
     } else {
         specialty
     }
+}
+
+/// The original's `job_name`: the text number of a speciality's name.
+pub fn job_name(game: &Game, specialty: i16) -> i16 {
+    let position = field_position::<Specialty>(job_index(specialty), NAME_OFFSET);
+    table_i16(&game.specialties, position, "job_name")
 }

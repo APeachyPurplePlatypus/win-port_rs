@@ -1,7 +1,7 @@
 //! The routines that read and change the map's four planes, and routines about the units and
 //! the places on the map, give the same results as the original ones.
 
-use colonization_rules::colony_fields::{get_field, set_indian};
+use colonization_rules::colony_fields::{colonist_find, get_field, set_indian};
 use colonization_rules::current::set_tribe;
 use colonization_rules::directions::{
     field_index, in_view, water_access, which_move, zoc_4, StepTables,
@@ -2111,6 +2111,46 @@ fn get_field_matches_the_original() {
         ported_results.push(get_field(&case.game(), column, row) as u8);
     }
     assert_matches_original("get_field", &oracle_input, &ported_results);
+}
+
+/// Every colonist who works a field, the numbers between them that work none, and nobody,
+/// whom the places that are not fields name as well; with both sets of steps, in a colony
+/// where each field has its own worker and in one where every field names the same two.
+#[test]
+fn colonist_find_matches_the_original() {
+    const NOT_USED: i16 = 0;
+
+    let workers_of_two: [i8; FIELD_COUNT] = std::array::from_fn(|field| 7 + (field % 2) as i8);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for steps in step_tables() {
+        for workers in [FieldCase::workers(), workers_of_two] {
+            for colonist in -6..=55 {
+                let case = FieldCase {
+                    surroundings: SurroundingsCase {
+                        steps,
+                        continents: small_map_continents(),
+                        arguments: [colonist, NOT_USED, NOT_USED],
+                    },
+                    colony_square: (3, 3),
+                };
+                let mut case_input = case.oracle_input();
+                let workers_start = case_input.len() - FIELD_COUNT;
+                let mut game = case.game();
+                for (field, worker) in workers.into_iter().enumerate() {
+                    case_input[workers_start + field] = worker as u8;
+                    game.colonies[CURRENT_COLONY].0[COLONY_WORKPLACES_OFFSET + field] =
+                        worker as u8;
+                }
+                oracle_input.extend(case_input);
+                let place = colonist_find(&game, colonist as i8);
+                let (column, row) = place.unwrap_or((NOT_SET, NOT_SET));
+                let is_found = i16::from(place.is_some());
+                extend_with_i16s(&mut ported_results, &[is_found, column, row]);
+            }
+        }
+    }
+    assert_matches_original("colonist_find", &oracle_input, &ported_results);
 }
 
 /// The colony in the middle of the small map, by its edge and in two of its corners, each

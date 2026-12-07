@@ -35,3 +35,20 @@ pub fn set_indian(game: &mut Game, column: i16, row: i16, is_settled: bool) {
     let y = row.wrapping_add(i16::from(colony.y()) - MIDDLE_OF_COLONY_MAP);
     feature_set(game, x, y, CLAIM_SETTLED_FEATURE, is_settled);
 }
+
+const COLONY_MAP_SIDE: i16 = 5;
+
+/// The original's `colonist_find`: the place of the colony screen's map that names a
+/// colonist as its worker, the last such place in reading order when several do. Asked
+/// about nobody, it finds the places that are not fields as well as the fields left idle.
+pub fn colonist_find(game: &Game, colonist: i8) -> Option<(i16, i16)> {
+    let mut last_place = None;
+    for row in 0..COLONY_MAP_SIDE {
+        for column in 0..COLONY_MAP_SIDE {
+            if get_field(game, column, row) == colonist {
+                last_place = Some((column, row));
+            }
+        }
+    }
+    last_place
+}
