@@ -2,8 +2,9 @@
 
 use crate::game::Game;
 use crate::record::{field_position, table_byte, table_byte_mut, write_table_i16, Record};
-use crate::unit::{Unit, ROUTE_OFFSET};
+use crate::unit::{Orders, Unit, ROUTE_OFFSET};
 use crate::unit_table::UnitTable;
+use crate::unit_type::{unit_type_byte, HOLDS_OFFSET};
 
 pub const ROUTE_RECORD_BYTES: usize = 74;
 pub const ROUTE_TABLE_CAPACITY: usize = 12;
@@ -194,4 +195,49 @@ pub fn set_order(game: &mut Game, order: i16, goods: i16) {
     } else {
         (*shared_byte & HIGH_HALF_MASK) | (goods as u8 & LOW_HALF_MASK)
     };
+}
+
+const NO_ROUTE: i16 = 0;
+const FIRST_STOP: i16 = 0;
+
+/// The original's `route_remove`: removes a trade route. Ships and wagon trains of the
+/// nation on turn that follow it are taken off it, the routes after it move down one
+/// place, and the count of routes comes down.
+pub fn route_remove(game: &mut Game, route: i16) {
+    for unit_index in 0..game.header.unit_count() {
+        let unit = game.units.records[unit_index as usize];
+        let is_of_nation_on_turn = unit.owner_nation() == game.header.turn_nation() as u8;
+        let is_carrier =
+            unit_type_byte(&game.unit_types, unit.kind(), HOLDS_OFFSET, "route_remove") > 0;
+        if !is_of_nation_on_turn || !is_carrier {
+            continue;
+        }
+        let route_of_unit = get_unit_route(&game.units, unit_index);
+        if route_of_unit == route {
+            set_unit_route(&mut game.units, unit_index, NO_ROUTE);
+            set_unit_dest(&mut game.units, unit_index, FIRST_STOP);
+            let unit = &mut game.units.records[unit_index as usize];
+            if unit.orders() == Orders::TRADE_ROUTE {
+                unit.set_orders(Orders::NONE);
+            }
+        } else if route_of_unit > route {
+            // BUG(1995) B28: the lowered route number is written as the unit's stop, and
+            // the unit keeps its old route number.
+            set_unit_dest(&mut game.units, unit_index, route_of_unit - 1);
+        }
+    }
+    close_gap_in_routes(game, route);
+}
+
+fn close_gap_in_routes(game: &mut Game, removed_route: i16) {
+    let route_count = game.header.trade_route_count();
+    let last_route = route_count.wrapping_sub(1);
+    for route in removed_route..last_route {
+        assert!(
+            (0..ROUTE_TABLE_CAPACITY as i16 - 1).contains(&route),
+            "route_remove: route {route} or the one after it is outside the table of routes"
+        );
+        game.routes[route as usize] = game.routes[route as usize + 1];
+    }
+    game.header.set_trade_route_count(last_route);
 }

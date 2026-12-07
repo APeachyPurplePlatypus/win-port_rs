@@ -102,7 +102,30 @@ static void run_nth_in_chain_cases(void)
         write_i16(nth_in_chain(stacks.start, stacks.wanted));
 }
 
+/* case: for each of the first CHAINED_UNIT_COUNT units its two links, then the two units
+ *       (16-bit each)
+ * answer: the two links of each of those units (16-bit each) */
+static void run_unit_swap_links_cases(void)
+{
+    i16 links[CHAINED_UNIT_COUNT][2];
+    i16 swapped[2];
+    int unit;
+
+    while (read_exactly(links, sizeof links) && read_exactly(swapped, sizeof swapped)) {
+        for (unit = 0; unit < CHAINED_UNIT_COUNT; unit++) {
+            g_units[unit].link = links[unit][0];
+            g_units[unit].link2 = links[unit][1];
+        }
+        unit_swap_links(swapped[0], swapped[1]);
+        for (unit = 0; unit < CHAINED_UNIT_COUNT; unit++) {
+            write_i16(g_units[unit].link);
+            write_i16(g_units[unit].link2);
+        }
+    }
+}
+
 const struct oracle_runner unit_chain_runners[] = {
+    { "unit_swap_links", run_unit_swap_links_cases },
     { "unit_chain_count", run_unit_chain_count_cases },
     { "count_units_of_type", run_count_units_of_type_cases },
     { "nth_in_chain", run_nth_in_chain_cases },

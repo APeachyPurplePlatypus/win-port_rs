@@ -6,3 +6,4 @@ is_colonist
 unit_chain_count
 count_units_of_type
 nth_in_chain
+unit_swap_links

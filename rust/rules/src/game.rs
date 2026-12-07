@@ -27,6 +27,7 @@ use crate::regions::RegionCensus;
 use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
+use crate::strategy::{Plan, StrategyTable, STRATEGY_COUNT};
 use crate::text::TextPool;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
@@ -43,6 +44,7 @@ const PLAYER_NATION_OFFSET: usize = 24;
 const SETTLEMENT_COUNT_OFFSET: usize = 26;
 const UNIT_COUNT_OFFSET: usize = 28;
 const COLONY_COUNT_OFFSET: usize = 30;
+const TRADE_ROUTE_COUNT_OFFSET: usize = 32;
 const IS_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
 const DIFFICULTY_OFFSET: usize = 38;
 const MOTHER_COUNTRY_OFFSET: usize = 82;
@@ -116,6 +118,14 @@ impl GameHeader {
         self.0[DIFFICULTY_OFFSET]
     }
 
+    pub fn trade_route_count(&self) -> i16 {
+        read_i16(&self.0, TRADE_ROUTE_COUNT_OFFSET)
+    }
+
+    pub fn set_trade_route_count(&mut self, trade_route_count: i16) {
+        write_i16(&mut self.0, TRADE_ROUTE_COUNT_OFFSET, trade_route_count);
+    }
+
     /// The nation whose crown the player's colonies belong to.
     pub fn mother_country(&self) -> i16 {
         read_i16(&self.0, MOTHER_COUNTRY_OFFSET)
@@ -168,6 +178,7 @@ pub struct Game {
     pub buildings: BuildingTable,
     pub specialties: SpecialtyTable,
     pub fathers: FatherTable,
+    pub strategies: StrategyTable,
     /// The colour each European power's units and colonies are drawn in.
     pub nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
     pub view: MapView,
@@ -235,6 +246,7 @@ impl Game {
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],
             fathers: [Father::BLANK; FATHER_COUNT],
+            strategies: [Plan::BLANK; STRATEGY_COUNT],
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
             view: MapView::BLANK,
             standings: Standings::BLANK,

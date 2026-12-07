@@ -84,3 +84,4 @@ scan_for_terrain
 adjacent_foreign_owner
 zoc_2
 colony_tile_nibble
+valid_port

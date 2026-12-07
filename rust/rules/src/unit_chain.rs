@@ -159,11 +159,15 @@ pub fn move_to_bottom(game: &mut Game, unit_index: i16) {
     moved_unit.set_position(unit.x(), unit.y());
 }
 
+/// A unit and the units below it on its square, from the unit down.
+fn units_from_down(units: &UnitTable, unit_index: i16) -> impl Iterator<Item = i16> + '_ {
+    std::iter::successors(Some(unit_index), |unit| Some(next_unit(units, *unit)))
+        .take_while(|unit| *unit >= 0)
+}
+
 /// The units on a unit's square, from the top down.
 fn units_on_square_of(units: &UnitTable, unit_index: i16) -> impl Iterator<Item = i16> + '_ {
-    let top = top_unit(units, unit_index);
-    std::iter::successors(Some(top), |unit| Some(next_unit(units, *unit)))
-        .take_while(|unit| *unit >= 0)
+    units_from_down(units, top_unit(units, unit_index))
 }
 
 /// The original's `unit_chain_count`: how many units stand on a unit's square.
@@ -185,4 +189,44 @@ pub fn nth_in_chain(units: &UnitTable, unit_index: i16, number: i16) -> i16 {
         .zip(0i16..)
         .find(|(_unit, number_from_top)| *number_from_top == number)
         .map_or(NO_UNIT, |(unit, _number_from_top)| unit)
+}
+
+/// The original's `unit_swap_links`: has two units change places among the units of their
+/// squares, as far as their own links say: the upper of two neighbours goes below the
+/// lower, and any other two exchange their links. The links of the units around them are
+/// left as they were.
+pub fn unit_swap_links(units: &mut UnitTable, unit_index: i16, other_index: i16) {
+    assert!(
+        unit_index >= 0 && other_index >= 0,
+        "unit_swap_links: unit {unit_index} or {other_index} is before the table of units"
+    );
+    let is_unit_at_or_below_other =
+        units_from_down(units, other_index).any(|unit| unit == unit_index);
+    let (first, second) = if is_unit_at_or_below_other {
+        (other_index, unit_index)
+    } else {
+        (unit_index, other_index)
+    };
+    let first_unit = units.records[first as usize];
+    let second_unit = units.records[second as usize];
+    let is_second_right_below_first = first_unit.unit_below() == second;
+    let (first_above, first_below, second_above, second_below) = if is_second_right_below_first {
+        (
+            second,
+            second_unit.unit_below(),
+            first_unit.unit_above(),
+            first,
+        )
+    } else {
+        (
+            second_unit.unit_above(),
+            second_unit.unit_below(),
+            first_unit.unit_above(),
+            first_unit.unit_below(),
+        )
+    };
+    units.records[first as usize].set_unit_above(first_above);
+    units.records[first as usize].set_unit_below(first_below);
+    units.records[second as usize].set_unit_above(second_above);
+    units.records[second as usize].set_unit_below(second_below);
 }
