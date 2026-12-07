@@ -67,9 +67,13 @@ pub fn terrain_tile_index(terrain: i16) -> i8 {
 
 pub const TERRAIN_FACTS_RECORD_BYTES: usize = 16;
 pub const TERRAIN_FACTS_COUNT: usize = 29;
+pub const NAME_OFFSET: usize = 0;
+pub const MOVEMENT_OFFSET: usize = 2;
+pub const DEFENCE_OFFSET: usize = 3;
+pub const WORK_TURNS_OFFSET: usize = 4;
+pub const VALUE_OFFSET: usize = 5;
 /// One byte for each kind of goods a square of the terrain yields. The record has five and
 /// the lumber after them; the game reads on past those for the kinds that follow.
-pub const NAME_OFFSET: usize = 0;
 pub const YIELDS_OFFSET: usize = 7;
 
 /// What the game's files say about a kind of terrain.
@@ -81,6 +85,12 @@ impl Record for TerrainFacts {
 
     fn bytes(&self) -> &[u8] {
         &self.0
+    }
+}
+
+impl AsMut<[u8]> for TerrainFacts {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
     }
 }
 
