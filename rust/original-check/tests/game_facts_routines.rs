@@ -7,14 +7,17 @@ use colonization_rules::calendar::century;
 use colonization_rules::colonist::{job_name, SPECIALTY_COUNT, SPECIALTY_RECORD_BYTES};
 use colonization_rules::colony_people::arm_indians;
 use colonization_rules::diplomacy::{set_treaty, treaty_off, treaty_on};
+use colonization_rules::fathers::{avail_of_father, Father, FATHER_COUNT};
 use colonization_rules::game::{Game, PendingLandUse};
 use colonization_rules::icon::pick_ship_in_chain;
-use colonization_rules::independence::freedom_level;
+use colonization_rules::independence::{freedom_level, revolution_setup};
 use colonization_rules::job_choice::job_available;
+use colonization_rules::map_view::{on_screen, MapView};
 use colonization_rules::nation::{set_father, NationControl, NationTable, NATION_RECORD_BYTES};
 use colonization_rules::route::{
     get_order, new_dest, orders_pointer, set_dest, set_num_orders, set_route, StopOrders,
 };
+use colonization_rules::screen_area::in_box;
 use colonization_rules::sighting::additional_spotting;
 use colonization_rules::terrain::terrain_type;
 use colonization_rules::treasury::{add_gold, subtract_gold};
@@ -990,4 +993,164 @@ fn job_available_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[availability as i16]);
     }
     assert_matches_original("job_available", &oracle_input, &ported_results);
+}
+
+/// Points before, on, inside and past each edge of four areas: one of some size, one with
+/// no width or height, one whose height is below nothing, and one whose far edge is the
+/// largest number.
+///
+/// Left out: areas whose far edge would pass 16 bits, where the oracle's wider `int`
+/// decides differently.
+#[test]
+fn in_box_matches_the_original() {
+    const AREAS: [[i16; 4]; 4] = [
+        [2, 3, 6, 4],
+        [5, 5, 0, 0],
+        [-3, 2, 9, -1],
+        [32_760, 1, 7, 6],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for [left, top, width, height] in AREAS {
+        let columns = (left - 1..=left + 1).chain(left + width - 1..=left + width);
+        for x in columns.chain([i16::MIN, i16::MAX]) {
+            let rows = (top - 1..=top + 1).chain(top + height - 1..=top + height);
+            for y in rows.chain([i16::MIN, i16::MAX]) {
+                extend_with_i16s(&mut oracle_input, &[x, y, left, top, width, height]);
+                ported_results.push(u8::from(in_box(x, y, left, top, width, height)));
+            }
+        }
+    }
+    assert_matches_original("InBox", &oracle_input, &ported_results);
+}
+
+/// Every square from before to past each edge of four views: one of some size, one of a
+/// single square, one whose last column and row come before its first, and one that
+/// starts below nothing.
+#[test]
+fn on_screen_matches_the_original() {
+    const VIEWS: [MapView; 4] = [
+        MapView {
+            first_column: 2,
+            last_column: 9,
+            first_row: 3,
+            last_row: 7,
+        },
+        MapView {
+            first_column: 5,
+            last_column: 5,
+            first_row: 6,
+            last_row: 6,
+        },
+        MapView {
+            first_column: 9,
+            last_column: 2,
+            first_row: 7,
+            last_row: 3,
+        },
+        MapView {
+            first_column: -3,
+            last_column: 3,
+            first_row: -2,
+            last_row: 2,
+        },
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for view in VIEWS {
+        for y in -4..=11 {
+            for x in -4..=11 {
+                let bounds = [
+                    view.first_column,
+                    view.last_column,
+                    view.first_row,
+                    view.last_row,
+                ];
+                extend_with_i16s(&mut oracle_input, &bounds);
+                extend_with_i16s(&mut oracle_input, &[x, y]);
+                ported_results.push(u8::from(on_screen(&view, x, y)));
+            }
+        }
+    }
+    assert_matches_original("on_screen", &oracle_input, &ported_results);
+}
+
+/// Each European nation as the mother country, with two sets of colours.
+///
+/// Left out: a mother country that is no European nation, which the port refuses.
+#[test]
+fn revolution_setup_matches_the_original() {
+    const HEADER_MOTHER_COUNTRY_OFFSET: usize = 82;
+    const COLOURS: [[u8; EUROPEAN_NATION_COUNT]; 2] = [[1, 2, 3, 4], [14, 0, 255, 14]];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for colours in COLOURS {
+        for mother_country in 0..EUROPEAN_NATION_COUNT as i16 {
+            extend_with_i16s(&mut oracle_input, &[mother_country]);
+            oracle_input.extend(colours);
+            let mut game = Game::blank();
+            game.nation_colours = colours;
+            set_header_i16(&mut game, HEADER_MOTHER_COUNTRY_OFFSET, mother_country);
+            revolution_setup(&mut game);
+            ported_results.extend(game.nation_colours);
+        }
+    }
+    assert_matches_original("revolution_setup", &oracle_input, &ported_results);
+}
+
+/// Each European nation and two native ones, with none, some and all of the founding
+/// fathers, asked about every category the table holds, one it does not, and one whose low
+/// byte is a category's, in a year of each century and the first year of the second and
+/// third. The table gives each father a category by its number and a weight of nothing in
+/// one century of three.
+#[test]
+fn avail_of_father_matches_the_original() {
+    const FATHER_CATEGORY_OFFSET: usize = 2;
+    const FATHER_WEIGHTS_OFFSET: usize = 3;
+    const CENTURY_COUNT: usize = 3;
+    const CATEGORY_COUNT: usize = 5;
+    const NATION_FATHER_BITS_OFFSET: usize = 7;
+    const FATHER_BITS: [[u8; 4]; 3] = [[0; 4], [0x55, 0xaa, 0x0f, 0x01], [0xff; 4]];
+    const YEARS: [i16; 5] = [1500, 1600, 1650, 1700, 1800];
+
+    let mut game = Game::blank();
+    for (number, father) in game.fathers.iter_mut().enumerate() {
+        *father = Father::BLANK;
+        father.0[FATHER_CATEGORY_OFFSET] = (number % CATEGORY_COUNT) as u8;
+        for century in 0..CENTURY_COUNT {
+            let weight = if (number + century).is_multiple_of(3) {
+                0
+            } else {
+                (number + century + 1) as u8
+            };
+            father.0[FATHER_WEIGHTS_OFFSET + century] = weight;
+        }
+    }
+    let father_table: Vec<u8> = game.fathers.iter().flat_map(|father| father.0).collect();
+    assert_eq!(father_table.len(), FATHER_COUNT * 6);
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for father_bits in FATHER_BITS {
+        for nation in 0..6 {
+            if (nation as usize) < EUROPEAN_NATION_COUNT {
+                game.nations[nation as usize].0[NATION_FATHER_BITS_OFFSET..][..4]
+                    .copy_from_slice(&father_bits);
+            }
+            for year in YEARS {
+                set_header_i16(&mut game, HEADER_YEAR_OFFSET, year);
+                for category in (-1..=CATEGORY_COUNT as i16).chain([0x102]) {
+                    extend_with_i16s(&mut oracle_input, &[nation, category, year]);
+                    oracle_input.extend(father_bits);
+                    oracle_input.extend(&father_table);
+                    let available = avail_of_father(&game, nation, category);
+                    extend_with_i16s(&mut ported_results, &[available]);
+                }
+            }
+        }
+    }
+    assert_matches_original("avail_of_father", &oracle_input, &ported_results);
 }

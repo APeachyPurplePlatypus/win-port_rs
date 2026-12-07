@@ -1,4 +1,5 @@
-//! How many liberty bells a nation needs for its next founding father.
+//! How many liberty bells a nation needs for its next founding father, and what declaring
+//! independence sets up.
 
 use crate::game::Game;
 use crate::nation::{is_played_by_a_person, Nation, FATHER_COUNT_OFFSET};
@@ -49,4 +50,18 @@ pub fn freedom_level(game: &Game, nation: i16) -> i16 {
     } else {
         bells_for_next_father
     }
+}
+
+const COLOUR_OF_THE_CROWN: u8 = 14;
+
+/// The original's `revolution_setup`: gives the mother country the colour its forces are
+/// drawn in during the war of independence.
+pub fn revolution_setup(game: &mut Game) {
+    let mother_country = game.header.mother_country();
+    assert!(
+        (0..game.nation_colours.len() as i16).contains(&mother_country),
+        "revolution_setup colours nation {mother_country} of a table that holds {}",
+        game.nation_colours.len()
+    );
+    game.nation_colours[mother_country as usize] = COLOUR_OF_THE_CROWN;
 }

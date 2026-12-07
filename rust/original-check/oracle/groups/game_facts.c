@@ -21,8 +21,16 @@ extern void additional_spotting(int u, int bits);
 extern int job_name(int spec);
 extern int job_available(int job);
 
-/* A table the generated list of globals lacks. */
+extern int InBox(int x, int y, int rx, int ry, int rw, int rh);
+extern int on_screen(int x, int y);
+extern void revolution_setup(void);
+extern int avail_of_father(int nation, int cat);
+
+#define FATHER_COUNT 25
+
+/* Tables the generated list of globals lacks. */
 __attribute__((weak)) SpecRec g_spec_recs[28];
+__attribute__((weak)) Father g_fathers[FATHER_COUNT];
 
 /* case: the nation, the level of difficulty, the year, the game's flags, the fathers the
  *       nation has, then who controls each European nation (16-bit each)
@@ -330,6 +338,68 @@ static void run_job_available_cases(void)
     }
 }
 
+/* case: the point's column and row, then the area's corner, width and height (16-bit each)
+ * answer: one byte of truth */
+static void run_InBox_cases(void)
+{
+    i16 arguments[6];
+
+    while (read_exactly(arguments, sizeof arguments))
+        write_truth(InBox(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4],
+                          arguments[5]));
+}
+
+/* case: the first and last column shown, the first and last row shown, the square's column
+ *       and row (16-bit each)
+ * answer: one byte of truth */
+static void run_on_screen_cases(void)
+{
+    i16 arguments[6];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_view_x0 = arguments[0];
+        g_view_x1 = arguments[1];
+        g_view_y0 = arguments[2];
+        g_view_y1 = arguments[3];
+        write_truth(on_screen(arguments[4], arguments[5]));
+    }
+}
+
+/* case: the mother country (16-bit), then each European nation's colour (one byte each)
+ * answer: each European nation's colour afterwards */
+static void run_revolution_setup_cases(void)
+{
+    i16 mother_country;
+
+    while (read_exactly(&mother_country, sizeof mother_country)
+           && read_exactly(g_nation_colour, EUROPEAN_NATION_COUNT)) {
+        g_game.mother_country_idx = mother_country;
+        revolution_setup();
+        write_exactly(g_nation_colour, EUROPEAN_NATION_COUNT);
+    }
+}
+
+#define FATHER_BIT_BYTES 4
+
+/* case: the nation, the category, the year (16-bit each), the bytes of the nation's
+ *       founding fathers when it is a European one, then every byte of the table of
+ *       founding fathers
+ * answer: the routine's result (16-bit) */
+static void run_avail_of_father_cases(void)
+{
+    i16 arguments[3];
+    unsigned char father_bits[FATHER_BIT_BYTES];
+
+    while (read_exactly(arguments, sizeof arguments)
+           && read_exactly(father_bits, sizeof father_bits)
+           && read_exactly(g_fathers, FATHER_COUNT * sizeof(Father))) {
+        g_game.year = arguments[2];
+        if (arguments[0] >= 0 && arguments[0] < EUROPEAN_NATION_COUNT)
+            __builtin_memcpy(g_nations[arguments[0]].father_bits, father_bits, FATHER_BIT_BYTES);
+        write_i16(avail_of_father(arguments[0], arguments[1]));
+    }
+}
+
 /* case: a map square's terrain byte, as the int the routine takes (16-bit)
  * answer: the routine's result (16-bit) */
 static void run_terrain_type_cases(void)
@@ -448,6 +518,10 @@ const struct oracle_runner game_facts_runners[] = {
     { "additional_spotting", run_additional_spotting_cases },
     { "job_name", run_job_name_cases },
     { "job_available", run_job_available_cases },
+    { "InBox", run_InBox_cases },
+    { "on_screen", run_on_screen_cases },
+    { "revolution_setup", run_revolution_setup_cases },
+    { "avail_of_father", run_avail_of_father_cases },
     { "terrain_type", run_terrain_type_cases },
     { "arm_indians", run_arm_indians_cases },
     { "free_galleon", run_free_galleon_cases },

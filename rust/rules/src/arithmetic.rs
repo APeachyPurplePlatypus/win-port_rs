@@ -85,6 +85,36 @@ pub fn max_int_1010_e632(first: i16, second: i16) -> i16 {
     larger_of(first, second)
 }
 
+/// The original's `max_int_1008_ce9c`: the larger of two numbers.
+pub fn max_int_1008_ce9c(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1038_e46c`: the larger of two numbers.
+pub fn max_int_1038_e46c(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1040_aab7`: the larger of two numbers.
+pub fn max_int_1040_aab7(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `max_int_1058_c226`: the larger of two numbers.
+pub fn max_int_1058_c226(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `min_int_1008_ce76`: the smaller of two numbers.
+pub fn min_int_1008_ce76(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1060_641a`: the smaller of two numbers.
+pub fn min_int_1060_641a(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
 /// The original's `max_int_1040_445d`: the larger of two numbers.
 pub fn max_int_1040_445d(first: i16, second: i16) -> i16 {
     larger_of(first, second)
