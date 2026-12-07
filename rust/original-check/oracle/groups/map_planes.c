@@ -60,6 +60,8 @@ extern void set_course_for_europe(int u);
 extern int get_voyage_delay(int u, int tile_x, int unused1);
 extern char get_field(int x, int y);
 extern int colonist_find(char colonist, int *px, int *py);
+extern int colony_owns_tile(int x, int y);
+extern int eligible_to_build(int item);
 extern void set_indian(int x, int y, int bits);
 extern void unfortify(int nation, int owner);
 extern void possibly_spot_stack(int u);
@@ -1029,6 +1031,99 @@ static void run_colonist_find_cases(void)
     }
 }
 
+#define BUILDING_COUNT 42
+#define CONSTRUCTION_ITEM_COUNT 49
+#define MAP_STATUS_COUNT 4
+#define BUILDING_BYTE_COUNT 6
+#define SECOND_TOWN_HALL 10
+#define THIRD_TOWN_HALL 11
+#define NO_BUILDING (-1)
+
+/* What follows the surroundings case in both cases about what a colony builds and reaches. */
+struct construction_site {
+    unsigned char x;
+    unsigned char y;
+    signed char population;
+    unsigned char status;
+    unsigned char nation;
+    signed char item_under_construction;
+    unsigned char warehouse_level;
+    unsigned char first_father_byte;
+    unsigned char buildings[BUILDING_BYTE_COUNT];
+    unsigned char fields_reached[MAP_STATUS_COUNT];
+    signed char least_population;
+    signed char lesser_building;
+    unsigned char kind_of_unit_numbered_as_item;
+    unsigned char unused;
+};
+
+/* Colony CURRENT_COLONY is current and every byte of it that the site does not give is
+ * zero. No building is built up from or into another, but the second town hall into the
+ * third. The site's least population and lesser building are those of the building `item`
+ * is, when it is one, and the unit whose number is `item` is of the site's kind, when
+ * `item` is a construction item. Of the owner's founding fathers the site gives the first
+ * byte, and the rest are none. */
+static int read_construction_case(struct surroundings_case *surroundings, int item_is_given)
+{
+    struct construction_site site;
+    Colony *colony = &g_colonies[CURRENT_COLONY];
+    int building;
+    int item;
+
+    if (!(read_surroundings_case(surroundings) && read_exactly(&site, sizeof site)))
+        return 0;
+    __builtin_memset(colony, 0, sizeof *colony);
+    g_cur_colony_idx = CURRENT_COLONY;
+    g_cur_colony_rec = colony;
+    colony->x = site.x;
+    colony->y = site.y;
+    colony->pop = site.population;
+    colony->status = site.status;
+    colony->nation = site.nation;
+    colony->item = site.item_under_construction;
+    colony->warehouses = site.warehouse_level;
+    __builtin_memcpy(colony->flags, site.buildings, BUILDING_BYTE_COUNT);
+    __builtin_memcpy(g_ring_tile_count, site.fields_reached, MAP_STATUS_COUNT);
+    for (building = 0; building < BUILDING_COUNT; building++) {
+        g_buildings[building].min_pop = 0;
+        g_buildings[building].prev_level = NO_BUILDING;
+        g_buildings[building].next_level = NO_BUILDING;
+    }
+    g_buildings[SECOND_TOWN_HALL].next_level = THIRD_TOWN_HALL;
+    if (site.nation < EUROPEAN_NATION_COUNT) {
+        __builtin_memset(g_nations[site.nation].father_bits, 0, FATHER_BYTES);
+        g_nations[site.nation].father_bits[0] = site.first_father_byte;
+    }
+    item = item_is_given ? surroundings->arguments[0] : NO_BUILDING;
+    if (item >= 0 && item < BUILDING_COUNT) {
+        g_buildings[item].min_pop = site.least_population;
+        g_buildings[item].prev_level = site.lesser_building;
+    }
+    if (item >= 0 && item < CONSTRUCTION_ITEM_COUNT)
+        g_units[item].type = site.kind_of_unit_numbered_as_item;
+    return 1;
+}
+
+/* case: a construction case: the column, the row, one number not used
+ * answer: one byte of truth */
+static void run_colony_owns_tile_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_construction_case(&surroundings, 0))
+        write_truth(colony_owns_tile(surroundings.arguments[0], surroundings.arguments[1]));
+}
+
+/* case: a construction case: the item, two numbers not used
+ * answer: the routine's result (16-bit) */
+static void run_eligible_to_build_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_construction_case(&surroundings, 1))
+        write_i16(eligible_to_build(surroundings.arguments[0]));
+}
+
 /* case: a field case: the column, the row, whether the claim is settled
  * answer: the small map's part of the feature plane */
 static void run_set_indian_cases(void)
@@ -1148,6 +1243,8 @@ const struct oracle_runner map_planes_runners[] = {
     { "get_voyage_delay", run_get_voyage_delay_cases },
     { "get_field", run_get_field_cases },
     { "colonist_find", run_colonist_find_cases },
+    { "colony_owns_tile", run_colony_owns_tile_cases },
+    { "eligible_to_build", run_eligible_to_build_cases },
     { "set_indian", run_set_indian_cases },
     { "possibly_spot_stack", run_possibly_spot_stack_cases },
     { "unfortify", run_unfortify_cases },

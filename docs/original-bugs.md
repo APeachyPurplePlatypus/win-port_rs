@@ -52,6 +52,7 @@ Game rules:
 | B16 | `colony_plan` | A teacher is paid for at a different price from the one checked; a promotion reads a stale loop variable; one score reads eight bytes before the goods-value table. |
 | B17 | `plan_move` | A centre-square bonus is tested against the map corner; a coast test reads an unset variable; a cargo amount is computed and then replaced; the missionary influence term is overwritten. |
 | B18 | `perform_orders_road` | The native alarm for building near a village is tripled at distance 1 because two tests both apply. (Possibly intended.) |
+| B19 | `eligible_to_build` | The item a colony is already building stays allowed whatever the rules say, unless the unit whose number equals the item's is a soldier and the colony has the building whose number equals the item's building or unit kind: a construction item is used as a unit's number. |
 
 Display and files:
 

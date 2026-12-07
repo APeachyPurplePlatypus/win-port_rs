@@ -66,3 +66,7 @@ unfortify
 spot_stack
 spot_unit
 colonist_find
+colony_owns_tile
+eligible_to_build
+get_production_class
+get_warehouse
