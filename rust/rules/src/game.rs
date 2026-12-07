@@ -41,6 +41,8 @@ use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, U
 
 pub const GAME_HEADER_BYTES: usize = 142;
 pub const SPECIALTY_TALLY_COUNT: usize = 29;
+pub const FOUNDING_WORD_COUNT: usize = 6;
+pub const FEATURE_WORD_COUNT: usize = 5;
 pub const SITE_KIND_COUNT: usize = 16;
 pub const SITE_COUNT: usize = 15;
 
@@ -187,6 +189,12 @@ pub struct Game {
     pub tribe_words: TribeWordsTable,
     pub nation_adjectives: NationAdjectives,
     pub misc_words: MiscWords,
+    /// The words of the founding fathers' screens.
+    pub founding_words: [i16; FOUNDING_WORD_COUNT],
+    /// The name of each European power's country.
+    pub nation_names: [i16; EUROPEAN_NATION_COUNT as usize],
+    /// The words for what stands on a square.
+    pub feature_words: [i16; FEATURE_WORD_COUNT],
     pub goods_trade: GoodsTradeTable,
     pub buildings: BuildingTable,
     pub specialties: SpecialtyTable,
@@ -283,6 +291,9 @@ impl Game {
             tribe_words: [TribeWords::BLANK; TRIBE_COUNT],
             nation_adjectives: [0; EUROPEAN_NATION_COUNT as usize],
             misc_words: [0; MISC_WORD_COUNT],
+            founding_words: [0; FOUNDING_WORD_COUNT],
+            nation_names: [0; EUROPEAN_NATION_COUNT as usize],
+            feature_words: [0; FEATURE_WORD_COUNT],
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],

@@ -6,7 +6,7 @@ use crate::record::{field_position, table_i16, Record};
 pub const SPECIALTY_RECORD_BYTES: usize = 8;
 pub const SPECIALTY_COUNT: usize = 28;
 
-const NAME_OFFSET: usize = 0;
+pub const NAME_OFFSET: usize = 0;
 const EXPERT_NAME_OFFSET: usize = 2;
 pub const SCHOOL_OFFSET: usize = 4;
 
