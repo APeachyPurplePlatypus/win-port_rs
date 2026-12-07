@@ -1,7 +1,7 @@
 //! The routines that choose what music plays give the same results as the original ones.
 
 use colonization_rules::game::Game;
-use colonization_rules::music::set_mood;
+use colonization_rules::music::{music_by_number, music_set_next_group, set_mood};
 use original_check::assert_matches_original;
 
 /// Every 16-bit mood, set over a mood that differs from it. Nothing is left out: the
@@ -21,4 +21,34 @@ fn set_mood_matches_the_original() {
         ported_results.extend(game.mood.to_le_bytes());
     }
     assert_matches_original("set_mood", &oracle_input, &ported_results);
+}
+
+/// Every 16-bit group, named over a group that differs from it.
+#[test]
+fn music_set_next_group_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for group in i16::MIN..=i16::MAX {
+        let group_beforehand = !group;
+        oracle_input.extend(group_beforehand.to_le_bytes());
+        oracle_input.extend(group.to_le_bytes());
+
+        let mut game = Game::blank();
+        game.next_mood = group_beforehand;
+        music_set_next_group(&mut game, group);
+        ported_results.extend(game.next_mood.to_le_bytes());
+    }
+    assert_matches_original("music_set_next_group", &oracle_input, &ported_results);
+}
+
+/// Every 16-bit number.
+#[test]
+fn music_by_number_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for number in i16::MIN..=i16::MAX {
+        oracle_input.extend(number.to_le_bytes());
+        ported_results.extend(music_by_number(number).to_le_bytes());
+    }
+    assert_matches_original("music_by_number", &oracle_input, &ported_results);
 }

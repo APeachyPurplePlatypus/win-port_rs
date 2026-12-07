@@ -297,6 +297,18 @@ static void run_job_name_cases(void)
         write_i16(job_name(specialty));
 }
 
+/* The table of specialities holds its pattern.
+ * case: the speciality (16-bit)
+ * answer: the routine's result (16-bit) */
+static void run_job_desc_cases(void)
+{
+    i16 specialty;
+
+    fill_with_pattern(g_spec_recs, SPECIALTY_COUNT * sizeof(SpecRec), SPECIALTY_PATTERN_SALT);
+    while (read_exactly(&specialty, sizeof specialty))
+        write_i16(job_desc(specialty));
+}
+
 #define SELECTED_COLONIST 1
 #define POPULATION_WITH_THE_SELECTED_COLONIST 3
 #define JOBS_WITH_A_BUILDING 19
@@ -666,6 +678,7 @@ const struct oracle_runner game_facts_runners[] = {
     { "get_order", run_get_order_cases },
     { "additional_spotting", run_additional_spotting_cases },
     { "job_name", run_job_name_cases },
+    { "job_desc", run_job_desc_cases },
     { "job_available", run_job_available_cases },
     { "InBox", run_InBox_cases },
     { "on_screen", run_on_screen_cases },

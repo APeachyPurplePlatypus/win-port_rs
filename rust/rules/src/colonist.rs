@@ -7,6 +7,7 @@ pub const SPECIALTY_RECORD_BYTES: usize = 8;
 pub const SPECIALTY_COUNT: usize = 28;
 
 const NAME_OFFSET: usize = 0;
+const EXPERT_NAME_OFFSET: usize = 2;
 pub const SCHOOL_OFFSET: usize = 4;
 
 /// What the game's files say of a speciality: its name, and the school that teaches it.
@@ -97,6 +98,12 @@ pub fn job_index(specialty: i16) -> i16 {
 pub fn job_name(game: &Game, specialty: i16) -> i16 {
     let position = field_position::<Specialty>(job_index(specialty), NAME_OFFSET);
     table_i16(&game.specialties, position, "job_name")
+}
+
+/// The original's `job_desc`: the text number of the name an expert in a speciality goes by.
+pub fn job_desc(game: &Game, specialty: i16) -> i16 {
+    let position = field_position::<Specialty>(job_index(specialty), EXPERT_NAME_OFFSET);
+    table_i16(&game.specialties, position, "job_desc")
 }
 
 /// The original's `next_improve`: the speciality a person is raised to: a criminal becomes

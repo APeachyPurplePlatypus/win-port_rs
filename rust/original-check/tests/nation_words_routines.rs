@@ -2,7 +2,7 @@
 
 use colonization_rules::game::Game;
 use colonization_rules::nation_words::{
-    get_adjective, get_name, get_true_adjective, TRIBE_WORDS_RECORD_BYTES,
+    get_adjective, get_name, get_true_adjective, get_true_name, TRIBE_WORDS_RECORD_BYTES,
 };
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -102,8 +102,7 @@ fn get_adjective_matches_the_original() {
 /// answer here.
 ///
 /// Left out: negative nations and nations past the last tribe, which the port refuses.
-#[test]
-fn get_true_adjective_matches_the_original() {
+fn assert_true_word_routine_matches(routine: &str, ported_routine: fn(&Game, i16) -> i16) {
     const FLAGS: [i16; 3] = [0, 1, -1];
     const SIDES: std::ops::RangeInclusive<i16> = -1..=4;
 
@@ -120,12 +119,22 @@ fn get_true_adjective_matches_the_original() {
                     write_header_i16(&mut game, GAME_FLAGS_OFFSET, flags);
                     write_header_i16(&mut game, PLAYER_NATION_OFFSET, player_nation);
                     write_header_i16(&mut game, MOTHER_COUNTRY_OFFSET, mother_country);
-                    ported_results.extend(get_true_adjective(&game, nation).to_le_bytes());
+                    ported_results.extend(ported_routine(&game, nation).to_le_bytes());
                 }
             }
         }
     }
-    assert_matches_original("get_true_adjective", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn get_true_adjective_matches_the_original() {
+    assert_true_word_routine_matches("get_true_adjective", get_true_adjective);
+}
+
+#[test]
+fn get_true_name_matches_the_original() {
+    assert_true_word_routine_matches("get_true_name", get_true_name);
 }
 
 #[test]
@@ -152,4 +161,10 @@ fn the_first_tribe_is_the_first_record_of_the_tribes_words() {
     let first_record = game.tribe_words[0].0;
     let plural_noun = i16::from_le_bytes([first_record[0], first_record[1]]);
     assert_eq!(get_name(&game, FIRST_TRIBE_NATION), plural_noun);
+}
+
+#[test]
+#[should_panic(expected = "get_true_name reads adjective -1")]
+fn a_negative_nation_has_no_true_name() {
+    get_true_name(&Game::blank(), -1);
 }

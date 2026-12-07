@@ -34,11 +34,13 @@ static void run_word_cases(int (*word_for)(int))
 static void run_get_name_cases(void) { run_word_cases(get_name); }
 static void run_get_adjective_cases(void) { run_word_cases(get_adjective); }
 static void run_get_true_adjective_cases(void) { run_word_cases(get_true_adjective); }
+static void run_get_true_name_cases(void) { run_word_cases(get_true_name); }
 
 const struct oracle_runner nation_words_runners[] = {
     { "get_name", run_get_name_cases },
     { "get_adjective", run_get_adjective_cases },
     { "get_true_adjective", run_get_true_adjective_cases },
+    { "get_true_name", run_get_true_name_cases },
 };
 const unsigned nation_words_runner_count =
     sizeof nation_words_runners / sizeof nation_words_runners[0];
