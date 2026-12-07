@@ -435,3 +435,43 @@ pub fn rebel_level(game: &mut Game, nation: i16) -> i16 {
     }
     rebel_percent_times_people.wrapping_div(people) as i16
 }
+
+/// The original's `top_building`: the last building a building can be built up into; the
+/// building itself when it cannot be built up.
+pub fn top_building(game: &Game, building: i16) -> i16 {
+    let mut current_building = building;
+    loop {
+        let position =
+            field_position::<Building>(current_building, building::GREATER_BUILDING_OFFSET);
+        let greater_building = table_byte(&game.buildings, position, "top_building") as i8;
+        if greater_building < 0 {
+            return current_building;
+        }
+        current_building = i16::from(greater_building);
+    }
+}
+
+/// The measures of the box a colony's stored food is shown in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoodBox {
+    /// The food that fills the box: ten cells of it.
+    pub food_to_fill: i16,
+    pub cell: i16,
+    /// Thirteen cells less one, held to what the box has room for.
+    pub span: i16,
+}
+
+/// The original's `food_box_size`: the measures of the box a colony's stored food is shown
+/// in, which are the same for every colony.
+pub fn food_box_size() -> FoodBox {
+    const CELL: i16 = 20;
+    const CELLS_OF_FOOD_TO_FILL: i16 = 10;
+    const CELLS_SPANNED: i16 = 13;
+    const WIDEST_SPAN: i16 = 118;
+
+    FoodBox {
+        food_to_fill: CELL * CELLS_OF_FOOD_TO_FILL,
+        cell: CELL,
+        span: min_int_1018_b329(CELL * CELLS_SPANNED - 1, WIDEST_SPAN),
+    }
+}

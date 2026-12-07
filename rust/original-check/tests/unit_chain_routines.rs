@@ -4,7 +4,7 @@ use colonization_rules::game::Game;
 use colonization_rules::unit::UnitKind;
 use colonization_rules::unit_chain::{
     bottom_unit, count_units_of_type, next_unit, nth_in_chain, nth_unit_with_job, top_unit,
-    unit_chain_count,
+    unit_chain_count, unit_swap_links,
 };
 use colonization_rules::unit_table::UnitTable;
 use original_check::{assert_matches_original, pattern_byte};
@@ -217,4 +217,42 @@ fn count_units_of_type_matches_the_original() {
 fn nth_in_chain_matches_the_original() {
     let places: Vec<i16> = (-2..=CHAINED_UNIT_COUNT as i16).collect();
     assert_kinds_routine_matches("nth_in_chain", &places, nth_in_chain);
+}
+
+/// Every stack arrangement, swapping each unit with each: units one right above the other
+/// either way round, units further apart on a square, units of different squares, and a
+/// unit with itself.
+///
+/// Left out: "no unit" for either, whose record the port refuses to read before the table.
+#[test]
+fn unit_swap_links_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for links in stack_arrangements() {
+        for unit_index in 0..CHAINED_UNIT_COUNT as i16 {
+            for other_index in 0..CHAINED_UNIT_COUNT as i16 {
+                for (unit_above, unit_below) in links {
+                    oracle_input.extend(unit_above.to_le_bytes());
+                    oracle_input.extend(unit_below.to_le_bytes());
+                }
+                oracle_input.extend(unit_index.to_le_bytes());
+                oracle_input.extend(other_index.to_le_bytes());
+
+                let mut units = table_linked_by(&links);
+                unit_swap_links(&mut units, unit_index, other_index);
+                for unit in &units.records[..CHAINED_UNIT_COUNT] {
+                    ported_results.extend(unit.unit_above().to_le_bytes());
+                    ported_results.extend(unit.unit_below().to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original("unit_swap_links", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "unit_swap_links")]
+fn no_unit_is_not_swapped() {
+    let mut units = UnitTable::empty();
+    unit_swap_links(&mut units, NO_UNIT, 0);
 }

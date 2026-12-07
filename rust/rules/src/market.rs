@@ -3,7 +3,7 @@
 use crate::arithmetic::max_int_1048_dd61;
 use crate::game::Game;
 use crate::nation::{is_played_by_a_person, Nation, PRICES_OFFSET};
-use crate::record::{field_position, table_byte, Record};
+use crate::record::{field_position, table_byte, table_byte_mut, Record};
 
 pub const GOODS_TRADE_RECORD_BYTES: usize = 10;
 pub const GOODS_KIND_COUNT: usize = 16;
@@ -81,4 +81,29 @@ pub fn cargo_diff_adjust(game: &Game, amount: i16) -> i16 {
     };
     let sixteenths = (difficulty - DIFFICULTY_WITH_NO_ADJUSTMENT) << SIXTEENTHS_SHIFT;
     sixteenths.wrapping_mul(amount) / PERCENT_SCALE
+}
+
+fn set_price_for_current_nation(game: &mut Game, goods: i16, price: i16, routine: &str) {
+    let first_price = field_position::<Nation>(game.current.nation, PRICES_OFFSET);
+    let position = first_price + i32::from(goods);
+    *table_byte_mut(&mut game.nations, position, routine) = price as u8;
+}
+
+/// The original's `market_price_fall`: lowers the price the current European power gets
+/// for the goods by one, never below nothing.
+pub fn market_price_fall(game: &mut Game, goods: i16) {
+    const ROUTINE: &str = "market_price_fall";
+
+    let price = price_for_current_nation(game, goods, ROUTINE);
+    let lowered_price = max_int_1048_dd61(LOWEST_PRICE, price.wrapping_sub(1));
+    set_price_for_current_nation(game, goods, lowered_price, ROUTINE);
+}
+
+/// The original's `market_price_rise`: raises the price the current European power gets
+/// for the goods by one. The price is a signed byte and nothing stops it at the top.
+pub fn market_price_rise(game: &mut Game, goods: i16) {
+    const ROUTINE: &str = "market_price_rise";
+
+    let price = price_for_current_nation(game, goods, ROUTINE);
+    set_price_for_current_nation(game, goods, price.wrapping_add(1), ROUTINE);
 }

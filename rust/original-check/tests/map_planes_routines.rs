@@ -25,6 +25,7 @@ use colonization_rules::map_planes::{
 };
 use colonization_rules::nation::NationControl;
 use colonization_rules::nearest::{find_close_colony, find_close_village, find_village};
+use colonization_rules::port::{valid_port, NO_COLONY};
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::regions::{region_build_factor, RegionCensus};
 use colonization_rules::resources::{ocean_tile_yield, resource_at, resource_bonus};
@@ -3045,4 +3046,102 @@ fn colony_tile_nibble_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[region]);
     }
     assert_matches_original("colony_tile_nibble", &oracle_input, &ported_results);
+}
+
+/// A unit or a colony put on the map for valid_port: its column, its row, and its kind or
+/// its nation.
+type PortPlace = (u8, u8, u8);
+
+/// With both sets of steps and of continent bytes: the first colony, the second, a colony
+/// that does not exist and no colony; a unit and none; the colonies' nation on turn and
+/// another; a colonist, a wagon train, the first ship, the last, and the kinds on either
+/// side of the ships; standing inland, on the coast, at sea, on a lake, on the map's border
+/// and off the map; and the first colony inland, on the coast, beside a lake and beside the
+/// sea lane.
+#[test]
+fn valid_port_matches_the_original() {
+    const PORT_UNIT: i16 = 3;
+    const NO_UNIT: i16 = -1;
+    const COLONY_CURRENT_BEFORE: usize = 1;
+    const COLONY_COUNT: i16 = 2;
+    const COLONIES_NATION: u8 = 1;
+    const UNIT_X_OFFSET: usize = 0;
+    const UNIT_Y_OFFSET: usize = 1;
+    const UNIT_KIND_OFFSET: usize = 2;
+    const COLONY_X_OFFSET: usize = 0;
+    const COLONY_Y_OFFSET: usize = 1;
+    const COLONY_NATION_OFFSET: usize = 26;
+    const HEADER_TURN_NATION_OFFSET: usize = 20;
+    const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+    const COLONIES_ASKED: [i16; 4] = [0, 1, 5, NO_COLONY];
+    const UNIT_KINDS: [u8; 6] = [0, 10, 12, 13, 18, 19];
+    const UNIT_SQUARES: [(u8, u8); 6] = [(2, 2), (4, 3), (6, 3), (1, 5), (0, 4), (255, 255)];
+    const FIRST_COLONY_SQUARES: [(u8, u8); 4] = [(2, 2), (4, 3), (1, 4), (3, 5)];
+    const SECOND_COLONY: PortPlace = (4, 6, COLONIES_NATION);
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for steps in step_tables() {
+        for continents in [
+            small_map_continents(),
+            small_map_continents_with_no_region(),
+        ] {
+            for colony in COLONIES_ASKED {
+                for unit_index in [PORT_UNIT, NO_UNIT] {
+                    for nation_on_turn in [i16::from(COLONIES_NATION), 2] {
+                        let case = SurroundingsCase {
+                            steps,
+                            continents,
+                            arguments: [colony, unit_index, nation_on_turn],
+                        };
+                        for unit_kind in UNIT_KINDS {
+                            for (unit_x, unit_y) in UNIT_SQUARES {
+                                for (colony_x, colony_y) in FIRST_COLONY_SQUARES {
+                                    let unit: PortPlace = (unit_x, unit_y, unit_kind);
+                                    let colonies: [PortPlace; 2] =
+                                        [(colony_x, colony_y, COLONIES_NATION), SECOND_COLONY];
+                                    oracle_input.extend(case.oracle_input());
+                                    oracle_input.extend([unit.0, unit.1, unit.2]);
+                                    for (x, y, nation) in colonies {
+                                        oracle_input.extend([x, y, nation]);
+                                    }
+
+                                    let mut game = case.game();
+                                    let record = &mut game.units.records[PORT_UNIT as usize];
+                                    record.0[UNIT_X_OFFSET] = unit.0;
+                                    record.0[UNIT_Y_OFFSET] = unit.1;
+                                    record.0[UNIT_KIND_OFFSET] = unit.2;
+                                    for (record, (x, y, nation)) in
+                                        game.colonies.iter_mut().zip(colonies)
+                                    {
+                                        record.0[COLONY_X_OFFSET] = x;
+                                        record.0[COLONY_Y_OFFSET] = y;
+                                        record.0[COLONY_NATION_OFFSET] = nation;
+                                    }
+                                    game.header.0[HEADER_TURN_NATION_OFFSET..][..2]
+                                        .copy_from_slice(&nation_on_turn.to_le_bytes());
+                                    game.header.0[HEADER_COLONY_COUNT_OFFSET..][..2]
+                                        .copy_from_slice(&COLONY_COUNT.to_le_bytes());
+                                    game.current.colony_record = COLONY_CURRENT_BEFORE;
+                                    game.ocean_x = NOT_SET;
+                                    game.ocean_y = NOT_SET;
+                                    let is_valid = valid_port(&mut game, colony, unit_index);
+                                    ported_results.push(u8::from(is_valid));
+                                    extend_with_i16s(
+                                        &mut ported_results,
+                                        &[
+                                            game.ocean_x,
+                                            game.ocean_y,
+                                            game.current.colony_record as i16,
+                                        ],
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("valid_port", &oracle_input, &ported_results);
 }

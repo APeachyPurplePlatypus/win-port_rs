@@ -949,6 +949,52 @@ static void run_colony_tile_nibble_cases(void)
     }
 }
 
+#define PORT_UNIT 3
+#define PORT_COLONY_COUNT 2
+#define COLONY_CURRENT_BEFORE 1
+
+struct port_place {
+    unsigned char x;
+    unsigned char y;
+    unsigned char type_or_nation;
+};
+
+/* Before each case there are PORT_COLONY_COUNT colonies, the second of them is current,
+ * and the ocean square noted holds NOT_SET twice.
+ * case: a surroundings case: the colony, the unit, the nation on turn; then the column,
+ *       the row and the type of unit PORT_UNIT, and the column, the row and the nation of
+ *       each colony (one byte each)
+ * answer: one byte of truth, the ocean square noted: its column and row, then which
+ *         colony is current (16-bit each) */
+static void run_valid_port_cases(void)
+{
+    struct surroundings_case surroundings;
+    struct port_place unit;
+    struct port_place colonies[PORT_COLONY_COUNT];
+    int colony;
+
+    while (read_surroundings_case(&surroundings) && read_exactly(&unit, sizeof unit)
+           && read_exactly(colonies, sizeof colonies)) {
+        g_units[PORT_UNIT].x = unit.x;
+        g_units[PORT_UNIT].y = unit.y;
+        g_units[PORT_UNIT].type = unit.type_or_nation;
+        for (colony = 0; colony < PORT_COLONY_COUNT; colony++) {
+            g_colonies[colony].x = colonies[colony].x;
+            g_colonies[colony].y = colonies[colony].y;
+            g_colonies[colony].nation = colonies[colony].type_or_nation;
+        }
+        g_game.colony_count = PORT_COLONY_COUNT;
+        g_game.turn_nation = surroundings.arguments[2];
+        g_cur_colony_rec = &g_colonies[COLONY_CURRENT_BEFORE];
+        g_ocean_x = NOT_SET;
+        g_ocean_y = NOT_SET;
+        write_truth(valid_port(surroundings.arguments[0], surroundings.arguments[1]));
+        write_i16(g_ocean_x);
+        write_i16(g_ocean_y);
+        write_i16(g_cur_colony_rec - g_colonies);
+    }
+}
+
 /* case: the resource, the goods (16-bit each)
  * answer: the routine's result (16-bit) */
 static void run_resource_bonus_cases(void)
@@ -1439,6 +1485,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "scan_for_one_terrain", run_scan_for_one_terrain_cases },
     { "resource_bonus", run_resource_bonus_cases },
     { "resource_at", run_resource_at_cases },
+    { "valid_port", run_valid_port_cases },
     { "ocean_tile_yield", run_ocean_tile_yield_cases },
     { "count_plane1_around", run_count_plane1_around_cases },
     { "scan_for_terrain", run_scan_for_terrain_cases },

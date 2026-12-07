@@ -252,3 +252,10 @@ pub fn orders_sentry(game: &mut Game) {
     let position = field_position::<Unit>(game.header.selected_unit(), unit::ORDERS_OFFSET);
     *table_byte_mut(&mut game.units.records, position, "orders_sentry") = Orders::SENTRY.0;
 }
+
+/// The original's `clear_selected_orders`: takes the orders off the unit the player is
+/// giving orders to.
+pub fn clear_selected_orders(game: &mut Game) {
+    let position = field_position::<Unit>(game.header.selected_unit(), unit::ORDERS_OFFSET);
+    *table_byte_mut(&mut game.units.records, position, "clear_selected_orders") = Orders::NONE.0;
+}
