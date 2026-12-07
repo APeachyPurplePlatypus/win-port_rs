@@ -253,6 +253,25 @@ static void run_say_string_cases(void)
     }
 }
 
+/* case: as for say_string
+ * answer: the line buffer's bytes afterwards */
+static void run_say_braced_cases(void)
+{
+    static char pool[POOL_BYTES];
+    i16 count;
+    char line[LINE_BYTES];
+    i16 asked_for;
+
+    g_text_pool.ptr = pool;
+    while (read_exactly(pool, sizeof pool) && read_exactly(&count, sizeof count)
+           && read_exactly(g_str_null, BEYOND_COUNT_TEXT_BYTES)
+           && read_exactly(line, sizeof line) && read_exactly(&asked_for, sizeof asked_for)) {
+        g_text_count = count;
+        say_braced(line, asked_for);
+        write_exactly(line, sizeof line);
+    }
+}
+
 /* text_close takes nothing and changes nothing, so all this shows is that it returns.
  * case: one byte
  * answer: the same byte, written after the call */
@@ -283,6 +302,7 @@ const struct oracle_runner text_runners[] = {
     { "say_my_bucks", run_say_my_bucks_cases },
     { "spacer", run_spacer_cases },
     { "say_string", run_say_string_cases },
+    { "say_braced", run_say_braced_cases },
     { "text_close", run_text_close_cases },
     { "append_lbrace", run_append_lbrace_cases },
     { "append_rbrace", run_append_rbrace_cases },

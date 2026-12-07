@@ -1,0 +1,94 @@
+/* text_reader.c -- oracle runners for the routines that read the loaded text a line at a
+ * time and a line a field at a time.
+ *
+ * Each runner reads fixed-size cases from standard input and writes a fixed-size answer for
+ * each; the layouts are written above the runners. See oracle_support.h.
+ */
+#include "oracle_support.h"
+
+#define LOADED_TEXT_BYTES 128
+#define READER_BUFFER_BYTES 80
+
+/* Stand-ins for what these routines take from the 1995 runtime library. */
+__attribute__((weak)) char *STRCHR(const char *text, int wanted)
+{
+    for (; *text != 0; text++)
+        if (*text == (char)wanted)
+            return (char *)text;
+    return 0;
+}
+
+__attribute__((weak)) unsigned STRLEN(const char *text)
+{
+    unsigned length = 0;
+
+    while (text[length] != 0)
+        length++;
+    return length;
+}
+
+/* case: the loaded text's LOADED_TEXT_BYTES bytes, the place in it to read from (16-bit),
+ *       the line buffer's READER_BUFFER_BYTES bytes
+ * answer: the line buffer's bytes afterwards, the place in the loaded text afterwards
+ *         (16-bit), the field cursor's place in the line buffer (16-bit), the returned
+ *         pointer's place in the line buffer (16-bit) */
+static void run_text_get_cases(void)
+{
+    static char loaded_text[LOADED_TEXT_BYTES];
+    i16 read_position;
+
+    while (read_exactly(loaded_text, sizeof loaded_text)
+           && read_exactly(&read_position, sizeof read_position)
+           && read_exactly(g_text_buf, READER_BUFFER_BYTES)) {
+        char *returned;
+
+        g_text_read_ptr = loaded_text + read_position;
+        g_text_cursor = 0;
+        returned = text_get();
+        write_exactly(g_text_buf, READER_BUFFER_BYTES);
+        write_i16((int)(g_text_read_ptr - loaded_text));
+        write_i16((int)(g_text_cursor - g_text_buf));
+        write_i16((int)(returned - g_text_buf));
+    }
+}
+
+/* case: the line buffer's READER_BUFFER_BYTES bytes, the field cursor's place in it
+ *       (16-bit), the field buffer's READER_BUFFER_BYTES bytes
+ * answer: the field buffer's bytes afterwards, the field cursor's place afterwards
+ *         (16-bit), the returned pointer's place in the field buffer (16-bit), the line
+ *         buffer's bytes afterwards */
+static void run_text_item_get_cases(void)
+{
+    i16 cursor;
+
+    while (read_exactly(g_text_buf, READER_BUFFER_BYTES) && read_exactly(&cursor, sizeof cursor)
+           && read_exactly(g_field, READER_BUFFER_BYTES)) {
+        char *returned;
+
+        g_text_cursor = g_text_buf + cursor;
+        returned = text_item_get();
+        write_exactly(g_field, READER_BUFFER_BYTES);
+        write_i16((int)(g_text_cursor - g_text_buf));
+        write_i16((int)(returned - g_field));
+        write_exactly(g_text_buf, READER_BUFFER_BYTES);
+    }
+}
+
+/* case: the line buffer's READER_BUFFER_BYTES bytes
+ * answer: the field cursor's place in the line buffer (16-bit) */
+static void run_text_buf_seek_end_cases(void)
+{
+    while (read_exactly(g_text_buf, READER_BUFFER_BYTES)) {
+        g_text_cursor = 0;
+        text_buf_seek_end();
+        write_i16((int)(g_text_cursor - g_text_buf));
+    }
+}
+
+const struct oracle_runner text_reader_runners[] = {
+    { "text_get", run_text_get_cases },
+    { "text_item_get", run_text_item_get_cases },
+    { "text_buf_seek_end", run_text_buf_seek_end_cases },
+};
+const unsigned text_reader_runner_count =
+    sizeof text_reader_runners / sizeof text_reader_runners[0];

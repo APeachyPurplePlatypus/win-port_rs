@@ -22,3 +22,4 @@ times_string
 append_newline
 say_binary
 append_number_padded
+say_braced
