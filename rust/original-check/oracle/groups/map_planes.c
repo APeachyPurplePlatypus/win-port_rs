@@ -1015,6 +1015,31 @@ static void run_get_field_cases(void)
     }
 }
 
+#define WORK_PATTERN_SALT 157
+#define WORK_PATTERN_BYTES 64
+#define EVERYONE_WORKS_INSIDE 127
+#define SPECIALTY_NOT_SET 0x5555
+
+/* The colony's jobs and specialities hold a pattern, and it has more people than any field
+ * names.
+ * case: a field case: the column, the row, one number not used
+ * answer: the routine's result, then the speciality it set or SPECIALTY_NOT_SET (16-bit
+ *         each) */
+static void run_get_yield_type_cases(void)
+{
+    struct surroundings_case surroundings;
+    int specialty;
+
+    while (read_field_case(&surroundings)) {
+        fill_with_pattern(g_cur_colony_rec->jobs, WORK_PATTERN_BYTES, WORK_PATTERN_SALT);
+        g_cur_colony_rec->pop = EVERYONE_WORKS_INSIDE;
+        specialty = SPECIALTY_NOT_SET;
+        write_i16(get_yield_type(surroundings.arguments[0], surroundings.arguments[1],
+                                 &specialty));
+        write_i16(specialty);
+    }
+}
+
 /* Before each case the two places the routine sets hold NOT_SET.
  * case: a field case: the colonist, two numbers not used
  * answer: the routine's result, then the column and the row it set (16-bit each) */
@@ -1285,6 +1310,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "water_access", run_water_access_cases },
     { "zoc_4", run_zoc_4_cases },
     { "get_valid_square", run_get_valid_square_cases },
+    { "get_yield_type", run_get_yield_type_cases },
     { "resource_bonus", run_resource_bonus_cases },
     { "resource_at", run_resource_at_cases },
     { "region_build_factor", run_region_build_factor_cases },

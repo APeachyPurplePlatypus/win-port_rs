@@ -7,8 +7,8 @@ use crate::game::Game;
 use crate::map::on_map;
 use crate::map_planes::land_region_at;
 use crate::nation::has_father;
-use crate::record::{field_position, table_byte};
-use crate::unit::{Orders, Unit, UnitKind};
+use crate::record::{field_position, table_byte, table_byte_mut};
+use crate::unit::{self, Orders, Unit, UnitKind};
 use crate::unit_type::{unit_type_byte, unit_type_job, HOLDS_OFFSET, MOVES_OFFSET};
 
 const FERDINAND_MAGELLAN: i16 = 5;
@@ -244,4 +244,11 @@ pub fn free_galleon(_unit_index: i16) {}
 pub fn get_unit_region(game: &Game, unit_index: i16) -> i16 {
     let unit = unit_record(game, unit_index);
     land_region_at(game, i16::from(unit.x()), i16::from(unit.y()))
+}
+
+/// The original's `orders_sentry`: puts the unit the player is giving orders to on sentry
+/// duty.
+pub fn orders_sentry(game: &mut Game) {
+    let position = field_position::<Unit>(game.header.selected_unit(), unit::ORDERS_OFFSET);
+    *table_byte_mut(&mut game.units.records, position, "orders_sentry") = Orders::SENTRY.0;
 }

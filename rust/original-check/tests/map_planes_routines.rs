@@ -4,6 +4,7 @@
 use colonization_rules::colony_fields::{
     colonist_find, colony_owns_tile, get_field, get_indian, set_indian,
 };
+use colonization_rules::colony_people::get_yield_type;
 use colonization_rules::construction::{
     count_eligible_builds, eligible_to_build, nth_eligible_build,
 };
@@ -2802,4 +2803,49 @@ fn get_spotting_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[seen_by]);
     }
     assert_matches_original("get_spotting", &oracle_input, &ported_results);
+}
+
+/// Every place of the colony screen's map and one around it, in a colony whose jobs and
+/// specialities hold a pattern and which has more people than any field names; the fields
+/// are worked by the usual people and by a run of them that has the first colonist in it.
+#[test]
+fn get_yield_type_matches_the_original() {
+    const WORK_PATTERN_SALT: usize = 157;
+    const WORK_PATTERN_BYTES: usize = 64;
+    const EVERYONE_WORKS_INSIDE: u8 = 127;
+    const SPECIALTY_NOT_SET: i16 = 0x5555;
+    const NOBODY: i16 = -1;
+    const COLONY_POPULATION_OFFSET: usize = 31;
+    const COLONY_JOBS_OFFSET: usize = 32;
+    const NOT_USED: i16 = 0;
+
+    let workers_from_the_first: [i8; FIELD_COUNT] = std::array::from_fn(|field| field as i8 - 2);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for workers in [FieldCase::workers(), workers_from_the_first] {
+        for case in field_cases(&[NOT_USED], &[(3, 3)]) {
+            let mut case_input = case.oracle_input();
+            let workers_start = case_input.len() - FIELD_COUNT;
+            case_input.truncate(workers_start);
+            case_input.extend(workers.map(|worker| worker as u8));
+            oracle_input.extend(case_input);
+
+            let mut game = case.game();
+            let colony = &mut game.colonies[CURRENT_COLONY].0;
+            colony[COLONY_POPULATION_OFFSET] = EVERYONE_WORKS_INSIDE;
+            for position in 0..WORK_PATTERN_BYTES {
+                colony[COLONY_JOBS_OFFSET + position] = pattern_byte(position, WORK_PATTERN_SALT);
+            }
+            for (field, worker) in workers.into_iter().enumerate() {
+                colony[COLONY_WORKPLACES_OFFSET + field] = worker as u8;
+            }
+            let [column, row, _] = case.surroundings.arguments;
+            let answers = match get_yield_type(&game, column, row) {
+                Some(work) => [work.job, work.specialty],
+                None => [NOBODY, SPECIALTY_NOT_SET],
+            };
+            extend_with_i16s(&mut ported_results, &answers);
+        }
+    }
+    assert_matches_original("get_yield_type", &oracle_input, &ported_results);
 }

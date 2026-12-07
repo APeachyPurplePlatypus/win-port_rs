@@ -182,3 +182,16 @@ pub fn get_order(game: &Game, order: i16) -> i16 {
         i16::from(shared_byte & LOW_HALF_MASK)
     }
 }
+
+/// The original's `set_order`: records the goods of one of the current stop's orders in
+/// its half of the byte it shares, leaving the other half as it was.
+pub fn set_order(game: &mut Game, order: i16, goods: i16) {
+    let position = i32::from(orders_pointer(game, order));
+    let shared_byte = table_byte_mut(&mut game.routes, position, "set_order");
+    let is_high_half = order & 1 != 0;
+    *shared_byte = if is_high_half {
+        (*shared_byte & LOW_HALF_MASK) | ((goods << HALF_BYTE_BITS) as u8)
+    } else {
+        (*shared_byte & HIGH_HALF_MASK) | (goods as u8 & LOW_HALF_MASK)
+    };
+}

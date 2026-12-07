@@ -74,3 +74,4 @@ count_eligible_builds
 nth_eligible_build
 get_indian
 get_spotting
+get_yield_type

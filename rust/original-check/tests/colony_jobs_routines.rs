@@ -1,0 +1,334 @@
+//! Who does which job in a colony, and some small routines about orders, are the same as in
+//! the original.
+
+use colonization_rules::colony_facts::{job_is_useful, rebel_level};
+use colonization_rules::colony_people::{nth_guy_in_job, specialty_count};
+use colonization_rules::game::Game;
+use colonization_rules::route::{set_dest, set_order, set_route};
+use colonization_rules::screen_area::in_shipyard;
+use colonization_rules::unit_facts::orders_sentry;
+use original_check::{assert_matches_original, pattern_byte};
+
+const COLONY_RECORD_BYTES: usize = 202;
+const COLONY_NATION_OFFSET: usize = 26;
+const COLONY_POPULATION_OFFSET: usize = 31;
+const COLONY_BELLS_OFFSET: usize = 194;
+const COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
+const NATION_BOLIVAR_OFFSET: usize = 9;
+const NATION_BOLIVAR_BIT: u8 = 0x04;
+const HEADER_SELECTED_UNIT_OFFSET: usize = 18;
+const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+const BUILDING_GREATER_OFFSET: usize = 4;
+const ROUTE_RECORD_BYTES: usize = 74;
+const UNIT_RECORD_BYTES: usize = 28;
+
+/// These match `oracle/groups/colony_jobs.c`.
+const BUILDING_COUNT: usize = 42;
+const BUILDING_JOB_COUNT: usize = 19;
+const COLONY_JOBS_PATTERN_SALT: usize = 151;
+const PATTERNED_COLONY_COUNT: usize = 2;
+const REBEL_COLONY_COUNT: usize = 4;
+const NO_NATION: i16 = -1;
+const ORDERED_ROUTE_PATTERN_SALT: usize = 163;
+const SENTRY_UNIT_COUNT: usize = 8;
+const SENTRY_UNIT_PATTERN_SALT: usize = 167;
+
+const NO_BUILDING: i8 = -1;
+const POPULATIONS: [i8; 8] = [0, 1, 5, 32, 33, 127, -1, -128];
+
+fn extend_with_i16s(bytes: &mut Vec<u8>, values: &[i16]) {
+    for value in values {
+        bytes.extend(value.to_le_bytes());
+    }
+}
+
+fn set_header_i16(game: &mut Game, offset: usize, value: i16) {
+    game.header.0[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Every job, numbers that are no job and negative ones, with buildings in lines of three,
+/// buildings none of which is built up into another, and jobs done in no building.
+#[test]
+fn job_is_useful_matches_the_original() {
+    let lines_of_three: [i8; BUILDING_COUNT] = std::array::from_fn(|building| {
+        if building % 3 == 2 {
+            NO_BUILDING
+        } else {
+            building as i8 + 1
+        }
+    });
+    let single_buildings = [NO_BUILDING; BUILDING_COUNT];
+    let a_line_for_some_jobs: [i8; BUILDING_JOB_COUNT] = std::array::from_fn(|job| {
+        if job < 9 {
+            NO_BUILDING
+        } else {
+            (job as i8 - 8) * 3
+        }
+    });
+    let the_last_of_a_line_for_every_job: [i8; BUILDING_JOB_COUNT] =
+        std::array::from_fn(|job| job as i8 * 2 + 2);
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for greater_buildings in [lines_of_three, single_buildings] {
+        for buildings_of_jobs in [a_line_for_some_jobs, the_last_of_a_line_for_every_job] {
+            let mut game = Game::blank();
+            for (building, greater_building) in greater_buildings.into_iter().enumerate() {
+                game.buildings[building].0[BUILDING_GREATER_OFFSET] = greater_building as u8;
+            }
+            game.building_of_job = buildings_of_jobs.map(|building| building as u8);
+            for job in (-3..=20).chain([255, i16::MIN, i16::MAX]) {
+                oracle_input.extend(greater_buildings.map(|building| building as u8));
+                oracle_input.extend(buildings_of_jobs.map(|building| building as u8));
+                extend_with_i16s(&mut oracle_input, &[job]);
+                extend_with_i16s(&mut ported_results, &[job_is_useful(&game, job)]);
+            }
+        }
+    }
+    assert_matches_original("job_is_useful", &oracle_input, &ported_results);
+}
+
+fn game_with_patterned_colony(population: i8) -> Game {
+    let mut game = Game::blank();
+    for (colony, record) in game.colonies[..PATTERNED_COLONY_COUNT]
+        .iter_mut()
+        .enumerate()
+    {
+        for (offset, byte) in record.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                colony * COLONY_RECORD_BYTES + offset,
+                COLONY_JOBS_PATTERN_SALT,
+            );
+        }
+    }
+    game.colonies[0].0[COLONY_POPULATION_OFFSET] = population as u8;
+    game.current.colony_record = 0;
+    game
+}
+
+/// Colonies of no, few, a full list's worth and more people than the list has entries, and
+/// negative populations; every byte a job can be; and each of the first few who do it, one
+/// before the first and one far past the last.
+#[test]
+fn nth_guy_in_job_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for population in POPULATIONS {
+        let game = game_with_patterned_colony(population);
+        for job in 0..=u8::MAX {
+            for number in (-1..=4).chain([40]) {
+                let arguments = [i16::from(population), i16::from(job), number];
+                extend_with_i16s(&mut oracle_input, &arguments);
+                extend_with_i16s(&mut ported_results, &[nth_guy_in_job(&game, job, number)]);
+            }
+        }
+    }
+    assert_matches_original("nth_guy_in_job", &oracle_input, &ported_results);
+}
+
+/// The same colonies, asked about every byte a speciality can be and numbers no byte
+/// equals.
+#[test]
+fn specialty_count_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for population in POPULATIONS {
+        let game = game_with_patterned_colony(population);
+        for specialty in (0..=255).chain([256, 256 + 5, -1]) {
+            extend_with_i16s(&mut oracle_input, &[i16::from(population), specialty]);
+            extend_with_i16s(&mut ported_results, &[specialty_count(&game, specialty)]);
+        }
+    }
+    assert_matches_original("specialty_count", &oracle_input, &ported_results);
+}
+
+/// A colony's nation, population, bells and bells for full support.
+type RebelColony = (u8, i8, i32, i32);
+
+/// Colonies of one nation with different support and sizes among another's; a nation whose
+/// colonies have nobody, and one whose populations add up to nothing; and negative
+/// populations.
+const REBEL_COLONY_SETS: [[RebelColony; REBEL_COLONY_COUNT]; 3] = [
+    [
+        (1, 5, 50, 100),
+        (1, 10, 0, 100),
+        (2, 7, 100, 100),
+        (1, 3, 200, 100),
+    ],
+    [
+        (0, 0, 0, 100),
+        (0, 0, 50, 100),
+        (3, -3, 50, 100),
+        (3, 3, 10, 100),
+    ],
+    [
+        (1, -4, 50, 100),
+        (1, 2, 100, 100),
+        (1, 1, 0, 100),
+        (2, 127, 30, 50),
+    ],
+];
+
+/// Each set with none to all of its colonies counted and a negative count, asked about each
+/// European power and a number whose low byte is one, with and without Simon Bolivar.
+///
+/// Left out: counts past the colonies the case sets.
+#[test]
+fn rebel_level_matches_the_original() {
+    const NATIONS: [i16; 5] = [0, 1, 2, 3, 0x101];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for colonies in REBEL_COLONY_SETS {
+        for colony_count in -1..=REBEL_COLONY_COUNT as i16 {
+            for nation in NATIONS {
+                for nation_with_bolivar in [NO_NATION, 1, 3] {
+                    extend_with_i16s(
+                        &mut oracle_input,
+                        &[colony_count, nation, nation_with_bolivar],
+                    );
+                    let mut game = Game::blank();
+                    for (record, (owner, population, bells, bells_for_full_support)) in
+                        game.colonies.iter_mut().zip(colonies)
+                    {
+                        oracle_input.extend([owner, population as u8]);
+                        oracle_input.extend(bells.to_le_bytes());
+                        oracle_input.extend(bells_for_full_support.to_le_bytes());
+                        record.0[COLONY_NATION_OFFSET] = owner;
+                        record.0[COLONY_POPULATION_OFFSET] = population as u8;
+                        record.0[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&bells.to_le_bytes());
+                        record.0[COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET..][..4]
+                            .copy_from_slice(&bells_for_full_support.to_le_bytes());
+                    }
+                    if nation_with_bolivar != NO_NATION {
+                        game.nations[nation_with_bolivar as usize].0[NATION_BOLIVAR_OFFSET] =
+                            NATION_BOLIVAR_BIT;
+                    }
+                    set_header_i16(&mut game, HEADER_COLONY_COUNT_OFFSET, colony_count);
+                    game.current.colony_requested = -1;
+                    game.current.colony_record = REBEL_COLONY_COUNT - 1;
+                    let level = rebel_level(&mut game, nation);
+                    let answers = [
+                        level,
+                        game.current.colony_requested,
+                        game.current.colony_record as i16,
+                    ];
+                    extend_with_i16s(&mut ported_results, &answers);
+                }
+            }
+        }
+    }
+    assert_matches_original("rebel_level", &oracle_input, &ported_results);
+}
+
+/// Points before, on and past each edge of the shipyard, far from it and at the ends of
+/// what 16 bits hold.
+#[test]
+fn in_shipyard_matches_the_original() {
+    const XS: [i16; 10] = [
+        0x11b,
+        0x11c,
+        0x11d,
+        0x1be,
+        0x1bf,
+        0x1c0,
+        0,
+        350,
+        i16::MIN,
+        i16::MAX,
+    ];
+    const YS: [i16; 10] = [
+        0x101,
+        0x102,
+        0x103,
+        0x191,
+        0x192,
+        0x193,
+        0,
+        300,
+        i16::MIN,
+        i16::MAX,
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for x in XS {
+        for y in YS {
+            extend_with_i16s(&mut oracle_input, &[x, y]);
+            ported_results.push(u8::from(in_shipyard(x, y)));
+        }
+    }
+    assert_matches_original("inShipyard", &oracle_input, &ported_results);
+}
+
+/// Every order of both lists and the numbers around them, for the first stop of the first
+/// route, the last stop of the last and one between, given goods inside the half byte, past
+/// it, negative and at the ends of what 16 bits hold.
+///
+/// Left out: orders so far from the lists that their byte lies outside the route table,
+/// which the port refuses.
+#[test]
+fn set_order_matches_the_original() {
+    const ROUTES_AND_STOPS: [(i16, i16); 3] = [(0, 0), (5, 1), (11, 3)];
+    const GOODS: [i16; 10] = [-1, 0, 1, 5, 15, 16, 0x1f, 0x100, i16::MIN, i16::MAX];
+
+    let mut patterned_game = Game::blank();
+    for (index, route) in patterned_game.routes.iter_mut().enumerate() {
+        for (offset, byte) in route.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * ROUTE_RECORD_BYTES + offset,
+                ORDERED_ROUTE_PATTERN_SALT,
+            );
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (route, stop) in ROUTES_AND_STOPS {
+        for order in -8..=18 {
+            for goods in GOODS {
+                extend_with_i16s(&mut oracle_input, &[route, stop, order, goods]);
+                let mut game = patterned_game.clone();
+                set_dest(&mut game, route);
+                set_route(&mut game, stop);
+                set_order(&mut game, order, goods);
+                ported_results.extend(game.routes.iter().flat_map(|route| route.0));
+            }
+        }
+    }
+    assert_matches_original("set_order", &oracle_input, &ported_results);
+}
+
+/// Each of the first units as the one the player is giving orders to.
+///
+/// Left out: "no unit", whose record the port refuses to write before the table.
+#[test]
+fn orders_sentry_matches_the_original() {
+    let mut patterned_game = Game::blank();
+    for (index, unit) in patterned_game.units.records[..SENTRY_UNIT_COUNT]
+        .iter_mut()
+        .enumerate()
+    {
+        for (offset, byte) in unit.0.iter_mut().enumerate() {
+            *byte = pattern_byte(index * UNIT_RECORD_BYTES + offset, SENTRY_UNIT_PATTERN_SALT);
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for selected_unit in 0..SENTRY_UNIT_COUNT as i16 {
+        extend_with_i16s(&mut oracle_input, &[selected_unit]);
+        let mut game = patterned_game.clone();
+        set_header_i16(&mut game, HEADER_SELECTED_UNIT_OFFSET, selected_unit);
+        orders_sentry(&mut game);
+        let reported_units = &game.units.records[..SENTRY_UNIT_COUNT];
+        ported_results.extend(reported_units.iter().flat_map(|unit| unit.0));
+    }
+    assert_matches_original("orders_sentry", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "orders_sentry")]
+fn no_unit_is_not_put_on_sentry_duty() {
+    let mut game = Game::blank();
+    set_header_i16(&mut game, HEADER_SELECTED_UNIT_OFFSET, -1);
+    orders_sentry(&mut game);
+}

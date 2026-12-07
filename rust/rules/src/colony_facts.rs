@@ -4,6 +4,7 @@
 use crate::arithmetic::min_int_1018_b329;
 use crate::building::{self, Building};
 use crate::colony::{self, Colony, BUILDING_BITS_OFFSET};
+use crate::current::set_colony;
 use crate::game::Game;
 use crate::nation::has_father;
 use crate::record::{field_position, table_byte, table_byte_mut, table_i16};
@@ -297,6 +298,22 @@ fn greater_building(game: &Game, building: i16, reader: &str) -> i16 {
     i16::from(table_byte(&game.buildings, position, reader) as i8)
 }
 
+/// The original's `job_is_useful`: how many buildings a job has to be done in, counting the
+/// first and the one it is built up into: 0, 1 or 2.
+pub fn job_is_useful(game: &Game, job: i16) -> i16 {
+    if job < 0 {
+        return 0;
+    }
+    let first_building = building_of_job(&game.building_of_job, job);
+    if first_building < 0 {
+        return 0;
+    }
+    if greater_building(game, first_building, "job_is_useful") < 0 {
+        return 1;
+    }
+    2
+}
+
 /// The original's `building_level`: how many buildings of a line stand in the colony, counted
 /// from the given building up through the buildings it is built up into.
 pub fn building_level(game: &Game, building: i16) -> i16 {
@@ -394,4 +411,27 @@ pub fn colony_max_size(game: &Game) -> i16 {
         3 => 12,
         _ => LARGEST_COLONY,
     }
+}
+
+/// The original's `rebel_level`: the share of a nation's colonists, in percent, that backs
+/// independence, over all its colonies. It leaves the last colony current.
+pub fn rebel_level(game: &mut Game, nation: i16) -> i16 {
+    let mut people: i32 = 0;
+    let mut rebel_percent_times_people: i32 = 0;
+    for colony in 0..game.header.colony_count() {
+        set_colony(game, colony);
+        let record = &game.colonies[game.current.colony_record];
+        if record.nation() != nation as u8 {
+            continue;
+        }
+        let population = i32::from(record.population());
+        people = people.wrapping_add(population);
+        let rebel_percent = i32::from(colony_rebel(game));
+        rebel_percent_times_people =
+            rebel_percent_times_people.wrapping_add(rebel_percent.wrapping_mul(population));
+    }
+    if people == 0 {
+        return rebel_percent_times_people as i16;
+    }
+    rebel_percent_times_people.wrapping_div(people) as i16
 }
