@@ -13,9 +13,11 @@
 //! terminator, where the original reads whatever lies beside the bytes. The port refuses
 //! both.
 
+use colonization_rules::heap::Heap;
+use colonization_rules::text::TextPool;
 use colonization_rules::text_reader::{
-    text_buf_seek_end, text_get, text_item_binary, text_item_get, text_item_number, TextReader,
-    READER_BUFFER_BYTES,
+    text_buf_seek_end, text_get, text_item_binary, text_item_get, text_item_number,
+    text_item_string, text_string, TextReader, READER_BUFFER_BYTES,
 };
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -281,4 +283,106 @@ fn text_buf_seek_end_matches_the_original() {
         ported_results.extend((reader.line_cursor as i16).to_le_bytes());
     }
     assert_matches_original("text_buf_seek_end", &oracle_input, &ported_results);
+}
+
+/// The size of the block the oracle's runners keep the pool in.
+const POOL_BLOCK_BYTES: usize = 128;
+const POOL_USED: [u16; 2] = [0, 10];
+const POOL_COUNTS: [i16; 2] = [0, 3];
+
+/// A pool with a block that is not locked yet, `used` bytes of it handed out.
+fn pool_with(used: u16, count: i16) -> TextPool {
+    let block: Vec<u8> = (0..POOL_BLOCK_BYTES)
+        .map(|position| plain_byte(position, usize::from(used)))
+        .collect();
+    let mut pool = TextPool::empty();
+    pool.heap = Heap::locked_over(block);
+    pool.heap.is_locked = false;
+    pool.heap.used = used;
+    pool.heap.avail = POOL_BLOCK_BYTES as u16 - used;
+    pool.count = count;
+    pool
+}
+
+fn pool_part_of_case(pool: &TextPool) -> Vec<u8> {
+    let mut bytes = pool.heap.used.to_le_bytes().to_vec();
+    bytes.extend(pool.count.to_le_bytes());
+    bytes.extend(pool.heap.memory.as_ref().expect("the pool has a block"));
+    bytes
+}
+
+fn pool_part_of_answer(text_number: i16, pool: &TextPool) -> Vec<u8> {
+    let mut bytes = text_number.to_le_bytes().to_vec();
+    bytes.extend(pool.count.to_le_bytes());
+    bytes.extend(pool.heap.used.to_le_bytes());
+    bytes.extend(pool.heap.memory.as_ref().expect("the pool has a block"));
+    bytes
+}
+
+/// An empty line, lines with blanks and underscores to tidy and the longest line the
+/// buffer takes, each stored at the start of the pool's block and further in.
+#[test]
+fn text_string_matches_the_original() {
+    let lines = [
+        Vec::new(),
+        b"  New_World, 2 ".to_vec(),
+        b"one".to_vec(),
+        long_line(LONGEST_LINE),
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for line in lines {
+        for used in POOL_USED {
+            for count in POOL_COUNTS {
+                let case = LineCase::of(&line, b'\n', 2);
+                let mut reader = TextReader::empty();
+                reader.line = plain_buffer(line.len());
+                reader.read_position = case.read_position;
+                reader.loaded_text = case.loaded_text;
+                let mut pool = pool_with(used, count);
+                oracle_input.extend(&reader.loaded_text);
+                oracle_input.extend((reader.read_position as i16).to_le_bytes());
+                oracle_input.extend(reader.line);
+                oracle_input.extend(pool_part_of_case(&pool));
+
+                let text_number = text_string(&mut reader, &mut pool);
+                ported_results.extend(pool_part_of_answer(text_number, &pool));
+                ported_results.extend(reader.line);
+                ported_results.extend((reader.read_position as i16).to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original("text_string", &oracle_input, &ported_results);
+}
+
+/// A line of fields, some empty and some with blanks to tidy, read from every place in
+/// it, each field stored at the start of the pool's block and further in.
+#[test]
+fn text_item_string_matches_the_original() {
+    const LINE: &[u8] = b"one, two ,,three";
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for cursor in 0..=LINE.len() {
+        for used in POOL_USED {
+            for count in POOL_COUNTS {
+                let mut reader = TextReader::empty();
+                reader.line = buffer_holding(LINE);
+                reader.line_cursor = cursor;
+                reader.field = plain_buffer(cursor);
+                let mut pool = pool_with(used, count);
+                oracle_input.extend(reader.line);
+                oracle_input.extend((cursor as i16).to_le_bytes());
+                oracle_input.extend(reader.field);
+                oracle_input.extend(pool_part_of_case(&pool));
+
+                let text_number = text_item_string(&mut reader, &mut pool);
+                ported_results.extend(pool_part_of_answer(text_number, &pool));
+                ported_results.extend(reader.field);
+                ported_results.extend((reader.line_cursor as i16).to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original("text_item_string", &oracle_input, &ported_results);
 }

@@ -13,11 +13,13 @@
 //! not with the 1995 library itself.
 
 use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
 use colonization_rules::text::{
     append_lbrace, append_newline, append_number_padded, append_rbrace, close_string, colon_string,
     comma_string, minus_string, open_string, percent_string, period_string, plus_string,
     say_binary, say_braced, say_bucks, say_long, say_number, say_string, space_string, spacer,
-    strings, text_close, times_string, TextPool, BEYOND_COUNT_TEXT_BYTES,
+    strings, strings_init, strings_shutdown, strings_store, text_close, times_string, TextPool,
+    BEYOND_COUNT_TEXT_BYTES,
 };
 use colonization_rules::treasury::say_my_bucks;
 use original_check::assert_matches_original;
@@ -36,6 +38,10 @@ fn pool_with_terminators_at(terminator_positions: &[usize]) -> Vec<u8> {
     pool
 }
 
+fn block_of(pool: &TextPool) -> &Vec<u8> {
+    pool.heap.memory.as_ref().expect("the pool has a block")
+}
+
 struct StringsCase {
     pool: TextPool,
     number: i16,
@@ -43,7 +49,7 @@ struct StringsCase {
 
 impl StringsCase {
     fn oracle_input(&self) -> Vec<u8> {
-        let mut input = self.pool.bytes.clone();
+        let mut input = block_of(&self.pool).clone();
         input.extend(self.pool.count.to_le_bytes());
         input.extend(self.pool.beyond_count_text);
         input.extend(self.number.to_le_bytes());
@@ -53,7 +59,7 @@ impl StringsCase {
     fn ported_result(&self) -> Vec<u8> {
         let text = strings(&self.pool, self.number);
 
-        let pool_addresses = self.pool.bytes.as_ptr_range();
+        let pool_addresses = block_of(&self.pool).as_ptr_range();
         let start_in_pool = if pool_addresses.contains(&text.as_ptr()) {
             (text.as_ptr() as usize - pool_addresses.start as usize) as i16
         } else {
@@ -104,7 +110,7 @@ fn strings_cases() -> Vec<StringsCase> {
                     }
                     cases.push(StringsCase {
                         pool: TextPool {
-                            bytes: pool_with_terminators_at(terminator_positions),
+                            heap: Heap::locked_over(pool_with_terminators_at(terminator_positions)),
                             count,
                             beyond_count_text,
                         },
@@ -518,7 +524,7 @@ fn say_braced_matches_the_original() {
     const BRACE_COUNT: usize = 2;
 
     let pool = TextPool {
-        bytes: pool_with_terminators_at(&TERMINATOR_POSITIONS),
+        heap: Heap::locked_over(pool_with_terminators_at(&TERMINATOR_POSITIONS)),
         count: STORED_TEXT_COUNT,
         beyond_count_text: BEYOND_COUNT_TEXT,
     };
@@ -530,7 +536,7 @@ fn say_braced_matches_the_original() {
         }
         let added_length = strings(&pool, number).len() + BRACE_COUNT;
         for mut line in lines_with_room_for(added_length) {
-            oracle_input.extend(&pool.bytes);
+            oracle_input.extend(block_of(&pool));
             oracle_input.extend(pool.count.to_le_bytes());
             oracle_input.extend(pool.beyond_count_text);
             oracle_input.extend(line);
@@ -555,7 +561,7 @@ fn say_string_matches_the_original() {
     const BEYOND_COUNT_TEXT: [u8; BEYOND_COUNT_TEXT_BYTES] = [0xa1, 0xa2, 0, 0xa3, 0];
 
     let pool = TextPool {
-        bytes: pool_with_terminators_at(&TERMINATOR_POSITIONS),
+        heap: Heap::locked_over(pool_with_terminators_at(&TERMINATOR_POSITIONS)),
         count: STORED_TEXT_COUNT,
         beyond_count_text: BEYOND_COUNT_TEXT,
     };
@@ -567,7 +573,7 @@ fn say_string_matches_the_original() {
         }
         let added_length = strings(&pool, number).len();
         for mut line in lines_with_room_for(added_length) {
-            oracle_input.extend(&pool.bytes);
+            oracle_input.extend(block_of(&pool));
             oracle_input.extend(pool.count.to_le_bytes());
             oracle_input.extend(pool.beyond_count_text);
             oracle_input.extend(line);
@@ -601,7 +607,7 @@ fn text_close_matches_the_original() {
 
 fn pool_of_two_texts(count: i16) -> TextPool {
     TextPool {
-        bytes: pool_with_terminators_at(&[3, 9]),
+        heap: Heap::locked_over(pool_with_terminators_at(&[3, 9])),
         count,
         beyond_count_text: [0; BEYOND_COUNT_TEXT_BYTES],
     }
@@ -646,4 +652,160 @@ fn a_number_that_does_not_fit_the_line_is_refused() {
 fn a_line_without_a_terminator_is_refused() {
     let mut line = [1; LINE_BYTES];
     space_string(&mut line);
+}
+
+/// The size of the block the oracle's `strings_store` runner keeps the pool in.
+const STORE_BLOCK_BYTES: usize = 64;
+const STORED_TEXT_BYTES: usize = 16;
+const POOL_COUNTS: [i16; 4] = [0, 5, -1, i16::MAX];
+
+fn pool_state_bytes(pool: &TextPool) -> Vec<u8> {
+    let mut bytes = vec![
+        u8::from(pool.heap.owns_memory),
+        u8::from(pool.heap.memory.is_some()),
+        u8::from(pool.heap.is_locked),
+        pool.heap.kind,
+    ];
+    bytes.extend(pool.heap.used.to_le_bytes());
+    bytes.extend(pool.heap.size.to_le_bytes());
+    bytes.extend(pool.heap.avail.to_le_bytes());
+    bytes.extend(pool.count.to_le_bytes());
+    bytes
+}
+
+/// A pool of each kind of heap: owning its block or not, with a block or none, locked or
+/// not, with some of the block handed out, and each count of stored texts.
+fn every_pool_state() -> Vec<TextPool> {
+    let mut pools = Vec::new();
+    for owns_memory in [false, true] {
+        for has_block in [false, true] {
+            for is_locked in [false, true] {
+                for count in POOL_COUNTS {
+                    pools.push(TextPool {
+                        heap: Heap {
+                            kind: 9,
+                            owns_memory,
+                            memory: has_block.then(|| vec![0xee; STORE_BLOCK_BYTES]),
+                            is_locked,
+                            used: 10,
+                            size: STORE_BLOCK_BYTES as u16,
+                            avail: 54,
+                        },
+                        count,
+                        beyond_count_text: [0; BEYOND_COUNT_TEXT_BYTES],
+                    });
+                }
+            }
+        }
+    }
+    pools
+}
+
+#[test]
+fn strings_init_matches_the_original() {
+    const SIZES: [u16; 4] = [0, 1, 0x1af4, 0xffff];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for pool in every_pool_state() {
+        for size in SIZES {
+            let mut pool = pool.clone();
+            oracle_input.extend(pool_state_bytes(&pool));
+            oracle_input.extend(size.to_le_bytes());
+            strings_init(&mut pool, size);
+            ported_results.extend(pool_state_bytes(&pool));
+        }
+    }
+    assert_matches_original("strings_init", &oracle_input, &ported_results);
+}
+
+/// The original keeps the block's handle after giving the block up, so whether the pool
+/// has a block is left out of the comparison.
+#[test]
+fn strings_shutdown_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for mut pool in every_pool_state() {
+        oracle_input.extend(pool_state_bytes(&pool));
+        strings_shutdown(&mut pool);
+        ported_results.push(u8::from(pool.heap.is_locked));
+        ported_results.extend(pool.heap.used.to_le_bytes());
+        ported_results.extend(pool.heap.size.to_le_bytes());
+        ported_results.extend(pool.heap.avail.to_le_bytes());
+        ported_results.extend(pool.count.to_le_bytes());
+    }
+    assert_matches_original("strings_shutdown", &oracle_input, &ported_results);
+}
+
+/// Texts of several lengths stored at the start of the block, further in and against its
+/// end, in a pool that says it has room, exactly enough, one byte too little and none,
+/// locked or not, with each count of stored texts.
+///
+/// Left out: a text that would be written past the end of the block, which the port
+/// refuses.
+#[test]
+fn strings_store_matches_the_original() {
+    const TEXT_LENGTHS: [usize; 4] = [0, 1, 5, STORED_TEXT_BYTES - 1];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for text_length in TEXT_LENGTHS {
+        let stored_length = text_length + 1;
+        let mut text = [0x77; STORED_TEXT_BYTES];
+        for (position, character) in text[..text_length].iter_mut().enumerate() {
+            *character = b'a' + position as u8;
+        }
+        text[text_length] = 0;
+        let last_start_that_fits = STORE_BLOCK_BYTES - stored_length;
+        for used in [0, 1, 40, last_start_that_fits] {
+            for avail in [0, text_length, stored_length, STORE_BLOCK_BYTES] {
+                for is_locked in [false, true] {
+                    for count in POOL_COUNTS {
+                        let block: Vec<u8> = (0..STORE_BLOCK_BYTES)
+                            .map(|position| 0x80 | position as u8)
+                            .collect();
+                        let mut pool = TextPool {
+                            heap: Heap {
+                                kind: 2,
+                                owns_memory: true,
+                                memory: Some(block),
+                                is_locked,
+                                used: used as u16,
+                                size: STORE_BLOCK_BYTES as u16,
+                                avail: avail as u16,
+                            },
+                            count,
+                            beyond_count_text: [0; BEYOND_COUNT_TEXT_BYTES],
+                        };
+                        oracle_input.extend(pool_state_bytes(&pool));
+                        oracle_input.extend(block_of(&pool));
+                        oracle_input.extend(text);
+
+                        ported_results.extend(strings_store(&mut pool, &text).to_le_bytes());
+                        ported_results.extend(pool_state_bytes(&pool));
+                        ported_results.extend(block_of(&pool));
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("strings_store", &oracle_input, &ported_results);
+}
+
+#[test]
+fn a_stored_text_is_fetched_by_the_number_given_for_it() {
+    let mut pool = TextPool::empty();
+    strings_init(&mut pool, 32);
+    let first = strings_store(&mut pool, b"first\0");
+    let second = strings_store(&mut pool, b"second\0");
+    assert_eq!(strings(&pool, first), b"first");
+    assert_eq!(strings(&pool, second), b"second");
+}
+
+#[test]
+#[should_panic(expected = "strings_store would write byte 5 of a pool of 4 bytes")]
+fn strings_store_refuses_a_text_past_the_end_of_the_block() {
+    let mut pool = TextPool::empty();
+    strings_init(&mut pool, 4);
+    strings_store(&mut pool, b"full\0");
 }

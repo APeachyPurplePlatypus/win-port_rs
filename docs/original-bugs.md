@@ -68,6 +68,7 @@ Display and files:
 | B25 | `object_message_handler` | Returns an unset value when the window has no palette. |
 | B26 | `save_game` | Four unset bytes are written after the seed. Harmless; two saves of one game differ. |
 | B60 | `strings` | The range test lets a number equal to the count of stored texts through, so the answer is whatever the pool holds after the last stored text; a negative number that is not above the count is counted down through zero as a 16-bit count of texts to step over. The port reads within the pool's own bytes and stops, naming the routine, when the walk would leave them. |
+| B61 | `heap_get` | Asking a heap for more bytes than it has left is reported to a routine whose body is empty, and the bytes are handed out all the same, past the end of the heap's block; the count of bytes left wraps below zero. The port reproduces the counts and stops at the routine that would then write past the block, until the original is shown to do so. |
 
 Several of these read outside their table (B1, B6, B7, B11, B16). In the original the result is
 whatever the neighbouring data holds. See "Out-of-range reads" in `AGENTS.md` for how the port

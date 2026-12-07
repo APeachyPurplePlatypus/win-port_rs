@@ -7,6 +7,15 @@ long ticks_to_report;
 /* The runtime library's generator, as src/host/borland_rtl.c has it. */
 unsigned long generator_state;
 
+void *memory_by_handle[MEMORY_HANDLE_COUNT];
+unsigned char memory_locks_asked;
+
+void *MSHLock(int handle)
+{
+    memory_locks_asked++;
+    return handle != 0 ? memory_by_handle[handle] : 0;
+}
+
 int popm(char *text_key, int argument)
 {
     (void)text_key;

@@ -7,6 +7,7 @@ use colonization_rules::colony_facts::{
     set_building, BUILDING_COUNT,
 };
 use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
 use colonization_rules::record::Record;
 use colonization_rules::route::{get_unit_route, set_dest, set_route};
 use colonization_rules::terrain::terrain_fix_2;
@@ -432,7 +433,7 @@ fn unit_type_name(unit_type: usize) -> i16 {
 
 fn game_with_production_names() -> Game {
     let mut game = Game::blank();
-    game.text_pool.bytes = (0..NAME_TEXT_COUNT * NAME_TEXT_BYTES)
+    let name_texts = (0..NAME_TEXT_COUNT * NAME_TEXT_BYTES)
         .map(|position| {
             let is_terminator = (position + 1) % NAME_TEXT_BYTES == 0;
             if is_terminator {
@@ -442,6 +443,7 @@ fn game_with_production_names() -> Game {
             }
         })
         .collect();
+    game.text_pool.heap = Heap::locked_over(name_texts);
     game.text_pool.count = NAME_TEXT_COUNT as i16;
     for (index, building) in game.buildings.iter_mut().enumerate() {
         building.0[NAME_OFFSET..][..2].copy_from_slice(&building_name(index).to_le_bytes());
@@ -459,7 +461,13 @@ fn game_with_production_names() -> Game {
 #[test]
 fn get_production_name_matches_the_original() {
     let game = game_with_production_names();
-    let pool_start = game.text_pool.bytes.as_ptr() as usize;
+    let pool_start = game
+        .text_pool
+        .heap
+        .memory
+        .as_ref()
+        .expect("the pool has a block")
+        .as_ptr() as usize;
 
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();

@@ -12,6 +12,7 @@
 //! shows.
 
 use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
 use colonization_rules::named_lines::{freedom_name, say_country, say_special, say_terrain};
 use colonization_rules::nation_words::get_america_name;
 use colonization_rules::text::TextPool;
@@ -36,7 +37,7 @@ fn game_with_stored_texts() -> Game {
         })
         .collect();
     game.text_pool = TextPool {
-        bytes,
+        heap: Heap::locked_over(bytes),
         count: TEXT_COUNT,
         ..TextPool::empty()
     };

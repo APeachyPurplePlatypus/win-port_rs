@@ -4,7 +4,7 @@
 //! copied into one shared buffer and tidied there; its fields, separated by commas, are
 //! copied one by one into a second shared buffer.
 
-use crate::text::{terminated_text, TERMINATOR};
+use crate::text::{strings_store, terminated_text, TextPool, TERMINATOR};
 use crate::text_edit::{fileio_purge_all_spaces, stoi};
 
 /// How many bytes each of the two shared buffers holds.
@@ -145,6 +145,20 @@ pub fn text_item_binary(reader: &mut TextReader) -> u8 {
         .fold(0, |number: u8, digit| {
             number.wrapping_mul(2).wrapping_add(digit)
         })
+}
+
+/// The original's `text_string`: reads the next line of the loaded text, stores it in the
+/// pool and gives its number there.
+pub fn text_string(reader: &mut TextReader, pool: &mut TextPool) -> i16 {
+    text_get(reader);
+    strings_store(pool, &reader.line)
+}
+
+/// The original's `text_item_string`: reads the line's next field, stores it in the pool
+/// and gives its number there.
+pub fn text_item_string(reader: &mut TextReader, pool: &mut TextPool) -> i16 {
+    text_item_get(reader);
+    strings_store(pool, &reader.field)
 }
 
 /// The original's `text_buf_seek_end`: leaves no field of the line to be read.
