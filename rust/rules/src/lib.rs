@@ -16,6 +16,7 @@ pub mod combat_strength;
 pub mod current;
 pub mod custom_house;
 pub mod diplomacy;
+pub mod directions;
 pub mod docks;
 pub mod europe_trade;
 pub mod game;

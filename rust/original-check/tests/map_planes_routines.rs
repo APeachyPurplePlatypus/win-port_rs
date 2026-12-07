@@ -2,6 +2,9 @@
 //! the places on the map, give the same results as the original ones.
 
 use colonization_rules::current::set_tribe;
+use colonization_rules::directions::{
+    field_index, in_view, water_access, which_move, zoc_4, StepTables,
+};
 use colonization_rules::game::Game;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_planes as planes;
@@ -12,10 +15,11 @@ use colonization_rules::map_planes::{
 };
 use colonization_rules::nation::NationControl;
 use colonization_rules::nearest::{find_close_colony, find_close_village, find_village};
+use colonization_rules::stack::cargo_check;
 use colonization_rules::stack::stack_check;
 use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
 use colonization_rules::unit_facts::get_unit_region;
-use colonization_rules::unit_removal::delete_unit;
+use colonization_rules::unit_removal::{blow_fake_unit, delete_unit, kill_stack};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// These match `oracle/groups/map_planes.c`.
@@ -1240,6 +1244,57 @@ const HEADER_UNIT_COUNT_OFFSET: usize = 28;
 const SETTLEMENT_FLAGS_OFFSET: usize = 3;
 const SETTLEMENT_FLAGS_BEFORE: u8 = 0x80;
 
+const HOMES: [i8; STACK_UNIT_COUNT] = [0, -1, 5, 7, -128, 2, 2, 4];
+const UNITS_OF_NATIONS: [u8; EUROPEAN_NATION_COUNT] = [5, 0, 255, 9];
+
+/// A stack case whose units have homes, with a count of units, a selected unit and each
+/// nation's count of units.
+struct RemovalCase {
+    stack: StackCase,
+    unit: i16,
+    unit_count: i16,
+    selected_unit: i16,
+}
+
+impl RemovalCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut input = self.stack.oracle_input();
+        extend_with_i16s(
+            &mut input,
+            &[self.unit, self.unit_count, self.selected_unit],
+        );
+        input.extend(HOMES.map(|home| home as u8));
+        input.extend(UNITS_OF_NATIONS);
+        input
+    }
+
+    fn game(&self) -> Game {
+        let mut game = self.stack.game();
+        for (record, home) in game.units.records.iter_mut().zip(HOMES) {
+            record.0[UNIT_HOME_OFFSET] = home as u8;
+        }
+        for settlement in &mut game.settlements[..STACK_UNIT_COUNT] {
+            settlement.0[SETTLEMENT_FLAGS_OFFSET] = SETTLEMENT_FLAGS_BEFORE;
+        }
+        set_header_i16(&mut game, HEADER_UNIT_COUNT_OFFSET, self.unit_count);
+        set_header_i16(&mut game, HEADER_SELECTED_UNIT_OFFSET, self.selected_unit);
+        game.standings.unit_counts = UNITS_OF_NATIONS;
+        game
+    }
+}
+
+fn extend_with_removal_answer(results: &mut Vec<u8>, game: &Game) {
+    extend_with_units_and_features(results, game);
+    extend_with_i16s(
+        results,
+        &[game.header.unit_count(), game.header.selected_unit()],
+    );
+    results.extend(game.standings.unit_counts);
+    for settlement in &game.settlements[..STACK_UNIT_COUNT] {
+        results.push(settlement.0[SETTLEMENT_FLAGS_OFFSET]);
+    }
+}
+
 /// Each unit of eight and no unit deleted, joined in every arrangement, with all eight
 /// units existing, seven, three and none; with no unit selected, the first, the deleted
 /// one and those around it, and the last; the units being European powers' in two variants
@@ -1254,8 +1309,6 @@ fn delete_unit_matches_the_original() {
     const KINDS: [u8; STACK_UNIT_COUNT] = [0, 1, 2, 3, 13, 14, 15, 16];
     const VARIANT_COUNT: usize = 4;
     const UNIT_COUNTS: [i16; 4] = [8, 7, 3, 0];
-    const HOMES: [i8; STACK_UNIT_COUNT] = [0, -1, 5, 7, -128, 2, 2, 4];
-    const UNITS_OF_NATIONS: [u8; EUROPEAN_NATION_COUNT] = [5, 0, 255, 9];
     const TRIBE_FLAG: u8 = 0x04;
     const STRAY_UNIT: usize = 7;
     const UNIT_THE_STRAY_NAMES: i16 = 2;
@@ -1278,37 +1331,373 @@ fn delete_unit_matches_the_original() {
             for unit in NO_UNIT..STACK_UNIT_COUNT as i16 {
                 for unit_count in UNIT_COUNTS {
                     for selected_unit in [0, 1, unit - 1, unit, unit + 1, 7] {
-                        oracle_input.extend(case.oracle_input());
-                        extend_with_i16s(&mut oracle_input, &[unit, unit_count, selected_unit]);
-                        oracle_input.extend(HOMES.map(|home| home as u8));
-                        oracle_input.extend(UNITS_OF_NATIONS);
-
-                        let mut game = case.game();
-                        for (record, home) in game.units.records.iter_mut().zip(HOMES) {
-                            record.0[UNIT_HOME_OFFSET] = home as u8;
-                        }
-                        for settlement in &mut game.settlements[..STACK_UNIT_COUNT] {
-                            settlement.0[SETTLEMENT_FLAGS_OFFSET] = SETTLEMENT_FLAGS_BEFORE;
-                        }
-                        set_header_i16(&mut game, HEADER_UNIT_COUNT_OFFSET, unit_count);
-                        set_header_i16(&mut game, HEADER_SELECTED_UNIT_OFFSET, selected_unit);
-                        game.standings.unit_counts = UNITS_OF_NATIONS;
-
+                        let removal = RemovalCase {
+                            stack: case,
+                            unit,
+                            unit_count,
+                            selected_unit,
+                        };
+                        oracle_input.extend(removal.oracle_input());
+                        let mut game = removal.game();
                         delete_unit(&mut game, unit);
-
-                        extend_with_units_and_features(&mut ported_results, &game);
-                        extend_with_i16s(
-                            &mut ported_results,
-                            &[game.header.unit_count(), game.header.selected_unit()],
-                        );
-                        ported_results.extend(game.standings.unit_counts);
-                        for settlement in &game.settlements[..STACK_UNIT_COUNT] {
-                            ported_results.push(settlement.0[SETTLEMENT_FLAGS_OFFSET]);
-                        }
+                        extend_with_removal_answer(&mut ported_results, &game);
                     }
                 }
             }
         }
     }
     assert_matches_original("delete_unit", &oracle_input, &ported_results);
+}
+
+/// Every unit of a square removed, started from each unit of eight and from no unit, with
+/// the units joined in every arrangement, all eight existing, and the selected unit the
+/// first, one in the middle and the last.
+///
+/// Left out: fewer units existing than are joined on the square. Records past the count
+/// are not moved when the table closes, so the square's links come to name stale copies,
+/// the count runs down past nought and the original then copies records far outside the
+/// table.
+#[test]
+fn kill_stack_matches_the_original() {
+    const KINDS: [u8; STACK_UNIT_COUNT] = [0, 1, 2, 3, 13, 14, 15, 16];
+    const VARIANT_COUNT: usize = 4;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chains in CHAIN_ARRANGEMENTS {
+        for variant in 0..VARIANT_COUNT {
+            for unit in NO_UNIT..STACK_UNIT_COUNT as i16 {
+                for (unit_count, selected_unit) in [(8, 0), (8, 3), (8, 7)] {
+                    let removal = RemovalCase {
+                        stack: stack_case(KINDS, variant, chains),
+                        unit,
+                        unit_count,
+                        selected_unit,
+                    };
+                    oracle_input.extend(removal.oracle_input());
+                    let mut game = removal.game();
+                    kill_stack(&mut game, unit);
+                    extend_with_removal_answer(&mut ported_results, &game);
+                }
+            }
+        }
+    }
+    assert_matches_original("kill_stack", &oracle_input, &ported_results);
+}
+
+/// The last unit of the table being the throwaway unit, the kind before it and a colonist,
+/// with one unit existing, some and all eight, joined in every arrangement.
+///
+/// Left out: no unit existing, where the routine reads the record before the table.
+#[test]
+fn blow_fake_unit_matches_the_original() {
+    const THROWAWAY: u8 = 23;
+    const NOT_USED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chains in CHAIN_ARRANGEMENTS {
+        for unit_count in [1, 4, 8] {
+            for kind_of_last in [THROWAWAY, THROWAWAY - 1, 0] {
+                let mut kinds = [0, 1, 2, 3, 13, 14, 15, 16];
+                kinds[unit_count as usize - 1] = kind_of_last;
+                let removal = RemovalCase {
+                    stack: stack_case(kinds, 0, chains),
+                    unit: NOT_USED,
+                    unit_count,
+                    selected_unit: unit_count - 1,
+                };
+                oracle_input.extend(removal.oracle_input());
+                let mut game = removal.game();
+                blow_fake_unit(&mut game);
+                extend_with_removal_answer(&mut ported_results, &game);
+            }
+        }
+    }
+    assert_matches_original("blow_fake_unit", &oracle_input, &ported_results);
+}
+
+const UNIT_TYPE_SIZE_OFFSET: usize = 8;
+
+/// Squads with no ship, one ship and several among colonists, wagons and artillery, joined
+/// in every arrangement and started from each unit; the kinds' sizes being one for all,
+/// mixed with sizes that fill a ship and sizes never carried, and too big to fit; ships'
+/// holds and loads in every variant, among them a ship holding more than it has room for;
+/// asked for no room, some, more than any ship has and a number wider than a byte; for any
+/// ship and for the last only.
+#[test]
+fn cargo_check_matches_the_original() {
+    const SQUADS: [[u8; STACK_UNIT_COUNT]; 4] = [
+        [0, 1, 2, 3, 4, 5, 6, 7],
+        [13, 0, 1, 14, 2, 15, 3, 16],
+        [0, 13, 9, 10, 11, 12, 17, 18],
+        [13, 14, 15, 16, 17, 18, 13, 14],
+    ];
+    const SIZES: [[u8; 4]; 4] = [
+        [1, 1, 1, 1],
+        [1, 2, 0x62, 0x63],
+        [0, 3, 1, 0xff],
+        [6, 5, 4, 2],
+    ];
+    const ROOMS_NEEDED: [i16; 5] = [0, 1, 3, 200, 0x101];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for kinds in SQUADS {
+        for (variant, sizes_in_turn) in SIZES.iter().enumerate() {
+            for chains in CHAIN_ARRANGEMENTS {
+                let case = stack_case(kinds, variant, chains);
+                let sizes: [u8; UNIT_TYPE_COUNT] =
+                    std::array::from_fn(|kind| sizes_in_turn[kind % 4]);
+                for unit in 0..STACK_UNIT_COUNT as i16 {
+                    for room_needed in ROOMS_NEEDED {
+                        for only_last_ship in [0, 1, 2] {
+                            oracle_input.extend(case.oracle_input());
+                            oracle_input.extend(sizes);
+                            extend_with_i16s(
+                                &mut oracle_input,
+                                &[unit, room_needed, only_last_ship],
+                            );
+                            let mut game = case.game();
+                            for (unit_type, size) in game.unit_types.iter_mut().zip(sizes) {
+                                unit_type.0[UNIT_TYPE_SIZE_OFFSET] = size;
+                            }
+                            let room =
+                                cargo_check(&mut game, unit, room_needed, only_last_ship != 0);
+                            extend_with_i16s(&mut ported_results, &[room]);
+                            extend_with_units_and_features(&mut ported_results, &game);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("cargo_check", &oracle_input, &ported_results);
+}
+
+#[test]
+fn is_anything_matches_the_original() {
+    assert_holder_matches("is_anything", planes::is_anything);
+}
+
+/// Two sets of steps: the eight neighbours of a square, with a ring of twenty squares
+/// around it; and steps that repeat, stand still and reach further than a neighbour.
+fn step_tables() -> [StepTables; 2] {
+    const NEIGHBOUR_COLUMNS: [i8; 9] = [0, 1, 1, 1, 0, -1, -1, -1, 0];
+    const NEIGHBOUR_ROWS: [i8; 9] = [-1, -1, 0, 1, 1, 1, 0, -1, 0];
+    const RING_COLUMNS: [i8; 21] = [
+        0, 1, 1, 1, 0, -1, -1, -1, 0, 2, 2, 2, 0, -2, -2, -2, -1, 1, 1, -1, 0,
+    ];
+    const RING_ROWS: [i8; 21] = [
+        -1, -1, 0, 1, 1, 1, 0, -1, -2, -1, 0, 1, 2, 1, 0, -1, -2, -2, 2, 2, 0,
+    ];
+
+    [
+        StepTables {
+            column_steps: NEIGHBOUR_COLUMNS,
+            row_steps: NEIGHBOUR_ROWS,
+            field_column_steps: RING_COLUMNS,
+            field_row_steps: RING_ROWS,
+        },
+        StepTables {
+            column_steps: [1, 1, 0, -1, 0, 2, -1, 0, 1],
+            row_steps: [0, 0, 0, 1, -3, 0, 1, 1, 1],
+            field_column_steps: std::array::from_fn(|field| (field % 3) as i8 - 1),
+            field_row_steps: std::array::from_fn(|field| (field % 5) as i8 - 2),
+        },
+    ]
+}
+
+/// The small map's features: a unit on every third square, a settlement on every fifth,
+/// both on every fifteenth, and the other bits changing from square to square.
+fn small_map_features() -> [u8; SMALL_MAP_BYTES] {
+    std::array::from_fn(|position| {
+        let unit = u8::from(position.is_multiple_of(3));
+        let settlement = u8::from(position.is_multiple_of(5)) << 1;
+        (position as u8) << 2 | settlement | unit
+    })
+}
+
+/// Continent bytes whose body of water or land goes from none to four along each row.
+fn small_map_continents_with_no_region() -> [u8; SMALL_MAP_BYTES] {
+    std::array::from_fn(|position| {
+        let region = (position % 8 + position / 8 * 3) % 5;
+        let owner = (position * 5 + 1) % 16;
+        (owner << 4 | region) as u8
+    })
+}
+
+#[derive(Clone, Copy)]
+struct SurroundingsCase {
+    steps: StepTables,
+    continents: [u8; SMALL_MAP_BYTES],
+    arguments: [i16; 3],
+}
+
+impl SurroundingsCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut input = Vec::new();
+        let step_bytes = |steps: &[i8]| steps.iter().map(|step| *step as u8).collect::<Vec<u8>>();
+        input.extend(step_bytes(&self.steps.column_steps));
+        input.extend(step_bytes(&self.steps.row_steps));
+        input.extend(step_bytes(&self.steps.field_column_steps));
+        input.extend(step_bytes(&self.steps.field_row_steps));
+        input.extend(small_map_terrain());
+        input.extend(small_map_features());
+        input.extend(self.continents);
+        extend_with_i16s(&mut input, &self.arguments);
+        input
+    }
+
+    fn game(&self) -> Game {
+        let mut game = game_with_small_map();
+        game.map.features[..SMALL_MAP_BYTES].copy_from_slice(&small_map_features());
+        game.map.continents[..SMALL_MAP_BYTES].copy_from_slice(&self.continents);
+        game.steps = self.steps;
+        game
+    }
+}
+
+/// Every square of the small map and one column and row around it, with each of the given
+/// third numbers, both sets of steps and both sets of continent bytes.
+fn surroundings_cases(third_arguments: &[i16]) -> Vec<SurroundingsCase> {
+    let mut cases = Vec::new();
+    for steps in step_tables() {
+        for continents in [
+            small_map_continents(),
+            small_map_continents_with_no_region(),
+        ] {
+            for y in -1..=8 {
+                for x in -1..=8 {
+                    cases.extend(third_arguments.iter().map(|third| SurroundingsCase {
+                        steps,
+                        continents,
+                        arguments: [x, y, *third],
+                    }));
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// Differences of columns and rows from far one way to far the other, with both sets of
+/// steps: in the second, two directions share their steps and some steps no difference
+/// can point along.
+#[test]
+fn which_move_matches_the_original() {
+    const DIFFERENCES: [i16; 7] = [i16::MIN, -40, -1, 0, 1, 3, i16::MAX];
+    const NOT_USED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for steps in step_tables() {
+        for column_difference in DIFFERENCES {
+            for row_difference in DIFFERENCES {
+                let case = SurroundingsCase {
+                    steps,
+                    continents: small_map_continents(),
+                    arguments: [column_difference, row_difference, NOT_USED],
+                };
+                oracle_input.extend(case.oracle_input());
+                extend_with_i16s(
+                    &mut ported_results,
+                    &[which_move(&steps, column_difference, row_difference)],
+                );
+            }
+        }
+    }
+    assert_matches_original("which_move", &oracle_input, &ported_results);
+}
+
+/// Every place of the colony screen's map and two around it, and places whose low bytes
+/// are places of the map, with both sets of steps: in the second the same steps come more
+/// than once.
+#[test]
+fn field_index_matches_the_original() {
+    const NOT_USED: i16 = 0;
+
+    let places = (-2..=6).chain([0x102, 0x7f02, -0x100 + 3]);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for steps in step_tables() {
+        for column in places.clone() {
+            for row in places.clone() {
+                let case = SurroundingsCase {
+                    steps,
+                    continents: small_map_continents(),
+                    arguments: [column, row, NOT_USED],
+                };
+                oracle_input.extend(case.oracle_input());
+                extend_with_i16s(&mut ported_results, &[field_index(&steps, column, row)]);
+            }
+        }
+    }
+    assert_matches_original("field_index", &oracle_input, &ported_results);
+}
+
+/// Each surroundings case asked about each European power, two tribes that have
+/// settlements on the map, a nation nobody is, and nobody.
+#[test]
+fn in_view_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[0, 1, 2, 3, 5, 9, 15, -1]) {
+        oracle_input.extend(case.oracle_input());
+        let [x, y, nation] = case.arguments;
+        ported_results.push(u8::from(in_view(&case.game(), x, y, nation)));
+    }
+    assert_matches_original("in_view", &oracle_input, &ported_results);
+}
+
+#[test]
+fn water_access_matches_the_original() {
+    const NOT_USED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[NOT_USED]) {
+        oracle_input.extend(case.oracle_input());
+        let [x, y, _] = case.arguments;
+        let mut game = case.game();
+        game.ocean_x = NOT_SET;
+        game.ocean_y = NOT_SET;
+        ported_results.push(u8::from(water_access(&mut game, x, y)));
+        extend_with_i16s(&mut ported_results, &[game.ocean_x, game.ocean_y]);
+    }
+    assert_matches_original("water_access", &oracle_input, &ported_results);
+}
+
+/// Each surroundings case asked for each European power, two tribes that have settlements
+/// on the map, a nation nobody is, and nobody.
+#[test]
+fn zoc_4_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[0, 1, 2, 3, 5, 9, 15, -1]) {
+        oracle_input.extend(case.oracle_input());
+        let [x, y, nation] = case.arguments;
+        let mut game = case.game();
+        game.foreign_owner = NOT_SET;
+        ported_results.push(u8::from(zoc_4(&mut game, x, y, nation)));
+        extend_with_i16s(&mut ported_results, &[game.foreign_owner]);
+    }
+    assert_matches_original("zoc_4", &oracle_input, &ported_results);
+}
+
+/// Each surroundings case's square as the corner of a block, wanting land, ocean, and
+/// numbers that are neither.
+#[test]
+fn get_valid_square_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[0, 1, 2, -1]) {
+        oracle_input.extend(case.oracle_input());
+        let [corner_x, corner_y, wanted_ocean] = case.arguments;
+        let found = planes::get_valid_square(&case.game(), corner_x, corner_y, wanted_ocean);
+        ported_results.push(u8::from(found.is_some()));
+        let (x, y) = found.unwrap_or((NOT_SET, NOT_SET));
+        extend_with_i16s(&mut ported_results, &[x, y]);
+    }
+    assert_matches_original("get_valid_square", &oracle_input, &ported_results);
 }

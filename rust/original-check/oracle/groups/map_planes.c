@@ -43,10 +43,27 @@ extern int lost_city_at(int x, int y);
 extern int find_village(int x, int y);
 extern void move_to_bottom(int u);
 extern void delete_unit(int u);
+extern void kill_stack(int u);
+extern void blow_fake_unit(void);
+extern int cargo_check(int u, int need, int last_ship);
+extern int is_anything(int x, int y);
+extern int get_valid_square(int corner_x, int y0, int *px, int *py, int want);
+extern int which_move(int dx, int dy);
+extern int field_index(int x, int y);
+extern int in_view(int x, int y, int nation);
+extern int water_access(int x, int y);
+extern int zoc_4(int x, int y, int nation);
 
 __attribute__((weak)) MapSize g_map_size;
 __attribute__((weak)) unsigned char g_nation_unit_count[EUROPEAN_NATION_COUNT];
 __attribute__((weak)) i16 g_scenery_seed;
+__attribute__((weak)) signed char g_dir_dx[9];
+__attribute__((weak)) signed char g_dir_dy[9];
+__attribute__((weak)) signed char g_ring_dx[21];
+__attribute__((weak)) signed char g_ring_dy[21];
+__attribute__((weak)) int g_ocean_x;
+__attribute__((weak)) int g_ocean_y;
+__attribute__((weak)) int g_foreign_owner;
 
 static unsigned char planes[PLANE_COUNT][PLANE_BYTES];
 
@@ -598,39 +615,211 @@ static void run_move_to_bottom_cases(void)
 
 #define SETTLEMENT_FLAGS_BEFORE 0x80
 
-/* Before each case every one of the first STACK_UNIT_COUNT settlements has the flags
- * SETTLEMENT_FLAGS_BEFORE.
- * case: a stack case; the unit, how many units exist, the selected unit (16-bit each); the
- *       home of each of the first STACK_UNIT_COUNT units, then how many units each European
- *       nation has (one byte each)
- * answer: every byte of the first STACK_UNIT_COUNT units, the small map's part of the
- *         feature plane, how many units exist, the selected unit (16-bit each), how many
- *         units each European nation has, the flags of each of the first STACK_UNIT_COUNT
- *         settlements (one byte each) */
-static void run_delete_unit_cases(void)
+/* The start of every case about removing units; before each every one of the first
+ * STACK_UNIT_COUNT settlements has the flags SETTLEMENT_FLAGS_BEFORE.
+ *   a stack case; the unit, how many units exist, the selected unit (16-bit each); the home
+ *   of each of the first STACK_UNIT_COUNT units, then how many units each European nation
+ *   has (one byte each) */
+static int read_removal_case(i16 *arguments)
 {
     struct stack_case stack_case;
-    i16 arguments[3];
     signed char homes[STACK_UNIT_COUNT];
     int index;
 
-    while (read_stack_case(&stack_case) && read_exactly(arguments, sizeof arguments)
-           && read_exactly(homes, sizeof homes)
-           && read_exactly(g_nation_unit_count, sizeof g_nation_unit_count)) {
-        for (index = 0; index < STACK_UNIT_COUNT; index++) {
-            g_units[index].home = homes[index];
-            g_settlements[index].flags = SETTLEMENT_FLAGS_BEFORE;
-        }
-        g_game.unit_count = arguments[1];
-        g_game.selected_unit = arguments[2];
+    if (!(read_stack_case(&stack_case) && read_exactly(arguments, 3 * sizeof *arguments)
+          && read_exactly(homes, sizeof homes)
+          && read_exactly(g_nation_unit_count, sizeof g_nation_unit_count)))
+        return 0;
+    for (index = 0; index < STACK_UNIT_COUNT; index++) {
+        g_units[index].home = homes[index];
+        g_settlements[index].flags = SETTLEMENT_FLAGS_BEFORE;
+    }
+    g_game.unit_count = arguments[1];
+    g_game.selected_unit = arguments[2];
+    return 1;
+}
+
+/* The answer of every case about removing units:
+ *   every byte of the first STACK_UNIT_COUNT units, the small map's part of the feature
+ *   plane, how many units exist, the selected unit (16-bit each), how many units each
+ *   European nation has, the flags of each of the first STACK_UNIT_COUNT settlements (one
+ *   byte each) */
+static void write_removal_answer(void)
+{
+    int index;
+
+    write_exactly(g_units, STACK_UNIT_COUNT * sizeof(Unit));
+    write_exactly(planes[1], SMALL_MAP_BYTES);
+    write_i16(g_game.unit_count);
+    write_i16(g_game.selected_unit);
+    write_exactly(g_nation_unit_count, sizeof g_nation_unit_count);
+    for (index = 0; index < STACK_UNIT_COUNT; index++)
+        write_exactly(&g_settlements[index].flags, 1);
+}
+
+static void run_delete_unit_cases(void)
+{
+    i16 arguments[3];
+
+    while (read_removal_case(arguments)) {
         delete_unit(arguments[0]);
+        write_removal_answer();
+    }
+}
+
+static void run_kill_stack_cases(void)
+{
+    i16 arguments[3];
+
+    while (read_removal_case(arguments)) {
+        kill_stack(arguments[0]);
+        write_removal_answer();
+    }
+}
+
+/* The unit of the case is not used. */
+static void run_blow_fake_unit_cases(void)
+{
+    i16 arguments[3];
+
+    while (read_removal_case(arguments)) {
+        blow_fake_unit();
+        write_removal_answer();
+    }
+}
+
+/* case: a stack case; the size of every unit type (one byte each); the unit, the room
+ *       needed, whether only the last ship counts (16-bit each)
+ * answer: the routine's result (16-bit), every byte of the first STACK_UNIT_COUNT units,
+ *         the small map's part of the feature plane */
+static void run_cargo_check_cases(void)
+{
+    struct stack_case stack_case;
+    unsigned char sizes[UNIT_TYPE_COUNT];
+    i16 arguments[3];
+    int index;
+
+    while (read_stack_case(&stack_case) && read_exactly(sizes, sizeof sizes)
+           && read_exactly(arguments, sizeof arguments)) {
+        for (index = 0; index < UNIT_TYPE_COUNT; index++)
+            g_unit_types[index].size = sizes[index];
+        write_i16(cargo_check(arguments[0], arguments[1], arguments[2]));
         write_exactly(g_units, STACK_UNIT_COUNT * sizeof(Unit));
         write_exactly(planes[1], SMALL_MAP_BYTES);
-        write_i16(g_game.unit_count);
-        write_i16(g_game.selected_unit);
-        write_exactly(g_nation_unit_count, sizeof g_nation_unit_count);
-        for (index = 0; index < STACK_UNIT_COUNT; index++)
-            write_exactly(&g_settlements[index].flags, 1);
+    }
+}
+
+static void run_is_anything_cases(void) { run_square_holder_cases(is_anything); }
+
+#define DIRECTION_STEPS 9
+#define FIELD_STEPS 21
+
+/* The start of every case about what lies around a square of the small map:
+ *   the column step and the row step of each direction, then of each square of the ring
+ *   around a colony (one signed byte each); the small map's terrain, its features and its
+ *   continents; three numbers the routine is given (16-bit each) */
+struct surroundings_case {
+    signed char column_steps[DIRECTION_STEPS];
+    signed char row_steps[DIRECTION_STEPS];
+    signed char field_column_steps[FIELD_STEPS];
+    signed char field_row_steps[FIELD_STEPS];
+    unsigned char terrain[SMALL_MAP_BYTES];
+    unsigned char features[SMALL_MAP_BYTES];
+    unsigned char continents[SMALL_MAP_BYTES];
+    i16 arguments[3];
+};
+
+static int read_surroundings_case(struct surroundings_case *surroundings)
+{
+    if (!read_exactly(surroundings, sizeof *surroundings))
+        return 0;
+    __builtin_memcpy(g_dir_dx, surroundings->column_steps, DIRECTION_STEPS);
+    __builtin_memcpy(g_dir_dy, surroundings->row_steps, DIRECTION_STEPS);
+    __builtin_memcpy(g_ring_dx, surroundings->field_column_steps, FIELD_STEPS);
+    __builtin_memcpy(g_ring_dy, surroundings->field_row_steps, FIELD_STEPS);
+    prepare_small_map(surroundings->terrain, surroundings->continents);
+    __builtin_memcpy(planes[1], surroundings->features, SMALL_MAP_BYTES);
+    return 1;
+}
+
+/* case: a surroundings case: the difference of columns and of rows, one number not used
+ * answer: the routine's result (16-bit) */
+static void run_which_move_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings))
+        write_i16(which_move(surroundings.arguments[0], surroundings.arguments[1]));
+}
+
+/* case: a surroundings case: the column, the row, one number not used
+ * answer: the routine's result (16-bit) */
+static void run_field_index_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings))
+        write_i16(field_index(surroundings.arguments[0], surroundings.arguments[1]));
+}
+
+/* case: a surroundings case: the column, the row, the nation
+ * answer: one byte of truth */
+static void run_in_view_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings))
+        write_truth(in_view(surroundings.arguments[0], surroundings.arguments[1],
+                            surroundings.arguments[2]));
+}
+
+/* Before each case the ocean square noted holds NOT_SET twice.
+ * case: a surroundings case: the column, the row, one number not used
+ * answer: one byte of truth, then the ocean square noted: its column and row (16-bit each) */
+static void run_water_access_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings)) {
+        g_ocean_x = NOT_SET;
+        g_ocean_y = NOT_SET;
+        write_truth(water_access(surroundings.arguments[0], surroundings.arguments[1]));
+        write_i16(g_ocean_x);
+        write_i16(g_ocean_y);
+    }
+}
+
+/* Before each case the nation noted holds NOT_SET.
+ * case: a surroundings case: the column, the row, the nation
+ * answer: one byte of truth, then the nation noted (16-bit) */
+static void run_zoc_4_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings)) {
+        g_foreign_owner = NOT_SET;
+        write_truth(zoc_4(surroundings.arguments[0], surroundings.arguments[1],
+                          surroundings.arguments[2]));
+        write_i16(g_foreign_owner);
+    }
+}
+
+/* Before each case the square to be given holds NOT_SET twice.
+ * case: a surroundings case: the block's first column and row, what is wanted
+ * answer: one byte of truth, then the square given: its column and row (16-bit each) */
+static void run_get_valid_square_cases(void)
+{
+    struct surroundings_case surroundings;
+    int x;
+    int y;
+
+    while (read_surroundings_case(&surroundings)) {
+        x = NOT_SET;
+        y = NOT_SET;
+        write_truth(get_valid_square(surroundings.arguments[0], surroundings.arguments[1], &x,
+                                     &y, surroundings.arguments[2]));
+        write_i16(x);
+        write_i16(y);
     }
 }
 
@@ -668,5 +857,15 @@ const struct oracle_runner map_planes_runners[] = {
     { "find_village", run_find_village_cases },
     { "move_to_bottom", run_move_to_bottom_cases },
     { "delete_unit", run_delete_unit_cases },
+    { "kill_stack", run_kill_stack_cases },
+    { "blow_fake_unit", run_blow_fake_unit_cases },
+    { "cargo_check", run_cargo_check_cases },
+    { "is_anything", run_is_anything_cases },
+    { "which_move", run_which_move_cases },
+    { "field_index", run_field_index_cases },
+    { "in_view", run_in_view_cases },
+    { "water_access", run_water_access_cases },
+    { "zoc_4", run_zoc_4_cases },
+    { "get_valid_square", run_get_valid_square_cases },
 };
 const unsigned map_planes_runner_count = sizeof map_planes_runners / sizeof map_planes_runners[0];

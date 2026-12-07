@@ -5,9 +5,9 @@ use crate::combat_strength::get_combat;
 use crate::game::Game;
 use crate::map_planes::terrain_is_ocean;
 use crate::unit::{Specialty, Unit, UnitKind};
-use crate::unit_chain::{next_unit, top_unit};
+use crate::unit_chain::{move_to_bottom, next_unit, top_unit};
 use crate::unit_facts::is_ship;
-use crate::unit_type::{unit_type_byte, ATTACK_OFFSET, HAMMERS_OFFSET, HOLDS_OFFSET};
+use crate::unit_type::{unit_type_byte, ATTACK_OFFSET, HAMMERS_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
 
 /// The tallies [`stack_check`] knows, numbered as the original numbers them. Any other
 /// number tallies nothing.
@@ -93,4 +93,75 @@ fn is_trained_soldier(kind: UnitKind) -> bool {
 
 fn is_veteran(unit: &Unit) -> bool {
     unit.specialty() == Specialty::SOLDIER
+}
+
+/// How many ships' room [`cargo_check`] has space to note.
+const SHIPS_NOTED_AT_MOST: usize = 0x40;
+/// A unit kind of this size or more is never carried, so it needs no room.
+const SIZE_NEVER_CARRIED: u8 = 0x63;
+
+fn units_on_square_from_top(game: &Game, unit_index: i16) -> Vec<i16> {
+    let mut units = Vec::new();
+    let mut current_unit = top_unit(&game.units, unit_index);
+    while current_unit >= 0 {
+        units.push(current_unit);
+        current_unit = next_unit(&game.units, current_unit);
+    }
+    units
+}
+
+/// The original's `cargo_check`: how much room a ship on a unit's square has left once
+/// every unit on the square that is not a ship has a place aboard one, or nought when they
+/// do not all fit, when there is no ship, or when no ship has `room_needed`. With
+/// `only_last_ship` the unit is first sent to the bottom of its square and only the last
+/// ship's room is given; otherwise the first ship's that has room.
+pub fn cargo_check(
+    game: &mut Game,
+    unit_index: i16,
+    room_needed: i16,
+    only_last_ship: bool,
+) -> i16 {
+    const ROUTINE: &str = "cargo_check";
+
+    if only_last_ship {
+        move_to_bottom(game, unit_index);
+    }
+    let units = units_on_square_from_top(game, unit_index);
+    let kind_of = |unit: i16| game.units.records[unit as usize].kind();
+    let byte_of_kind = |kind, offset| unit_type_byte(&game.unit_types, kind, offset, ROUTINE);
+
+    let mut rooms: Vec<u8> = units
+        .iter()
+        .filter(|unit| is_ship(kind_of(**unit)))
+        .map(|unit| {
+            let cargo_count = game.units.records[*unit as usize].cargo_count();
+            byte_of_kind(kind_of(*unit), HOLDS_OFFSET).wrapping_sub(cargo_count)
+        })
+        .collect();
+    assert!(
+        rooms.len() <= SHIPS_NOTED_AT_MOST,
+        "{ROUTINE} notes the room of {} ships, past the {SHIPS_NOTED_AT_MOST} it has space for",
+        rooms.len()
+    );
+
+    for unit in units.iter().filter(|unit| !is_ship(kind_of(**unit))) {
+        let size = byte_of_kind(kind_of(*unit), SIZE_OFFSET);
+        if size >= SIZE_NEVER_CARRIED {
+            continue;
+        }
+        let Some(room) = rooms.iter_mut().find(|room| **room >= size) else {
+            return 0;
+        };
+        *room -= size;
+    }
+
+    let room_needed = room_needed as u8;
+    let room_found = if only_last_ship {
+        rooms.last().filter(|room| **room >= room_needed)
+    } else {
+        rooms
+            .iter()
+            .find(|room| **room >= room_needed && **room != 0)
+    };
+    room_found.map_or(0, |room| i16::from(*room))
 }

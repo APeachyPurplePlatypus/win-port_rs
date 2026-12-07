@@ -44,3 +44,13 @@ find_village
 move_to_bottom
 delete_unit
 bottom_unit
+kill_stack
+blow_fake_unit
+cargo_check
+is_anything
+which_move
+field_index
+in_view
+water_access
+zoc_4
+get_valid_square
