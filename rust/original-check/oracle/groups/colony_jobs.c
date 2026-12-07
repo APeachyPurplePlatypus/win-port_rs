@@ -165,7 +165,66 @@ static void run_orders_sentry_cases(void)
     }
 }
 
+/* case: the game's flags, the speciality (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_next_improve_cases(void)
+{
+    i16 arguments[2];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_game.game_flags = arguments[0];
+        write_i16(next_improve(arguments[1]));
+    }
+}
+
+/* case: the kind of unit (16-bit)
+ * answer: the routine's result (16-bit) */
+static void run_purchase_available_cases(void)
+{
+    i16 kind;
+
+    while (read_exactly(&kind, sizeof kind))
+        write_i16(purchase_available(kind));
+}
+
+/* case: the state, the taps (16-bit each)
+ * answer: the routine's result, then the state afterwards (16-bit each) */
+static void run_crc_cases(void)
+{
+    i16 arguments[2];
+    int state;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        state = arguments[0];
+        write_i16(crc(&state, arguments[1]));
+        write_i16(state);
+    }
+}
+
+#define UPKEEP_NATION_PATTERN_SALT 173
+
+/* Before each case the European powers hold their pattern.
+ * case: the European power to make current, the byte its flags hold (16-bit each)
+ * answer: every byte of the European powers */
+static void run_assess_upkeep_cases(void)
+{
+    i16 arguments[2];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        fill_with_pattern(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation),
+                          UPKEEP_NATION_PATTERN_SALT);
+        g_nations[arguments[0]].flags = (unsigned char)arguments[1];
+        set_europe(arguments[0]);
+        assess_upkeep();
+        write_exactly(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation));
+    }
+}
+
 const struct oracle_runner colony_jobs_runners[] = {
+    { "next_improve", run_next_improve_cases },
+    { "purchase_available", run_purchase_available_cases },
+    { "crc", run_crc_cases },
+    { "assess_upkeep", run_assess_upkeep_cases },
     { "job_is_useful", run_job_is_useful_cases },
     { "nth_guy_in_job", run_nth_guy_in_job_cases },
     { "specialty_count", run_specialty_count_cases },

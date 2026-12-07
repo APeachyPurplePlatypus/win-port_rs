@@ -98,3 +98,18 @@ pub fn job_name(game: &Game, specialty: i16) -> i16 {
     let position = field_position::<Specialty>(job_index(specialty), NAME_OFFSET);
     table_i16(&game.specialties, position, "job_name")
 }
+
+/// The original's `next_improve`: the speciality a person is raised to: a criminal becomes
+/// a servant, a servant a colonist, a convert stays one, and anyone else becomes a soldier,
+/// or -1 for a soldier once independence is declared.
+pub fn next_improve(game: &Game, specialty: i16) -> i16 {
+    const NOTHING_HIGHER: i16 = -1;
+
+    match specialty {
+        CRIMINAL => INDENTURED_SERVANT,
+        INDENTURED_SERVANT => COLONIST_FROM_DOCKS,
+        CONVERT => CONVERT,
+        SOLDIER if game.header.is_independence_declared() => NOTHING_HIGHER,
+        _ => SOLDIER,
+    }
+}

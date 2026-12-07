@@ -56,6 +56,18 @@ pub fn random_activate(random: &mut RandomGenerator, clock: &mut dyn TickClock) 
     randmize(random, clock);
 }
 
+/// The original's `crc`: one step of a shift register: the state moved one bit down,
+/// keeping its sign, and combined with the taps when the bit moved out was set.
+pub fn crc(state: i16, taps: i16) -> i16 {
+    let moved_down = state >> 1;
+    let is_bit_moved_out_set = state & 1 != 0;
+    if is_bit_moved_out_set {
+        moved_down ^ taps
+    } else {
+        moved_down
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

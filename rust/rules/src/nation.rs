@@ -9,6 +9,8 @@ pub const NATION_RECORD_BYTES: usize = 316;
 pub const NATION_TEXT_RECORD_BYTES: usize = 52;
 
 pub const FLAGS_OFFSET: usize = 0;
+/// The flag of a nation whose buildings that cost upkeep make half.
+pub const HALVES_UPKEPT_BUILDINGS_FLAG: u8 = 0x10;
 /// A signed byte: the tax rate in percent.
 pub const TAX_OFFSET: usize = 1;
 const FATHER_BITS_OFFSET: usize = 7;

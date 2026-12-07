@@ -7,9 +7,10 @@
 use crate::arithmetic::shift_left_in_sixteen_bits;
 use crate::game::Game;
 use crate::nation::{
-    european_controls, is_played_by_human, Nation, BOYCOTTED_GOODS_OFFSET, EUROPEAN_NATION_COUNT,
+    self, european_controls, is_played_by_human, Nation, BOYCOTTED_GOODS_OFFSET,
+    EUROPEAN_NATION_COUNT,
 };
-use crate::record::{field_position, table_i16};
+use crate::record::{field_position, table_byte_mut, table_i16};
 use crate::tribe::TRIBE_COUNT;
 
 const FALLBACK_RECORD: usize = 0;
@@ -126,4 +127,12 @@ pub fn boycott(game: &Game, goods: i16) -> bool {
     let position = field_position::<Nation>(game.current.nation, BOYCOTTED_GOODS_OFFSET);
     let boycotted_goods = table_i16(&game.nations, position, "boycott");
     boycotted_goods & shift_left_in_sixteen_bits(1, goods) as i16 != 0
+}
+
+/// The original's `assess_upkeep`: takes from the current European power the mark that
+/// halves what its costly buildings make.
+pub fn assess_upkeep(game: &mut Game) {
+    let position = field_position::<Nation>(game.current.nation, nation::FLAGS_OFFSET);
+    *table_byte_mut(&mut game.nations, position, "assess_upkeep") &=
+        !nation::HALVES_UPKEPT_BUILDINGS_FLAG;
 }

@@ -2849,3 +2849,101 @@ fn get_yield_type_matches_the_original() {
     }
     assert_matches_original("get_yield_type", &oracle_input, &ported_results);
 }
+
+/// Each surroundings case's square as the corner of a block, wanting land, ocean, and
+/// numbers that are neither.
+#[test]
+fn get_valid_square_2_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[0, 1, 2, -1]) {
+        oracle_input.extend(case.oracle_input());
+        let [corner_x, corner_y, wanted_ocean] = case.arguments;
+        let found = planes::get_valid_square_2(&case.game(), corner_x, corner_y, wanted_ocean);
+        let (x, y) = found.square.unwrap_or((NOT_SET, NOT_SET));
+        extend_with_i16s(&mut ported_results, &[found.region, x, y]);
+    }
+    assert_matches_original("get_valid_square_2", &oracle_input, &ported_results);
+}
+
+/// A surroundings case with terrain and features of the test's own in place of the small
+/// map's: what the original is sent, and the game the port is given.
+fn surroundings_with_planes(
+    case: &SurroundingsCase,
+    terrain: &[u8; SMALL_MAP_BYTES],
+    features: &[u8; SMALL_MAP_BYTES],
+) -> (Vec<u8>, Game) {
+    const ARGUMENT_BYTES: usize = 6;
+    const PLANES_IN_A_CASE: usize = 3;
+
+    let mut oracle_input = case.oracle_input();
+    let terrain_start = oracle_input.len() - ARGUMENT_BYTES - PLANES_IN_A_CASE * SMALL_MAP_BYTES;
+    let features_start = terrain_start + SMALL_MAP_BYTES;
+    oracle_input[terrain_start..features_start].copy_from_slice(terrain);
+    oracle_input[features_start..features_start + SMALL_MAP_BYTES].copy_from_slice(features);
+    let mut game = case.game();
+    game.map.terrain[..SMALL_MAP_BYTES].copy_from_slice(terrain);
+    game.map.features[..SMALL_MAP_BYTES].copy_from_slice(features);
+    (oracle_input, game)
+}
+
+/// Each square of a map that is sea lanes but for some ocean and some land, a third of them
+/// holding units of nations that change from square to square, for a unit of each European
+/// power, of nations past them, and with other flags beside its nation.
+#[test]
+fn square_ok_matches_the_original() {
+    const UNIT: i16 = 0;
+    const UNIT_OWNER_AND_FLAGS_OFFSET: usize = 3;
+    const OWNER_BYTES: [i16; 9] = [0, 1, 2, 3, 0x13, 0x28, 0x0e, 0xf0, 0xff];
+
+    let terrain: [u8; SMALL_MAP_BYTES] = std::array::from_fn(|position| match position % 7 {
+        0 => OCEAN,
+        4 => GRASSLAND,
+        _ => SEA_LANE,
+    });
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&OWNER_BYTES) {
+        let (case_input, mut game) =
+            surroundings_with_planes(&case, &terrain, &small_map_features());
+        oracle_input.extend(case_input);
+        let [x, y, owner_byte] = case.arguments;
+        game.units.records[UNIT as usize].0[UNIT_OWNER_AND_FLAGS_OFFSET] = owner_byte as u8;
+        ported_results.push(u8::from(planes::square_ok(&game, UNIT, x, y)));
+    }
+    assert_matches_original("square_ok", &oracle_input, &ported_results);
+}
+
+/// Each square of a map whose terrain bytes take every kind with hills, mountains and the
+/// bits above them set and clear, asked about every terrain, the flat ones, the wooded
+/// ones, the water, single kinds, and bounds that cross.
+#[test]
+fn scan_for_one_terrain_matches_the_original() {
+    const BOUNDS: [(u8, u8); 8] = [
+        (0, 31),
+        (0, 7),
+        (8, 23),
+        (24, 26),
+        (25, 25),
+        (26, 26),
+        (3, 3),
+        (27, 5),
+    ];
+
+    let bounds_as_numbers: Vec<i16> = BOUNDS
+        .iter()
+        .map(|(lowest, highest)| i16::from_le_bytes([*lowest, *highest]))
+        .collect();
+    let terrain: [u8; SMALL_MAP_BYTES] = std::array::from_fn(|position| (position * 37 + 11) as u8);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&bounds_as_numbers) {
+        let (case_input, game) = surroundings_with_planes(&case, &terrain, &small_map_features());
+        oracle_input.extend(case_input);
+        let [x, y, bounds] = case.arguments;
+        let [lowest, highest] = bounds.to_le_bytes();
+        let is_found = planes::scan_for_one_terrain(&game, x, y, lowest, highest);
+        ported_results.push(u8::from(is_found));
+    }
+    assert_matches_original("scan_for_one_terrain", &oracle_input, &ported_results);
+}
