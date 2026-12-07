@@ -11,7 +11,7 @@ use colonization_rules::construction::{
 use colonization_rules::current::set_tribe;
 use colonization_rules::directions::{
     adjacent_foreign_owner, count_plane1_around, field_index, in_view, scan_for_terrain,
-    water_access, which_move, zoc_2, zoc_4, StepTables,
+    water_access, which_move, zoc, zoc_2, zoc_4, StepTables,
 };
 use colonization_rules::fortification::unfortify;
 use colonization_rules::game::Game;
@@ -35,6 +35,7 @@ use colonization_rules::stack::stack_check;
 use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
 use colonization_rules::unit_facts::get_unit_region;
 use colonization_rules::unit_removal::{blow_fake_unit, delete_unit, kill_stack};
+use colonization_rules::village::create_village;
 use colonization_rules::voyage::{get_voyage_delay, set_course_for_europe};
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -3026,6 +3027,126 @@ fn adjacent_foreign_owner_matches_the_original() {
 #[test]
 fn zoc_2_matches_the_original() {
     assert_noted_neighbour_routine_matches("zoc_2", zoc_2);
+}
+
+#[test]
+fn zoc_matches_the_original() {
+    assert_noted_neighbour_routine_matches("zoc", zoc);
+}
+
+/// The usual map, a small one, one of a single square and one with no squares.
+#[test]
+fn map_init_matches_the_original() {
+    const ONE_SQUARE: MapSize = MapSize {
+        width: 1,
+        height: 1,
+    };
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for map_size in [USUAL_MAP, SMALL_MAP, ONE_SQUARE, NO_MAP] {
+        extend_with_i16s(&mut oracle_input, &[map_size.width, map_size.height]);
+        let mut game = game_with_patterned_planes(map_size);
+        planes::map_init(&mut game);
+        ported_results.extend(&game.map.continents);
+    }
+    assert_matches_original("map_init", &oracle_input, &ported_results);
+}
+
+/// For each tribe and a number whose low byte is the first tribe's: a village in a corner
+/// of the map, inside it, and at squares the small map does not have; as the first
+/// settlement, after one, after some, as the last the table holds, and when the table is
+/// full and over-full.
+///
+/// Left out: nations that are not tribes, whose tribe record lies outside the tribes'
+/// table; a negative number of settlements, which the port refuses; and squares outside the
+/// map's planes.
+#[test]
+fn create_village_matches_the_original() {
+    const SETTLEMENT_RECORD_BYTES: usize = 18;
+    const TRIBE_RECORD_BYTES: usize = 78;
+    const TRIBE_PATTERN_SALT: usize = 53;
+    const NEW_VILLAGE_PATTERN_SALT: usize = 229;
+    const SETTLEMENT_BEFORE: usize = 7;
+    const TRIBE_BEFORE: usize = 2;
+    const HEADER_SETTLEMENT_COUNT_OFFSET: usize = 26;
+    const NATION_WITH_THE_LOW_BYTE_OF_THE_FIRST_TRIBE: i16 = 0x104;
+    const PLACES: [(i16, i16); 5] = [(0, 0), (5, 4), (2, 3), (57, 71), (20, 30)];
+    const SETTLEMENT_COUNTS: [i16; 6] = [0, 1, 5, 83, 84, 85];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for map_size in [USUAL_MAP, SMALL_MAP] {
+        for nation in (4..=11).chain([NATION_WITH_THE_LOW_BYTE_OF_THE_FIRST_TRIBE]) {
+            for (x, y) in PLACES {
+                for settlement_count in SETTLEMENT_COUNTS {
+                    extend_with_i16s(
+                        &mut oracle_input,
+                        &[
+                            map_size.width,
+                            map_size.height,
+                            nation,
+                            x,
+                            y,
+                            settlement_count,
+                        ],
+                    );
+                    let mut game = game_with_patterned_planes(map_size);
+                    for (tribe, record) in game.tribes.iter_mut().enumerate() {
+                        for (offset, byte) in record.0.iter_mut().enumerate() {
+                            *byte = pattern_byte(
+                                tribe * TRIBE_RECORD_BYTES + offset,
+                                TRIBE_PATTERN_SALT,
+                            );
+                        }
+                    }
+                    for (settlement, record) in game.settlements.iter_mut().enumerate() {
+                        for (offset, byte) in record.0.iter_mut().enumerate() {
+                            *byte = pattern_byte(
+                                settlement * SETTLEMENT_RECORD_BYTES + offset,
+                                NEW_VILLAGE_PATTERN_SALT,
+                            );
+                        }
+                    }
+                    game.header.0[HEADER_SETTLEMENT_COUNT_OFFSET..][..2]
+                        .copy_from_slice(&settlement_count.to_le_bytes());
+                    game.current.settlement_requested = SETTLEMENT_BEFORE as i16;
+                    game.current.settlement_record = SETTLEMENT_BEFORE;
+                    game.current.tribe_requested = TRIBE_BEFORE as i16;
+                    game.current.tribe_record = TRIBE_BEFORE;
+                    game.current.tribe_nation = TRIBE_BEFORE as i16 + 4;
+
+                    let village = create_village(&mut game, nation, x, y);
+                    extend_with_i16s(
+                        &mut ported_results,
+                        &[
+                            village,
+                            game.header.settlement_count(),
+                            game.current.settlement_requested,
+                            game.current.settlement_record as i16,
+                            game.current.tribe_requested,
+                            game.current.tribe_nation,
+                            game.current.tribe_record as i16,
+                        ],
+                    );
+                    ported_results.extend(game.settlements.iter().flat_map(|record| record.0));
+                    ported_results.extend(&game.map.features);
+                    ported_results.extend(&game.map.continents);
+                }
+            }
+        }
+    }
+    assert_matches_original("create_village", &oracle_input, &ported_results);
+}
+
+/// Left out of the comparison: a negative number of settlements, with which the new
+/// record would lie before the settlements' table.
+#[test]
+#[should_panic(expected = "base_defenders")]
+fn no_village_is_created_before_the_table() {
+    let mut game = game_with_patterned_planes(USUAL_MAP);
+    game.header.0[26..28].copy_from_slice(&(-1i16).to_le_bytes());
+    create_village(&mut game, 4, 0, 0);
 }
 
 /// The first colony, the next and the last, standing on each surroundings case's square.

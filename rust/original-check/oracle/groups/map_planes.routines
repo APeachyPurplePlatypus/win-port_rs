@@ -85,3 +85,7 @@ adjacent_foreign_owner
 zoc_2
 colony_tile_nibble
 valid_port
+zoc
+map_init
+create_village
+base_defenders

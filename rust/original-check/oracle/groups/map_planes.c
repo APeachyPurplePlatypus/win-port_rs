@@ -69,6 +69,9 @@ extern int get_spotting(int x, int y, int nation);
 extern void set_indian(int x, int y, int bits);
 extern void unfortify(int nation, int owner);
 extern void possibly_spot_stack(int u);
+extern int zoc(int x, int y, int n);
+extern void map_init(void);
+extern int create_village(int nation, int x, int y);
 
 __attribute__((weak)) MapSize g_map_size;
 __attribute__((weak)) unsigned char g_nation_unit_count[EUROPEAN_NATION_COUNT];
@@ -934,6 +937,61 @@ static void run_adjacent_foreign_owner_cases(void)
 }
 
 static void run_zoc_2_cases(void) { run_noted_neighbour_cases(zoc_2); }
+static void run_zoc_cases(void) { run_noted_neighbour_cases(zoc); }
+
+/* case: the map's width and height (16-bit each)
+ * answer: the continent plane's bytes afterwards */
+static void run_map_init_cases(void)
+{
+    i16 arguments[2];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_planes(arguments[0], arguments[1], 1);
+        map_init();
+        write_exactly(planes[2], PLANE_BYTES);
+    }
+}
+
+#define SETTLEMENT_TABLE_CAPACITY 84
+#define NEW_VILLAGE_PATTERN_SALT 229
+#define SETTLEMENT_BEFORE_NEW_VILLAGE 7
+#define TRIBE_BEFORE_NEW_VILLAGE 2
+
+/* Before each case the planes, the tribes and the settlements hold their patterns, and
+ * settlement SETTLEMENT_BEFORE_NEW_VILLAGE and tribe TRIBE_BEFORE_NEW_VILLAGE are current.
+ * case: the map's width and height, the nation, the column, the row, the number of
+ *       settlements (16-bit each)
+ * answer: the routine's result, the number of settlements, the settlement last asked for,
+ *         the current settlement's record, the tribe last asked for, the current tribe's
+ *         nation and its record (16-bit each); then every byte of the settlements, of the
+ *         feature plane and of the continent plane */
+static void run_create_village_cases(void)
+{
+    i16 arguments[6];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_planes(arguments[0], arguments[1], 1);
+        fill_read_only_tables();
+        fill_with_pattern(g_settlements, SETTLEMENT_TABLE_CAPACITY * sizeof(Settlement),
+                          NEW_VILLAGE_PATTERN_SALT);
+        g_game.settlement_count = arguments[5];
+        g_cur_settlement = SETTLEMENT_BEFORE_NEW_VILLAGE;
+        g_cur_settlement_rec = &g_settlements[SETTLEMENT_BEFORE_NEW_VILLAGE];
+        g_cur_tribe = TRIBE_BEFORE_NEW_VILLAGE;
+        g_cur_tribe_nation = TRIBE_BEFORE_NEW_VILLAGE + EUROPEAN_NATION_COUNT;
+        g_cur_tribe_rec = &g_tribes[TRIBE_BEFORE_NEW_VILLAGE];
+        write_i16(create_village(arguments[2], arguments[3], arguments[4]));
+        write_i16(g_game.settlement_count);
+        write_i16(g_cur_settlement);
+        write_i16((int)(g_cur_settlement_rec - g_settlements));
+        write_i16(g_cur_tribe);
+        write_i16(g_cur_tribe_nation);
+        write_i16((int)(g_cur_tribe_rec - g_tribes));
+        write_exactly(g_settlements, SETTLEMENT_TABLE_CAPACITY * sizeof(Settlement));
+        write_exactly(planes[1], PLANE_BYTES);
+        write_exactly(planes[2], PLANE_BYTES);
+    }
+}
 
 /* The colony's record is given the column and the row as its place.
  * case: a surroundings case: the column, the row, the colony
@@ -1491,6 +1549,9 @@ const struct oracle_runner map_planes_runners[] = {
     { "scan_for_terrain", run_scan_for_terrain_cases },
     { "adjacent_foreign_owner", run_adjacent_foreign_owner_cases },
     { "zoc_2", run_zoc_2_cases },
+    { "zoc", run_zoc_cases },
+    { "map_init", run_map_init_cases },
+    { "create_village", run_create_village_cases },
     { "colony_tile_nibble", run_colony_tile_nibble_cases },
     { "region_build_factor", run_region_build_factor_cases },
     { "set_course_for_europe", run_set_course_for_europe_cases },

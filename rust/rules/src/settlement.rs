@@ -5,10 +5,17 @@ use crate::record::Record;
 pub const SETTLEMENT_RECORD_BYTES: usize = 18;
 pub const SETTLEMENT_TABLE_CAPACITY: usize = 84;
 
-const X_OFFSET: usize = 0;
-const Y_OFFSET: usize = 1;
+pub const X_OFFSET: usize = 0;
+pub const Y_OFFSET: usize = 1;
 pub const OWNER_OFFSET: usize = 2;
 pub const FLAGS_OFFSET: usize = 3;
+pub const SIZE_OFFSET: usize = 4;
+pub const MISSION_OFFSET: usize = 5;
+pub const GROWTH_OFFSET: usize = 6;
+/// The goods the settlement last refused, sold and bought, a byte each.
+pub const REFUSED_GOODS_OFFSET: usize = 7;
+pub const SOLD_GOODS_OFFSET: usize = 8;
+pub const BOUGHT_GOODS_OFFSET: usize = 9;
 /// One signed 16-bit number for each European power: how angry the settlement is with it.
 pub const ANGER_OFFSET: usize = 10;
 pub const ANGER_ENTRY_BYTES: i32 = 2;
@@ -25,6 +32,12 @@ impl Record for Settlement {
 
     fn bytes(&self) -> &[u8] {
         &self.0
+    }
+}
+
+impl AsMut<[u8]> for Settlement {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
     }
 }
 

@@ -8,10 +8,11 @@ use crate::colonist::COLONIST;
 use crate::colony::{Colony, JOBS_OFFSET, SPECIALTIES_OFFSET, WORKPLACES_OFFSET, WORKPLACE_COUNT};
 use crate::colony_facts::{base_building, job_of_building, set_building};
 use crate::colony_fields::get_field;
-use crate::game::{Game, PendingLandUse};
+use crate::current::set_colony;
+use crate::game::{Game, PendingLandUse, SPECIALTY_TALLY_COUNT};
 use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::teaching::{get_progress, set_progress};
-use crate::unit::{Unit, SPECIALTY_OFFSET};
+use crate::unit::{Unit, OWNER_NATION_MASK, SPECIALTY_OFFSET};
 use crate::unit_chain::{next_unit, nth_unit_with_job};
 use crate::unit_facts::{is_colonist, job_of_unit};
 
@@ -283,4 +284,45 @@ pub fn experts_at_work(game: &Game) -> i16 {
         specialty < COLONIST && specialty == get_job(game, *colonist)
     });
     experts_at_their_job.count() as i16
+}
+
+fn tally_specialty(game: &mut Game, specialty: i16) {
+    assert!(
+        (0..SPECIALTY_TALLY_COUNT as i16).contains(&specialty),
+        "collect_stats_1 tallies speciality {specialty}, and {SPECIALTY_TALLY_COUNT} are tallied"
+    );
+    let count = &mut game.specialty_tally[specialty as usize];
+    *count = count.wrapping_add(1);
+}
+
+/// The original's `collect_stats_1`: counts a nation's colonists by speciality: its units
+/// that have a colonist's job, and the people working inside each of its colonies. Only the
+/// low byte of the nation is compared. Each colony that exists is made current in turn, so
+/// the last stays current.
+pub fn collect_stats_1(game: &mut Game, nation: i16) {
+    const ROUTINE: &str = "collect_stats_1";
+
+    game.specialty_tally = [0; SPECIALTY_TALLY_COUNT];
+    for unit_index in 0..game.header.unit_count() {
+        let owner_position =
+            field_position::<Unit>(unit_index, crate::unit::OWNER_AND_FLAGS_OFFSET);
+        let owner = table_byte(&game.units.records, owner_position, ROUTINE) & OWNER_NATION_MASK;
+        if owner != nation as u8 || job_of_unit(game, unit_index) < 0 {
+            continue;
+        }
+        let specialty_position = field_position::<Unit>(unit_index, SPECIALTY_OFFSET);
+        let specialty = table_byte(&game.units.records, specialty_position, ROUTINE) as i8;
+        tally_specialty(game, i16::from(specialty));
+    }
+    for colony in 0..game.header.colony_count() {
+        set_colony(game, colony);
+        let record = game.colonies[game.current.colony_record];
+        if record.nation() != nation as u8 {
+            continue;
+        }
+        for colonist in 0..i16::from(record.population()) {
+            let specialty = get_specialty(game, colonist);
+            tally_specialty(game, specialty);
+        }
+    }
 }

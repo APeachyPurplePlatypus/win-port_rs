@@ -495,3 +495,15 @@ pub fn set_see(game: &mut Game, colony: i16, nation: i16) {
         *table_byte_mut(&mut game.colonies, position, ROUTINE) = byte;
     }
 }
+
+const STATUS_FLAG_CLEARED_BY_BUILD_ME_A: u8 = 0x80;
+const BUILD_ME_A_RESULT_BASE: i16 = 0x1f;
+
+/// The original's `build_me_a`: clears the top flag of the current colony's status. Its
+/// result is the number it was given plus 31, cut to a signed byte: whatever the 1995
+/// program left in the register, which the callers do not use.
+pub fn build_me_a(game: &mut Game, number: i16) -> i8 {
+    let colony = &mut game.colonies[game.current.colony_record];
+    colony.0[colony::STATUS_OFFSET] &= !STATUS_FLAG_CLEARED_BY_BUILD_ME_A;
+    number.wrapping_add(BUILD_ME_A_RESULT_BASE) as i8
+}

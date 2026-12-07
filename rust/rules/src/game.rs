@@ -1,6 +1,9 @@
 //! The whole state of one game: the original's global data as a single value.
 
 use crate::building::{Building, BuildingTable};
+use crate::cash_flow::{
+    BuildNeed, BuildNeedTable, CashFlow, GoodsInputs, BUILD_NEED_COUNT, TALLIED_GOODS_COUNT,
+};
 use crate::colonist::{Specialty, SpecialtyTable, SPECIALTY_COUNT};
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::colony_facts::{
@@ -20,6 +23,7 @@ use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_N
 use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
+use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
 use crate::random::RandomGenerator;
 use crate::ranking::Standings;
 use crate::record::{read_i16, write_i16};
@@ -34,6 +38,7 @@ use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
 
 pub const GAME_HEADER_BYTES: usize = 142;
+pub const SPECIALTY_TALLY_COUNT: usize = 29;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
@@ -85,6 +90,10 @@ impl GameHeader {
 
     pub fn settlement_count(&self) -> i16 {
         read_i16(&self.0, SETTLEMENT_COUNT_OFFSET)
+    }
+
+    pub fn set_settlement_count(&mut self, settlement_count: i16) {
+        write_i16(&mut self.0, SETTLEMENT_COUNT_OFFSET, settlement_count);
     }
 
     pub fn unit_count(&self) -> i16 {
@@ -180,6 +189,12 @@ pub struct Game {
     pub fathers: FatherTable,
     pub strategies: StrategyTable,
     pub plans: PlanTable,
+    pub pickups: PickupTable,
+    pub cash_flow: CashFlow,
+    pub goods_input: GoodsInputs,
+    pub build_needs: BuildNeedTable,
+    /// How many colonists of each speciality the nation last counted by `collect_stats_1` has.
+    pub specialty_tally: [u8; SPECIALTY_TALLY_COUNT],
     /// The colour each European power's units and colonies are drawn in.
     pub nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
     pub view: MapView,
@@ -251,6 +266,11 @@ impl Game {
             fathers: [Father::BLANK; FATHER_COUNT],
             strategies: [Plan::BLANK; STRATEGY_COUNT],
             plans: [Plan::BLANK; PLAN_COUNT],
+            pickups: [Pickup::BLANK; PICKUP_COUNT],
+            cash_flow: CashFlow::NOTHING,
+            goods_input: [0; TALLIED_GOODS_COUNT],
+            build_needs: [BuildNeed::BLANK; BUILD_NEED_COUNT],
+            specialty_tally: [0; SPECIALTY_TALLY_COUNT],
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
             view: MapView::BLANK,
             standings: Standings::BLANK,

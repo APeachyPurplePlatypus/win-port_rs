@@ -219,3 +219,9 @@ pub fn zoc_2(game: &mut Game, x: i16, y: i16, nation: i16) -> bool {
     }
     game.foreign_owner >= 0
 }
+
+/// The original's `zoc`: [`zoc_2`] for a square with no colony or village on it; a square
+/// with one is never in a foreign nation's zone of control.
+pub fn zoc(game: &mut Game, x: i16, y: i16, nation: i16) -> bool {
+    is_city(game, x, y) < 0 && zoc_2(game, x, y, nation)
+}
