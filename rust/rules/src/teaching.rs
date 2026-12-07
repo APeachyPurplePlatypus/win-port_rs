@@ -62,3 +62,14 @@ pub fn set_progress(game: &mut Game, colonist: i16, progress: i16) {
         *shared_byte = (*shared_byte & HIGH_HALF) | capped_progress as u8;
     }
 }
+
+/// The original's `spec_nibble_tier`: which quarter of the way to a speciality a colonist
+/// of the current colony has got to: 0 below 4, 1 below 8, 2 below 15, 3 at 15.
+pub fn spec_nibble_tier(game: &Game, colonist: i16) -> i16 {
+    match get_progress(game, colonist) {
+        progress if progress >= MOST_PROGRESS => 3,
+        progress if progress >= 8 => 2,
+        progress if progress >= 4 => 1,
+        _ => 0,
+    }
+}

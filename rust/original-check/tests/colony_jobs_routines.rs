@@ -1,15 +1,19 @@
 //! Who does which job in a colony, and some small routines about orders, are the same as in
 //! the original.
 
+use colonization_rules::arithmetic::{chebyshev_distance_xy, wrap_index};
+use colonization_rules::cargo::fold_goods_index;
 use colonization_rules::colonist::next_improve;
 use colonization_rules::colony_facts::{job_is_useful, rebel_level};
-use colonization_rules::colony_people::{nth_guy_in_job, specialty_count};
+use colonization_rules::colony_people::{experts_at_work, nth_guy_in_job, specialty_count};
 use colonization_rules::current::{assess_upkeep, set_europe};
 use colonization_rules::europe_trade::purchase_available;
 use colonization_rules::game::Game;
 use colonization_rules::random::crc;
 use colonization_rules::route::{set_dest, set_order, set_route};
 use colonization_rules::screen_area::in_shipyard;
+use colonization_rules::teaching::spec_nibble_tier;
+use colonization_rules::terrain::terrain_tile_index;
 use colonization_rules::unit_facts::orders_sentry;
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -416,4 +420,144 @@ fn assess_upkeep_matches_the_original() {
         }
     }
     assert_matches_original("assess_upkeep", &oracle_input, &ported_results);
+}
+
+/// Squares that are the same, apart along a column, along a row and along both, each way
+/// round.
+///
+/// Left out: squares so far apart that the difference of their columns or rows does not
+/// fit sixteen bits, where the original's wider numbers would not wrap as the game's did.
+#[test]
+fn chebyshev_distance_xy_matches_the_original() {
+    const COORDINATES: [i16; 9] = [-16_000, -300, -1, 0, 1, 5, 57, 255, 16_000];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for x in COORDINATES {
+        for y in COORDINATES {
+            for other_x in COORDINATES {
+                for other_y in COORDINATES {
+                    extend_with_i16s(&mut oracle_input, &[x, y, other_x, other_y]);
+                    let distance = chebyshev_distance_xy(x, y, other_x, other_y);
+                    extend_with_i16s(&mut ported_results, &[distance]);
+                }
+            }
+        }
+    }
+    assert_matches_original("chebyshev_distance_xy", &oracle_input, &ported_results);
+}
+
+/// Places before, inside, at the end of and past lists of no, one and several entries, and
+/// lists of a negative number of entries.
+///
+/// Left out: a list of the least number sixteen bits hold, where the original's wider
+/// numbers would not wrap as the game's did.
+#[test]
+fn wrap_index_matches_the_original() {
+    const PLACES: [i16; 11] = [i16::MIN, -2, -1, 0, 1, 2, 4, 5, 6, 300, i16::MAX];
+    const COUNTS: [i16; 9] = [-32_767, -5, -1, 0, 1, 2, 5, 300, i16::MAX];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for place in PLACES {
+        for count in COUNTS {
+            extend_with_i16s(&mut oracle_input, &[place, count]);
+            extend_with_i16s(&mut ported_results, &[wrap_index(place, count)]);
+        }
+    }
+    assert_matches_original("wrap_index", &oracle_input, &ported_results);
+}
+
+/// Every terrain byte and numbers around them, which only their low five bits tell apart.
+#[test]
+fn terrain_tile_index_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for terrain in (-33..=300).chain([i16::MIN, i16::MAX]) {
+        extend_with_i16s(&mut oracle_input, &[terrain]);
+        let tile = i16::from(terrain_tile_index(terrain));
+        extend_with_i16s(&mut ported_results, &[tile]);
+    }
+    assert_matches_original("terrain_tile_index", &oracle_input, &ported_results);
+}
+
+/// Every goods number, numbers around them, and the least and greatest numbers that stay
+/// inside sixteen bits when moved down.
+#[test]
+fn fold_goods_index_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for goods in (-3..=40).chain([i16::MIN, i16::MAX]) {
+        extend_with_i16s(&mut oracle_input, &[goods]);
+        extend_with_i16s(&mut ported_results, &[fold_goods_index(goods)]);
+    }
+    assert_matches_original("fold_goods_index", &oracle_input, &ported_results);
+}
+
+const COLONY_LIST_ENTRIES: usize = 32;
+const COLONY_JOBS_OFFSET: usize = 32;
+const COLONY_SPECIALTIES_OFFSET: usize = 64;
+const COLONY_TEACHING_PROGRESS_OFFSET: usize = 96;
+
+/// The same colonies, with people who all do the job they are specialists in, the jobs a
+/// speciality counts for and those past them; people of whom some do another job; and
+/// people who are all plain colonists or just short of it.
+#[test]
+fn experts_at_work_matches_the_original() {
+    type List = [u8; COLONY_LIST_ENTRIES];
+
+    let all_at_their_job: (List, List) = (
+        std::array::from_fn(|entry| (entry % 24) as u8),
+        std::array::from_fn(|entry| (entry % 24) as u8),
+    );
+    let some_at_another_job: (List, List) = (
+        std::array::from_fn(|entry| (entry % 20) as u8),
+        std::array::from_fn(|entry| ((entry + usize::from(entry % 3 != 0)) % 20) as u8),
+    );
+    let around_plain_colonist: (List, List) = (
+        std::array::from_fn(|entry| 18 + (entry % 2) as u8),
+        std::array::from_fn(|entry| 18 + (entry % 4 / 2) as u8),
+    );
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for population in POPULATIONS {
+        for (jobs, specialties) in [all_at_their_job, some_at_another_job, around_plain_colonist] {
+            extend_with_i16s(&mut oracle_input, &[i16::from(population)]);
+            oracle_input.extend(jobs);
+            oracle_input.extend(specialties);
+            let mut game = game_with_patterned_colony(population);
+            game.colonies[0].0[COLONY_JOBS_OFFSET..][..COLONY_LIST_ENTRIES].copy_from_slice(&jobs);
+            game.colonies[0].0[COLONY_SPECIALTIES_OFFSET..][..COLONY_LIST_ENTRIES]
+                .copy_from_slice(&specialties);
+            extend_with_i16s(&mut ported_results, &[experts_at_work(&game)]);
+        }
+    }
+    assert_matches_original("experts_at_work", &oracle_input, &ported_results);
+}
+
+/// The same colonies, whose colonists have got every distance there is, in turn, towards a
+/// speciality; asked about each colonist, one before the first and some past the last.
+#[test]
+fn spec_nibble_tier_matches_the_original() {
+    const PROGRESS_BYTES: usize = 16;
+
+    let progress: [u8; PROGRESS_BYTES] = std::array::from_fn(|byte| {
+        let even_colonists = (2 * byte % 16) as u8;
+        let odd_colonists = ((2 * byte + 1) % 16) as u8;
+        odd_colonists << 4 | even_colonists
+    });
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for population in POPULATIONS {
+        let mut game = game_with_patterned_colony(population);
+        game.colonies[0].0[COLONY_TEACHING_PROGRESS_OFFSET..][..PROGRESS_BYTES]
+            .copy_from_slice(&progress);
+        for colonist in -1..=34 {
+            extend_with_i16s(&mut oracle_input, &[i16::from(population), colonist]);
+            oracle_input.extend(progress);
+            extend_with_i16s(&mut ported_results, &[spec_nibble_tier(&game, colonist)]);
+        }
+    }
+    assert_matches_original("spec_nibble_tier", &oracle_input, &ported_results);
 }

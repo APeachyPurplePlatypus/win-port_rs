@@ -177,3 +177,20 @@ pub fn stow_cargo(game: &mut Game, unit_index: i16, goods: i16, amount: i16) -> 
     }
     Some(new_slot)
 }
+
+const TRADE_GOODS: i16 = 9;
+const GOODS_STANDING_IN_FOR_TRADE_GOODS: i16 = 17;
+const FOLDED_TRADE_GOODS: i16 = 8;
+const FIRST_GOODS_FOLDED: i16 = 8;
+const FOLD_DISTANCE: i16 = 15;
+
+/// The original's `fold_goods_index`: a goods number brought into a shorter list: the
+/// first eight keep their numbers, 9 and 17 share number 8, and every other number is
+/// moved down by 15.
+pub fn fold_goods_index(goods: i16) -> i16 {
+    match goods {
+        TRADE_GOODS | GOODS_STANDING_IN_FOR_TRADE_GOODS => FOLDED_TRADE_GOODS,
+        goods if goods >= FIRST_GOODS_FOLDED => goods.wrapping_sub(FOLD_DISTANCE),
+        goods => goods,
+    }
+}

@@ -287,3 +287,26 @@ fn assert_holds_compared_entries(entry_count: usize, compared_entry_count: usize
 fn first_falling_pair(keys: &[i16]) -> Option<usize> {
     keys.windows(2).position(|pair| pair[0] > pair[1])
 }
+
+/// The original's `chebyshev_distance_xy`: how many steps, diagonal ones allowed, lie
+/// between two squares.
+pub fn chebyshev_distance_xy(x: i16, y: i16, other_x: i16, other_y: i16) -> i16 {
+    let column_distance = magnitude(x.wrapping_sub(other_x));
+    let row_distance = magnitude(y.wrapping_sub(other_y));
+    max_abs(column_distance, row_distance)
+}
+
+/// The original's `wrap_index`: a place in a list of `count` entries, with a step before
+/// the first leading to the last and a step past the last leading to the first.
+pub fn wrap_index(index: i16, count: i16) -> i16 {
+    let index_not_before_first = if index < 0 {
+        count.wrapping_sub(1)
+    } else {
+        index
+    };
+    if index_not_before_first >= count {
+        0
+    } else {
+        index_not_before_first
+    }
+}

@@ -12,13 +12,17 @@ use colonization_rules::colony_facts::colony_building_level;
 use colonization_rules::colony_fields::on_colony_map;
 use colonization_rules::colony_people::arm_indians;
 use colonization_rules::diplomacy::{set_treaty, treaty_off, treaty_on};
-use colonization_rules::fathers::{avail_of_father, best_freedom, Father, FATHER_COUNT};
+use colonization_rules::fathers::{
+    avail_of_father, best_freedom, count_fathers_owned, Father, FATHER_COUNT,
+};
 use colonization_rules::game::{Game, PendingLandUse};
 use colonization_rules::icon::pick_ship_in_chain;
 use colonization_rules::independence::{freedom_level, revolution_setup};
 use colonization_rules::job_choice::job_available;
 use colonization_rules::map_view::{conform_to_view, on_screen, MapView};
-use colonization_rules::nation::{set_father, NationControl, NationTable, NATION_RECORD_BYTES};
+use colonization_rules::nation::{
+    nation_flag_is_clear, set_father, NationControl, NationTable, NATION_RECORD_BYTES,
+};
 use colonization_rules::route::{
     get_order, new_dest, orders_pointer, set_dest, set_num_orders, set_route, StopOrders,
 };
@@ -1442,4 +1446,64 @@ fn conform_to_view_matches_the_original() {
         }
     }
     assert_matches_original("ConformToView", &oracle_input, &ported_results);
+}
+
+/// Each European nation and two native ones, with none, some and all of the founding
+/// fathers, asked about every category the table holds, one it does not, and one whose low
+/// byte is a category's.
+#[test]
+fn count_fathers_owned_matches_the_original() {
+    const CATEGORY_COUNT: usize = 5;
+    const FATHER_BITS: [[u8; 4]; 3] = [[0; 4], [0x55, 0xaa, 0x0f, 0x01], [0xff; 4]];
+    const NOT_USED: i16 = 0;
+
+    let mut game = Game::blank();
+    game.fathers = fathers_in_categories(CATEGORY_COUNT);
+    let father_table: Vec<u8> = game.fathers.iter().flat_map(|father| father.0).collect();
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for father_bits in FATHER_BITS {
+        for nation in 0..6 {
+            if (nation as usize) < EUROPEAN_NATION_COUNT {
+                game.nations[nation as usize].0[NATION_FATHER_BITS_OFFSET..][..4]
+                    .copy_from_slice(&father_bits);
+            }
+            for category in (-1..=CATEGORY_COUNT as i16).chain([0x102]) {
+                extend_with_i16s(&mut oracle_input, &[nation, category, NOT_USED]);
+                oracle_input.extend(father_bits);
+                oracle_input.extend(&father_table);
+                let owned = count_fathers_owned(&game, nation, category);
+                extend_with_i16s(&mut ported_results, &[owned]);
+            }
+        }
+    }
+    assert_matches_original("count_fathers_owned", &oracle_input, &ported_results);
+}
+
+/// Each European nation and two native ones, with none, some and all of the founding
+/// fathers, asked about every father, "no father", and numbers past the fathers that
+/// reach the bytes after them in the nation's record.
+#[test]
+fn nation_flag_is_clear_matches_the_original() {
+    const FATHER_BITS: [[u8; 4]; 3] = [[0; 4], [0x55, 0xaa, 0x0f, 0x01], [0xff; 4]];
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for father_bits in FATHER_BITS {
+        for nation in 0..6 {
+            if (nation as usize) < EUROPEAN_NATION_COUNT {
+                game.nations[nation as usize].0[NATION_FATHER_BITS_OFFSET..][..4]
+                    .copy_from_slice(&father_bits);
+            }
+            for father in -3..64 {
+                extend_with_i16s(&mut oracle_input, &[nation, father]);
+                oracle_input.extend(father_bits);
+                let is_clear = nation_flag_is_clear(&game.nations, nation, father);
+                extend_with_i16s(&mut ported_results, &[i16::from(is_clear)]);
+            }
+        }
+    }
+    assert_matches_original("nation_flag_is_clear", &oracle_input, &ported_results);
 }

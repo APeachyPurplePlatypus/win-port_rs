@@ -158,3 +158,31 @@ pub fn move_to_bottom(game: &mut Game, unit_index: i16) {
     moved_unit.set_unit_below(NO_UNIT);
     moved_unit.set_position(unit.x(), unit.y());
 }
+
+/// The units on a unit's square, from the top down.
+fn units_on_square_of(units: &UnitTable, unit_index: i16) -> impl Iterator<Item = i16> + '_ {
+    let top = top_unit(units, unit_index);
+    std::iter::successors(Some(top), |unit| Some(next_unit(units, *unit)))
+        .take_while(|unit| *unit >= 0)
+}
+
+/// The original's `unit_chain_count`: how many units stand on a unit's square.
+pub fn unit_chain_count(units: &UnitTable, unit_index: i16) -> i16 {
+    units_on_square_of(units, unit_index).count() as i16
+}
+
+/// The original's `count_units_of_type`: how many units of a kind stand on a unit's square.
+pub fn count_units_of_type(units: &UnitTable, unit_index: i16, kind: u8) -> i16 {
+    let units_of_kind = units_on_square_of(units, unit_index)
+        .filter(|unit| units.records[*unit as usize].kind().0 == kind);
+    units_of_kind.count() as i16
+}
+
+/// The original's `nth_in_chain`: the unit that is number `number`, counted from zero and
+/// from the top, on a unit's square; -1 when the square has fewer units.
+pub fn nth_in_chain(units: &UnitTable, unit_index: i16, number: i16) -> i16 {
+    units_on_square_of(units, unit_index)
+        .zip(0i16..)
+        .find(|(_unit, number_from_top)| *number_from_top == number)
+        .map_or(NO_UNIT, |(unit, _number_from_top)| unit)
+}

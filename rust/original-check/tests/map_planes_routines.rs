@@ -10,7 +10,8 @@ use colonization_rules::construction::{
 };
 use colonization_rules::current::set_tribe;
 use colonization_rules::directions::{
-    field_index, in_view, water_access, which_move, zoc_4, StepTables,
+    adjacent_foreign_owner, count_plane1_around, field_index, in_view, scan_for_terrain,
+    water_access, which_move, zoc_2, zoc_4, StepTables,
 };
 use colonization_rules::fortification::unfortify;
 use colonization_rules::game::Game;
@@ -26,7 +27,7 @@ use colonization_rules::nation::NationControl;
 use colonization_rules::nearest::{find_close_colony, find_close_village, find_village};
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::regions::{region_build_factor, RegionCensus};
-use colonization_rules::resources::{resource_at, resource_bonus};
+use colonization_rules::resources::{ocean_tile_yield, resource_at, resource_bonus};
 use colonization_rules::sighting::{get_spotting, possibly_spot_stack};
 use colonization_rules::stack::cargo_check;
 use colonization_rules::stack::stack_check;
@@ -1738,8 +1739,7 @@ const DEPLETED_FEATURE: u8 = 0x04;
 /// seed and four seeds; on open ground, forest, hills, mountains and water, whose entries
 /// in the table of bonuses are nought, the resource that can be depleted and others; whole
 /// and depleted; held by nobody, and with a tribe's settlement and a colony on it.
-#[test]
-fn resource_at_matches_the_original() {
+fn assert_resource_routine_matches(routine: &str, ported_routine: fn(&Game, i16, i16) -> i16) {
     const MAP: MapSize = MapSize {
         width: 20,
         height: 20,
@@ -1801,12 +1801,22 @@ fn resource_at_matches_the_original() {
                     }
                     game.scenery_seed = seed;
                     game.terrain_bonuses = bonuses;
-                    extend_with_i16s(&mut ported_results, &[resource_at(&game, x, y)]);
+                    extend_with_i16s(&mut ported_results, &[ported_routine(&game, x, y)]);
                 }
             }
         }
     }
-    assert_matches_original("resource_at", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn resource_at_matches_the_original() {
+    assert_resource_routine_matches("resource_at", resource_at);
+}
+
+#[test]
+fn ocean_tile_yield_matches_the_original() {
+    assert_resource_routine_matches("ocean_tile_yield", ocean_tile_yield);
 }
 
 /// Bodies of land of sizes around each multiple of twelve, large and negative; with three
@@ -2914,11 +2924,10 @@ fn square_ok_matches_the_original() {
     assert_matches_original("square_ok", &oracle_input, &ported_results);
 }
 
-/// Each square of a map whose terrain bytes take every kind with hills, mountains and the
-/// bits above them set and clear, asked about every terrain, the flat ones, the wooded
-/// ones, the water, single kinds, and bounds that cross.
-#[test]
-fn scan_for_one_terrain_matches_the_original() {
+/// Bounds for a terrain byte, the lowest in a number's low byte and the highest in its
+/// high byte: every terrain, the flat ones, the wooded ones, the water, single kinds, and
+/// bounds that cross.
+fn terrain_bounds_as_numbers() -> Vec<i16> {
     const BOUNDS: [(u8, u8); 8] = [
         (0, 31),
         (0, 7),
@@ -2930,14 +2939,21 @@ fn scan_for_one_terrain_matches_the_original() {
         (27, 5),
     ];
 
-    let bounds_as_numbers: Vec<i16> = BOUNDS
+    BOUNDS
         .iter()
         .map(|(lowest, highest)| i16::from_le_bytes([*lowest, *highest]))
-        .collect();
+        .collect()
+}
+
+/// Each square of a map whose terrain bytes take every kind with hills, mountains and the
+/// bits above them set and clear, asked about every terrain, the flat ones, the wooded
+/// ones, the water, single kinds, and bounds that cross.
+#[test]
+fn scan_for_one_terrain_matches_the_original() {
     let terrain: [u8; SMALL_MAP_BYTES] = std::array::from_fn(|position| (position * 37 + 11) as u8);
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
-    for case in surroundings_cases(&bounds_as_numbers) {
+    for case in surroundings_cases(&terrain_bounds_as_numbers()) {
         let (case_input, game) = surroundings_with_planes(&case, &terrain, &small_map_features());
         oracle_input.extend(case_input);
         let [x, y, bounds] = case.arguments;
@@ -2946,4 +2962,87 @@ fn scan_for_one_terrain_matches_the_original() {
         ported_results.push(u8::from(is_found));
     }
     assert_matches_original("scan_for_one_terrain", &oracle_input, &ported_results);
+}
+
+/// Each surroundings case's square, counting neighbours with units, settlements, either,
+/// roads, plowed ground, any feature at all and none; and a number whose low byte is the
+/// feature for units: the original is handed one byte.
+#[test]
+fn count_plane1_around_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[1, 2, 3, 8, 0x40, 0xff, 0, 0x101]) {
+        oracle_input.extend(case.oracle_input());
+        let [x, y, features] = case.arguments;
+        let count = count_plane1_around(&case.game(), x, y, features as u8);
+        extend_with_i16s(&mut ported_results, &[count]);
+    }
+    assert_matches_original("count_plane1_around", &oracle_input, &ported_results);
+}
+
+/// Each square of the map of every terrain byte, asked how many neighbours have a terrain
+/// between the bounds scan_for_one_terrain is asked about.
+#[test]
+fn scan_for_terrain_matches_the_original() {
+    let terrain: [u8; SMALL_MAP_BYTES] = std::array::from_fn(|position| (position * 37 + 11) as u8);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&terrain_bounds_as_numbers()) {
+        let (case_input, game) = surroundings_with_planes(&case, &terrain, &small_map_features());
+        oracle_input.extend(case_input);
+        let [x, y, bounds] = case.arguments;
+        let [lowest, highest] = bounds.to_le_bytes();
+        let count = scan_for_terrain(&game, x, y, lowest, highest);
+        extend_with_i16s(&mut ported_results, &[count]);
+    }
+    assert_matches_original("scan_for_terrain", &oracle_input, &ported_results);
+}
+
+/// Each surroundings case asked, for each European power, two tribes, a nation nobody is,
+/// and nobody, by a routine that notes the nation it finds beside a square.
+fn assert_noted_neighbour_routine_matches(
+    routine: &str,
+    ported_routine: fn(&mut Game, i16, i16, i16) -> bool,
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[0, 1, 2, 3, 5, 9, 15, -1]) {
+        oracle_input.extend(case.oracle_input());
+        let [x, y, nation] = case.arguments;
+        let mut game = case.game();
+        game.foreign_owner = NOT_SET;
+        ported_results.push(u8::from(ported_routine(&mut game, x, y, nation)));
+        extend_with_i16s(&mut ported_results, &[game.foreign_owner]);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn adjacent_foreign_owner_matches_the_original() {
+    assert_noted_neighbour_routine_matches("adjacent_foreign_owner", adjacent_foreign_owner);
+}
+
+#[test]
+fn zoc_2_matches_the_original() {
+    assert_noted_neighbour_routine_matches("zoc_2", zoc_2);
+}
+
+/// The first colony, the next and the last, standing on each surroundings case's square.
+#[test]
+fn colony_tile_nibble_matches_the_original() {
+    const COLONY_X_OFFSET: usize = 0;
+    const COLONY_Y_OFFSET: usize = 1;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[0, 1, 47]) {
+        oracle_input.extend(case.oracle_input());
+        let [x, y, colony] = case.arguments;
+        let mut game = case.game();
+        game.colonies[colony as usize].0[COLONY_X_OFFSET] = x as u8;
+        game.colonies[colony as usize].0[COLONY_Y_OFFSET] = y as u8;
+        let region = planes::colony_tile_nibble(&game, colony);
+        extend_with_i16s(&mut ported_results, &[region]);
+    }
+    assert_matches_original("colony_tile_nibble", &oracle_input, &ported_results);
 }

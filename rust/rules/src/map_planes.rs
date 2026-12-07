@@ -3,6 +3,7 @@
 //! The original keeps each plane in a block of memory it locks on first use; here the planes
 //! are always at hand, and locking is left to whoever holds the memory.
 
+use crate::colony::{self, Colony};
 use crate::game::Game;
 use crate::map::{map_index_in_range, on_map, MapSize};
 use crate::nation::{Nation, EUROPEAN_NATION_COUNT, TREATIES_OFFSET};
@@ -57,7 +58,7 @@ const NO_REGION: i16 = -1;
 const TERRAIN_KIND_MASK: u8 = 0x1f;
 pub const FIRST_FOREST: u8 = 8;
 pub const ARCTIC: u8 = 24;
-const OCEAN: u8 = 25;
+pub const OCEAN: u8 = 25;
 pub const SEA_LANE: u8 = 26;
 
 /// Where a square's byte is in a plane. The original adds the column and the row's start to
@@ -458,4 +459,13 @@ pub fn scan_for_one_terrain(game: &Game, x: i16, y: i16, lowest: u8, highest: u8
     }
     let terrain = map_get(game, x, y) & TERRAIN_KIND_MASK;
     (lowest..=highest).contains(&terrain)
+}
+
+/// The original's `colony_tile_nibble`: the body of land a colony stands on.
+pub fn colony_tile_nibble(game: &Game, colony: i16) -> i16 {
+    let x_position = field_position::<Colony>(colony, colony::X_OFFSET);
+    let y_position = field_position::<Colony>(colony, colony::Y_OFFSET);
+    let x = table_byte(&game.colonies, x_position, "colony_tile_nibble");
+    let y = table_byte(&game.colonies, y_position, "colony_tile_nibble");
+    land_region_at(game, i16::from(x), i16::from(y))
 }

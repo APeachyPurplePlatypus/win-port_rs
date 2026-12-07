@@ -273,3 +273,14 @@ pub fn get_yield_type(game: &Game, column: i16, row: i16) -> Option<FieldWork> {
         specialty: get_specialty(game, colonist),
     })
 }
+
+/// The original's `experts_at_work`: how many of the colonists inside the current colony
+/// do the job they are specialists in.
+pub fn experts_at_work(game: &Game) -> i16 {
+    let population = i16::from(game.colonies[game.current.colony_record].population());
+    let experts_at_their_job = (0..population).filter(|colonist| {
+        let specialty = get_specialty(game, *colonist);
+        specialty < COLONIST && specialty == get_job(game, *colonist)
+    });
+    experts_at_their_job.count() as i16
+}

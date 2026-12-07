@@ -2,7 +2,10 @@
 
 use crate::game::Game;
 use crate::map::on_map;
-use crate::map_planes::{continent_at, is_city, is_colony, is_unit, terrain_is_ocean};
+use crate::map_planes::{
+    continent_at, is_city, is_colony, is_unit, map_plane1_test_bits, scan_for_one_terrain,
+    terrain_is_ocean,
+};
 
 pub const DIRECTION_COUNT: usize = 8;
 /// What [`which_move`] answers for a step in no direction.
@@ -152,4 +155,67 @@ pub fn bearing_adjacent(direction: i16, other_direction: i16) -> bool {
     let next_clockwise = other_direction.wrapping_add(1) & DIRECTION_MASK;
     let next_anticlockwise = other_direction.wrapping_sub(1) & DIRECTION_MASK;
     next_clockwise == direction || next_anticlockwise == direction
+}
+
+/// The original's `count_plane1_around`: how many of a square's neighbours inside the map's
+/// border have any of the given features.
+pub fn count_plane1_around(game: &Game, x: i16, y: i16, features: u8) -> i16 {
+    let neighbours_with_feature = (0..DIRECTION_COUNT).filter(|direction| {
+        let (neighbour_x, neighbour_y) = game.steps.neighbour(x, y, *direction);
+        map_plane1_test_bits(game, neighbour_x, neighbour_y, features)
+    });
+    neighbours_with_feature.count() as i16
+}
+
+/// The original's `scan_for_terrain`: how many of a square's neighbours inside the map's
+/// border have a terrain byte from `lowest` to `highest`.
+pub fn scan_for_terrain(game: &Game, x: i16, y: i16, lowest: u8, highest: u8) -> i16 {
+    let neighbours_with_terrain = (0..DIRECTION_COUNT).filter(|direction| {
+        let (neighbour_x, neighbour_y) = game.steps.neighbour(x, y, *direction);
+        scan_for_one_terrain(game, neighbour_x, neighbour_y, lowest, highest)
+    });
+    neighbours_with_terrain.count() as i16
+}
+
+/// The original's `adjacent_foreign_owner`: whether another nation's units stand beside a
+/// square. The nation found is noted in the game, -1 for none.
+pub fn adjacent_foreign_owner(game: &mut Game, x: i16, y: i16, nation: i16) -> bool {
+    game.foreign_owner = NOBODY;
+    for direction in 0..DIRECTION_COUNT {
+        let (neighbour_x, neighbour_y) = game.steps.neighbour(x, y, direction);
+        let holder = is_unit(game, neighbour_x, neighbour_y);
+        if holder >= 0 && holder != nation {
+            game.foreign_owner = holder;
+            break;
+        }
+    }
+    game.foreign_owner >= 0
+}
+
+/// The original's `zoc_2`: whether another nation's units or settlement stand beside a
+/// square on a neighbour that is ocean or land as the square is. The nation found is noted
+/// in the game, -1 for none; a settlement's nation is noted over that of units on the same
+/// neighbour.
+pub fn zoc_2(game: &mut Game, x: i16, y: i16, nation: i16) -> bool {
+    let is_own_element_ocean = terrain_is_ocean(game, x, y);
+    game.foreign_owner = NOBODY;
+    for direction in 0..DIRECTION_COUNT {
+        let (neighbour_x, neighbour_y) = game.steps.neighbour(x, y, direction);
+        let holders = [
+            is_unit(game, neighbour_x, neighbour_y),
+            is_city(game, neighbour_x, neighbour_y),
+        ];
+        for holder in holders {
+            let is_foreign = holder >= 0 && holder != nation;
+            if is_foreign
+                && terrain_is_ocean(game, neighbour_x, neighbour_y) == is_own_element_ocean
+            {
+                game.foreign_owner = holder;
+            }
+        }
+        if game.foreign_owner >= 0 {
+            break;
+        }
+    }
+    game.foreign_owner >= 0
 }

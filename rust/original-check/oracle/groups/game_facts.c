@@ -432,6 +432,38 @@ static void run_avail_of_father_cases(void)
     }
 }
 
+/* case: as for avail_of_father
+ * answer: the routine's result (16-bit) */
+static void run_count_fathers_owned_cases(void)
+{
+    i16 arguments[3];
+    unsigned char father_bits[FATHER_BIT_BYTES];
+
+    while (read_exactly(arguments, sizeof arguments)
+           && read_exactly(father_bits, sizeof father_bits)
+           && read_exactly(g_fathers, FATHER_COUNT * sizeof(Father))) {
+        if (arguments[0] >= 0 && arguments[0] < EUROPEAN_NATION_COUNT)
+            __builtin_memcpy(g_nations[arguments[0]].father_bits, father_bits, FATHER_BIT_BYTES);
+        write_i16(count_fathers_owned(arguments[0], arguments[1]));
+    }
+}
+
+/* case: the nation, the father (16-bit each), then the bytes of the nation's founding
+ *       fathers when it is a European one
+ * answer: the routine's result (16-bit) */
+static void run_nation_flag_is_clear_cases(void)
+{
+    i16 arguments[2];
+    unsigned char father_bits[FATHER_BIT_BYTES];
+
+    while (read_exactly(arguments, sizeof arguments)
+           && read_exactly(father_bits, sizeof father_bits)) {
+        if (arguments[0] >= 0 && arguments[0] < EUROPEAN_NATION_COUNT)
+            __builtin_memcpy(g_nations[arguments[0]].father_bits, father_bits, FATHER_BIT_BYTES);
+        write_i16(nation_flag_is_clear(arguments[0], arguments[1]));
+    }
+}
+
 /* case: as for avail_of_father, then the number of fathers the nation has (16-bit)
  * answer: the routine's result (16-bit) */
 static void run_best_freedom_cases(void)
@@ -640,6 +672,8 @@ const struct oracle_runner game_facts_runners[] = {
     { "ConformToView", run_ConformToView_cases },
     { "revolution_setup", run_revolution_setup_cases },
     { "avail_of_father", run_avail_of_father_cases },
+    { "count_fathers_owned", run_count_fathers_owned_cases },
+    { "nation_flag_is_clear", run_nation_flag_is_clear_cases },
     { "best_freedom", run_best_freedom_cases },
     { "InRect", run_InRect_cases },
     { "on_colony_map", run_on_colony_map_cases },

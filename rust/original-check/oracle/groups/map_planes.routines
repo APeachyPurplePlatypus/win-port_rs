@@ -78,3 +78,9 @@ get_yield_type
 get_valid_square_2
 square_ok
 scan_for_one_terrain
+ocean_tile_yield
+count_plane1_around
+scan_for_terrain
+adjacent_foreign_owner
+zoc_2
+colony_tile_nibble

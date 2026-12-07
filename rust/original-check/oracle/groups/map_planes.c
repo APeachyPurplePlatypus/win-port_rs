@@ -890,6 +890,65 @@ static void run_scan_for_one_terrain_cases(void)
                                          (unsigned char)(surroundings.arguments[2] >> 8)));
 }
 
+/* case: a surroundings case: the column, the row, the features looked for
+ * answer: the routine's result (16-bit) */
+static void run_count_plane1_around_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings))
+        write_i16(count_plane1_around(surroundings.arguments[0], surroundings.arguments[1],
+                                      surroundings.arguments[2]));
+}
+
+/* case: as for scan_for_one_terrain
+ * answer: the routine's result (16-bit) */
+static void run_scan_for_terrain_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings))
+        write_i16(scan_for_terrain(surroundings.arguments[0], surroundings.arguments[1],
+                                   (unsigned char)surroundings.arguments[2],
+                                   (unsigned char)(surroundings.arguments[2] >> 8)));
+}
+
+/* Before each case the nation noted holds NOT_SET.
+ * case: a surroundings case: the column, the row, the nation
+ * answer: one byte of truth, then the nation noted (16-bit) */
+static void run_noted_neighbour_cases(int (*find_neighbour)(int, int, int))
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings)) {
+        g_foreign_owner = NOT_SET;
+        write_truth(find_neighbour(surroundings.arguments[0], surroundings.arguments[1],
+                                   surroundings.arguments[2]));
+        write_i16(g_foreign_owner);
+    }
+}
+
+static void run_adjacent_foreign_owner_cases(void)
+{
+    run_noted_neighbour_cases(adjacent_foreign_owner);
+}
+
+static void run_zoc_2_cases(void) { run_noted_neighbour_cases(zoc_2); }
+
+/* The colony's record is given the column and the row as its place.
+ * case: a surroundings case: the column, the row, the colony
+ * answer: the routine's result (16-bit) */
+static void run_colony_tile_nibble_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings)) {
+        g_colonies[surroundings.arguments[2]].x = (unsigned char)surroundings.arguments[0];
+        g_colonies[surroundings.arguments[2]].y = (unsigned char)surroundings.arguments[1];
+        write_i16(colony_tile_nibble(surroundings.arguments[2]));
+    }
+}
+
 /* case: the resource, the goods (16-bit each)
  * answer: the routine's result (16-bit) */
 static void run_resource_bonus_cases(void)
@@ -921,6 +980,25 @@ static void run_resource_at_cases(void)
         for (terrain = 0; terrain < TERRAIN_BONUS_COUNT; terrain++)
             g_terrain_bonus[terrain] = bonuses[terrain];
         write_i16(resource_at(arguments[2], arguments[3]));
+    }
+}
+
+/* case: as for resource_at
+ * answer: the routine's result (16-bit) */
+static void run_ocean_tile_yield_cases(void)
+{
+    i16 arguments[8];
+    i16 bonuses[TERRAIN_BONUS_COUNT];
+    int terrain;
+
+    while (read_exactly(arguments, sizeof arguments) && read_exactly(bonuses, sizeof bonuses)) {
+        prepare_terrain_case(arguments);
+        put_on_square(1, arguments, arguments[5]);
+        put_on_square(2, arguments, arguments[6]);
+        g_scenery_seed = arguments[7];
+        for (terrain = 0; terrain < TERRAIN_BONUS_COUNT; terrain++)
+            g_terrain_bonus[terrain] = bonuses[terrain];
+        write_i16(ocean_tile_yield(arguments[2], arguments[3]));
     }
 }
 
@@ -1361,6 +1439,12 @@ const struct oracle_runner map_planes_runners[] = {
     { "scan_for_one_terrain", run_scan_for_one_terrain_cases },
     { "resource_bonus", run_resource_bonus_cases },
     { "resource_at", run_resource_at_cases },
+    { "ocean_tile_yield", run_ocean_tile_yield_cases },
+    { "count_plane1_around", run_count_plane1_around_cases },
+    { "scan_for_terrain", run_scan_for_terrain_cases },
+    { "adjacent_foreign_owner", run_adjacent_foreign_owner_cases },
+    { "zoc_2", run_zoc_2_cases },
+    { "colony_tile_nibble", run_colony_tile_nibble_cases },
     { "region_build_factor", run_region_build_factor_cases },
     { "set_course_for_europe", run_set_course_for_europe_cases },
     { "get_voyage_delay", run_get_voyage_delay_cases },
