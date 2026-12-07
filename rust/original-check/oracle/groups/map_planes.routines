@@ -32,3 +32,15 @@ xy_dist
 set_colony
 set_village
 set_tribe
+is_city
+is_colony
+is_village
+is_unit
+is_hostile
+is_forest
+owner_set
+lost_city_at
+find_village
+move_to_bottom
+delete_unit
+bottom_unit

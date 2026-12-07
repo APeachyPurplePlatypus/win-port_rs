@@ -5,6 +5,8 @@
 
 use crate::game::Game;
 use crate::map::{map_index_in_range, on_map, MapSize};
+use crate::nation::{Nation, EUROPEAN_NATION_COUNT, TREATIES_OFFSET};
+use crate::record::{field_position, table_byte};
 use crate::terrain::terrain_type;
 
 /// The four planes, each holding one byte for every square, row after row.
@@ -39,12 +41,21 @@ impl MapPlanes {
 /// The original stops looking at this row whatever the map's height is.
 const ROWS_FEATURE_GET_ALLOWS: i16 = 72;
 const REGION_MASK: u8 = 0x0f;
+
+/// The feature bit of a square that has a unit on it.
+pub const UNIT_FEATURE: u8 = 0x01;
+/// The feature bit of a square that has a colony or a native settlement on it.
+const SETTLEMENT_FEATURE: u8 = 0x02;
+const ROAD_FEATURE: u8 = 0x08;
+const PLOWED_FEATURE: u8 = 0x40;
 const OWNER_SHIFT: u32 = 4;
 const OWNER_FOR_NOBODY: u8 = 15;
 const NOBODY: i8 = -1;
 const NO_REGION: i16 = -1;
 
 const TERRAIN_KIND_MASK: u8 = 0x1f;
+const FIRST_FOREST: u8 = 8;
+const ARCTIC: u8 = 24;
 const OCEAN: u8 = 25;
 const SEA_LANE: u8 = 26;
 
@@ -222,4 +233,123 @@ pub fn owner_of(game: &Game, x: i16, y: i16) -> i8 {
         return NOBODY;
     }
     owner as i8
+}
+
+/// The original's `owner_set`: records which nation holds a square inside the map's border,
+/// keeping the rest of its continent byte. Only the nation's low four bits are kept.
+pub fn owner_set(game: &mut Game, x: i16, y: i16, nation: i16) {
+    if !on_map(game.map_size, x, y) {
+        return;
+    }
+    let continent = continent_loc(game, x, y);
+    *continent = (*continent & REGION_MASK) | ((nation as u8 & REGION_MASK) << OWNER_SHIFT);
+}
+
+/// The nation that holds a square inside the map's border when the square has any of the
+/// given features, and nobody otherwise.
+fn owner_where_featured(game: &Game, x: i16, y: i16, features: u8) -> i16 {
+    let is_featured = on_map(game.map_size, x, y) && feature_get(game, x, y) & features != 0;
+    if !is_featured {
+        return i16::from(NOBODY);
+    }
+    i16::from(owner_of(game, x, y))
+}
+
+fn is_european(nation: i16) -> bool {
+    (0..i16::from(EUROPEAN_NATION_COUNT)).contains(&nation)
+}
+
+/// The original's `is_city`: the nation whose colony or native settlement is on a square,
+/// or -1 when there is none.
+pub fn is_city(game: &Game, x: i16, y: i16) -> i16 {
+    owner_where_featured(game, x, y, SETTLEMENT_FEATURE)
+}
+
+/// The original's `is_colony`: the European power whose colony is on a square, or -1 when
+/// there is none.
+pub fn is_colony(game: &Game, x: i16, y: i16) -> i16 {
+    let owner = is_city(game, x, y);
+    if owner >= i16::from(EUROPEAN_NATION_COUNT) {
+        return i16::from(NOBODY);
+    }
+    owner
+}
+
+/// The original's `is_village`: the tribe's nation whose settlement is on a square, or -1
+/// when there is none.
+pub fn is_village(game: &Game, x: i16, y: i16) -> i16 {
+    let owner = is_city(game, x, y);
+    if owner < i16::from(EUROPEAN_NATION_COUNT) {
+        return i16::from(NOBODY);
+    }
+    owner
+}
+
+/// The original's `is_unit`: the nation whose units are on a square, or -1 when there are
+/// none or the square is off the map. Unlike its siblings it also looks at the map's border.
+pub fn is_unit(game: &Game, x: i16, y: i16) -> i16 {
+    let has_unit =
+        map_index_in_range(game.map_size, x, y) && feature_get(game, x, y) & UNIT_FEATURE != 0;
+    if !has_unit {
+        return i16::from(NOBODY);
+    }
+    i16::from(owner_of(game, x, y))
+}
+
+/// The treaty flag [`is_hostile`] looks for.
+const HOSTILITY_FLAG: u8 = 0x40;
+
+/// The original's `is_hostile`: the European power that holds a square with a road or a
+/// plowed field and that `nation` holds its treaty with to be hostile, or -1. `nation` is
+/// not checked.
+pub fn is_hostile(game: &Game, x: i16, y: i16, nation: i16) -> i16 {
+    let is_improved = map_index_in_range(game.map_size, x, y)
+        && feature_get(game, x, y) & (ROAD_FEATURE | PLOWED_FEATURE) != 0;
+    if !is_improved {
+        return i16::from(NOBODY);
+    }
+    let owner = i16::from(owner_of(game, x, y));
+    if !is_european(owner) || owner == nation {
+        return i16::from(NOBODY);
+    }
+    let treaty_position = field_position::<Nation>(nation, TREATIES_OFFSET) + i32::from(owner);
+    let treaty = table_byte(&game.nations, treaty_position, "is_hostile");
+    if treaty & HOSTILITY_FLAG == 0 {
+        return i16::from(NOBODY);
+    }
+    owner
+}
+
+/// The original's `is_forest`: whether a square's terrain is one of the forests. A square
+/// off the map is not.
+pub fn is_forest(game: &Game, x: i16, y: i16) -> bool {
+    let terrain_kind = map_get(game, x, y) & TERRAIN_KIND_MASK;
+    (FIRST_FOREST..ARCTIC).contains(&terrain_kind)
+}
+
+const SCENERY_BLOCK_SHIFT: u32 = 2;
+const PLACE_IN_BLOCK_MASK: i16 = 3;
+const PLACE_OF_LOST_CITY_MASK: i16 = 0x1f;
+
+/// The original's `lost_city_at`: whether a square holds rumours of a lost city. No game
+/// record says so: in each block of four squares by four, the game's scenery seed picks at
+/// most one place, and it counts only on land that is not arctic and that nobody holds.
+pub fn lost_city_at(game: &Game, x: i16, y: i16) -> bool {
+    if !map_index_in_range(game.map_size, x, y) || game.scenery_seed == 0 {
+        return false;
+    }
+    let terrain = terrain_at(game, x, y);
+    let is_bare_land =
+        ![OCEAN, SEA_LANE, ARCTIC].map(i16::from).contains(&terrain) && owner_of(game, x, y) < 0;
+    if !is_bare_land {
+        return false;
+    }
+    let place_picked_for_block = (x >> SCENERY_BLOCK_SHIFT)
+        .wrapping_mul(17)
+        .wrapping_add(game.scenery_seed)
+        .wrapping_add((y >> SCENERY_BLOCK_SHIFT).wrapping_mul(19))
+        .wrapping_add(8)
+        & PLACE_OF_LOST_CITY_MASK;
+    let place_in_block = ((x & PLACE_IN_BLOCK_MASK) << 2) + (y & PLACE_IN_BLOCK_MASK);
+    place_in_block == place_picked_for_block
 }

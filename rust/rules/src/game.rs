@@ -17,7 +17,7 @@ use crate::nation_words::{
 };
 use crate::random::RandomGenerator;
 use crate::ranking::Standings;
-use crate::record::read_i16;
+use crate::record::{read_i16, write_i16};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::text::TextPool;
@@ -29,6 +29,7 @@ pub const GAME_HEADER_BYTES: usize = 142;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
+const SELECTED_UNIT_OFFSET: usize = 18;
 const TURN_NATION_OFFSET: usize = 20;
 const VIEW_NATION_OFFSET: usize = 22;
 const PLAYER_NATION_OFFSET: usize = 24;
@@ -79,6 +80,19 @@ impl GameHeader {
 
     pub fn unit_count(&self) -> i16 {
         read_i16(&self.0, UNIT_COUNT_OFFSET)
+    }
+
+    pub fn set_unit_count(&mut self, unit_count: i16) {
+        write_i16(&mut self.0, UNIT_COUNT_OFFSET, unit_count);
+    }
+
+    /// The unit the player is giving orders to.
+    pub fn selected_unit(&self) -> i16 {
+        read_i16(&self.0, SELECTED_UNIT_OFFSET)
+    }
+
+    pub fn set_selected_unit(&mut self, unit_index: i16) {
+        write_i16(&mut self.0, SELECTED_UNIT_OFFSET, unit_index);
     }
 
     pub fn colony_count(&self) -> i16 {
@@ -153,6 +167,8 @@ pub struct Game {
     pub pending_land_use: PendingLandUse,
     /// How far away the place last found by `find_close_colony` or `find_close_village` is.
     pub nearest_distance: i16,
+    /// What decides where rumours of lost cities are; zero for none anywhere.
+    pub scenery_seed: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
     pub job_popup_active: i16,
     pub message_arguments: MessageArguments,
@@ -197,6 +213,7 @@ impl Game {
             job_popup_active: 0,
             pending_land_use: PendingLandUse::NONE,
             nearest_distance: 0,
+            scenery_seed: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
         }

@@ -4,16 +4,18 @@
 use colonization_rules::current::set_tribe;
 use colonization_rules::game::Game;
 use colonization_rules::map::MapSize;
+use colonization_rules::map_planes as planes;
 use colonization_rules::map_planes::{
     continent_at, continent_get, continent_loc, feature_get, feature_loc, feature_set,
     land_region_at, map_get, map_loc, map_plane1_test_bits, owner_of, site_get, site_loc,
     site_routine, square_region_set, terrain_at, terrain_is_ocean, MapPlanes,
 };
 use colonization_rules::nation::NationControl;
-use colonization_rules::nearest::{find_close_colony, find_close_village};
+use colonization_rules::nearest::{find_close_colony, find_close_village, find_village};
 use colonization_rules::stack::stack_check;
-use colonization_rules::unit_chain::pick_up_unit;
+use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
 use colonization_rules::unit_facts::get_unit_region;
+use colonization_rules::unit_removal::delete_unit;
 use original_check::{assert_matches_original, pattern_byte};
 
 /// These match `oracle/groups/map_planes.c`.
@@ -957,4 +959,356 @@ fn find_close_village_matches_the_original() {
         );
     }
     assert_matches_original("find_close_village", &oracle_input, &ported_results);
+}
+
+fn assert_holder_matches(routine: &str, holder_of_square: fn(&Game, i16, i16) -> i16) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (square, are_planes_locked) in squares_and_lock_states() {
+        extend_with_i16s(&mut oracle_input, &square_arguments(square));
+        extend_with_i16s(&mut oracle_input, &[are_planes_locked]);
+        let game = game_with_patterned_planes(square.map_size);
+        extend_with_i16s(
+            &mut ported_results,
+            &[holder_of_square(&game, square.x, square.y)],
+        );
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// The four readers of who holds a square, on every square of three maps and around them.
+/// The patterned planes give every mix of feature bits and every owner.
+#[test]
+fn is_city_matches_the_original() {
+    assert_holder_matches("is_city", planes::is_city);
+}
+
+#[test]
+fn is_colony_matches_the_original() {
+    assert_holder_matches("is_colony", planes::is_colony);
+}
+
+#[test]
+fn is_village_matches_the_original() {
+    assert_holder_matches("is_village", planes::is_village);
+}
+
+#[test]
+fn is_unit_matches_the_original() {
+    assert_holder_matches("is_unit", planes::is_unit);
+}
+
+const NATION_TREATIES_OFFSET: usize = 52;
+const HOSTILITY_FLAG: u8 = 0x40;
+
+/// Each European nation asking about squares inside the border, on it and off the map;
+/// the square having a road, a plowed field, both, neither and every other feature; held
+/// by each European power, a tribe and nobody; with two tables of treaties in which a
+/// nation's treaty with another differs from the other's with it, some having only the flag
+/// the routine looks for and the rest every flag but it.
+#[test]
+fn is_hostile_matches_the_original() {
+    const FEATURES: [u8; 7] = [0x00, 0x08, 0x40, 0x48, 0xb7, 0xff, 0x01];
+    const CONTINENTS: [u8; 6] = [0x01, 0x12, 0x21, 0x3f, 0x41, 0xf1];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for square in squares_to_change() {
+        for table in 0..2 {
+            let treaties: [[u8; EUROPEAN_NATION_COUNT]; EUROPEAN_NATION_COUNT] =
+                std::array::from_fn(|holder| {
+                    std::array::from_fn(|other| {
+                        if (3 * holder + other + table) % 4 < 2 {
+                            HOSTILITY_FLAG
+                        } else {
+                            !HOSTILITY_FLAG
+                        }
+                    })
+                });
+            for nation in 0..EUROPEAN_NATION_COUNT as i16 {
+                for feature in FEATURES {
+                    for continent in CONTINENTS {
+                        extend_with_i16s(&mut oracle_input, &square_arguments(square));
+                        extend_with_i16s(
+                            &mut oracle_input,
+                            &[nation, i16::from(feature), i16::from(continent)],
+                        );
+                        oracle_input.extend(treaties.concat());
+                        let mut game = game_with_patterned_planes(square.map_size);
+                        if square.is_on_the_map() {
+                            let position = (square.x + square.y * square.map_size.width) as usize;
+                            game.map.features[position] = feature;
+                            game.map.continents[position] = continent;
+                        }
+                        for (record, treaties_of_nation) in game.nations.iter_mut().zip(treaties) {
+                            record.0[NATION_TREATIES_OFFSET
+                                ..NATION_TREATIES_OFFSET + EUROPEAN_NATION_COUNT]
+                                .copy_from_slice(&treaties_of_nation);
+                        }
+                        extend_with_i16s(
+                            &mut ported_results,
+                            &[planes::is_hostile(&game, square.x, square.y, nation)],
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("is_hostile", &oracle_input, &ported_results);
+}
+
+/// Every terrain byte on one square, and a spread of them on and around the small map.
+#[test]
+fn is_forest_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in terrain_cases() {
+        oracle_input.extend(case.oracle_input());
+        let game = case.game();
+        ported_results.push(u8::from(planes::is_forest(
+            &game,
+            case.square.x,
+            case.square.y,
+        )));
+    }
+    assert_matches_original("is_forest", &oracle_input, &ported_results);
+}
+
+/// Squares inside the border, on it and off the map, given each nation, nobody, and numbers
+/// wider than four bits.
+#[test]
+fn owner_set_matches_the_original() {
+    const NATIONS: [i16; 9] = [0, 1, 3, 4, 11, 15, 16, -1, 0x1f7];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for square in squares_to_change() {
+        for nation in NATIONS {
+            extend_with_i16s(&mut oracle_input, &square_arguments(square));
+            extend_with_i16s(&mut oracle_input, &[nation]);
+            let mut game = game_with_patterned_planes(square.map_size);
+            planes::owner_set(&mut game, square.x, square.y, nation);
+            ported_results.extend(&game.map.continents);
+        }
+    }
+    assert_matches_original("owner_set", &oracle_input, &ported_results);
+}
+
+/// Every square of a map of twenty by twenty and one column and row around it, so that
+/// every place in a block of four by four and several blocks are seen; with no seed, small
+/// seeds, a negative one and the largest; on land nobody holds, land somebody holds, and
+/// arctic, ocean and sea lane nobody holds, with and without flags above the terrain kind.
+#[test]
+fn lost_city_at_matches_the_original() {
+    const MAP: MapSize = MapSize {
+        width: 20,
+        height: 20,
+    };
+    const SEEDS: [i16; 6] = [0, 1, 2, 77, -300, i16::MAX];
+    const NOBODYS_LAND: u8 = 0xf1;
+    const SOMEBODYS_LAND: u8 = 0x21;
+    const GROUNDS: [(u8, u8); 7] = [
+        (GRASSLAND, NOBODYS_LAND),
+        (GRASSLAND | 0xc0, NOBODYS_LAND),
+        (23, NOBODYS_LAND),
+        (GRASSLAND, SOMEBODYS_LAND),
+        (24, NOBODYS_LAND),
+        (OCEAN, NOBODYS_LAND),
+        (SEA_LANE, NOBODYS_LAND),
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for y in -1..=MAP.height {
+        for x in -1..=MAP.width {
+            for seed in SEEDS {
+                for (terrain, continent) in GROUNDS {
+                    let square = Square {
+                        map_size: MAP,
+                        x,
+                        y,
+                    };
+                    extend_with_i16s(&mut oracle_input, &square_arguments(square));
+                    extend_with_i16s(
+                        &mut oracle_input,
+                        &[i16::from(terrain), i16::from(continent), seed],
+                    );
+                    let mut game = game_with_patterned_planes(MAP);
+                    if square.is_on_the_map() {
+                        let position = (x + y * MAP.width) as usize;
+                        game.map.terrain[position] = terrain;
+                        game.map.continents[position] = continent;
+                    }
+                    game.scenery_seed = seed;
+                    ported_results.push(u8::from(planes::lost_city_at(&game, x, y)));
+                }
+            }
+        }
+    }
+    assert_matches_original("lost_city_at", &oracle_input, &ported_results);
+}
+
+const SETTLEMENT_FEATURE: u8 = 0x02;
+
+/// Six settlements, two of them on one square so the earlier is found, one on the border;
+/// with none, one, some and all of them existing; asked about every square of the small map
+/// and around it. The map marks a settlement on two squares of every three, and the owner
+/// changes from square to square, so settlements stand on squares the map marks as a
+/// tribe's, as a European power's and not at all.
+#[test]
+fn find_village_matches_the_original() {
+    const VILLAGE_SQUARES: [(u8, u8); LISTED_PLACE_COUNT] =
+        [(1, 1), (2, 6), (5, 2), (1, 5), (1, 1), (0, 0)];
+    const COUNTS: [i16; 4] = [0, 1, 3, 6];
+
+    let features: [u8; SMALL_MAP_BYTES] = std::array::from_fn(|position| {
+        let marks_settlement = !(position % 8 + position / 8).is_multiple_of(3);
+        if marks_settlement {
+            SETTLEMENT_FEATURE | 0x80
+        } else {
+            !SETTLEMENT_FEATURE
+        }
+    });
+    let mut continents = small_map_continents();
+    for (x, y) in [(1, 1), (2, 6), (1, 5)] {
+        continents[x + y * 8] = 0x51;
+    }
+    continents[5 + 2 * 8] = 0x21;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for count in COUNTS {
+        for y in -1..=8 {
+            for x in -1..=8 {
+                oracle_input.extend(features);
+                oracle_input.extend(continents);
+                for (village_x, village_y) in VILLAGE_SQUARES {
+                    oracle_input.extend([village_x, village_y]);
+                }
+                extend_with_i16s(&mut oracle_input, &[count, x, y]);
+                let mut game = game_with_patterned_planes(SMALL_MAP_WITH_PLACES);
+                game.map.features[..SMALL_MAP_BYTES].copy_from_slice(&features);
+                game.map.continents[..SMALL_MAP_BYTES].copy_from_slice(&continents);
+                set_header_i16(&mut game, HEADER_SETTLEMENT_COUNT_OFFSET, count);
+                for (settlement, (village_x, village_y)) in
+                    game.settlements.iter_mut().zip(VILLAGE_SQUARES)
+                {
+                    settlement.0[PLACE_X_OFFSET] = village_x;
+                    settlement.0[PLACE_Y_OFFSET] = village_y;
+                }
+                extend_with_i16s(&mut ported_results, &[find_village(&game, x, y)]);
+            }
+        }
+    }
+    assert_matches_original("find_village", &oracle_input, &ported_results);
+}
+
+fn extend_with_units_and_features(results: &mut Vec<u8>, game: &Game) {
+    for record in &game.units.records[..STACK_UNIT_COUNT] {
+        results.extend(record.0);
+    }
+    results.extend(&game.map.features[..SMALL_MAP_BYTES]);
+}
+
+/// Each unit of eight sent to the bottom: from the top, the middle and the bottom of a
+/// square, and standing alone, on land, on the ocean, on the border and off the map.
+#[test]
+fn move_to_bottom_matches_the_original() {
+    const KINDS: [u8; STACK_UNIT_COUNT] = [0, 1, 2, 3, 13, 14, 15, 16];
+    const VARIANT_COUNT: usize = 4;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chains in CHAIN_ARRANGEMENTS {
+        for variant in 0..VARIANT_COUNT {
+            let case = stack_case(KINDS, variant, chains);
+            for unit in 0..STACK_UNIT_COUNT as i16 {
+                oracle_input.extend(case.oracle_input());
+                extend_with_i16s(&mut oracle_input, &[unit]);
+                let mut game = case.game();
+                move_to_bottom(&mut game, unit);
+                extend_with_units_and_features(&mut ported_results, &game);
+            }
+        }
+    }
+    assert_matches_original("move_to_bottom", &oracle_input, &ported_results);
+}
+
+const UNIT_HOME_OFFSET: usize = 6;
+const HEADER_SELECTED_UNIT_OFFSET: usize = 18;
+const HEADER_UNIT_COUNT_OFFSET: usize = 28;
+const SETTLEMENT_FLAGS_OFFSET: usize = 3;
+const SETTLEMENT_FLAGS_BEFORE: u8 = 0x80;
+
+/// Each unit of eight and no unit deleted, joined in every arrangement, with all eight
+/// units existing, seven, three and none; with no unit selected, the first, the deleted
+/// one and those around it, and the last; the units being European powers' in two variants
+/// and tribes' in two, with homes that are settlements and no home; and a nation's count of
+/// units at nought, so that it wraps. Where each unit stands alone, one of them still names
+/// another as the unit above and below it, though that one does not name it back.
+///
+/// Left out: a count of units past the eight the oracle answers with, and a home past the
+/// table of settlements, which the port refuses.
+#[test]
+fn delete_unit_matches_the_original() {
+    const KINDS: [u8; STACK_UNIT_COUNT] = [0, 1, 2, 3, 13, 14, 15, 16];
+    const VARIANT_COUNT: usize = 4;
+    const UNIT_COUNTS: [i16; 4] = [8, 7, 3, 0];
+    const HOMES: [i8; STACK_UNIT_COUNT] = [0, -1, 5, 7, -128, 2, 2, 4];
+    const UNITS_OF_NATIONS: [u8; EUROPEAN_NATION_COUNT] = [5, 0, 255, 9];
+    const TRIBE_FLAG: u8 = 0x04;
+    const STRAY_UNIT: usize = 7;
+    const UNIT_THE_STRAY_NAMES: i16 = 2;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chains in CHAIN_ARRANGEMENTS {
+        for variant in 0..VARIANT_COUNT {
+            let mut case = stack_case(KINDS, variant, chains);
+            if chains.is_empty() {
+                case.units[STRAY_UNIT].above = UNIT_THE_STRAY_NAMES;
+                case.units[STRAY_UNIT].below = UNIT_THE_STRAY_NAMES;
+            }
+            let are_units_tribes = variant >= 2;
+            if are_units_tribes {
+                for unit in &mut case.units {
+                    unit.owner_and_flags |= TRIBE_FLAG;
+                }
+            }
+            for unit in NO_UNIT..STACK_UNIT_COUNT as i16 {
+                for unit_count in UNIT_COUNTS {
+                    for selected_unit in [0, 1, unit - 1, unit, unit + 1, 7] {
+                        oracle_input.extend(case.oracle_input());
+                        extend_with_i16s(&mut oracle_input, &[unit, unit_count, selected_unit]);
+                        oracle_input.extend(HOMES.map(|home| home as u8));
+                        oracle_input.extend(UNITS_OF_NATIONS);
+
+                        let mut game = case.game();
+                        for (record, home) in game.units.records.iter_mut().zip(HOMES) {
+                            record.0[UNIT_HOME_OFFSET] = home as u8;
+                        }
+                        for settlement in &mut game.settlements[..STACK_UNIT_COUNT] {
+                            settlement.0[SETTLEMENT_FLAGS_OFFSET] = SETTLEMENT_FLAGS_BEFORE;
+                        }
+                        set_header_i16(&mut game, HEADER_UNIT_COUNT_OFFSET, unit_count);
+                        set_header_i16(&mut game, HEADER_SELECTED_UNIT_OFFSET, selected_unit);
+                        game.standings.unit_counts = UNITS_OF_NATIONS;
+
+                        delete_unit(&mut game, unit);
+
+                        extend_with_units_and_features(&mut ported_results, &game);
+                        extend_with_i16s(
+                            &mut ported_results,
+                            &[game.header.unit_count(), game.header.selected_unit()],
+                        );
+                        ported_results.extend(game.standings.unit_counts);
+                        for settlement in &game.settlements[..STACK_UNIT_COUNT] {
+                            ported_results.push(settlement.0[SETTLEMENT_FLAGS_OFFSET]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("delete_unit", &oracle_input, &ported_results);
 }

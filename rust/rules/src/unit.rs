@@ -11,6 +11,8 @@ const KIND_OFFSET: usize = 2;
 pub const OWNER_AND_FLAGS_OFFSET: usize = 3;
 const CONDITION_FLAGS_OFFSET: usize = 4;
 const MOVES_USED_OFFSET: usize = 5;
+/// A signed byte: the native settlement a native unit comes from, negative for none.
+const HOME_OFFSET: usize = 6;
 const ORDERS_OFFSET: usize = 8;
 pub const CARGO_COUNT_OFFSET: usize = 12;
 pub const CARGO_OFFSET: usize = 13;
@@ -104,10 +106,19 @@ impl Unit {
         self.0[Y_OFFSET]
     }
 
+    pub fn set_position(&mut self, x: u8, y: u8) {
+        self.0[X_OFFSET] = x;
+        self.0[Y_OFFSET] = y;
+    }
+
     /// Takes the unit off the map: both its column and its row become the byte for -1.
     pub fn set_off_map(&mut self) {
-        self.0[X_OFFSET] = OFF_MAP;
-        self.0[Y_OFFSET] = OFF_MAP;
+        self.set_position(OFF_MAP, OFF_MAP);
+    }
+
+    /// The native settlement a native unit comes from, negative for none.
+    pub fn home(&self) -> i8 {
+        self.0[HOME_OFFSET] as i8
     }
 
     pub fn kind(&self) -> UnitKind {

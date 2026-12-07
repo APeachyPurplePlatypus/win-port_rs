@@ -154,6 +154,21 @@ static void run_treaty_change_cases(int (*change_treaty)(int, int, int))
     }
 }
 
+/* case: as for add_gold, the amount being taken
+ * answer: as for add_gold */
+static void run_subtract_gold_cases(void)
+{
+    i16 nation;
+    i32 amounts[2];
+
+    while (read_exactly(&nation, sizeof nation) && read_exactly(amounts, sizeof amounts)) {
+        fill_patterned_nations();
+        g_nations[nation].gold = amounts[0];
+        subtract_gold(nation, amounts[1]);
+        write_exactly(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation));
+    }
+}
+
 static void run_treaty_on_cases(void) { run_treaty_change_cases(treaty_on); }
 static void run_treaty_off_cases(void) { run_treaty_change_cases(treaty_off); }
 
@@ -281,6 +296,7 @@ const struct oracle_runner game_facts_runners[] = {
     { "set_father", run_set_father_cases },
     { "set_treaty", run_set_treaty_cases },
     { "add_gold", run_add_gold_cases },
+    { "subtract_gold", run_subtract_gold_cases },
     { "treaty_on", run_treaty_on_cases },
     { "treaty_off", run_treaty_off_cases },
     { "set_num_orders", run_set_num_orders_cases },
