@@ -89,3 +89,4 @@ zoc
 map_init
 create_village
 base_defenders
+try_to_build

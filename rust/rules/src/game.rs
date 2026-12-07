@@ -39,6 +39,8 @@ use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, U
 
 pub const GAME_HEADER_BYTES: usize = 142;
 pub const SPECIALTY_TALLY_COUNT: usize = 29;
+pub const SITE_KIND_COUNT: usize = 16;
+pub const SITE_COUNT: usize = 15;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
@@ -193,6 +195,16 @@ pub struct Game {
     pub cash_flow: CashFlow,
     pub goods_input: GoodsInputs,
     pub build_needs: BuildNeedTable,
+    /// For each line of buildings, the kind of its buildings.
+    pub site_kinds: [u8; SITE_KIND_COUNT],
+    /// For each line of buildings, the place on the colony screen its building is drawn at.
+    pub site_slots: [i8; SITE_COUNT],
+    /// For each place on the colony screen, the building drawn there.
+    pub site_buildings: [i8; SITE_COUNT],
+    /// The liberty bells the current colony's printing press and newspaper add.
+    pub bells_extra: u8,
+    /// What every colony's order of building is reseeded from, with the colony's place.
+    pub seed_base: i32,
     /// How many colonists of each speciality the nation last counted by `collect_stats_1` has.
     pub specialty_tally: [u8; SPECIALTY_TALLY_COUNT],
     /// The colour each European power's units and colonies are drawn in.
@@ -270,6 +282,11 @@ impl Game {
             cash_flow: CashFlow::NOTHING,
             goods_input: [0; TALLIED_GOODS_COUNT],
             build_needs: [BuildNeed::BLANK; BUILD_NEED_COUNT],
+            site_kinds: [0; SITE_KIND_COUNT],
+            site_slots: [0; SITE_COUNT],
+            site_buildings: [0; SITE_COUNT],
+            bells_extra: 0,
+            seed_base: 0,
             specialty_tally: [0; SPECIALTY_TALLY_COUNT],
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
             view: MapView::BLANK,

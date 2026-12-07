@@ -16,6 +16,9 @@ extern void unspot_stack(int u);
 extern void issue_stack_orders(int u, int orders);
 extern char build_me_a(int n);
 extern void push_pickup(int n);
+extern void add_pickup(int colony, int value, int loads, int troops);
+extern void clear_pickup(void);
+extern void simple_cash_flow(int idx, int use);
 extern void collect_stats_1(int nation);
 extern void anti_revolution(void);
 
@@ -249,6 +252,60 @@ static void run_push_pickup_cases(void)
     }
 }
 
+/* case: every byte of the list, then the colony, what its cargo is worth, the loads and the
+ *       troops (16-bit each)
+ * answer: every byte of the list */
+static void run_add_pickup_cases(void)
+{
+    i16 arguments[4];
+
+    while (read_exactly(g_cargo_pickups, PICKUP_COUNT * sizeof(Pickup))
+           && read_exactly(arguments, sizeof arguments)) {
+        add_pickup(arguments[0], arguments[1], arguments[2], arguments[3]);
+        write_exactly(g_cargo_pickups, PICKUP_COUNT * sizeof(Pickup));
+    }
+}
+
+/* case: every byte of the list
+ * answer: every byte of the list */
+static void run_clear_pickup_cases(void)
+{
+    while (read_exactly(g_cargo_pickups, PICKUP_COUNT * sizeof(Pickup))) {
+        clear_pickup();
+        write_exactly(g_cargo_pickups, PICKUP_COUNT * sizeof(Pickup));
+    }
+}
+
+/* Before each case the first SUPPLIED_COLONY_COUNT colonies hold their pattern, nothing is
+ * made, and what is used, the deficits and the shortfalls are as before
+ * analyze_cash_flow's cases.
+ * case: the goods, how much of them is used, made and in stock, how much ore the colony is
+ *       short of, the current colony's record (16-bit each)
+ * answer: what is used, the deficits and the shortfalls, twenty numbers each (16-bit) */
+static void run_simple_cash_flow_cases(void)
+{
+    i16 arguments[6];
+    int goods;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        fill_supplied_colonies();
+        for (goods = 0; goods < TALLIED_GOODS_COUNT; goods++) {
+            g_prod[goods] = 0;
+            g_consumption[goods] = CONSUMPTION_BEFORE + goods;
+            g_deficit[goods] = DEFICIT_BEFORE + goods;
+            g_shortfall[goods] = SHORTFALL_BEFORE + goods;
+        }
+        g_shortfall[6] = arguments[4];
+        g_cur_colony_rec = &g_colonies[arguments[5]];
+        g_prod[arguments[0]] = arguments[2];
+        put_in_stock(g_cur_colony_rec, arguments[0], arguments[3]);
+        simple_cash_flow(arguments[0], arguments[1]);
+        write_tally(g_consumption);
+        write_tally(g_deficit);
+        write_tally(g_shortfall);
+    }
+}
+
 #define UNIT_TYPE_COUNT 24
 #define SPECIALTY_TALLY_COUNT 29
 #define COLONY_CURRENT_BEFORE 2
@@ -300,6 +357,9 @@ const struct oracle_runner supply_and_stacks_runners[] = {
     { "issue_stack_orders", run_issue_stack_orders_cases },
     { "build_me_a", run_build_me_a_cases },
     { "push_pickup", run_push_pickup_cases },
+    { "add_pickup", run_add_pickup_cases },
+    { "clear_pickup", run_clear_pickup_cases },
+    { "simple_cash_flow", run_simple_cash_flow_cases },
     { "collect_stats_1", run_collect_stats_1_cases },
     { "anti_revolution", run_anti_revolution_cases },
 };

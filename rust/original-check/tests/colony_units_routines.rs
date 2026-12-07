@@ -4,6 +4,7 @@
 //! settlement and the market give the same results as the original ones.
 
 use colonization_rules::cargo::{stow_cargo, unload_cargo};
+use colonization_rules::cash_flow::output_of_building;
 use colonization_rules::colonist::job_index;
 use colonization_rules::colony::COLONY_RECORD_BYTES;
 use colonization_rules::colony_facts::{
@@ -894,17 +895,15 @@ fn colonist_jobs() -> [u8; COLONY_JOB_COUNT] {
 
 /// Every building, for colonies of no, few, a full list's worth and more colonists than
 /// the list has entries, over squares of colonists and of colonists and ships walked from
-/// the top, from the middle and from "no unit".
-#[test]
-fn guys_at_building_matches_the_original() {
+/// the top, from the middle and from "no unit". Each case is handed over as the game it
+/// sets up, its building and what the original is sent for it.
+fn for_each_workers_case(mut visit: impl FnMut(&Game, i16, Vec<u8>)) {
     const POPULATIONS: [i8; 4] = [0, 3, 32, 40];
     const FIRST_UNITS: [i16; 3] = [0, 5, NO_UNIT];
 
     let lesser_buildings = lesser_buildings_in_lines_of_three();
     let jobs_of_buildings = jobs_of_buildings();
     let colonist_jobs = colonist_jobs();
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
     for kinds_on_square in [USUAL_KINDS_ON_SQUARE, KINDS_ON_SQUARE_WITH_SHIPS] {
         let mut game = Game::blank();
         game.current.colony_record = 0;
@@ -928,26 +927,70 @@ fn guys_at_building_matches_the_original() {
             for first_unit in FIRST_UNITS {
                 game.colony_square_first_unit = first_unit;
                 for building in 0..BUILDING_COUNT {
+                    let mut case_input = Vec::new();
                     extend_with_i16s(
-                        &mut oracle_input,
+                        &mut case_input,
                         &[i16::from(population), first_unit, building],
                     );
                     for (index, kind) in kinds_on_square.into_iter().enumerate() {
                         let unit = [PictureCase::unit_below(index), i16::from(kind)];
-                        extend_with_i16s(&mut oracle_input, &unit);
+                        extend_with_i16s(&mut case_input, &unit);
                     }
-                    oracle_input.extend(lesser_buildings.map(|lesser| lesser as u8));
-                    oracle_input.extend(jobs_of_buildings.map(|job| job as u8));
-                    oracle_input.extend(USUAL_KIND_JOBS.map(|job| job as u8));
-                    oracle_input.extend(colonist_jobs);
-
-                    let guys = guys_at_building(&game, building);
-                    extend_with_i16s(&mut ported_results, &[guys]);
+                    case_input.extend(lesser_buildings.map(|lesser| lesser as u8));
+                    case_input.extend(jobs_of_buildings.map(|job| job as u8));
+                    case_input.extend(USUAL_KIND_JOBS.map(|job| job as u8));
+                    case_input.extend(colonist_jobs);
+                    visit(&game, building, case_input);
                 }
             }
         }
     }
+}
+
+#[test]
+fn guys_at_building_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for_each_workers_case(|game, building, case_input| {
+        oracle_input.extend(case_input);
+        extend_with_i16s(&mut ported_results, &[guys_at_building(game, building)]);
+    });
     assert_matches_original("guys_at_building", &oracle_input, &ported_results);
+}
+
+/// Each case about workers, in a colony whose press and newspaper add no bells, some, and
+/// more than a signed byte holds, and which makes a different amount of each kind of
+/// goods, every second one negative.
+#[test]
+fn output_of_building_matches_the_original() {
+    const BELLS_ADDED: [u8; 3] = [0, 3, 200];
+    const LEAST_AMOUNT_MADE: i16 = 40;
+    const AMOUNT_MADE_STEP: i16 = 7;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for_each_workers_case(|game_of_case, building, case_input| {
+        for bells_extra in BELLS_ADDED {
+            oracle_input.extend(&case_input);
+            extend_with_i16s(&mut oracle_input, &[i16::from(bells_extra)]);
+            let mut game = game_of_case.clone();
+            game.bells_extra = bells_extra;
+            game.cash_flow.production = std::array::from_fn(|goods| {
+                let amount = LEAST_AMOUNT_MADE + AMOUNT_MADE_STEP * goods as i16;
+                if goods % 2 == 1 {
+                    -amount
+                } else {
+                    amount
+                }
+            });
+            let output = output_of_building(&game, building);
+            extend_with_i16s(
+                &mut ported_results,
+                &[output.amount, output.goods, output.picture, output.extra],
+            );
+        }
+    });
+    assert_matches_original("output_of_building", &oracle_input, &ported_results);
 }
 
 /// People on each side of the last colonist inside, for colonies of several sizes and a

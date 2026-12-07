@@ -130,6 +130,23 @@ static void run_woodcut_get_cases(void)
     }
 }
 
+/* Before each case the game's record holds its pattern, then the bytes of the case.
+ * case: the picture's number, whether it has been shown (16-bit each), the WOODCUT_BYTES
+ *       bytes of pictures shown
+ * answer: every byte of the game's record */
+static void run_woodcut_set_cases(void)
+{
+    i16 arguments[2];
+    unsigned char shown[WOODCUT_BYTES];
+
+    while (read_exactly(arguments, sizeof arguments) && read_exactly(shown, sizeof shown)) {
+        fill_with_pattern(&g_game, sizeof g_game, EUROPE_TRADE_GAME_PATTERN_SALT);
+        __builtin_memcpy(g_game.woodcuts_seen, shown, sizeof shown);
+        woodcut_set(arguments[0], arguments[1]);
+        write_exactly(&g_game, sizeof g_game);
+    }
+}
+
 static void fill_patterned_colonies(void)
 {
     fill_with_pattern(g_colonies, PATTERNED_COLONY_COUNT * sizeof(Colony),
@@ -198,6 +215,7 @@ const struct oracle_runner europe_trade_runners[] = {
     { "cargo_from_europe", run_cargo_from_europe_cases },
     { "get_unit_loc", run_get_unit_loc_cases },
     { "woodcut_get", run_woodcut_get_cases },
+    { "woodcut_set", run_woodcut_set_cases },
     { "custom_sell", run_custom_sell_cases },
     { "custom_set", run_custom_set_cases },
     { "set_ranks", run_set_ranks_cases },

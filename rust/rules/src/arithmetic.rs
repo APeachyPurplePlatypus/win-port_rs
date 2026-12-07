@@ -310,3 +310,18 @@ pub fn wrap_index(index: i16, count: i16) -> i16 {
         index_not_before_first
     }
 }
+
+/// The original's `sort_pairs_by_key`: puts the first `count` keys in rising order, as
+/// signed bytes, each item moving with its key. Equal keys keep their order.
+pub fn sort_pairs_by_key(count: i16, items: &mut [i8], keys: &mut [i8]) {
+    let shorter_list = items.len().min(keys.len());
+    assert!(
+        i32::from(count) <= shorter_list as i32,
+        "sort_pairs_by_key sorts {count} pairs of lists that hold {shorter_list}"
+    );
+    let last_place = count.wrapping_sub(1).max(0) as usize;
+    while let Some(place) = (0..last_place).find(|place| keys[*place] > keys[*place + 1]) {
+        keys.swap(place, place + 1);
+        items.swap(place, place + 1);
+    }
+}

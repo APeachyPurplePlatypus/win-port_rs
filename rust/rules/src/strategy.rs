@@ -183,45 +183,79 @@ pub fn at_plan(plans: &PlanTable, nation: i16, x: i16, y: i16, kind: i16) -> i16
     i16::from(highest_priority)
 }
 
+/// Notes an entry in a nation's row, unless the row already has one of that kind for the
+/// square that matters at least as much. The entry goes before the first that matters
+/// less, or into the first empty place if that comes sooner, and the entries from there on
+/// move up, the last being lost. Only the low byte of each number is kept.
+fn add_entry(
+    table: &mut [Plan],
+    entries_of_a_nation: usize,
+    nation: i16,
+    new_entry: [i16; 4],
+    routine: &str,
+) {
+    let [x, y, kind, priority] = new_entry;
+    let entries_of_nation = 0..entries_of_a_nation as i16;
+    let entry_of = |table: &[Plan], entry: i16| {
+        entry_at(
+            table,
+            entry_position(entries_of_a_nation, nation, entry),
+            routine,
+        )
+    };
+    let is_already_noted = entries_of_nation.clone().any(|entry| {
+        let noted = entry_of(table, entry);
+        noted.is_of(x, y, kind) && noted.priority >= priority as i8
+    });
+    if is_already_noted {
+        return;
+    }
+    let place_for_entry = entries_of_nation.clone().find(|entry| {
+        let noted = entry_of(table, *entry);
+        noted.priority < priority as i8 || noted.kind == NO_KIND
+    });
+    let Some(place) = place_for_entry else {
+        return;
+    };
+    open_gap(table, entries_of_a_nation, nation, place, routine);
+    let entry = Entry {
+        x: x as i8,
+        y: y as i8,
+        kind: kind as i8,
+        priority: priority as i8,
+    };
+    let position = entry_position(entries_of_a_nation, nation, place);
+    put_entry(table, position, entry, routine);
+}
+
 /// The original's `add_plan`: notes a plan for a European power, unless it already has one
 /// of that kind for the square that matters at least as much. The plan goes before the
 /// first plan that matters less, or into the first empty place if that comes sooner, and
 /// the plans from there on move up, the last being lost. Only the low byte of each number
 /// is kept.
 pub fn add_plan(plans: &mut PlanTable, nation: i16, x: i16, y: i16, kind: i16, priority: i16) {
-    const ROUTINE: &str = "add_plan";
+    let plan = [x, y, kind, priority];
+    add_entry(plans, PLANS_OF_A_NATION, nation, plan, "add_plan");
+}
 
-    let plans_of_nation = 0..PLANS_OF_A_NATION as i16;
-    let entry_of = |plans: &PlanTable, plan: i16| {
-        entry_at(
-            plans,
-            entry_position(PLANS_OF_A_NATION, nation, plan),
-            ROUTINE,
-        )
-    };
-    let is_already_planned = plans_of_nation.clone().any(|plan| {
-        let entry = entry_of(plans, plan);
-        entry.is_of(x, y, kind) && entry.priority >= priority as i8
-    });
-    if is_already_planned {
-        return;
-    }
-    let place_for_plan = plans_of_nation.clone().find(|plan| {
-        let entry = entry_of(plans, *plan);
-        entry.priority < priority as i8 || entry.kind == NO_KIND
-    });
-    let Some(place) = place_for_plan else {
-        return;
-    };
-    push_plan(plans, nation, place);
-    let new_plan = Entry {
-        x: x as i8,
-        y: y as i8,
-        kind: kind as i8,
-        priority: priority as i8,
-    };
-    let position = entry_position(PLANS_OF_A_NATION, nation, place);
-    put_entry(plans, position, new_plan, ROUTINE);
+/// The original's `add_strategy`: notes a strategy for a European power, as [`add_plan`]
+/// notes a plan.
+pub fn add_strategy(
+    strategies: &mut StrategyTable,
+    nation: i16,
+    x: i16,
+    y: i16,
+    kind: i16,
+    priority: i16,
+) {
+    let strategy = [x, y, kind, priority];
+    add_entry(
+        strategies,
+        STRATEGIES_OF_A_NATION,
+        nation,
+        strategy,
+        "add_strategy",
+    );
 }
 
 /// The original's `clear_plan`: empties a European power's plans and makes them afresh

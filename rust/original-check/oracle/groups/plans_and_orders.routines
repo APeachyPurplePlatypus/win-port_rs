@@ -13,3 +13,4 @@ find_my_close_unit
 get_next_active_unit
 set_see
 menace
+add_strategy
