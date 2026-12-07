@@ -14,10 +14,10 @@ const MOVES_USED_OFFSET: usize = 5;
 /// A signed byte: the native settlement a native unit comes from, negative for none.
 const HOME_OFFSET: usize = 6;
 /// A signed byte: what a unit on a mission is out to do.
-const MISSION_OFFSET: usize = 7;
+pub const MISSION_OFFSET: usize = 7;
 pub const ORDERS_OFFSET: usize = 8;
-const DESTINATION_X_OFFSET: usize = 9;
-const DESTINATION_Y_OFFSET: usize = 10;
+pub const DESTINATION_X_OFFSET: usize = 9;
+pub const DESTINATION_Y_OFFSET: usize = 10;
 pub const CARGO_COUNT_OFFSET: usize = 12;
 pub const CARGO_OFFSET: usize = 13;
 /// Six bytes the game reads differently by unit kind: cargo amounts, a pioneer's tools,

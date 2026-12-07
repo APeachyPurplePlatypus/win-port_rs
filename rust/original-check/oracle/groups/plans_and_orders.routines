@@ -1,0 +1,15 @@
+kill_plan
+push_plan
+at_plan
+add_plan
+clear_plan
+kill_strategy
+push_strategy
+unspot_unit
+order_to
+check_for_colonist
+make_fake_type
+find_my_close_unit
+get_next_active_unit
+set_see
+menace

@@ -9,6 +9,9 @@ const X_OFFSET: usize = 0;
 const Y_OFFSET: usize = 1;
 pub const OWNER_OFFSET: usize = 2;
 pub const FLAGS_OFFSET: usize = 3;
+/// One signed 16-bit number for each European power: how angry the settlement is with it.
+pub const ANGER_OFFSET: usize = 10;
+pub const ANGER_ENTRY_BYTES: i32 = 2;
 /// The flag of a settlement that has lost one of its units.
 const LOST_A_UNIT_FLAG: u8 = 0x01;
 /// The flag of the settlement a tribe's chief lives in.

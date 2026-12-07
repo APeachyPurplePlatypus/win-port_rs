@@ -27,7 +27,7 @@ use crate::regions::RegionCensus;
 use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
-use crate::strategy::{Plan, StrategyTable, STRATEGY_COUNT};
+use crate::strategy::{Plan, PlanTable, StrategyTable, PLAN_COUNT, STRATEGY_COUNT};
 use crate::text::TextPool;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
@@ -179,6 +179,7 @@ pub struct Game {
     pub specialties: SpecialtyTable,
     pub fathers: FatherTable,
     pub strategies: StrategyTable,
+    pub plans: PlanTable,
     /// The colour each European power's units and colonies are drawn in.
     pub nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
     pub view: MapView,
@@ -200,6 +201,8 @@ pub struct Game {
     /// The ocean square last found by `water_access`.
     pub ocean_x: i16,
     pub ocean_y: i16,
+    /// How far away the unit last found by `find_my_close_unit` is.
+    pub nearest_unit_distance: i16,
     /// The nation last found by `zoc_4`, -1 for none.
     pub foreign_owner: i16,
     /// What decides where rumours of lost cities are; zero for none anywhere.
@@ -247,6 +250,7 @@ impl Game {
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],
             fathers: [Father::BLANK; FATHER_COUNT],
             strategies: [Plan::BLANK; STRATEGY_COUNT],
+            plans: [Plan::BLANK; PLAN_COUNT],
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
             view: MapView::BLANK,
             standings: Standings::BLANK,
@@ -261,6 +265,7 @@ impl Game {
             nearest_distance: 0,
             ocean_x: 0,
             ocean_y: 0,
+            nearest_unit_distance: 0,
             foreign_owner: 0,
             scenery_seed: 0,
             selected_colonist: 0,

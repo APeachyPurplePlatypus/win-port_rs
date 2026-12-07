@@ -475,3 +475,23 @@ pub fn food_box_size() -> FoodBox {
         span: min_int_1018_b329(CELL * CELLS_SPANNED - 1, WIDEST_SPAN),
     }
 }
+
+const FIRST_BUILDING: i16 = 0;
+
+/// The original's `set_see`: notes what a nation now knows of a colony: how many people
+/// it has, and how far its first line of buildings has been built up.
+pub fn set_see(game: &mut Game, colony: i16, nation: i16) {
+    const ROUTINE: &str = "set_see";
+
+    let population_position = field_position::<Colony>(colony, colony::POPULATION_OFFSET);
+    let population = table_byte(&game.colonies, population_position, ROUTINE);
+    let buildings = colony_building_level(game, colony, FIRST_BUILDING) as u8;
+    let seen = [
+        (colony::POPULATION_SEEN_OFFSET, population),
+        (colony::BUILDINGS_SEEN_OFFSET, buildings),
+    ];
+    for (field_offset, byte) in seen {
+        let position = field_position::<Colony>(colony, field_offset) + i32::from(nation);
+        *table_byte_mut(&mut game.colonies, position, ROUTINE) = byte;
+    }
+}
