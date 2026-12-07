@@ -71,7 +71,7 @@ pub fn strings(pool: &TextPool, number: i16) -> &[u8] {
 ///
 /// Panics, naming `routine`, when the result does not fit the buffer: the original would
 /// write over whatever lies beside it, and no routine has been shown to do so.
-fn append_text(line: &mut [u8], addition: &[u8], routine: &str) {
+pub(crate) fn append_text(line: &mut [u8], addition: &[u8], routine: &str) {
     let old_length = terminated_text(line, 0, routine).len();
     let new_length = old_length + addition.len();
     assert!(
@@ -178,6 +178,79 @@ pub fn say_bucks(line: &mut [u8], amount: i32) {
 pub fn spacer(line: &mut [u8], count: i16) {
     for _ in 0..count {
         space_string(line);
+    }
+}
+
+const OPENING_BRACE: &[u8] = b"{";
+const CLOSING_BRACE: &[u8] = b"}";
+const TIMES_SIGN: &[u8] = b"x";
+const NEWLINE: &[u8] = b"\n";
+const ZERO_DIGIT: &[u8] = b"0";
+
+/// The original's `append_lbrace`: adds an opening brace to the line.
+pub fn append_lbrace(line: &mut [u8]) {
+    append_text(line, OPENING_BRACE, "append_lbrace");
+}
+
+/// The original's `append_rbrace`: adds a closing brace to the line.
+pub fn append_rbrace(line: &mut [u8]) {
+    append_text(line, CLOSING_BRACE, "append_rbrace");
+}
+
+/// The original's `times_string`: adds the sign for "times" to the line.
+pub fn times_string(line: &mut [u8]) {
+    append_text(line, TIMES_SIGN, "times_string");
+}
+
+/// The original's `append_newline`: ends the line with a newline.
+pub fn append_newline(line: &mut [u8]) {
+    append_text(line, NEWLINE, "append_newline");
+}
+
+/// The original's `say_binary`: adds the 16 bits of a number to the line in binary, without
+/// the leading zeros beyond eight digits.
+pub fn say_binary(line: &mut [u8], number: i16) {
+    let digits = format!("{:08b}", number as u16);
+    append_text(line, digits.as_bytes(), "say_binary");
+}
+
+/// The original's `append_number_padded`: adds a number to the line in `digit_count`
+/// decimal digits, with leading zeros. A negative number is written as zeros.
+///
+/// A number too large for its digits is not cut down: its leading digits are all added to
+/// the first character, which then is no digit, and may come out as the end of the line.
+///
+/// Panics when the place value of the first digit, kept in 16 bits, has wrapped to zero and
+/// the number is to be divided by it, which stops the original too.
+pub fn append_number_padded(line: &mut [u8], number: i16, digit_count: i16) {
+    const ROUTINE: &str = "append_number_padded";
+
+    if digit_count <= 0 {
+        return;
+    }
+    let first_digit_place = terminated_text(line, 0, ROUTINE).len();
+    let mut place_value: i16 = 1;
+    for _ in 1..digit_count {
+        place_value = place_value.wrapping_mul(DECIMAL_BASE as i16);
+    }
+    for _ in 0..digit_count {
+        append_text(line, ZERO_DIGIT, ROUTINE);
+    }
+
+    let mut number_left = number;
+    let mut place = first_digit_place;
+    while terminated_text(line, 0, ROUTINE).len() > place {
+        if number_left >= place_value {
+            assert!(
+                place_value != 0,
+                "{ROUTINE} divides {number_left} by a place value of zero"
+            );
+            let digit = number_left.wrapping_div(place_value);
+            number_left = number_left.wrapping_sub(digit.wrapping_mul(place_value));
+            line[place] = line[place].wrapping_add(digit as u8);
+        }
+        place_value /= DECIMAL_BASE as i16;
+        place += 1;
     }
 }
 

@@ -16,3 +16,9 @@ spacer
 say_bucks
 say_my_bucks
 check_gold
+append_lbrace
+append_rbrace
+times_string
+append_newline
+say_binary
+append_number_padded

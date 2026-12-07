@@ -14,9 +14,10 @@
 
 use colonization_rules::game::Game;
 use colonization_rules::text::{
-    close_string, colon_string, comma_string, minus_string, open_string, percent_string,
-    period_string, plus_string, say_bucks, say_long, say_number, say_string, space_string, spacer,
-    strings, text_close, TextPool, BEYOND_COUNT_TEXT_BYTES,
+    append_lbrace, append_newline, append_number_padded, append_rbrace, close_string, colon_string,
+    comma_string, minus_string, open_string, percent_string, period_string, plus_string,
+    say_binary, say_bucks, say_long, say_number, say_string, space_string, spacer, strings,
+    text_close, times_string, TextPool, BEYOND_COUNT_TEXT_BYTES,
 };
 use colonization_rules::treasury::say_my_bucks;
 use original_check::assert_matches_original;
@@ -276,6 +277,96 @@ fn say_number_matches_the_original() {
         ported_results.extend(line);
     }
     assert_matches_original("say_number", &oracle_input, &ported_results);
+}
+
+#[test]
+fn append_lbrace_matches_the_original() {
+    assert_piece_matches("append_lbrace", 1, append_lbrace);
+}
+
+#[test]
+fn append_rbrace_matches_the_original() {
+    assert_piece_matches("append_rbrace", 1, append_rbrace);
+}
+
+#[test]
+fn times_string_matches_the_original() {
+    assert_piece_matches("times_string", 1, times_string);
+}
+
+#[test]
+fn append_newline_matches_the_original() {
+    assert_piece_matches("append_newline", 1, append_newline);
+}
+
+const BINARY_DIGITS_OF_A_NUMBER: usize = 16;
+
+/// Every 16-bit number added to one short text, then numbers of every length in binary
+/// added to every line that has room for the longest.
+#[test]
+fn say_binary_matches_the_original() {
+    const SHORT_TEXT_LENGTH: usize = 3;
+
+    let short_line = line_holding(SHORT_TEXT_LENGTH, AfterText::DistinctBytes);
+    let mut cases: Vec<(Line, i16)> = (i16::MIN..=i16::MAX)
+        .map(|number| (short_line, number))
+        .collect();
+    for line in lines_with_room_for(BINARY_DIGITS_OF_A_NUMBER) {
+        cases.extend((0..BINARY_DIGITS_OF_A_NUMBER).map(|bit| (line, (1u16 << bit) as i16)));
+        cases.push((line, 0));
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (mut line, number) in cases {
+        oracle_input.extend(line);
+        oracle_input.extend(number.to_le_bytes());
+        say_binary(&mut line, number);
+        ported_results.extend(line);
+    }
+    assert_matches_original("say_binary", &oracle_input, &ported_results);
+}
+
+/// The most digits whose place values fit 16 bits. More are left out: the original keeps the
+/// place value in a 16-bit int, which wraps from six digits on, and the oracle's is wider.
+const MOST_DIGITS_COMPARED: i16 = 5;
+
+/// Every 16-bit number in every count of digits from below none to five, added to one short
+/// text; then numbers at the ends of each count of digits added to every line with room.
+/// The numbers too large for their digits are among them, with the ones whose leading digits
+/// turn the first character into the end of the line.
+#[test]
+fn append_number_padded_matches_the_original() {
+    const SHORT_TEXT_LENGTH: usize = 3;
+    const NUMBERS_AT_THE_ENDS: [i16; 12] = [0, 1, 9, 10, 99, 100, 999, 1000, 9999, 10000, -1, 2080];
+
+    let short_line = line_holding(SHORT_TEXT_LENGTH, AfterText::DistinctBytes);
+    let mut cases = Vec::new();
+    for digit_count in -2..=MOST_DIGITS_COMPARED {
+        cases.extend((i16::MIN..=i16::MAX).map(|number| (short_line, number, digit_count)));
+        for line in lines_with_room_for(MOST_DIGITS_COMPARED as usize) {
+            cases.extend(NUMBERS_AT_THE_ENDS.map(|number| (line, number, digit_count)));
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (mut line, number, digit_count) in cases {
+        oracle_input.extend(line);
+        oracle_input.extend(number.to_le_bytes());
+        oracle_input.extend(digit_count.to_le_bytes());
+        append_number_padded(&mut line, number, digit_count);
+        ported_results.extend(line);
+    }
+    assert_matches_original("append_number_padded", &oracle_input, &ported_results);
+}
+
+/// Seventeen digits put the first place value, ten to the sixteenth, at zero in 16 bits.
+#[test]
+#[should_panic(expected = "append_number_padded divides 7 by a place value of zero")]
+fn append_number_padded_stops_where_the_original_divides_by_zero() {
+    let mut line = [0; 32];
+    append_number_padded(&mut line, 7, 17);
 }
 
 /// A minus sign and ten digits.

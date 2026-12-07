@@ -5,3 +5,7 @@ strip_char
 cut_at_newline
 pascal_to_c
 max_char_ptr
+to_upper
+to_upper_char
+to_pascal_string
+fileio_purge_all_spaces

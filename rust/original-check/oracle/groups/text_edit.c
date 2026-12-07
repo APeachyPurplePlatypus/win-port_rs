@@ -52,6 +52,25 @@ __attribute__((weak)) char *strrchr_rtl(const char *text, int wanted)
     return (char *)last;
 }
 
+__attribute__((weak)) char *STRCPY(char *destination, char *source)
+{
+    char *end = destination;
+
+    while ((*end++ = *source++) != 0)
+        ;
+    return destination;
+}
+
+__attribute__((weak)) void *memcpy_rtl(void *destination, void *source, unsigned count)
+{
+    char *to = destination;
+    char *from = source;
+
+    while (count-- != 0)
+        *to++ = *from++;
+    return destination;
+}
+
 /* case: the text's TEXT_BYTES bytes
  * answer: the number read, its low 16 bits */
 static void run_number_cases(int (*read_number)(char *))
@@ -131,7 +150,58 @@ static void run_max_char_ptr_cases(void)
     }
 }
 
+/* case: a character as a 16-bit number
+ * answer: the routine's result (16-bit) */
+static void run_to_upper_cases(void)
+{
+    i16 character;
+
+    while (read_exactly(&character, sizeof character))
+        write_i16(to_upper(character));
+}
+
+/* case: a character
+ * answer: the routine's result, one byte */
+static void run_to_upper_char_cases(void)
+{
+    unsigned char character;
+
+    while (read_exactly(&character, sizeof character)) {
+        unsigned char capital = to_upper_char(character);
+
+        write_exactly(&capital, sizeof capital);
+    }
+}
+
+/* case: the text's TEXT_BYTES bytes
+ * answer: the bytes afterwards */
+static void run_to_pascal_string_cases(void)
+{
+    char text[TEXT_BYTES];
+
+    while (read_exactly(text, sizeof text)) {
+        to_pascal_string(text);
+        write_exactly(text, sizeof text);
+    }
+}
+
+/* case: the text's TEXT_BYTES bytes
+ * answer: the bytes afterwards */
+static void run_fileio_purge_all_spaces_cases(void)
+{
+    char text[TEXT_BYTES];
+
+    while (read_exactly(text, sizeof text)) {
+        fileio_purge_all_spaces(text);
+        write_exactly(text, sizeof text);
+    }
+}
+
 const struct oracle_runner text_edit_runners[] = {
+    { "to_upper", run_to_upper_cases },
+    { "to_upper_char", run_to_upper_char_cases },
+    { "to_pascal_string", run_to_pascal_string_cases },
+    { "fileio_purge_all_spaces", run_fileio_purge_all_spaces_cases },
     { "btoi", run_btoi_cases },
     { "xtoi", run_xtoi_cases },
     { "trim_right", run_trim_right_cases },
