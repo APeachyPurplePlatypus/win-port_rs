@@ -1,3 +1,5 @@
 text_get
 text_item_get
 text_buf_seek_end
+text_item_number
+text_item_binary

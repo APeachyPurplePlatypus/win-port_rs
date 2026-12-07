@@ -14,7 +14,8 @@
 //! both.
 
 use colonization_rules::text_reader::{
-    text_buf_seek_end, text_get, text_item_get, TextReader, READER_BUFFER_BYTES,
+    text_buf_seek_end, text_get, text_item_binary, text_item_get, text_item_number, TextReader,
+    READER_BUFFER_BYTES,
 };
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -210,6 +211,60 @@ fn text_item_get_refuses_a_line_without_an_end() {
     let mut reader = TextReader::empty();
     reader.line = [b'a'; READER_BUFFER_BYTES];
     text_item_get(&mut reader);
+}
+
+fn assert_field_number_matches(
+    routine: &str,
+    read_field_number: fn(&mut TextReader) -> i16,
+    lines: &[Vec<u8>],
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for line in lines {
+        for cursor in 0..=line.len() {
+            let mut reader = TextReader::empty();
+            reader.line = buffer_holding(line);
+            reader.line_cursor = cursor;
+            reader.field = plain_buffer(cursor);
+            oracle_input.extend(reader.line);
+            oracle_input.extend((cursor as i16).to_le_bytes());
+            oracle_input.extend(reader.field);
+
+            ported_results.extend(read_field_number(&mut reader).to_le_bytes());
+            ported_results.extend(reader.field);
+            ported_results.extend((reader.line_cursor as i16).to_le_bytes());
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Every line of up to four characters from the digits and letters a prefix is made of, a
+/// digit of each base, a comma, a space and a minus sign, read from every place in it;
+/// then numbers at the limits of 16 bits. The low 16 bits are compared: the oracle keeps
+/// 32 where the original keeps 16.
+#[test]
+fn text_item_number_matches_the_original() {
+    let mut lines = every_text_of(b"01xb9F, -", 4);
+    lines.extend([b" 32767 ,-32768,65536".to_vec(), b"0XfF,0D12,0B11".to_vec()]);
+    assert_field_number_matches("text_item_number", text_item_number, &lines);
+}
+
+/// Every line of up to five characters from both binary digits, another digit, a comma
+/// and a space, read from every place in it; then runs of digits longer than the eight
+/// bits the number is kept in.
+#[test]
+fn text_item_binary_matches_the_original() {
+    let mut lines = every_text_of(b"012, ", 5);
+    lines.extend([
+        b"11111111,111111111".to_vec(),
+        b"100000000,1000000001".to_vec(),
+        b"10101010101".to_vec(),
+    ]);
+    assert_field_number_matches(
+        "text_item_binary",
+        |reader| i16::from(text_item_binary(reader)),
+        &lines,
+    );
 }
 
 /// A line of every length the buffer takes.
