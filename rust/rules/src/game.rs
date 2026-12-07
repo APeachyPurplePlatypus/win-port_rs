@@ -6,6 +6,7 @@ use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::colony_facts::{
     BuildingOfJobTable, JobOfBuildingTable, BUILDING_COUNT, BUILDING_JOB_COUNT,
 };
+use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
@@ -167,6 +168,9 @@ pub struct Game {
     pub standings: Standings,
     pub steps: StepTables,
     pub regions: RegionCensus,
+    /// How many of the field steps a colony reaches, by the number `colony_map_status` gives
+    /// for it less one.
+    pub fields_reached: FieldsReached,
     /// The bonus resource each kind of terrain can have.
     pub terrain_bonuses: TerrainBonuses,
     /// The top unit on the current colony's square.
@@ -227,6 +231,7 @@ impl Game {
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
             regions: RegionCensus::BLANK,
+            fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],
             colony_square_first_unit: 0,
             found_cargo_amount: 0,

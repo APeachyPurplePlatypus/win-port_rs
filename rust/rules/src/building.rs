@@ -13,6 +13,8 @@ pub const LESSER_BUILDING_OFFSET: usize = 3;
 /// The building this one is built up into, as a signed byte; negative for the last of a line.
 pub const GREATER_BUILDING_OFFSET: usize = 4;
 pub const TOOLS_OFFSET: usize = 7;
+/// A signed byte: the fewest people a colony must have to build it.
+pub const LEAST_POPULATION_OFFSET: usize = 8;
 pub const HAMMERS_OFFSET: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

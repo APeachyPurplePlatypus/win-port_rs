@@ -1,7 +1,8 @@
 //! The routines that read and change the map's four planes, and routines about the units and
 //! the places on the map, give the same results as the original ones.
 
-use colonization_rules::colony_fields::{colonist_find, get_field, set_indian};
+use colonization_rules::colony_fields::{colonist_find, colony_owns_tile, get_field, set_indian};
+use colonization_rules::construction::eligible_to_build;
 use colonization_rules::current::set_tribe;
 use colonization_rules::directions::{
     field_index, in_view, water_access, which_move, zoc_4, StepTables,
@@ -2339,4 +2340,353 @@ fn unfortify_matches_the_original() {
         }
     }
     assert_matches_original("unfortify", &oracle_input, &ported_results);
+}
+
+const BUILDING_COUNT: i16 = 42;
+const CONSTRUCTION_ITEM_COUNT: i16 = 49;
+const BUILDING_BYTE_COUNT: usize = 6;
+const MAP_STATUS_COUNT: usize = 4;
+const NO_BUILDING: i8 = -1;
+const SECOND_TOWN_HALL: usize = 10;
+const THIRD_TOWN_HALL: usize = 11;
+const USUAL_FIELDS_REACHED: [u8; MAP_STATUS_COUNT] = [4, 8, 12, 20];
+
+fn standing(buildings: &[usize]) -> [u8; BUILDING_BYTE_COUNT] {
+    let mut building_bits = [0; BUILDING_BYTE_COUNT];
+    for building in buildings {
+        building_bits[building / 8] |= 1 << (building % 8);
+    }
+    building_bits
+}
+
+/// The current colony and what the game's files say of the item it is asked about. These
+/// match `struct construction_site` of `oracle/groups/map_planes.c`.
+#[derive(Clone, Copy)]
+struct ConstructionSite {
+    square: (u8, u8),
+    population: i8,
+    status: u8,
+    nation: u8,
+    item_under_construction: i8,
+    warehouse_level: u8,
+    first_father_byte: u8,
+    buildings: [u8; BUILDING_BYTE_COUNT],
+    fields_reached: [u8; MAP_STATUS_COUNT],
+    least_population: i8,
+    lesser_building: i8,
+    kind_of_unit_numbered_as_item: u8,
+}
+
+impl ConstructionSite {
+    const COLONY_POPULATION_OFFSET: usize = 31;
+    const COLONY_BUILDINGS_OFFSET: usize = 132;
+    const COLONY_ITEM_OFFSET: usize = 148;
+    const COLONY_WAREHOUSE_LEVEL_OFFSET: usize = 149;
+    const BUILDING_LESSER_OFFSET: usize = 3;
+    const BUILDING_GREATER_OFFSET: usize = 4;
+    const BUILDING_LEAST_POPULATION_OFFSET: usize = 8;
+
+    fn oracle_input(&self) -> Vec<u8> {
+        const UNUSED: u8 = 0;
+
+        let mut input = vec![
+            self.square.0,
+            self.square.1,
+            self.population as u8,
+            self.status,
+            self.nation,
+            self.item_under_construction as u8,
+            self.warehouse_level,
+            self.first_father_byte,
+        ];
+        input.extend(self.buildings);
+        input.extend(self.fields_reached);
+        input.extend([
+            self.least_population as u8,
+            self.lesser_building as u8,
+            self.kind_of_unit_numbered_as_item,
+            UNUSED,
+        ]);
+        input
+    }
+
+    /// Builds the site into a game; `item` is the construction item the case asks about,
+    /// if it asks about one.
+    fn build_into(&self, game: &mut Game, item: Option<i16>) {
+        game.current.colony_requested = CURRENT_COLONY as i16;
+        game.current.colony_record = CURRENT_COLONY;
+        let colony = &mut game.colonies[CURRENT_COLONY].0;
+        colony[PLACE_X_OFFSET] = self.square.0;
+        colony[PLACE_Y_OFFSET] = self.square.1;
+        colony[ConstructionSite::COLONY_POPULATION_OFFSET] = self.population as u8;
+        colony[COLONY_STATUS_OFFSET] = self.status;
+        colony[COLONY_NATION_OFFSET] = self.nation;
+        colony[ConstructionSite::COLONY_ITEM_OFFSET] = self.item_under_construction as u8;
+        colony[ConstructionSite::COLONY_WAREHOUSE_LEVEL_OFFSET] = self.warehouse_level;
+        colony[ConstructionSite::COLONY_BUILDINGS_OFFSET..][..BUILDING_BYTE_COUNT]
+            .copy_from_slice(&self.buildings);
+        game.fields_reached = self.fields_reached;
+        for building in &mut game.buildings {
+            building.0[ConstructionSite::BUILDING_LESSER_OFFSET] = NO_BUILDING as u8;
+            building.0[ConstructionSite::BUILDING_GREATER_OFFSET] = NO_BUILDING as u8;
+        }
+        game.buildings[SECOND_TOWN_HALL].0[ConstructionSite::BUILDING_GREATER_OFFSET] =
+            THIRD_TOWN_HALL as u8;
+        if usize::from(self.nation) < EUROPEAN_NATION_COUNT {
+            let nation = &mut game.nations[usize::from(self.nation)].0;
+            nation[NATION_FATHER_BITS_OFFSET..][..FATHER_BYTES].fill(0);
+            nation[NATION_FATHER_BITS_OFFSET] = self.first_father_byte;
+        }
+        let Some(item) = item else {
+            return;
+        };
+        if (0..BUILDING_COUNT).contains(&item) {
+            let building = &mut game.buildings[item as usize].0;
+            building[ConstructionSite::BUILDING_LEAST_POPULATION_OFFSET] =
+                self.least_population as u8;
+            building[ConstructionSite::BUILDING_LESSER_OFFSET] = self.lesser_building as u8;
+        }
+        if (0..CONSTRUCTION_ITEM_COUNT).contains(&item) {
+            game.units.records[item as usize].0[UNIT_KIND_OFFSET] =
+                self.kind_of_unit_numbered_as_item;
+        }
+    }
+}
+
+const USUAL_SITE: ConstructionSite = ConstructionSite {
+    square: (3, 3),
+    population: 5,
+    status: 0x40,
+    nation: 2,
+    item_under_construction: NO_BUILDING,
+    warehouse_level: 1,
+    first_father_byte: 0xff,
+    buildings: [0; BUILDING_BYTE_COUNT],
+    fields_reached: USUAL_FIELDS_REACHED,
+    least_population: 5,
+    lesser_building: NO_BUILDING,
+    kind_of_unit_numbered_as_item: 0,
+};
+
+/// Every square of the small map and one column and row around it, for a colony in the
+/// middle of the map, by its edge and in two of its corners, with one, two and three town
+/// halls, both sets of steps, and the usual numbers of fields reached and unusual ones.
+#[test]
+fn colony_owns_tile_matches_the_original() {
+    const COLONY_SQUARES: [(u8, u8); 4] = [(3, 3), (1, 6), (0, 0), (7, 7)];
+    const FIELDS_REACHED: [[u8; MAP_STATUS_COUNT]; 2] = [USUAL_FIELDS_REACHED, [9, 1, 21, 0]];
+
+    let town_halls = [
+        standing(&[]),
+        standing(&[SECOND_TOWN_HALL]),
+        standing(&[SECOND_TOWN_HALL, THIRD_TOWN_HALL]),
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for steps in step_tables() {
+        for square in COLONY_SQUARES {
+            for buildings in town_halls {
+                for fields_reached in FIELDS_REACHED {
+                    let site = ConstructionSite {
+                        square,
+                        buildings,
+                        fields_reached,
+                        ..USUAL_SITE
+                    };
+                    for y in -1..=8 {
+                        for x in -1..=8 {
+                            let surroundings = SurroundingsCase {
+                                steps,
+                                continents: small_map_continents(),
+                                arguments: [x, y, 0],
+                            };
+                            oracle_input.extend(surroundings.oracle_input());
+                            oracle_input.extend(site.oracle_input());
+                            let mut game = surroundings.game();
+                            site.build_into(&mut game, None);
+                            ported_results.push(u8::from(colony_owns_tile(&game, x, y)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("colony_owns_tile", &oracle_input, &ported_results);
+}
+
+/// Every construction item, the numbers on each side of them and one far past them. Each
+/// is asked about in a colony where the rules allow all that can be allowed, and in
+/// colonies that differ from it in one thing: too few people, as a signed and as an
+/// unsigned byte; the building it is built up from standing and missing; the building, or
+/// the building numbered as the unit's kind, already standing; no shipyard, armoury or
+/// lumber mill; not a port; each of two founding fathers alone, and none; another European
+/// owner and a native one;
+/// storage not yet and fully grown. Each of those with the item not under construction,
+/// under construction while the unit numbered as the item is a soldier, and while it is
+/// not. The docks are also asked about with the colony on four squares, with one to three
+/// town halls, both sets of steps and two sets of numbers of fields reached.
+#[test]
+fn eligible_to_build_matches_the_original() {
+    const ARMOURY: usize = 3;
+    const DOCKS: i16 = 6;
+    const SHIPYARD: usize = 8;
+    const LUMBER_MILL: usize = 36;
+    const FIRST_UNIT_ITEM: i16 = 42;
+    const FIRST_BUILDABLE_UNIT_KIND: i16 = 11;
+    const SOLDIERS: u8 = 1;
+    const COLONY_SQUARES: [(u8, u8); 4] = [(3, 3), (1, 6), (0, 0), (7, 7)];
+    const FIELDS_REACHED: [[u8; MAP_STATUS_COUNT]; 2] = [USUAL_FIELDS_REACHED, [9, 1, 21, 0]];
+
+    let mut cases: Vec<(SurroundingsCase, ConstructionSite)> = Vec::new();
+    let [usual_steps, other_steps] = step_tables();
+    let surroundings_for = |steps, item| SurroundingsCase {
+        steps,
+        continents: small_map_continents(),
+        arguments: [item, 0, 0],
+    };
+
+    for item in (-1..=CONSTRUCTION_ITEM_COUNT).chain([300]) {
+        let workshops: Vec<usize> = [ARMOURY, SHIPYARD, LUMBER_MILL]
+            .into_iter()
+            .filter(|workshop| *workshop as i16 != item)
+            .collect();
+        let numbered_as_item = if item > CONSTRUCTION_ITEM_COUNT {
+            0
+        } else if item >= FIRST_UNIT_ITEM {
+            (item - FIRST_UNIT_ITEM + FIRST_BUILDABLE_UNIT_KIND) as usize
+        } else {
+            item.max(0) as usize
+        };
+        let lesser_building = if item == 20 { 21 } else { 20 };
+        let with = |extra: &[usize]| standing(&[workshops.as_slice(), extra].concat());
+        let without = |missing: usize| {
+            let left: Vec<usize> = workshops
+                .iter()
+                .copied()
+                .filter(|workshop| *workshop != missing)
+                .collect();
+            standing(&left)
+        };
+        let favourable = ConstructionSite {
+            buildings: with(&[]),
+            ..USUAL_SITE
+        };
+        let sites = [
+            favourable,
+            ConstructionSite {
+                least_population: 6,
+                ..favourable
+            },
+            ConstructionSite {
+                population: -1,
+                least_population: 0,
+                ..favourable
+            },
+            ConstructionSite {
+                lesser_building: lesser_building as i8,
+                buildings: with(&[lesser_building]),
+                ..favourable
+            },
+            ConstructionSite {
+                lesser_building: lesser_building as i8,
+                ..favourable
+            },
+            ConstructionSite {
+                buildings: with(&[numbered_as_item]),
+                ..favourable
+            },
+            ConstructionSite {
+                buildings: without(SHIPYARD),
+                ..favourable
+            },
+            ConstructionSite {
+                buildings: without(ARMOURY),
+                ..favourable
+            },
+            ConstructionSite {
+                buildings: without(LUMBER_MILL),
+                ..favourable
+            },
+            ConstructionSite {
+                status: 0xbf,
+                ..favourable
+            },
+            ConstructionSite {
+                first_father_byte: 0x01,
+                ..favourable
+            },
+            ConstructionSite {
+                first_father_byte: 0x08,
+                ..favourable
+            },
+            ConstructionSite {
+                first_father_byte: 0x00,
+                ..favourable
+            },
+            ConstructionSite {
+                nation: 1,
+                ..favourable
+            },
+            ConstructionSite {
+                nation: 5,
+                ..favourable
+            },
+            ConstructionSite {
+                warehouse_level: 0,
+                ..favourable
+            },
+            ConstructionSite {
+                warehouse_level: 2,
+                ..favourable
+            },
+        ];
+        for site in sites {
+            for (item_under_construction, kind_of_unit_numbered_as_item) in
+                [(NO_BUILDING, 0), (item as i8, SOLDIERS), (item as i8, 0)]
+            {
+                cases.push((
+                    surroundings_for(usual_steps, item),
+                    ConstructionSite {
+                        item_under_construction,
+                        kind_of_unit_numbered_as_item,
+                        ..site
+                    },
+                ));
+            }
+        }
+    }
+
+    for steps in [usual_steps, other_steps] {
+        for square in COLONY_SQUARES {
+            for town_halls in [
+                standing(&[]),
+                standing(&[SECOND_TOWN_HALL]),
+                standing(&[SECOND_TOWN_HALL, THIRD_TOWN_HALL]),
+            ] {
+                for fields_reached in FIELDS_REACHED {
+                    cases.push((
+                        surroundings_for(steps, DOCKS),
+                        ConstructionSite {
+                            square,
+                            buildings: town_halls,
+                            fields_reached,
+                            ..USUAL_SITE
+                        },
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (surroundings, site) in cases {
+        let item = surroundings.arguments[0];
+        oracle_input.extend(surroundings.oracle_input());
+        oracle_input.extend(site.oracle_input());
+        let mut game = surroundings.game();
+        site.build_into(&mut game, Some(item));
+        extend_with_i16s(&mut ported_results, &[eligible_to_build(&game, item)]);
+    }
+    assert_matches_original("eligible_to_build", &oracle_input, &ported_results);
 }

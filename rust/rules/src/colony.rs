@@ -25,6 +25,7 @@ pub const WORKPLACE_COUNT: usize = 20;
 pub const BUILDING_BITS_OFFSET: usize = 132;
 /// Two bytes of bits, one bit for each kind of goods the custom house sells.
 pub const CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
+const CONSTRUCTION_ITEM_OFFSET: usize = 148;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;
 /// One byte per European power, non-zero for a power that has seen the colony.
 /// One 16-bit amount per kind of goods.
@@ -77,6 +78,11 @@ impl Colony {
 
     pub fn set_population(&mut self, population: i8) {
         self.0[POPULATION_OFFSET] = population as u8;
+    }
+
+    /// What the colony is building, as the byte the record keeps.
+    pub fn construction_item(&self) -> u8 {
+        self.0[CONSTRUCTION_ITEM_OFFSET]
     }
 
     pub fn warehouse_level(&self) -> u8 {

@@ -19,6 +19,8 @@ const SHARED_ORACLE_SOURCES: [&str; 2] = ["oracle/oracle_main.c", "oracle/host_s
 const ORIGINAL_LAYERS: [&str; 3] = ["game", "gfx", "platform"];
 /// The C port's definitions of the game's globals.
 const GLOBALS_SOURCE: &str = "src/gen/globals.c";
+/// What marks a declaration as a C routine's in a file written for the C++ compiler.
+const C_LINKAGE_MARK: &str = "extern \"C\"";
 /// Globals that live inside another global: `name container offset` on each line.
 const GLOBAL_ALIASES: &str = "src/gen/aliases.txt";
 
@@ -37,14 +39,16 @@ fn main() {
     for group_name in &group_names {
         sources.push(Path::new(GROUPS_DIRECTORY).join(format!("{group_name}.c")));
     }
-    for routine in routines_listed_by(&group_names) {
-        sources.push(find_original_routine(&repository_root, &routine));
-    }
 
     println!("cargo:rerun-if-changed={ORACLE_DIRECTORY}");
     println!("cargo:rerun-if-env-changed=CC");
     for source in &sources {
         println!("cargo:rerun-if-changed={}", source.display());
+    }
+    for routine in routines_listed_by(&group_names) {
+        let original = find_original_routine(&repository_root, &routine);
+        println!("cargo:rerun-if-changed={}", original.display());
+        sources.push(c_source_of(&original, &output_directory));
     }
 
     let oracle_program = output_directory.join("oracle");
@@ -116,6 +120,21 @@ fn find_original_routine(repository_root: &Path, routine: &str) -> PathBuf {
         })
         .find(|source| source.exists())
         .unwrap_or_else(|| panic!("no original routine `{routine}` under src/{ORIGINAL_LAYERS:?}"))
+}
+
+/// The file to compile for an original routine: the routine's own file, or, when that was
+/// written for the 1995 C++ compiler, a copy in which each declaration marked as a C
+/// routine's is a plain C declaration.
+fn c_source_of(original: &Path, output_directory: &Path) -> PathBuf {
+    let text = fs::read_to_string(original)
+        .unwrap_or_else(|error| panic!("could not read {}: {error}", original.display()));
+    if !text.contains(C_LINKAGE_MARK) {
+        return original.to_path_buf();
+    }
+    let copy = output_directory.join(original.file_name().expect("a file name"));
+    fs::write(&copy, text.replace(C_LINKAGE_MARK, "extern"))
+        .unwrap_or_else(|error| panic!("could not write {}: {error}", copy.display()));
+    copy
 }
 
 fn render_group_table(group_names: &[String]) -> String {
