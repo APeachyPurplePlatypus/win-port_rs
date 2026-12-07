@@ -1,0 +1,138 @@
+//! The routines that put a file's name together give the same results as the original ones.
+//!
+//! Every name is every arrangement, up to a stated length, of a small letter, a capital, a
+//! digit, a dot and a backslash, in a buffer whose other bytes are not zero, so a write past
+//! the new name shows. Every buffer has room for the result; a result that does not fit is
+//! refused by the routines these build on, which have their own tests.
+//!
+//! The original routines call the 1995 runtime library to copy and join texts, to find the
+//! last dot and to make a name capitals. The oracle links stand-ins for those, so these
+//! comparisons show that the port agrees with the game's routines on top of the stand-ins.
+//! The one for capitals changes the letters a to z and nothing else, which is what the
+//! library's documentation says of its own.
+
+use colonization_rules::file_names::{ensure_extension, join_path, set_file_extension};
+use original_check::{assert_matches_original, pattern_byte};
+
+const NAME_BYTES: usize = 24;
+const PART_BYTES: usize = 8;
+const NAME_CHARACTERS: &[u8] = b"aB1.\\";
+const EXTENSIONS: [&[u8]; 4] = [b"", b"sav", b"X", b"a.b"];
+
+fn buffer_holding<const BYTE_COUNT: usize>(text: &[u8]) -> [u8; BYTE_COUNT] {
+    let mut buffer: [u8; BYTE_COUNT] =
+        std::array::from_fn(|position| pattern_byte(position, text.len()) | 0x80);
+    buffer[..text.len()].copy_from_slice(text);
+    buffer[text.len()] = 0;
+    buffer
+}
+
+/// Every text of up to `longest` characters taken from `alphabet`, shortest first.
+fn every_text_of(alphabet: &[u8], longest: usize) -> Vec<Vec<u8>> {
+    let mut texts = vec![Vec::new()];
+    let mut first_of_previous_length = 0;
+    for _ in 0..longest {
+        let first_of_this_length = texts.len();
+        for shorter in first_of_previous_length..first_of_this_length {
+            for character in alphabet {
+                let mut text = texts[shorter].clone();
+                text.push(*character);
+                texts.push(text);
+            }
+        }
+        first_of_previous_length = first_of_this_length;
+    }
+    texts
+}
+
+/// Every name of up to four characters with each extension.
+#[test]
+fn ensure_extension_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for name in every_text_of(NAME_CHARACTERS, 4) {
+        for extension in EXTENSIONS {
+            let mut path: [u8; NAME_BYTES] = buffer_holding(&name);
+            let extension: [u8; PART_BYTES] = buffer_holding(extension);
+            oracle_input.extend(path);
+            oracle_input.extend(extension);
+            ensure_extension(&mut path, &extension);
+            ported_results.extend(path);
+        }
+    }
+    assert_matches_original("ensure_extension", &oracle_input, &ported_results);
+}
+
+/// Every name of up to four characters with each extension, once copied from a source over
+/// a destination that holds another text, and once changed where it stands.
+#[test]
+fn set_file_extension_matches_the_original() {
+    const TEXT_ALREADY_THERE: &[u8] = b"old.name.here";
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for name in every_text_of(NAME_CHARACTERS, 4) {
+        for extension in EXTENSIONS {
+            let extension: [u8; PART_BYTES] = buffer_holding(extension);
+            let source: [u8; NAME_BYTES] = buffer_holding(&name);
+            for is_own_source in [false, true] {
+                let mut destination: [u8; NAME_BYTES] = if is_own_source {
+                    source
+                } else {
+                    buffer_holding(TEXT_ALREADY_THERE)
+                };
+                oracle_input.extend(destination);
+                oracle_input.extend(source);
+                oracle_input.extend(extension);
+                oracle_input.push(u8::from(is_own_source));
+                let given_source = (!is_own_source).then_some(&source[..]);
+                set_file_extension(&mut destination, given_source, &extension);
+                ported_results.extend(destination);
+            }
+        }
+    }
+    assert_matches_original("set_file_extension", &oracle_input, &ported_results);
+}
+
+/// Every folder of one to three characters with a few file names, over a destination that
+/// holds another text.
+///
+/// Left out: an empty folder, where the original looks at the byte before its own buffer,
+/// and a folder too long for that buffer; the port refuses both, which the tests at the end
+/// show.
+#[test]
+fn join_path_matches_the_original() {
+    const FILE_NAMES: [&[u8]; 4] = [b"", b"f.x", b"Ab", b"\\q"];
+    const RETURNED_DESTINATION: u8 = 1;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for folder in every_text_of(NAME_CHARACTERS, 3).into_iter().skip(1) {
+        for file_name in FILE_NAMES {
+            let mut destination: [u8; NAME_BYTES] = buffer_holding(b"old text");
+            let folder: [u8; PART_BYTES] = buffer_holding(&folder);
+            let file_name: [u8; PART_BYTES] = buffer_holding(file_name);
+            oracle_input.extend(destination);
+            oracle_input.extend(folder);
+            oracle_input.extend(file_name);
+            join_path(&mut destination, &folder, &file_name);
+            ported_results.extend(destination);
+            ported_results.push(RETURNED_DESTINATION);
+        }
+    }
+    assert_matches_original("join_path", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "join_path reads the character before an empty folder name")]
+fn join_path_refuses_an_empty_folder() {
+    join_path(&mut [0; NAME_BYTES], b"\0", b"f\0");
+}
+
+#[test]
+#[should_panic(expected = "join_path would write byte 80 of a buffer that holds 80")]
+fn join_path_refuses_a_folder_too_long_for_the_original_buffer() {
+    let mut folder = [b'a'; 80];
+    folder[79] = 0;
+    join_path(&mut [0; 128], &folder, b"f\0");
+}
