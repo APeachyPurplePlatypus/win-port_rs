@@ -220,7 +220,92 @@ static void run_assess_upkeep_cases(void)
     }
 }
 
+/* case: the column and the row of one square, then of another (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_chebyshev_distance_xy_cases(void)
+{
+    i16 arguments[4];
+
+    while (read_exactly(arguments, sizeof arguments))
+        write_i16(chebyshev_distance_xy(arguments[0], arguments[1], arguments[2],
+                                        arguments[3]));
+}
+
+/* case: the place, the number of entries (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_wrap_index_cases(void)
+{
+    i16 arguments[2];
+
+    while (read_exactly(arguments, sizeof arguments))
+        write_i16(wrap_index(arguments[0], arguments[1]));
+}
+
+/* case: the terrain (16-bit)
+ * answer: the routine's result (16-bit, widened with its sign) */
+static void run_terrain_tile_index_cases(void)
+{
+    i16 terrain;
+
+    while (read_exactly(&terrain, sizeof terrain))
+        write_i16(terrain_tile_index(terrain));
+}
+
+/* case: the goods (16-bit)
+ * answer: the routine's result (16-bit) */
+static void run_fold_goods_index_cases(void)
+{
+    i16 goods;
+
+    while (read_exactly(&goods, sizeof goods))
+        write_i16(fold_goods_index(goods));
+}
+
+#define COLONY_LIST_ENTRIES 32
+#define COLONY_PROGRESS_BYTES 16
+
+/* The colony is the patterned one, with lists of the case's own.
+ * case: the byte the colony's population holds (16-bit), then the job of each of the
+ *       colony's entries and the speciality of each (one byte each)
+ * answer: the routine's result (16-bit) */
+static void run_experts_at_work_cases(void)
+{
+    i16 population;
+    unsigned char jobs[COLONY_LIST_ENTRIES];
+    unsigned char specialties[COLONY_LIST_ENTRIES];
+
+    while (read_exactly(&population, sizeof population) && read_exactly(jobs, sizeof jobs)
+           && read_exactly(specialties, sizeof specialties)) {
+        make_patterned_colony_current(population);
+        __builtin_memcpy(g_cur_colony_rec->jobs, jobs, sizeof jobs);
+        __builtin_memcpy(g_cur_colony_rec->spec, specialties, sizeof specialties);
+        write_i16(experts_at_work());
+    }
+}
+
+/* The colony is the patterned one, with teaching progress of the case's own.
+ * case: the byte the colony's population holds, the colonist (16-bit each), then the
+ *       bytes of the colony's teaching progress
+ * answer: the routine's result (16-bit) */
+static void run_spec_nibble_tier_cases(void)
+{
+    i16 arguments[2];
+    unsigned char progress[COLONY_PROGRESS_BYTES];
+
+    while (read_exactly(arguments, sizeof arguments) && read_exactly(progress, sizeof progress)) {
+        make_patterned_colony_current(arguments[0]);
+        __builtin_memcpy(g_cur_colony_rec->teach_progress, progress, sizeof progress);
+        write_i16(spec_nibble_tier(arguments[1]));
+    }
+}
+
 const struct oracle_runner colony_jobs_runners[] = {
+    { "chebyshev_distance_xy", run_chebyshev_distance_xy_cases },
+    { "wrap_index", run_wrap_index_cases },
+    { "terrain_tile_index", run_terrain_tile_index_cases },
+    { "fold_goods_index", run_fold_goods_index_cases },
+    { "experts_at_work", run_experts_at_work_cases },
+    { "spec_nibble_tier", run_spec_nibble_tier_cases },
     { "next_improve", run_next_improve_cases },
     { "purchase_available", run_purchase_available_cases },
     { "crc", run_crc_cases },

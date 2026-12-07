@@ -143,3 +143,9 @@ pub fn set_father(nations: &mut NationTable, nation: i16, father: i16, is_given:
         *father_bits &= !father_bit;
     }
 }
+
+/// The original's `nation_flag_is_clear`: whether a nation lacks the founding father
+/// numbered `father`.
+pub fn nation_flag_is_clear(nations: &NationTable, nation: i16, father: i16) -> bool {
+    !has_father(nations, nation, father)
+}

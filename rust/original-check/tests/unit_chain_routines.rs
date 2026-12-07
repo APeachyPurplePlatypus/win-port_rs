@@ -2,7 +2,10 @@
 
 use colonization_rules::game::Game;
 use colonization_rules::unit::UnitKind;
-use colonization_rules::unit_chain::{bottom_unit, next_unit, nth_unit_with_job, top_unit};
+use colonization_rules::unit_chain::{
+    bottom_unit, count_units_of_type, next_unit, nth_in_chain, nth_unit_with_job, top_unit,
+    unit_chain_count,
+};
 use colonization_rules::unit_table::UnitTable;
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -161,4 +164,57 @@ fn nth_unit_with_job_matches_the_original() {
         }
     }
     assert_matches_original("nth_unit_with_job", &oracle_input, &ported_results);
+}
+
+#[test]
+fn unit_chain_count_matches_the_original() {
+    assert_chain_routine_matches("unit_chain_count", unit_chain_count);
+}
+
+/// Every stack arrangement with each arrangement of kinds, started from each unit and from
+/// "no unit" values, with every number in `wanted` as the routine's second argument.
+fn assert_kinds_routine_matches(
+    routine: &str,
+    wanted: &[i16],
+    ported_routine: fn(&UnitTable, i16, i16) -> i16,
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for links in stack_arrangements() {
+        for kinds in KIND_ARRANGEMENTS {
+            let game = game_with_stacks(&links, &kinds);
+            for start_index in START_INDEXES {
+                for wanted_number in wanted {
+                    for (unit_above, unit_below) in links {
+                        oracle_input.extend(unit_above.to_le_bytes());
+                        oracle_input.extend(unit_below.to_le_bytes());
+                    }
+                    oracle_input.extend(kinds);
+                    oracle_input.extend(start_index.to_le_bytes());
+                    oracle_input.extend(wanted_number.to_le_bytes());
+                    let result = ported_routine(&game.units, start_index, *wanted_number);
+                    ported_results.extend(result.to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Kinds that are on the squares, kinds that are not, and a number whose low byte is a
+/// kind's: the original is handed one byte.
+#[test]
+fn count_units_of_type_matches_the_original() {
+    assert_kinds_routine_matches(
+        "count_units_of_type",
+        &[0, 1, 2, 3, 10, 11, 255, 0x102],
+        |units, start_index, kind| count_units_of_type(units, start_index, kind as u8),
+    );
+}
+
+/// Every place from before the top of a square to past the longest stack.
+#[test]
+fn nth_in_chain_matches_the_original() {
+    let places: Vec<i16> = (-2..=CHAINED_UNIT_COUNT as i16).collect();
+    assert_kinds_routine_matches("nth_in_chain", &places, nth_in_chain);
 }

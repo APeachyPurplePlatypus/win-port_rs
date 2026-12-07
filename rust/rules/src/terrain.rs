@@ -42,3 +42,23 @@ pub fn terrain_type(terrain: i16) -> i16 {
         HILLS
     }
 }
+
+const OCEAN: i16 = 25;
+const SEA_LANE: i16 = 26;
+const TILE_OF_OCEAN: i8 = 0x24;
+const TILE_OF_SEA_LANE: i8 = 0x28;
+const TILE_OF_KINDS_PAST_SEA_LANE: i8 = 0;
+
+/// The original's `terrain_tile_index`: the picture a kind of terrain is drawn with: the
+/// place the kind has in its band of eight, or a picture of its own for ocean and sea lane.
+pub fn terrain_tile_index(terrain: i16) -> i8 {
+    let kind = terrain & TERRAIN_KIND_MASK;
+    if kind < OCEAN {
+        return (kind & KIND_WITHIN_BAND_MASK) as i8;
+    }
+    match kind {
+        OCEAN => TILE_OF_OCEAN,
+        SEA_LANE => TILE_OF_SEA_LANE,
+        _ => TILE_OF_KINDS_PAST_SEA_LANE,
+    }
+}

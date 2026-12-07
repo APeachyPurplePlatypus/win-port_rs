@@ -2,7 +2,9 @@
 
 use crate::game::Game;
 use crate::map::map_index_in_range;
-use crate::map_planes::{feature_get, is_village, map_get, terrain_at, ARCTIC, FIRST_FOREST};
+use crate::map_planes::{
+    feature_get, is_village, map_get, terrain_at, ARCTIC, FIRST_FOREST, OCEAN, SEA_LANE,
+};
 
 /// One entry for every number `terrain_at` can give, hills and mountains among them.
 pub const TERRAIN_BONUS_COUNT: usize = 32;
@@ -89,4 +91,26 @@ fn is_place_picked_in_block(game: &Game, x: i16, y: i16) -> bool {
         & PLACE_MASK;
     let place_in_block = ((x & PLACE_IN_BLOCK_MASK) << 2) + (y & PLACE_IN_BLOCK_MASK);
     place_in_block == first_place || place_in_block == first_place ^ SECOND_PLACE_TOGGLE
+}
+
+const YIELD_OF_OTHER_TERRAIN: i16 = 0;
+const YIELD_OF_SEA_LANE: i16 = 1;
+const YIELD_OF_OCEAN: i16 = 2;
+const YIELD_OF_OCEAN_WITH_RESOURCE: i16 = 5;
+
+/// The original's `ocean_tile_yield`: what a square of water is worth: a sea lane least,
+/// open ocean more, and ocean with a resource most. Land is worth nothing.
+pub fn ocean_tile_yield(game: &Game, x: i16, y: i16) -> i16 {
+    let terrain = terrain_at(game, x, y);
+    if terrain == i16::from(SEA_LANE) {
+        return YIELD_OF_SEA_LANE;
+    }
+    if terrain != i16::from(OCEAN) {
+        return YIELD_OF_OTHER_TERRAIN;
+    }
+    if resource_at(game, x, y) == NO_RESOURCE {
+        YIELD_OF_OCEAN
+    } else {
+        YIELD_OF_OCEAN_WITH_RESOURCE
+    }
 }

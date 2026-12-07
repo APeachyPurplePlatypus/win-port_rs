@@ -66,3 +66,12 @@ pub fn best_freedom(game: &Game, nation: i16) -> i16 {
         .max_by_key(|category| avail_of_father(game, nation, *category))
         .expect("there are categories")
 }
+
+/// The original's `count_fathers_owned`: how many founding fathers of a category a nation
+/// has. Only the low byte of the category is compared.
+pub fn count_fathers_owned(game: &Game, nation: i16, category: i16) -> i16 {
+    let owned_fathers = game.fathers.iter().zip(0i16..).filter(|(father, number)| {
+        has_father(&game.nations, nation, *number) && father.category() == category as u8
+    });
+    owned_fathers.count() as i16
+}

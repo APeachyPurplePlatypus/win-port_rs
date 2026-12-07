@@ -48,3 +48,5 @@ colony_building_level
 colony_has_building
 passenger
 ConformToView
+count_fathers_owned
+nation_flag_is_clear

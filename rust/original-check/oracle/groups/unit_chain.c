@@ -57,7 +57,55 @@ static void run_nth_unit_with_job_cases(void)
     }
 }
 
+static void run_unit_chain_count_cases(void) { run_unit_chain_cases(unit_chain_count); }
+
+struct kinds_case {
+    i16 links[CHAINED_UNIT_COUNT][2];
+    unsigned char kinds[CHAINED_UNIT_COUNT];
+    i16 start;
+    i16 wanted;
+} __attribute__((packed));
+
+static int read_kinds_case(struct kinds_case *stacks)
+{
+    int unit;
+
+    if (!read_exactly(stacks, sizeof *stacks))
+        return 0;
+    for (unit = 0; unit < CHAINED_UNIT_COUNT; unit++) {
+        g_units[unit].link = stacks->links[unit][0];
+        g_units[unit].link2 = stacks->links[unit][1];
+        g_units[unit].type = stacks->kinds[unit];
+    }
+    return 1;
+}
+
+/* case: for each of the first CHAINED_UNIT_COUNT units its two links (16-bit each), then
+ *       the type of each (one byte each), the unit to start from and the type to count
+ *       (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_count_units_of_type_cases(void)
+{
+    struct kinds_case stacks;
+
+    while (read_kinds_case(&stacks))
+        write_i16(count_units_of_type(stacks.start, (unsigned char)stacks.wanted));
+}
+
+/* case: as for count_units_of_type, with which unit from the top in place of the type
+ * answer: the routine's result (16-bit) */
+static void run_nth_in_chain_cases(void)
+{
+    struct kinds_case stacks;
+
+    while (read_kinds_case(&stacks))
+        write_i16(nth_in_chain(stacks.start, stacks.wanted));
+}
+
 const struct oracle_runner unit_chain_runners[] = {
+    { "unit_chain_count", run_unit_chain_count_cases },
+    { "count_units_of_type", run_count_units_of_type_cases },
+    { "nth_in_chain", run_nth_in_chain_cases },
     { "next_unit", run_next_unit_cases },
     { "top_unit", run_top_unit_cases },
     { "bottom_unit", run_bottom_unit_cases },

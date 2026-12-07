@@ -3,3 +3,6 @@ top_unit
 bottom_unit
 nth_unit_with_job
 is_colonist
+unit_chain_count
+count_units_of_type
+nth_in_chain
