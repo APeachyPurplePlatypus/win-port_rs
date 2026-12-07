@@ -155,8 +155,8 @@ fn game_of(world: &World, site: &Site) -> Game {
             set_building(&mut game, building as i16, true);
         }
     }
-    for job in 0..BUILDING_JOB_COUNT {
-        game.building_of_job[job] = building_of_job(job) as u8;
+    for (job, building) in game.building_of_job.iter_mut().enumerate() {
+        *building = building_of_job(job) as u8;
     }
     game.tribe_words[LAST_TRIBE].0[TRIBE_ADJECTIVE_HIGH_BYTE_OFFSET] =
         world.last_tribe_adjective_high_byte;
