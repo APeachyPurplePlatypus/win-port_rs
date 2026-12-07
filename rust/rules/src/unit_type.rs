@@ -22,6 +22,8 @@ pub const HOLDS_OFFSET: usize = 7;
 /// How much room on a ship a unit of the kind takes.
 pub const SIZE_OFFSET: usize = 8;
 pub const HAMMERS_OFFSET: usize = 9;
+/// A byte of flags about the kind.
+pub const FLAGS_OFFSET: usize = 13;
 /// The tools the unit kind costs, in tens.
 pub const TOOLS_OFFSET: usize = 10;
 

@@ -70,3 +70,7 @@ colony_owns_tile
 eligible_to_build
 get_production_class
 get_warehouse
+count_eligible_builds
+nth_eligible_build
+get_indian
+get_spotting

@@ -3,6 +3,7 @@
 use crate::arithmetic::shift_left_in_sixteen_bits;
 use crate::directions::in_view;
 use crate::game::Game;
+use crate::map_planes::owner_of;
 use crate::nation::EUROPEAN_NATION_COUNT;
 use crate::record::{field_position, table_byte_mut};
 use crate::unit::{Unit, OWNER_AND_FLAGS_OFFSET};
@@ -54,4 +55,21 @@ pub fn additional_spotting(units: &mut UnitTable, unit_index: i16, flags: i16) {
         *table_byte_mut(&mut units.records, position, "additional_spotting") |= flags as u8;
         current_unit = next_unit(units, current_unit);
     }
+}
+
+/// The original's `get_spotting`: the flags of the European powers that see a square: each
+/// with a unit or a colony beside it and, when a European power asks, the nation that holds
+/// the square, whose flag is no flag when nobody or a tribe holds it.
+pub fn get_spotting(game: &Game, x: i16, y: i16, nation: i16) -> i16 {
+    let mut seen_by: u16 = 0;
+    if nation < i16::from(EUROPEAN_NATION_COUNT) {
+        let holder = i16::from(owner_of(game, x, y));
+        seen_by |= shift_left_in_sixteen_bits(SEEN_BY_FIRST_NATION, holder);
+    }
+    for viewer in 0..i16::from(EUROPEAN_NATION_COUNT) {
+        if in_view(game, x, y, viewer) {
+            seen_by |= shift_left_in_sixteen_bits(SEEN_BY_FIRST_NATION, viewer);
+        }
+    }
+    seen_by as i16
 }

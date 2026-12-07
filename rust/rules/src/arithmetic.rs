@@ -137,6 +137,66 @@ pub fn min_long_1018_b3a3(first: i32, second: i32) -> i32 {
     first.min(second)
 }
 
+/// The original's `max_int_1050_836b`: the larger of two numbers.
+pub fn max_int_1050_836b(first: i16, second: i16) -> i16 {
+    larger_of(first, second)
+}
+
+/// The original's `min_int_1020_e715`: the smaller of two numbers.
+pub fn min_int_1020_e715(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1040_aadd`: the smaller of two numbers.
+pub fn min_int_1040_aadd(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `min_int_1050_91c4`: the smaller of two numbers.
+pub fn min_int_1050_91c4(first: i16, second: i16) -> i16 {
+    smaller_of(first, second)
+}
+
+/// The original's `max_long_1030_ec52`: the larger of two 32-bit numbers.
+pub fn max_long_1030_ec52(first: i32, second: i32) -> i32 {
+    first.max(second)
+}
+
+/// The original's `max_long_1048_dd87`: the larger of two 32-bit numbers.
+pub fn max_long_1048_dd87(first: i32, second: i32) -> i32 {
+    first.max(second)
+}
+
+/// The original's `min_long_1020_a997`: the smaller of two 32-bit numbers.
+pub fn min_long_1020_a997(first: i32, second: i32) -> i32 {
+    first.min(second)
+}
+
+/// The original's `min_long_1028_e39c`: the smaller of two 32-bit numbers.
+pub fn min_long_1028_e39c(first: i32, second: i32) -> i32 {
+    first.min(second)
+}
+
+/// The original's `min_long_1048_ddb5`: the smaller of two 32-bit numbers.
+pub fn min_long_1048_ddb5(first: i32, second: i32) -> i32 {
+    first.min(second)
+}
+
+/// A number without its sign, as the original works it out in 16 bits: the lowest number
+/// stays as it is.
+pub fn magnitude(number: i16) -> i16 {
+    if number > 0 {
+        number
+    } else {
+        number.wrapping_neg()
+    }
+}
+
+/// The original's `max_abs`: the larger of two numbers taken without their signs.
+pub fn max_abs(first: i16, second: i16) -> i16 {
+    larger_of(magnitude(first), magnitude(second))
+}
+
 /// `value << count` as the original computes it: in a 16-bit register, on a processor that
 /// uses only the low five bits of the count, so counts of 16 to 31 give zero.
 pub fn shift_left_in_sixteen_bits(value: u16, count: i16) -> u16 {

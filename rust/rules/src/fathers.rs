@@ -2,8 +2,8 @@
 
 use crate::calendar::century;
 use crate::game::Game;
-use crate::nation::has_father;
-use crate::record::Record;
+use crate::nation::{has_father, Nation, FATHER_COUNT_OFFSET};
+use crate::record::{field_position, table_byte, Record};
 
 pub const FATHER_RECORD_BYTES: usize = 6;
 pub const FATHER_COUNT: usize = 25;
@@ -49,4 +49,20 @@ pub fn avail_of_father(game: &Game, nation: i16, category: i16) -> i16 {
             && father.weight_in_century(present_century) != 0
     });
     available_fathers.count() as i16
+}
+
+const CATEGORY_COUNT: i16 = 5;
+const NO_CATEGORY_LEFT: i16 = 5;
+
+/// The original's `best_freedom`: the category with the most founding fathers a nation can
+/// still be offered, the last of those that tie; 5 when the nation has every father.
+pub fn best_freedom(game: &Game, nation: i16) -> i16 {
+    let position = field_position::<Nation>(nation, FATHER_COUNT_OFFSET);
+    let fathers_joined = table_byte(&game.nations, position, "best_freedom");
+    if usize::from(fathers_joined) >= FATHER_COUNT {
+        return NO_CATEGORY_LEFT;
+    }
+    (0..CATEGORY_COUNT)
+        .max_by_key(|category| avail_of_father(game, nation, *category))
+        .expect("there are categories")
 }

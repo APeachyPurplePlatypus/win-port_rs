@@ -62,6 +62,10 @@ extern char get_field(int x, int y);
 extern int colonist_find(char colonist, int *px, int *py);
 extern int colony_owns_tile(int x, int y);
 extern int eligible_to_build(int item);
+extern int count_eligible_builds(void);
+extern int nth_eligible_build(int nth);
+extern int get_indian(int x, int y);
+extern int get_spotting(int x, int y, int nation);
 extern void set_indian(int x, int y, int bits);
 extern void unfortify(int nation, int owner);
 extern void possibly_spot_stack(int u);
@@ -1124,6 +1128,51 @@ static void run_eligible_to_build_cases(void)
         write_i16(eligible_to_build(surroundings.arguments[0]));
 }
 
+/* case: a construction case: three numbers not used
+ * answer: the routine's result (16-bit) */
+static void run_count_eligible_builds_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_construction_case(&surroundings, 0))
+        write_i16(count_eligible_builds());
+}
+
+/* case: a construction case: the number among the items the colony may build, two numbers
+ *       not used
+ * answer: the routine's result (16-bit) */
+static void run_nth_eligible_build_cases(void)
+{
+    struct surroundings_case surroundings;
+    i16 number;
+
+    while (read_construction_case(&surroundings, 0)) {
+        number = surroundings.arguments[0];
+        write_i16(nth_eligible_build(number));
+    }
+}
+
+/* case: a field case: the column, the row, one number not used
+ * answer: one byte of truth */
+static void run_get_indian_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_field_case(&surroundings))
+        write_truth(get_indian(surroundings.arguments[0], surroundings.arguments[1]));
+}
+
+/* case: a surroundings case: the column, the row, the nation
+ * answer: the routine's result (16-bit) */
+static void run_get_spotting_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings))
+        write_i16(get_spotting(surroundings.arguments[0], surroundings.arguments[1],
+                               surroundings.arguments[2]));
+}
+
 /* case: a field case: the column, the row, whether the claim is settled
  * answer: the small map's part of the feature plane */
 static void run_set_indian_cases(void)
@@ -1245,6 +1294,10 @@ const struct oracle_runner map_planes_runners[] = {
     { "colonist_find", run_colonist_find_cases },
     { "colony_owns_tile", run_colony_owns_tile_cases },
     { "eligible_to_build", run_eligible_to_build_cases },
+    { "count_eligible_builds", run_count_eligible_builds_cases },
+    { "nth_eligible_build", run_nth_eligible_build_cases },
+    { "get_indian", run_get_indian_cases },
+    { "get_spotting", run_get_spotting_cases },
     { "set_indian", run_set_indian_cases },
     { "possibly_spot_stack", run_possibly_spot_stack_cases },
     { "unfortify", run_unfortify_cases },

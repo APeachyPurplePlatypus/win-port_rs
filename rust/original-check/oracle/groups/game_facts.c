@@ -25,6 +25,11 @@ extern int InBox(int x, int y, int rx, int ry, int rw, int rh);
 extern int on_screen(int x, int y);
 extern void revolution_setup(void);
 extern int avail_of_father(int nation, int cat);
+extern int best_freedom(int nation);
+extern int InRect(RECT *r, int x, int y);
+extern int on_colony_map(int dx, int dy, int mode);
+extern int colony_building_level(int colony, int bit);
+extern int passenger(int u);
 
 #define FATHER_COUNT 25
 
@@ -100,6 +105,11 @@ static void run_long_choice_cases(long (*choose)(long, long))
 
 static void run_max_long_cases(void) { run_long_choice_cases(max_long_1018_b375); }
 static void run_min_long_cases(void) { run_long_choice_cases(min_long_1018_b3a3); }
+static void run_max_long_1030_ec52_cases(void) { run_long_choice_cases(max_long_1030_ec52); }
+static void run_max_long_1048_dd87_cases(void) { run_long_choice_cases(max_long_1048_dd87); }
+static void run_min_long_1020_a997_cases(void) { run_long_choice_cases(min_long_1020_a997); }
+static void run_min_long_1028_e39c_cases(void) { run_long_choice_cases(min_long_1028_e39c); }
+static void run_min_long_1048_ddb5_cases(void) { run_long_choice_cases(min_long_1048_ddb5); }
 
 static void fill_patterned_nations(void)
 {
@@ -400,6 +410,76 @@ static void run_avail_of_father_cases(void)
     }
 }
 
+/* case: as for avail_of_father, then the number of fathers the nation has (16-bit)
+ * answer: the routine's result (16-bit) */
+static void run_best_freedom_cases(void)
+{
+    i16 arguments[3];
+    unsigned char father_bits[FATHER_BIT_BYTES];
+    i16 father_count;
+
+    while (read_exactly(arguments, sizeof arguments)
+           && read_exactly(father_bits, sizeof father_bits)
+           && read_exactly(g_fathers, FATHER_COUNT * sizeof(Father))
+           && read_exactly(&father_count, sizeof father_count)) {
+        g_game.year = arguments[2];
+        __builtin_memcpy(g_nations[arguments[0]].father_bits, father_bits, FATHER_BIT_BYTES);
+        g_nations[arguments[0]].fathers = (unsigned char)father_count;
+        write_i16(best_freedom(arguments[0]));
+    }
+}
+
+/* case: the area's left, top, right and bottom edges, the point's column and row (16-bit
+ *       each)
+ * answer: one byte of truth */
+static void run_InRect_cases(void)
+{
+    i16 arguments[6];
+    RECT area;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        area.left = arguments[0];
+        area.top = arguments[1];
+        area.right = arguments[2];
+        area.bottom = arguments[3];
+        write_truth(InRect(&area, arguments[4], arguments[5]));
+    }
+}
+
+/* case: the distance in columns and in rows, the reach (16-bit each)
+ * answer: one byte of truth */
+static void run_on_colony_map_cases(void)
+{
+    i16 arguments[3];
+
+    while (read_exactly(arguments, sizeof arguments))
+        write_truth(on_colony_map(arguments[0], arguments[1], arguments[2]));
+}
+
+#define LEVELLED_COLONY_COUNT 4
+#define LEVELLED_COLONY_PATTERN_SALT 79
+#define BUILDING_COUNT 42
+
+/* The first LEVELLED_COLONY_COUNT colony records hold their pattern.
+ * case: for each building the building it is built up into (one signed byte each), then
+ *       the colony and the building (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_colony_building_level_cases(void)
+{
+    signed char greater_buildings[BUILDING_COUNT];
+    i16 arguments[2];
+    int building;
+
+    fill_with_pattern(g_colonies, LEVELLED_COLONY_COUNT * sizeof(Colony),
+                      LEVELLED_COLONY_PATTERN_SALT);
+    while (read_exactly(greater_buildings, sizeof greater_buildings)
+           && read_exactly(arguments, sizeof arguments)) {
+        for (building = 0; building < BUILDING_COUNT; building++)
+            g_buildings[building].next_level = greater_buildings[building];
+        write_i16(colony_building_level(arguments[0], arguments[1]));
+    }
+}
+
 /* case: a map square's terrain byte, as the int the routine takes (16-bit)
  * answer: the routine's result (16-bit) */
 static void run_terrain_type_cases(void)
@@ -499,6 +579,21 @@ static void run_pick_ship_in_chain_cases(void)
     }
 }
 
+/* case: a square case; the other argument is not used. Of each unit type the case's "holds"
+ *       byte is its byte of flags here.
+ * answer: the routine's result (16-bit) */
+static void run_passenger_cases(void)
+{
+    struct square_case square_case;
+    int index;
+
+    while (read_square_case(&square_case)) {
+        for (index = 0; index < UNIT_TYPE_COUNT; index++)
+            g_unit_types[index].bits = square_case.type_holds[index];
+        write_i16(passenger(square_case.unit));
+    }
+}
+
 const struct oracle_runner game_facts_runners[] = {
     { "freedom_level", run_freedom_level_cases },
     { "Century", run_Century_cases },
@@ -522,6 +617,16 @@ const struct oracle_runner game_facts_runners[] = {
     { "on_screen", run_on_screen_cases },
     { "revolution_setup", run_revolution_setup_cases },
     { "avail_of_father", run_avail_of_father_cases },
+    { "best_freedom", run_best_freedom_cases },
+    { "InRect", run_InRect_cases },
+    { "on_colony_map", run_on_colony_map_cases },
+    { "colony_building_level", run_colony_building_level_cases },
+    { "passenger", run_passenger_cases },
+    { "max_long_1030_ec52", run_max_long_1030_ec52_cases },
+    { "max_long_1048_dd87", run_max_long_1048_dd87_cases },
+    { "min_long_1020_a997", run_min_long_1020_a997_cases },
+    { "min_long_1028_e39c", run_min_long_1028_e39c_cases },
+    { "min_long_1048_ddb5", run_min_long_1048_ddb5_cases },
     { "terrain_type", run_terrain_type_cases },
     { "arm_indians", run_arm_indians_cases },
     { "free_galleon", run_free_galleon_cases },

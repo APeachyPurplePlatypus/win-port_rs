@@ -5,6 +5,10 @@
  */
 #include "oracle_support.h"
 
+/* The shared header does not declare these. */
+extern int max_abs(int dx, int dy);
+extern int bearing_adjacent(int dir, int last_dir);
+
 /* case: the routine's two arguments (16-bit each)
  * answer: its result (16-bit) */
 static void run_two_number_cases(int (*combine)(int, int))
@@ -40,6 +44,12 @@ static void run_max_int_1040_aab7_cases(void) { run_two_number_cases(max_int_104
 static void run_max_int_1058_c226_cases(void) { run_two_number_cases(max_int_1058_c226); }
 static void run_min_int_1008_ce76_cases(void) { run_two_number_cases(min_int_1008_ce76); }
 static void run_min_int_1060_641a_cases(void) { run_two_number_cases(min_int_1060_641a); }
+static void run_max_int_1050_836b_cases(void) { run_two_number_cases(max_int_1050_836b); }
+static void run_min_int_1020_e715_cases(void) { run_two_number_cases(min_int_1020_e715); }
+static void run_min_int_1040_aadd_cases(void) { run_two_number_cases(min_int_1040_aadd); }
+static void run_min_int_1050_91c4_cases(void) { run_two_number_cases(min_int_1050_91c4); }
+static void run_max_abs_cases(void) { run_two_number_cases(max_abs); }
+static void run_bearing_adjacent_cases(void) { run_two_number_cases(bearing_adjacent); }
 static void run_xy_dist_cases(void) { run_two_number_cases(xy_dist); }
 
 /* case: a number (16-bit)
@@ -106,6 +116,12 @@ const struct oracle_runner arithmetic_runners[] = {
     { "max_int_1058_c226", run_max_int_1058_c226_cases },
     { "min_int_1008_ce76", run_min_int_1008_ce76_cases },
     { "min_int_1060_641a", run_min_int_1060_641a_cases },
+    { "max_int_1050_836b", run_max_int_1050_836b_cases },
+    { "min_int_1020_e715", run_min_int_1020_e715_cases },
+    { "min_int_1040_aadd", run_min_int_1040_aadd_cases },
+    { "min_int_1050_91c4", run_min_int_1050_91c4_cases },
+    { "max_abs", run_max_abs_cases },
+    { "bearing_adjacent", run_bearing_adjacent_cases },
     { "xy_dist", run_xy_dist_cases },
     { "sort_16x16", run_sort_16x16_cases },
 };

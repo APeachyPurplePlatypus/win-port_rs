@@ -1,8 +1,12 @@
 //! The routines that read and change the map's four planes, and routines about the units and
 //! the places on the map, give the same results as the original ones.
 
-use colonization_rules::colony_fields::{colonist_find, colony_owns_tile, get_field, set_indian};
-use colonization_rules::construction::eligible_to_build;
+use colonization_rules::colony_fields::{
+    colonist_find, colony_owns_tile, get_field, get_indian, set_indian,
+};
+use colonization_rules::construction::{
+    count_eligible_builds, eligible_to_build, nth_eligible_build,
+};
 use colonization_rules::current::set_tribe;
 use colonization_rules::directions::{
     field_index, in_view, water_access, which_move, zoc_4, StepTables,
@@ -22,7 +26,7 @@ use colonization_rules::nearest::{find_close_colony, find_close_village, find_vi
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::regions::{region_build_factor, RegionCensus};
 use colonization_rules::resources::{resource_at, resource_bonus};
-use colonization_rules::sighting::possibly_spot_stack;
+use colonization_rules::sighting::{get_spotting, possibly_spot_stack};
 use colonization_rules::stack::cargo_check;
 use colonization_rules::stack::stack_check;
 use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
@@ -2689,4 +2693,113 @@ fn eligible_to_build_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[eligible_to_build(&game, item)]);
     }
     assert_matches_original("eligible_to_build", &oracle_input, &ported_results);
+}
+
+/// Colonies that may build much, little and nothing but "nothing": with every workshop and
+/// founding father, with none, with too few people for anything, and already building an
+/// item the rules refuse.
+fn sites_with_different_choices() -> [ConstructionSite; 4] {
+    const ARMOURY: usize = 3;
+    const SHIPYARD: usize = 8;
+    const LUMBER_MILL: usize = 36;
+    const COLONIAL_ASSEMBLY: i8 = 11;
+
+    [
+        ConstructionSite {
+            buildings: standing(&[ARMOURY, SHIPYARD, LUMBER_MILL]),
+            least_population: 0,
+            ..USUAL_SITE
+        },
+        ConstructionSite {
+            first_father_byte: 0,
+            status: 0,
+            least_population: 0,
+            ..USUAL_SITE
+        },
+        ConstructionSite {
+            population: -1,
+            least_population: 0,
+            ..USUAL_SITE
+        },
+        ConstructionSite {
+            item_under_construction: COLONIAL_ASSEMBLY,
+            least_population: 0,
+            ..USUAL_SITE
+        },
+    ]
+}
+
+fn choice_case(argument: i16) -> SurroundingsCase {
+    let [usual_steps, _] = step_tables();
+    SurroundingsCase {
+        steps: usual_steps,
+        continents: small_map_continents(),
+        arguments: [argument, 0, 0],
+    }
+}
+
+#[test]
+fn count_eligible_builds_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for site in sites_with_different_choices() {
+        let surroundings = choice_case(0);
+        oracle_input.extend(surroundings.oracle_input());
+        oracle_input.extend(site.oracle_input());
+        let mut game = surroundings.game();
+        site.build_into(&mut game, None);
+        extend_with_i16s(&mut ported_results, &[count_eligible_builds(&game)]);
+    }
+    assert_matches_original("count_eligible_builds", &oracle_input, &ported_results);
+}
+
+/// Every number a colony's choices could have, one before the first and some past the last.
+#[test]
+fn nth_eligible_build_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for site in sites_with_different_choices() {
+        for number in (-2..=51).chain([i16::MIN, i16::MAX]) {
+            let surroundings = choice_case(number);
+            oracle_input.extend(surroundings.oracle_input());
+            oracle_input.extend(site.oracle_input());
+            let mut game = surroundings.game();
+            site.build_into(&mut game, None);
+            extend_with_i16s(&mut ported_results, &[nth_eligible_build(&game, number)]);
+        }
+    }
+    assert_matches_original("nth_eligible_build", &oracle_input, &ported_results);
+}
+
+/// The colony on four squares of the small map.
+///
+/// Left out: colonies so near the edge that a field is off the map, where the port refuses
+/// to read from outside the plane.
+#[test]
+fn get_indian_matches_the_original() {
+    const NOT_USED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in field_cases(&[NOT_USED], &[(3, 3), (2, 5), (5, 2), (4, 4)]) {
+        oracle_input.extend(case.oracle_input());
+        let [column, row, _] = case.surroundings.arguments;
+        ported_results.push(u8::from(get_indian(&case.game(), column, row)));
+    }
+    assert_matches_original("get_indian", &oracle_input, &ported_results);
+}
+
+/// Each surroundings case asked by each European power, a tribe and nobody; the squares
+/// are held by every nation and by nobody.
+#[test]
+fn get_spotting_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in surroundings_cases(&[0, 1, 3, 4, 9, -1]) {
+        oracle_input.extend(case.oracle_input());
+        let [x, y, nation] = case.arguments;
+        let seen_by = get_spotting(&case.game(), x, y, nation);
+        extend_with_i16s(&mut ported_results, &[seen_by]);
+    }
+    assert_matches_original("get_spotting", &oracle_input, &ported_results);
 }
