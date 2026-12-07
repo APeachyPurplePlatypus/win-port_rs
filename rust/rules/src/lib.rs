@@ -13,6 +13,7 @@ pub mod colony;
 pub mod colony_facts;
 pub mod colony_fields;
 pub mod colony_people;
+pub mod colony_yield;
 pub mod combat_strength;
 pub mod construction;
 pub mod current;

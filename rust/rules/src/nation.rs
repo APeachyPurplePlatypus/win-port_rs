@@ -8,6 +8,7 @@ pub const EUROPEAN_NATION_COUNT: u8 = 4;
 pub const NATION_RECORD_BYTES: usize = 316;
 pub const NATION_TEXT_RECORD_BYTES: usize = 52;
 
+pub const FLAGS_OFFSET: usize = 0;
 /// A signed byte: the tax rate in percent.
 pub const TAX_OFFSET: usize = 1;
 const FATHER_BITS_OFFSET: usize = 7;

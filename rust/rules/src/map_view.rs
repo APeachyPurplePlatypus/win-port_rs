@@ -1,5 +1,7 @@
 //! The part of the map the main window shows.
 
+use crate::arithmetic::{max_int_1040_445d, min_int_1040_4483};
+
 /// The first and last columns and rows of the map that are on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapView {
@@ -23,4 +25,19 @@ impl MapView {
 pub fn on_screen(view: &MapView, x: i16, y: i16) -> bool {
     (view.first_column..=view.last_column).contains(&x)
         && (view.first_row..=view.last_row).contains(&y)
+}
+
+/// The original's `ConformToView`: brings the edges of a part of the map inside the part
+/// the main window shows. An edge already inside stays where it is.
+pub fn conform_to_view(
+    view: &MapView,
+    first_column: &mut i16,
+    first_row: &mut i16,
+    last_column: &mut i16,
+    last_row: &mut i16,
+) {
+    *first_column = max_int_1040_445d(*first_column, view.first_column);
+    *first_row = max_int_1040_445d(*first_row, view.first_row);
+    *last_column = min_int_1040_4483(*last_column, view.last_column);
+    *last_row = min_int_1040_4483(*last_row, view.last_row);
 }

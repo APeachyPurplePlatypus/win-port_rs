@@ -5,6 +5,7 @@
 //! The oracle links a stand-in for it, so those comparisons show that the port agrees with
 //! the game's routines on top of that stand-in, not with the 1995 library itself.
 
+use colonization_rules::game::Game;
 use colonization_rules::message_arguments::{
     self, MessageArguments, NAME_SLOT_BYTES, NAME_SLOT_COUNT, NUMBER_COUNT,
 };
@@ -309,4 +310,38 @@ fn a_number_past_the_last_is_refused() {
 fn a_number_before_the_first_is_refused() {
     let mut arguments = MessageArguments::BLANK;
     message_arguments::set_text_arg(&mut arguments, -1, 1);
+}
+
+/// Every name slot given each stored text, the text after the last stored one, and the
+/// text for a number past the count.
+#[test]
+fn popup_say_matches_the_original() {
+    const POOL_BYTES: usize = 32;
+    const STORED_TEXTS: &[u8] = b"one\0two\0\0fourth\0left over\0";
+    const STORED_TEXT_COUNT: i16 = 4;
+    const BEYOND_COUNT_TEXT: [u8; 5] = *b"none\0";
+
+    let mut pool = STORED_TEXTS.to_vec();
+    pool.resize(POOL_BYTES, 0);
+    let mut patterned_game = Game::blank();
+    patterned_game.message_arguments = patterned_arguments();
+    patterned_game.text_pool.bytes = pool.clone();
+    patterned_game.text_pool.count = STORED_TEXT_COUNT;
+    patterned_game.text_pool.beyond_count_text = BEYOND_COUNT_TEXT;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for slot in 0..NAME_SLOT_COUNT as i16 {
+        for text_number in 0..=STORED_TEXT_COUNT + 2 {
+            oracle_input.extend(slot.to_le_bytes());
+            oracle_input.extend(&pool);
+            oracle_input.extend(STORED_TEXT_COUNT.to_le_bytes());
+            oracle_input.extend(BEYOND_COUNT_TEXT);
+            oracle_input.extend(text_number.to_le_bytes());
+            let mut game = patterned_game.clone();
+            message_arguments::popup_say(&mut game, slot, text_number);
+            ported_results.extend(game.message_arguments.names);
+        }
+    }
+    assert_matches_original("popup_say", &oracle_input, &ported_results);
 }

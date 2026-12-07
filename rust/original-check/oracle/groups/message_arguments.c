@@ -97,7 +97,36 @@ static void run_set_text_arg_u_1020_a9de_cases(void) { run_unsigned_cases(set_te
 static void run_set_text_arg_u_1028_e3ca_cases(void) { run_unsigned_cases(set_text_arg_u_1028_e3ca); }
 static void run_set_text_arg_u_1030_eafc_cases(void) { run_unsigned_cases(set_text_arg_u_1030_eafc); }
 
+#define POPUP_POOL_BYTES 32
+#define POPUP_BEYOND_COUNT_TEXT_BYTES 5
+
+/* Before each case the name slots hold their pattern.
+ * case: the slot (16-bit), the text pool's POPUP_POOL_BYTES bytes, the count of stored texts
+ *       (16-bit), the POPUP_BEYOND_COUNT_TEXT_BYTES bytes of the text for a number past the
+ *       count, the number of the text (16-bit)
+ * answer: every byte of the name slots */
+static void run_popup_say_cases(void)
+{
+    static char pool[POPUP_POOL_BYTES];
+    i16 slot;
+    i16 count;
+    i16 text_number;
+
+    g_text_pool.ptr = pool;
+    while (read_exactly(&slot, sizeof slot) && read_exactly(pool, sizeof pool)
+           && read_exactly(&count, sizeof count)
+           && read_exactly(g_str_null, POPUP_BEYOND_COUNT_TEXT_BYTES)
+           && read_exactly(&text_number, sizeof text_number)) {
+        g_text_count = count;
+        fill_with_pattern(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES,
+                          NAME_SLOTS_PATTERN_SALT);
+        popup_say(slot, text_number);
+        write_exactly(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES);
+    }
+}
+
 const struct oracle_runner message_arguments_runners[] = {
+    { "popup_say", run_popup_say_cases },
     { "set_name_slot", run_set_name_slot_cases },
     { "set_name_slot_1008_cdca", run_set_name_slot_1008_cdca_cases },
     { "set_name_slot_1010_e658", run_set_name_slot_1010_e658_cases },

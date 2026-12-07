@@ -17,7 +17,7 @@ use colonization_rules::game::{Game, PendingLandUse};
 use colonization_rules::icon::pick_ship_in_chain;
 use colonization_rules::independence::{freedom_level, revolution_setup};
 use colonization_rules::job_choice::job_available;
-use colonization_rules::map_view::{on_screen, MapView};
+use colonization_rules::map_view::{conform_to_view, on_screen, MapView};
 use colonization_rules::nation::{set_father, NationControl, NationTable, NATION_RECORD_BYTES};
 use colonization_rules::route::{
     get_order, new_dest, orders_pointer, set_dest, set_num_orders, set_route, StopOrders,
@@ -1395,4 +1395,51 @@ fn passenger_matches_the_original() {
         }
     }
     assert_matches_original("passenger", &oracle_input, &ported_results);
+}
+
+/// Each edge of an area before, on, inside and past the part of the map shown, and at the
+/// ends of what 16 bits hold; the part shown lies the right way round and crossed.
+#[test]
+fn conform_to_view_matches_the_original() {
+    const VIEWS: [MapView; 2] = [
+        MapView {
+            first_column: 2,
+            last_column: 9,
+            first_row: 3,
+            last_row: 7,
+        },
+        MapView {
+            first_column: 9,
+            last_column: 2,
+            first_row: 7,
+            last_row: 3,
+        },
+    ];
+    const EDGES: [i16; 8] = [i16::MIN, -3, 2, 3, 5, 9, 12, i16::MAX];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for view in VIEWS {
+        for first_column in EDGES {
+            for first_row in EDGES {
+                for last_column in EDGES {
+                    for last_row in EDGES {
+                        let shown = [
+                            view.first_column,
+                            view.last_column,
+                            view.first_row,
+                            view.last_row,
+                        ];
+                        let mut area = [first_column, first_row, last_column, last_row];
+                        extend_with_i16s(&mut oracle_input, &shown);
+                        extend_with_i16s(&mut oracle_input, &area);
+                        let [left, top, right, bottom] = &mut area;
+                        conform_to_view(&view, left, top, right, bottom);
+                        extend_with_i16s(&mut ported_results, &area);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("ConformToView", &oracle_input, &ported_results);
 }

@@ -66,6 +66,11 @@ impl Colony {
         self.0[NATION_OFFSET]
     }
 
+    /// The colony's flags.
+    pub fn status(&self) -> u8 {
+        self.0[STATUS_OFFSET]
+    }
+
     /// Whether ships can reach the colony.
     pub fn is_port(&self) -> bool {
         self.0[STATUS_OFFSET] & PORT_FLAG != 0
