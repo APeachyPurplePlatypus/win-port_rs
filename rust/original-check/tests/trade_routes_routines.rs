@@ -381,3 +381,17 @@ fn route_remove_matches_the_original() {
     }
     assert_matches_original("route_remove", &oracle_input, &ported_results);
 }
+
+#[test]
+#[should_panic(expected = "route_remove")]
+fn a_route_is_not_moved_down_from_past_the_table() {
+    const ROUTES_THE_TABLE_HOLDS: i16 = 12;
+
+    let mut game = Game::blank();
+    set_header_i16(
+        &mut game,
+        HEADER_TRADE_ROUTE_COUNT_OFFSET,
+        ROUTES_THE_TABLE_HOLDS + 1,
+    );
+    route_remove(&mut game, ROUTES_THE_TABLE_HOLDS - 1);
+}
