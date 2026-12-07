@@ -1,10 +1,12 @@
 //! The routines that read and change the map's four planes, and routines about the units and
 //! the places on the map, give the same results as the original ones.
 
+use colonization_rules::colony_fields::{get_field, set_indian};
 use colonization_rules::current::set_tribe;
 use colonization_rules::directions::{
     field_index, in_view, water_access, which_move, zoc_4, StepTables,
 };
+use colonization_rules::fortification::unfortify;
 use colonization_rules::game::Game;
 use colonization_rules::host::TickClock;
 use colonization_rules::map::MapSize;
@@ -19,6 +21,7 @@ use colonization_rules::nearest::{find_close_colony, find_close_village, find_vi
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::regions::{region_build_factor, RegionCensus};
 use colonization_rules::resources::{resource_at, resource_bonus};
+use colonization_rules::sighting::possibly_spot_stack;
 use colonization_rules::stack::cargo_check;
 use colonization_rules::stack::stack_check;
 use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
@@ -2033,4 +2036,267 @@ fn get_voyage_delay_matches_the_original() {
         ported_results.extend(game.random.state.to_le_bytes());
     }
     assert_matches_original("get_voyage_delay", &oracle_input, &ported_results);
+}
+
+const CURRENT_COLONY: usize = 1;
+const FIELD_COUNT: usize = 20;
+const COLONY_WORKPLACES_OFFSET: usize = 112;
+
+/// A surroundings case with a current colony at a square, its fields worked by colonists
+/// whose numbers go from below nought upwards.
+struct FieldCase {
+    surroundings: SurroundingsCase,
+    colony_square: (u8, u8),
+}
+
+impl FieldCase {
+    fn workers() -> [i8; FIELD_COUNT] {
+        std::array::from_fn(|field| field as i8 * 3 - 4)
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut input = self.surroundings.oracle_input();
+        input.extend([self.colony_square.0, self.colony_square.1]);
+        input.extend(FieldCase::workers().map(|worker| worker as u8));
+        input
+    }
+
+    fn game(&self) -> Game {
+        let mut game = self.surroundings.game();
+        game.current.colony_record = CURRENT_COLONY;
+        let colony = &mut game.colonies[CURRENT_COLONY];
+        colony.0[PLACE_X_OFFSET] = self.colony_square.0;
+        colony.0[PLACE_Y_OFFSET] = self.colony_square.1;
+        for (field, worker) in FieldCase::workers().into_iter().enumerate() {
+            colony.0[COLONY_WORKPLACES_OFFSET + field] = worker as u8;
+        }
+        game
+    }
+}
+
+/// Every place of the colony screen's map, one around it and a place whose low byte is on
+/// the map, each with each of the given third numbers, both sets of steps, and the colony
+/// on each of the given squares.
+fn field_cases(third_arguments: &[i16], colony_squares: &[(u8, u8)]) -> Vec<FieldCase> {
+    let places = (-1..=5).chain([0x102]);
+    let mut cases = Vec::new();
+    for steps in step_tables() {
+        for colony_square in colony_squares {
+            for row in places.clone() {
+                for column in places.clone() {
+                    cases.extend(third_arguments.iter().map(|third| FieldCase {
+                        surroundings: SurroundingsCase {
+                            steps,
+                            continents: small_map_continents(),
+                            arguments: [column, row, *third],
+                        },
+                        colony_square: *colony_square,
+                    }));
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn get_field_matches_the_original() {
+    const NOT_USED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in field_cases(&[NOT_USED], &[(3, 3)]) {
+        oracle_input.extend(case.oracle_input());
+        let [column, row, _] = case.surroundings.arguments;
+        ported_results.push(get_field(&case.game(), column, row) as u8);
+    }
+    assert_matches_original("get_field", &oracle_input, &ported_results);
+}
+
+/// The colony in the middle of the small map, by its edge and in two of its corners, each
+/// place marked as settled, with another non-zero number, and as not.
+#[test]
+fn set_indian_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in field_cases(&[0, 1, 2], &[(3, 3), (1, 6), (0, 0), (7, 7)]) {
+        oracle_input.extend(case.oracle_input());
+        let [column, row, is_settled] = case.surroundings.arguments;
+        let mut game = case.game();
+        set_indian(&mut game, column, row, is_settled != 0);
+        ported_results.extend(&game.map.features[..SMALL_MAP_BYTES]);
+    }
+    assert_matches_original("set_indian", &oracle_input, &ported_results);
+}
+
+/// A surroundings case with eight units on it.
+struct UnitsInSurroundings {
+    surroundings: SurroundingsCase,
+    units: [StackUnit; STACK_UNIT_COUNT],
+    orders: [u8; STACK_UNIT_COUNT],
+    type_attack: [u8; UNIT_TYPE_COUNT],
+}
+
+impl UnitsInSurroundings {
+    fn oracle_input(&self) -> Vec<u8> {
+        const UNUSED: u8 = 0;
+
+        let mut input = self.surroundings.oracle_input();
+        for unit in self.units {
+            extend_with_i16s(&mut input, &[unit.above, unit.below]);
+            input.extend([
+                unit.x,
+                unit.y,
+                unit.kind,
+                unit.owner_and_flags,
+                UNUSED,
+                UNUSED,
+                UNUSED,
+                UNUSED,
+            ]);
+        }
+        input.extend(self.orders);
+        input.extend(self.type_attack);
+        input
+    }
+
+    fn game(&self) -> Game {
+        let mut game = self.surroundings.game();
+        for (index, unit) in self.units.into_iter().enumerate() {
+            let record = &mut game.units.records[index];
+            record.0[UNIT_X_OFFSET] = unit.x;
+            record.0[UNIT_Y_OFFSET] = unit.y;
+            record.0[UNIT_KIND_OFFSET] = unit.kind;
+            record.0[UNIT_OWNER_AND_FLAGS_OFFSET] = unit.owner_and_flags;
+            record.0[UNIT_ORDERS_OFFSET] = self.orders[index];
+            record.0[UNIT_ABOVE_OFFSET..UNIT_ABOVE_OFFSET + 2]
+                .copy_from_slice(&unit.above.to_le_bytes());
+            record.0[UNIT_BELOW_OFFSET..UNIT_BELOW_OFFSET + 2]
+                .copy_from_slice(&unit.below.to_le_bytes());
+        }
+        for (kind, unit_type) in game.unit_types.iter_mut().enumerate() {
+            unit_type.0[UNIT_TYPE_ATTACK_OFFSET] = self.type_attack[kind];
+        }
+        game
+    }
+
+    fn unit_records(game: &Game) -> Vec<u8> {
+        game.units.records[..STACK_UNIT_COUNT]
+            .iter()
+            .flat_map(|record| record.0)
+            .collect()
+    }
+}
+
+/// Three units joined on every square of the small map in turn and five standing alone
+/// elsewhere, with no power having seen them and with some having; started from the top of
+/// the square, its middle and a unit alone; with both sets of steps and of continent bytes,
+/// so that powers' units and colonies stand beside some squares and not others.
+#[test]
+fn possibly_spot_stack_matches_the_original() {
+    const NOT_USED: i16 = 0;
+    const SEEN_BY_SOME: u8 = 0x50;
+    const UNITS_STARTED_FROM: [i16; 3] = [0, 1, 5];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for surroundings in surroundings_cases(&[NOT_USED]) {
+        let [x, y, _] = surroundings.arguments;
+        if !(0..8).contains(&x) || !(0..8).contains(&y) {
+            continue;
+        }
+        for seen_flags in [0, SEEN_BY_SOME] {
+            for unit in UNITS_STARTED_FROM {
+                let units = std::array::from_fn(|index| {
+                    let (unit_x, unit_y) = if index < 3 {
+                        (x as u8, y as u8)
+                    } else {
+                        (index as u8, 7 - index as u8)
+                    };
+                    StackUnit {
+                        x: unit_x,
+                        y: unit_y,
+                        owner_and_flags: (index % 4) as u8 | seen_flags,
+                        ..StackUnit::ALONE_AT_ORIGIN
+                    }
+                });
+                let case = UnitsInSurroundings {
+                    surroundings: SurroundingsCase {
+                        arguments: [unit, NOT_USED, NOT_USED],
+                        ..surroundings
+                    },
+                    units: units_chained(units, &[&[0, 1, 2]]),
+                    orders: [0; STACK_UNIT_COUNT],
+                    type_attack: [0; UNIT_TYPE_COUNT],
+                };
+                oracle_input.extend(case.oracle_input());
+                let mut game = case.game();
+                possibly_spot_stack(&mut game, unit);
+                ported_results.extend(UnitsInSurroundings::unit_records(&game));
+            }
+        }
+    }
+    assert_matches_original("possibly_spot_stack", &oracle_input, &ported_results);
+}
+
+/// Eight units spread over the small map in sixteen ways: soldiers, a unit whose attack is
+/// one, a ship, artillery and a colonist, fortified, fortifying and under other orders,
+/// owned by each European power; asked to rouse each owner's units from beside each
+/// nation's colonies, with an owner whose low byte is a power, two tribes that have
+/// settlements and nobody; with all eight units existing and five of them.
+#[test]
+fn unfortify_matches_the_original() {
+    const KINDS: [u8; STACK_UNIT_COUNT] = [1, 2, 13, 5, 11, 1, 9, 0];
+    const ORDERS: [u8; STACK_UNIT_COUNT] = [5, 6, 5, 6, 1, 0, 5, 6];
+    const ATTACKS_IN_TURN: [u8; 4] = [0, 2, 1, 3];
+    const SPREAD_COUNT: usize = 16;
+    const NATIONS: [i16; 7] = [0, 1, 2, 3, 5, 9, -1];
+    const OWNERS: [i16; 5] = [0, 1, 2, 3, 0x101];
+    const FLAG_ABOVE_OWNER: u8 = 0x40;
+
+    let type_attack: [u8; UNIT_TYPE_COUNT] = std::array::from_fn(|kind| ATTACKS_IN_TURN[kind % 4]);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for steps in step_tables() {
+        for continents in [
+            small_map_continents(),
+            small_map_continents_with_no_region(),
+        ] {
+            for spread in 0..SPREAD_COUNT {
+                let units = std::array::from_fn(|index| {
+                    let position = (index * 11 + spread * 7) % SMALL_MAP_BYTES;
+                    StackUnit {
+                        x: (position % 8) as u8,
+                        y: (position / 8) as u8,
+                        kind: KINDS[index],
+                        owner_and_flags: ((index + spread) % 4) as u8 | FLAG_ABOVE_OWNER,
+                        ..StackUnit::ALONE_AT_ORIGIN
+                    }
+                });
+                let orders = std::array::from_fn(|index| ORDERS[(index + spread) % ORDERS.len()]);
+                for nation in NATIONS {
+                    for owner in OWNERS {
+                        for unit_count in [8, 5] {
+                            let case = UnitsInSurroundings {
+                                surroundings: SurroundingsCase {
+                                    steps,
+                                    continents,
+                                    arguments: [nation, owner, unit_count],
+                                },
+                                units,
+                                orders,
+                                type_attack,
+                            };
+                            oracle_input.extend(case.oracle_input());
+                            let mut game = case.game();
+                            set_header_i16(&mut game, HEADER_UNIT_COUNT_OFFSET, unit_count);
+                            unfortify(&mut game, nation, owner);
+                            ported_results.extend(UnitsInSurroundings::unit_records(&game));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("unfortify", &oracle_input, &ported_results);
 }

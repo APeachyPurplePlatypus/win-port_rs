@@ -188,6 +188,35 @@ static void run_set_num_orders_cases(void)
     }
 }
 
+/* case: the route and the stop to make current, the byte the stop's order counts hold, the
+ *       colony (16-bit each)
+ * answer: every byte of the stop */
+static void run_new_dest_cases(void)
+{
+    i16 arguments[4];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        set_dest(arguments[0]);
+        set_route(arguments[1]);
+        g_cur_route_stop->rest[0] = (char)arguments[2];
+        new_dest(arguments[3]);
+        write_exactly(g_cur_route_stop, sizeof *g_cur_route_stop);
+    }
+}
+
+/* case: the route and the stop to make current, the order (16-bit each)
+ * answer: how far past the start of the stop the routine's result points (16-bit) */
+static void run_orders_pointer_cases(void)
+{
+    i16 arguments[3];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        set_dest(arguments[0]);
+        set_route(arguments[1]);
+        write_i16((int)(orders_pointer(arguments[2]) - (char *)g_cur_route_stop));
+    }
+}
+
 /* case: a map square's terrain byte, as the int the routine takes (16-bit)
  * answer: the routine's result (16-bit) */
 static void run_terrain_type_cases(void)
@@ -300,6 +329,8 @@ const struct oracle_runner game_facts_runners[] = {
     { "treaty_on", run_treaty_on_cases },
     { "treaty_off", run_treaty_off_cases },
     { "set_num_orders", run_set_num_orders_cases },
+    { "new_dest", run_new_dest_cases },
+    { "orders_pointer", run_orders_pointer_cases },
     { "terrain_type", run_terrain_type_cases },
     { "arm_indians", run_arm_indians_cases },
     { "free_galleon", run_free_galleon_cases },

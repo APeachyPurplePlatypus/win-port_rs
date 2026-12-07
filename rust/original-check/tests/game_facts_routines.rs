@@ -10,7 +10,9 @@ use colonization_rules::game::{Game, PendingLandUse};
 use colonization_rules::icon::pick_ship_in_chain;
 use colonization_rules::independence::freedom_level;
 use colonization_rules::nation::{set_father, NationControl, NationTable, NATION_RECORD_BYTES};
-use colonization_rules::route::{set_dest, set_num_orders, set_route, StopOrders};
+use colonization_rules::route::{
+    new_dest, orders_pointer, set_dest, set_num_orders, set_route, StopOrders,
+};
 use colonization_rules::terrain::terrain_type;
 use colonization_rules::treasury::{add_gold, subtract_gold};
 use colonization_rules::tribe::{TribeTable, TRIBE_RECORD_BYTES};
@@ -629,4 +631,61 @@ fn subtract_gold_matches_the_original() {
         }
     }
     assert_matches_original("subtract_gold", &oracle_input, &ported_results);
+}
+
+const ROUTE_RECORD_BYTES: usize = 74;
+const STOP_BYTES: usize = 10;
+
+/// One stop of the first route and one of the last, their order counts holding nothing,
+/// everything and a mix, given colonies from none to a number that fills both bytes.
+#[test]
+fn new_dest_matches_the_original() {
+    const ROUTES_AND_STOPS: [(i16, i16); 2] = [(0, 0), (11, 3)];
+    const COUNTS_BYTES: [i16; 3] = [0x00, 0xff, 0x5a];
+    const COLONIES: [i16; 5] = [0, 5, -1, 0x1234, 47];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (route, stop) in ROUTES_AND_STOPS {
+        for counts_byte in COUNTS_BYTES {
+            for colony in COLONIES {
+                extend_with_i16s(&mut oracle_input, &[route, stop, counts_byte, colony]);
+                let mut game = Game::blank();
+                set_dest(&mut game, route);
+                set_route(&mut game, stop);
+                let stop_position = usize::from(game.current.route_stop_position);
+                let route_index = stop_position / ROUTE_RECORD_BYTES;
+                let stop_in_route = stop_position % ROUTE_RECORD_BYTES;
+                game.routes[route_index].0[stop_in_route + STOP_ORDER_COUNTS_OFFSET] =
+                    counts_byte as u8;
+                new_dest(&mut game, colony);
+                ported_results
+                    .extend(&game.routes[route_index].0[stop_in_route..stop_in_route + STOP_BYTES]);
+            }
+        }
+    }
+    assert_matches_original("new_dest", &oracle_input, &ported_results);
+}
+
+/// Every order of both lists, numbers before the first and past the last, and the ends of
+/// what sixteen bits hold.
+#[test]
+fn orders_pointer_matches_the_original() {
+    const ROUTES_AND_STOPS: [(i16, i16); 2] = [(0, 0), (11, 3)];
+
+    let orders = (-4..=14).chain([i16::MIN, i16::MAX, 0x100]);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (route, stop) in ROUTES_AND_STOPS {
+        for order in orders.clone() {
+            extend_with_i16s(&mut oracle_input, &[route, stop, order]);
+            let mut game = Game::blank();
+            set_dest(&mut game, route);
+            set_route(&mut game, stop);
+            let distance_past_stop =
+                orders_pointer(&game, order).wrapping_sub(game.current.route_stop_position);
+            extend_with_i16s(&mut ported_results, &[distance_past_stop as i16]);
+        }
+    }
+    assert_matches_original("orders_pointer", &oracle_input, &ported_results);
 }

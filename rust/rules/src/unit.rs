@@ -77,8 +77,10 @@ impl Specialty {
 pub struct Orders(pub u8);
 
 impl Orders {
+    pub const NONE: Orders = Orders(0);
     pub const SENTRY: Orders = Orders(1);
     pub const TRADE_ROUTE: Orders = Orders(2);
+    pub const FORTIFY: Orders = Orders(5);
     pub const FORTIFIED: Orders = Orders(6);
     pub const MISSION: Orders = Orders(11);
 }
