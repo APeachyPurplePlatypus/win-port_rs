@@ -7,6 +7,7 @@ pub mod arithmetic;
 pub mod army;
 pub mod building;
 pub mod building_sites;
+pub mod byte_order;
 pub mod calendar;
 pub mod cargo;
 pub mod cash_flow;
