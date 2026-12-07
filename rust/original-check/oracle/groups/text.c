@@ -159,6 +159,24 @@ static void run_say_bucks_cases(void)
     }
 }
 
+#define RICH_NATION 2
+
+extern void say_my_bucks(int nation, char *buf);
+
+/* case: the line buffer's LINE_BYTES bytes, the gold of nation RICH_NATION (32-bit)
+ * answer: the line buffer's bytes afterwards */
+static void run_say_my_bucks_cases(void)
+{
+    char line[LINE_BYTES];
+    i32 gold;
+
+    while (read_exactly(line, sizeof line) && read_exactly(&gold, sizeof gold)) {
+        g_nations[RICH_NATION].gold = gold;
+        say_my_bucks(RICH_NATION, line);
+        write_exactly(line, sizeof line);
+    }
+}
+
 /* case: the line buffer's LINE_BYTES bytes, how many spaces (16-bit)
  * answer: the line buffer's bytes afterwards */
 static void run_spacer_cases(void)
@@ -220,6 +238,7 @@ const struct oracle_runner text_runners[] = {
     { "say_number", run_say_number_cases },
     { "say_long", run_say_long_cases },
     { "say_bucks", run_say_bucks_cases },
+    { "say_my_bucks", run_say_my_bucks_cases },
     { "spacer", run_spacer_cases },
     { "say_string", run_say_string_cases },
     { "text_close", run_text_close_cases },

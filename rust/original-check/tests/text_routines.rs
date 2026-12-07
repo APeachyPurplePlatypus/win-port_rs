@@ -12,11 +12,13 @@
 //! comparisons show that the port agrees with the game's routines on top of those stand-ins,
 //! not with the 1995 library itself.
 
+use colonization_rules::game::Game;
 use colonization_rules::text::{
     close_string, colon_string, comma_string, minus_string, open_string, percent_string,
     period_string, plus_string, say_bucks, say_long, say_number, say_string, space_string, spacer,
     strings, text_close, TextPool, BEYOND_COUNT_TEXT_BYTES,
 };
+use colonization_rules::treasury::say_my_bucks;
 use original_check::assert_matches_original;
 
 /// The pool size the oracle's `strings` runner reads with each case.
@@ -332,6 +334,32 @@ fn say_long_matches_the_original() {
         ported_results.extend(line);
     }
     assert_matches_original("say_long", &oracle_input, &ported_results);
+}
+
+/// A nation's gold, of every length and sign, added to every line that has room for the
+/// longest and the sign for gold.
+#[test]
+fn say_my_bucks_matches_the_original() {
+    const GOLD_SIGN_LENGTH: usize = 1;
+    const RICH_NATION: i16 = 2;
+    const NATION_GOLD_OFFSET: usize = 42;
+    const AMOUNTS: [i32; 9] = [0, 7, -7, 100, 65_536, -65_536, 999_999, i32::MAX, i32::MIN];
+
+    let mut game = Game::blank();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for line in lines_with_room_for(LONGEST_LONG_NUMBER_LENGTH + GOLD_SIGN_LENGTH) {
+        for amount in AMOUNTS {
+            let mut line = line;
+            oracle_input.extend(line);
+            oracle_input.extend(amount.to_le_bytes());
+            game.nations[RICH_NATION as usize].0[NATION_GOLD_OFFSET..][..4]
+                .copy_from_slice(&amount.to_le_bytes());
+            say_my_bucks(&game.nations, RICH_NATION, &mut line);
+            ported_results.extend(line);
+        }
+    }
+    assert_matches_original("say_my_bucks", &oracle_input, &ported_results);
 }
 
 /// Amounts of every length and sign added to every line that has room for the longest and

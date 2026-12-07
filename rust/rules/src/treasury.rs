@@ -3,6 +3,7 @@
 use crate::arithmetic::{max_long_1018_b375, min_long_1018_b3a3};
 use crate::nation::{Nation, NationTable, GOLD_OFFSET};
 use crate::record::{field_position, table_i16, write_table_i32};
+use crate::text::say_bucks;
 
 const LOW_HALF_BYTES: i32 = 2;
 const LOW_HALF_BITS: u32 = 16;
@@ -31,4 +32,10 @@ pub fn add_gold(nations: &mut NationTable, nation: i16, amount: i32) {
 /// limits [`add_gold`] keeps.
 pub fn subtract_gold(nations: &mut NationTable, nation: i16, amount: i32) {
     add_gold(nations, nation, 0i32.wrapping_sub(amount));
+}
+
+/// The original's `say_my_bucks`: adds a European power's gold to a line of text, with the
+/// sign for gold.
+pub fn say_my_bucks(nations: &NationTable, nation: i16, line: &mut [u8]) {
+    say_bucks(line, check_gold(nations, nation));
 }

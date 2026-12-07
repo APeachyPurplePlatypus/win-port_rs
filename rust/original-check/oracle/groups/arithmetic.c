@@ -34,6 +34,12 @@ static void run_min_int_1038_e446_cases(void) { run_two_number_cases(min_int_103
 static void run_max_int_1010_e632_cases(void) { run_two_number_cases(max_int_1010_e632); }
 static void run_max_int_1040_445d_cases(void) { run_two_number_cases(max_int_1040_445d); }
 static void run_max_int_1060_63f4_cases(void) { run_two_number_cases(max_int_1060_63f4); }
+static void run_max_int_1008_ce9c_cases(void) { run_two_number_cases(max_int_1008_ce9c); }
+static void run_max_int_1038_e46c_cases(void) { run_two_number_cases(max_int_1038_e46c); }
+static void run_max_int_1040_aab7_cases(void) { run_two_number_cases(max_int_1040_aab7); }
+static void run_max_int_1058_c226_cases(void) { run_two_number_cases(max_int_1058_c226); }
+static void run_min_int_1008_ce76_cases(void) { run_two_number_cases(min_int_1008_ce76); }
+static void run_min_int_1060_641a_cases(void) { run_two_number_cases(min_int_1060_641a); }
 static void run_xy_dist_cases(void) { run_two_number_cases(xy_dist); }
 
 /* case: a number (16-bit)
@@ -94,6 +100,12 @@ const struct oracle_runner arithmetic_runners[] = {
     { "max_int_1040_445d", run_max_int_1040_445d_cases },
     { "max_int_1060_63f4", run_max_int_1060_63f4_cases },
     { "swap_word_identity", run_swap_word_identity_cases },
+    { "max_int_1008_ce9c", run_max_int_1008_ce9c_cases },
+    { "max_int_1038_e46c", run_max_int_1038_e46c_cases },
+    { "max_int_1040_aab7", run_max_int_1040_aab7_cases },
+    { "max_int_1058_c226", run_max_int_1058_c226_cases },
+    { "min_int_1008_ce76", run_min_int_1008_ce76_cases },
+    { "min_int_1060_641a", run_min_int_1060_641a_cases },
     { "xy_dist", run_xy_dist_cases },
     { "sort_16x16", run_sort_16x16_cases },
 };

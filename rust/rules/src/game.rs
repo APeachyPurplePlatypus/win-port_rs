@@ -10,8 +10,10 @@ use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
+use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
+use crate::map_view::MapView;
 use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
 use crate::message_arguments::MessageArguments;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
@@ -165,6 +167,10 @@ pub struct Game {
     pub goods_trade: GoodsTradeTable,
     pub buildings: BuildingTable,
     pub specialties: SpecialtyTable,
+    pub fathers: FatherTable,
+    /// The colour each European power's units and colonies are drawn in.
+    pub nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
+    pub view: MapView,
     pub standings: Standings,
     pub steps: StepTables,
     pub regions: RegionCensus,
@@ -228,6 +234,9 @@ impl Game {
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],
+            fathers: [Father::BLANK; FATHER_COUNT],
+            nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
+            view: MapView::BLANK,
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
             regions: RegionCensus::BLANK,
