@@ -3,7 +3,7 @@
 //! The game's texts are loaded into one pool and fetched by number. A line for the screen is
 //! built piece by piece in a buffer the caller owns, each routine adding to what is there.
 
-const TERMINATOR: u8 = 0;
+pub(crate) const TERMINATOR: u8 = 0;
 
 /// How many bytes the original sets aside for the text [`strings`] gives for a number past
 /// the count.
@@ -35,7 +35,7 @@ impl TextPool {
 ///
 /// Panics, naming `reader`, when no terminator follows: the original would read on into
 /// whatever lies beside the bytes, and no routine has been shown to do so.
-fn terminated_text<'a>(bytes: &'a [u8], start: usize, reader: &str) -> &'a [u8] {
+pub(crate) fn terminated_text<'a>(bytes: &'a [u8], start: usize, reader: &str) -> &'a [u8] {
     let following = &bytes[start..];
     let length = following
         .iter()
