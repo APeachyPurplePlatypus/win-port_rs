@@ -1,12 +1,13 @@
-//! Tallies over all the units on one square.
+//! Tallies over, and orders for, all the units on one square.
 
 use crate::arithmetic::max_int_1038_86a6;
 use crate::combat_strength::get_combat;
 use crate::game::Game;
 use crate::map_planes::terrain_is_ocean;
-use crate::unit::{Specialty, Unit, UnitKind};
+use crate::record::{field_position, table_byte_mut};
+use crate::unit::{self, Specialty, Unit, UnitKind};
 use crate::unit_chain::{move_to_bottom, next_unit, top_unit};
-use crate::unit_facts::is_ship;
+use crate::unit_facts::{is_ship, unspot_unit};
 use crate::unit_type::{
     unit_type_byte, ATTACK_OFFSET, FLAGS_OFFSET, HAMMERS_OFFSET, HOLDS_OFFSET, SIZE_OFFSET,
 };
@@ -189,4 +190,25 @@ pub fn passenger(game: &Game, unit_index: i16) -> i16 {
         current_unit = next_unit(&game.units, current_unit);
     }
     best_unit
+}
+
+/// The original's `unspot_stack`: clears, for every unit on a unit's square, the flags that
+/// say who has seen it.
+pub fn unspot_stack(game: &mut Game, unit_index: i16) {
+    let mut current_index = top_unit(&game.units, unit_index);
+    while current_index >= 0 {
+        unspot_unit(game, current_index);
+        current_index = next_unit(&game.units, current_index);
+    }
+}
+
+/// The original's `issue_stack_orders`: gives every unit on a unit's square the same
+/// orders. Only the low byte of the orders is kept.
+pub fn issue_stack_orders(game: &mut Game, unit_index: i16, orders: i16) {
+    let mut current_index = top_unit(&game.units, unit_index);
+    while current_index >= 0 {
+        let position = field_position::<Unit>(current_index, unit::ORDERS_OFFSET);
+        *table_byte_mut(&mut game.units.records, position, "issue_stack_orders") = orders as u8;
+        current_index = next_unit(&game.units, current_index);
+    }
 }

@@ -8,7 +8,7 @@ pub const COLONY_TABLE_CAPACITY: usize = 48;
 pub const X_OFFSET: usize = 0;
 pub const Y_OFFSET: usize = 1;
 pub const NATION_OFFSET: usize = 26;
-const STATUS_OFFSET: usize = 28;
+pub const STATUS_OFFSET: usize = 28;
 /// The status flag of a colony that ships can reach.
 const PORT_FLAG: u8 = 0x40;
 pub const POPULATION_OFFSET: usize = 31;

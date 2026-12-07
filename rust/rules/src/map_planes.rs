@@ -469,3 +469,12 @@ pub fn colony_tile_nibble(game: &Game, colony: i16) -> i16 {
     let y = table_byte(&game.colonies, y_position, "colony_tile_nibble");
     land_region_at(game, i16::from(x), i16::from(y))
 }
+
+/// The original's `map_init`: records that nobody holds any square of the map.
+pub fn map_init(game: &mut Game) {
+    for y in 0..game.map_size.height {
+        for x in 0..game.map_size.width {
+            owner_set(game, x, y, i16::from(NOBODY));
+        }
+    }
+}

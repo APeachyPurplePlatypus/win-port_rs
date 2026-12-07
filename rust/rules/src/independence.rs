@@ -65,3 +65,13 @@ pub fn revolution_setup(game: &mut Game) {
     );
     game.nation_colours[mother_country as usize] = COLOUR_OF_THE_CROWN;
 }
+
+const FIRST_COLOUR_OF_THE_POWERS: u8 = 10;
+
+/// The original's `anti_revolution`: gives the four European powers back the colours they
+/// are drawn in outside a war of independence.
+pub fn anti_revolution(game: &mut Game) {
+    for (nation, colour) in game.nation_colours.iter_mut().enumerate() {
+        *colour = FIRST_COLOUR_OF_THE_POWERS + nation as u8;
+    }
+}
