@@ -8,6 +8,7 @@ use crate::map::{map_index_in_range, on_map, MapSize};
 use crate::nation::{Nation, EUROPEAN_NATION_COUNT, TREATIES_OFFSET};
 use crate::record::{field_position, table_byte};
 use crate::terrain::terrain_type;
+use crate::unit::{self, Unit};
 
 /// The four planes, each holding one byte for every square, row after row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -390,4 +391,71 @@ pub fn get_valid_square(
         }
     }
     None
+}
+
+/// What [`get_valid_square_2`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SquareSearch {
+    /// The region of the last square of the wanted kind that was looked at, taken or not;
+    /// -1 when none was of that kind.
+    pub region: i16,
+    /// The square taken, if any.
+    pub square: Option<(i16, i16)>,
+}
+
+const NO_SQUARE_OF_THE_KIND: i16 = -1;
+
+/// The original's `get_valid_square_2`: `get_valid_square`, also telling the region of the
+/// last square of the wanted kind it looked at.
+pub fn get_valid_square_2(
+    game: &Game,
+    corner_x: i16,
+    corner_y: i16,
+    wanted_ocean: i16,
+) -> SquareSearch {
+    let mut region = NO_SQUARE_OF_THE_KIND;
+    for x in corner_x..=corner_x.wrapping_add(1) {
+        for y in corner_y..=corner_y.wrapping_add(1) {
+            if i16::from(terrain_is_ocean(game, x, y)) != wanted_ocean {
+                continue;
+            }
+            region = i16::from(continent_at(game, x, y));
+            let is_ruled_out = wanted_ocean != 0 && region != i16::from(OPEN_SEA_REGION);
+            if !is_ruled_out {
+                return SquareSearch {
+                    region,
+                    square: Some((x, y)),
+                };
+            }
+        }
+    }
+    SquareSearch {
+        region,
+        square: None,
+    }
+}
+
+/// The original's `square_ok`: whether a unit may be put on a square: a sea lane inside the
+/// map's border that holds no units of another nation.
+pub fn square_ok(game: &Game, unit_index: i16, x: i16, y: i16) -> bool {
+    if !on_map(game.map_size, x, y) || terrain_at(game, x, y) != i16::from(SEA_LANE) {
+        return false;
+    }
+    let nation_on_square = is_unit(game, x, y);
+    if nation_on_square < 0 {
+        return true;
+    }
+    let position = field_position::<Unit>(unit_index, unit::OWNER_AND_FLAGS_OFFSET);
+    let owner = table_byte(&game.units.records, position, "square_ok") & unit::OWNER_NATION_MASK;
+    i16::from(owner) == nation_on_square
+}
+
+/// The original's `scan_for_one_terrain`: whether a square inside the map's border has a
+/// terrain byte, hills and mountains included, from `lowest` to `highest`.
+pub fn scan_for_one_terrain(game: &Game, x: i16, y: i16, lowest: u8, highest: u8) -> bool {
+    if !on_map(game.map_size, x, y) {
+        return false;
+    }
+    let terrain = map_get(game, x, y) & TERRAIN_KIND_MASK;
+    (lowest..=highest).contains(&terrain)
 }

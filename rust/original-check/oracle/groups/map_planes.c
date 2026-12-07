@@ -845,6 +845,51 @@ static void run_get_valid_square_cases(void)
     }
 }
 
+/* Before each case the square to be given holds NOT_SET twice.
+ * case: a surroundings case: the block's first column and row, what is wanted
+ * answer: the routine's result, then the square given: its column and row (16-bit each) */
+static void run_get_valid_square_2_cases(void)
+{
+    struct surroundings_case surroundings;
+    int x;
+    int y;
+
+    while (read_surroundings_case(&surroundings)) {
+        x = NOT_SET;
+        y = NOT_SET;
+        write_i16(get_valid_square_2(surroundings.arguments[0], surroundings.arguments[1], &x,
+                                     &y, surroundings.arguments[2]));
+        write_i16(x);
+        write_i16(y);
+    }
+}
+
+/* The unit asked about is the first.
+ * case: a surroundings case: the column, the row, the byte the unit keeps its nation in
+ * answer: one byte of truth */
+static void run_square_ok_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings)) {
+        g_units[0].flags = (unsigned char)surroundings.arguments[2];
+        write_truth(square_ok(0, surroundings.arguments[0], surroundings.arguments[1]));
+    }
+}
+
+/* case: a surroundings case: the column, the row, then the lowest terrain byte wanted in
+ *       the low byte of the third number and the highest in its high byte
+ * answer: one byte of truth */
+static void run_scan_for_one_terrain_cases(void)
+{
+    struct surroundings_case surroundings;
+
+    while (read_surroundings_case(&surroundings))
+        write_truth(scan_for_one_terrain(surroundings.arguments[0], surroundings.arguments[1],
+                                         (unsigned char)surroundings.arguments[2],
+                                         (unsigned char)(surroundings.arguments[2] >> 8)));
+}
+
 /* case: the resource, the goods (16-bit each)
  * answer: the routine's result (16-bit) */
 static void run_resource_bonus_cases(void)
@@ -1311,6 +1356,9 @@ const struct oracle_runner map_planes_runners[] = {
     { "zoc_4", run_zoc_4_cases },
     { "get_valid_square", run_get_valid_square_cases },
     { "get_yield_type", run_get_yield_type_cases },
+    { "get_valid_square_2", run_get_valid_square_2_cases },
+    { "square_ok", run_square_ok_cases },
+    { "scan_for_one_terrain", run_scan_for_one_terrain_cases },
     { "resource_bonus", run_resource_bonus_cases },
     { "resource_at", run_resource_at_cases },
     { "region_build_factor", run_region_build_factor_cases },

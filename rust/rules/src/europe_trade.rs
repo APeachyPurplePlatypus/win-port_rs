@@ -121,3 +121,9 @@ pub fn cargo_from_europe(game: &mut Game, unit_index: i16, goods: i16, wanted_am
     stow_cargo(game, unit_index, goods, amount);
     cost
 }
+
+/// The original's `purchase_available`: whether a kind of unit can be bought in Europe.
+/// Every kind can.
+pub fn purchase_available(_kind: i16) -> bool {
+    true
+}

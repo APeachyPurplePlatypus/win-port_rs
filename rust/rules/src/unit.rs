@@ -30,7 +30,7 @@ pub const ROUTE_OFFSET: usize = SPECIALTY_OFFSET;
 const UNIT_ABOVE_OFFSET: usize = 24;
 const UNIT_BELOW_OFFSET: usize = 26;
 
-const OWNER_NATION_MASK: u8 = 0x0f;
+pub const OWNER_NATION_MASK: u8 = 0x0f;
 const DAMAGED_FLAG: u8 = 0x80;
 const OFF_MAP: u8 = 0xff;
 

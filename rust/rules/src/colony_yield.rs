@@ -29,7 +29,6 @@ const WILLIAM_PENN: i16 = 21;
 
 const REBELS_ARE_UNANIMOUS: u8 = 0x02;
 const REBELS_ARE_A_MAJORITY: u8 = 0x04;
-const NATION_HALVES_UPKEPT_BUILDINGS_FLAG: u8 = 0x10;
 
 /// How much one person makes in a turn, and of which good: one of the sixteen kinds of
 /// cargo, hammers, crosses, bells, or [`NO_GOOD`] for a job done in no building.
@@ -204,7 +203,7 @@ fn is_output_halved(game: &Game, workshop: i16) -> bool {
     }
     let owner = i16::from(current_colony(game).nation());
     let flags_position = field_position::<Nation>(owner, nation::FLAGS_OFFSET);
-    table_byte(&game.nations, flags_position, ROUTINE) & NATION_HALVES_UPKEPT_BUILDINGS_FLAG != 0
+    table_byte(&game.nations, flags_position, ROUTINE) & nation::HALVES_UPKEPT_BUILDINGS_FLAG != 0
 }
 
 fn upkeep_of(game: &Game, building_number: i16) -> i8 {

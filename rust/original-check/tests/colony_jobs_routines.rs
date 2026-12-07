@@ -1,9 +1,13 @@
 //! Who does which job in a colony, and some small routines about orders, are the same as in
 //! the original.
 
+use colonization_rules::colonist::next_improve;
 use colonization_rules::colony_facts::{job_is_useful, rebel_level};
 use colonization_rules::colony_people::{nth_guy_in_job, specialty_count};
+use colonization_rules::current::{assess_upkeep, set_europe};
+use colonization_rules::europe_trade::purchase_available;
 use colonization_rules::game::Game;
+use colonization_rules::random::crc;
 use colonization_rules::route::{set_dest, set_order, set_route};
 use colonization_rules::screen_area::in_shipyard;
 use colonization_rules::unit_facts::orders_sentry;
@@ -331,4 +335,85 @@ fn no_unit_is_not_put_on_sentry_duty() {
     let mut game = Game::blank();
     set_header_i16(&mut game, HEADER_SELECTED_UNIT_OFFSET, -1);
     orders_sentry(&mut game);
+}
+
+/// Every speciality, numbers around them and one whose low byte is a criminal's, before and
+/// after independence is declared and with every other flag of the game set.
+#[test]
+fn next_improve_matches_the_original() {
+    const HEADER_GAME_FLAGS_OFFSET: usize = 2;
+    const GAME_FLAGS: [i16; 4] = [0, 1, 0x7ffe, -1];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for game_flags in GAME_FLAGS {
+        let mut game = Game::blank();
+        set_header_i16(&mut game, HEADER_GAME_FLAGS_OFFSET, game_flags);
+        for specialty in (-1..=30).chain([0x100 + 26]) {
+            extend_with_i16s(&mut oracle_input, &[game_flags, specialty]);
+            extend_with_i16s(&mut ported_results, &[next_improve(&game, specialty)]);
+        }
+    }
+    assert_matches_original("next_improve", &oracle_input, &ported_results);
+}
+
+#[test]
+fn purchase_available_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for kind in (-1..=25).chain([i16::MIN, i16::MAX]) {
+        extend_with_i16s(&mut oracle_input, &[kind]);
+        extend_with_i16s(&mut ported_results, &[i16::from(purchase_available(kind))]);
+    }
+    assert_matches_original("purchase_available", &oracle_input, &ported_results);
+}
+
+/// States with the lowest bit set and clear, negative and not, with taps of each sign. The
+/// original is handed the place the state is kept and leaves it as it was.
+#[test]
+fn crc_matches_the_original() {
+    const NUMBERS: [i16; 10] = [i16::MIN, -19_456, -2, -1, 0, 1, 2, 3, 0x4000, i16::MAX];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for state in NUMBERS {
+        for taps in NUMBERS {
+            extend_with_i16s(&mut oracle_input, &[state, taps]);
+            extend_with_i16s(&mut ported_results, &[crc(state, taps), state]);
+        }
+    }
+    assert_matches_original("crc", &oracle_input, &ported_results);
+}
+
+/// Each European power as the current one, with the mark alone, without it, among every
+/// other flag and with none.
+#[test]
+fn assess_upkeep_matches_the_original() {
+    const UPKEEP_NATION_PATTERN_SALT: usize = 173;
+    const NATION_RECORD_BYTES: usize = 316;
+    const NATION_FLAGS_OFFSET: usize = 0;
+    const FLAG_BYTES: [u8; 5] = [0x00, 0x10, 0xff, 0xef, 0x31];
+
+    let mut patterned_game = Game::blank();
+    for (index, nation) in patterned_game.nations.iter_mut().enumerate() {
+        for (offset, byte) in nation.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * NATION_RECORD_BYTES + offset,
+                UPKEEP_NATION_PATTERN_SALT,
+            );
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for nation in 0..patterned_game.nations.len() {
+        for flags in FLAG_BYTES {
+            extend_with_i16s(&mut oracle_input, &[nation as i16, i16::from(flags)]);
+            let mut game = patterned_game.clone();
+            game.nations[nation].0[NATION_FLAGS_OFFSET] = flags;
+            set_europe(&mut game, nation as i16);
+            assess_upkeep(&mut game);
+            ported_results.extend(game.nations.iter().flat_map(|nation| nation.0));
+        }
+    }
+    assert_matches_original("assess_upkeep", &oracle_input, &ported_results);
 }

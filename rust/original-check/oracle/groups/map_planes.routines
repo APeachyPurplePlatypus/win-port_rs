@@ -75,3 +75,6 @@ nth_eligible_build
 get_indian
 get_spotting
 get_yield_type
+get_valid_square_2
+square_ok
+scan_for_one_terrain
