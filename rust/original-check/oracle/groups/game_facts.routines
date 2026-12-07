@@ -47,3 +47,4 @@ on_colony_map
 colony_building_level
 colony_has_building
 passenger
+ConformToView

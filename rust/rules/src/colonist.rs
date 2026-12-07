@@ -27,6 +27,15 @@ impl Specialty {
 
 pub type SpecialtyTable = [Specialty; SPECIALTY_COUNT];
 
+pub const DISTILLER: i16 = 9;
+pub const TOBACCONIST: i16 = 10;
+pub const WEAVER: i16 = 11;
+pub const FUR_TRADER: i16 = 12;
+pub const CARPENTER: i16 = 13;
+pub const BLACKSMITH: i16 = 14;
+pub const GUNSMITH: i16 = 15;
+pub const PREACHER: i16 = 16;
+pub const STATESMAN: i16 = 17;
 pub const COLONIST: i16 = 19;
 const PIONEER: i16 = 20;
 pub const SOLDIER: i16 = 21;
@@ -34,7 +43,7 @@ const SCOUT: i16 = 22;
 pub const DRAGOON: i16 = 23;
 pub const MISSIONARY: i16 = 24;
 pub const INDENTURED_SERVANT: i16 = 25;
-const CRIMINAL: i16 = 26;
+pub const CRIMINAL: i16 = 26;
 pub const CONVERT: i16 = 27;
 /// A second number for a plain colonist, given to some recruits on the docks.
 pub const COLONIST_FROM_DOCKS: i16 = 28;

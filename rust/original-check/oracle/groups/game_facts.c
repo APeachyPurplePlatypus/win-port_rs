@@ -375,6 +375,28 @@ static void run_on_screen_cases(void)
     }
 }
 
+/* case: the first and last column shown, the first and last row shown, then the area's
+ *       first column, first row, last column and last row (16-bit each)
+ * answer: the area's four edges afterwards, in the same order (16-bit each) */
+static void run_ConformToView_cases(void)
+{
+    i16 arguments[8];
+    int edges[4];
+    int index;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_view_x0 = arguments[0];
+        g_view_x1 = arguments[1];
+        g_view_y0 = arguments[2];
+        g_view_y1 = arguments[3];
+        for (index = 0; index < 4; index++)
+            edges[index] = arguments[4 + index];
+        ConformToView(&edges[0], &edges[1], &edges[2], &edges[3]);
+        for (index = 0; index < 4; index++)
+            write_i16(edges[index]);
+    }
+}
+
 /* case: the mother country (16-bit), then each European nation's colour (one byte each)
  * answer: each European nation's colour afterwards */
 static void run_revolution_setup_cases(void)
@@ -615,6 +637,7 @@ const struct oracle_runner game_facts_runners[] = {
     { "job_available", run_job_available_cases },
     { "InBox", run_InBox_cases },
     { "on_screen", run_on_screen_cases },
+    { "ConformToView", run_ConformToView_cases },
     { "revolution_setup", run_revolution_setup_cases },
     { "avail_of_father", run_avail_of_father_cases },
     { "best_freedom", run_best_freedom_cases },

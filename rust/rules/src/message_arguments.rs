@@ -1,6 +1,9 @@
 //! What a message is filled in with: the names and numbers the game sets before it shows a
 //! text that has places for them.
 
+use crate::game::Game;
+use crate::text::strings;
+
 pub const NAME_SLOT_COUNT: usize = 7;
 pub const NAME_SLOT_BYTES: usize = 80;
 pub const NUMBER_COUNT: usize = 6;
@@ -286,4 +289,10 @@ pub fn set_text_arg_u_1030_eafc(arguments: &mut MessageArguments, index: i16, nu
         i32::from(number),
         "set_text_arg_u_1030_eafc",
     );
+}
+
+/// The original's `popup_say`: puts the stored text with the given number into a name slot.
+pub fn popup_say(game: &mut Game, slot: i16, text_number: i16) {
+    let text = strings(&game.text_pool, text_number).to_vec();
+    set_name_slot_1050_8e3a(&mut game.message_arguments, slot, &text);
 }
