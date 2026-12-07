@@ -53,6 +53,11 @@ extern int field_index(int x, int y);
 extern int in_view(int x, int y, int nation);
 extern int water_access(int x, int y);
 extern int zoc_4(int x, int y, int nation);
+extern int resource_bonus(int resource, int goods);
+extern int resource_at(int x, int y);
+extern int region_build_factor(int nation, int region);
+extern void set_course_for_europe(int u);
+extern int get_voyage_delay(int u, int tile_x, int unused1);
 
 __attribute__((weak)) MapSize g_map_size;
 __attribute__((weak)) unsigned char g_nation_unit_count[EUROPEAN_NATION_COUNT];
@@ -64,6 +69,12 @@ __attribute__((weak)) signed char g_ring_dy[21];
 __attribute__((weak)) int g_ocean_x;
 __attribute__((weak)) int g_ocean_y;
 __attribute__((weak)) int g_foreign_owner;
+__attribute__((weak)) int g_terrain_bonus[32];
+__attribute__((weak)) i16 g_region_size[16];
+__attribute__((weak)) unsigned char g_region_settlements[16];
+__attribute__((weak)) unsigned char g_region_colony_count[EUROPEAN_NATION_COUNT][16];
+__attribute__((weak)) unsigned char g_nation_ship_count[EUROPEAN_NATION_COUNT];
+__attribute__((weak)) unsigned char g_nation_ships_in_transit[EUROPEAN_NATION_COUNT];
 
 static unsigned char planes[PLANE_COUNT][PLANE_BYTES];
 
@@ -823,6 +834,139 @@ static void run_get_valid_square_cases(void)
     }
 }
 
+/* case: the resource, the goods (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_resource_bonus_cases(void)
+{
+    i16 arguments[2];
+
+    while (read_exactly(arguments, sizeof arguments))
+        write_i16(resource_bonus(arguments[0], arguments[1]));
+}
+
+#define TERRAIN_BONUS_COUNT 32
+
+/* case: the map's width and height, the column, the row, the square's terrain byte, its
+ *       feature byte, its continent byte, the scenery seed, then the bonus resource of each
+ *       kind of terrain (16-bit each); the three bytes are put on the square when it is on
+ *       the map
+ * answer: the routine's result (16-bit) */
+static void run_resource_at_cases(void)
+{
+    i16 arguments[8];
+    i16 bonuses[TERRAIN_BONUS_COUNT];
+    int terrain;
+
+    while (read_exactly(arguments, sizeof arguments) && read_exactly(bonuses, sizeof bonuses)) {
+        prepare_terrain_case(arguments);
+        put_on_square(1, arguments, arguments[5]);
+        put_on_square(2, arguments, arguments[6]);
+        g_scenery_seed = arguments[7];
+        for (terrain = 0; terrain < TERRAIN_BONUS_COUNT; terrain++)
+            g_terrain_bonus[terrain] = bonuses[terrain];
+        write_i16(resource_at(arguments[2], arguments[3]));
+    }
+}
+
+#define REGION_COUNT 16
+
+/* case: how many squares each body of land has (16-bit each); how many native settlements
+ *       stand on each, then how many colonies each European nation has on each (one byte
+ *       each); the nation, the body of land (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_region_build_factor_cases(void)
+{
+    struct {
+        i16 sizes[REGION_COUNT];
+        unsigned char settlements[REGION_COUNT];
+        unsigned char colonies[EUROPEAN_NATION_COUNT][REGION_COUNT];
+        i16 nation;
+        i16 region;
+    } region_case;
+
+    while (read_exactly(&region_case, sizeof region_case)) {
+        __builtin_memcpy(g_region_size, region_case.sizes, sizeof region_case.sizes);
+        __builtin_memcpy(g_region_settlements, region_case.settlements,
+                         sizeof region_case.settlements);
+        __builtin_memcpy(g_region_colony_count, region_case.colonies,
+                         sizeof region_case.colonies);
+        write_i16(region_build_factor(region_case.nation, region_case.region));
+    }
+}
+
+/* Unit 0 is the ship; every other byte of it is zero before each case.
+ * case: the small map's terrain, its features and its continents; the ship's column, row,
+ *       owner and flags, and orders; who controls each European nation; how many ships of
+ *       each are on their way (one byte each)
+ * answer: every byte of the ship, then how many ships of each nation are on their way */
+static void run_set_course_for_europe_cases(void)
+{
+    struct {
+        unsigned char terrain[SMALL_MAP_BYTES];
+        unsigned char features[SMALL_MAP_BYTES];
+        unsigned char continents[SMALL_MAP_BYTES];
+        unsigned char x;
+        unsigned char y;
+        unsigned char owner_and_flags;
+        unsigned char orders;
+        signed char controls[EUROPEAN_NATION_COUNT];
+        unsigned char in_transit[EUROPEAN_NATION_COUNT];
+    } course_case;
+    int nation;
+
+    while (read_exactly(&course_case, sizeof course_case)) {
+        prepare_small_map(course_case.terrain, course_case.continents);
+        __builtin_memcpy(planes[1], course_case.features, SMALL_MAP_BYTES);
+        __builtin_memset(&g_units[0], 0, sizeof(Unit));
+        g_units[0].x = course_case.x;
+        g_units[0].y = course_case.y;
+        g_units[0].flags = course_case.owner_and_flags;
+        g_units[0].orders = course_case.orders;
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++) {
+            g_nation_text[nation].control = course_case.controls[nation];
+            g_nation_ships_in_transit[nation] = course_case.in_transit[nation];
+        }
+        set_course_for_europe(0);
+        write_exactly(&g_units[0], sizeof(Unit));
+        write_exactly(g_nation_ships_in_transit, EUROPEAN_NATION_COUNT);
+    }
+}
+
+#define THIRD_ARGUMENT_NEVER_READ 0x1234
+
+/* Unit 0 is the ship.
+ * case: the tick count the clock reports (32-bit); the column (16-bit); the ship's type,
+ *       its owner and flags; how many ships each European nation has; each European
+ *       nation's father bits; who controls each (one byte each)
+ * answer: the routine's result (16-bit), generator state afterwards (32-bit) */
+static void run_get_voyage_delay_cases(void)
+{
+    struct {
+        i32 ticks;
+        i16 column;
+        unsigned char type;
+        unsigned char owner_and_flags;
+        unsigned char ship_counts[EUROPEAN_NATION_COUNT];
+        unsigned char father_bits[EUROPEAN_NATION_COUNT][FATHER_BYTES];
+        signed char controls[EUROPEAN_NATION_COUNT];
+    } voyage_case;
+    int nation;
+
+    while (read_exactly(&voyage_case, sizeof voyage_case)) {
+        ticks_to_report = voyage_case.ticks;
+        g_units[0].type = voyage_case.type;
+        g_units[0].flags = voyage_case.owner_and_flags;
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++) {
+            g_nation_ship_count[nation] = voyage_case.ship_counts[nation];
+            __builtin_memcpy(g_nations[nation].father_bits, voyage_case.father_bits[nation],
+                             FATHER_BYTES);
+            g_nation_text[nation].control = voyage_case.controls[nation];
+        }
+        write_i16(get_voyage_delay(0, voyage_case.column, THIRD_ARGUMENT_NEVER_READ));
+        write_generator_state();
+    }
+}
+
 const struct oracle_runner map_planes_runners[] = {
     { "map_get", run_map_get_cases },
     { "map_loc", run_map_loc_cases },
@@ -867,5 +1011,10 @@ const struct oracle_runner map_planes_runners[] = {
     { "water_access", run_water_access_cases },
     { "zoc_4", run_zoc_4_cases },
     { "get_valid_square", run_get_valid_square_cases },
+    { "resource_bonus", run_resource_bonus_cases },
+    { "resource_at", run_resource_at_cases },
+    { "region_build_factor", run_region_build_factor_cases },
+    { "set_course_for_europe", run_set_course_for_europe_cases },
+    { "get_voyage_delay", run_get_voyage_delay_cases },
 };
 const unsigned map_planes_runner_count = sizeof map_planes_runners / sizeof map_planes_runners[0];

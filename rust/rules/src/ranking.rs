@@ -16,6 +16,9 @@ pub struct Standings {
     pub populations: [u8; NATION_COUNT],
     pub colony_counts: [u8; NATION_COUNT],
     pub unit_counts: [u8; NATION_COUNT],
+    pub ship_counts: [u8; NATION_COUNT],
+    /// How many of each power's ships are making for a sea lane to Europe.
+    pub ships_in_transit: [u8; NATION_COUNT],
     pub military_powers: [u16; NATION_COUNT],
     /// The powers from the weakest to the strongest.
     pub nations_by_rank: [i16; NATION_COUNT],
@@ -28,6 +31,8 @@ impl Standings {
         populations: [0; NATION_COUNT],
         colony_counts: [0; NATION_COUNT],
         unit_counts: [0; NATION_COUNT],
+        ship_counts: [0; NATION_COUNT],
+        ships_in_transit: [0; NATION_COUNT],
         military_powers: [0; NATION_COUNT],
         nations_by_rank: [0; NATION_COUNT],
         ranks: [0; NATION_COUNT],

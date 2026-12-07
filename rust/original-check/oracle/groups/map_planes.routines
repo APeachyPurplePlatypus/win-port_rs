@@ -54,3 +54,8 @@ in_view
 water_access
 zoc_4
 get_valid_square
+resource_bonus
+resource_at
+region_build_factor
+set_course_for_europe
+get_voyage_delay
