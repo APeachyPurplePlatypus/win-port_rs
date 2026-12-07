@@ -7,7 +7,7 @@ use colonization_rules::arithmetic::{
     min_long_1020_a997, min_long_1028_e39c, min_long_1048_ddb5,
 };
 use colonization_rules::calendar::century;
-use colonization_rules::colonist::{job_name, SPECIALTY_COUNT, SPECIALTY_RECORD_BYTES};
+use colonization_rules::colonist::{job_desc, job_name, SPECIALTY_COUNT, SPECIALTY_RECORD_BYTES};
 use colonization_rules::colony_facts::colony_building_level;
 use colonization_rules::colony_fields::on_colony_map;
 use colonization_rules::colony_people::arm_indians;
@@ -792,8 +792,7 @@ fn additional_spotting_matches_the_original() {
 /// holds a pattern.
 ///
 /// Left out: numbers outside the table, which the port refuses.
-#[test]
-fn job_name_matches_the_original() {
+fn assert_specialty_text_matches(routine: &str, ported_routine: fn(&Game, i16) -> i16) {
     const SPECIALTY_PATTERN_SALT: usize = 73;
 
     let mut game = Game::blank();
@@ -809,9 +808,19 @@ fn job_name_matches_the_original() {
     let mut ported_results = Vec::new();
     for specialty in 0..=SPECIALTY_COUNT as i16 {
         extend_with_i16s(&mut oracle_input, &[specialty]);
-        extend_with_i16s(&mut ported_results, &[job_name(&game, specialty)]);
+        extend_with_i16s(&mut ported_results, &[ported_routine(&game, specialty)]);
     }
-    assert_matches_original("job_name", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn job_name_matches_the_original() {
+    assert_specialty_text_matches("job_name", job_name);
+}
+
+#[test]
+fn job_desc_matches_the_original() {
+    assert_specialty_text_matches("job_desc", job_desc);
 }
 
 const GOODS_KIND_COUNT: usize = 16;

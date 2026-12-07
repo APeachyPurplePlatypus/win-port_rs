@@ -104,6 +104,17 @@ pub fn get_true_adjective(game: &Game, nation: i16) -> i16 {
     european_adjective(game, nation, ROUTINE)
 }
 
+/// The original's `get_true_name`: the word for the people of a nation as it was from the
+/// start: a tribe's plural noun, and a European power's adjective.
+pub fn get_true_name(game: &Game, nation: i16) -> i16 {
+    const ROUTINE: &str = "get_true_name";
+
+    if nation >= i16::from(EUROPEAN_NATION_COUNT) {
+        return tribe_word(game, nation, TRIBE_PLURAL_NOUN_OFFSET, ROUTINE);
+    }
+    european_adjective(game, nation, ROUTINE)
+}
+
 fn tribe_word(game: &Game, nation: i16, word_offset: usize, routine: &str) -> i16 {
     let tribe = nation - i16::from(EUROPEAN_NATION_COUNT);
     let position = field_position::<TribeWords>(tribe, word_offset);

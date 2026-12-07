@@ -248,6 +248,10 @@ pub struct Game {
     pub message_arguments: MessageArguments,
     /// The group of tunes the music is playing from.
     pub mood: i16,
+    /// The group of tunes to play from once the tune that is playing ends.
+    pub next_mood: i16,
+    /// Sixteen numbered marks a list of choices keeps, one bit each.
+    pub check_mask: i16,
 }
 
 impl Game {
@@ -318,6 +322,8 @@ impl Game {
             selected_colonist: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
+            next_mood: 0,
+            check_mask: 0,
         }
     }
 }

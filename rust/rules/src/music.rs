@@ -7,3 +7,39 @@ use crate::game::Game;
 pub fn set_mood(game: &mut Game, mood: i16) {
     game.mood = mood;
 }
+
+/// The original's `music_set_next_group`: names the group of tunes to play from once the
+/// tune that is playing ends.
+pub fn music_set_next_group(game: &mut Game, group: i16) {
+    game.next_mood = group;
+}
+
+const TUNE_FOR_ANY_OTHER_NUMBER: i16 = 0x25;
+const FIRST_NUMBER_OF_THE_RUN: i16 = 0x0d;
+const LAST_NUMBER_OF_THE_RUN: i16 = 0x16;
+const RUN_SHIFT: i16 = 0x1b;
+
+/// The original's `music_by_number`: the tune the game's files hold for a number on the
+/// music menu. The numbers 13 to 22 are tunes that follow each other in the files; a number
+/// the menu does not have gives the same tune as number 9.
+pub fn music_by_number(number: i16) -> i16 {
+    match number {
+        0x01 => 0x20,
+        0x02 => 0x21,
+        0x03 => 0x22,
+        0x04 => 0x23,
+        0x05 => 0x3a,
+        0x06 => 0x3b,
+        0x07 => 0x38,
+        0x08 => 0x24,
+        0x0a => 0x26,
+        0x0b => 0x27,
+        0x0c => 0x39,
+        FIRST_NUMBER_OF_THE_RUN..=LAST_NUMBER_OF_THE_RUN => number + RUN_SHIFT,
+        0x17 => 0x33,
+        0x18 => 0x32,
+        0x19 => 0x35,
+        0x1a => 0x36,
+        _ => TUNE_FOR_ANY_OTHER_NUMBER,
+    }
+}
