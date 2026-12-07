@@ -32,8 +32,21 @@ extern int get_unit_region(int u);
 extern void pick_up_unit(int u);
 extern int find_close_colony(int x, int y, int nation, int land);
 extern int find_close_village(int x, int y, int nation, int land);
+extern int is_city(int x, int y);
+extern int is_colony(int x, int y);
+extern int is_village(int x, int y);
+extern int is_unit(int x, int y);
+extern int is_hostile(int x, int y, int me);
+extern int is_forest(int x, int y);
+extern void owner_set(int x, int y, int n);
+extern int lost_city_at(int x, int y);
+extern int find_village(int x, int y);
+extern void move_to_bottom(int u);
+extern void delete_unit(int u);
 
 __attribute__((weak)) MapSize g_map_size;
+__attribute__((weak)) unsigned char g_nation_unit_count[EUROPEAN_NATION_COUNT];
+__attribute__((weak)) i16 g_scenery_seed;
 
 static unsigned char planes[PLANE_COUNT][PLANE_BYTES];
 
@@ -449,6 +462,178 @@ static void run_find_close_village_cases(void)
     }
 }
 
+/* case: as for the readers
+ * answer: the routine's result (16-bit) */
+static void run_square_holder_cases(int (*holder_of_square)(int, int))
+{
+    i16 arguments[5];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_planes(arguments[0], arguments[1], arguments[4]);
+        write_i16(holder_of_square(arguments[2], arguments[3]));
+    }
+}
+
+static void run_is_city_cases(void) { run_square_holder_cases(is_city); }
+static void run_is_colony_cases(void) { run_square_holder_cases(is_colony); }
+static void run_is_village_cases(void) { run_square_holder_cases(is_village); }
+static void run_is_unit_cases(void) { run_square_holder_cases(is_unit); }
+
+/* Puts the case's byte on the case's square of a plane when the square is on the map. */
+static void put_on_square(int plane, const i16 *arguments, i16 byte)
+{
+    if (arguments[2] >= 0 && arguments[2] < arguments[0] && arguments[3] >= 0
+        && arguments[3] < arguments[1])
+        planes[plane][arguments[2] + arguments[3] * arguments[0]] = (unsigned char)byte;
+}
+
+/* case: the map's width and height, the column, the row, the nation, the square's feature
+ *       byte and its continent byte (16-bit each), then each European nation's treaty byte
+ *       with each European nation
+ * answer: the routine's result (16-bit) */
+static void run_is_hostile_cases(void)
+{
+    i16 arguments[7];
+    unsigned char treaties[EUROPEAN_NATION_COUNT][EUROPEAN_NATION_COUNT];
+    int nation;
+
+    while (read_exactly(arguments, sizeof arguments) && read_exactly(treaties, sizeof treaties)) {
+        prepare_planes(arguments[0], arguments[1], 1);
+        put_on_square(1, arguments, arguments[5]);
+        put_on_square(2, arguments, arguments[6]);
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            __builtin_memcpy(g_nations[nation].rel, treaties[nation], EUROPEAN_NATION_COUNT);
+        write_i16(is_hostile(arguments[2], arguments[3], arguments[4]));
+    }
+}
+
+/* case: as for terrain_is_ocean
+ * answer: one byte of truth */
+static void run_is_forest_cases(void)
+{
+    i16 arguments[5];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_terrain_case(arguments);
+        write_truth(is_forest(arguments[2], arguments[3]));
+    }
+}
+
+/* case: the map's width and height, the column, the row, the nation (16-bit each)
+ * answer: the continent plane's bytes afterwards */
+static void run_owner_set_cases(void)
+{
+    i16 arguments[5];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_planes(arguments[0], arguments[1], 1);
+        owner_set(arguments[2], arguments[3], arguments[4]);
+        write_exactly(planes[2], PLANE_BYTES);
+    }
+}
+
+/* case: the map's width and height, the column, the row, the square's terrain byte, its
+ *       continent byte, the scenery seed (16-bit each); the two bytes are put on the square
+ *       when it is on the map
+ * answer: one byte of truth */
+static void run_lost_city_at_cases(void)
+{
+    i16 arguments[7];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_terrain_case(arguments);
+        put_on_square(2, arguments, arguments[5]);
+        g_scenery_seed = arguments[6];
+        write_truth(lost_city_at(arguments[2], arguments[3]));
+    }
+}
+
+struct village_square {
+    unsigned char x;
+    unsigned char y;
+};
+
+/* case: the small map's features and its continents; the column and row of each of the
+ *       first LISTED_PLACE_COUNT settlements (one byte each); how many settlements exist,
+ *       the column, the row (16-bit each)
+ * answer: the routine's result (16-bit) */
+static void run_find_village_cases(void)
+{
+    struct {
+        unsigned char features[SMALL_MAP_BYTES];
+        unsigned char continents[SMALL_MAP_BYTES];
+        struct village_square squares[LISTED_PLACE_COUNT];
+        i16 count;
+        i16 x;
+        i16 y;
+    } village_case;
+    int index;
+
+    while (read_exactly(&village_case, sizeof village_case)) {
+        prepare_planes(SMALL_MAP_WIDTH, SMALL_MAP_HEIGHT, 1);
+        __builtin_memcpy(planes[1], village_case.features, SMALL_MAP_BYTES);
+        __builtin_memcpy(planes[2], village_case.continents, SMALL_MAP_BYTES);
+        g_game.settlement_count = village_case.count;
+        for (index = 0; index < LISTED_PLACE_COUNT; index++) {
+            g_settlements[index].x = village_case.squares[index].x;
+            g_settlements[index].y = village_case.squares[index].y;
+        }
+        write_i16(find_village(village_case.x, village_case.y));
+    }
+}
+
+/* case: a stack case, the unit (16-bit)
+ * answer: as for pick_up_unit */
+static void run_move_to_bottom_cases(void)
+{
+    struct stack_case stack_case;
+    i16 unit;
+
+    while (read_stack_case(&stack_case) && read_exactly(&unit, sizeof unit)) {
+        move_to_bottom(unit);
+        write_exactly(g_units, STACK_UNIT_COUNT * sizeof(Unit));
+        write_exactly(planes[1], SMALL_MAP_BYTES);
+    }
+}
+
+#define SETTLEMENT_FLAGS_BEFORE 0x80
+
+/* Before each case every one of the first STACK_UNIT_COUNT settlements has the flags
+ * SETTLEMENT_FLAGS_BEFORE.
+ * case: a stack case; the unit, how many units exist, the selected unit (16-bit each); the
+ *       home of each of the first STACK_UNIT_COUNT units, then how many units each European
+ *       nation has (one byte each)
+ * answer: every byte of the first STACK_UNIT_COUNT units, the small map's part of the
+ *         feature plane, how many units exist, the selected unit (16-bit each), how many
+ *         units each European nation has, the flags of each of the first STACK_UNIT_COUNT
+ *         settlements (one byte each) */
+static void run_delete_unit_cases(void)
+{
+    struct stack_case stack_case;
+    i16 arguments[3];
+    signed char homes[STACK_UNIT_COUNT];
+    int index;
+
+    while (read_stack_case(&stack_case) && read_exactly(arguments, sizeof arguments)
+           && read_exactly(homes, sizeof homes)
+           && read_exactly(g_nation_unit_count, sizeof g_nation_unit_count)) {
+        for (index = 0; index < STACK_UNIT_COUNT; index++) {
+            g_units[index].home = homes[index];
+            g_settlements[index].flags = SETTLEMENT_FLAGS_BEFORE;
+        }
+        g_game.unit_count = arguments[1];
+        g_game.selected_unit = arguments[2];
+        delete_unit(arguments[0]);
+        write_exactly(g_units, STACK_UNIT_COUNT * sizeof(Unit));
+        write_exactly(planes[1], SMALL_MAP_BYTES);
+        write_i16(g_game.unit_count);
+        write_i16(g_game.selected_unit);
+        write_exactly(g_nation_unit_count, sizeof g_nation_unit_count);
+        for (index = 0; index < STACK_UNIT_COUNT; index++)
+            write_exactly(&g_settlements[index].flags, 1);
+    }
+}
+
 const struct oracle_runner map_planes_runners[] = {
     { "map_get", run_map_get_cases },
     { "map_loc", run_map_loc_cases },
@@ -472,5 +657,16 @@ const struct oracle_runner map_planes_runners[] = {
     { "pick_up_unit", run_pick_up_unit_cases },
     { "find_close_colony", run_find_close_colony_cases },
     { "find_close_village", run_find_close_village_cases },
+    { "is_city", run_is_city_cases },
+    { "is_colony", run_is_colony_cases },
+    { "is_village", run_is_village_cases },
+    { "is_unit", run_is_unit_cases },
+    { "is_hostile", run_is_hostile_cases },
+    { "is_forest", run_is_forest_cases },
+    { "owner_set", run_owner_set_cases },
+    { "lost_city_at", run_lost_city_at_cases },
+    { "find_village", run_find_village_cases },
+    { "move_to_bottom", run_move_to_bottom_cases },
+    { "delete_unit", run_delete_unit_cases },
 };
 const unsigned map_planes_runner_count = sizeof map_planes_runners / sizeof map_planes_runners[0];

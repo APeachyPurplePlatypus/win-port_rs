@@ -9,6 +9,8 @@ const X_OFFSET: usize = 0;
 const Y_OFFSET: usize = 1;
 pub const OWNER_OFFSET: usize = 2;
 pub const FLAGS_OFFSET: usize = 3;
+/// The flag of a settlement that has lost one of its units.
+const LOST_A_UNIT_FLAG: u8 = 0x01;
 /// The flag of the settlement a tribe's chief lives in.
 pub const CAPITAL_FLAG: u8 = 0x04;
 
@@ -32,6 +34,10 @@ impl Settlement {
 
     pub fn y(&self) -> u8 {
         self.0[Y_OFFSET]
+    }
+
+    pub fn note_lost_unit(&mut self) {
+        self.0[FLAGS_OFFSET] |= LOST_A_UNIT_FLAG;
     }
 
     /// The nation number of the tribe that owns the settlement.

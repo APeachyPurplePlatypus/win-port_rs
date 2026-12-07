@@ -5,7 +5,7 @@
 
 use crate::game::Game;
 use crate::map::on_map;
-use crate::map_planes::feature_set;
+use crate::map_planes::{feature_set, UNIT_FEATURE};
 use crate::unit_facts::{is_colonist, is_ship};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{unit_type_byte, HOLDS_OFFSET};
@@ -114,9 +114,6 @@ pub fn nth_noncarrier_in_chain(game: &Game, unit_index: i16, number: i16) -> i16
     NO_UNIT
 }
 
-/// The feature bit of a square that has a unit on it.
-const UNIT_PRESENT_BIT: i16 = 0x01;
-
 /// The original's `pick_up_unit`: takes a unit off its square. The units above and below it
 /// are joined to each other; a unit that stood alone clears its square's mark for a unit.
 /// The unit keeps its own notes of the units that were above and below it.
@@ -134,7 +131,30 @@ pub fn pick_up_unit(game: &mut Game, unit_index: i16) {
     let stood_alone = unit_above < 0 && unit_below < 0;
     let (x, y) = (i16::from(unit.x()), i16::from(unit.y()));
     if stood_alone && on_map(game.map_size, x, y) {
-        feature_set(game, x, y, UNIT_PRESENT_BIT, false);
+        feature_set(game, x, y, i16::from(UNIT_FEATURE), false);
     }
     game.units.records[unit_index as usize].set_off_map();
+}
+
+/// The original's `move_to_bottom`: puts a unit under every other unit on its square. A unit
+/// that is already at the bottom is left alone.
+pub fn move_to_bottom(game: &mut Game, unit_index: i16) {
+    let unit = game.units.records[unit_index as usize];
+    if unit.unit_below() < 0 {
+        return;
+    }
+    let top = top_unit(&game.units, unit_index);
+    let unit_staying_on_square = if top == unit_index {
+        next_unit(&game.units, unit_index)
+    } else {
+        top
+    };
+    pick_up_unit(game, unit_index);
+
+    let bottom = bottom_unit(&game.units, unit_staying_on_square);
+    game.units.records[bottom as usize].set_unit_below(unit_index);
+    let moved_unit = &mut game.units.records[unit_index as usize];
+    moved_unit.set_unit_above(bottom);
+    moved_unit.set_unit_below(NO_UNIT);
+    moved_unit.set_position(unit.x(), unit.y());
 }

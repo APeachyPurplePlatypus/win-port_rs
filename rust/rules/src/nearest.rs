@@ -3,7 +3,7 @@
 use crate::arithmetic::xy_dist;
 use crate::current::{set_colony, set_village};
 use crate::game::Game;
-use crate::map_planes::land_region_at;
+use crate::map_planes::{is_village, land_region_at};
 
 const NOTHING_FOUND: i16 = -1;
 /// Farther than any two squares of the map are apart.
@@ -97,4 +97,18 @@ pub fn find_close_village(game: &mut Game, x: i16, y: i16, nation: i16, land: i1
         set_village(game, nearest.index);
     }
     nearest.index
+}
+
+/// The original's `find_village`: the first native settlement recorded on a square that the
+/// map marks as a tribe's, or -1.
+pub fn find_village(game: &Game, x: i16, y: i16) -> i16 {
+    if is_village(game, x, y) < 0 {
+        return NOTHING_FOUND;
+    }
+    (0..game.header.settlement_count())
+        .find(|settlement_index| {
+            let settlement = game.settlements[*settlement_index as usize];
+            settlement.x() == x as u8 && settlement.y() == y as u8
+        })
+        .unwrap_or(NOTHING_FOUND)
 }

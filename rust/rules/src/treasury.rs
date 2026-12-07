@@ -26,3 +26,9 @@ pub fn add_gold(nations: &mut NationTable, nation: i16, amount: i32) {
     let position = field_position::<Nation>(nation, GOLD_OFFSET);
     write_table_i32(nations, position, gold, "add_gold");
 }
+
+/// The original's `subtract_gold`: takes an amount from a European power's gold, within the
+/// limits [`add_gold`] keeps.
+pub fn subtract_gold(nations: &mut NationTable, nation: i16, amount: i32) {
+    add_gold(nations, nation, 0i32.wrapping_sub(amount));
+}
