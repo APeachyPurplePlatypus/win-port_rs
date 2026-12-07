@@ -7,6 +7,7 @@ use crate::colony_facts::{
 };
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
+use crate::directions::StepTables;
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
 use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
@@ -160,6 +161,7 @@ pub struct Game {
     pub goods_trade: GoodsTradeTable,
     pub buildings: BuildingTable,
     pub standings: Standings,
+    pub steps: StepTables,
     /// The top unit on the current colony's square.
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
@@ -167,6 +169,11 @@ pub struct Game {
     pub pending_land_use: PendingLandUse,
     /// How far away the place last found by `find_close_colony` or `find_close_village` is.
     pub nearest_distance: i16,
+    /// The ocean square last found by `water_access`.
+    pub ocean_x: i16,
+    pub ocean_y: i16,
+    /// The nation last found by `zoc_4`, -1 for none.
+    pub foreign_owner: i16,
     /// What decides where rumours of lost cities are; zero for none anywhere.
     pub scenery_seed: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
@@ -208,11 +215,15 @@ impl Game {
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             standings: Standings::BLANK,
+            steps: StepTables::BLANK,
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
             job_popup_active: 0,
             pending_land_use: PendingLandUse::NONE,
             nearest_distance: 0,
+            ocean_x: 0,
+            ocean_y: 0,
+            foreign_owner: 0,
             scenery_seed: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,

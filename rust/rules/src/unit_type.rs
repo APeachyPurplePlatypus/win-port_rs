@@ -19,6 +19,8 @@ pub const ATTACK_OFFSET: usize = 6;
 /// How many cargo slots a unit of the type has.
 pub const HOLDS_OFFSET: usize = 7;
 /// The hammers the unit kind costs, in thirty-twos.
+/// How much room on a ship a unit of the kind takes.
+pub const SIZE_OFFSET: usize = 8;
 pub const HAMMERS_OFFSET: usize = 9;
 /// The tools the unit kind costs, in tens.
 pub const TOOLS_OFFSET: usize = 10;

@@ -353,3 +353,41 @@ pub fn lost_city_at(game: &Game, x: i16, y: i16) -> bool {
     let place_in_block = ((x & PLACE_IN_BLOCK_MASK) << 2) + (y & PLACE_IN_BLOCK_MASK);
     place_in_block == place_picked_for_block
 }
+
+/// The original's `is_anything`: the nation whose settlement is on a square, or else the
+/// nation whose units are, or -1.
+pub fn is_anything(game: &Game, x: i16, y: i16) -> i16 {
+    if !map_index_in_range(game.map_size, x, y) {
+        return i16::from(NOBODY);
+    }
+    let settlement_owner = is_city(game, x, y);
+    if settlement_owner >= 0 {
+        return settlement_owner;
+    }
+    is_unit(game, x, y)
+}
+
+/// The body of water that is the open sea.
+const OPEN_SEA_REGION: u8 = 1;
+
+/// The original's `get_valid_square`: the first square of a block of two by two, going
+/// down each column in turn, that is ocean or is not, as `wanted_ocean` says with one or
+/// nought. Ocean counts only when it is part of the open sea. Any other `wanted_ocean`
+/// finds nothing.
+pub fn get_valid_square(
+    game: &Game,
+    corner_x: i16,
+    corner_y: i16,
+    wanted_ocean: i16,
+) -> Option<(i16, i16)> {
+    for x in corner_x..=corner_x.wrapping_add(1) {
+        for y in corner_y..=corner_y.wrapping_add(1) {
+            let is_kind_wanted = i16::from(terrain_is_ocean(game, x, y)) == wanted_ocean;
+            let is_ruled_out = wanted_ocean != 0 && continent_at(game, x, y) != OPEN_SEA_REGION;
+            if is_kind_wanted && !is_ruled_out {
+                return Some((x, y));
+            }
+        }
+    }
+    None
+}
