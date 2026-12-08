@@ -17,6 +17,68 @@ __attribute__((weak)) char *STRCPY(char *destination, char *source)
     return destination;
 }
 
+/* Stand-ins for what expand_text_template takes from the same library. Its numbers to text
+ * and its text to number are the ones the text and text_edit groups bring. */
+__attribute__((weak)) char *STRCHR(const char *text, int wanted)
+{
+    for (; *text != 0; text++)
+        if (*text == (char)wanted)
+            return (char *)text;
+    return 0;
+}
+
+__attribute__((weak)) char *STRCAT(char *destination, char *source)
+{
+    char *end = destination;
+
+    while (*end != 0)
+        end++;
+    STRCPY(end, source);
+    return destination;
+}
+
+__attribute__((weak)) unsigned STRLEN(const char *text)
+{
+    unsigned length = 0;
+
+    while (text[length] != 0)
+        length++;
+    return length;
+}
+
+static int capital_of(int character)
+{
+    return character >= 'a' && character <= 'z' ? character - 'a' + 'A' : character;
+}
+
+static int compare_start(const char *first, const char *second, unsigned count, int fold_case)
+{
+    for (; count != 0; count--, first++, second++) {
+        int left = (unsigned char)*first;
+        int right = (unsigned char)*second;
+
+        if (fold_case) {
+            left = capital_of(left);
+            right = capital_of(right);
+        }
+        if (left != right)
+            return left - right;
+        if (left == 0)
+            break;
+    }
+    return 0;
+}
+
+__attribute__((weak)) int STRNCMP(const char *first, const char *second, unsigned count)
+{
+    return compare_start(first, second, count, 0);
+}
+
+__attribute__((weak)) int STRNICMP(const char *first, const char *second, unsigned count)
+{
+    return compare_start(first, second, count, 1);
+}
+
 /* The shared header does not declare this one. */
 extern void set_name_slot_1048_de36(int i, char *s);
 
@@ -125,7 +187,44 @@ static void run_popup_say_cases(void)
     }
 }
 
+#define TEMPLATE_BYTES 48
+#define MESSAGE_BYTES 128
+#define TEMPLATE_POOL_BYTES 64
+
+/* case: the template's TEMPLATE_BYTES bytes, every byte of the name slots, the message's
+ *       numbers (32-bit each), the four nations' name numbers, the player's nation, the
+ *       year, the count of stored texts (16-bit each), the text pool's TEMPLATE_POOL_BYTES
+ *       bytes, the message buffer's MESSAGE_BYTES bytes
+ * answer: the message buffer's bytes afterwards, the template's bytes afterwards */
+static void run_expand_text_template_cases(void)
+{
+    static char pool[TEMPLATE_POOL_BYTES];
+    char template_text[TEMPLATE_BYTES];
+    char message[MESSAGE_BYTES];
+    i32 numbers[NUMBER_COUNT];
+    i16 words[EUROPEAN_NATION_COUNT + 3];
+    int index;
+
+    g_text_pool.ptr = pool;
+    while (read_exactly(template_text, sizeof template_text)
+           && read_exactly(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES)
+           && read_exactly(numbers, sizeof numbers) && read_exactly(words, sizeof words)
+           && read_exactly(pool, sizeof pool) && read_exactly(message, sizeof message)) {
+        for (index = 0; index < NUMBER_COUNT; index++)
+            g_text_args[index] = numbers[index];
+        for (index = 0; index < EUROPEAN_NATION_COUNT; index++)
+            g_nation_name[index] = words[index];
+        g_game.player_nation = words[EUROPEAN_NATION_COUNT];
+        g_game.year = words[EUROPEAN_NATION_COUNT + 1];
+        g_text_count = words[EUROPEAN_NATION_COUNT + 2];
+        expand_text_template(template_text, message);
+        write_exactly(message, sizeof message);
+        write_exactly(template_text, sizeof template_text);
+    }
+}
+
 const struct oracle_runner message_arguments_runners[] = {
+    { "expand_text_template", run_expand_text_template_cases },
     { "popup_say", run_popup_say_cases },
     { "set_name_slot", run_set_name_slot_cases },
     { "set_name_slot_1008_cdca", run_set_name_slot_1008_cdca_cases },

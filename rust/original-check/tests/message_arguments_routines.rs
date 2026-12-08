@@ -346,3 +346,172 @@ fn popup_say_matches_the_original() {
     }
     assert_matches_original("popup_say", &oracle_input, &ported_results);
 }
+
+/// These match the oracle's `expand_text_template` runner.
+const TEMPLATE_BYTES: usize = 48;
+const MESSAGE_BYTES: usize = 128;
+const TEMPLATE_POOL_BYTES: usize = 64;
+const HEADER_YEAR_OFFSET: usize = 10;
+const HEADER_PLAYER_NATION_OFFSET: usize = 24;
+/// The message's numbers: the ones `%HEX` is asked for are 0, 1, 3 and 4, which fit four
+/// hexadecimal digits.
+const TEMPLATE_NUMBERS: [i32; NUMBER_COUNT] = [0, 42, -7, 0xffff, 0x1234, i32::MAX];
+const TEMPLATE_NAMES: [&[u8]; NAME_SLOT_COUNT] = [
+    b"England",
+    b"",
+    b"a name with spaces",
+    b"3",
+    b"%STRING0",
+    b"five",
+    b"the last slot",
+];
+const COUNTRY_TEXTS: &[u8] = b"England\0France\0Spain\0Netherlands\0";
+
+fn set_header_i16(game: &mut Game, offset: usize, value: i16) {
+    game.header.0[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn game_with_message_arguments(player_nation: i16, year: i16) -> Game {
+    let mut game = Game::blank();
+    game.message_arguments = patterned_arguments();
+    for (slot, name) in TEMPLATE_NAMES.iter().enumerate() {
+        message_arguments::set_name_slot(&mut game.message_arguments, slot as i16, name);
+    }
+    game.message_arguments.numbers = TEMPLATE_NUMBERS;
+    let mut pool = COUNTRY_TEXTS.to_vec();
+    pool.resize(TEMPLATE_POOL_BYTES, 0);
+    game.text_pool.heap = Heap::locked_over(pool);
+    game.text_pool.count = 4;
+    game.nation_names = [0, 1, 2, 3];
+    set_header_i16(&mut game, HEADER_PLAYER_NATION_OFFSET, player_nation);
+    set_header_i16(&mut game, HEADER_YEAR_OFFSET, year);
+    game
+}
+
+fn template_holding(text: &[u8]) -> [u8; TEMPLATE_BYTES] {
+    let mut template: [u8; TEMPLATE_BYTES] =
+        std::array::from_fn(|position| 0x80 | pattern_byte(position, text.len()));
+    template[..text.len()].copy_from_slice(text);
+    template[text.len()] = 0;
+    template
+}
+
+/// A template without a place; each kind of place alone, at the start, in the middle and
+/// at the end, in the case the original asks for and in the other; each word followed by
+/// more letters; every name slot and every number; a blank before a digit; a mark before
+/// nothing and before a character that names no place; and all the places in one
+/// template. Each for a player of the first and the last nation, in a year and a year
+/// below zero.
+///
+/// Left out, and refused by the port: a place whose digit is missing at the end of the
+/// template, a digit that names no slot or number, and a hexadecimal number of more than
+/// four digits (B62).
+#[test]
+fn expand_text_template_matches_the_original() {
+    const TEMPLATES: [&[u8]; 44] = [
+        b"",
+        b"plain text",
+        b"%%",
+        b"100%% sure",
+        b"50%",
+        b"%x marks",
+        b"a%",
+        b"%STRING0",
+        b"to %STRING0 from %STRING2.",
+        b"%string3%String5%sTrInG6",
+        b"%STRING1|%STRING4|",
+        b"%STRINGx",
+        b"%STRING 3",
+        b"%STRING1 2",
+        b"%STRIN0",
+        b"%NUMBER0",
+        b"%NUMBER1 and %NUMBER2",
+        b"%NUMBER3%NUMBER4%NUMBER5",
+        b"%number1",
+        b"%Number1",
+        b"%NUMBERS",
+        b"%NUMBER+1x",
+        b"%HEX0",
+        b"%HEX1h",
+        b"0x%HEX3, 0x%HEX4",
+        b"%hex1",
+        b"%HEXx",
+        b"%COUNTRY",
+        b"the %COUNTRY crown",
+        b"%COUNTRYSIDE",
+        b"%country",
+        b"%COUNTR",
+        b"%YEAR",
+        b"in %YEAR.",
+        b"%YEARS",
+        b"%year",
+        b"%YEA",
+        b"%%STRING0",
+        b"%%%STRING0",
+        b"%STRING0%%",
+        b"%YEAR%COUNTRY%HEX1%NUMBER1%STRING0%%",
+        b"%S",
+        b"% STRING0",
+        b"%STRING0%",
+    ];
+    const PLAYERS_AND_YEARS: [(i16, i16); 3] = [(0, 1492), (3, -5), (1, 0)];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for template_text in TEMPLATES {
+        for (player_nation, year) in PLAYERS_AND_YEARS {
+            let game = game_with_message_arguments(player_nation, year);
+            let mut template = template_holding(template_text);
+            let mut message: [u8; MESSAGE_BYTES] =
+                std::array::from_fn(|position| 0x80 | pattern_byte(position, 5));
+            oracle_input.extend(template);
+            oracle_input.extend(game.message_arguments.names);
+            for number in game.message_arguments.numbers {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            for name_number in game.nation_names {
+                oracle_input.extend(name_number.to_le_bytes());
+            }
+            oracle_input.extend(player_nation.to_le_bytes());
+            oracle_input.extend(year.to_le_bytes());
+            oracle_input.extend(game.text_pool.count.to_le_bytes());
+            oracle_input.extend(game.text_pool.heap.memory.as_ref().expect("a block"));
+            oracle_input.extend(message);
+
+            message_arguments::expand_text_template(&game, &mut template, &mut message);
+            ported_results.extend(message);
+            ported_results.extend(template);
+        }
+    }
+    assert_matches_original("expand_text_template", &oracle_input, &ported_results);
+}
+
+fn expand(template_text: &[u8]) {
+    let game = game_with_message_arguments(0, 1492);
+    let mut template = template_holding(template_text);
+    message_arguments::expand_text_template(&game, &mut template, &mut [0; MESSAGE_BYTES]);
+}
+
+#[test]
+#[should_panic(expected = "steps past the end of its template")]
+fn expand_text_template_refuses_a_place_without_its_digit_at_the_end() {
+    expand(b"to %STRING");
+}
+
+#[test]
+#[should_panic(expected = "would write tens of thousands of zeros")]
+fn expand_text_template_refuses_a_long_hexadecimal_number() {
+    expand(b"%HEX2");
+}
+
+#[test]
+#[should_panic(expected = "would read name slot 7")]
+fn expand_text_template_refuses_a_name_slot_past_the_last() {
+    expand(b"%STRING7");
+}
+
+#[test]
+#[should_panic(expected = "would read number 6")]
+fn expand_text_template_refuses_a_number_past_the_last() {
+    expand(b"%NUMBER6");
+}

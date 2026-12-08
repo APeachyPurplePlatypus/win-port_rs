@@ -60,8 +60,8 @@ extern unsigned char messages_shown;
 extern i16 last_message_argument;
 /* The stand-in for locking a block of memory gives the block a group has put here under
  * the handle's number, and counts how often it was asked. Handle 0 is no block. Each group
- * keeps to its own handles: map_planes 1 to 4, heap 5, text 6, text_reader 7. */
-#define MEMORY_HANDLE_COUNT 8
+ * keeps to its own handles: map_planes 1 to 4, heap 5, text 6, text_reader 7, game_data 8. */
+#define MEMORY_HANDLE_COUNT 16
 extern void *memory_by_handle[MEMORY_HANDLE_COUNT];
 extern unsigned char memory_locks_asked;
 extern long ticks_to_report;

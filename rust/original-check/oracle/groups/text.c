@@ -60,20 +60,22 @@ __attribute__((weak)) char *LTOA1(int value, char *buffer, int radix)
     return buffer;
 }
 
-/* The library's 32-bit number to text, for base 10 only, which is all say_long asks for. */
+/* The library's 32-bit number to text: with a minus sign in base 10, and as a number
+ * without a sign in any other base, in small letters. */
 __attribute__((weak)) void ltoa_rtl(long value, char *buffer, int radix)
 {
-    char reversed_digits[MOST_DIGITS];
+    char reversed_digits[2 * MOST_DIGITS + 1];
     int digit_count = 0;
-    unsigned long magnitude = value < 0 ? 0UL - (unsigned long)value : (unsigned long)value;
+    int is_negative = radix == 10 && value < 0;
+    unsigned long magnitude = is_negative ? 0UL - (unsigned long)value : (unsigned long)value;
     char *out = buffer;
 
-    (void)radix;
     do {
-        reversed_digits[digit_count++] = (char)('0' + magnitude % 10);
-        magnitude /= 10;
+        int digit = (int)(magnitude % (unsigned)radix);
+        reversed_digits[digit_count++] = (char)(digit < 10 ? '0' + digit : 'a' + digit - 10);
+        magnitude /= (unsigned)radix;
     } while (magnitude != 0);
-    if (value < 0)
+    if (is_negative)
         *out++ = '-';
     while (digit_count != 0)
         *out++ = reversed_digits[--digit_count];
