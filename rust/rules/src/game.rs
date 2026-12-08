@@ -19,6 +19,7 @@ use crate::map_planes::MapPlanes;
 use crate::map_view::MapView;
 use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
 use crate::message_arguments::MessageArguments;
+use crate::message_buffer::MessageBuffer;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
@@ -263,6 +264,8 @@ pub struct Game {
     pub check_mask: i16,
     /// Where the game is in the text file it has loaded.
     pub text_reader: TextReader,
+    /// The message being built for the screen.
+    pub message_buffer: MessageBuffer,
 }
 
 impl Game {
@@ -339,6 +342,7 @@ impl Game {
             next_mood: 0,
             check_mask: 0,
             text_reader: TextReader::empty(),
+            message_buffer: MessageBuffer::BLANK,
         }
     }
 }
