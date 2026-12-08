@@ -45,3 +45,4 @@ base_defenders
 colony_max_size
 get_colony_defense
 output_of_building
+colony_unload_slot

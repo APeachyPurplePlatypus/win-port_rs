@@ -237,6 +237,27 @@ pub fn heap_get(heap: &mut Heap, byte_count: u16) -> usize {
     start
 }
 
+/// The original's `init_record`: sets a heap up over a block that is not the heap's own to
+/// give up, with nothing handed out and `size` bytes to hand out. The block is whatever
+/// the caller has, locked or not, or none.
+pub fn init_record(
+    heap: &mut Heap,
+    kind: i16,
+    memory: Option<Vec<u8>>,
+    is_locked: bool,
+    size: i16,
+) {
+    *heap = Heap {
+        kind: kind as u8,
+        owns_memory: false,
+        memory,
+        is_locked,
+        used: 0,
+        size: size as u16,
+        avail: size as u16,
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
