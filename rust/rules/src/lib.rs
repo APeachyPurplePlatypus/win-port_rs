@@ -23,6 +23,7 @@ pub mod colony_yield;
 pub mod combat_strength;
 pub mod construction;
 pub mod control;
+pub mod control_look;
 pub mod current;
 pub mod custom_house;
 pub mod defeat;

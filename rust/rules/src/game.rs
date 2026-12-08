@@ -12,6 +12,7 @@ use crate::colony_facts::{
 };
 use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::combat_strength::CombatSides;
+use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
 use crate::drawn_square::DrawnSquares;
@@ -286,6 +287,10 @@ pub struct Game {
     pub colony_mode: u8,
     /// A mark `flag_4bee_set` raises and nothing in the 1995 program reads.
     pub is_mark_4bee_raised: bool,
+    pub control_look: ControlLook,
+    /// Raised by a button of a dialog for the routine that opened the dialog.
+    pub is_dialog_done: bool,
+    pub is_quitting: bool,
     /// What each kind of goods is counted as worth to each European power.
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
@@ -409,6 +414,9 @@ impl Game {
             debug_options: 0,
             colony_mode: 0,
             is_mark_4bee_raised: false,
+            control_look: ControlLook::UNSET,
+            is_dialog_done: false,
+            is_quitting: false,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),
