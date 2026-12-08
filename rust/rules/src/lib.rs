@@ -55,6 +55,7 @@ pub mod nearest;
 pub mod ownership;
 pub mod pickup;
 pub mod pioneer;
+pub mod placeholders;
 pub mod port;
 pub mod purchase;
 pub mod random;
