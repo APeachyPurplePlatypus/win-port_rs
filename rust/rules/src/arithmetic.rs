@@ -325,3 +325,115 @@ pub fn sort_pairs_by_key(count: i16, items: &mut [i8], keys: &mut [i8]) {
         items.swap(place, place + 1);
     }
 }
+
+fn larger_place<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    if *first > *second {
+        first
+    } else {
+        second
+    }
+}
+
+fn smaller_place<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    if *first < *second {
+        first
+    } else {
+        second
+    }
+}
+
+/// The original's `max_ptr_1018_b55a`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1018_b55a<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `max_ptr_1020_e7e6`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1020_e7e6<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `max_ptr_1028_e5ff`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1028_e5ff<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `max_ptr_1030_f4a6`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1030_f4a6<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `max_ptr_1038_8d92`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1038_8d92<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `max_ptr_1040_b582`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1040_b582<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `max_ptr_1048_efef`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1048_efef<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `max_ptr_1050_97d1`: whichever of two numbers is larger, the second when they
+/// are equal.
+pub fn max_ptr_1050_97d1<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    larger_place(first, second)
+}
+
+/// The original's `min_ptr_1010_f2b7`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1010_f2b7<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
+
+/// The original's `min_ptr_1020_b325`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1020_b325<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
+
+/// The original's `min_ptr_1020_e818`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1020_e818<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
+
+/// The original's `min_ptr_1028_e5cd`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1028_e5cd<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
+
+/// The original's `min_ptr_1030_f474`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1030_f474<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
+
+/// The original's `min_ptr_1038_8dc4`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1038_8dc4<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
+
+/// The original's `min_ptr_1048_f021`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1048_f021<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
+
+/// The original's `min_ptr_1050_979f`: whichever of two numbers is smaller, the second when they
+/// are equal.
+pub fn min_ptr_1050_979f<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
+    smaller_place(first, second)
+}
