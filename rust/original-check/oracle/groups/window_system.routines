@@ -227,3 +227,6 @@ call_relayout_handler
 call_repaint_handler
 call_handler_slot_1894
 GameWin_Redraw
+MapWin_Recenter
+MapWin_ZoomIn
+MapWin_ZoomOut

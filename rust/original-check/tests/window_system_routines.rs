@@ -2,6 +2,7 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
+use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{Button, Control};
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::drawing::{Font, Port};
@@ -12,6 +13,9 @@ use colonization_rules::game_window::game_win_redraw;
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
+use colonization_rules::map_window::{
+    map_win_recenter, map_win_zoom_in, map_win_zoom_out, MapWindowParts,
+};
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
@@ -703,26 +707,45 @@ const RESIZE_HANDLER: Handler = Handler(3);
 /// for the window whose event is being handled.
 const DIALOG_PLACE_IN_A_GAME_WINDOW: WindowRef = WindowRef(0x26);
 
-/// A child window, in the parts the routines are given.
+/// The map window, in the parts the routines are given.
 struct ChildParts {
     game_window: GameWindow,
     child: ChildWindow,
+    map_window: MapWindow,
     port: Port,
     screen: Screen,
 }
 
-type HandlerRoutine = fn(&mut Game, &mut NotingSystem, &ChildParts, i16);
+impl ChildParts {
+    fn for_redrawing(&self) -> MapWindowParts<'_> {
+        MapWindowParts {
+            window_object: DIALOG_PLACE_IN_A_GAME_WINDOW,
+            window: &self.game_window,
+            port: &self.port,
+            screen: &self.screen,
+        }
+    }
+}
 
-const HANDLER_ROUTINES: [(&str, HandlerRoutine); 4] = [
+/// Gives what the routine gives, nought where it gives nothing.
+type HandlerRoutine = fn(&mut Game, &mut NotingSystem, &mut ChildParts, (i16, i16)) -> i16;
+
+const HANDLER_ROUTINES: [(&str, HandlerRoutine); 7] = [
     ("call_relayout_handler", |_, system, parts, _| {
-        call_relayout_handler(system, &parts.game_window)
+        call_relayout_handler(system, &parts.game_window);
+        0
     }),
     ("call_repaint_handler", |_, system, parts, _| {
-        call_repaint_handler(system, &parts.child)
+        call_repaint_handler(system, &parts.child);
+        0
     }),
-    ("call_handler_slot_1894", |_, system, parts, size_code| {
-        call_handler_slot_1894(system, &parts.child, size_code)
-    }),
+    (
+        "call_handler_slot_1894",
+        |_, system, parts, (size_code, _)| {
+            call_handler_slot_1894(system, &parts.child, size_code);
+            0
+        },
+    ),
     ("GameWin_Redraw", |game, system, parts, _| {
         game_win_redraw(
             game,
@@ -731,7 +754,24 @@ const HANDLER_ROUTINES: [(&str, HandlerRoutine); 4] = [
             &parts.game_window,
             &parts.port,
             &parts.screen,
-        )
+        );
+        0
+    }),
+    ("MapWin_Recenter", |game, system, parts, (x, y)| {
+        map_win_recenter(game, system, &parts.for_redrawing(), x, y);
+        0
+    }),
+    ("MapWin_ZoomIn", |game, system, parts, _| {
+        let mut map_window = parts.map_window;
+        let zoom = map_win_zoom_in(game, system, &parts.for_redrawing(), &mut map_window);
+        parts.map_window = map_window;
+        zoom
+    }),
+    ("MapWin_ZoomOut", |game, system, parts, _| {
+        let mut map_window = parts.map_window;
+        let zoom = map_win_zoom_out(game, system, &parts.for_redrawing(), &mut map_window);
+        parts.map_window = map_window;
+        zoom
     }),
 ];
 
@@ -745,11 +785,16 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
         }
     }
 
+    /// The zooms at, next to and past where zooming in and out stop.
+    const ZOOMS: [i16; 10] = [-6, -5, -4, -3, 0, 3, 4, 5, 6, 0x100];
+
     for (routine, ported_routine) in HANDLER_ROUTINES {
         let mut oracle_input = Vec::new();
         let mut ported_results = Vec::new();
         for named_handlers in 0..8usize {
-            for (variant, size_code) in NUMBERS.into_iter().enumerate() {
+            for (variant, zoom) in ZOOMS.into_iter().enumerate() {
+                let size_code = cycled(&NUMBERS, variant);
+                let second_number = cycled(&NUMBERS, variant + 2);
                 let has_relayout = named_handlers & 1 != 0;
                 let has_repaint = named_handlers & 2 != 0;
                 let has_resize = named_handlers & 4 != 0;
@@ -759,10 +804,12 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                 oracle_input.extend(window.to_le_bytes());
                 oracle_input.extend(surface.to_le_bytes());
                 oracle_input.extend([has_relayout, has_repaint, has_resize].map(u8::from));
-                oracle_input.extend(size_code.to_le_bytes());
+                for number in [size_code, second_number, zoom] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
                 extend_with_edges(&mut oracle_input, bounds);
 
-                let parts = ChildParts {
+                let mut parts = ChildParts {
                     game_window: GameWindow {
                         relayout: named(has_relayout, RELAYOUT_HANDLER),
                     },
@@ -771,6 +818,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                         resize: named(has_resize, RESIZE_HANDLER),
                         rect: Rect::default(),
                     },
+                    map_window: MapWindow { zoom },
                     port: Port {
                         window: WindowRef(surface),
                         bounds,
@@ -790,7 +838,20 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
                 };
-                ported_routine(&mut game, &mut system, &parts, size_code);
+                let result = ported_routine(
+                    &mut game,
+                    &mut system,
+                    &mut parts,
+                    (size_code, second_number),
+                );
+                for number in [
+                    result,
+                    parts.map_window.zoom,
+                    game.view.center_column,
+                    game.view.center_row,
+                ] {
+                    ported_results.extend(number.to_le_bytes());
+                }
                 ported_results.extend(game.event_window.0.to_le_bytes());
                 ported_results.push(system.calls.len() as u8);
                 let mut noted_bytes = Vec::new();

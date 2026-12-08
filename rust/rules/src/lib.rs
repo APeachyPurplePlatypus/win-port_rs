@@ -60,6 +60,7 @@ pub mod list_window;
 pub mod map;
 pub mod map_planes;
 pub mod map_view;
+pub mod map_window;
 pub mod market;
 pub mod menu_items;
 pub mod message_arguments;

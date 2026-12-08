@@ -612,12 +612,15 @@ static int read_focus_case(void)
             write_system_answer(0); \
         } \
     }
-/* A child window with the routines it names to be called back.
+/* The map window, a child window, with the routines it names to be called back.
  * case:   the window object's window and the surface of its drawing port (32-bit each);
  *         whether it names a routine for laying itself out, for painting itself and for a
- *         change of its size (one byte each); the number a routine is given (16-bit); the
- *         four edges of its port's bounds (16-bit each)
- * answer: how far into the window object the window whose event is being handled is, or
+ *         change of its size (one byte each); the two numbers a routine is given (16-bit
+ *         each); how far the map is zoomed (16-bit); the four edges of its port's bounds
+ *         (16-bit each)
+ * answer: what the routine gives, nought where it gives nothing, how far the map is
+ *         zoomed and the column and row the map is centred on afterwards (16-bit each);
+ *         how far into the window object the window whose event is being handled is, or
  *         nought for none (32-bit); how many calls were made (one byte), then the first
  *         NOTED_CALLS of them. A routine called back is noted with which of the three it
  *         is, and the number it was given if it is given one. */
@@ -628,12 +631,15 @@ struct handler_case {
     unsigned char has_repaint;
     unsigned char has_resize;
     i16 number;
+    i16 second_number;
+    i16 zoom;
     i16 bounds[4];
 } __attribute__((packed));
 
 enum { RELAYOUT_HANDLER = 1, REPAINT_HANDLER, RESIZE_HANDLER };
 
-static ColChild child_window;
+static MapWin map_window;
+#define child_window (*(ColChild *)map_window.colchild)
 static struct handler_case handler_given;
 
 static void lay_out_again(void) { note_call(HANDLER_CALLED, 0)->numbers[0] = RELAYOUT_HANDLER; }
@@ -655,7 +661,10 @@ static int read_handler_case(void)
 
     if (!read_exactly(&handler_given, sizeof handler_given))
         return 0;
-    fill_with_pattern(&child_window, sizeof child_window, 44);
+    fill_with_pattern(&map_window, sizeof map_window, 44);
+    map_window.zoom = handler_given.zoom;
+    g_map_center_x = 0;
+    g_map_center_y = 0;
     port->win = (void *)handler_given.surface;
     port->bounds.left = handler_given.bounds[0];
     port->bounds.top = handler_given.bounds[1];
@@ -671,11 +680,15 @@ static int read_handler_case(void)
     return 1;
 }
 
-static void write_handler_answer(void)
+static void write_handler_answer(int result)
 {
     i32 place_in_the_object =
-        g_current_window == 0 ? 0 : (i32)((char *)g_current_window - (char *)&child_window);
+        g_current_window == 0 ? 0 : (i32)((char *)g_current_window - (char *)&map_window);
 
+    write_i16(result);
+    write_i16(map_window.zoom);
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
     write_exactly(&place_in_the_object, sizeof place_in_the_object);
     write_exactly(&calls_made, 1);
     write_exactly(noted, sizeof noted);
@@ -686,9 +699,18 @@ static void write_handler_answer(void)
     { \
         while (read_handler_case()) { \
             routine(__VA_ARGS__); \
-            write_handler_answer(); \
+            write_handler_answer(0); \
         } \
     }
+#define ZOOM_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_handler_case()) \
+            write_handler_answer(routine(&map_window)); \
+    }
+HANDLER_RUNNER(MapWin_Recenter, &map_window, handler_given.number, handler_given.second_number)
+ZOOM_RUNNER(MapWin_ZoomIn)
+ZOOM_RUNNER(MapWin_ZoomOut)
 HANDLER_RUNNER(call_relayout_handler, THE_CHILD_AS_GAME_WINDOW)
 HANDLER_RUNNER(call_repaint_handler, &child_window)
 HANDLER_RUNNER(call_handler_slot_1894, &child_window, handler_given.number)
@@ -1537,6 +1559,9 @@ const struct oracle_runner window_system_runners[] = {
     { "call_repaint_handler", run_call_repaint_handler_cases },
     { "call_handler_slot_1894", run_call_handler_slot_1894_cases },
     { "GameWin_Redraw", run_GameWin_Redraw_cases },
+    { "MapWin_Recenter", run_MapWin_Recenter_cases },
+    { "MapWin_ZoomIn", run_MapWin_ZoomIn_cases },
+    { "MapWin_ZoomOut", run_MapWin_ZoomOut_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

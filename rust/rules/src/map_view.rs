@@ -4,13 +4,20 @@ use crate::arithmetic::{max_int_1040_445d, min_int_1040_4483};
 use crate::game::Game;
 use crate::map::on_map;
 
-/// The first and last columns and rows of the map that are on the screen.
+/// The first and last columns and rows of the map that are on the screen, how many that
+/// is, how large a square is drawn, and the square the view is centred on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapView {
     pub first_column: i16,
     pub last_column: i16,
     pub first_row: i16,
     pub last_row: i16,
+    pub columns: i16,
+    pub rows: i16,
+    pub square_width: i16,
+    pub square_height: i16,
+    pub center_column: i16,
+    pub center_row: i16,
 }
 
 impl MapView {
@@ -19,6 +26,12 @@ impl MapView {
         last_column: 0,
         first_row: 0,
         last_row: 0,
+        columns: 0,
+        rows: 0,
+        square_width: 0,
+        square_height: 0,
+        center_column: 0,
+        center_row: 0,
     };
 }
 
