@@ -13,8 +13,8 @@ use colonization_rules::heap::Heap;
 use colonization_rules::host::Drawing;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::screen_windows::{
-    colony_win_colony_message, colony_win_update_colony, europe_win_europe_message,
-    europe_win_update_europe, ColonyWindow, EuropeWindow, ScreenPicture,
+    colony_win_colony_message, colony_win_update_colony, europe_win_europe_clear_big,
+    europe_win_europe_message, europe_win_update_europe, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::text::TextPool;
 use colonization_rules::window_ref::{Screen, WindowRef};
@@ -241,4 +241,54 @@ fn the_parts_of_the_pictures_shown_match_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// A picture shown at the window's corner, inside it and above and left of it, each of
+/// the four numbers differing from the others; each power, none and a number that is no
+/// power's.
+#[test]
+fn europe_win_europe_clear_big_matches_the_original() {
+    const SHOWN_AT: [[i16; 4]; 3] = [[0, 0, 640, 480], [13, 29, 301, 217], [-7, -19, 100, 90]];
+    const NATIONS: [i16; 6] = [0, 1, 2, 3, -1, 9];
+    const WINDOW_SURFACE: u32 = 0x1234_5678;
+    const PICTURE_SURFACE: u32 = 0x0bad_cafe;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for shown_at in SHOWN_AT {
+        for nation in NATIONS {
+            oracle_input.extend(shown_at.into_iter().flat_map(i16::to_le_bytes));
+            oracle_input.extend(nation.to_le_bytes());
+            oracle_input.extend(WINDOW_SURFACE.to_le_bytes());
+            oracle_input.extend(PICTURE_SURFACE.to_le_bytes());
+
+            let window_port = Port {
+                window: WindowRef(WINDOW_SURFACE),
+                ..Port::default()
+            };
+            let picture = Port {
+                window: WindowRef(PICTURE_SURFACE),
+                ..Port::default()
+            };
+            let [left, top, right, bottom] = shown_at;
+            let screen = ScreenPicture {
+                window_port: &window_port,
+                picture: &picture,
+                shown_at: &Rect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+            };
+            let mut game = Game::blank();
+            set_europe(&mut game, NATION_CURRENT_BEFORE);
+            let mut copies = NotedCopies::default();
+            europe_win_europe_clear_big(&mut game, &mut copies, &EuropeWindow { nation }, &screen);
+            ported_results.extend(&copies.bytes);
+            ported_results.extend(copies.calls_made.to_le_bytes());
+            ported_results.extend(game.current.nation.to_le_bytes());
+        }
+    }
+    assert_matches_original("EuropeWin_EuropeClearBig", &oracle_input, &ported_results);
 }

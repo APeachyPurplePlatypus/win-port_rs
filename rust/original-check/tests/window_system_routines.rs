@@ -33,8 +33,8 @@ use colonization_rules::popup_lists::{
 };
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
-    colony_win_done, colony_win_on_okclick, europe_win_done, europe_win_on_okclick, ColonyWindow,
-    EuropeWindow,
+    colony_win_done, colony_win_on_okclick, europe_win_done, europe_win_europe_show_big,
+    europe_win_on_okclick, ColonyWindow, EuropeWindow,
 };
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, eventwin_set_menu,
@@ -1528,6 +1528,74 @@ fn the_ok_clicks_match_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const NATION_CURRENT_BEFORE_THE_BAND: i16 = 2;
+
+/// A picture shown at the window's corner, inside it and above and left of it, each of
+/// the four numbers differing from the others; each power, none and a number that is no
+/// power's; two windows and two surfaces.
+#[test]
+fn europe_win_europe_show_big_matches_the_original() {
+    const SHOWN_AT: [[i16; 4]; 3] = [[0, 0, 640, 480], [13, 29, 301, 217], [-7, -19, 100, 90]];
+    const NATIONS: [i16; 6] = [0, 1, 2, 3, -1, 9];
+    const WINDOW_AND_SURFACE: [(u32, u32); 2] = [(0x1234_5678, 0x0bad_cafe), (1, 0x7fff_0002)];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for shown_at in SHOWN_AT {
+        for nation in NATIONS {
+            for (window, surface) in WINDOW_AND_SURFACE {
+                oracle_input.extend(shown_at.into_iter().flat_map(i16::to_le_bytes));
+                oracle_input.extend(nation.to_le_bytes());
+                oracle_input.extend(window.to_le_bytes());
+                oracle_input.extend(surface.to_le_bytes());
+
+                let mut game = Game::blank();
+                game.current.nation = NATION_CURRENT_BEFORE_THE_BAND;
+                let mut system = NotingSystem {
+                    calls: Vec::new(),
+                    answer: 0,
+                    letter_width: 0,
+                    desktop: DESKTOPS[0],
+                    pair: (0, 0),
+                };
+                let window_port = Port {
+                    window: WindowRef(surface),
+                    ..Port::default()
+                };
+                let screen = Screen {
+                    window: WindowRef(window),
+                    color_table: FarPointer::NONE,
+                    disabled: 0,
+                };
+                let [left, top, right, bottom] = shown_at;
+                europe_win_europe_show_big(
+                    &mut game,
+                    &mut system,
+                    &EuropeWindow { nation },
+                    &window_port,
+                    &screen,
+                    &Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                );
+                ported_results.extend(game.current.nation.to_le_bytes());
+                ported_results.push(system.calls.len() as u8);
+                let mut noted_bytes = Vec::new();
+                for noted in system.calls.iter().take(NOTED_CALLS) {
+                    extend_with_noted_call(&mut noted_bytes, noted);
+                }
+                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                ported_results.extend(noted_bytes);
+            }
+        }
+    }
+    assert_matches_original("EuropeWin_EuropeShowBig", &oracle_input, &ported_results);
 }
 
 /// Matches the popup scripts of `oracle/groups/window_system.c`.

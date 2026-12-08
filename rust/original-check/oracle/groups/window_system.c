@@ -1015,6 +1015,48 @@ static void click_colony_ok(int number) { ColonyWin_OnOKClick(number); }
 static void run_EuropeWin_OnOKClick_cases(void) { run_ok_click_cases(click_europe_ok); }
 static void run_ColonyWin_OnOKClick_cases(void) { run_ok_click_cases(click_colony_ok); }
 
+/* Where Europe's screen keeps the power it shows is found by closing one: the closing
+ * routine writes there and nowhere else in the screen.
+ * case:   where the picture is shown in the window (left, top, right, bottom); the power
+ *         whose Europe the screen shows; the screen's window and the surface of its port
+ *         (32-bit each) (16-bit unless said)
+ * answer: the power that is current (16-bit); how many calls were made on the system (one
+ *         byte) and the calls */
+static void run_EuropeWin_EuropeShowBig_cases(void)
+{
+    static char screen[SCREEN_OBJECT_BYTES];
+    struct {
+        i16 shown_at[4];
+        i16 nation;
+        far_ref window;
+        far_ref surface;
+    } __attribute__((packed)) band_given;
+    ColChild *child = (ColChild *)screen;
+    int place_shown = 0;
+
+    __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+    EuropeWin_Done((void *)screen);
+    while (screen[place_shown] == UNTOUCHED_BYTE)
+        place_shown++;
+    while (read_exactly(&band_given, sizeof band_given)) {
+        __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+        child->rect.left = band_given.shown_at[0];
+        child->rect.top = band_given.shown_at[1];
+        child->rect.right = band_given.shown_at[2];
+        child->rect.bottom = band_given.shown_at[3];
+        __builtin_memcpy(screen + place_shown, &band_given.nation, sizeof band_given.nation);
+        ((GRPort *)screen)->win = (void *)band_given.surface;
+        ((DialogWin *)(screen + PORT_DIALOG_BASE))->win = (void *)band_given.window;
+        set_europe(2);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        EuropeWin_EuropeShowBig((void *)screen);
+        write_i16(g_cur_nation);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* case:   the window of the map window's dialog and of its drawing port (32-bit each),
  *         the four edges of its frame, and where the part to show starts, across and
  *         down, with its width and height (16-bit each)
@@ -1955,6 +1997,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ShowMapRegion", run_ShowMapRegion_cases },
     { "EuropeWin_OnOKClick", run_EuropeWin_OnOKClick_cases },
     { "ColonyWin_OnOKClick", run_ColonyWin_OnOKClick_cases },
+    { "EuropeWin_EuropeShowBig", run_EuropeWin_EuropeShowBig_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

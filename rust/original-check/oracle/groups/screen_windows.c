@@ -191,11 +191,52 @@ static void show_colony_part(void *shown_on, int x, int y, int width, int height
 }
 
 static void run_EuropeWin_UpdateEurope_cases(void) { run_picture_cases(show_europe_part); }
+
+/* case:   where the picture is shown in the window (left, top, right, bottom); the power
+ *         whose Europe the screen shows; the surface of the window's port and of the
+ *         picture's port (32-bit each) (16-bit unless said)
+ * answer: the surface copied from and the one copied onto (32-bit each); the area copied
+ *         from and the area copied onto; how many copies were made; the power that is
+ *         current */
+static void run_EuropeWin_EuropeClearBig_cases(void)
+{
+    struct {
+        i16 shown_at[4];
+        i16 nation;
+        unsigned int window_surface;
+        unsigned int picture_surface;
+    } __attribute__((packed)) given;
+    ColChild *child = (ColChild *)screen;
+    GRPort *window_port = (GRPort *)screen;
+    GRPort *picture;
+    int place_shown = place_of_what_a_screen_shows(close_europe);
+
+    __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+    show_europe_part(screen, 0, 0, 0, 0);
+    picture = copy_noted.from;
+    while (read_exactly(&given, sizeof given)) {
+        __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+        __builtin_memset(&copy_noted, 0, sizeof copy_noted);
+        child->rect.left = given.shown_at[0];
+        child->rect.top = given.shown_at[1];
+        child->rect.right = given.shown_at[2];
+        child->rect.bottom = given.shown_at[3];
+        __builtin_memcpy(screen + place_shown, &given.nation, sizeof given.nation);
+        window_port->win = (void *)given.window_surface;
+        picture->win = (void *)given.picture_surface;
+        set_europe(2);
+        EuropeWin_EuropeClearBig((void *)screen);
+        write_exactly(&copy_noted.from_surface,
+                      sizeof copy_noted - sizeof copy_noted.from);
+        write_i16(g_cur_nation);
+    }
+}
 static void run_ColonyWin_UpdateColony_cases(void) { run_picture_cases(show_colony_part); }
 
 const struct oracle_runner screen_windows_runners[] = {
     { "ColonyWin_UpdateColony", run_ColonyWin_UpdateColony_cases },
     { "EuropeWin_UpdateEurope", run_EuropeWin_UpdateEurope_cases },
+    { "EuropeWin_EuropeClearBig", run_EuropeWin_EuropeClearBig_cases },
     { "ColonyWin_ColonyMessage", run_ColonyWin_ColonyMessage_cases },
     { "EuropeWin_EuropeMessage", run_EuropeWin_EuropeMessage_cases },
 };
