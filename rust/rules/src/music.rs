@@ -43,3 +43,13 @@ pub fn music_by_number(number: i16) -> i16 {
         _ => TUNE_FOR_ANY_OTHER_NUMBER,
     }
 }
+
+/// The original's `LoadTray`: notes that the game's own disc is in the drive.
+pub fn load_tray(game: &mut Game) {
+    game.is_game_disc_in_drive = true;
+}
+
+/// The original's `soundQueue`: whether the game's own disc was noted to be in the drive.
+pub fn sound_queue(game: &Game) -> i16 {
+    i16::from(game.is_game_disc_in_drive)
+}

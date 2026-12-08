@@ -29,8 +29,25 @@ static void run_AddMultiIcon_cases(void)
     }
 }
 
+/* Before each case the row holds its pattern.
+ * case: how many entries the row has (16-bit)
+ * answer: the row's bytes and how many entries it has afterwards (16-bit) */
+static void run_ResetMultiIcon_cases(void)
+{
+    i16 entry_count;
+
+    while (read_exactly(&entry_count, sizeof entry_count)) {
+        fill_with_pattern(&g_row, sizeof g_row, ROW_PATTERN_SALT);
+        g_row_count = entry_count;
+        ResetMultiIcon();
+        write_exactly(&g_row, sizeof g_row);
+        write_i16(g_row_count);
+    }
+}
+
 const struct oracle_runner production_row_runners[] = {
     { "AddMultiIcon", run_AddMultiIcon_cases },
+    { "ResetMultiIcon", run_ResetMultiIcon_cases },
 };
 const unsigned production_row_runner_count =
     sizeof production_row_runners / sizeof production_row_runners[0];

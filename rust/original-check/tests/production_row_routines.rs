@@ -1,6 +1,8 @@
 //! The row of goods pictures the colony window puts together grows as in the original.
 
-use colonization_rules::production_row::{add_multi_icon, ProductionRow, MOST_ROW_ENTRIES};
+use colonization_rules::production_row::{
+    add_multi_icon, reset_multi_icon, ProductionRow, MOST_ROW_ENTRIES,
+};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// Matches `oracle/groups/production_row.c`.
@@ -79,4 +81,19 @@ fn an_entry_with_nothing_to_draw_is_left_out_of_a_full_row() {
     let mut row = patterned_row(MOST_ROW_ENTRIES as i16);
     add_multi_icon(&mut row, 1, 0, 0);
     assert_eq!(row, patterned_row(MOST_ROW_ENTRIES as i16));
+}
+
+/// A row with no entries, some, all nine, and counts no row should have.
+#[test]
+fn reset_multi_icon_matches_the_original() {
+    const ENTRY_COUNTS: [i16; 7] = [0, 1, 5, 9, 10, -1, 0x1234];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for entry_count in ENTRY_COUNTS {
+        oracle_input.extend(entry_count.to_le_bytes());
+        let mut row = patterned_row(entry_count);
+        reset_multi_icon(&mut row);
+        extend_with_row(&mut ported_results, &row);
+    }
+    assert_matches_original("ResetMultiIcon", &oracle_input, &ported_results);
 }

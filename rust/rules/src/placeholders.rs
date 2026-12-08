@@ -1,6 +1,8 @@
 //! Routines of the original that do nothing. Most stand where a window or a control could
 //! have had a handler of its own.
 
+use crate::game::Game;
+
 /// The original's `empty_1008_1572`: does nothing.
 pub fn empty_1008_1572() {}
 
@@ -234,6 +236,21 @@ pub fn move_cursor(_unused: i16) {}
 
 /// The original's `MiniWin_ChangeScale`: does nothing with the scale it is given.
 pub fn mini_win_change_scale(_unused: i16) {}
+
+/// The original's `mode_dispatch`: calls the routine for the colony screen's mode, each of
+/// which does nothing. A mode above two has no routine.
+pub fn mode_dispatch(game: &Game) {
+    match game.colony_mode {
+        2 => empty_1010_e129(),
+        1 => empty_1010_e0f1(),
+        0 => empty_1010_e137(),
+        _ => {}
+    }
+}
+
+/// The original's `scale_pair_by_4`: multiplies each of its two numbers by four and keeps
+/// neither result.
+pub fn scale_pair_by_4(_first: i16, _second: i16) {}
 
 /// The original's `europe_select_unit`: does nothing.
 pub fn europe_select_unit() {}

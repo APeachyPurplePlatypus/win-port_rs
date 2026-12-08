@@ -1,9 +1,11 @@
 //! What the game's child windows (the map, a colony, Europe) keep besides their picture.
 
 use crate::map_view::MapView;
+use crate::nation::NationTable;
 use crate::text::{
     say_bucks, strings, terminated_text, write_decimal, TextPool, LONGEST_NUMBER_BYTES,
 };
+use crate::treasury::check_gold;
 
 pub const OWN_MESSAGE_BYTES: usize = 0xa0;
 const TERMINATOR: u8 = 0;
@@ -227,4 +229,32 @@ pub fn col_child_get_message_colors(kind: i16) -> MessageColors {
         first,
         second: SECOND_OF_EVERY_KIND,
     }
+}
+
+/// The original's `ColChild_AddLongToMessage`: adds a 32-bit number in decimal digits to
+/// the message, and a space after it.
+pub fn col_child_add_long_to_message(message: &mut OwnMessage, number: i32) {
+    let mut number_bytes = [0; LONGEST_NUMBER_BYTES];
+    let digits = write_decimal(number, &mut number_bytes);
+    col_child_add_string_to_message(message, digits);
+}
+
+/// The original's `ColChild_AddMyBucksToMessage`: adds the gold a power has to the
+/// message, and a space after it.
+pub fn col_child_add_my_bucks_to_message(
+    message: &mut OwnMessage,
+    nations: &NationTable,
+    nation: i16,
+) {
+    col_child_add_bucks_to_message(message, check_gold(nations, nation));
+}
+
+/// The original's `ColChild_CancelIfActive`: cancels the message when one is showing, and
+/// says whether it did.
+pub fn col_child_cancel_if_active(message: &mut OwnMessage) -> i16 {
+    if !message.is_active {
+        return 0;
+    }
+    col_child_cancel_message(message, 0);
+    1
 }

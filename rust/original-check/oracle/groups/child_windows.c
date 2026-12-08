@@ -138,6 +138,47 @@ static void run_ColChild_AddBucksToMessage_cases(void)
     }
 }
 
+/* case: a message case, then the number to add (32-bit)
+ * answer: as for a message case */
+static void run_ColChild_AddLongToMessage_cases(void)
+{
+    long number;
+
+    while (read_message_case() && read_exactly(&number, sizeof number)) {
+        ColChild_AddLongToMessage(&window, number);
+        write_message();
+    }
+}
+
+/* case: a message case, whose number is the power; then the gold of each of the four
+ *       powers (32-bit each)
+ * answer: as for a message case */
+static void run_ColChild_AddMyBucksToMessage_cases(void)
+{
+    long gold[EUROPEAN_NATION_COUNT];
+    int nation;
+
+    while (read_message_case() && read_exactly(gold, sizeof gold)) {
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            g_nations[nation].gold = gold[nation];
+        ColChild_AddMyBucksToMessage(&window, given.number);
+        write_message();
+    }
+}
+
+/* case: a message case
+ * answer: as for a message case, then what the routine gives (16-bit) */
+static void run_ColChild_CancelIfActive_cases(void)
+{
+    int cancelled;
+
+    while (read_message_case()) {
+        cancelled = ColChild_CancelIfActive(&window);
+        write_message();
+        write_i16(cancelled);
+    }
+}
+
 #define NOT_WRITTEN 0x5a5a
 
 /* case: the kind of message (16-bit)
@@ -210,6 +251,9 @@ const struct oracle_runner child_windows_runners[] = {
     { "ColChild_AddToMessage", run_ColChild_AddToMessage_cases },
     { "ColChild_AddBucksToMessage", run_ColChild_AddBucksToMessage_cases },
     { "ColChild_GetMessageColors", run_ColChild_GetMessageColors_cases },
+    { "ColChild_AddLongToMessage", run_ColChild_AddLongToMessage_cases },
+    { "ColChild_AddMyBucksToMessage", run_ColChild_AddMyBucksToMessage_cases },
+    { "ColChild_CancelIfActive", run_ColChild_CancelIfActive_cases },
     { "MapWin_WinPos2MapPos", run_MapWin_WinPos2MapPos_cases },
     { "MapWin_GetZoom", run_MapWin_GetZoom_cases },
     { "MapWin_TileSize", run_MapWin_TileSize_cases },

@@ -1,2 +1,4 @@
 GamePrefs_GetWindow
 GamePrefs_RegisterWindow
+GamePrefs_WindowArea
+GamePrefs_WindowState

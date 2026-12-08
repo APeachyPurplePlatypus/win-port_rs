@@ -855,6 +855,31 @@ static void run_europe_select_unit_cases(void)
     }
 }
 
+__attribute__((weak)) unsigned char g_colony_mode;
+
+/* case: the colony screen's mode, then a number not used (16-bit each)
+ * answer: one byte of truth, once the routine has come back */
+static void run_mode_dispatch_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        g_colony_mode = (unsigned char)numbers[0];
+        mode_dispatch();
+        write_truth(1);
+    }
+}
+
+static void run_scale_pair_by_4_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        scale_pair_by_4(numbers[0], numbers[1]);
+        write_truth(1);
+    }
+}
+
 static void run_move_cursor_cases(void)
 {
     i16 numbers[2];
@@ -954,6 +979,8 @@ const struct oracle_runner placeholders_runners[] = {
     { "empty_1010_bf37", run_empty_1010_bf37_cases },
     { "empty_1038_af7e", run_empty_1038_af7e_cases },
     { "europe_select_unit", run_europe_select_unit_cases },
+    { "scale_pair_by_4", run_scale_pair_by_4_cases },
+    { "mode_dispatch", run_mode_dispatch_cases },
     { "move_cursor", run_move_cursor_cases },
     { "MiniWin_ChangeScale", run_MiniWin_ChangeScale_cases },
 };
