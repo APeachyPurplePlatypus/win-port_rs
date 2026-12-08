@@ -1341,6 +1341,220 @@ static void run_compute_yield_cases(void)
     }
 }
 
+extern void compute_colony_yield(void);
+
+#define BUILDING_COUNT 42
+#define BUILDING_JOB_COUNT 19
+#define LAST_TRIBE 7
+#define TALLIED_GOODS_COUNT 20
+#define PRODUCTION_BEFORE 400
+#define CONSUMPTION_BEFORE 100
+#define DEFICIT_BEFORE 200
+#define SHORTFALL_BEFORE 300
+#define BYTE_BEFORE 0x77
+
+struct production_case {
+    Colony colony;
+    unsigned char nation_flags;
+    signed char tax;
+    unsigned char father_bits[FATHER_BYTES];
+    signed char control;
+    unsigned char difficulty;
+    TribeName last_tribe_words;
+    struct {
+        signed char greater_building;
+        signed char upkeep;
+    } buildings[BUILDING_COUNT];
+    signed char building_of_job[BUILDING_JOB_COUNT];
+    i16 scenery_seed;
+    i16 bonus_resource;
+    i16 yield_modulus;
+} __attribute__((packed));
+
+static void write_production_tally(const int *tally)
+{
+    int goods;
+
+    for (goods = 0; goods < TALLIED_GOODS_COUNT; goods++)
+        write_i16(tally[goods]);
+}
+
+/* Colony CURRENT_COLONY is current. The facts about the kinds of terrain hold their
+ * pattern, each byte reduced modulo the case's modulus. There are no settlements. Before
+ * each case entry N of what is made holds PRODUCTION_BEFORE + N, and likewise what is used,
+ * the deficits and the shortfalls; the bytes the routine keeps hold BYTE_BEFORE.
+ * case: a surroundings case, its three numbers not used; then a struct production_case:
+ *       the colony's record; its nation's flags, tax rate, founding fathers and control;
+ *       the difficulty; the last tribe's words; for each building the building it is built
+ *       up into and its upkeep; the building of each job; the scenery seed, the bonus
+ *       resource of every kind of terrain and the modulus
+ * answer: what is made, what is used, the deficits and the shortfalls, twenty numbers each
+ *         (16-bit); then the food and the other goods of the colony's square, how much of
+ *         those goods, the fishermen's catch, the rolls counted and the bells the press
+ *         adds (one byte each) */
+static void run_compute_colony_yield_cases(void)
+{
+    struct surroundings_case surroundings;
+    struct production_case given;
+    Nation *owner;
+    int position;
+
+    while (read_surroundings_case(&surroundings) && read_exactly(&given, sizeof given)) {
+        g_colonies[CURRENT_COLONY] = given.colony;
+        g_cur_colony_rec = &g_colonies[CURRENT_COLONY];
+        g_cur_colony_idx = CURRENT_COLONY;
+        owner = &g_nations[given.colony.nation];
+        owner->flags = given.nation_flags;
+        owner->tax = given.tax;
+        __builtin_memcpy(owner->father_bits, given.father_bits, FATHER_BYTES);
+        g_nation_text[given.colony.nation].control = given.control;
+        g_game.difficulty = given.difficulty;
+        g_game.settlement_count = 0;
+        g_tribe[LAST_TRIBE] = given.last_tribe_words;
+        for (position = 0; position < BUILDING_COUNT; position++) {
+            g_buildings[position].next_level = given.buildings[position].greater_building;
+            g_buildings[position].upkeep = given.buildings[position].upkeep;
+        }
+        for (position = 0; position < BUILDING_JOB_COUNT; position++)
+            g_building_of_job[position] = given.building_of_job[position];
+        fill_with_pattern(g_terrain_rows, TERRAIN_FACTS_BYTES, TERRAIN_FACTS_PATTERN_SALT);
+        for (position = 0; position < TERRAIN_FACTS_BYTES; position++)
+            ((unsigned char *)g_terrain_rows)[position] %= given.yield_modulus;
+        for (position = 0; position < TERRAIN_BONUS_COUNT; position++)
+            g_terrain_bonus[position] = given.bonus_resource;
+        g_scenery_seed = given.scenery_seed;
+        for (position = 0; position < TALLIED_GOODS_COUNT; position++) {
+            g_prod[position] = PRODUCTION_BEFORE + position;
+            g_consumption[position] = CONSUMPTION_BEFORE + position;
+            g_deficit[position] = DEFICIT_BEFORE + position;
+            g_shortfall[position] = SHORTFALL_BEFORE + position;
+        }
+        g_center_food = BYTE_BEFORE;
+        g_center_kind = BYTE_BEFORE;
+        g_center_amount = BYTE_BEFORE;
+        g_fish_food = BYTE_BEFORE;
+        g_depletion_rolls = BYTE_BEFORE;
+        g_bells_extra = BYTE_BEFORE;
+        compute_colony_yield();
+        write_production_tally(g_prod);
+        write_production_tally(g_consumption);
+        write_production_tally(g_deficit);
+        write_production_tally(g_shortfall);
+        write_exactly(&g_center_food, 1);
+        write_exactly(&g_center_kind, 1);
+        write_exactly(&g_center_amount, 1);
+        write_exactly(&g_fish_food, 1);
+        write_exactly(&g_depletion_rolls, 1);
+        write_exactly(&g_bells_extra, 1);
+    }
+}
+
+extern int village_bribe(int settlement, int nation, int x, int y);
+extern int buy_this(int kind, int nation, int x, int y);
+
+#define BRIBE_SETTLEMENT_COUNT 3
+#define BRIBE_TRIBE_COUNT 8
+#define BRIBE_TRIBE_PATTERN_SALT 331
+#define BRIBE_LEVEL_COUNT 4
+#define BRIBE_ANGER_STEP 25
+
+struct bribe_case {
+    Settlement settlements[BRIBE_SETTLEMENT_COUNT];
+    i16 settlement_count;
+    i16 settlement;
+    i16 turn_nation;
+    i16 anger;
+    i16 scenery_seed;
+    i16 bonus_resource;
+    unsigned char level;
+    unsigned char land_sales;
+    unsigned char difficulty;
+    signed char control;
+    unsigned char population;
+    unsigned char father_bits[FATHER_BYTES];
+    unsigned char unused;
+};
+
+/* The tribes hold their pattern; then tribe N has the case's level plus N, modulo
+ * BRIBE_LEVEL_COUNT, the case's land sold plus N, and the case's anger plus N times
+ * BRIBE_ANGER_STEP with the nation whose turn it is. Before each case settlement
+ * SETTLEMENT_RECORD_BEFORE and tribe TRIBE_BEFORE are current.
+ * case: a surroundings case: the column, the row, the nation; then a struct bribe_case:
+ *       the first settlements' records; how many settlements there are, the settlement
+ *       asked about, the nation whose turn it is, the tribes' anger with it, the scenery
+ *       seed and the bonus resource of every kind of terrain (16-bit each); the tribes'
+ *       level and land sold, the difficulty, who controls the nation, its population (one
+ *       byte each), its founding fathers (four bytes) and one byte not used
+ * answer: the routine's result, the settlement and the tribe made current (16-bit each) */
+static int read_bribe_case(struct surroundings_case *surroundings, struct bribe_case *given)
+{
+    int nation;
+    int index;
+
+    if (!(read_surroundings_case(surroundings) && read_exactly(given, sizeof *given)))
+        return 0;
+    nation = surroundings->arguments[2];
+    fill_with_pattern(g_tribes, BRIBE_TRIBE_COUNT * sizeof(Tribe), BRIBE_TRIBE_PATTERN_SALT);
+    for (index = 0; index < BRIBE_TRIBE_COUNT; index++) {
+        g_tribes[index].level = (given->level + index) % BRIBE_LEVEL_COUNT;
+        g_tribes[index].count = given->land_sales + index;
+        g_tribes[index].anger[given->turn_nation] = given->anger + index * BRIBE_ANGER_STEP;
+    }
+    for (index = 0; index < BRIBE_SETTLEMENT_COUNT; index++)
+        g_settlements[index] = given->settlements[index];
+    g_game.settlement_count = given->settlement_count;
+    g_game.turn_nation = given->turn_nation;
+    g_game.difficulty = given->difficulty;
+    g_nation_text[nation].control = given->control;
+    g_nation_population[nation] = given->population;
+    __builtin_memcpy(g_nations[nation].father_bits, given->father_bits, FATHER_BYTES);
+    g_scenery_seed = given->scenery_seed;
+    for (index = 0; index < TERRAIN_BONUS_COUNT; index++)
+        g_terrain_bonus[index] = given->bonus_resource;
+    g_cur_settlement = NOT_SET;
+    g_cur_settlement_rec = &g_settlements[SETTLEMENT_RECORD_BEFORE];
+    g_cur_tribe = TRIBE_BEFORE;
+    g_cur_tribe_rec = &g_tribes[TRIBE_BEFORE];
+    return 1;
+}
+
+static void run_village_bribe_cases(void)
+{
+    struct surroundings_case surroundings;
+    struct bribe_case given;
+
+    while (read_bribe_case(&surroundings, &given)) {
+        write_i16(village_bribe(given.settlement, surroundings.arguments[2],
+                                surroundings.arguments[0], surroundings.arguments[1]));
+        write_i16(g_cur_settlement_rec - g_settlements);
+        write_i16(g_cur_tribe);
+    }
+}
+
+/* case: a bribe case, as for village_bribe, then the nation's gold (32-bit)
+ * answer: the routine's result (one byte), the nation's gold (32-bit), the land each tribe
+ *         has sold (one byte each), then the small map's features */
+static void run_buy_this_cases(void)
+{
+    struct surroundings_case surroundings;
+    struct bribe_case given;
+    i32 gold;
+    int nation;
+    int index;
+
+    while (read_bribe_case(&surroundings, &given) && read_exactly(&gold, sizeof gold)) {
+        nation = surroundings.arguments[2];
+        g_nations[nation].gold = gold;
+        write_truth(buy_this(given.settlement, nation, surroundings.arguments[0],
+                             surroundings.arguments[1]));
+        gold = g_nations[nation].gold;
+        write_exactly(&gold, sizeof gold);
+        for (index = 0; index < BRIBE_TRIBE_COUNT; index++)
+            write_exactly(&g_tribes[index].count, 1);
+        write_exactly(planes[1], SMALL_MAP_BYTES);
+    }
+}
+
 /* case: a field case: the column, the row, one number not used
  * answer: the routine's result (one byte) */
 static void run_get_field_cases(void)
@@ -1666,6 +1880,9 @@ const struct oracle_runner map_planes_runners[] = {
     { "get_valid_square", run_get_valid_square_cases },
     { "get_yield_type", run_get_yield_type_cases },
     { "compute_yield", run_compute_yield_cases },
+    { "compute_colony_yield", run_compute_colony_yield_cases },
+    { "village_bribe", run_village_bribe_cases },
+    { "buy_this", run_buy_this_cases },
     { "get_valid_square_2", run_get_valid_square_2_cases },
     { "square_ok", run_square_ok_cases },
     { "scan_for_one_terrain", run_scan_for_one_terrain_cases },

@@ -6,6 +6,7 @@ use colonization_rules::colony_fields::{
     colonist_find, colony_owns_tile, get_field, get_indian, set_indian,
 };
 use colonization_rules::colony_people::get_yield_type;
+use colonization_rules::colony_production::compute_colony_yield;
 use colonization_rules::construction::{
     count_eligible_builds, eligible_to_build, nth_eligible_build, try_to_build,
 };
@@ -38,7 +39,7 @@ use colonization_rules::stack::stack_check;
 use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
 use colonization_rules::unit_facts::get_unit_region;
 use colonization_rules::unit_removal::{blow_fake_unit, delete_unit, kill_stack};
-use colonization_rules::village::create_village;
+use colonization_rules::village::{buy_this, create_village, village_bribe};
 use colonization_rules::voyage::{get_voyage_delay, set_course_for_europe};
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -3662,4 +3663,613 @@ fn compute_yield_matches_the_original() {
         ported_results.push(game.depletion_rolls);
     }
     assert_matches_original("compute_yield", &oracle_input, &ported_results);
+}
+
+/// A colony with its surroundings, its nation and the tables its production is read from.
+struct ProductionCase {
+    steps: StepTables,
+    terrain: [u8; SMALL_MAP_BYTES],
+    features: [u8; SMALL_MAP_BYTES],
+    colony: [u8; ProductionCase::COLONY_BYTES],
+    nation_flags: u8,
+    tax: i8,
+    father_bits: [u8; 4],
+    control: u8,
+    difficulty: u8,
+    last_tribe_adjective_high_byte: u8,
+    upkeep: fn(usize) -> i8,
+    scenery_seed: i16,
+    bonus_resource: i16,
+    yield_modulus: i16,
+}
+
+impl ProductionCase {
+    const COLONY_BYTES: usize = 202;
+    const BUILDING_COUNT: usize = 42;
+    const BUILDING_JOB_COUNT: usize = 19;
+    const BUILDINGS_IN_A_LINE: usize = 3;
+    const NO_BUILDING: i8 = -1;
+    const FIRST_JOB_IN_A_BUILDING: usize = 9;
+    const LAST_TRIBE: usize = 7;
+    const TRIBE_WORDS_BYTES: usize = 6;
+    const TRIBE_ADJECTIVE_HIGH_BYTE_OFFSET: usize = 3;
+    const TERRAIN_FACTS_PATTERN_SALT: usize = 293;
+    const TALLIED_GOODS_COUNT: usize = 20;
+    const PRODUCTION_BEFORE: i16 = 400;
+    const CONSUMPTION_BEFORE: i16 = 100;
+    const DEFICIT_BEFORE: i16 = 200;
+    const SHORTFALL_BEFORE: i16 = 300;
+    const BYTE_BEFORE: u8 = 0x77;
+
+    /// The buildings come in lines of three, each built up into the next.
+    fn greater_building(building: usize) -> i8 {
+        if building % Self::BUILDINGS_IN_A_LINE == Self::BUILDINGS_IN_A_LINE - 1 {
+            Self::NO_BUILDING
+        } else {
+            building as i8 + 1
+        }
+    }
+
+    /// The jobs done in a building each have a line of their own; the others have none.
+    fn building_of_job(job: usize) -> i8 {
+        if job < Self::FIRST_JOB_IN_A_BUILDING {
+            Self::NO_BUILDING
+        } else {
+            ((job - Self::FIRST_JOB_IN_A_BUILDING + 1) * Self::BUILDINGS_IN_A_LINE) as i8
+        }
+    }
+
+    fn tally_before(first: i16) -> [i16; Self::TALLIED_GOODS_COUNT] {
+        std::array::from_fn(|goods| first + goods as i16)
+    }
+
+    fn nation(&self) -> usize {
+        const COLONY_NATION_OFFSET: usize = 26;
+
+        usize::from(self.colony[COLONY_NATION_OFFSET])
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        const NOT_USED: [i16; 3] = [0; 3];
+
+        let mut input = Vec::new();
+        let step_bytes = |steps: &[i8]| steps.iter().map(|step| *step as u8).collect::<Vec<u8>>();
+        input.extend(step_bytes(&self.steps.column_steps));
+        input.extend(step_bytes(&self.steps.row_steps));
+        input.extend(step_bytes(&self.steps.field_column_steps));
+        input.extend(step_bytes(&self.steps.field_row_steps));
+        input.extend(self.terrain);
+        input.extend(self.features);
+        input.extend(small_map_continents());
+        extend_with_i16s(&mut input, &NOT_USED);
+
+        input.extend(self.colony);
+        input.push(self.nation_flags);
+        input.push(self.tax as u8);
+        input.extend(self.father_bits);
+        input.push(self.control);
+        input.push(self.difficulty);
+        let mut last_tribe_words = [0; Self::TRIBE_WORDS_BYTES];
+        last_tribe_words[Self::TRIBE_ADJECTIVE_HIGH_BYTE_OFFSET] =
+            self.last_tribe_adjective_high_byte;
+        input.extend(last_tribe_words);
+        for building in 0..Self::BUILDING_COUNT {
+            input.push(Self::greater_building(building) as u8);
+            input.push((self.upkeep)(building) as u8);
+        }
+        input.extend((0..Self::BUILDING_JOB_COUNT).map(|job| Self::building_of_job(job) as u8));
+        extend_with_i16s(
+            &mut input,
+            &[self.scenery_seed, self.bonus_resource, self.yield_modulus],
+        );
+        input
+    }
+
+    fn game(&self) -> Game {
+        const NATION_FLAGS_OFFSET: usize = 0;
+        const NATION_TAX_OFFSET: usize = 1;
+        const NATION_TEXT_CONTROL_OFFSET: usize = 49;
+        const HEADER_DIFFICULTY_OFFSET: usize = 38;
+        const BUILDING_GREATER_OFFSET: usize = 4;
+        const BUILDING_UPKEEP_OFFSET: usize = 9;
+
+        let mut game = game_with_small_map();
+        game.map.terrain[..SMALL_MAP_BYTES].copy_from_slice(&self.terrain);
+        game.map.features[..SMALL_MAP_BYTES].copy_from_slice(&self.features);
+        game.steps = self.steps;
+        game.colonies[CURRENT_COLONY].0 = self.colony;
+        game.current.colony_record = CURRENT_COLONY;
+        game.current.colony_requested = CURRENT_COLONY as i16;
+
+        let nation = self.nation();
+        game.nations[nation].0[NATION_FLAGS_OFFSET] = self.nation_flags;
+        game.nations[nation].0[NATION_TAX_OFFSET] = self.tax as u8;
+        game.nations[nation].0[NATION_FATHER_BITS_OFFSET..][..4].copy_from_slice(&self.father_bits);
+        game.nation_texts[nation].0[NATION_TEXT_CONTROL_OFFSET] = self.control;
+        game.header.0[HEADER_DIFFICULTY_OFFSET] = self.difficulty;
+        game.tribe_words[Self::LAST_TRIBE].0[Self::TRIBE_ADJECTIVE_HIGH_BYTE_OFFSET] =
+            self.last_tribe_adjective_high_byte;
+        let lined_buildings = game.buildings.iter_mut().take(Self::BUILDING_COUNT);
+        for (building, facts) in lined_buildings.enumerate() {
+            facts.0[BUILDING_GREATER_OFFSET] = Self::greater_building(building) as u8;
+            facts.0[BUILDING_UPKEEP_OFFSET] = (self.upkeep)(building) as u8;
+        }
+        for (job, building) in game.building_of_job.iter_mut().enumerate() {
+            *building = Self::building_of_job(job) as u8;
+        }
+        for (kind, facts) in game.terrain_facts.iter_mut().enumerate() {
+            for (offset, byte) in facts.0.iter_mut().enumerate() {
+                let patterned = pattern_byte(kind * 16 + offset, Self::TERRAIN_FACTS_PATTERN_SALT);
+                *byte = (i16::from(patterned) % self.yield_modulus) as u8;
+            }
+        }
+        game.terrain_bonuses = [self.bonus_resource; 32];
+        game.scenery_seed = self.scenery_seed;
+
+        game.cash_flow.production = Self::tally_before(Self::PRODUCTION_BEFORE);
+        game.cash_flow.consumption = Self::tally_before(Self::CONSUMPTION_BEFORE);
+        game.cash_flow.deficit = Self::tally_before(Self::DEFICIT_BEFORE);
+        game.cash_flow.shortfall = Self::tally_before(Self::SHORTFALL_BEFORE);
+        game.center_food = Self::BYTE_BEFORE;
+        game.center_goods = Self::BYTE_BEFORE as i8;
+        game.center_amount = Self::BYTE_BEFORE as i8;
+        game.fish_food = Self::BYTE_BEFORE;
+        game.depletion_rolls = Self::BYTE_BEFORE;
+        game.bells_extra = Self::BYTE_BEFORE;
+        game
+    }
+
+    fn answer_of(game: &Game) -> Vec<u8> {
+        let mut answer = Vec::new();
+        let cash_flow = &game.cash_flow;
+        for tally in [
+            &cash_flow.production,
+            &cash_flow.consumption,
+            &cash_flow.deficit,
+            &cash_flow.shortfall,
+        ] {
+            extend_with_i16s(&mut answer, tally);
+        }
+        answer.extend([
+            game.center_food,
+            game.center_goods as u8,
+            game.center_amount as u8,
+            game.fish_food,
+            game.depletion_rolls,
+            game.bells_extra,
+        ]);
+        answer
+    }
+}
+
+fn upkeep_by_level(building: usize) -> i8 {
+    [0, 5, -5][building % ProductionCase::BUILDINGS_IN_A_LINE]
+}
+
+fn upkeep_everywhere(_building: usize) -> i8 {
+    10
+}
+
+/// The record of a colony whose first people work fields at outdoor jobs and whose other
+/// people have jobs done in buildings, or none.
+fn colony_at_work(shuffler: &mut Shuffler, population: i8) -> [u8; ProductionCase::COLONY_BYTES] {
+    const COLONY_PATTERN_SALT: usize = 311;
+    const COLONY_NATION_OFFSET: usize = 26;
+    const COLONY_STATUS_OFFSET: usize = 28;
+    const COLONY_POPULATION_OFFSET: usize = 31;
+    const COLONY_JOBS_OFFSET: usize = 32;
+    const COLONY_SPECIALTIES_OFFSET: usize = 64;
+    const COLONY_BUILDING_BITS_OFFSET: usize = 132;
+    const COLONY_BUILDING_BYTES: usize = 6;
+    const COLONY_WAREHOUSE_LEVEL_OFFSET: usize = 149;
+    const COLONY_STOCK_OFFSET: usize = 154;
+    const COLONY_BELLS_OFFSET: usize = 194;
+    const COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
+    const HORSES: usize = 8;
+    const STOCKED_GOODS_COUNT: usize = 16;
+    const PEOPLE_WITH_A_JOB_OF_THEIR_OWN: usize = 32;
+    const NOBODY: i8 = -1;
+
+    const COLONY_SQUARES: [(u8, u8); 2] = [(3, 3), (4, 4)];
+    const STATUSES: [u8; 5] = [0, 0x02, 0x04, 0x06, 0xf9];
+    const OUTDOOR_JOBS: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 0, 6];
+    const OTHER_JOBS: [u8; 14] = [9, 10, 11, 12, 13, 14, 15, 16, 17, 17, 16, 13, 0, 200];
+    const OTHER_SPECIALTIES: [u8; 5] = [25, 26, 27, 19, 0];
+    const BUILDING_BYTES: [u8; 5] = [0x00, 0xff, 0x6d, 0x92, 0x40];
+    const STOCKS: [i16; 5] = [0, 5, 50, 300, -4];
+    const HERDS: [i16; 14] = [-5, 0, 1, 2, 25, 26, 50, 51, 99, 100, 150, 250, 301, 32_000];
+    const BELLS: [(i32, i32); 5] = [(0, 0), (50, 100), (100, 100), (10, 200), (300, 200)];
+
+    let mut colony: [u8; ProductionCase::COLONY_BYTES] =
+        std::array::from_fn(|position| pattern_byte(position, COLONY_PATTERN_SALT));
+    let (x, y) = shuffler.pick(&COLONY_SQUARES);
+    colony[PLACE_X_OFFSET] = x;
+    colony[PLACE_Y_OFFSET] = y;
+    colony[COLONY_NATION_OFFSET] = shuffler.pick(&[0, 1, 2, 3]);
+    colony[COLONY_STATUS_OFFSET] = shuffler.pick(&STATUSES);
+    colony[COLONY_POPULATION_OFFSET] = population as u8;
+
+    let people = usize::try_from(population).unwrap_or(0);
+    let mut field_workers = 0;
+    for field in 0..FIELD_COUNT {
+        let is_worked = field_workers < people && shuffler.next().is_multiple_of(2);
+        colony[COLONY_WORKPLACES_OFFSET + field] = if is_worked {
+            field_workers += 1;
+            (field_workers - 1) as u8
+        } else {
+            NOBODY as u8
+        };
+    }
+    for person in 0..PEOPLE_WITH_A_JOB_OF_THEIR_OWN {
+        let job = if person < field_workers {
+            shuffler.pick(&OUTDOOR_JOBS)
+        } else {
+            shuffler.pick(&OTHER_JOBS)
+        };
+        let is_expert = shuffler.next().is_multiple_of(3);
+        colony[COLONY_JOBS_OFFSET + person] = job;
+        colony[COLONY_SPECIALTIES_OFFSET + person] = if is_expert {
+            job
+        } else {
+            shuffler.pick(&OTHER_SPECIALTIES)
+        };
+    }
+    for byte in 0..COLONY_BUILDING_BYTES {
+        colony[COLONY_BUILDING_BITS_OFFSET + byte] = shuffler.pick(&BUILDING_BYTES);
+    }
+    colony[COLONY_WAREHOUSE_LEVEL_OFFSET] = shuffler.pick(&[0, 1, 2]);
+    for goods in 0..STOCKED_GOODS_COUNT {
+        let stock = if goods == HORSES {
+            shuffler.pick(&HERDS)
+        } else {
+            shuffler.pick(&STOCKS)
+        };
+        colony[COLONY_STOCK_OFFSET + goods * 2..][..2].copy_from_slice(&stock.to_le_bytes());
+    }
+    let (bells, bells_for_full_support) = shuffler.pick(&BELLS);
+    colony[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&bells.to_le_bytes());
+    colony[COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET..][..4]
+        .copy_from_slice(&bells_for_full_support.to_le_bytes());
+    colony
+}
+
+/// Eight thousand colonies' turns: on both squares that keep every field on the small map,
+/// over terrain of every kind with and without rivers, roads, plowing and mined-out ground,
+/// with nobody, one, a few, many and more people than have a job of their own, some working
+/// fields at outdoor jobs as experts, servants, criminals, converts and others, the rest at
+/// the jobs done in buildings, at an outdoor job without a field and at a number that is no
+/// job; with every mix of buildings, three levels of warehouse, herds that cannot breed,
+/// that breed with and without stables and that outgrow the warehouse, stocks that cover
+/// what is used and that do not, rebels of every mark, each nation led by a person or the
+/// computer at every level of difficulty, with and without Thomas Jefferson, Thomas Paine
+/// and the other fathers, taxed nothing, a little and a lot, with each bonus resource, and
+/// with terrain that yields nothing, little, more, and (for small colonies) more than a
+/// signed byte holds.
+///
+/// Left out: colonies whose fields lie off the map, people working a field at a job done in
+/// a building, a nation past the four powers and a difficulty past the hardest, all of
+/// which the routines beneath refuse; a negative tax rate and bells past what 16 bits hold
+/// once multiplied by the tax rate, where the original's 16-bit product differs from the
+/// oracle's; and big colonies on the richest terrain, whose production of one kind of goods
+/// would pass 16 bits.
+#[test]
+fn compute_colony_yield_matches_the_original() {
+    const CASE_COUNT: usize = 8_000;
+    const TERRAIN_BYTES: [u8; 27] = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 23, 24, 25, 26, 0x42, 0xc2, 0x49, 0x51, 0x21,
+        0xa3, 0x59, 0xd9, 0x45, 0xc4,
+    ];
+    const FEATURE_BYTES: [u8; 8] = [0, 0x02, 0x08, 0x04, 0x40, 0x4c, 0x44, 0x0c];
+    const POPULATIONS: [i8; 8] = [0, 1, 3, 3, 8, 20, 32, 40];
+    const FEW_PEOPLE: i8 = 3;
+    const FATHERS: [[u8; 4]; 6] = [
+        [0; 4],
+        [0, 0x80, 0, 0],
+        [0, 0, 0x02, 0],
+        [0, 0x80, 0x02, 0],
+        [0, 0x01, 0x04, 0],
+        [0xff; 4],
+    ];
+    const NATION_FLAGS: [u8; 3] = [0x00, 0x10, 0xef];
+    const TAXES: [i8; 3] = [0, 7, 30];
+    const BONUS_RESOURCES: [i16; 9] = [0, 1, 2, 4, 6, 7, 9, 12, 13];
+    const MODEST_YIELD_MODULI: [i16; 4] = [1, 3, 7, 40];
+    const EVERY_BYTE: i16 = 256;
+
+    let mut shuffler = Shuffler(0x6c07_8965);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case_number in 0..CASE_COUNT {
+        let population = shuffler.pick(&POPULATIONS);
+        let is_richest_terrain = population <= FEW_PEOPLE && case_number.is_multiple_of(2);
+        let case = ProductionCase {
+            steps: step_tables()[0],
+            terrain: std::array::from_fn(|_| shuffler.pick(&TERRAIN_BYTES)),
+            features: std::array::from_fn(|_| shuffler.pick(&FEATURE_BYTES)),
+            colony: colony_at_work(&mut shuffler, population),
+            nation_flags: shuffler.pick(&NATION_FLAGS),
+            tax: shuffler.pick(&TAXES),
+            father_bits: shuffler.pick(&FATHERS),
+            control: shuffler.pick(&[0, 1]),
+            difficulty: shuffler.pick(&[0, 1, 2, 3, 4]),
+            last_tribe_adjective_high_byte: shuffler.pick(&[0, 1, 0x80]),
+            upkeep: shuffler.pick(&[upkeep_by_level as fn(usize) -> i8, upkeep_everywhere]),
+            scenery_seed: (shuffler.next() % 48) as i16 - 3,
+            bonus_resource: shuffler.pick(&BONUS_RESOURCES),
+            yield_modulus: if is_richest_terrain {
+                EVERY_BYTE
+            } else {
+                shuffler.pick(&MODEST_YIELD_MODULI)
+            },
+        };
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        compute_colony_yield(&mut game);
+        ported_results.extend(ProductionCase::answer_of(&game));
+    }
+    assert_matches_original("compute_colony_yield", &oracle_input, &ported_results);
+}
+
+/// A settlement asked for a square of its land, and everything the price depends on.
+struct BribeCase {
+    square: (i16, i16),
+    nation: i16,
+    settlements: [[u8; BribeCase::SETTLEMENT_BYTES]; BribeCase::SETTLEMENT_COUNT],
+    settlement_count: i16,
+    settlement: i16,
+    turn_nation: i16,
+    anger: i16,
+    scenery_seed: i16,
+    bonus_resource: i16,
+    level: u8,
+    land_sales: u8,
+    difficulty: u8,
+    control: u8,
+    population: u8,
+    father_bits: [u8; 4],
+}
+
+impl BribeCase {
+    const SETTLEMENT_BYTES: usize = 18;
+    const SETTLEMENT_COUNT: usize = 3;
+    const TRIBE_BYTES: usize = 78;
+    const TRIBE_PATTERN_SALT: usize = 331;
+    const TRIBE_LEVEL_OFFSET: usize = 2;
+    const TRIBE_LAND_SALES_OFFSET: usize = 5;
+    const TRIBE_ANGER_OFFSET: usize = 70;
+    /// Each tribe differs from the one before by a level, a square of land sold and this
+    /// much anger.
+    const LEVEL_COUNT: u8 = 4;
+    const ANGER_STEP: i16 = 25;
+    const NOT_USED: u8 = 0;
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let surroundings = SurroundingsCase {
+            steps: step_tables()[0],
+            continents: small_map_continents(),
+            arguments: [self.square.0, self.square.1, self.nation],
+        };
+        let mut input = surroundings.oracle_input();
+        for settlement in self.settlements {
+            input.extend(settlement);
+        }
+        extend_with_i16s(
+            &mut input,
+            &[
+                self.settlement_count,
+                self.settlement,
+                self.turn_nation,
+                self.anger,
+                self.scenery_seed,
+                self.bonus_resource,
+            ],
+        );
+        input.extend([
+            self.level,
+            self.land_sales,
+            self.difficulty,
+            self.control,
+            self.population,
+        ]);
+        input.extend(self.father_bits);
+        input.push(BribeCase::NOT_USED);
+        input
+    }
+
+    fn game(&self) -> Game {
+        const NATION_TEXT_CONTROL_OFFSET: usize = 49;
+        const HEADER_DIFFICULTY_OFFSET: usize = 38;
+        const HEADER_TURN_NATION_OFFSET: usize = 20;
+
+        let surroundings = SurroundingsCase {
+            steps: step_tables()[0],
+            continents: small_map_continents(),
+            arguments: [self.square.0, self.square.1, self.nation],
+        };
+        let mut game = surroundings.game();
+        for (tribe_number, tribe) in game.tribes.iter_mut().enumerate() {
+            for (offset, byte) in tribe.0.iter_mut().enumerate() {
+                *byte = pattern_byte(
+                    tribe_number * BribeCase::TRIBE_BYTES + offset,
+                    BribeCase::TRIBE_PATTERN_SALT,
+                );
+            }
+            tribe.0[BribeCase::TRIBE_LEVEL_OFFSET] =
+                (self.level + tribe_number as u8) % BribeCase::LEVEL_COUNT;
+            tribe.0[BribeCase::TRIBE_LAND_SALES_OFFSET] = self.land_sales + tribe_number as u8;
+            let anger = self.anger + tribe_number as i16 * BribeCase::ANGER_STEP;
+            let anger_entry = BribeCase::TRIBE_ANGER_OFFSET + self.turn_nation as usize * 2;
+            tribe.0[anger_entry..][..2].copy_from_slice(&anger.to_le_bytes());
+        }
+        for (record, settlement) in self.settlements.into_iter().enumerate() {
+            game.settlements[record].0 = settlement;
+        }
+        set_header_i16(
+            &mut game,
+            HEADER_SETTLEMENT_COUNT_OFFSET,
+            self.settlement_count,
+        );
+        set_header_i16(&mut game, HEADER_TURN_NATION_OFFSET, self.turn_nation);
+        game.header.0[HEADER_DIFFICULTY_OFFSET] = self.difficulty;
+        let nation = self.nation as usize;
+        game.nation_texts[nation].0[NATION_TEXT_CONTROL_OFFSET] = self.control;
+        game.standings.populations[nation] = self.population;
+        game.nations[nation].0[NATION_FATHER_BITS_OFFSET..][..4].copy_from_slice(&self.father_bits);
+        game.scenery_seed = self.scenery_seed;
+        game.terrain_bonuses = [self.bonus_resource; 32];
+        game.current.settlement_requested = NOT_SET;
+        game.current.settlement_record = SETTLEMENT_RECORD_BEFORE;
+        game.current.tribe_requested = TRIBE_BEFORE;
+        game.current.tribe_record = TRIBE_BEFORE as usize;
+        game
+    }
+}
+
+/// Three settlements near one another: an ordinary one, a capital and one of the last
+/// tribe with every flag but the capital's.
+fn bribe_settlements() -> [[u8; BribeCase::SETTLEMENT_BYTES]; BribeCase::SETTLEMENT_COUNT] {
+    const CAPITAL: u8 = 0x04;
+    const SETTLEMENT_OWNER_OFFSET: usize = 2;
+    const SETTLEMENT_FLAGS_OFFSET: usize = 3;
+    const SETTLEMENT_PATTERN_SALT: usize = 337;
+    const SQUARES: [(u8, u8); 3] = [(2, 2), (5, 4), (6, 1)];
+    const OWNERS: [u8; 3] = [4, 7, 11];
+    const FLAGS: [u8; 3] = [0x00, CAPITAL, 0xfb];
+
+    std::array::from_fn(|record| {
+        let mut settlement: [u8; BribeCase::SETTLEMENT_BYTES] = std::array::from_fn(|offset| {
+            pattern_byte(
+                record * BribeCase::SETTLEMENT_BYTES + offset,
+                SETTLEMENT_PATTERN_SALT,
+            )
+        });
+        settlement[PLACE_X_OFFSET] = SQUARES[record].0;
+        settlement[PLACE_Y_OFFSET] = SQUARES[record].1;
+        settlement[SETTLEMENT_OWNER_OFFSET] = OWNERS[record];
+        settlement[SETTLEMENT_FLAGS_OFFSET] = FLAGS[record];
+        settlement
+    })
+}
+
+fn shuffled_bribe_case(shuffler: &mut Shuffler) -> BribeCase {
+    const SETTLEMENTS_ASKED: [i16; 5] = [0, 1, 2, 3, 80];
+    const ANGERS: [i16; 9] = [-3, 0, 24, 25, 49, 50, 74, 75, 100];
+    const LAND_SALES: [u8; 5] = [0, 1, 4, 9, 12];
+    const POPULATIONS: [u8; 7] = [0, 1, 8, 9, 10, 11, 200];
+    const FATHERS: [[u8; 4]; 3] = [[0; 4], [0x04, 0, 0, 0], [0xfb, 0xff, 0xff, 0xff]];
+    const BONUS_RESOURCES: [i16; 4] = [0, 1, 6, 12];
+
+    BribeCase {
+        square: (
+            (shuffler.next() % 10) as i16 - 1,
+            (shuffler.next() % 10) as i16 - 1,
+        ),
+        nation: shuffler.pick(&[0, 1, 2, 3]),
+        settlements: bribe_settlements(),
+        settlement_count: shuffler.pick(&[3, 3, 2]),
+        settlement: shuffler.pick(&SETTLEMENTS_ASKED),
+        turn_nation: shuffler.pick(&[0, 1, 2, 3]),
+        anger: shuffler.pick(&ANGERS),
+        scenery_seed: (shuffler.next() % 48) as i16 - 3,
+        bonus_resource: shuffler.pick(&BONUS_RESOURCES),
+        level: shuffler.pick(&[0, 1, 2, 3]),
+        land_sales: shuffler.pick(&LAND_SALES),
+        difficulty: shuffler.pick(&[0, 1, 2, 3, 4]),
+        control: shuffler.pick(&[0, 1, 2]),
+        population: shuffler.pick(&POPULATIONS),
+        father_bits: shuffler.pick(&FATHERS),
+    }
+}
+
+/// Twenty thousand askings: each power, led by a person or the computer at every level of
+/// difficulty, asks each of three settlements, an ordinary one, a capital and one of
+/// another tribe, and a settlement past those that exist, about squares near and far, with
+/// and without a resource; of tribes of every level that have sold no, some and a lot of
+/// land and are content, restless, angry and furious with the nation whose turn it is; as a
+/// power with no, few, nearly ten, ten and many colonists, with and without Peter Minuit.
+///
+/// Left out: a nation that is not one of the four powers, whose population the port refuses
+/// to read from outside the table; a negative settlement, which leaves whatever settlement
+/// was current; and tribes that have sold so much land that the price passes 16 bits, where
+/// the original's wraps and the oracle's does not.
+#[test]
+fn village_bribe_matches_the_original() {
+    const CASE_COUNT: usize = 20_000;
+
+    let mut shuffler = Shuffler(0x1f12_3bb5);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for _ in 0..CASE_COUNT {
+        let case = shuffled_bribe_case(&mut shuffler);
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        let (x, y) = case.square;
+        let price = village_bribe(&mut game, case.settlement, case.nation, x, y);
+        extend_with_i16s(
+            &mut ported_results,
+            &[
+                price,
+                game.current.settlement_record as i16,
+                game.current.tribe_requested,
+            ],
+        );
+    }
+    assert_matches_original("village_bribe", &oracle_input, &ported_results);
+}
+
+/// Twenty thousand offers, over the cases of `village_bribe`: by nations with no gold, with
+/// the price, with one piece less than the price and half as much again, with exactly that,
+/// with plenty and with the most a power holds; two in three led by the computer.
+///
+/// Left out: what `village_bribe` leaves out.
+#[test]
+fn buy_this_matches_the_original() {
+    const CASE_COUNT: usize = 20_000;
+    const NATION_GOLD_OFFSET: usize = 42;
+    const TRIBE_LAND_SALES_OFFSET: usize = 5;
+    const PLENTY: i32 = 30_000;
+    const MOST_GOLD: i32 = 999_999;
+
+    let mut shuffler = Shuffler(0x7a3c_91d5);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for _ in 0..CASE_COUNT {
+        let case = BribeCase {
+            control: shuffler.pick(&[1, 0, 2]),
+            ..shuffled_bribe_case(&mut shuffler)
+        };
+        let (x, y) = case.square;
+        let price = i32::from(village_bribe(
+            &mut case.game(),
+            case.settlement,
+            case.nation,
+            x,
+            y,
+        ));
+        let price_and_half_again = price + (price >> 1);
+        let gold = shuffler.pick(&[
+            0,
+            price,
+            price_and_half_again - 1,
+            price_and_half_again,
+            PLENTY,
+            MOST_GOLD,
+        ]);
+        oracle_input.extend(case.oracle_input());
+        oracle_input.extend(gold.to_le_bytes());
+
+        let mut game = case.game();
+        let nation = case.nation as usize;
+        game.nations[nation].0[NATION_GOLD_OFFSET..][..4].copy_from_slice(&gold.to_le_bytes());
+        let is_bought = buy_this(&mut game, case.settlement, case.nation, x, y);
+        ported_results.push(u8::from(is_bought));
+        ported_results.extend(&game.nations[nation].0[NATION_GOLD_OFFSET..][..4]);
+        ported_results.extend(
+            game.tribes
+                .iter()
+                .map(|tribe| tribe.0[TRIBE_LAND_SALES_OFFSET]),
+        );
+        ported_results.extend(&game.map.features[..SMALL_MAP_BYTES]);
+    }
+    assert_matches_original("buy_this", &oracle_input, &ported_results);
 }

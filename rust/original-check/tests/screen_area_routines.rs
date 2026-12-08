@@ -2,14 +2,18 @@
 //! ones.
 
 use colonization_rules::screen_area::{
-    rect_height_1008_d5ee, rect_height_1010_2ec7, rect_height_1010_ed8b, rect_height_1020_b03e,
-    rect_height_1030_e9b2, rect_height_1038_8986, rect_height_1038_dfdc, rect_height_1040_aa80,
-    rect_height_1048_d6ba, rect_height_1048_dae9, rect_height_1050_832b, rect_height_1058_bd4c,
-    rect_height_1060_63d4, rect_height_1060_8b0b, rect_height_1060_aeaf, rect_width_1008_d5cf,
-    rect_width_1010_2ea8, rect_width_1010_ed6c, rect_width_1020_b01f, rect_width_1030_e4e5,
-    rect_width_1038_8967, rect_width_1038_dfbd, rect_width_1040_44e8, rect_width_1040_a903,
-    rect_width_1048_d69b, rect_width_1048_daca, rect_width_1050_830c, rect_width_1058_bd2d,
-    rect_width_1060_63b5, rect_width_1060_8865, rect_width_1060_ae90, Rect,
+    compute_colony_cargo_box, compute_europe_cargo_box, rect_height_1008_d5ee,
+    rect_height_1010_2b81, rect_height_1010_2ec7, rect_height_1010_ed8b, rect_height_1020_ad08,
+    rect_height_1020_b03e, rect_height_1030_e9b2, rect_height_1038_8986, rect_height_1038_dfdc,
+    rect_height_1040_aa80, rect_height_1048_d6ba, rect_height_1048_dae9, rect_height_1050_832b,
+    rect_height_1050_83da, rect_height_1058_bd4c, rect_height_1060_63d4, rect_height_1060_8906,
+    rect_height_1060_8b0b, rect_height_1060_aeaf, rect_is_empty, rect_width_1008_d5cf,
+    rect_width_1010_2b62, rect_width_1010_2ea8, rect_width_1010_ed6c, rect_width_1020_ace9,
+    rect_width_1020_b01f, rect_width_1030_e4e5, rect_width_1038_87fa, rect_width_1038_8967,
+    rect_width_1038_dfbd, rect_width_1040_44e8, rect_width_1040_a903, rect_width_1048_d69b,
+    rect_width_1048_daca, rect_width_1050_830c, rect_width_1050_841c, rect_width_1058_bd2d,
+    rect_width_1060_63b5, rect_width_1060_8865, rect_width_1060_88e7, rect_width_1060_ae90, Rect,
+    ScreenBox,
 };
 use original_check::assert_matches_original;
 
@@ -87,4 +91,84 @@ measure_tests! {
     rect_width_1060_63b5_matches_the_original: rect_width_1060_63b5;
     rect_width_1060_8865_matches_the_original: rect_width_1060_8865;
     rect_width_1060_ae90_matches_the_original: rect_width_1060_ae90;
+    rect_width_1010_2b62_matches_the_original: rect_width_1010_2b62;
+    rect_width_1020_ace9_matches_the_original: rect_width_1020_ace9;
+    rect_width_1038_87fa_matches_the_original: rect_width_1038_87fa;
+    rect_width_1050_841c_matches_the_original: rect_width_1050_841c;
+    rect_width_1060_88e7_matches_the_original: rect_width_1060_88e7;
+    rect_height_1010_2b81_matches_the_original: rect_height_1010_2b81;
+    rect_height_1020_ad08_matches_the_original: rect_height_1020_ad08;
+    rect_height_1050_83da_matches_the_original: rect_height_1050_83da;
+    rect_height_1060_8906_matches_the_original: rect_height_1060_8906;
+}
+
+/// Every arrangement of edges whose distances fit 16 bits: far edges before, on and after
+/// the near ones.
+///
+/// Left out: edges further apart than 16 bits can say, where the original's distance wraps
+/// and the oracle's, kept in 32 bits, does not.
+#[test]
+fn rect_is_empty_matches_the_original() {
+    const NEAR_EDGES: [i16; 5] = [-16_000, -1, 0, 7, 16_000];
+    const DISTANCES: [i16; 7] = [-16_000, -2, -1, 0, 1, 2, 16_000];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for left in NEAR_EDGES {
+        for top in NEAR_EDGES {
+            for width in DISTANCES {
+                for height in DISTANCES {
+                    let area = Rect {
+                        left,
+                        top,
+                        right: left + width,
+                        bottom: top + height,
+                    };
+                    for edge in [area.left, area.top, area.right, area.bottom] {
+                        oracle_input.extend(edge.to_le_bytes());
+                    }
+                    ported_results.push(u8::from(rect_is_empty(&area)));
+                }
+            }
+        }
+    }
+    assert_matches_original("rect_is_empty", &oracle_input, &ported_results);
+}
+
+#[test]
+fn rect_is_empty_works_the_width_out_in_16_bits() {
+    let wide_past_16_bits = Rect {
+        left: -20_000,
+        top: 0,
+        right: 20_000,
+        bottom: 1,
+    };
+    assert!(rect_is_empty(&wide_past_16_bits));
+}
+
+/// Every hold a ship has, some it has not, and holds whose column wraps in 16 bits, which
+/// the oracle's low 16 bits show as well.
+fn assert_cargo_box_matches(routine: &str, ported_routine: fn(i16) -> ScreenBox) {
+    const HOLDS: [i16; 14] = [-1365, -11, -1, 0, 1, 2, 3, 4, 5, 6, 100, 1354, 1355, 32_767];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for hold in HOLDS {
+        oracle_input.extend(hold.to_le_bytes());
+        let cargo_box = ported_routine(hold);
+        for number in [cargo_box.x, cargo_box.y, cargo_box.width, cargo_box.height] {
+            ported_results.extend(number.to_le_bytes());
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn compute_colony_cargo_box_matches_the_original() {
+    assert_cargo_box_matches("compute_colony_cargo_box", compute_colony_cargo_box);
+}
+
+#[test]
+fn compute_europe_cargo_box_matches_the_original() {
+    assert_cargo_box_matches("compute_europe_cargo_box", compute_europe_cargo_box);
 }

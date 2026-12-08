@@ -76,7 +76,7 @@ fn tally_entry(goods: i16, routine: &str) -> usize {
 
 /// How much of a kind of goods the current colony has in stock. A kind past the sixteen
 /// that are stocked is read from what follows the stock in the colonies' table.
-fn stock_of_current_colony(game: &Game, goods: i16, routine: &str) -> i16 {
+pub(crate) fn stock_of_current_colony(game: &Game, goods: i16, routine: &str) -> i16 {
     let first_entry =
         field_position::<Colony>(game.current.colony_record as i16, colony::STOCK_OFFSET);
     let position = first_entry + i32::from(goods) * BYTES_OF_A_STOCK_ENTRY;

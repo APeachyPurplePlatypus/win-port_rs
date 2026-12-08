@@ -6,6 +6,8 @@ pub const TRIBE_RECORD_BYTES: usize = 78;
 pub const TRIBE_COUNT: usize = 8;
 
 pub const LEVEL_OFFSET: usize = 2;
+/// How many squares of its land the tribe has sold.
+pub const LAND_SALES_OFFSET: usize = 5;
 /// One byte per nation: the tribe's treaty with it.
 pub const TREATIES_OFFSET: usize = 58;
 const ANGER_OFFSET: usize = 70;

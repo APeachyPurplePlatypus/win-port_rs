@@ -217,6 +217,14 @@ pub struct Game {
     pub bells_extra: u8,
     /// How often this turn ore or silver was taken from a square with a resource of it.
     pub depletion_rolls: u8,
+    /// The food the current colony's own square gives.
+    pub center_food: u8,
+    /// The goods besides food that the current colony's own square gives, negative for none.
+    pub center_goods: i8,
+    /// How much of those goods it gives.
+    pub center_amount: i8,
+    /// The food the current colony's fishermen catch.
+    pub fish_food: u8,
     /// What can be bought in Europe besides goods and people.
     pub purchases: PurchaseTable,
     /// What every colony's order of building is reseeded from, with the colony's place.
@@ -315,6 +323,10 @@ impl Game {
             site_buildings: [0; SITE_COUNT],
             bells_extra: 0,
             depletion_rolls: 0,
+            center_food: 0,
+            center_goods: 0,
+            center_amount: 0,
+            fish_food: 0,
             purchases: [Purchase::BLANK; PURCHASE_COUNT],
             seed_base: 0,
             specialty_tally: [0; SPECIALTY_TALLY_COUNT],

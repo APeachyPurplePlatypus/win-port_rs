@@ -162,6 +162,50 @@ static void run_route_remove_cases(void)
     }
 }
 
+struct stop_removal {
+    i16 nation_on_turn;
+    i16 unit_count;
+    i16 route;
+    i16 stop_count;
+    i16 stop;
+    struct routed_unit units[ROUTED_UNIT_COUNT];
+    unsigned char holds[UNIT_TYPE_COUNT];
+};
+
+/* Before each case the routes hold their pattern.
+ * case: the nation on turn, the number of units, the route to make current, the number of
+ *       stops that route is given, the stop to remove (16-bit each); the units and the
+ *       holds as for route_remove
+ * answer: for each of those units the byte its route and stop share, then every byte of
+ *         the routes */
+static void run_kill_dest_cases(void)
+{
+    struct stop_removal removal;
+    int index;
+
+    while (read_exactly(&removal, sizeof removal)) {
+        fill_with_pattern(g_routes, ROUTE_TABLE_CAPACITY * sizeof(RouteRec),
+                          REMOVED_ROUTE_PATTERN_SALT);
+        g_game.turn_nation = removal.nation_on_turn;
+        g_game.unit_count = removal.unit_count;
+        for (index = 0; index < ROUTED_UNIT_COUNT; index++) {
+            g_units[index].flags = removal.units[index].owner_and_flags;
+            g_units[index].type = removal.units[index].type;
+            g_units[index].orders = removal.units[index].orders;
+            g_units[index].spec = (char)removal.units[index].route_and_stop;
+        }
+        for (index = 0; index < UNIT_TYPE_COUNT; index++)
+            g_unit_types[index].holds = removal.holds[index];
+        g_cur_route = removal.route;
+        g_cur_route_rec = &g_routes[removal.route];
+        g_cur_route_rec->count = (unsigned char)removal.stop_count;
+        kill_dest(removal.stop);
+        for (index = 0; index < ROUTED_UNIT_COUNT; index++)
+            write_exactly(&g_units[index].spec, 1);
+        write_exactly(g_routes, ROUTE_TABLE_CAPACITY * sizeof(RouteRec));
+    }
+}
+
 const struct oracle_runner trade_routes_runners[] = {
     { "market_price_fall", run_market_price_fall_cases },
     { "market_price_rise", run_market_price_rise_cases },
@@ -170,6 +214,7 @@ const struct oracle_runner trade_routes_runners[] = {
     { "clear_selected_orders", run_clear_selected_orders_cases },
     { "clear_strategy_row", run_clear_strategy_row_cases },
     { "route_remove", run_route_remove_cases },
+    { "kill_dest", run_kill_dest_cases },
 };
 const unsigned trade_routes_runner_count =
     sizeof trade_routes_runners / sizeof trade_routes_runners[0];

@@ -6,7 +6,7 @@ use colonization_rules::colony_facts::{food_box_size, top_building};
 use colonization_rules::current::set_europe;
 use colonization_rules::game::Game;
 use colonization_rules::market::{market_price_fall, market_price_rise};
-use colonization_rules::route::route_remove;
+use colonization_rules::route::{kill_dest, route_remove, set_dest};
 use colonization_rules::strategy::clear_strategy_row;
 use colonization_rules::unit_facts::clear_selected_orders;
 use original_check::{assert_matches_original, pattern_byte};
@@ -394,4 +394,120 @@ fn a_route_is_not_moved_down_from_past_the_table() {
         ROUTES_THE_TABLE_HOLDS + 1,
     );
     route_remove(&mut game, ROUTES_THE_TABLE_HOLDS - 1);
+}
+
+/// Each set of units, with all, some and none of them counted, either nation on turn and
+/// both tables of unit types; on the first route, one between and the last, with no stops,
+/// one, the four a route holds and one more than it holds; removing the first stop, those
+/// between, the last, one past the last and the one before the first, whose move lands on
+/// the route's name and on the count of stops itself.
+///
+/// Left out: a count of units past the table, and routes whose stops, by the count given or
+/// by the count the first move leaves, run past the table of routes, where the original
+/// reads and writes outside its tables and the port refuses to.
+#[test]
+fn kill_dest_matches_the_original() {
+    const UNIT_COUNTS: [i16; 3] = [0, 5, 8];
+    const ROUTES: [i16; 3] = [0, 3, 11];
+    const STOP_COUNTS: [i16; 6] = [0, 1, 2, 3, 4, 5];
+    const STOPS: [i16; 7] = [-1, 0, 1, 2, 3, 4, 6];
+    const ROUTE_STOP_COUNT_OFFSET: usize = 33;
+    const ROUTE_STOPS_OFFSET: usize = 34;
+    const ROUTE_STOP_BYTES: usize = 10;
+    const LAST_BYTE_OF_FIRST_STOP: usize = ROUTE_STOPS_OFFSET + ROUTE_STOP_BYTES - 1;
+    const ROUTE_TABLE_BYTES: usize = 12 * ROUTE_RECORD_BYTES;
+    const HOLDS_OF_CARRIERS: [(u8, u8); 7] = [
+        (WAGON_TRAIN, 2),
+        (CARAVEL, 2),
+        (MERCHANTMAN, 4),
+        (15, 6),
+        (16, 2),
+        (FRIGATE, 4),
+        (18, 6),
+    ];
+
+    let mut only_carriers_hold = [0u8; UNIT_TYPE_COUNT];
+    for (kind, holds) in HOLDS_OF_CARRIERS {
+        only_carriers_hold[kind as usize] = holds;
+    }
+    let every_kind_holds = [1u8; UNIT_TYPE_COUNT];
+
+    let mut patterned_game = Game::blank();
+    for (index, route) in patterned_game.routes.iter_mut().enumerate() {
+        for (offset, byte) in route.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * ROUTE_RECORD_BYTES + offset,
+                REMOVED_ROUTE_PATTERN_SALT,
+            );
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for units in ROUTED_UNIT_SETS {
+        for holds in [only_carriers_hold, every_kind_holds] {
+            for nation_on_turn in [0, 1] {
+                for unit_count in UNIT_COUNTS {
+                    for route in ROUTES {
+                        for stop_count in STOP_COUNTS {
+                            for stop in STOPS {
+                                let count_after_first_move = if stop < 0 && stop_count > 0 {
+                                    patterned_game.routes[route as usize].0[LAST_BYTE_OF_FIRST_STOP]
+                                } else {
+                                    stop_count as u8
+                                };
+                                let end_of_stops_read = route as usize * ROUTE_RECORD_BYTES
+                                    + ROUTE_STOPS_OFFSET
+                                    + usize::from(count_after_first_move) * ROUTE_STOP_BYTES;
+                                if end_of_stops_read > ROUTE_TABLE_BYTES {
+                                    continue;
+                                }
+                                extend_with_i16s(
+                                    &mut oracle_input,
+                                    &[nation_on_turn, unit_count, route, stop_count, stop],
+                                );
+                                for (owner_and_flags, kind, orders, route_and_stop) in units {
+                                    oracle_input.extend([
+                                        owner_and_flags,
+                                        kind,
+                                        orders,
+                                        route_and_stop,
+                                    ]);
+                                }
+                                oracle_input.extend(holds);
+
+                                let mut game = patterned_game.clone();
+                                set_header_i16(
+                                    &mut game,
+                                    HEADER_TURN_NATION_OFFSET,
+                                    nation_on_turn,
+                                );
+                                set_header_i16(&mut game, HEADER_UNIT_COUNT_OFFSET, unit_count);
+                                for (record, unit) in game.units.records.iter_mut().zip(units) {
+                                    let (owner_and_flags, kind, orders, route_and_stop) = unit;
+                                    record.0[UNIT_OWNER_AND_FLAGS_OFFSET] = owner_and_flags;
+                                    record.0[UNIT_KIND_OFFSET] = kind;
+                                    record.0[UNIT_ORDERS_OFFSET] = orders;
+                                    record.0[UNIT_ROUTE_AND_STOP_OFFSET] = route_and_stop;
+                                }
+                                for (unit_type, holds_of_kind) in
+                                    game.unit_types.iter_mut().zip(holds)
+                                {
+                                    unit_type.0[UNIT_TYPE_HOLDS_OFFSET] = holds_of_kind;
+                                }
+                                set_dest(&mut game, route);
+                                game.routes[route as usize].0[ROUTE_STOP_COUNT_OFFSET] =
+                                    stop_count as u8;
+                                kill_dest(&mut game, stop);
+                                for record in &game.units.records[..ROUTED_UNIT_COUNT] {
+                                    ported_results.push(record.0[UNIT_ROUTE_AND_STOP_OFFSET]);
+                                }
+                                ported_results.extend(game.routes.iter().flat_map(|route| route.0));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("kill_dest", &oracle_input, &ported_results);
 }
