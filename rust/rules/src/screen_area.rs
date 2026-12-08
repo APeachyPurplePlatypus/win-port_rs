@@ -286,8 +286,8 @@ pub fn compute_europe_cargo_box(hold: i16) -> ScreenBox {
     cargo_box(hold, FIRST_X, Y)
 }
 
-/// The original's `inShipyard`: whether a point of the colony screen is inside the
-/// shipyard's part of it, edges excluded.
+/// The original's `inShipyard`: whether a point of the Europe screen is inside the part
+/// where the ships in port lie, edges excluded.
 pub fn in_shipyard(x: i16, y: i16) -> bool {
     const SHIPYARD: Edges = Edges {
         left: 0x11c,
@@ -376,4 +376,122 @@ pub fn in_outbound_box(x: i16, y: i16) -> bool {
     };
 
     OUTBOUND_BOX.surround(x, y)
+}
+
+/// What `europe_mouse_area` answers for each part of the Europe screen.
+pub mod europe_area {
+    pub const MARKET: i16 = 0;
+    pub const SHIPS_IN_PORT: i16 = 1;
+    pub const INBOUND_SHIPS: i16 = 2;
+    pub const OUTBOUND_SHIPS: i16 = 3;
+    pub const UNITS_ON_THE_DOCKS: i16 = 4;
+    pub const HOLDS: i16 = 10;
+    pub const NOWHERE: i16 = 15;
+}
+
+/// The original's `EuropeMouseArea`: which part of the Europe screen a point is in. The
+/// holds count only inside the part where the ships in port lie, and the units on the
+/// docks only outside it.
+pub fn europe_mouse_area(x: i16, y: i16) -> i16 {
+    if in_market_box(x, y) {
+        return europe_area::MARKET;
+    }
+    if in_inbound_box(x, y) {
+        return europe_area::INBOUND_SHIPS;
+    }
+    if in_outbound_box(x, y) {
+        return europe_area::OUTBOUND_SHIPS;
+    }
+    if in_shipyard(x, y) {
+        return if in_cargo_box(x, y) {
+            europe_area::HOLDS
+        } else {
+            europe_area::SHIPS_IN_PORT
+        };
+    }
+    if in_units_box(x, y) {
+        return europe_area::UNITS_ON_THE_DOCKS;
+    }
+    europe_area::NOWHERE
+}
+
+/// What `colony_mouse_area` answers for each part of the colony screen.
+pub mod colony_area {
+    pub const COLONISTS: i16 = 0;
+    pub const MAP: i16 = 1;
+    pub const BUILDINGS: i16 = 2;
+    pub const UNITS_OUTSIDE: i16 = 4;
+    pub const MARKET: i16 = 5;
+    pub const HOLDS: i16 = 7;
+    pub const SHIPS_IN_PORT: i16 = 8;
+    pub const NOWHERE: i16 = 0x14;
+}
+
+const COLONY_BUILDINGS: Edges = Edges {
+    left: 0,
+    right: 0x190,
+    top: 0,
+    bottom: 0x109,
+};
+const COLONY_MARKET: Edges = Edges {
+    left: 0,
+    right: 0x262,
+    top: 0x186,
+    bottom: 0x1b8,
+};
+const COLONY_UNITS_OUTSIDE: Edges = Edges {
+    left: 0x19e,
+    right: 0x258,
+    top: 0x110,
+    bottom: 0x183,
+};
+const COLONY_MAP: Edges = Edges {
+    left: 0x1a8,
+    right: 0x268,
+    top: 0x24,
+    bottom: 0xe4,
+};
+const COLONY_COLONISTS: Edges = Edges {
+    left: 0,
+    right: 0xf0,
+    top: 0x110,
+    bottom: 0x183,
+};
+const COLONY_PORT: Edges = Edges {
+    left: 0xf2,
+    right: 0x19c,
+    top: 0x110,
+    bottom: 0x184,
+};
+const COLONY_HOLDS: Edges = Edges {
+    left: 0xfa,
+    right: 0x194,
+    top: 0x161,
+    bottom: 0x184,
+};
+
+/// The original's `ColonyMouseArea`: which part of the colony screen a point is in. The
+/// holds lie inside the part where the ships in port are; no other parts overlap.
+pub fn colony_mouse_area(x: i16, y: i16) -> i16 {
+    const PARTS_IN_ORDER: [(Edges, i16); 5] = [
+        (COLONY_BUILDINGS, colony_area::BUILDINGS),
+        (COLONY_MARKET, colony_area::MARKET),
+        (COLONY_UNITS_OUTSIDE, colony_area::UNITS_OUTSIDE),
+        (COLONY_MAP, colony_area::MAP),
+        (COLONY_COLONISTS, colony_area::COLONISTS),
+    ];
+
+    for (part, area) in PARTS_IN_ORDER {
+        if part.surround(x, y) {
+            return area;
+        }
+    }
+    if !COLONY_PORT.surround(x, y) {
+        return colony_area::NOWHERE;
+    }
+    if COLONY_HOLDS.surround(x, y) {
+        colony_area::HOLDS
+    } else {
+        colony_area::SHIPS_IN_PORT
+    }
 }

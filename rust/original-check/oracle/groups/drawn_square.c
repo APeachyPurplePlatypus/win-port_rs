@@ -161,7 +161,21 @@ static void run_neighbor_terrain_scan_1040_02cc_cases(void)
         write_square_answer(neighbor_terrain_scan_1040_02cc());
 }
 
+static void run_neighbor_mask_1038_d4b9_cases(void)
+{
+    while (read_square_case())
+        write_square_answer(neighbor_mask_1038_d4b9(square.arguments[0], square.arguments[1]));
+}
+
+static void run_neighbor_mask_1040_013f_cases(void)
+{
+    while (read_square_case())
+        write_square_answer(neighbor_mask_1040_013f(square.arguments[0], square.arguments[1]));
+}
+
 const struct oracle_runner drawn_square_runners[] = {
+    { "neighbor_mask_1038_d4b9", run_neighbor_mask_1038_d4b9_cases },
+    { "neighbor_mask_1040_013f", run_neighbor_mask_1040_013f_cases },
     { "neighbor_bits", run_neighbor_bits_cases },
     { "neighbor_bits_alt", run_neighbor_bits_alt_cases },
     { "orthogonal_neighbor_bits", run_orthogonal_neighbor_bits_cases },
