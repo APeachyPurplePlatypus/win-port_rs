@@ -39,6 +39,16 @@ pub fn return_one_1038_cf4b() -> i16 {
     1
 }
 
+/// The original's `ColonyWin_DoExit`: always one: the colony screen may always be left.
+pub fn colony_win_do_exit() -> i16 {
+    1
+}
+
+/// The original's `PediaWin_Close`: always one: the encyclopedia may always be closed.
+pub fn pedia_win_close() -> i16 {
+    1
+}
+
 /// The original's `return_arg2_1040_a4df`: the first of the numbers it is given, which
 /// follows a pointer it does not read.
 pub fn return_arg2_1040_a4df(answer: i16, _third: i16, _fourth: i16) -> i16 {

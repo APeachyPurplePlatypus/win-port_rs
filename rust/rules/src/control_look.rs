@@ -3,6 +3,10 @@
 use crate::far_pointer::FarPointer;
 use crate::game::Game;
 
+/// Where the original keeps its sixteen-point font, as `import/addresses.json` records it:
+/// the number of its segment above its place in that segment.
+pub const FONT16: FarPointer = FarPointer((34 << 16) | 9448);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ControlLook {
     pub button_font: FarPointer,
@@ -76,6 +80,12 @@ pub fn set_default_font_ref(game: &mut Game, font: FarPointer) {
 /// The original's `set_popup_font`: names the font popups are written in.
 pub fn set_popup_font(game: &mut Game, font: FarPointer) {
     game.control_look.popup_font = font;
+}
+
+/// The original's `reset_popup_font`: goes back to the font popups are written in when no
+/// other was named.
+pub fn reset_popup_font(game: &mut Game) {
+    game.control_look.popup_font = FONT16;
 }
 
 /// The original's `set_wrap_font`: names the font wrapped text is measured in.

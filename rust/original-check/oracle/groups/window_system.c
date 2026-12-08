@@ -847,6 +847,64 @@ MINI_CLICK_RUNNER(MiniWin_RightMouseClick)
 PAGE_RUNNER(set_hpage)
 PAGE_RUNNER(set_vpage)
 
+/* A screen as it closes. The headers this file reads do not lay the two screens out, so
+ * the screen is SCREEN_OBJECT_BYTES bytes, more than either takes, that hold
+ * UNTOUCHED_BYTE wherever its window is not, and the answer says what the routine changed
+ * in them.
+ * case:   the window of the main window and of the screen that closes (32-bit each);
+ *         whether Europe's screen is open (16-bit)
+ * answer: how many bytes of the screen changed, the number the first two of them hold
+ *         afterwards, and whether Europe's screen is open afterwards (16-bit each); how
+ *         many calls were made on the system (one byte) and the calls, as for a system
+ *         case */
+#define SCREEN_OBJECT_BYTES 0x8000
+#define UNTOUCHED_BYTE 0x5a
+struct closing_case {
+    far_ref main_window;
+    far_ref window;
+    i16 europe_open;
+} __attribute__((packed));
+
+static void run_closing_cases(void (*close_screen)(void *screen))
+{
+    static char screen[SCREEN_OBJECT_BYTES];
+    static char screen_before[SCREEN_OBJECT_BYTES];
+    struct closing_case closing_given;
+    i16 changed_number;
+    int changed_bytes;
+    int position;
+
+    while (read_exactly(&closing_given, sizeof closing_given)) {
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)closing_given.main_window;
+        g_europe_screen_open = closing_given.europe_open;
+        __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+        ((DialogWin *)(screen + PORT_DIALOG_BASE))->win = (void *)closing_given.window;
+        __builtin_memcpy(screen_before, screen, sizeof screen);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        close_screen(screen);
+        changed_bytes = 0;
+        changed_number = 0;
+        for (position = sizeof screen - 1; position >= 0; position--) {
+            if (screen[position] == screen_before[position])
+                continue;
+            changed_bytes++;
+            __builtin_memcpy(&changed_number, screen + position, sizeof changed_number);
+        }
+        write_i16(changed_bytes);
+        write_i16(changed_number);
+        write_i16(g_europe_screen_open);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+static void close_europe(void *screen) { EuropeWin_Done(screen); }
+static void close_colony(void *screen) { ColonyWin_Done(screen); }
+static void run_EuropeWin_Done_cases(void) { run_closing_cases(close_europe); }
+static void run_ColonyWin_Done_cases(void) { run_closing_cases(close_colony); }
+
 /* case:   the window of the map window's dialog and of its drawing port (32-bit each),
  *         the four edges of its frame, and where the part to show starts, across and
  *         down, with its width and height (16-bit each)
@@ -1736,6 +1794,8 @@ const struct oracle_runner window_system_runners[] = {
     { "set_vpage", run_set_vpage_cases },
     { "MiniWin_LeftMouseClick", run_MiniWin_LeftMouseClick_cases },
     { "MiniWin_RightMouseClick", run_MiniWin_RightMouseClick_cases },
+    { "EuropeWin_Done", run_EuropeWin_Done_cases },
+    { "ColonyWin_Done", run_ColonyWin_Done_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

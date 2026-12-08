@@ -17,6 +17,7 @@ use crate::current::CurrentRecords;
 use crate::directions::StepTables;
 use crate::drawing::Sprite;
 use crate::drawn_square::DrawnSquares;
+use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
 use crate::game_brains::GameBrains;
@@ -29,6 +30,7 @@ use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
 use crate::message_arguments::MessageArguments;
 use crate::message_buffer::MessageBuffer;
 use crate::mini_window::MiniMapLayout;
+use crate::named_lines::DISPLAY_NAME_BYTES;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
@@ -51,7 +53,7 @@ use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
-use crate::window_ref::{EventWindow, WindowRef};
+use crate::window_ref::{EventWindow, Screen, WindowRef};
 
 pub const GAME_HEADER_BYTES: usize = 142;
 pub const SPECIALTY_TALLY_COUNT: usize = 29;
@@ -281,6 +283,12 @@ pub struct Game {
     /// Whether the player has sent the closing pictures away.
     pub is_closing_dismissed: bool,
     pub is_game_disc_in_drive: bool,
+    pub is_europe_screen_open: bool,
+    /// Which step of loading a map failed, nought for none.
+    pub map_load_error: i16,
+    /// The name the encyclopedia shows for an entry, ended by a zero byte.
+    pub display_name: [u8; DISPLAY_NAME_BYTES],
+    pub main_window: Screen,
     pub village_prices: VillagePrices,
     pub event_window: WindowRef,
     pub modal_window: WindowRef,
@@ -441,6 +449,14 @@ impl Game {
             is_about_done: false,
             is_closing_dismissed: false,
             is_game_disc_in_drive: false,
+            is_europe_screen_open: false,
+            map_load_error: 0,
+            display_name: [0; DISPLAY_NAME_BYTES],
+            main_window: Screen {
+                window: WindowRef::NONE,
+                color_table: FarPointer::NONE,
+                disabled: 0,
+            },
             village_prices: VillagePrices::NONE,
             event_window: WindowRef::NONE,
             modal_window: WindowRef::NONE,

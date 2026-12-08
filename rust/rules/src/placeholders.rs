@@ -257,3 +257,14 @@ pub fn scale_pair_by_4(_first: i16, _second: i16) {}
 
 /// The original's `europe_select_unit`: does nothing.
 pub fn europe_select_unit() {}
+
+/// The original's `report_error_1040_a948`: does nothing with the message and the name it
+/// is given for the error log.
+pub fn report_error_1040_a948(_message: &[u8], _name: &[u8]) {}
+
+/// The original's `report_error_1028_e4db`: does nothing with the message and the number
+/// it is given for the error log.
+pub fn report_error_1028_e4db(_message: &[u8], _number: i32) {}
+
+/// The original's `ReportWin_OnLaborMouseMove`: does nothing.
+pub fn report_win_on_labor_mouse_move() {}
