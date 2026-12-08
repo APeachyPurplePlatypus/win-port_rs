@@ -578,6 +578,10 @@ extern void Popup_hilite(Popup *popup, int id, int hilited);
 extern void Popup_set_check(Popup *popup, int id, int checked);
 extern int Popup_get_check(Popup *popup, int id);
 extern void Popup_set_active(Popup *popup, int id);
+extern PopupItem *Popup_check(Popup *popup, char *text, int id, int checked);
+extern PopupEdit *list_find_by_field6(Popup *popup, int index);
+extern void clear_list_bit_1(Popup *popup);
+extern void clear_list_bit_2(Popup *popup);
 
 enum step_kind {
     NO_STEP,
@@ -592,7 +596,11 @@ enum step_kind {
     HILITE_ITEM,
     CHECK_ITEM,
     ASK_CHECKED,
-    CHOOSE_ITEM
+    CHOOSE_ITEM,
+    ADD_CHECK,
+    FIND_EDIT,
+    UNGREY_ITEMS,
+    UNHILITE_ITEMS
 };
 
 struct popup_step {
@@ -752,6 +760,16 @@ static far_ref run_popup_step(struct popup_step *step)
         return (far_ref)Popup_get_check(&popup, step->number);
     case CHOOSE_ITEM:
         Popup_set_active(&popup, step->number);
+        return 0;
+    case ADD_CHECK:
+        return held_place(Popup_check(&popup, step->text, step->number, step->second_number));
+    case FIND_EDIT:
+        return held_place(list_find_by_field6(&popup, step->number));
+    case UNGREY_ITEMS:
+        clear_list_bit_1(&popup);
+        return 0;
+    case UNHILITE_ITEMS:
+        clear_list_bit_2(&popup);
         return 0;
     default:
         return 0;
@@ -1211,6 +1229,10 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_set_check", run_popup_script_cases },
     { "Popup_get_check", run_popup_script_cases },
     { "Popup_set_active", run_popup_script_cases },
+    { "Popup_check", run_popup_script_cases },
+    { "list_find_by_field6", run_popup_script_cases },
+    { "clear_list_bit_1", run_popup_script_cases },
+    { "clear_list_bit_2", run_popup_script_cases },
     { "Popup_set_heap", run_Popup_set_heap_cases },
 };
 const unsigned window_system_runner_count =

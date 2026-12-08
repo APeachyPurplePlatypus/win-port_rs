@@ -91,6 +91,37 @@ static void run_DialogWin_RemoveControl_cases(void)
     }
 }
 
+/* find_control
+ * case:   a chain, then for each control whether it takes the keyboard first (one byte
+ *         each) and a byte left unread
+ * answer: which control the routine gives (one signed byte) */
+extern DlgControl *find_control(DialogWin *window);
+static void run_find_control_cases(void)
+{
+    signed char focus[CONTROL_COUNT + 1];
+    signed char found;
+    int number;
+
+    while (read_chain() && read_exactly(focus, sizeof focus)) {
+        for (number = 0; number < CONTROL_COUNT; number++)
+            controls[number].initial_focus = focus[number];
+        found = number_of(find_control(&window));
+        write_exactly(&found, 1);
+    }
+}
+
+/* controls_unlink_all
+ * case:   a chain
+ * answer: the chain afterwards */
+extern void controls_unlink_all(DialogWin *window);
+static void run_controls_unlink_all_cases(void)
+{
+    while (read_chain()) {
+        controls_unlink_all(&window);
+        write_chain();
+    }
+}
+
 /* case:   a chain, then which control to set up, its kind, its id and the four edges of
  *         its area (16-bit each)
  * answer: the chain afterwards, then of the control set up: its kind, whether its window
@@ -135,6 +166,8 @@ SETUP_RUNNER(dlg_control_init_1068_e478)
 const struct oracle_runner control_chain_runners[] = {
     { "DialogWin_AddControl", run_DialogWin_AddControl_cases },
     { "DialogWin_RemoveControl", run_DialogWin_RemoveControl_cases },
+    { "find_control", run_find_control_cases },
+    { "controls_unlink_all", run_controls_unlink_all_cases },
     { "dlg_control_init_1010_edf9", run_dlg_control_init_1010_edf9_cases },
     { "dlg_control_init_1030_ec80", run_dlg_control_init_1030_ec80_cases },
     { "dlg_control_init_1040_b207", run_dlg_control_init_1040_b207_cases },

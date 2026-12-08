@@ -1,5 +1,6 @@
 //! What the rules ask of the program around them.
 
+use crate::files::DiskFile;
 use crate::screen_area::Rect;
 use crate::window_ref::WindowRef;
 
@@ -106,4 +107,24 @@ pub trait WindowSystem {
     fn set_menu_item_text(&mut self, menu: i16, item_id: i32, text: &[u8]);
     /// Sets the least and the greatest place of a scroll bar that is a control.
     fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16);
+}
+
+/// The files the game reads and writes, as the original's own file calls reach them.
+/// Each call but the size answers 1 when it worked and 0 when it did not.
+pub trait FileSystem {
+    /// Opens a file that exists, for writing too where that is allowed, and notes in
+    /// `file` how it is open. `name` is without the zero byte that ends it in the
+    /// original.
+    fn open_file(&mut self, name: &[u8], file: &mut DiskFile) -> i16;
+    /// Makes a new, empty file in place of any of that name, open for writing.
+    fn create_file(&mut self, name: &[u8], file: &mut DiskFile) -> i16;
+    fn close_file(&mut self, file: &mut DiskFile) -> i16;
+    /// Fills `buffer` from where the file is at, and moves on by as much.
+    fn read_file(&mut self, file: &DiskFile, buffer: &mut [u8]) -> i16;
+    /// Puts `bytes` where the file is at, and moves on by as much.
+    fn write_file(&mut self, file: &DiskFile, bytes: &[u8]) -> i16;
+    /// Moves where the file is at by `offset` bytes, forwards or back.
+    fn seek_file(&mut self, file: &DiskFile, offset: i32) -> i16;
+    /// How many bytes the file has; 0 for a file that is not open.
+    fn file_size(&mut self, file: &DiskFile) -> i32;
 }

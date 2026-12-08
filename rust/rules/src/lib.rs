@@ -40,6 +40,7 @@ pub mod far_pointer;
 pub mod fathers;
 pub mod field_yield;
 pub mod file_names;
+pub mod files;
 pub mod fixed_answers;
 pub mod fixed_tables;
 pub mod fortification;

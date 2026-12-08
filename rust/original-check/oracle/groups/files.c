@@ -1,0 +1,205 @@
+/* files.c -- oracle runners for the game's calls on the files it reads and writes.
+ *
+ * Each runner reads fixed-size cases from standard input and writes a fixed-size answer for
+ * each; the layouts are written above the runners. See oracle_support.h.
+ *
+ * The system's file calls are stand-ins that note what they were handed and answer with
+ * what the case gives them to answer.
+ */
+#include "oracle_support.h"
+
+#define NAME_BYTES 16
+#define BUFFER_BYTES 16
+#define FIRST_BYTE_READ 0xa0
+
+enum file_call { OPEN_FILE = 1, CREATE_FILE, CLOSE_FILE, READ_FILE, WRITE_FILE, SEEK_FILE, FILE_SIZE };
+
+/* case: what the system answers and the offset a routine is given (32-bit each); whether
+ *       the file may be written and its handle, and what the system makes of those two
+ *       when it opens, makes or closes the file (16-bit each); how many bytes to read or
+ *       write (16-bit); the name in NAME_BYTES bytes ended by a zero byte; the bytes to
+ *       write */
+struct file_case {
+    i32 system_answer;
+    i32 offset;
+    i16 writable;
+    i16 handle;
+    i16 writable_afterwards;
+    i16 handle_afterwards;
+    i16 byte_count;
+    char name[NAME_BYTES];
+    unsigned char bytes[BUFFER_BYTES];
+};
+
+/* The one call on the system a routine makes: which, whether it was handed the case's
+ * file, how many calls were made in all (one byte each, with a byte left unused), the
+ * count and the offset it was handed (32-bit each; nought where it was handed none), the
+ * name it was handed, and the bytes it was handed to write. */
+struct noted_file_call {
+    unsigned char call;
+    unsigned char on_the_file;
+    unsigned char calls_made;
+    unsigned char unused;
+    i32 byte_count;
+    i32 offset;
+    char name[NAME_BYTES];
+    unsigned char bytes[BUFFER_BYTES];
+};
+
+static struct file_case given;
+static struct noted_file_call noted;
+static MSFile file;
+static unsigned char buffer[BUFFER_BYTES];
+
+static void note_file_call(enum file_call call, const MSFile *on)
+{
+    noted.call = call;
+    noted.on_the_file = on == &file;
+    noted.calls_made++;
+}
+
+static void note_name(const char *name)
+{
+    int position;
+
+    for (position = 0; position < NAME_BYTES - 1 && name[position] != 0; position++)
+        noted.name[position] = name[position];
+}
+
+static void change_the_file(MSFile *changed)
+{
+    changed->writable = given.writable_afterwards;
+    changed->handle = given.handle_afterwards;
+}
+
+__attribute__((weak)) int MSOpenFile(const char *name, MSFile *opened)
+{
+    note_file_call(OPEN_FILE, opened);
+    note_name(name);
+    change_the_file(opened);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int MSCreateFile(const char *name, MSFile *made)
+{
+    note_file_call(CREATE_FILE, made);
+    note_name(name);
+    change_the_file(made);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int MSCloseFile(MSFile *closed)
+{
+    note_file_call(CLOSE_FILE, closed);
+    change_the_file(closed);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int MSReadFile(MSFile *read, void *into, long byte_count)
+{
+    unsigned char *bytes = into;
+    long position;
+
+    note_file_call(READ_FILE, read);
+    noted.byte_count = byte_count;
+    for (position = 0; position < byte_count; position++)
+        bytes[position] = (unsigned char)(FIRST_BYTE_READ + position);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int MSWriteFile(MSFile *written, void *from, long byte_count)
+{
+    note_file_call(WRITE_FILE, written);
+    noted.byte_count = byte_count;
+    __builtin_memcpy(noted.bytes, from, (unsigned long)byte_count);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int MSSeekFile(MSFile *moved, long offset)
+{
+    note_file_call(SEEK_FILE, moved);
+    noted.offset = offset;
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) long MSFileSize(MSFile *sized)
+{
+    note_file_call(FILE_SIZE, sized);
+    return given.system_answer;
+}
+
+static int read_file_case(void)
+{
+    if (!read_exactly(&given, sizeof given))
+        return 0;
+    __builtin_memset(&noted, 0, sizeof noted);
+    fill_with_pattern(&file, sizeof file, 71);
+    file.writable = given.writable;
+    file.handle = given.handle;
+    __builtin_memcpy(buffer, given.bytes, sizeof buffer);
+    return 1;
+}
+
+/* answer: what the routine gives (32-bit), whether the file may be written and its handle
+ *         afterwards (16-bit each), the call on the system, then the routine's buffer */
+static void write_file_answer(long result)
+{
+    i32 given_back = (i32)result;
+
+    write_exactly(&given_back, sizeof given_back);
+    write_i16(file.writable);
+    write_i16(file.handle);
+    write_exactly(&noted, sizeof noted);
+    write_exactly(buffer, sizeof buffer);
+}
+
+#define FILE_RUNNER(routine, declaration, ...) \
+    extern declaration; \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_file_case()) \
+            write_file_answer(routine(__VA_ARGS__)); \
+    }
+
+FILE_RUNNER(file_MSOpenFile_1038_e492, int file_MSOpenFile_1038_e492(MSFile *file, const char *name), &file, given.name)
+FILE_RUNNER(file_MSOpenFile_1040_a922, int file_MSOpenFile_1040_a922(MSFile *file, const char *name), &file, given.name)
+FILE_RUNNER(file_MSOpenFile_1050_9096, int file_MSOpenFile_1050_9096(MSFile *file, const char *name), &file, given.name)
+FILE_RUNNER(MSCreateFile_1040_aa10, int MSCreateFile_1040_aa10(void *file, void *name), &file, given.name)
+FILE_RUNNER(file_MSCreateFile_1050_9174, int file_MSCreateFile_1050_9174(void *file, void *name), &file, given.name)
+FILE_RUNNER(MSCloseFile_1008_d85e, int MSCloseFile_1008_d85e(void *file), &file)
+FILE_RUNNER(MSCloseFile_1038_e4f7, int MSCloseFile_1038_e4f7(void *file), &file)
+FILE_RUNNER(MSCloseFile_1040_a956, int MSCloseFile_1040_a956(void *file), &file)
+FILE_RUNNER(MSCloseFile_1050_90e6, int MSCloseFile_1050_90e6(void *file), &file)
+FILE_RUNNER(read_file_1040_a84d, int read_file_1040_a84d(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
+FILE_RUNNER(read_file_1038_e4b8, int read_file_1038_e4b8(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
+FILE_RUNNER(read_file_1050_90bc, int read_file_1050_90bc(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
+FILE_RUNNER(save_read_field, int save_read_field(void *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
+FILE_RUNNER(write_file_1040_aa36, int write_file_1040_aa36(void *file, void *bytes, long byte_count), &file, buffer, given.byte_count)
+FILE_RUNNER(write_file_1050_919a, int write_file_1050_919a(void *file, void *bytes, long byte_count), &file, buffer, given.byte_count)
+FILE_RUNNER(save_write_field, int save_write_field(void *file, void *bytes, long byte_count), &file, buffer, given.byte_count)
+FILE_RUNNER(MSSeekFile_1040_a877, int MSSeekFile_1040_a877(void *file, long offset), &file, given.offset)
+FILE_RUNNER(MSFileSize_1040_aa60, long MSFileSize_1040_aa60(MSFile *file), &file)
+FILE_RUNNER(read_byte, char read_byte(void *file), &file)
+
+const struct oracle_runner files_runners[] = {
+    { "read_byte", run_read_byte_cases },
+    { "file_MSOpenFile_1038_e492", run_file_MSOpenFile_1038_e492_cases },
+    { "file_MSOpenFile_1040_a922", run_file_MSOpenFile_1040_a922_cases },
+    { "file_MSOpenFile_1050_9096", run_file_MSOpenFile_1050_9096_cases },
+    { "MSCreateFile_1040_aa10", run_MSCreateFile_1040_aa10_cases },
+    { "file_MSCreateFile_1050_9174", run_file_MSCreateFile_1050_9174_cases },
+    { "MSCloseFile_1008_d85e", run_MSCloseFile_1008_d85e_cases },
+    { "MSCloseFile_1038_e4f7", run_MSCloseFile_1038_e4f7_cases },
+    { "MSCloseFile_1040_a956", run_MSCloseFile_1040_a956_cases },
+    { "MSCloseFile_1050_90e6", run_MSCloseFile_1050_90e6_cases },
+    { "read_file_1040_a84d", run_read_file_1040_a84d_cases },
+    { "read_file_1038_e4b8", run_read_file_1038_e4b8_cases },
+    { "read_file_1050_90bc", run_read_file_1050_90bc_cases },
+    { "save_read_field", run_save_read_field_cases },
+    { "write_file_1040_aa36", run_write_file_1040_aa36_cases },
+    { "write_file_1050_919a", run_write_file_1050_919a_cases },
+    { "save_write_field", run_save_write_field_cases },
+    { "MSSeekFile_1040_a877", run_MSSeekFile_1040_a877_cases },
+    { "MSFileSize_1040_aa60", run_MSFileSize_1040_aa60_cases },
+};
+const unsigned files_runner_count = sizeof files_runners / sizeof files_runners[0];

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::control::{ctl_id_1060_abca, ctl_next_1060_abe3, Control};
+use crate::control::{ctl_id_1060_abca, ctl_next_1060_abe3, get_initial_focus, Control};
 use crate::far_pointer::FarPointer;
 use crate::screen_area::Rect;
 use crate::window_object::DialogWindow;
@@ -107,6 +107,32 @@ pub fn dialog_win_remove_control(controls: &mut Controls, window: &mut DialogWin
             return;
         }
         before = candidate;
+    }
+}
+
+/// The original's `find_control`: where the first of the window's controls that takes
+/// the keyboard when the window opens is, or nowhere if none does.
+pub fn find_control(controls: &Controls, window: &DialogWindow) -> FarPointer {
+    let mut address = window.first_control;
+    while address != FarPointer::NONE {
+        let control = controls.at(address, "find_control");
+        if get_initial_focus(control) != 0 {
+            return address;
+        }
+        address = ctl_next_1060_abe3(control);
+    }
+    FarPointer::NONE
+}
+
+/// The original's `controls_unlink_all`: goes along the window's chain and, for each
+/// control it comes to, takes the first control with that control's id out of the chain.
+pub fn controls_unlink_all(controls: &mut Controls, window: &mut DialogWindow) {
+    const ROUTINE: &str = "controls_unlink_all";
+    let mut address = window.first_control;
+    while address != FarPointer::NONE {
+        let id = ctl_id_1060_abca(controls.at(address, ROUTINE));
+        dialog_win_remove_control(controls, window, id);
+        address = controls.at(address, ROUTINE).next;
     }
 }
 

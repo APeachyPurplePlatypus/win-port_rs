@@ -129,6 +129,68 @@ pub fn popup_item(
     item
 }
 
+/// Set in a popup's flags by `Popup_check`, for one with items that can be checked.
+const HAS_CHECKS_FLAGS: i16 = 5;
+
+/// The original's `Popup_check`: adds an item that can be checked, checked already when
+/// `checked` is not nought. Gives the item's place in the popup's block. The original
+/// reads the font through the popup.
+pub fn popup_check(
+    system: &mut impl WindowSystem,
+    popup: &mut Popup,
+    font: &Font,
+    text: &[u8],
+    id: i16,
+    checked: i16,
+) -> usize {
+    popup.flags |= HAS_CHECKS_FLAGS;
+    let item = popup_item(system, popup, font, text, id);
+    if checked != 0 {
+        let flags = popup.arena.number_at(item + ITEM_FLAGS, "Popup_check");
+        popup
+            .arena
+            .set_number_at(item + ITEM_FLAGS, flags | CHECKED_ITEM_FLAG, "Popup_check");
+    }
+    item
+}
+
+/// Clears `flag` in every item of the popup.
+fn clear_flag_of_every_item(popup: &mut Popup, flag: i16, writer: &str) {
+    let mut item = popup.first_item;
+    while let Some(place) = item {
+        let flags = popup.arena.number_at(place + ITEM_FLAGS, writer);
+        popup
+            .arena
+            .set_number_at(place + ITEM_FLAGS, flags & !flag, writer);
+        item = popup.arena.place_at(place + ITEM_NEXT, writer);
+    }
+}
+
+/// The original's `clear_list_bit_1`: makes every item of the popup one that can be
+/// chosen.
+pub fn clear_list_bit_1(popup: &mut Popup) {
+    clear_flag_of_every_item(popup, GREYED_ITEM_FLAG, "clear_list_bit_1");
+}
+
+/// The original's `clear_list_bit_2`: marks no item of the popup as hilited.
+pub fn clear_list_bit_2(popup: &mut Popup) {
+    clear_flag_of_every_item(popup, HILITED_ITEM_FLAG, "clear_list_bit_2");
+}
+
+/// The original's `list_find_by_field6`: the place of the first of the popup's boxes for
+/// typing in that was added as the `index`th, counting from nought, if there is one.
+pub fn list_find_by_field6(popup: &Popup, index: i16) -> Option<usize> {
+    const READER: &str = "list_find_by_field6";
+    let mut edit = popup.first_edit;
+    while let Some(place) = edit {
+        if popup.arena.number_at(place + EDIT_INDEX, READER) == index {
+            return edit;
+        }
+        edit = popup.arena.place_at(place + EDIT_NEXT, READER);
+    }
+    None
+}
+
 /// The original's `Popup_find_item`: the place of the first of the popup's items with
 /// the given id, if any has it.
 pub fn popup_find_item(popup: &Popup, id: i16) -> Option<usize> {
