@@ -11,7 +11,9 @@ __attribute__((weak)) MapSize g_map_size;
 __attribute__((weak)) int g_view_w;
 __attribute__((weak)) int g_view_h;
 
-static MapWin map_window;
+/* The game's own map window, which the routines given no window work on. */
+__attribute__((weak)) MapWin g_map_window;
+#define map_window g_map_window
 
 static void give_frame(const i16 edges[4])
 {
@@ -53,7 +55,7 @@ static void run_MapWin_ConformToViewWindow_cases(void)
  * answer: how many columns and rows are shown, the width and height of a square, the
  *         first column and row shown and the column and row where the view ends (16-bit
  *         each) */
-static void run_MapWin_ComputeViewParameters_cases(void)
+static void run_view_cases(void (*compute)(MapWin *))
 {
     struct {
         i16 zoom;
@@ -71,7 +73,7 @@ static void run_MapWin_ComputeViewParameters_cases(void)
         g_map_center_y = given.center_row;
         g_map_size.w = given.map_width;
         g_map_size.h = given.map_height;
-        MapWin_ComputeViewParameters(&map_window);
+        compute(&map_window);
         write_i16(g_view_w);
         write_i16(g_view_h);
         write_i16(g_tile_w);
@@ -83,8 +85,21 @@ static void run_MapWin_ComputeViewParameters_cases(void)
     }
 }
 
+static void compute_for_the_games_map_window(MapWin *unused) { ComputeViewParameters(); }
+
+static void run_MapWin_ComputeViewParameters_cases(void)
+{
+    run_view_cases(MapWin_ComputeViewParameters);
+}
+
+static void run_ComputeViewParameters_cases(void)
+{
+    run_view_cases(compute_for_the_games_map_window);
+}
+
 const struct oracle_runner map_window_runners[] = {
     { "MapWin_ConformToViewWindow", run_MapWin_ConformToViewWindow_cases },
     { "MapWin_ComputeViewParameters", run_MapWin_ComputeViewParameters_cases },
+    { "ComputeViewParameters", run_ComputeViewParameters_cases },
 };
 const unsigned map_window_runner_count = sizeof map_window_runners / sizeof map_window_runners[0];
