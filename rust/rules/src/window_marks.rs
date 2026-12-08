@@ -82,3 +82,67 @@ pub fn bordered_win_dismiss_1020_665a(game: &mut Game) {
 pub fn bordered_win_dismiss_1020_667c(game: &mut Game) {
     dismiss_bordered_window(game);
 }
+
+/// The step at which the window about the game has shown all its pictures but the last.
+const ABOUT_STEP_WITH_THE_LAST_PICTURE_LEFT: i16 = 0xf;
+const ABOUT_STEP_AFTER_THE_LAST_PICTURE: i16 = 0x10;
+
+/// A key or a click in the window about the game: skips to the end of its pictures, or
+/// sends the window away once they are all but shown.
+fn hurry_about_window(game: &mut Game) {
+    if game.about_step < ABOUT_STEP_WITH_THE_LAST_PICTURE_LEFT {
+        game.about_step = ABOUT_STEP_AFTER_THE_LAST_PICTURE;
+    } else {
+        game.is_about_done = true;
+    }
+}
+
+/// The original's `AboutWin_Keys`: a key pressed in the window about the game skips to
+/// the end of its pictures, or sends the window away once they are all but shown.
+pub fn about_win_keys(game: &mut Game) {
+    hurry_about_window(game);
+}
+
+/// The original's `AboutWin_Mouse`: a click in the window about the game skips to the end
+/// of its pictures, or sends the window away once they are all but shown.
+pub fn about_win_mouse(game: &mut Game) {
+    hurry_about_window(game);
+}
+
+/// The original's `ClosingWin_Keys`: notes that the player has sent the closing pictures
+/// away with a key.
+pub fn closing_win_keys(game: &mut Game) {
+    game.is_closing_dismissed = true;
+}
+
+/// The original's `ClosingWin_Mouse`: notes that the player has sent the closing pictures
+/// away with a click.
+pub fn closing_win_mouse(game: &mut Game) {
+    game.is_closing_dismissed = true;
+}
+
+/// A key or a click sends away the window that waits for one, unless the super window is
+/// up.
+fn dismiss_unless_super_window_is_open(game: &mut Game) {
+    if !game.is_super_window_open {
+        game.is_modal_done = true;
+    }
+}
+
+/// The original's `SuperWin_KeyDown`: a key sends away the window that waits for one,
+/// unless the super window is up.
+pub fn super_win_key_down(game: &mut Game) {
+    dismiss_unless_super_window_is_open(game);
+}
+
+/// The original's `SuperWin_LeftMouseDown`: a click of the left button sends away the
+/// window that waits for one, unless the super window is up.
+pub fn super_win_left_mouse_down(game: &mut Game) {
+    dismiss_unless_super_window_is_open(game);
+}
+
+/// The original's `SuperWin_RightMouseDown`: a click of the right button sends away the
+/// window that waits for one, unless the super window is up.
+pub fn super_win_right_mouse_down(game: &mut Game) {
+    dismiss_unless_super_window_is_open(game);
+}

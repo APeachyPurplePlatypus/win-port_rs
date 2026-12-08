@@ -207,3 +207,9 @@ pub fn map_win_show_map_all(
 ) {
     copy_all_to_screen_1038_e428(host, port, screen);
 }
+
+/// The original's `ShowMap`: copies all of the drawing port of the game's map window onto
+/// its window.
+pub fn show_map(game: &Game, host: &mut (impl Drawing + WindowSystem)) {
+    map_win_show_map_all(host, &game.map_window.port, &game.map_window.screen);
+}

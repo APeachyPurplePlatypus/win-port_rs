@@ -728,6 +728,7 @@ ZOOM_RUNNER(MapWin_ZoomIn)
 HANDLER_RUNNER(MapWin_Reposition, &map_window, handler_given.number, handler_given.second_number)
 HANDLER_RUNNER(MapWin_ShowMap_all, &map_window)
 HANDLER_RUNNER(recenter_map_on_cursor)
+HANDLER_RUNNER(ShowMap)
 ZOOM_RUNNER(MapWin_ZoomOut)
 HANDLER_RUNNER(call_relayout_handler, THE_CHILD_AS_GAME_WINDOW)
 HANDLER_RUNNER(call_repaint_handler, &child_window)
@@ -1583,6 +1584,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_Reposition", run_MapWin_Reposition_cases },
     { "MapWin_ShowMap_all", run_MapWin_ShowMap_all_cases },
     { "recenter_map_on_cursor", run_recenter_map_on_cursor_cases },
+    { "ShowMap", run_ShowMap_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

@@ -16,7 +16,7 @@ use colonization_rules::list_window::ListWindow;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_win_recenter, map_win_reposition, map_win_show_map_all, map_win_zoom_in, map_win_zoom_out,
-    recenter_map_on_cursor, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    recenter_map_on_cursor, show_map, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::popup::{
@@ -719,6 +719,16 @@ struct ChildParts {
 }
 
 impl ChildParts {
+    fn as_the_games_map_window(&self) -> MapWindowObject {
+        MapWindowObject {
+            game_window: self.game_window,
+            child: self.child,
+            map: self.map_window,
+            port: self.port,
+            screen: self.screen,
+        }
+    }
+
     fn for_redrawing(&self) -> MapWindowParts<'_> {
         MapWindowParts {
             window_object: MAP_WINDOW_OBJECT,
@@ -732,7 +742,7 @@ impl ChildParts {
 /// Gives what the routine gives, nought where it gives nothing.
 type HandlerRoutine = fn(&mut Game, &mut NotingSystem, &mut ChildParts, (i16, i16)) -> i16;
 
-const HANDLER_ROUTINES: [(&str, HandlerRoutine); 10] = [
+const HANDLER_ROUTINES: [(&str, HandlerRoutine); 11] = [
     ("call_relayout_handler", |_, system, parts, _| {
         call_relayout_handler(system, &parts.game_window);
         0
@@ -773,14 +783,13 @@ const HANDLER_ROUTINES: [(&str, HandlerRoutine); 10] = [
         0
     }),
     ("recenter_map_on_cursor", |game, system, parts, _| {
-        game.map_window = MapWindowObject {
-            game_window: parts.game_window,
-            child: parts.child,
-            map: parts.map_window,
-            port: parts.port,
-            screen: parts.screen,
-        };
+        game.map_window = parts.as_the_games_map_window();
         recenter_map_on_cursor(game, system);
+        0
+    }),
+    ("ShowMap", |game, system, parts, _| {
+        game.map_window = parts.as_the_games_map_window();
+        show_map(game, system);
         0
     }),
     ("MapWin_ZoomIn", |game, system, parts, _| {

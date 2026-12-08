@@ -271,6 +271,13 @@ pub struct Game {
     /// Whether the game was loaded from a file and has not yet had a turn played.
     pub is_loaded: bool,
     pub is_super_window_open: bool,
+    /// Whether the player has sent away a window that waits to be sent away.
+    pub is_modal_done: bool,
+    /// How far the pictures of the window about the game have come.
+    pub about_step: i16,
+    pub is_about_done: bool,
+    /// Whether the player has sent the closing pictures away.
+    pub is_closing_dismissed: bool,
     pub is_game_disc_in_drive: bool,
     pub village_prices: VillagePrices,
     pub event_window: WindowRef,
@@ -415,6 +422,10 @@ impl Game {
             brains: GameBrains::default(),
             is_loaded: false,
             is_super_window_open: false,
+            is_modal_done: false,
+            about_step: 0,
+            is_about_done: false,
+            is_closing_dismissed: false,
             is_game_disc_in_drive: false,
             village_prices: VillagePrices::NONE,
             event_window: WindowRef::NONE,

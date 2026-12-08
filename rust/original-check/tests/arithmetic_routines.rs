@@ -10,7 +10,7 @@ use colonization_rules::arithmetic::{
     min_int_1008_ce76, min_int_1010_e5d0, min_int_1018_b329, min_int_1020_a8ad, min_int_1020_e715,
     min_int_1028_e376, min_int_1030_eb20, min_int_1038_8680, min_int_1038_e446, min_int_1040_4483,
     min_int_1040_aadd, min_int_1048_db44, min_int_1050_91c4, min_int_1058_be68, min_int_1060_641a,
-    minimax, sort_16x16, swap_word_identity, xy_dist,
+    minimax, plus, sort_16x16, swap_word_identity, xy_dist,
 };
 use colonization_rules::directions::bearing_adjacent;
 use original_check::assert_matches_original;
@@ -311,4 +311,41 @@ fn minimax_matches_the_original() {
         }
     }
     assert_matches_original("minimax", &oracle_input, &ported_results);
+}
+
+/// Every byte with sums that stay below, reach and pass 255, and that fall below nought.
+///
+/// Left out: numbers added above 32512, whose sum with a byte the oracle's wider `int`
+/// would not wrap as the original's does.
+#[test]
+fn plus_matches_the_original() {
+    const ADDED: [i16; 15] = [
+        i16::MIN,
+        -32_767,
+        -300,
+        -256,
+        -255,
+        -1,
+        0,
+        1,
+        2,
+        100,
+        254,
+        255,
+        256,
+        300,
+        32_512,
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in 0..=u8::MAX {
+        for added in ADDED {
+            oracle_input.extend([byte, 0]);
+            oracle_input.extend(added.to_le_bytes());
+            let mut sum = byte;
+            plus(&mut sum, added);
+            ported_results.push(sum);
+        }
+    }
+    assert_matches_original("plus", &oracle_input, &ported_results);
 }

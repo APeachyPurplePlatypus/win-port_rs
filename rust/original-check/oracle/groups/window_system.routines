@@ -233,3 +233,4 @@ MapWin_ZoomOut
 MapWin_Reposition
 MapWin_ShowMap_all
 recenter_map_on_cursor
+ShowMap

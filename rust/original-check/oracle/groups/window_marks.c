@@ -58,10 +58,78 @@ static void run_list_has_item_cases(void)
     }
 }
 
+/* case:   how far the pictures of the window about the game have come and whether the
+ *         window is done (16-bit each)
+ * answer: the same two afterwards (16-bit each) */
+static void run_about_cases(void (*hurry)(void))
+{
+    i16 marks[2];
+
+    while (read_exactly(marks, sizeof marks)) {
+        g_about_step = marks[0];
+        g_about_done = marks[1];
+        hurry();
+        write_i16(g_about_step);
+        write_i16(g_about_done);
+    }
+}
+
+static void run_AboutWin_Keys_cases(void) { run_about_cases(AboutWin_Keys); }
+static void run_AboutWin_Mouse_cases(void) { run_about_cases(AboutWin_Mouse); }
+
+/* case:   the mark beforehand (16-bit)
+ * answer: the mark afterwards (16-bit) */
+static void run_closing_cases(void (*dismiss)(void))
+{
+    i16 mark;
+
+    while (read_exactly(&mark, sizeof mark)) {
+        g_closing_flag = mark;
+        dismiss();
+        write_i16(g_closing_flag);
+    }
+}
+
+static void run_ClosingWin_Keys_cases(void) { run_closing_cases(ClosingWin_Keys); }
+static void run_ClosingWin_Mouse_cases(void) { run_closing_cases(ClosingWin_Mouse); }
+
+/* case:   whether the super window is up and whether the waiting window was sent away
+ *         (16-bit each)
+ * answer: the same two afterwards (16-bit each) */
+static void run_super_window_cases(void (*press)(void))
+{
+    i16 marks[2];
+
+    while (read_exactly(marks, sizeof marks)) {
+        g_super_win_open = marks[0];
+        g_modal_done = marks[1];
+        press();
+        write_i16(g_super_win_open);
+        write_i16(g_modal_done);
+    }
+}
+
+static void run_SuperWin_KeyDown_cases(void) { run_super_window_cases(SuperWin_KeyDown); }
+static void run_SuperWin_LeftMouseDown_cases(void)
+{
+    run_super_window_cases(SuperWin_LeftMouseDown);
+}
+static void run_SuperWin_RightMouseDown_cases(void)
+{
+    run_super_window_cases(SuperWin_RightMouseDown);
+}
+
 const struct oracle_runner window_marks_runners[] = {
     { "super_win_set_open", run_super_win_set_open_cases },
     { "flag_4bee_set", run_flag_4bee_set_cases },
     { "list_has_item", run_list_has_item_cases },
+    { "AboutWin_Keys", run_AboutWin_Keys_cases },
+    { "AboutWin_Mouse", run_AboutWin_Mouse_cases },
+    { "ClosingWin_Keys", run_ClosingWin_Keys_cases },
+    { "ClosingWin_Mouse", run_ClosingWin_Mouse_cases },
+    { "SuperWin_KeyDown", run_SuperWin_KeyDown_cases },
+    { "SuperWin_LeftMouseDown", run_SuperWin_LeftMouseDown_cases },
+    { "SuperWin_RightMouseDown", run_SuperWin_RightMouseDown_cases },
 };
 const unsigned window_marks_runner_count =
     sizeof window_marks_runners / sizeof window_marks_runners[0];

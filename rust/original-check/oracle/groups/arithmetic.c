@@ -100,6 +100,22 @@ static void run_sort_16x16_cases(void)
     }
 }
 
+/* case:   a byte, a byte left unread, and the number added to it (16-bit)
+ * answer: the byte afterwards */
+static void run_plus_cases(void)
+{
+    struct {
+        unsigned char byte;
+        unsigned char unread;
+        i16 added;
+    } given;
+
+    while (read_exactly(&given, sizeof given)) {
+        plus(&given.byte, given.added);
+        write_exactly(&given.byte, 1);
+    }
+}
+
 const struct oracle_runner arithmetic_runners[] = {
     { "min_int_1018_b329", run_min_int_1018_b329_cases },
     { "min_int_1010_e5d0", run_min_int_1010_e5d0_cases },
@@ -136,5 +152,6 @@ const struct oracle_runner arithmetic_runners[] = {
     { "xy_dist", run_xy_dist_cases },
     { "minimax", run_minimax_cases },
     { "sort_16x16", run_sort_16x16_cases },
+    { "plus", run_plus_cases },
 };
 const unsigned arithmetic_runner_count = sizeof arithmetic_runners / sizeof arithmetic_runners[0];
