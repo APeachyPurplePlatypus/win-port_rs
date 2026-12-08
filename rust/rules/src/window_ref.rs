@@ -20,6 +20,8 @@ pub struct Screen {
     pub window: WindowRef,
     /// The colours the window object draws with.
     pub color_table: FarPointer,
+    /// Not nought while the window takes no input.
+    pub disabled: i8,
 }
 
 /// The part of a window object that takes events.
