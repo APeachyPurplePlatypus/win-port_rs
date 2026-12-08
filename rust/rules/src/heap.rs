@@ -236,3 +236,33 @@ pub fn heap_get(heap: &mut Heap, byte_count: u16) -> usize {
     heap.avail = heap.avail.wrapping_sub(byte_count);
     start
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const READER: &str = "the test";
+
+    #[test]
+    fn the_start_of_a_block_is_a_place_a_block_can_hold() {
+        let mut heap = Heap::locked_over(vec![0xff; 8]);
+        heap.set_place_at(4, Some(0), READER);
+        assert_eq!(heap.place_at(4, READER), Some(0));
+        heap.set_place_at(4, None, READER);
+        assert_eq!(heap.place_at(4, READER), None);
+    }
+
+    #[test]
+    fn a_text_put_in_a_block_is_ended_with_a_zero_byte() {
+        let mut heap = Heap::locked_over(vec![0xff; 4]);
+        heap.set_text_at(1, b"ab", READER);
+        assert_eq!(heap.memory, Some(vec![0xff, b'a', b'b', 0]));
+    }
+
+    #[test]
+    #[should_panic(expected = "the test writes past the end of a heap's block")]
+    fn a_text_that_does_not_fit_the_block_is_refused() {
+        let mut heap = Heap::locked_over(vec![0; 2]);
+        heap.set_text_at(0, b"ab", READER);
+    }
+}
