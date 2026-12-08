@@ -66,3 +66,9 @@ pub fn return_arg2_1040_a587(answer: i16, _third: i16, _fourth: i16, _fifth: i16
 pub fn return_arg2_1040_a59c(answer: i16, _third: i16, _fourth: i16) -> i16 {
     answer
 }
+
+/// The original's `write_in_color`: the first of the numbers it is given, which follows a
+/// pointer it does not read. The 1995 Windows program writes no coloured text here.
+pub fn write_in_color(answer: i16, _third: i16, _fourth: i16) -> i16 {
+    answer
+}

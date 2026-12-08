@@ -4,3 +4,6 @@ ColChild_AddStringToMessage
 ColChild_BackspaceMessage
 MapWin_GetZoom
 MapWin_TileSize
+ColChild_AddNumberToMessage
+ColChild_AddToMessage
+MapWin_WinPos2MapPos

@@ -1,5 +1,8 @@
 //! What the game's child windows (the map, a colony, Europe) keep besides their picture.
 
+use crate::map_view::MapView;
+use crate::text::{strings, write_decimal, TextPool, LONGEST_NUMBER_BYTES};
+
 pub const OWN_MESSAGE_BYTES: usize = 0xa0;
 const TERMINATOR: u8 = 0;
 const WORD_GAP: &[u8] = b" ";
@@ -91,4 +94,99 @@ const SQUARE_SIZE_SHIFT: u32 = 5;
 pub fn map_win_tile_size(window: &MapWindow) -> i16 {
     let eighths = window.zoom.wrapping_add(EIGHTHS_AT_NO_ZOOM);
     eighths.wrapping_shl(SQUARE_SIZE_SHIFT) / EIGHTHS_IN_A_WHOLE
+}
+
+/// The original's `ColChild_AddToMessage`: adds the stored text with the given number to
+/// the message, and a space after it.
+pub fn col_child_add_to_message(message: &mut OwnMessage, texts: &TextPool, number: i16) {
+    col_child_add_string_to_message(message, strings(texts, number));
+}
+
+/// The original's `ColChild_AddNumberToMessage`: adds a number in decimal digits to the
+/// message, and a space after it.
+pub fn col_child_add_number_to_message(message: &mut OwnMessage, number: i16) {
+    let mut number_bytes = [0; LONGEST_NUMBER_BYTES];
+    let digits = write_decimal(i32::from(number), &mut number_bytes);
+    col_child_add_string_to_message(message, digits);
+}
+
+/// Which ninth of a map square a point of the window is in. A square is cut in thirds each
+/// way; the outer ninths are numbered clockwise from the top one, as the directions are.
+pub mod square_part {
+    pub const CENTRE: i16 = 0;
+    pub const TOP: i16 = 1;
+    pub const TOP_RIGHT: i16 = 2;
+    pub const RIGHT: i16 = 3;
+    pub const BOTTOM_RIGHT: i16 = 4;
+    pub const BOTTOM: i16 = 5;
+    pub const BOTTOM_LEFT: i16 = 6;
+    pub const LEFT: i16 = 7;
+    pub const TOP_LEFT: i16 = 8;
+}
+
+const THIRDS_OF_A_SQUARE: i16 = 3;
+
+/// The parts of a square, by the third across and then the third down a point is in.
+const PARTS_BY_THIRD: [[i16; 3]; 3] = [
+    [
+        square_part::TOP_LEFT,
+        square_part::LEFT,
+        square_part::BOTTOM_LEFT,
+    ],
+    [square_part::TOP, square_part::CENTRE, square_part::BOTTOM],
+    [
+        square_part::TOP_RIGHT,
+        square_part::RIGHT,
+        square_part::BOTTOM_RIGHT,
+    ],
+];
+
+/// The square of the map under a point of the map window, and the part of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointedSquare {
+    pub column: i16,
+    pub row: i16,
+    /// One of [`square_part`].
+    pub part: i16,
+}
+
+/// The original's `MapWin_WinPos2MapPos`: the map square under a point of the map window,
+/// counted from the first square the window shows, and which ninth of that square the
+/// point is in. A point past the first two thirds, or before the square, counts as in the
+/// last third.
+pub fn map_win_win_pos2_map_pos(
+    window: &MapWindow,
+    view: &MapView,
+    x: i16,
+    y: i16,
+) -> PointedSquare {
+    let square_size = map_win_tile_size(window);
+    assert!(
+        square_size != 0,
+        "MapWin_WinPos2MapPos divides by a square size of 0 at zoom {}",
+        window.zoom
+    );
+    let third_size = square_size / THIRDS_OF_A_SQUARE;
+    let (squares_across, third_across) = square_and_third(x, square_size, third_size);
+    let (squares_down, third_down) = square_and_third(y, square_size, third_size);
+    PointedSquare {
+        column: view.first_column.wrapping_add(squares_across),
+        row: view.first_row.wrapping_add(squares_down),
+        part: PARTS_BY_THIRD[third_across][third_down],
+    }
+}
+
+/// How many whole squares lie before a distance along the window, and which third of the
+/// next square the distance ends in.
+fn square_and_third(distance: i16, square_size: i16, third_size: i16) -> (i16, usize) {
+    const LAST_THIRD: usize = 2;
+
+    let whole_squares = distance / square_size;
+    let into_square = distance.wrapping_sub(whole_squares.wrapping_mul(square_size));
+    let third = match into_square / third_size {
+        0 => 0,
+        1 => 1,
+        _ => LAST_THIRD,
+    };
+    (whole_squares, third)
 }

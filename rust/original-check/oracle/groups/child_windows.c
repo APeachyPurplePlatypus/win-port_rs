@@ -94,6 +94,66 @@ static void run_ColChild_BackspaceMessage_cases(void)
     }
 }
 
+static void run_ColChild_AddNumberToMessage_cases(void)
+{
+    while (read_message_case()) {
+        ColChild_AddNumberToMessage(&window, given.number);
+        write_message();
+    }
+}
+
+#define TEXT_POOL_BYTES 32
+static const char BEYOND_COUNT_TEXT[] = "none";
+
+/* case: a message case, whose number is the number of the stored text to add; the text
+ *       pool's TEXT_POOL_BYTES bytes; the count of stored texts (16-bit)
+ * answer: as for a message case */
+static void run_ColChild_AddToMessage_cases(void)
+{
+    static char pool[TEXT_POOL_BYTES];
+    i16 count;
+
+    g_text_pool.ptr = pool;
+    __builtin_memcpy(g_str_null, BEYOND_COUNT_TEXT, sizeof BEYOND_COUNT_TEXT);
+    while (read_message_case() && read_exactly(pool, sizeof pool)
+           && read_exactly(&count, sizeof count)) {
+        g_text_count = count;
+        ColChild_AddToMessage(&window, given.number);
+        write_message();
+    }
+}
+
+__attribute__((weak)) int g_view_w;
+__attribute__((weak)) int g_view_h;
+
+/* Wider than any count of squares a case reaches, so that the C port's own limit on the
+ * square (its PORT: edit) never applies and the routine answers as the 1995 one. */
+#define VIEW_WITHOUT_LIMIT 0x10000
+
+/* case: the map window's zoom, the point's x and y, the first column and the first row the
+ *       window shows (16-bit each)
+ * answer: the column, the row and the routine's result (16-bit each) */
+static void run_MapWin_WinPos2MapPos_cases(void)
+{
+    static MapWin map_window;
+    i16 given_numbers[5];
+    int column;
+    int row;
+    int part;
+
+    g_view_w = VIEW_WITHOUT_LIMIT;
+    g_view_h = VIEW_WITHOUT_LIMIT;
+    while (read_exactly(given_numbers, sizeof given_numbers)) {
+        map_window.zoom = given_numbers[0];
+        g_view_x0 = given_numbers[3];
+        g_view_y0 = given_numbers[4];
+        part = MapWin_WinPos2MapPos(&map_window, given_numbers[1], given_numbers[2], &column, &row);
+        write_i16(column);
+        write_i16(row);
+        write_i16(part);
+    }
+}
+
 /* case: the map window's zoom (16-bit)
  * answer: the routine's result (16-bit) */
 static void run_zoom_cases(int (*measure)(MapWin *))
@@ -115,6 +175,9 @@ const struct oracle_runner child_windows_runners[] = {
     { "ColChild_ActivateMessage", run_ColChild_ActivateMessage_cases },
     { "ColChild_AddStringToMessage", run_ColChild_AddStringToMessage_cases },
     { "ColChild_BackspaceMessage", run_ColChild_BackspaceMessage_cases },
+    { "ColChild_AddNumberToMessage", run_ColChild_AddNumberToMessage_cases },
+    { "ColChild_AddToMessage", run_ColChild_AddToMessage_cases },
+    { "MapWin_WinPos2MapPos", run_MapWin_WinPos2MapPos_cases },
     { "MapWin_GetZoom", run_MapWin_GetZoom_cases },
     { "MapWin_TileSize", run_MapWin_TileSize_cases },
 };

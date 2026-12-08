@@ -8,6 +8,7 @@ use colonization_rules::fixed_answers::{
     return_arg2_1040_a4df, return_arg2_1040_a509, return_arg2_1040_a572, return_arg2_1040_a587,
     return_arg2_1040_a59c, return_one_1038_cf4b, return_zero_1008_b239, return_zero_1040_74b9,
     return_zero_1040_7d05, return_zero_1040_7d19, return_zero_1040_a4b7, return_zero_1040_a4cb,
+    write_in_color,
 };
 use original_check::assert_matches_original;
 
@@ -109,4 +110,9 @@ fn return_arg2_1040_a587_matches_the_original() {
 #[test]
 fn return_arg2_1040_a59c_matches_the_original() {
     assert_given_number_matches("return_arg2_1040_a59c", return_arg2_1040_a59c);
+}
+
+#[test]
+fn write_in_color_matches_the_original() {
+    assert_given_number_matches("write_in_color", write_in_color);
 }
