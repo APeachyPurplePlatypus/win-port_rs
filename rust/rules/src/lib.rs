@@ -44,6 +44,7 @@ pub mod map_planes;
 pub mod map_view;
 pub mod market;
 pub mod message_arguments;
+pub mod message_buffer;
 pub mod music;
 pub mod named_lines;
 pub mod nation;
