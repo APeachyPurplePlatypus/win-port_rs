@@ -78,8 +78,9 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
    add to one, and write cases that cover every value the routine tells apart, exhaustively
    where the input is small. `oracle/oracle_support.h` says what a group may rely on. Break the port on purpose
    once to see the check fail. A routine without such a check is "written", not "ported".
-   The oracle needs a C compiler that can build 32-bit programs (`cc -m32`, or `CC`), so the
-   checks run on Linux and Windows; the Rust code itself builds everywhere.
+   The oracle needs a C compiler that can build 32-bit programs (`cc -m32`, or `CC`), and for
+   the routines listed in a group's `NAME.cxx_routines` a C++ compiler that can (`c++ -m32`, or
+   `CXX`), so the checks run on Linux and Windows; the Rust code itself builds everywhere.
    **The oracle's `int` is 32 bits; the 1995 program's was 16.** The two agree only while
    every intermediate value fits 16 bits, so write cases that stay inside that range, say in
    the test which values were left out and why, and port the arithmetic at 16 bits (rule 2).

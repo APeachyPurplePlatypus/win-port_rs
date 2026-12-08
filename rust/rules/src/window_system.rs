@@ -2,8 +2,10 @@
 //! waiting for them, under each of the names the original has for them.
 
 use crate::control::{Button, Control};
-use crate::drawing::Font;
-use crate::host::{TickClock, WindowSystem, KEY_KIND_CONTROL, KEY_KIND_SHIFT, KEY_KIND_WAITING};
+use crate::drawing::{Font, Port};
+use crate::host::{
+    Drawing, TickClock, WindowSystem, KEY_KIND_CONTROL, KEY_KIND_SHIFT, KEY_KIND_WAITING,
+};
 use crate::list_window::ListWindow;
 use crate::screen_area::{rect_width_1048_d69b, Rect};
 use crate::window_object::Menu;
@@ -1132,4 +1134,316 @@ pub fn msmodify_menu_1048_e300(
 /// The original's `MSSetSBRange`: sets the least and the greatest place of a scroll bar.
 pub fn msset_sbrange(system: &mut impl WindowSystem, control: &Control, least: i16, greatest: i16) {
     system.set_scroll_bar_range(control.system_window, least, greatest);
+}
+
+/// The original's `copy_rect_to_screen`: copies an area of a game window's drawing port onto
+/// its window, all the port's bounds where no area is given, and tells the system that the
+/// area needs no painting.
+pub fn copy_rect_to_screen(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1008_e5b8`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1008_e5b8(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1008_eba9(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1010_2f5a`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1010_2f5a(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1010_3157(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1010_e6a4`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1010_e6a4(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1010_edab(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1020_ae42`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1020_ae42(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1020_b0df(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1030_e699`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1030_e699(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1030_ed3c(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1038_888e`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1038_888e(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1038_8b15(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1038_e38f`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1038_e38f(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1038_e582(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1040_af03`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1040_af03(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1040_b27d(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1050_8bfa`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1050_8bfa(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1050_94d4(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1058_c340`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1058_c340(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1058_c6c1(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1060_631c`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1060_631c(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1060_6b4e(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1060_afe6`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1060_afe6(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1060_b0a8(host, screen, Some(copied));
+}
+
+/// The original's `copy_all_to_screen_1008_db30`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1008_db30(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1008_e5b8(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1010_2c4d`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1010_2c4d(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1010_2f5a(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1010_e3e6`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1010_e3e6(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1010_e6a4(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1020_abf0`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1020_abf0(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1020_ae42(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1030_e504`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1030_e504(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1030_e699(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1038_8819`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1038_8819(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1038_888e(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1038_e428`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1038_e428(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1038_e38f(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1040_abe0`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1040_abe0(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1040_af03(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1048_dd24`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1048_dd24(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1050_843b`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1050_843b(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1050_8bfa(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1058_c1bf`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1058_c1bf(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1058_c340(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1060_610c`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1060_610c(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1060_631c(host, port, screen, None);
+}
+
+/// The original's `copy_all_to_screen_1060_ae72`: copies all of a game window's drawing port
+/// onto its window.
+pub fn copy_all_to_screen_1060_ae72(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_rect_to_screen_1060_afe6(host, port, screen, None);
 }

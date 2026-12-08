@@ -59,6 +59,8 @@ enum system_call {
     SET_CURSOR_BY_ID,
     SET_MENU_ITEM_TEXT,
     SET_SCROLL_BAR_RANGE,
+    COPY_FROM_PORT,
+    COPY_ONTO_SCREEN,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -81,7 +83,10 @@ struct noted_call {
  *       font (16-bit); whether the button can be pressed (16-bit); how many windows the
  *       list counts (16-bit); the desktop's four edges, and the two numbers the system
  *       gives for the mouse and for a scroll bar (16-bit each); what the system gives back
- *       where it gives one number back (32-bit) */
+ *       where it gives one number back (32-bit)
+ *
+ * A game window is given the window object's window and whether it takes no input; the
+ * 32-bit number is the surface of its drawing port, and the desktop the port's bounds. */
 struct system_case {
     far_ref window;
     signed char disabled;
@@ -108,6 +113,7 @@ static Popup popup;
 static ListItem listed[LISTED_WINDOWS];
 static ListWin list;
 static RECT given_area;
+static GameWin game_window;
 static struct noted_call noted[NOTED_CALLS];
 static unsigned char calls_made;
 
@@ -228,6 +234,15 @@ __attribute__((weak)) void MSRestoreWindow(MSWin *window) { note_call(RESTORE_WI
 __attribute__((weak)) void MSFitWindow(MSWin *window, RECT *area)
 {
     note_area(note_call(FIT_WINDOW, window), area);
+}
+
+/* Noted as two calls: the port's surface with the area copied from, then the window
+ * object's window with the area copied onto. */
+__attribute__((weak)) void CopyToScreen(GRPort *port, Screen *screen, RECT *source,
+                                        RECT *destination)
+{
+    note_area(note_call(COPY_FROM_PORT, port->win), source);
+    note_area(note_call(COPY_ONTO_SCREEN, screen->win), destination);
 }
 
 __attribute__((weak)) void MSGetSizeParent(MSWin *window, RECT *size)
@@ -435,6 +450,11 @@ static int read_system_case(void)
     given_area.top = given.edges[1];
     given_area.right = given.edges[2];
     given_area.bottom = given.edges[3];
+    fill_with_pattern(&game_window, sizeof game_window, 39);
+    ((GRPort *)game_window.port)->win = (void *)given.long_number;
+    give_size(&((GRPort *)game_window.port)->bounds);
+    ((DialogWin *)game_window.dialog)->win = (void *)given.window;
+    ((DialogWin *)game_window.dialog)->disabled = given.disabled;
     ticks_to_report = (long)given.system_answer;
     __builtin_memset(noted, 0, sizeof noted);
     calls_made = 0;
@@ -511,6 +531,9 @@ static void write_system_answer(long result)
     GIVING_NOTHING_RUNNER(routine, &menu, (long)given.long_number, given.title)
 #define CONTROL_TWO_NUMBERS_RUNNER(routine) \
     GIVING_NOTHING_RUNNER(routine, &control, given.numbers[0], given.numbers[1])
+#define GAME_WINDOW_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &game_window)
+#define GAME_WINDOW_AREA_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, &game_window, given.has_area ? &given_area : 0)
 #define SILENT_RUNNER(routine) GIVING_NOTHING_RUNNER(routine)
 #define ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine)
 #define NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, given.numbers[0])
@@ -1035,6 +1058,32 @@ WINDOW_TWO_NUMBERS_RUNNER(MSSetCursor_of)
 WINDOW_NUMBER_RUNNER(win_load_cursor)
 MENU_TEXT_RUNNER(MSModifyMenu_1048_e300)
 CONTROL_TWO_NUMBERS_RUNNER(MSSetSBRange)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1008_e5b8)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1010_2f5a)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1010_e6a4)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1020_ae42)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1030_e699)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1038_888e)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1038_e38f)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1040_af03)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1050_8bfa)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1058_c340)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1060_631c)
+GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1060_afe6)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1008_db30)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1010_2c4d)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1010_e3e6)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1020_abf0)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1030_e504)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1038_8819)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1038_e428)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1040_abe0)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1048_dd24)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1050_843b)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1058_c1bf)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1060_610c)
+GAME_WINDOW_RUNNER(copy_all_to_screen_1060_ae72)
 SILENT_RUNNER(FreezeMenus)
 POPUP_ANSWERING_RUNNER(Popup_edit_y_size)
 POPUP_ANSWERING_RUNNER(Popup_button_y_size)
@@ -1212,6 +1261,32 @@ const struct oracle_runner window_system_runners[] = {
     { "win_load_cursor", run_win_load_cursor_cases },
     { "MSModifyMenu_1048_e300", run_MSModifyMenu_1048_e300_cases },
     { "MSSetSBRange", run_MSSetSBRange_cases },
+    { "copy_rect_to_screen", run_copy_rect_to_screen_cases },
+    { "copy_rect_to_screen_1008_e5b8", run_copy_rect_to_screen_1008_e5b8_cases },
+    { "copy_rect_to_screen_1010_2f5a", run_copy_rect_to_screen_1010_2f5a_cases },
+    { "copy_rect_to_screen_1010_e6a4", run_copy_rect_to_screen_1010_e6a4_cases },
+    { "copy_rect_to_screen_1020_ae42", run_copy_rect_to_screen_1020_ae42_cases },
+    { "copy_rect_to_screen_1030_e699", run_copy_rect_to_screen_1030_e699_cases },
+    { "copy_rect_to_screen_1038_888e", run_copy_rect_to_screen_1038_888e_cases },
+    { "copy_rect_to_screen_1038_e38f", run_copy_rect_to_screen_1038_e38f_cases },
+    { "copy_rect_to_screen_1040_af03", run_copy_rect_to_screen_1040_af03_cases },
+    { "copy_rect_to_screen_1050_8bfa", run_copy_rect_to_screen_1050_8bfa_cases },
+    { "copy_rect_to_screen_1058_c340", run_copy_rect_to_screen_1058_c340_cases },
+    { "copy_rect_to_screen_1060_631c", run_copy_rect_to_screen_1060_631c_cases },
+    { "copy_rect_to_screen_1060_afe6", run_copy_rect_to_screen_1060_afe6_cases },
+    { "copy_all_to_screen_1008_db30", run_copy_all_to_screen_1008_db30_cases },
+    { "copy_all_to_screen_1010_2c4d", run_copy_all_to_screen_1010_2c4d_cases },
+    { "copy_all_to_screen_1010_e3e6", run_copy_all_to_screen_1010_e3e6_cases },
+    { "copy_all_to_screen_1020_abf0", run_copy_all_to_screen_1020_abf0_cases },
+    { "copy_all_to_screen_1030_e504", run_copy_all_to_screen_1030_e504_cases },
+    { "copy_all_to_screen_1038_8819", run_copy_all_to_screen_1038_8819_cases },
+    { "copy_all_to_screen_1038_e428", run_copy_all_to_screen_1038_e428_cases },
+    { "copy_all_to_screen_1040_abe0", run_copy_all_to_screen_1040_abe0_cases },
+    { "copy_all_to_screen_1048_dd24", run_copy_all_to_screen_1048_dd24_cases },
+    { "copy_all_to_screen_1050_843b", run_copy_all_to_screen_1050_843b_cases },
+    { "copy_all_to_screen_1058_c1bf", run_copy_all_to_screen_1058_c1bf_cases },
+    { "copy_all_to_screen_1060_610c", run_copy_all_to_screen_1060_610c_cases },
+    { "copy_all_to_screen_1060_ae72", run_copy_all_to_screen_1060_ae72_cases },
     { "FreezeMenus", run_FreezeMenus_cases },
     { "Popup_edit_y_size", run_Popup_edit_y_size_cases },
     { "Popup_button_y_size", run_Popup_button_y_size_cases },

@@ -60,6 +60,7 @@ fn assert_port_matches(routine: &str, ported_routine: fn(&Port) -> i16) {
                     width,
                     height,
                     window: WindowRef::NONE,
+                    ..Port::default()
                 })
                 .to_le_bytes(),
             );

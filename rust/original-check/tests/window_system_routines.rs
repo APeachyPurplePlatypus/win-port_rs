@@ -3,11 +3,11 @@
 //! window, with the same values.
 
 use colonization_rules::control::{Button, Control};
-use colonization_rules::drawing::Font;
+use colonization_rules::drawing::{Font, Port};
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::heap::{held_place_bytes, Heap};
-use colonization_rules::host::{TickClock, WindowSystem};
+use colonization_rules::host::{Drawing, TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::popup::{
@@ -71,6 +71,8 @@ enum SystemCall {
     SetCursorById,
     SetMenuItemText,
     SetScrollBarRange,
+    CopyFromPort,
+    CopyOntoScreen,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -332,6 +334,13 @@ impl WindowSystem for NotingSystem {
     }
 }
 
+impl Drawing for NotingSystem {
+    fn copy_to_screen(&mut self, port: &Port, screen: &Screen, source: &Rect, destination: &Rect) {
+        self.note(SystemCall::CopyFromPort, port.window).area = Some(*source);
+        self.note(SystemCall::CopyOntoScreen, screen.window).area = Some(*destination);
+    }
+}
+
 impl TickClock for NotingSystem {
     fn ticks(&mut self) -> i32 {
         self.answer as i32
@@ -341,6 +350,8 @@ impl TickClock for NotingSystem {
 /// What the routines work on.
 struct Objects {
     screen: Screen,
+    /// The drawing port of the game window whose window object `screen` is.
+    port: Port,
     control: Control,
     button: Button,
     menu: Menu,
@@ -504,6 +515,11 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                     window: WindowRef(window),
                     color_table: FarPointer::NONE,
                     disabled,
+                },
+                port: Port {
+                    window: WindowRef(given.long_number),
+                    bounds: desktop,
+                    ..Port::default()
                 },
                 control: Control {
                     system_window: handle,
@@ -1301,7 +1317,7 @@ fn popup_set_heap_matches_the_original() {
     assert_matches_original("Popup_set_heap", &oracle_input, &ported_results);
 }
 
-const THUNKS: [(&str, Thunk); 174] = [
+const THUNKS: [(&str, Thunk); 200] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -2002,6 +2018,110 @@ const THUNKS: [(&str, Thunk); 174] = [
     }),
     ("MSSetSBRange", |system, objects, given| {
         msset_sbrange(system, &objects.control, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
+    ("copy_rect_to_screen", |system, objects, given| {
+        copy_rect_to_screen(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1008_e5b8", |system, objects, given| {
+        copy_rect_to_screen_1008_e5b8(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1010_2f5a", |system, objects, given| {
+        copy_rect_to_screen_1010_2f5a(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1010_e6a4", |system, objects, given| {
+        copy_rect_to_screen_1010_e6a4(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1020_ae42", |system, objects, given| {
+        copy_rect_to_screen_1020_ae42(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1030_e699", |system, objects, given| {
+        copy_rect_to_screen_1030_e699(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1038_888e", |system, objects, given| {
+        copy_rect_to_screen_1038_888e(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1038_e38f", |system, objects, given| {
+        copy_rect_to_screen_1038_e38f(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1040_af03", |system, objects, given| {
+        copy_rect_to_screen_1040_af03(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1050_8bfa", |system, objects, given| {
+        copy_rect_to_screen_1050_8bfa(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1058_c340", |system, objects, given| {
+        copy_rect_to_screen_1058_c340(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1060_631c", |system, objects, given| {
+        copy_rect_to_screen_1060_631c(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_rect_to_screen_1060_afe6", |system, objects, given| {
+        copy_rect_to_screen_1060_afe6(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("copy_all_to_screen_1008_db30", |system, objects, _| {
+        copy_all_to_screen_1008_db30(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1010_2c4d", |system, objects, _| {
+        copy_all_to_screen_1010_2c4d(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1010_e3e6", |system, objects, _| {
+        copy_all_to_screen_1010_e3e6(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1020_abf0", |system, objects, _| {
+        copy_all_to_screen_1020_abf0(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1030_e504", |system, objects, _| {
+        copy_all_to_screen_1030_e504(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1038_8819", |system, objects, _| {
+        copy_all_to_screen_1038_8819(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1038_e428", |system, objects, _| {
+        copy_all_to_screen_1038_e428(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1040_abe0", |system, objects, _| {
+        copy_all_to_screen_1040_abe0(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1048_dd24", |system, objects, _| {
+        copy_all_to_screen_1048_dd24(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1050_843b", |system, objects, _| {
+        copy_all_to_screen_1050_843b(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1058_c1bf", |system, objects, _| {
+        copy_all_to_screen_1058_c1bf(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1060_610c", |system, objects, _| {
+        copy_all_to_screen_1060_610c(system, &objects.port, &objects.screen);
+        nothing()
+    }),
+    ("copy_all_to_screen_1060_ae72", |system, objects, _| {
+        copy_all_to_screen_1060_ae72(system, &objects.port, &objects.screen);
         nothing()
     }),
     ("FreezeMenus", |system, objects, _| {

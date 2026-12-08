@@ -1,8 +1,9 @@
 //! What the rules ask of the program around them.
 
+use crate::drawing::Port;
 use crate::files::DiskFile;
 use crate::screen_area::Rect;
-use crate::window_ref::WindowRef;
+use crate::window_ref::{Screen, WindowRef};
 
 /// Shows the player one of the game's messages and returns the player's answer.
 pub trait MessageBoard {
@@ -107,6 +108,13 @@ pub trait WindowSystem {
     fn set_menu_item_text(&mut self, menu: i16, item_id: i32, text: &[u8]);
     /// Sets the least and the greatest place of a scroll bar that is a control.
     fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16);
+}
+
+/// What the game's drawing ports are copied to and from.
+pub trait Drawing {
+    /// Copies the `source` area of a drawing port onto a window object's window, to where
+    /// `destination` begins.
+    fn copy_to_screen(&mut self, port: &Port, screen: &Screen, source: &Rect, destination: &Rect);
 }
 
 /// The files the game reads and writes, as the original's own file calls reach them.

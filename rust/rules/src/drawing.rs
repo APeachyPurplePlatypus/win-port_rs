@@ -12,10 +12,13 @@ pub struct Font {
 }
 
 /// A surface the game draws on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Port {
     pub width: i16,
     pub height: i16,
+    /// All of the surface, as an area.
+    pub bounds: Rect,
+    /// The surface the port draws on, as the system knows it.
     pub window: WindowRef,
 }
 
