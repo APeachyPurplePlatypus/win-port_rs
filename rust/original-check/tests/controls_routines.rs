@@ -22,6 +22,7 @@ fn controls() -> Vec<Control> {
             system_window: number.wrapping_mul(5) ^ 0x55,
             next: FarPointer(!reference),
             initial_focus: FOCUS_BYTES[place],
+            ..Control::default()
         });
     }
     all

@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use crate::control::{ctl_id_1060_abca, ctl_next_1060_abe3, Control};
 use crate::far_pointer::FarPointer;
+use crate::screen_area::Rect;
 use crate::window_object::DialogWindow;
+use crate::window_ref::WindowRef;
 
 /// The controls of the game's windows, each found by where the original keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +24,11 @@ impl Controls {
     /// The control at `address`, if one is kept there.
     pub fn get(&self, address: FarPointer) -> Option<&Control> {
         self.by_address.get(&address.0)
+    }
+
+    /// The control at `address`, to set up: a new one where none is kept yet.
+    fn at_or_new(&mut self, address: FarPointer) -> &mut Control {
+        self.by_address.entry(address.0).or_default()
     }
 
     /// The control at `address`.
@@ -101,4 +108,132 @@ pub fn dialog_win_remove_control(controls: &mut Controls, window: &mut DialogWin
         }
         before = candidate;
     }
+}
+
+/// What a control is set up with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlSetup {
+    /// Where the original keeps the window the control is in.
+    pub window: WindowRef,
+    pub kind: i16,
+    pub id: i16,
+    pub area: Rect,
+}
+
+/// Sets the control at `address` up as one of `window` without a window of its own in
+/// the system, and puts it at the end of the window's chain.
+fn set_up_control(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    let control = controls.at_or_new(address);
+    control.window = setup.window;
+    control.kind = setup.kind;
+    control.id = setup.id;
+    control.area = setup.area;
+    control.next = FarPointer::NONE;
+    control.system_window = 0;
+    control.initial_focus = 0;
+    dialog_win_add_control(controls, window, address);
+}
+
+/// The original's `dlg_control_init_1010_edf9`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1010_edf9(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1030_ec80`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1030_ec80(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1040_b207`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1040_b207(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1048_e633`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1048_e633(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1050_9418`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1050_9418(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1058_c3f6`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1058_c3f6(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1060_6b92`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1060_6b92(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1060_aa64`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1060_aa64(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
+}
+
+/// The original's `dlg_control_init_1068_e478`: sets the control at `address` up as one of `window` and puts it
+/// at the end of the window's chain.
+pub fn dlg_control_init_1068_e478(
+    controls: &mut Controls,
+    address: FarPointer,
+    window: &mut DialogWindow,
+    setup: &ControlSetup,
+) {
+    set_up_control(controls, address, window, setup);
 }

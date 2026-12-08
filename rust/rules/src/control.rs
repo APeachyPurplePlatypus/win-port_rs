@@ -3,6 +3,7 @@
 
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
+use crate::screen_area::Rect;
 use crate::window_ref::WindowRef;
 
 /// What every control keeps.
@@ -11,6 +12,8 @@ pub struct Control {
     pub kind: i16,
     pub id: i16,
     pub window: WindowRef,
+    /// Where in its window the control is.
+    pub area: Rect,
     pub system_window: i16,
     pub next: FarPointer,
     /// Not nought for the control that takes the keyboard when its window opens.

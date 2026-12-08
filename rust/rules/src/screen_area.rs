@@ -8,7 +8,7 @@ pub fn in_box(x: i16, y: i16, left: i16, top: i16, width: i16, height: i16) -> b
 }
 
 /// An area of the screen by its edges, which are inside it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub left: i16,
     pub top: i16,

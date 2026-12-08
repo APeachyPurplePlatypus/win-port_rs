@@ -91,9 +91,59 @@ static void run_DialogWin_RemoveControl_cases(void)
     }
 }
 
+/* case:   a chain, then which control to set up, its kind, its id and the four edges of
+ *         its area (16-bit each)
+ * answer: the chain afterwards, then of the control set up: its kind, whether its window
+ *         is the chain's (16-bit each), its area's four edges, its handle in the system
+ *         (16-bit each) and whether it takes the keyboard first (one byte) */
+struct setup {
+    i16 control;
+    i16 kind;
+    i16 id;
+    RECT area;
+};
+
+#define SETUP_RUNNER(routine) \
+    extern void routine(DlgControl *control, void *window, int kind, int id, RECT *area); \
+    static void run_##routine##_cases(void) \
+    { \
+        struct setup setup; \
+\
+        while (read_chain() && read_exactly(&setup, sizeof setup)) { \
+            DlgControl *control = &controls[setup.control]; \
+\
+            routine(control, &window, setup.kind, setup.id, &setup.area); \
+            write_chain(); \
+            write_i16(control->kind); \
+            write_i16(control->win == (void *)&window); \
+            write_exactly(&control->rect, sizeof control->rect); \
+            write_i16(control->hwnd); \
+            write_exactly(&control->initial_focus, 1); \
+        } \
+    }
+
+SETUP_RUNNER(dlg_control_init_1010_edf9)
+SETUP_RUNNER(dlg_control_init_1030_ec80)
+SETUP_RUNNER(dlg_control_init_1040_b207)
+SETUP_RUNNER(dlg_control_init_1048_e633)
+SETUP_RUNNER(dlg_control_init_1050_9418)
+SETUP_RUNNER(dlg_control_init_1058_c3f6)
+SETUP_RUNNER(dlg_control_init_1060_6b92)
+SETUP_RUNNER(dlg_control_init_1060_aa64)
+SETUP_RUNNER(dlg_control_init_1068_e478)
+
 const struct oracle_runner control_chain_runners[] = {
     { "DialogWin_AddControl", run_DialogWin_AddControl_cases },
     { "DialogWin_RemoveControl", run_DialogWin_RemoveControl_cases },
+    { "dlg_control_init_1010_edf9", run_dlg_control_init_1010_edf9_cases },
+    { "dlg_control_init_1030_ec80", run_dlg_control_init_1030_ec80_cases },
+    { "dlg_control_init_1040_b207", run_dlg_control_init_1040_b207_cases },
+    { "dlg_control_init_1048_e633", run_dlg_control_init_1048_e633_cases },
+    { "dlg_control_init_1050_9418", run_dlg_control_init_1050_9418_cases },
+    { "dlg_control_init_1058_c3f6", run_dlg_control_init_1058_c3f6_cases },
+    { "dlg_control_init_1060_6b92", run_dlg_control_init_1060_6b92_cases },
+    { "dlg_control_init_1060_aa64", run_dlg_control_init_1060_aa64_cases },
+    { "dlg_control_init_1068_e478", run_dlg_control_init_1068_e478_cases },
 };
 const unsigned control_chain_runner_count =
     sizeof control_chain_runners / sizeof control_chain_runners[0];

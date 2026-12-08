@@ -5,11 +5,11 @@
 //! on the way, which neither the original nor the port ever gets to the end of.
 
 use colonization_rules::control::Control;
-use colonization_rules::control_chain::{
-    dialog_win_add_control, dialog_win_remove_control, Controls,
-};
+use colonization_rules::control_chain::*;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::DialogWindow;
+use colonization_rules::window_ref::WindowRef;
 use original_check::assert_matches_original;
 
 /// Matches `oracle/groups/control_chain.c`.
@@ -58,9 +58,18 @@ fn window_and_controls(chain: &Chain) -> (DialogWindow, Controls) {
     let mut controls = Controls::default();
     for number in 0..CONTROL_COUNT {
         let control = Control {
+            kind: 9,
             id: chain.ids[number],
+            window: WindowRef(0x1060_0abc),
+            area: Rect {
+                left: 1,
+                top: 2,
+                right: 3,
+                bottom: 4,
+            },
+            system_window: 77,
             next: address_of(chain.next[number]),
-            ..Control::default()
+            initial_focus: 1,
         };
         controls.keep_at(address_of(number as i8), control);
     }
@@ -152,4 +161,104 @@ fn a_chain_that_leads_where_no_control_is_stops_the_port() {
         ..DialogWindow::default()
     };
     dialog_win_add_control(&mut Controls::default(), &mut window, address_of(0));
+}
+
+type Setter = fn(&mut Controls, FarPointer, &mut DialogWindow, &ControlSetup);
+
+const SETTERS: [(&str, Setter); 9] = [
+    ("dlg_control_init_1010_edf9", dlg_control_init_1010_edf9),
+    ("dlg_control_init_1030_ec80", dlg_control_init_1030_ec80),
+    ("dlg_control_init_1040_b207", dlg_control_init_1040_b207),
+    ("dlg_control_init_1048_e633", dlg_control_init_1048_e633),
+    ("dlg_control_init_1050_9418", dlg_control_init_1050_9418),
+    ("dlg_control_init_1058_c3f6", dlg_control_init_1058_c3f6),
+    ("dlg_control_init_1060_6b92", dlg_control_init_1060_6b92),
+    ("dlg_control_init_1060_aa64", dlg_control_init_1060_aa64),
+    ("dlg_control_init_1068_e478", dlg_control_init_1068_e478),
+];
+
+/// Where the original keeps the window of the chains; any address but a control's does.
+const WINDOW_ADDRESS: WindowRef = WindowRef(0x1060_1000);
+
+#[test]
+fn each_control_is_set_up_as_in_the_original() {
+    const KINDS_AND_IDS: [(i16, i16); 4] = [(0, 0), (3, 21), (-1, i16::MIN), (i16::MAX, -1)];
+    const AREAS: [Rect; 2] = [
+        Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        Rect {
+            left: -7,
+            top: 12,
+            right: 640,
+            bottom: i16::MAX,
+        },
+    ];
+    for (routine, set_up) in SETTERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for (variant, chain) in every_chain().into_iter().enumerate() {
+            for number in 0..CONTROL_COUNT as i8 {
+                let (kind, id) = KINDS_AND_IDS[(variant + number as usize) % KINDS_AND_IDS.len()];
+                let area = AREAS[variant % AREAS.len()];
+                extend_with_chain(&mut oracle_input, &chain);
+                for given in [
+                    i16::from(number),
+                    kind,
+                    id,
+                    area.left,
+                    area.top,
+                    area.right,
+                    area.bottom,
+                ] {
+                    oracle_input.extend(given.to_le_bytes());
+                }
+                let (mut window, mut controls) = window_and_controls(&chain);
+                let setup = ControlSetup {
+                    window: WINDOW_ADDRESS,
+                    kind,
+                    id,
+                    area,
+                };
+                set_up(&mut controls, address_of(number), &mut window, &setup);
+                extend_with_chain(&mut ported_results, &chain_of(&window, &controls));
+                let control = controls
+                    .get(address_of(number))
+                    .expect("the control set up is kept");
+                for fact in [
+                    control.kind,
+                    i16::from(control.window == WINDOW_ADDRESS),
+                    control.area.left,
+                    control.area.top,
+                    control.area.right,
+                    control.area.bottom,
+                    control.system_window,
+                ] {
+                    ported_results.extend(fact.to_le_bytes());
+                }
+                ported_results.extend(control.initial_focus.to_le_bytes());
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+#[test]
+fn a_control_set_up_where_none_was_kept_joins_the_chain() {
+    let mut window = DialogWindow::default();
+    let mut controls = Controls::default();
+    let setup = ControlSetup {
+        window: WINDOW_ADDRESS,
+        kind: 2,
+        id: 30,
+        area: Rect::default(),
+    };
+    dlg_control_init_1010_edf9(&mut controls, address_of(0), &mut window, &setup);
+    dlg_control_init_1010_edf9(&mut controls, address_of(1), &mut window, &setup);
+    assert_eq!(window.first_control, address_of(0));
+    let first = controls.get(address_of(0)).expect("the first is kept");
+    assert_eq!(first.next, address_of(1));
 }
