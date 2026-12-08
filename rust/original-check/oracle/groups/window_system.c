@@ -48,6 +48,17 @@ enum system_call {
     TEXT_LENGTH,
     LINE_HEIGHT,
     DESKTOP_SIZE,
+    IS_LEFT_BUTTON_DOWN,
+    IS_WINDOW_MAXIMIZED,
+    MAXIMIZE_WINDOW,
+    RESTORE_WINDOW,
+    FIT_WINDOW,
+    PARENT_SIZE,
+    WINDOW_SIZE,
+    SET_CURSOR,
+    SET_CURSOR_BY_ID,
+    SET_MENU_ITEM_TEXT,
+    SET_SCROLL_BAR_RANGE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -177,6 +188,89 @@ __attribute__((weak)) void MSValidRect(MSWin *window, RECT *area)
     note->edges[1] = area->top;
     note->edges[2] = area->right;
     note->edges[3] = area->bottom;
+}
+
+static void note_area(struct noted_call *note, const RECT *area)
+{
+    if (area == 0)
+        return;
+    note->has_area = 1;
+    note->edges[0] = area->left;
+    note->edges[1] = area->top;
+    note->edges[2] = area->right;
+    note->edges[3] = area->bottom;
+}
+
+/* A size the system gives is the case's desktop. */
+static void give_size(RECT *size)
+{
+    size->left = given.desktop[0];
+    size->top = given.desktop[1];
+    size->right = given.desktop[2];
+    size->bottom = given.desktop[3];
+}
+
+__attribute__((weak)) int MSLButtonDown(void)
+{
+    note_call(IS_LEFT_BUTTON_DOWN, 0);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int MSIsWindowMaximized(MSWin *window)
+{
+    note_call(IS_WINDOW_MAXIMIZED, window);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) void MSMaximizeWindow(MSWin *window) { note_call(MAXIMIZE_WINDOW, window); }
+__attribute__((weak)) void MSRestoreWindow(MSWin *window) { note_call(RESTORE_WINDOW, window); }
+
+__attribute__((weak)) void MSFitWindow(MSWin *window, RECT *area)
+{
+    note_area(note_call(FIT_WINDOW, window), area);
+}
+
+__attribute__((weak)) void MSGetSizeParent(MSWin *window, RECT *size)
+{
+    note_call(PARENT_SIZE, window);
+    give_size(size);
+}
+
+__attribute__((weak)) void MSGetWinSize(MSWin *window, RECT *size)
+{
+    note_call(WINDOW_SIZE, window);
+    give_size(size);
+}
+
+__attribute__((weak)) void MSSetCursor(MSWin *window, int cursor, int now)
+{
+    struct noted_call *note = note_call(SET_CURSOR, window);
+
+    note->numbers[0] = cursor;
+    note->numbers[1] = now;
+}
+
+__attribute__((weak)) void MSSetCursor_id(MSWin *window, int id)
+{
+    note_call(SET_CURSOR_BY_ID, window)->numbers[0] = id;
+}
+
+__attribute__((weak)) void MSModifyMenu(unsigned handle, long id, char *text)
+{
+    struct noted_call *note = note_call(SET_MENU_ITEM_TEXT, 0);
+
+    note->numbers[0] = handle;
+    note->long_number = (far_ref)id;
+    note_text(note, text);
+}
+
+__attribute__((weak)) void scroll_set_range(int handle, int least, int greatest)
+{
+    struct noted_call *note = note_call(SET_SCROLL_BAR_RANGE, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = least;
+    note->numbers[2] = greatest;
 }
 
 __attribute__((weak)) void *MSDisposeWindow(MSWin *window)
@@ -396,7 +490,27 @@ static void write_system_answer(long result)
         } \
     }
 
+/* An area a routine gives through a pointer travels as the answer's numbers: right and
+ * bottom in the high and low halves of what the routine gives, left and top as the pair. */
+#define WINDOW_GIVING_AREA_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            RECT area = { 0, 0, 0, 0 }; \
+            routine((void *)&window_object, &area); \
+            write_system_answer_with_pair( \
+                (long)(((far_ref)(u16)area.right << 16) | (u16)area.bottom), area.left, \
+                area.top); \
+        } \
+    }
+
 #define THE_WINDOW (void *)&window_object
+#define WINDOW_TWO_NUMBERS_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, THE_WINDOW, given.numbers[0], given.numbers[1])
+#define MENU_TEXT_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, &menu, (long)given.long_number, given.title)
+#define CONTROL_TWO_NUMBERS_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, &control, given.numbers[0], given.numbers[1])
 #define SILENT_RUNNER(routine) GIVING_NOTHING_RUNNER(routine)
 #define ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine)
 #define NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, given.numbers[0])
@@ -892,6 +1006,17 @@ ANSWERING_RUNNER(is_ctrl_held)
 LIST_RUNNER(list_hide_items)
 ANSWERING_RUNNER(pump_messages_syskey)
 ANSWERING_RUNNER(shift_key)
+SCREEN_ANSWERING_RUNNER(Screen_LButtonDownNow)
+WINDOW_ANSWERING_RUNNER(MSIsWindowMaximized_of)
+WINDOW_RUNNER(MSMaximizeWindow_of)
+WINDOW_RUNNER(MSRestoreWindow_of)
+WINDOW_AREA_RUNNER(win_move_to_rect)
+WINDOW_GIVING_AREA_RUNNER(MSGetSizeParent_of)
+WINDOW_GIVING_AREA_RUNNER(MSGetWinSize_of_1048_e1d6)
+WINDOW_TWO_NUMBERS_RUNNER(MSSetCursor_of)
+WINDOW_NUMBER_RUNNER(win_load_cursor)
+MENU_TEXT_RUNNER(MSModifyMenu_1048_e300)
+CONTROL_TWO_NUMBERS_RUNNER(MSSetSBRange)
 SILENT_RUNNER(FreezeMenus)
 POPUP_ANSWERING_RUNNER(Popup_edit_y_size)
 POPUP_ANSWERING_RUNNER(Popup_button_y_size)
@@ -1058,6 +1183,17 @@ const struct oracle_runner window_system_runners[] = {
     { "list_hide_items", run_list_hide_items_cases },
     { "pump_messages_syskey", run_pump_messages_syskey_cases },
     { "shift_key", run_shift_key_cases },
+    { "Screen_LButtonDownNow", run_Screen_LButtonDownNow_cases },
+    { "MSIsWindowMaximized_of", run_MSIsWindowMaximized_of_cases },
+    { "MSMaximizeWindow_of", run_MSMaximizeWindow_of_cases },
+    { "MSRestoreWindow_of", run_MSRestoreWindow_of_cases },
+    { "win_move_to_rect", run_win_move_to_rect_cases },
+    { "MSGetSizeParent_of", run_MSGetSizeParent_of_cases },
+    { "MSGetWinSize_of_1048_e1d6", run_MSGetWinSize_of_1048_e1d6_cases },
+    { "MSSetCursor_of", run_MSSetCursor_of_cases },
+    { "win_load_cursor", run_win_load_cursor_cases },
+    { "MSModifyMenu_1048_e300", run_MSModifyMenu_1048_e300_cases },
+    { "MSSetSBRange", run_MSSetSBRange_cases },
     { "FreezeMenus", run_FreezeMenus_cases },
     { "Popup_edit_y_size", run_Popup_edit_y_size_cases },
     { "Popup_button_y_size", run_Popup_button_y_size_cases },

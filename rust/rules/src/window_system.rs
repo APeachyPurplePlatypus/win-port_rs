@@ -1068,3 +1068,68 @@ pub fn pump_messages_syskey(system: &mut impl WindowSystem) -> i16 {
 pub fn shift_key(system: &mut impl WindowSystem) -> i16 {
     screen_shift_key_pressed(system)
 }
+
+/// The original's `Screen_LButtonDownNow`: whether the left mouse button is held down, as the
+/// system answers. The original is also handed a window object, which it never reads.
+pub fn screen_lbutton_down_now(system: &mut impl WindowSystem) -> i16 {
+    system.is_left_button_down()
+}
+
+/// The original's `MSIsWindowMaximized_of`: whether a window object's window fills the screen,
+/// as the system answers.
+pub fn msis_window_maximized_of(system: &mut impl WindowSystem, screen: &Screen) -> i16 {
+    system.is_window_maximized(screen.window)
+}
+
+/// The original's `MSMaximizeWindow_of`: makes a window object's window fill the screen.
+pub fn msmaximize_window_of(system: &mut impl WindowSystem, screen: &Screen) {
+    system.maximize_window(screen.window);
+}
+
+/// The original's `MSRestoreWindow_of`: gives a window object's window its own size back.
+pub fn msrestore_window_of(system: &mut impl WindowSystem, screen: &Screen) {
+    system.restore_window(screen.window);
+}
+
+/// The original's `win_move_to_rect`: moves and sizes a window object's window to an area.
+pub fn win_move_to_rect(system: &mut impl WindowSystem, screen: &Screen, area: Option<&Rect>) {
+    system.fit_window(screen.window, area);
+}
+
+/// The original's `MSGetSizeParent_of`: the inside of the window that a window object's window
+/// is in.
+pub fn msget_size_parent_of(system: &mut impl WindowSystem, screen: &Screen) -> Rect {
+    system.parent_size(screen.window)
+}
+
+/// The original's `MSGetWinSize_of_1048_e1d6`: the size of a window object's window.
+pub fn msget_win_size_of_1048_e1d6(system: &mut impl WindowSystem, screen: &Screen) -> Rect {
+    system.window_size(screen.window)
+}
+
+/// The original's `MSSetCursor_of`: sets the pointer the mouse shows over a window object's
+/// window.
+pub fn msset_cursor_of(system: &mut impl WindowSystem, screen: &Screen, cursor: i16, now: i16) {
+    system.set_cursor(screen.window, cursor, now);
+}
+
+/// The original's `win_load_cursor`: sets the pointer the mouse shows over a window object's
+/// window to the one kept under a number.
+pub fn win_load_cursor(system: &mut impl WindowSystem, screen: &Screen, cursor_id: i16) {
+    system.set_cursor_by_id(screen.window, cursor_id);
+}
+
+/// The original's `MSModifyMenu_1048_e300`: gives an item of a menu a new text.
+pub fn msmodify_menu_1048_e300(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    item_id: i32,
+    text: &[u8],
+) {
+    system.set_menu_item_text(menu.handle, item_id, text);
+}
+
+/// The original's `MSSetSBRange`: sets the least and the greatest place of a scroll bar.
+pub fn msset_sbrange(system: &mut impl WindowSystem, control: &Control, least: i16, greatest: i16) {
+    system.set_scroll_bar_range(control.system_window, least, greatest);
+}
