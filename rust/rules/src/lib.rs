@@ -72,6 +72,7 @@ pub mod pickup;
 pub mod pioneer;
 pub mod placeholders;
 pub mod popup;
+pub mod popup_lists;
 pub mod port;
 pub mod production_row;
 pub mod purchase;

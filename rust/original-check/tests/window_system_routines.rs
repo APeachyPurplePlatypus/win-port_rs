@@ -6,11 +6,16 @@ use colonization_rules::control::{Button, Control};
 use colonization_rules::drawing::Font;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
+};
+use colonization_rules::popup_lists::{
+    popup_button, popup_edit, popup_find_item, popup_item, popup_set_heap, popup_set_list,
+    popup_set_title, popup_string,
 };
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::Menu;
@@ -110,6 +115,8 @@ fn extend_with_noted_call(bytes: &mut Vec<u8>, noted: &NotedCall) {
 struct NotingSystem {
     calls: Vec<NotedCall>,
     answer: u32,
+    /// How much longer than the answer a text is for each of its letters.
+    letter_width: i16,
     desktop: Rect,
     pair: (i16, i16),
 }
@@ -248,7 +255,7 @@ impl WindowSystem for NotingSystem {
     fn text_length(&mut self, font: i16, text: &[u8]) -> i16 {
         self.note_text(SystemCall::TextLength, WindowRef::NONE, text)
             .numbers[0] = font;
-        self.answer as i16
+        (self.answer as i16).wrapping_add(self.letter_width.wrapping_mul(text.len() as i16))
     }
 
     fn line_height(&mut self, font: i16) -> i16 {
@@ -416,6 +423,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
             let mut system = NotingSystem {
                 calls: Vec::new(),
                 answer,
+                letter_width: 0,
                 desktop,
                 pair: system_pair,
             };
@@ -458,6 +466,578 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
         }
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Matches the popup scripts of `oracle/groups/window_system.c`.
+const ARENA_BYTES: usize = 0x800;
+const SCRIPT_STEPS: usize = 6;
+const STEP_TEXT_BYTES: usize = 12;
+const POPUP_HEAP_KIND: u8 = 9;
+
+/// One thing a popup is given to show, or asked.
+#[derive(Clone, Copy)]
+enum Step {
+    AddItem(&'static [u8], i16),
+    FindItem(i16),
+    AddLine(&'static [u8]),
+    SetTitle(&'static [u8]),
+    AddButton(&'static [u8]),
+    AddEdit {
+        label: &'static [u8],
+        text: Option<&'static [u8]>,
+        letter_limit: i16,
+    },
+    SetList {
+        rows: i16,
+        width: i16,
+    },
+}
+
+/// A popup with an empty block and what it is given, one step after the other.
+#[derive(Clone)]
+struct Script {
+    answer: u32,
+    letter_width: i16,
+    arena_used: u16,
+    arena_avail: u16,
+    flags: i16,
+    item_margin: i16,
+    item_width: i16,
+    label_width: i16,
+    edit_width: i16,
+    extra_button_count: i16,
+    counted_already: i16,
+    steps: Vec<Step>,
+}
+
+impl Script {
+    /// A script for a popup that holds nothing, with room for everything in its block.
+    fn of(steps: &[Step]) -> Script {
+        Script {
+            answer: 0,
+            letter_width: 0,
+            arena_used: 0,
+            arena_avail: ARENA_BYTES as u16,
+            flags: 0,
+            item_margin: 0,
+            item_width: 0,
+            label_width: 0,
+            edit_width: 0,
+            extra_button_count: 0,
+            counted_already: 0,
+            steps: steps.to_vec(),
+        }
+    }
+}
+
+fn padded_text(text: &[u8]) -> [u8; STEP_TEXT_BYTES] {
+    let mut padded = [0; STEP_TEXT_BYTES];
+    padded[..text.len()].copy_from_slice(text);
+    assert_eq!(
+        padded[STEP_TEXT_BYTES - 1],
+        0,
+        "a step's text needs its ending"
+    );
+    padded
+}
+
+fn extend_with_step(bytes: &mut Vec<u8>, step: Option<Step>) {
+    const NO_TEXT: &[u8] = b"";
+    let (kind, numbers, has_text, text, label): (u8, [i16; 2], bool, &[u8], &[u8]) = match step {
+        None => (0, [0, 0], false, NO_TEXT, NO_TEXT),
+        Some(Step::AddItem(text, id)) => (1, [id, 0], false, text, NO_TEXT),
+        Some(Step::FindItem(id)) => (2, [id, 0], false, NO_TEXT, NO_TEXT),
+        Some(Step::AddLine(text)) => (3, [0, 0], false, text, NO_TEXT),
+        Some(Step::SetTitle(text)) => (4, [0, 0], false, text, NO_TEXT),
+        Some(Step::AddButton(label)) => (5, [0, 0], false, NO_TEXT, label),
+        Some(Step::AddEdit {
+            label,
+            text,
+            letter_limit,
+        }) => (
+            6,
+            [letter_limit, 0],
+            text.is_some(),
+            text.unwrap_or(NO_TEXT),
+            label,
+        ),
+        Some(Step::SetList { rows, width }) => (7, [rows, width], false, NO_TEXT, NO_TEXT),
+    };
+    for number in numbers {
+        bytes.extend(number.to_le_bytes());
+    }
+    bytes.push(kind);
+    bytes.push(u8::from(has_text));
+    bytes.extend(padded_text(text));
+    bytes.extend(padded_text(label));
+}
+
+fn extend_with_script(bytes: &mut Vec<u8>, script: &Script) {
+    assert!(script.steps.len() <= SCRIPT_STEPS);
+    bytes.extend(script.answer.to_le_bytes());
+    bytes.extend(script.letter_width.to_le_bytes());
+    bytes.extend(script.arena_used.to_le_bytes());
+    bytes.extend(script.arena_avail.to_le_bytes());
+    for number in [
+        script.flags,
+        script.item_margin,
+        script.item_width,
+        script.label_width,
+        script.edit_width,
+        script.extra_button_count,
+        script.counted_already,
+    ] {
+        bytes.extend(number.to_le_bytes());
+    }
+    for step in 0..SCRIPT_STEPS {
+        extend_with_step(bytes, script.steps.get(step).copied());
+    }
+}
+
+fn scripted_popup(script: &Script) -> Popup {
+    Popup {
+        flags: script.flags,
+        item_margin: script.item_margin,
+        item_width: script.item_width,
+        label_width: script.label_width,
+        edit_width: script.edit_width,
+        extra_button_count: script.extra_button_count,
+        line_count: script.counted_already,
+        item_count: script.counted_already,
+        edit_count: script.counted_already,
+        arena: Heap {
+            kind: POPUP_HEAP_KIND,
+            owns_memory: true,
+            memory: Some(vec![0; ARENA_BYTES]),
+            is_locked: true,
+            used: script.arena_used,
+            size: script.arena_avail,
+            avail: script.arena_avail,
+        },
+        ..Popup::default()
+    }
+}
+
+/// What the step's routine gives: a place in the popup's block, or none.
+fn run_step(
+    system: &mut NotingSystem,
+    popup: &mut Popup,
+    font: &Font,
+    step: Step,
+) -> Option<usize> {
+    match step {
+        Step::AddItem(text, id) => Some(popup_item(system, popup, font, text, id)),
+        Step::FindItem(id) => popup_find_item(popup, id),
+        Step::AddLine(text) => Some(popup_string(popup, text)),
+        Step::SetTitle(text) => {
+            popup_set_title(popup, text);
+            None
+        }
+        Step::AddButton(label) => {
+            popup_button(popup, label);
+            None
+        }
+        Step::AddEdit {
+            label,
+            text,
+            letter_limit,
+        } => Some(popup_edit(system, popup, font, label, text, letter_limit)),
+        Step::SetList { rows, width } => {
+            popup_set_list(system, popup, font, rows, width);
+            None
+        }
+    }
+}
+
+fn run_script(script: &Script) -> Popup {
+    run_script_noting(script).0
+}
+
+/// The popup after the script, and the answer's bytes for it.
+fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
+    let mut system = NotingSystem {
+        calls: Vec::new(),
+        answer: script.answer,
+        letter_width: script.letter_width,
+        desktop: DESKTOPS[0],
+        pair: (0, 0),
+    };
+    let font = Font {
+        handle: 0,
+        height: 0,
+    };
+    let mut popup = scripted_popup(script);
+    let mut bytes = Vec::new();
+    for step in 0..SCRIPT_STEPS {
+        let given_by_step = script
+            .steps
+            .get(step)
+            .and_then(|&step| run_step(&mut system, &mut popup, &font, step));
+        bytes.extend(held_place_bytes(given_by_step));
+    }
+    for place in [
+        popup.title,
+        popup.chosen_item,
+        popup.first_item,
+        popup.last_item,
+        popup.first_line,
+        popup.first_edit,
+    ]
+    .into_iter()
+    .chain(popup.extra_button_labels)
+    {
+        bytes.extend(held_place_bytes(place));
+    }
+    for number in [
+        popup.flags,
+        popup.line_count,
+        popup.edit_count,
+        popup.item_count,
+        popup.extra_button_count,
+        popup.list_width,
+        popup.list_height,
+        popup.list_rows,
+        popup.item_width,
+        popup.label_width,
+        popup.edit_width,
+    ] {
+        bytes.extend(number.to_le_bytes());
+    }
+    bytes.extend(popup.arena.used.to_le_bytes());
+    bytes.extend(popup.arena.avail.to_le_bytes());
+    bytes.extend(
+        popup
+            .arena
+            .memory
+            .as_ref()
+            .expect("a scripted popup has a block"),
+    );
+    (popup, bytes)
+}
+
+fn assert_scripts_match(routine: &str, scripts: &[Script]) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for script in scripts {
+        extend_with_script(&mut oracle_input, script);
+        ported_results.extend(run_script_noting(script).1);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Answers of the system for a text's length or a line's height; the last two with the
+/// letter widths below wrap the widths the routines add up.
+const MEASURES: [u32; 5] = [0, 9, 50, 0x7fe0, 0xfff0];
+const LETTER_WIDTHS: [i16; 3] = [0, 7, -2];
+/// Widths a popup may have already: none, below and above what the steps add, the
+/// largest, and one below nought.
+const WIDTHS_ALREADY: [i16; 5] = [0, 40, 100, i16::MAX, -5];
+
+#[test]
+fn popup_item_matches_the_original() {
+    let items = [
+        Step::AddItem(b"", 0),
+        Step::AddItem(b"Yes", 1),
+        Step::AddItem(b"No thanks", -1),
+        Step::AddItem(b"", 7),
+        Step::AddItem(b"Eleven long", 0x1234),
+        Step::AddItem(b"Yes", 1),
+    ];
+    let mut scripts = Vec::new();
+    for item_count in 0..=items.len() {
+        scripts.push(Script::of(&items[..item_count]));
+        scripts.push(Script::of(&items[items.len() - item_count..]));
+    }
+    for (variant, answer) in MEASURES.into_iter().enumerate() {
+        for letter_width in LETTER_WIDTHS {
+            for item_width in WIDTHS_ALREADY {
+                scripts.push(Script {
+                    answer,
+                    letter_width,
+                    item_width,
+                    item_margin: cycled(&[0, 3, -40, 0x7000], variant),
+                    counted_already: cycled(&[0, 5, i16::MAX, -2], variant),
+                    arena_used: cycled(&[0, 10, 0x300], variant),
+                    arena_avail: cycled(&[ARENA_BYTES as u16, 5, 0x30, 0], variant),
+                    ..Script::of(&items[1..5])
+                });
+            }
+        }
+    }
+    assert_scripts_match("Popup_item", &scripts);
+}
+
+#[test]
+fn popup_find_item_matches_the_original() {
+    const IDS: [i16; 5] = [3, 7, 3, 0, -1];
+    const SOUGHT: [i16; 6] = [3, 7, 0, -1, 99, 4];
+    let mut scripts = Vec::new();
+    for item_count in [0, 1, 2, IDS.len()] {
+        for sought in SOUGHT {
+            let mut steps: Vec<Step> = IDS[..item_count]
+                .iter()
+                .map(|&id| Step::AddItem(b"item", id))
+                .collect();
+            steps.push(Step::FindItem(sought));
+            scripts.push(Script::of(&steps));
+        }
+    }
+    scripts.push(Script::of(&[
+        Step::FindItem(2),
+        Step::AddItem(b"a", 2),
+        Step::FindItem(2),
+        Step::AddItem(b"b", 2),
+        Step::FindItem(2),
+        Step::FindItem(0),
+    ]));
+    assert_scripts_match("Popup_find_item", &scripts);
+}
+
+#[test]
+fn popup_string_matches_the_original() {
+    const LINES: [&[u8]; 12] = [
+        b"", b"^", b"^^", b"^a", b"^^a", b"a^", b"^^^x", b"plain", b"a^^b", b"^ ^", b"x", b"^^^^",
+    ];
+    let mut scripts = Vec::new();
+    for flags in [0, 0x1000, 1, 2, 3, -1] {
+        for line in LINES {
+            scripts.push(Script {
+                flags,
+                ..Script::of(&[Step::AddLine(line)])
+            });
+        }
+    }
+    for (variant, lines) in LINES.chunks(SCRIPT_STEPS).enumerate() {
+        let steps: Vec<Step> = lines.iter().map(|&line| Step::AddLine(line)).collect();
+        for counted_already in [0, 63, i16::MAX, -1] {
+            scripts.push(Script {
+                counted_already,
+                arena_used: cycled(&[0, 0x21], variant),
+                arena_avail: cycled(&[ARENA_BYTES as u16, 12], variant),
+                ..Script::of(&steps)
+            });
+        }
+    }
+    assert_scripts_match("Popup_string", &scripts);
+}
+
+#[test]
+fn popup_set_title_matches_the_original() {
+    const TITLES: [&[u8]; 3] = [b"", b"T", b"Eleven long"];
+    let mut scripts = Vec::new();
+    for first in TITLES {
+        for second in TITLES {
+            for (arena_used, arena_avail) in [(0, ARENA_BYTES as u16), (7, 3)] {
+                scripts.push(Script {
+                    arena_used,
+                    arena_avail,
+                    ..Script::of(&[Step::SetTitle(first), Step::SetTitle(second)])
+                });
+            }
+        }
+    }
+    assert_scripts_match("Popup_set_title", &scripts);
+}
+
+#[test]
+fn popup_button_matches_the_original() {
+    const LABELS: [&[u8]; 4] = [b"", b"OK", b"Cancel", b"Eleven long"];
+    let mut scripts = Vec::new();
+    for extra_button_count in [0, 1, 2, 3, 4, i16::MAX] {
+        for button_count in 0..=LABELS.len() {
+            let steps: Vec<Step> = LABELS[..button_count]
+                .iter()
+                .map(|&label| Step::AddButton(label))
+                .collect();
+            scripts.push(Script {
+                extra_button_count,
+                ..Script::of(&steps)
+            });
+        }
+    }
+    assert_scripts_match("Popup_button", &scripts);
+}
+
+#[test]
+#[should_panic(expected = "Popup_button writes label -1 of the 3 a popup keeps")]
+fn a_popup_with_fewer_than_no_extra_buttons_is_refused_another() {
+    run_script(&Script {
+        extra_button_count: -1,
+        ..Script::of(&[Step::AddButton(b"OK")])
+    });
+}
+
+#[test]
+fn popup_edit_matches_the_original() {
+    const LABELS: [&[u8]; 3] = [b"", b"Name:", b"Ten longer"];
+    const TEXTS: [Option<&[u8]>; 4] = [None, Some(b""), Some(b"abc"), Some(b"Eleven long")];
+    /// None, fewer than, as many as and more than a text's letters, the most a box
+    /// takes, and two that are cut to it.
+    const LETTER_LIMITS: [i16; 8] = [0, 1, 3, 5, 11, 0xff, 0x100, i16::MAX];
+    let mut scripts = Vec::new();
+    for label in LABELS {
+        for text in TEXTS {
+            for letter_limit in LETTER_LIMITS {
+                scripts.push(Script {
+                    answer: 6,
+                    letter_width: 3,
+                    ..Script::of(&[Step::AddEdit {
+                        label,
+                        text,
+                        letter_limit,
+                    }])
+                });
+            }
+        }
+    }
+    let boxes: Vec<Step> = (0..SCRIPT_STEPS)
+        .map(|place| Step::AddEdit {
+            label: cycled(&LABELS, place + 1),
+            text: cycled(&TEXTS, place),
+            letter_limit: cycled(&LETTER_LIMITS, place + 2),
+        })
+        .collect();
+    for (variant, answer) in MEASURES.into_iter().enumerate() {
+        for letter_width in LETTER_WIDTHS {
+            for width_already in WIDTHS_ALREADY {
+                scripts.push(Script {
+                    answer,
+                    letter_width,
+                    label_width: width_already,
+                    edit_width: cycled(&WIDTHS_ALREADY, variant),
+                    counted_already: cycled(&[0, 5, i16::MAX, -2], variant),
+                    arena_used: cycled(&[0, 10], variant),
+                    arena_avail: cycled(&[ARENA_BYTES as u16, 5, 0x130], variant),
+                    ..Script::of(&boxes)
+                });
+            }
+        }
+    }
+    for letter_limit in [-1, -0x100, i16::MIN] {
+        scripts.push(Script {
+            answer: 6,
+            ..Script::of(&[Step::AddEdit {
+                label: b"Name:",
+                text: None,
+                letter_limit,
+            }])
+        });
+    }
+    assert_scripts_match("Popup_edit", &scripts);
+}
+
+#[test]
+#[should_panic(expected = "Popup_edit copies -1 letters into a box for typing in")]
+fn a_box_given_text_and_room_for_fewer_than_no_letters_is_refused() {
+    run_script(&Script::of(&[Step::AddEdit {
+        label: b"Name:",
+        text: Some(b"abc"),
+        letter_limit: -1,
+    }]));
+}
+
+#[test]
+fn popup_set_list_matches_the_original() {
+    const ROWS: [i16; 6] = [0, 1, 8, -1, 0x4000, i16::MIN];
+    const LIST_WIDTHS: [i16; 3] = [0, 200, -3];
+    let mut scripts = Vec::new();
+    for answer in MEASURES {
+        for rows in ROWS {
+            for width in LIST_WIDTHS {
+                for flags in [0, 0x1000, 0x83, -1] {
+                    scripts.push(Script {
+                        answer,
+                        flags,
+                        ..Script::of(&[Step::SetList { rows, width }])
+                    });
+                }
+            }
+        }
+    }
+    assert_scripts_match("Popup_set_list", &scripts);
+}
+
+/// Everything a popup is given keeps to its own chain and count when given in turn.
+#[test]
+fn what_a_popup_is_given_in_turn_matches_the_original() {
+    let steps = [
+        Step::AddLine(b"^Choose:"),
+        Step::AddItem(b"First", 4),
+        Step::AddEdit {
+            label: b"Name:",
+            text: Some(b"abc"),
+            letter_limit: 8,
+        },
+        Step::SetTitle(b"Title"),
+        Step::AddButton(b"More"),
+        Step::FindItem(4),
+    ];
+    let mut scripts = Vec::new();
+    for rotation in 0..steps.len() {
+        let mut rotated = steps;
+        rotated.rotate_left(rotation);
+        scripts.push(Script {
+            answer: 9,
+            letter_width: 7,
+            ..Script::of(&rotated)
+        });
+        scripts.push(Script {
+            answer: 9,
+            ..Script::of(&[rotated, steps].concat()[rotation..rotation + SCRIPT_STEPS])
+        });
+    }
+    assert_scripts_match("Popup_item", &scripts);
+}
+
+#[test]
+fn popup_set_heap_matches_the_original() {
+    const COUNTS: [u16; 4] = [0, 100, 0x1af4, 0xffff];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for used in COUNTS {
+        for size_asked in COUNTS {
+            for owns_memory in [false, true] {
+                for has_block in [false, true] {
+                    for is_locked in [false, true] {
+                        let size = used.wrapping_add(3);
+                        let avail = size_asked.wrapping_add(1);
+                        for number in [used, size, avail, size_asked] {
+                            oracle_input.extend(number.to_le_bytes());
+                        }
+                        oracle_input.extend([
+                            u8::from(owns_memory),
+                            u8::from(has_block),
+                            u8::from(is_locked),
+                            0,
+                        ]);
+                        let mut popup = Popup {
+                            arena: Heap {
+                                kind: 0,
+                                owns_memory,
+                                memory: has_block.then(|| vec![0; ARENA_BYTES]),
+                                is_locked,
+                                used,
+                                size,
+                                avail,
+                            },
+                            ..Popup::default()
+                        };
+                        popup_set_heap(&mut popup, size_asked);
+                        ported_results.extend([
+                            popup.arena.kind,
+                            u8::from(popup.arena.owns_memory),
+                            u8::from(popup.arena.memory.is_some()),
+                            u8::from(popup.arena.is_locked),
+                        ]);
+                        for number in [popup.arena.used, popup.arena.size, popup.arena.avail] {
+                            ported_results.extend(number.to_le_bytes());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("Popup_set_heap", &oracle_input, &ported_results);
 }
 
 const THUNKS: [(&str, Thunk); 163] = [
@@ -1168,6 +1748,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
     let mut system = NotingSystem {
         calls: Vec::new(),
         answer: 0,
+        letter_width: 0,
         desktop: DESKTOPS[0],
         pair: (0, 0),
     };

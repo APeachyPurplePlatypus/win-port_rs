@@ -162,3 +162,11 @@ Popup_edit_y_size
 Popup_button_y_size
 Popup_button_x_size
 Popup_item_y_size
+Popup_item
+Popup_find_item
+Popup_string
+Popup_set_title
+Popup_button
+Popup_edit
+Popup_set_list
+Popup_set_heap
