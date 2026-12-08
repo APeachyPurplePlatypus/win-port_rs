@@ -1,5 +1,6 @@
 //! What the game's child windows (the map, a colony, Europe) keep besides their picture.
 
+use crate::game::Game;
 use crate::map_view::MapView;
 use crate::nation::NationTable;
 use crate::text::{
@@ -257,4 +258,33 @@ pub fn col_child_cancel_if_active(message: &mut OwnMessage) -> i16 {
     }
     col_child_cancel_message(message, 0);
     1
+}
+
+/// The number of the stored text for a word of a table of words.
+///
+/// Panics, naming `routine`, for a word outside the table: the original reads whatever
+/// lies beside it, and no routine has been shown to do so.
+fn text_number_of_word(words: &[i16], word: i16, routine: &str) -> i16 {
+    usize::try_from(word)
+        .ok()
+        .and_then(|word| words.get(word).copied())
+        .unwrap_or_else(|| panic!("{routine} reads word {word} of a table of {}", words.len()))
+}
+
+/// The original's `viceroy_message`: adds one of the game's miscellaneous words to the map
+/// window's message, and a space after it.
+pub fn viceroy_message(game: &mut Game, word: i16) {
+    let text_number = text_number_of_word(&game.misc_words, word, "viceroy_message");
+    col_child_add_to_message(&mut game.map_window_message, &game.text_pool, text_number);
+}
+
+/// The original's `colony_message`: adds one of the colony screen's words to the colony
+/// window's message, and a space after it.
+pub fn colony_message(game: &mut Game, word: i16) {
+    let text_number = text_number_of_word(&game.colony_message_words, word, "colony_message");
+    col_child_add_to_message(
+        &mut game.colony_window_message,
+        &game.text_pool,
+        text_number,
+    );
 }
