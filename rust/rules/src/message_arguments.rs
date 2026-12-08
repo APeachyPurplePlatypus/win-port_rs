@@ -451,3 +451,27 @@ pub fn expand_text_template(game: &Game, template: &mut [u8], message: &mut [u8]
         start += fill_place(game, &template[start..], message);
     }
 }
+
+const VERSION: &[u8] = b"3.1415926";
+const RELEASE_DATE: &[u8] = b"24-May-95";
+
+/// The original's `say_version`: puts the game's version and the date of its release into
+/// the first two name slots.
+pub fn say_version(arguments: &mut MessageArguments) {
+    set_name_slot_1008_cdca(arguments, 0, VERSION);
+    set_name_slot_1008_cdca(arguments, 1, RELEASE_DATE);
+}
+
+/// The original's `set_text_word`: puts one of the game's general words into a name slot.
+pub fn set_text_word(game: &mut Game, slot: i16, word: i16) {
+    let text_number = usize::try_from(word)
+        .ok()
+        .and_then(|word| game.misc_words.get(word).copied())
+        .unwrap_or_else(|| {
+            panic!(
+                "set_text_word reads word {word} of the {} general words",
+                game.misc_words.len()
+            )
+        });
+    popup_say(game, slot, text_number);
+}

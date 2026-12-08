@@ -106,3 +106,9 @@ pub fn make_building_table(game: &mut Game, clock: &mut dyn TickClock) {
         game.site_buildings[checked_index(i16::from(site), SITE_COUNT, "place")] = building as i8;
     }
 }
+
+/// The original's `compute_colony_screen`: lays out the colony screen for the current
+/// colony, as [`make_building_table`] does.
+pub fn compute_colony_screen(game: &mut Game, clock: &mut dyn TickClock) {
+    make_building_table(game, clock);
+}

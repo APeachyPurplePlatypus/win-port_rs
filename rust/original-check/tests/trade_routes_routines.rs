@@ -5,8 +5,9 @@
 use colonization_rules::colony_facts::{food_box_size, top_building};
 use colonization_rules::current::set_europe;
 use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
 use colonization_rules::market::{market_price_fall, market_price_rise};
-use colonization_rules::route::{kill_dest, route_remove, set_dest};
+use colonization_rules::route::{dest_name, kill_dest, route_remove, set_dest};
 use colonization_rules::strategy::clear_strategy_row;
 use colonization_rules::unit_facts::clear_selected_orders;
 use original_check::{assert_matches_original, pattern_byte};
@@ -510,4 +511,99 @@ fn kill_dest_matches_the_original() {
         }
     }
     assert_matches_original("kill_dest", &oracle_input, &ported_results);
+}
+
+/// The first route, one between and the last; each stop a route holds, the one before the
+/// first and the one after the last; a stop in Europe under each nation on turn, and stops
+/// at the first colony, the last, and colonies whose names differ in each letter.
+///
+/// Left out: a stop that names no colony of the table and a nation on turn that is no
+/// European power, where the original reads past its tables and the port refuses to; a test
+/// below shows the refusal.
+#[test]
+fn dest_name_matches_the_original() {
+    const ROUTES: [i16; 3] = [0, 5, 11];
+    const STOPS: [i16; 6] = [-1, 0, 1, 2, 3, 4];
+    const EUROPE: i16 = 0x3e7;
+    const COLONIES: [i16; 6] = [EUROPE, 0, 1, 26, 30, 47];
+    const NATION_NAMES: [i16; 4] = [3, 0, 7, 5];
+    const NATION_TEXT_COUNT: i16 = 8;
+    const NAME_LETTER_COUNT: usize = 26;
+    const NAME_ANSWER_BYTES: usize = 8;
+    const NAMED_COLONY_PATTERN_SALT: usize = 61;
+    const COLONY_RECORD_BYTES: usize = 202;
+    const COLONY_NAME_OFFSET: usize = 2;
+    const ROUTE_STOPS_OFFSET: i32 = 34;
+    const ROUTE_STOP_BYTES: i32 = 10;
+    const ROUTES_THE_TABLE_HOLDS: i32 = 12;
+
+    let mut patterned_game = Game::blank();
+    for (index, route) in patterned_game.routes.iter_mut().enumerate() {
+        for (offset, byte) in route.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * ROUTE_RECORD_BYTES + offset,
+                REMOVED_ROUTE_PATTERN_SALT,
+            );
+        }
+    }
+    for (index, colony) in patterned_game.colonies.iter_mut().enumerate() {
+        for (offset, byte) in colony.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * COLONY_RECORD_BYTES + offset,
+                NAMED_COLONY_PATTERN_SALT,
+            );
+        }
+        colony.0[COLONY_NAME_OFFSET..COLONY_NAME_OFFSET + 3].copy_from_slice(&[
+            b'A' + (index % NAME_LETTER_COUNT) as u8,
+            b'a' + (index / NAME_LETTER_COUNT) as u8,
+            0,
+        ]);
+    }
+    let nation_texts = (0..NATION_TEXT_COUNT as u8)
+        .flat_map(|number| [b'N', b'0' + number, 0])
+        .collect();
+    patterned_game.text_pool.heap = Heap::locked_over(nation_texts);
+    patterned_game.text_pool.count = NATION_TEXT_COUNT;
+    patterned_game.nation_names = NATION_NAMES;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for route in ROUTES {
+        for stop in STOPS {
+            let stop_position = i32::from(route) * ROUTE_RECORD_BYTES as i32
+                + ROUTE_STOPS_OFFSET
+                + i32::from(stop) * ROUTE_STOP_BYTES;
+            if stop_position + 2 > ROUTES_THE_TABLE_HOLDS * ROUTE_RECORD_BYTES as i32 {
+                continue;
+            }
+            for colony in COLONIES {
+                for nation_on_turn in 0..4 {
+                    extend_with_i16s(&mut oracle_input, &[route, stop, colony, nation_on_turn]);
+                    extend_with_i16s(&mut oracle_input, &NATION_NAMES);
+                    let mut game = patterned_game.clone();
+                    let record = stop_position as usize / ROUTE_RECORD_BYTES;
+                    let offset = stop_position as usize % ROUTE_RECORD_BYTES;
+                    game.routes[record].0[offset..offset + 2]
+                        .copy_from_slice(&colony.to_le_bytes());
+                    set_header_i16(&mut game, HEADER_TURN_NATION_OFFSET, nation_on_turn);
+                    set_dest(&mut game, route);
+                    let mut answer = [0u8; NAME_ANSWER_BYTES];
+                    let name = dest_name(&game, stop);
+                    answer[..name.len()].copy_from_slice(name);
+                    ported_results.extend(answer);
+                }
+            }
+        }
+    }
+    assert_matches_original("dest_name", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "dest_name reads the name of colony 48, and the table holds 48")]
+fn a_stop_at_a_colony_past_the_table_has_no_name() {
+    const FIRST_STOP_OFFSET: usize = 34;
+
+    let mut game = Game::blank();
+    game.routes[0].0[FIRST_STOP_OFFSET] = 48;
+    dest_name(&game, 0);
 }

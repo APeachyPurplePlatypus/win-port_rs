@@ -206,7 +206,62 @@ static void run_kill_dest_cases(void)
     }
 }
 
+#define NAMED_COLONY_COUNT 48
+#define NAME_LETTER_COUNT 26
+#define NATION_TEXT_COUNT 8
+#define BYTES_PER_NATION_TEXT 3
+#define NAME_ANSWER_BYTES 8
+#define NAMED_COLONY_PATTERN_SALT 61
+
+/* Before each case the routes and the colonies hold their patterns; colony c is then named
+ * with two letters, a capital that goes round the alphabet with c and a small one that
+ * counts the rounds, and stored text n is "N" and the digit n.
+ * case: the route to make current, the stop asked for, the colony that stop is given, the
+ *       nation on turn, then the number of the text that names each European power (16-bit
+ *       each)
+ * answer: the name, in NAME_ANSWER_BYTES bytes filled up with zeros */
+static void run_dest_name_cases(void)
+{
+    static char pool[NATION_TEXT_COUNT * BYTES_PER_NATION_TEXT];
+    i16 arguments[4];
+    i16 nation_names[EUROPEAN_NATION_COUNT];
+    int index;
+
+    for (index = 0; index < NATION_TEXT_COUNT; index++) {
+        pool[index * BYTES_PER_NATION_TEXT] = 'N';
+        pool[index * BYTES_PER_NATION_TEXT + 1] = (char)('0' + index);
+        pool[index * BYTES_PER_NATION_TEXT + 2] = 0;
+    }
+    g_text_pool.ptr = pool;
+    g_text_count = NATION_TEXT_COUNT;
+    while (read_exactly(arguments, sizeof arguments)
+           && read_exactly(nation_names, sizeof nation_names)) {
+        char answer[NAME_ANSWER_BYTES] = { 0 };
+        char *name;
+
+        fill_with_pattern(g_routes, ROUTE_TABLE_CAPACITY * sizeof(RouteRec),
+                          REMOVED_ROUTE_PATTERN_SALT);
+        fill_with_pattern(g_colonies, NAMED_COLONY_COUNT * sizeof(Colony),
+                          NAMED_COLONY_PATTERN_SALT);
+        for (index = 0; index < NAMED_COLONY_COUNT; index++) {
+            g_colonies[index].name[0] = (char)('A' + index % NAME_LETTER_COUNT);
+            g_colonies[index].name[1] = (char)('a' + index / NAME_LETTER_COUNT);
+            g_colonies[index].name[2] = 0;
+        }
+        g_cur_route_rec = &g_routes[arguments[0]];
+        g_cur_route_rec->stops[arguments[1]].colony = arguments[2];
+        g_game.turn_nation = arguments[3];
+        for (index = 0; index < EUROPEAN_NATION_COUNT; index++)
+            g_nation_name_word[index] = nation_names[index];
+        name = dest_name(arguments[1]);
+        for (index = 0; index < NAME_ANSWER_BYTES - 1 && name[index] != 0; index++)
+            answer[index] = name[index];
+        write_exactly(answer, sizeof answer);
+    }
+}
+
 const struct oracle_runner trade_routes_runners[] = {
+    { "dest_name", run_dest_name_cases },
     { "market_price_fall", run_market_price_fall_cases },
     { "market_price_rise", run_market_price_rise_cases },
     { "top_building", run_top_building_cases },

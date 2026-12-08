@@ -32,3 +32,5 @@ expand_text_template
 ATOL_1050_8de2
 say_string
 strings
+say_version
+set_text_word
