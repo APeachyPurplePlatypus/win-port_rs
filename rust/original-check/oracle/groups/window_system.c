@@ -320,6 +320,7 @@ static int read_system_case(void)
     fill_with_pattern(&popup, sizeof popup, 38);
     popup.font = &font;
     popup.pad_y = given.numbers[0];
+    popup.gap_x = given.numbers[1];
     list.count = given.list_count;
     list.items = listed;
     for (item = 0; item < LISTED_WINDOWS; item++)
@@ -415,6 +416,12 @@ static void write_system_answer(long result)
     { \
         while (read_system_case()) \
             write_system_answer((i16)routine(&popup)); \
+    }
+#define POPUP_TEXT_ANSWERING_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) \
+            write_system_answer((i16)routine(&popup, given.title)); \
     }
 #define LIST_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &list)
 
@@ -580,6 +587,8 @@ ANSWERING_RUNNER(shift_key)
 SILENT_RUNNER(FreezeMenus)
 POPUP_ANSWERING_RUNNER(Popup_edit_y_size)
 POPUP_ANSWERING_RUNNER(Popup_button_y_size)
+POPUP_TEXT_ANSWERING_RUNNER(Popup_button_x_size)
+POPUP_ANSWERING_RUNNER(Popup_item_y_size)
 
 const struct oracle_runner window_system_runners[] = {
     { "win_disable_1010_e459", run_win_disable_1010_e459_cases },
@@ -744,6 +753,8 @@ const struct oracle_runner window_system_runners[] = {
     { "FreezeMenus", run_FreezeMenus_cases },
     { "Popup_edit_y_size", run_Popup_edit_y_size_cases },
     { "Popup_button_y_size", run_Popup_button_y_size_cases },
+    { "Popup_button_x_size", run_Popup_button_x_size_cases },
+    { "Popup_item_y_size", run_Popup_item_y_size_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

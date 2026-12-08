@@ -9,7 +9,9 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::host::{TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::menu_items::freeze_menus;
-use colonization_rules::popup::{popup_button_y_size, popup_edit_y_size, Popup};
+use colonization_rules::popup::{
+    popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
+};
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::Menu;
 use colonization_rules::window_ref::{Screen, WindowRef};
@@ -365,6 +367,11 @@ fn cycled<T: Copy>(values: &[T], variant: usize) -> T {
 /// Each window with each variant of everything else; the values of a variant change
 /// together, each list of them at its own pace.
 fn assert_thunk_matches(routine: &str, thunk: Thunk) {
+    assert_thunk_matches_answering(routine, thunk, &ANSWERS);
+}
+
+/// As `assert_thunk_matches`, with the system answering from the numbers given.
+fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     for window in WINDOWS {
@@ -385,7 +392,7 @@ fn assert_thunk_matches(routine: &str, thunk: Thunk) {
             let list_count = cycled(&LIST_COUNTS, variant);
             let desktop = cycled(&DESKTOPS, variant);
             let system_pair = cycled(&PAIRS, variant + 1);
-            let answer = cycled(&ANSWERS, variant);
+            let answer = cycled(answers, variant);
             let mut title_bytes = [0u8; TITLE_BYTES];
             title_bytes[..given.title.len()].copy_from_slice(given.title);
             oracle_input.extend(window.to_le_bytes());
@@ -453,7 +460,7 @@ fn assert_thunk_matches(routine: &str, thunk: Thunk) {
     assert_matches_original(routine, &oracle_input, &ported_results);
 }
 
-const THUNKS: [(&str, Thunk); 162] = [
+const THUNKS: [(&str, Thunk); 163] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -1130,6 +1137,18 @@ const THUNKS: [(&str, Thunk); 162] = [
         };
         number(popup_button_y_size(system, &popup, &objects.font))
     }),
+    ("Popup_button_x_size", |system, objects, given| {
+        let popup = Popup {
+            horizontal_gap: given.numbers[1],
+            ..Popup::default()
+        };
+        number(popup_button_x_size(
+            system,
+            &popup,
+            &objects.font,
+            given.title,
+        ))
+    }),
 ];
 
 #[test]
@@ -1153,4 +1172,16 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         pair: (0, 0),
     };
     list_hide_items(&mut system, &list);
+}
+
+/// Left out: line heights past 6553 either way, whose fifths do not fit 16 bits; the
+/// oracle's 32-bit product would then be quartered differently from the original's.
+#[test]
+fn popup_item_y_size_matches_the_original() {
+    /// Heights whose line and a quarter is below, at and above an item's width, heights
+    /// above that width, the largest kept, and two below nought.
+    const LINE_HEIGHTS: [u32; 12] = [0, 1, 12, 25, 26, 27, 32, 33, 100, 6553, 0xffff, 0xe667];
+    let thunk: Thunk =
+        |system, objects, _| number(popup_item_y_size(system, &Popup::default(), &objects.font));
+    assert_thunk_matches_answering("Popup_item_y_size", thunk, &LINE_HEIGHTS);
 }

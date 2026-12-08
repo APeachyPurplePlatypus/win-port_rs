@@ -7,7 +7,7 @@
 
 use colonization_rules::drawing::Sprite;
 use colonization_rules::game::Game;
-use colonization_rules::icon_row::{compute_icon_row, IconRow, IconRowPlace};
+use colonization_rules::icon_row::{compute_icon_row, in_icon_row, IconRow, IconRowPlace};
 use colonization_rules::screen_area::Rect;
 use original_check::assert_matches_original;
 
@@ -110,6 +110,74 @@ fn compute_icon_row_matches_the_original() {
         }
     }
     assert_matches_original("ComputeIconRow", &oracle_input, &ported_results);
+}
+
+/// Rows of no, one, a few and crowded pictures, plain and framed, centred and not, with
+/// points every third dot from left of the row to right of it, on four heights: the
+/// picture's top edge and the dot below it, its last dot and the one below that.
+#[test]
+fn in_icon_row_matches_the_original() {
+    const PICTURE: i16 = 0x52;
+    /// Left, top, right and bottom of the picture's drawn area.
+    const AREAS: [[i16; 4]; 2] = [[0, 0, 16, 20], [4, 3, 37, 11]];
+    const COUNTS: [(i16, i16); 7] = [(0, 3), (3, 0), (1, 1), (3, 3), (2, 5), (30, 30), (1, -1)];
+    const SPANS: [i16; 3] = [40, 100, 320];
+    const STYLES: [i16; 2] = [0, 2];
+    const START: (i16, i16) = (50, 60);
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for area in AREAS {
+        let game = {
+            let mut game = Game::blank();
+            game.icon_sprites[PICTURE as usize] = Sprite {
+                area: Rect {
+                    left: area[0],
+                    top: area[1],
+                    right: area[2],
+                    bottom: area[3],
+                },
+                ..Sprite::EMPTY
+            };
+            game
+        };
+        let height = area[3] - area[1];
+        for (shown, counted) in COUNTS {
+            for span in SPANS {
+                for wider_span in [0, span] {
+                    for style in STYLES {
+                        let place = IconRowPlace {
+                            span,
+                            wider_span,
+                            style,
+                        };
+                        for point_x in (START.0 - 30..START.0 + span + 30).step_by(3) {
+                            for point_y in [0, 1, height - 1, height].map(|down| START.1 + down) {
+                                let numbers = [PICTURE, area[0], area[1], area[2], area[3]]
+                                    .into_iter()
+                                    .chain([shown, counted, START.0, START.1])
+                                    .chain([span, wider_span, style, point_x, point_y]);
+                                for number in numbers {
+                                    oracle_input.extend(number.to_le_bytes());
+                                }
+                                let found = in_icon_row(
+                                    &game,
+                                    PICTURE,
+                                    shown,
+                                    counted,
+                                    START,
+                                    place,
+                                    (point_x, point_y),
+                                );
+                                ported_results.extend(found.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("InIconRow", &oracle_input, &ported_results);
 }
 
 #[test]

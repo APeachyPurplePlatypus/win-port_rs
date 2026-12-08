@@ -1,7 +1,7 @@
 //! How a row of the same picture, drawn several times, is laid out in a span of the screen.
 
 use crate::arithmetic::{max_int_1038_86a6, min_int_1038_8680};
-use crate::drawing::{sprite_width_1038_86f0, Sprite};
+use crate::drawing::{sprite_height_1038_8752, sprite_width_1038_86f0, Sprite};
 use crate::game::Game;
 
 /// Set in a row's style for pictures drawn with a frame, which makes each two wider.
@@ -45,6 +45,16 @@ fn icon(game: &Game, picture: i16) -> &Sprite {
         .unwrap_or_else(|| panic!("ComputeIconRow reads picture {picture} of the row pictures"))
 }
 
+/// How wide a picture is in a row of the given style.
+fn width_in_row(picture: &Sprite, style: i16) -> i16 {
+    let width = sprite_width_1038_86f0(picture);
+    if style & FRAMED_STYLE != 0 {
+        width.wrapping_add(FRAME_WIDTH)
+    } else {
+        width
+    }
+}
+
 /// How often a row's width is halved before it is no wider than the room for it.
 fn halvings_to_fit(row_width: i16, room: i16) -> i16 {
     // BUG(1995) B65: the original halves for ever where no halving fits.
@@ -86,10 +96,7 @@ pub fn compute_icon_row(
     if shown == 0 || counted == 0 {
         return IconRow { step: 0, fit: None };
     }
-    let mut picture_width = sprite_width_1038_86f0(icon(game, picture));
-    if style & FRAMED_STYLE != 0 {
-        picture_width = picture_width.wrapping_add(FRAME_WIDTH);
-    }
+    let picture_width = width_in_row(icon(game, picture), style);
     let room = span.wrapping_sub(picture_width);
     let gaps = shown.wrapping_sub(1);
     let step = if shown > 1 {
@@ -116,4 +123,40 @@ pub fn compute_icon_row(
             room_left,
         }),
     }
+}
+
+/// What `in_icon_row` gives for a point on none of a row's pictures.
+pub const ON_NO_PICTURE: i16 = -1;
+
+/// The original's `InIconRow`: which of a row's `counted` pictures a point is on, the last
+/// drawn first, or minus one. The row is laid out as `compute_icon_row` lays out `shown`
+/// pictures from `start`; a picture takes the point inside its width, its edges not
+/// counted, and from below its top to above its height.
+pub fn in_icon_row(
+    game: &Game,
+    picture: i16,
+    shown: i16,
+    counted: i16,
+    start: (i16, i16),
+    place: IconRowPlace,
+    point: (i16, i16),
+) -> i16 {
+    let (mut x, y) = start;
+    let step = compute_icon_row(game, picture, shown, counted, &mut x, place).step;
+    if step == 0 {
+        return ON_NO_PICTURE;
+    }
+    let width = width_in_row(icon(game, picture), place.style);
+    let height = sprite_height_1038_8752(icon(game, picture));
+    let last_picture_offset = counted.wrapping_sub(1).wrapping_mul(step);
+    x = x.wrapping_add(last_picture_offset).wrapping_sub(width >> 1);
+    for index in (0..counted).rev() {
+        let is_across = point.0 > x && x.wrapping_add(width).wrapping_sub(1) > point.0;
+        let is_down = point.1 > y && y.wrapping_add(height) > point.1;
+        if is_across && is_down {
+            return index;
+        }
+        x = x.wrapping_sub(step);
+    }
+    ON_NO_PICTURE
 }

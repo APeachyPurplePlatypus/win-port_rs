@@ -10,3 +10,5 @@ has_father
 get_cargo
 get_cargo_amount
 end_unit_turn
+orders_hold
+perform_orders_fortify

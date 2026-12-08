@@ -1,7 +1,8 @@
-/* icon_row.c -- oracle runner for the routine that lays a row of pictures out.
+/* icon_row.c -- oracle runners for the routines that lay a row of pictures out and find a point
+ * in one.
  *
- * The runner reads fixed-size cases from standard input and writes a fixed-size answer for
- * each; the layouts are written above the runner. See oracle_support.h.
+ * Each runner reads fixed-size cases from standard input and writes a fixed-size answer for
+ * each; the layouts are written above the runners. See oracle_support.h.
  */
 #include "oracle_support.h"
 #include "classes.h"
@@ -12,6 +13,8 @@
 /* The pictures drawn in rows, which the oracle's globals lack. */
 __attribute__((weak)) Sprite g_icon_sprites[0x84];
 
+extern int InIconRow(int pic, int a, int n, int x, int y, int span, int span2, int style, int px,
+                     int py);
 extern int ComputeIconRow(int pic, int n, int m, int *px, int y, int span, int span2, int *out,
                           int *shift, int style);
 
@@ -51,7 +54,35 @@ static void run_ComputeIconRow_cases(void)
     }
 }
 
+/* case: the picture's number, the four edges of its drawn area, how many are shown and
+ *       counted, where the row starts across and down, the span, the wider span, the
+ *       style, the point across and down (16-bit each)
+ * answer: what the routine gives (16-bit) */
+struct icon_point_case {
+    i16 picture, area[4], shown, counted, x, y, span, wider_span, style, point_x, point_y;
+};
+
+static void run_InIconRow_cases(void)
+{
+    struct icon_point_case row;
+
+    while (read_exactly(&row, sizeof row)) {
+        Sprite *picture = &g_icon_sprites[row.picture];
+        Sprite kept = *picture;
+
+        fill_with_pattern(picture, sizeof *picture, 42);
+        picture->area.left = row.area[0];
+        picture->area.top = row.area[1];
+        picture->area.right = row.area[2];
+        picture->area.bottom = row.area[3];
+        write_i16(InIconRow(row.picture, row.shown, row.counted, row.x, row.y, row.span,
+                            row.wider_span, row.style, row.point_x, row.point_y));
+        *picture = kept;
+    }
+}
+
 const struct oracle_runner icon_row_runners[] = {
+    { "InIconRow", run_InIconRow_cases },
     { "ComputeIconRow", run_ComputeIconRow_cases },
 };
 const unsigned icon_row_runner_count = sizeof icon_row_runners / sizeof icon_row_runners[0];
