@@ -63,7 +63,7 @@ pub const SEA_LANE: u8 = 26;
 
 /// Where a square's byte is in a plane. The original adds the column and the row's start to
 /// a 16-bit pointer without checking either, so the place is whatever those sums wrap to.
-fn position_of_square(map_size: MapSize, x: i16, y: i16) -> u16 {
+pub(crate) fn position_of_square(map_size: MapSize, x: i16, y: i16) -> u16 {
     let row_start = y.wrapping_mul(map_size.width);
     (x as u16).wrapping_add(row_start as u16)
 }
