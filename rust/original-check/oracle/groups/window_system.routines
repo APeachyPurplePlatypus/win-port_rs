@@ -245,3 +245,4 @@ ShowMapRegion
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit
+set_europe

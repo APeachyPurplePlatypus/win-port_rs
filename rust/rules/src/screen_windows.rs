@@ -10,8 +10,16 @@ use crate::host::{Drawing, WindowSystem};
 use crate::screen_area::Rect;
 use crate::window_ref::{event_win_end_modal, EventWindow, Screen, WindowRef};
 use crate::window_system::{
-    mshide_window_of_1010_eb6e, msset_focus_of_1010_eb8f, msset_focus_of_1048_e0cd,
+    copy_rect_to_screen, mshide_window_of_1010_eb6e, msset_focus_of_1010_eb8f,
+    msset_focus_of_1048_e0cd,
 };
+
+/// The band of the Europe screen that holds its big picture, as the screen's picture
+/// keeps it and as the window shows it.
+const BIG_PICTURE_WIDTH: i16 = 640;
+const BIG_PICTURE_HEIGHT: i16 = 250;
+const BIG_PICTURE_TOP_IN_PICTURE: i16 = -2;
+const BIG_PICTURE_TOP_IN_WINDOW: i16 = 8;
 
 /// What a screen shows while it is closed.
 const NOTHING_SHOWN: i16 = -1;
@@ -176,4 +184,47 @@ pub fn colony_win_on_okclick(
     if colony_win_do_exit() != 0 {
         event_win_end_modal(game, colony_screen);
     }
+}
+
+/// The original's `EuropeWin_EuropeClearBig`: makes the power whose Europe the screen
+/// shows current, and puts the band of the big picture back on the window from the
+/// screen's picture.
+pub fn europe_win_europe_clear_big(
+    game: &mut Game,
+    drawing: &mut impl Drawing,
+    europe_window: &EuropeWindow,
+    europe_screen: &ScreenPicture,
+) {
+    set_europe(game, europe_window.nation);
+    europe_win_update_europe(
+        drawing,
+        europe_screen,
+        0,
+        BIG_PICTURE_TOP_IN_PICTURE,
+        BIG_PICTURE_WIDTH,
+        BIG_PICTURE_HEIGHT,
+    );
+}
+
+/// The original's `EuropeWin_EuropeShowBig`: makes the power whose Europe the screen
+/// shows current, and copies the band of the big picture from the window's port onto the
+/// window, where the picture is shown.
+pub fn europe_win_europe_show_big(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    europe_window: &EuropeWindow,
+    window_port: &Port,
+    screen: &Screen,
+    shown_at: &Rect,
+) {
+    set_europe(game, europe_window.nation);
+    let band = Rect {
+        left: shown_at.left,
+        top: BIG_PICTURE_TOP_IN_WINDOW.wrapping_add(shown_at.top),
+        right: BIG_PICTURE_WIDTH.wrapping_add(shown_at.left),
+        bottom: BIG_PICTURE_TOP_IN_WINDOW
+            .wrapping_add(BIG_PICTURE_HEIGHT)
+            .wrapping_add(shown_at.top),
+    };
+    copy_rect_to_screen(host, window_port, screen, Some(&band));
 }
