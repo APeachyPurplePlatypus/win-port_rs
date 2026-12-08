@@ -11,3 +11,5 @@ random_reseed
 europe_religious_threshold
 job_of_unit
 sort_pairs_by_key
+init_data
+setup_purchase

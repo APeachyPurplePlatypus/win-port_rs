@@ -7,9 +7,11 @@ use colonization_rules::colony_facts::{
     building_class_if_own, building_class_value, setup_building,
 };
 use colonization_rules::construction::reset_building_sequence;
+use colonization_rules::fixed_tables::init_data;
 use colonization_rules::game::{Game, SITE_COUNT, SITE_KIND_COUNT};
 use colonization_rules::host::TickClock;
 use colonization_rules::immigration::europe_religious_threshold;
+use colonization_rules::purchase::PURCHASE_RECORD_BYTES;
 use colonization_rules::random::RandomGenerator;
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -460,4 +462,48 @@ fn sort_pairs_by_key_matches_the_original() {
 #[should_panic(expected = "sort_pairs_by_key")]
 fn more_pairs_than_the_lists_hold_are_not_sorted() {
     sort_pairs_by_key(3, &mut [0; 2], &mut [0; 3]);
+}
+
+/// Matches `oracle/groups/building_lines.c`.
+const DOCKS_PURCHASE_PATTERN_SALT: usize = 281;
+
+/// The routine takes nothing: it is run over tables that hold a pattern, so every byte it
+/// writes and every byte it leaves shows, and with the shared block there, which it must
+/// note as not there.
+#[test]
+fn init_data_matches_the_original() {
+    const UNREAD_CASE: [u8; 1] = [0];
+
+    let mut game = Game::blank();
+    for (index, record) in game.buildings.iter_mut().enumerate() {
+        for (offset, byte) in record.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * BUILDING_RECORD_BYTES + offset,
+                LINED_BUILDING_PATTERN_SALT,
+            );
+        }
+    }
+    game.site_kinds = std::array::from_fn(|line| pattern_byte(line, SITE_KIND_PATTERN_SALT));
+    for (index, purchase) in game.purchases.iter_mut().enumerate() {
+        for (offset, byte) in purchase.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                index * PURCHASE_RECORD_BYTES + offset,
+                DOCKS_PURCHASE_PATTERN_SALT,
+            );
+        }
+    }
+    game.seam_block = Some(vec![1]);
+
+    init_data(&mut game);
+
+    let mut ported_results = Vec::new();
+    for building in game.buildings {
+        ported_results.extend(building.0);
+    }
+    ported_results.extend(game.site_kinds);
+    for purchase in game.purchases {
+        ported_results.extend(purchase.0);
+    }
+    ported_results.push(u8::from(game.seam_block.is_some()));
+    assert_matches_original("init_data", &UNREAD_CASE, &ported_results);
 }
