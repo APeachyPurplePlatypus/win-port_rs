@@ -2,6 +2,8 @@
 //! one of the numbers they were given. Something was compiled out of each and left its
 //! shape behind.
 
+use crate::arithmetic::{max_int_1040_aab7, max_ptr_1040_b582};
+
 /// The original's `return_zero_1008_b239`: always zero.
 pub fn return_zero_1008_b239() -> i16 {
     0
@@ -71,4 +73,26 @@ pub fn return_arg2_1040_a59c(answer: i16, _third: i16, _fourth: i16) -> i16 {
 /// pointer it does not read. The 1995 Windows program writes no coloured text here.
 pub fn write_in_color(answer: i16, _third: i16, _fourth: i16) -> i16 {
     answer
+}
+
+/// Where something of a width starts when it is centred in a span, never before the
+/// span's line starts. Everything the 1995 Windows program centres here has no width.
+fn centered_start(x: i16, span_width: i16, centered_width: i16) -> i16 {
+    (span_width >> 1)
+        .wrapping_add(x)
+        .wrapping_sub(centered_width >> 1)
+}
+
+/// The original's `center_and_draw`: where a coloured text centred in a span would start,
+/// never left of nought. The 1995 Windows program writes no text here.
+pub fn center_and_draw(x: i16, span_width: i16, y: i16, color: i16) -> i16 {
+    let start = centered_start(x, span_width, return_zero_1040_a4b7());
+    write_in_color(max_int_1040_aab7(0, start), y, color)
+}
+
+/// The original's `center_and_draw2`: where a text centred in a span would start, never
+/// left of nought. The 1995 Windows program writes no text here.
+pub fn center_and_draw2(x: i16, span_width: i16, third: i16, fourth: i16, fifth: i16) -> i16 {
+    let start = centered_start(x, span_width, return_zero_1040_a4cb());
+    return_arg2_1040_a587(*max_ptr_1040_b582(&0, &start), third, fourth, fifth)
 }

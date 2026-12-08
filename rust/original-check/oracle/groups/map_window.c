@@ -97,9 +97,40 @@ static void run_ComputeViewParameters_cases(void)
     run_view_cases(compute_for_the_games_map_window);
 }
 
+/* case:   the map window's zoom, the four edges of its frame, the column and row it
+ *         draws in the middle of the frame, the map's width, and a square's column and
+ *         row (16-bit each)
+ * answer: where the square is drawn, across and down (16-bit each) */
+static void run_mappos_to_winpos_cases(void)
+{
+    struct {
+        i16 zoom;
+        i16 frame[4];
+        i16 center_column;
+        i16 center_row;
+        i16 map_width;
+        i16 column;
+        i16 row;
+    } given;
+    int x;
+    int y;
+
+    while (read_exactly(&given, sizeof given)) {
+        map_window.zoom = given.zoom;
+        give_frame(given.frame);
+        map_window.cx = given.center_column;
+        map_window.cy = given.center_row;
+        g_map_size.w = given.map_width;
+        mappos_to_winpos(&map_window, given.column, given.row, &x, &y);
+        write_i16(x);
+        write_i16(y);
+    }
+}
+
 const struct oracle_runner map_window_runners[] = {
     { "MapWin_ConformToViewWindow", run_MapWin_ConformToViewWindow_cases },
     { "MapWin_ComputeViewParameters", run_MapWin_ComputeViewParameters_cases },
     { "ComputeViewParameters", run_ComputeViewParameters_cases },
+    { "mappos_to_winpos", run_mappos_to_winpos_cases },
 };
 const unsigned map_window_runner_count = sizeof map_window_runners / sizeof map_window_runners[0];

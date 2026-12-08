@@ -116,6 +116,26 @@ static void run_write_in_color_cases(void)
         write_i16(write_in_color(numbers, numbers[0], numbers[1], numbers[2]));
 }
 
+/* case:   where a span starts, its width, and three numbers that are passed on (16-bit
+ *         each)
+ * answer: the routine's result (16-bit) */
+static void run_center_and_draw_cases(void)
+{
+    i16 numbers[5];
+
+    while (read_exactly(numbers, sizeof numbers))
+        write_i16(center_and_draw(numbers, numbers[0], numbers[1], numbers[2], numbers[3]));
+}
+
+static void run_center_and_draw2_cases(void)
+{
+    i16 numbers[5];
+
+    while (read_exactly(numbers, sizeof numbers))
+        write_i16(center_and_draw2(numbers, numbers[0], numbers[1], numbers[2], numbers[3],
+                                   numbers[4]));
+}
+
 const struct oracle_runner fixed_answers_runners[] = {
     { "return_zero_1008_b239", run_return_zero_1008_b239_cases },
     { "return_zero_1040_74b9", run_return_zero_1040_74b9_cases },
@@ -130,6 +150,8 @@ const struct oracle_runner fixed_answers_runners[] = {
     { "return_arg2_1040_a587", run_return_arg2_1040_a587_cases },
     { "return_arg2_1040_a59c", run_return_arg2_1040_a59c_cases },
     { "write_in_color", run_write_in_color_cases },
+    { "center_and_draw", run_center_and_draw_cases },
+    { "center_and_draw2", run_center_and_draw2_cases },
 };
 const unsigned fixed_answers_runner_count =
     sizeof fixed_answers_runners / sizeof fixed_answers_runners[0];

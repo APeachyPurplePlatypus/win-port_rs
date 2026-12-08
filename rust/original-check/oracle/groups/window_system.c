@@ -735,6 +735,68 @@ HANDLER_RUNNER(call_repaint_handler, &child_window)
 HANDLER_RUNNER(call_handler_slot_1894, &child_window, handler_given.number)
 HANDLER_RUNNER(GameWin_Redraw, THE_CHILD_AS_GAME_WINDOW)
 
+/* The two calls on Windows that MapWin_ShowMap makes, which only work on the area they
+ * are given, as Windows does them. */
+__attribute__((weak)) void SetRect(RECT *area, int left, int top, int right, int bottom)
+{
+    area->left = left;
+    area->top = top;
+    area->right = right;
+    area->bottom = bottom;
+}
+
+__attribute__((weak)) void OffsetRect(RECT *area, int across, int down)
+{
+    area->left += across;
+    area->right += across;
+    area->top += down;
+    area->bottom += down;
+}
+
+/* As a handler case, with the case's zoom asked for of a map window zoomed as far as the
+ * case's first number. */
+static void run_MapWin_SetZoom_cases(void)
+{
+    while (read_handler_case()) {
+        map_window.zoom = handler_given.number;
+        MapWin_SetZoom(&map_window, handler_given.zoom);
+        write_handler_answer(0);
+    }
+}
+
+/* case:   the window of the map window's dialog and of its drawing port (32-bit each),
+ *         the four edges of its frame, and where the part to show starts, across and
+ *         down, with its width and height (16-bit each)
+ * answer: how many calls were made on the system (one byte) and the calls, as for a
+ *         system case */
+static void run_MapWin_ShowMap_cases(void)
+{
+    struct {
+        far_ref window;
+        far_ref surface;
+        i16 frame[4];
+        i16 shown[4];
+    } __attribute__((packed)) shown_given;
+    GRPort *port = (GRPort *)THE_CHILD_AS_GAME_WINDOW->port;
+    DialogWin *dialog = (DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+
+    while (read_exactly(&shown_given, sizeof shown_given)) {
+        fill_with_pattern(&map_window, sizeof map_window, 44);
+        port->win = (void *)shown_given.surface;
+        dialog->win = (void *)shown_given.window;
+        child_window.rect.left = shown_given.frame[0];
+        child_window.rect.top = shown_given.frame[1];
+        child_window.rect.right = shown_given.frame[2];
+        child_window.rect.bottom = shown_given.frame[3];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        MapWin_ShowMap(&map_window, shown_given.shown[0], shown_given.shown[1],
+                       shown_given.shown[2], shown_given.shown[3]);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 #define SILENT_RUNNER(routine) GIVING_NOTHING_RUNNER(routine)
 #define ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine)
 #define NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, given.numbers[0])
@@ -1585,6 +1647,8 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_ShowMap_all", run_MapWin_ShowMap_all_cases },
     { "recenter_map_on_cursor", run_recenter_map_on_cursor_cases },
     { "ShowMap", run_ShowMap_cases },
+    { "MapWin_SetZoom", run_MapWin_SetZoom_cases },
+    { "MapWin_ShowMap", run_MapWin_ShowMap_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

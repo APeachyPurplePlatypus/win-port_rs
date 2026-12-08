@@ -7,7 +7,7 @@ use colonization_rules::game::Game;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_window::{
     compute_view_parameters, map_win_compute_view_parameters, map_win_conform_to_view_window,
-    MapWindowObject,
+    mappos_to_winpos, MapWindowObject,
 };
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::ChildWindow;
@@ -182,7 +182,14 @@ fn computing_the_view_matches_the_original() {
                         game.map_size = map_size;
                         game.view.center_column = center_column;
                         game.view.center_row = center_row;
-                        compute(&mut game, MapWindow { zoom }, child_window_framed(frame));
+                        compute(
+                            &mut game,
+                            MapWindow {
+                                zoom,
+                                ..MapWindow::default()
+                            },
+                            child_window_framed(frame),
+                        );
                         let view = game.view;
                         for number in [
                             view.columns,
@@ -209,7 +216,89 @@ fn computing_the_view_matches_the_original() {
 fn a_square_size_of_nought_is_refused() {
     map_win_compute_view_parameters(
         &mut Game::blank(),
-        &MapWindow { zoom: -8 },
+        &MapWindow {
+            zoom: -8,
+            ..MapWindow::default()
+        },
         &child_window_framed(Rect::default()),
     );
+}
+
+/// Every zoom the map window reaches, frames whose sides less a square are even, odd and
+/// less than nought, and squares at, beside and far from the centre square: nearer it as
+/// they are, nearer one map to the west, nearer one map to the east, and as near either
+/// way.
+///
+/// Left out: squares more than a few hundred from the centre, whose distance in pixels
+/// the oracle's wider `int` would not wrap as the original's does.
+#[test]
+fn mappos_to_winpos_matches_the_original() {
+    const ZOOMS: [i16; 10] = [-8, -4, -3, -1, 0, 1, 2, 3, 4, 5];
+    const FRAMES: [Rect; 4] = [
+        Rect {
+            left: 10,
+            top: 32,
+            right: 630,
+            bottom: 470,
+        },
+        Rect {
+            left: 0,
+            top: 0,
+            right: 333,
+            bottom: 97,
+        },
+        Rect {
+            left: -7,
+            top: 5,
+            right: -6,
+            bottom: 6,
+        },
+        Rect {
+            left: 100,
+            top: 90,
+            right: 60,
+            bottom: 71,
+        },
+    ];
+    const CENTERS: [(i16, i16); 4] = [(1, 1), (29, 36), (56, 70), (-3, 200)];
+    const MAP_WIDTHS: [i16; 4] = [58, 42, 0, -58];
+    const COLUMNS: [i16; 12] = [-60, -30, -1, 0, 1, 27, 28, 29, 30, 57, 58, 120];
+    const ROWS: [i16; 5] = [-5, 0, 36, 71, 150];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for zoom in ZOOMS {
+        for frame in FRAMES {
+            for (center_column, center_row) in CENTERS {
+                for map_width in MAP_WIDTHS {
+                    for column in COLUMNS {
+                        for row in ROWS {
+                            oracle_input.extend(zoom.to_le_bytes());
+                            extend_with_edges(&mut oracle_input, frame);
+                            for number in [center_column, center_row, map_width, column, row] {
+                                oracle_input.extend(number.to_le_bytes());
+                            }
+                            let drawn_at = mappos_to_winpos(
+                                &MapWindow {
+                                    zoom,
+                                    center_column,
+                                    center_row,
+                                },
+                                &child_window_framed(frame),
+                                MapSize {
+                                    width: map_width,
+                                    height: 72,
+                                },
+                                column,
+                                row,
+                            );
+                            ported_results.extend(drawn_at.x.to_le_bytes());
+                            ported_results.extend(drawn_at.y.to_le_bytes());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("mappos_to_winpos", &oracle_input, &ported_results);
 }

@@ -15,8 +15,9 @@ use colonization_rules::host::{Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_recenter, map_win_reposition, map_win_show_map_all, map_win_zoom_in, map_win_zoom_out,
-    recenter_map_on_cursor, show_map, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
+    map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor, show_map, MapWindowObject,
+    MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::popup::{
@@ -27,7 +28,7 @@ use colonization_rules::popup_lists::{
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
-use colonization_rules::screen_area::Rect;
+use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, ChildWindow, DialogWindow,
     GameWindow, Menu,
@@ -742,7 +743,7 @@ impl ChildParts {
 /// Gives what the routine gives, nought where it gives nothing.
 type HandlerRoutine = fn(&mut Game, &mut NotingSystem, &mut ChildParts, (i16, i16)) -> i16;
 
-const HANDLER_ROUTINES: [(&str, HandlerRoutine); 11] = [
+const HANDLER_ROUTINES: [(&str, HandlerRoutine); 12] = [
     ("call_relayout_handler", |_, system, parts, _| {
         call_relayout_handler(system, &parts.game_window);
         0
@@ -798,6 +799,22 @@ const HANDLER_ROUTINES: [(&str, HandlerRoutine); 11] = [
         parts.map_window = map_window;
         zoom
     }),
+    ("MapWin_SetZoom", |game, system, parts, (zoom_before, _)| {
+        let zoom_asked_for = parts.map_window.zoom;
+        let mut map_window = MapWindow {
+            zoom: zoom_before,
+            ..parts.map_window
+        };
+        map_win_set_zoom(
+            game,
+            system,
+            &parts.for_redrawing(),
+            &mut map_window,
+            zoom_asked_for,
+        );
+        parts.map_window = map_window;
+        0
+    }),
     ("MapWin_ZoomOut", |game, system, parts, _| {
         let mut map_window = parts.map_window;
         let zoom = map_win_zoom_out(game, system, &parts.for_redrawing(), &mut map_window);
@@ -849,7 +866,10 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                         resize: named(has_resize, RESIZE_HANDLER),
                         rect: Rect::default(),
                     },
-                    map_window: MapWindow { zoom },
+                    map_window: MapWindow {
+                        zoom,
+                        ..MapWindow::default()
+                    },
                     port: Port {
                         window: WindowRef(surface),
                         bounds,
@@ -906,6 +926,99 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Frames at and away from the window's corner and one turned inside out, with parts that
+/// start before, in and past each frame and end before, at and past its width and height,
+/// so that a part is copied whole, cut short, and not at all.
+///
+/// Left out: edges past a few thousand either way, whose sums the oracle's wider `int`
+/// would not wrap as the original's does.
+#[test]
+fn map_win_show_map_matches_the_original() {
+    const FRAMES: [Rect; 3] = [
+        Rect {
+            left: 10,
+            top: 32,
+            right: 110,
+            bottom: 82,
+        },
+        Rect {
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 50,
+        },
+        Rect {
+            left: 40,
+            top: 20,
+            right: 30,
+            bottom: 10,
+        },
+    ];
+    const STARTS: [i16; 6] = [-20, 0, 1, 49, 99, 300];
+    const LENGTHS: [i16; 7] = [-30, 0, 1, 50, 51, 100, 621];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for frame in FRAMES {
+        for x in STARTS {
+            for width in LENGTHS {
+                for y in STARTS {
+                    for height in LENGTHS {
+                        variant += 1;
+                        let window = cycled(&WINDOWS, variant);
+                        let surface = cycled(&LONG_NUMBERS, variant);
+                        oracle_input.extend(window.to_le_bytes());
+                        oracle_input.extend(surface.to_le_bytes());
+                        extend_with_edges(&mut oracle_input, frame);
+                        for number in [x, y, width, height] {
+                            oracle_input.extend(number.to_le_bytes());
+                        }
+
+                        let mut system = NotingSystem {
+                            calls: Vec::new(),
+                            answer: 0,
+                            letter_width: 0,
+                            desktop: DESKTOPS[0],
+                            pair: (0, 0),
+                        };
+                        map_win_show_map(
+                            &mut system,
+                            &ChildWindow {
+                                rect: frame,
+                                ..ChildWindow::default()
+                            },
+                            &Port {
+                                window: WindowRef(surface),
+                                ..Port::default()
+                            },
+                            &Screen {
+                                window: WindowRef(window),
+                                color_table: FarPointer::NONE,
+                                disabled: 0,
+                            },
+                            ScreenBox {
+                                x,
+                                y,
+                                width,
+                                height,
+                            },
+                        );
+                        ported_results.push(system.calls.len() as u8);
+                        let mut noted_bytes = Vec::new();
+                        for noted in system.calls.iter().take(NOTED_CALLS) {
+                            extend_with_noted_call(&mut noted_bytes, noted);
+                        }
+                        noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                        ported_results.extend(noted_bytes);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("MapWin_ShowMap", &oracle_input, &ported_results);
 }
 
 /// Matches the popup scripts of `oracle/groups/window_system.c`.

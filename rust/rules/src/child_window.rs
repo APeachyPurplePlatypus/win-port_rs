@@ -83,6 +83,9 @@ pub fn col_child_backspace_message(message: &mut OwnMessage) {
 pub struct MapWindow {
     /// How far the map is zoomed: nought for squares of the size they are stored at.
     pub zoom: i16,
+    /// The square drawn in the middle of the window's frame.
+    pub center_column: i16,
+    pub center_row: i16,
 }
 
 /// The original's `MapWin_GetZoom`: how far the map is zoomed.

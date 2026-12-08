@@ -6,10 +6,13 @@ use crate::drawing::Port;
 use crate::game::Game;
 use crate::game_window::game_win_redraw;
 use crate::host::{Drawing, Handlers, WindowSystem};
-use crate::screen_area::{rect_height_1038_dfdc, rect_width_1038_dfbd, Rect};
+use crate::map::MapSize;
+use crate::screen_area::{
+    rect_height_1038_dfdc, rect_is_empty, rect_width_1038_dfbd, Rect, ScreenBox,
+};
 use crate::window_object::{ChildWindow, GameWindow};
 use crate::window_ref::{Screen, WindowRef};
-use crate::window_system::copy_all_to_screen_1038_e428;
+use crate::window_system::{copy_all_to_screen_1038_e428, copy_rect_to_screen_1038_e38f};
 
 const MOST_ZOOMED_IN: i16 = 4;
 const MOST_ZOOMED_OUT: i16 = -4;
@@ -107,6 +110,22 @@ pub fn map_win_zoom_out(
         redraw(game, host, parts);
     }
     map_window.zoom
+}
+
+/// The original's `MapWin_SetZoom`: zooms the map as far as asked and draws the map window
+/// afresh, unless the map cannot be zoomed that far.
+pub fn map_win_set_zoom(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem),
+    parts: &MapWindowParts,
+    map_window: &mut MapWindow,
+    zoom: i16,
+) {
+    if !(MOST_ZOOMED_OUT..=MOST_ZOOMED_IN).contains(&zoom) {
+        return;
+    }
+    map_window.zoom = zoom;
+    redraw(game, host, parts);
 }
 
 /// The original's `MapWin_ConformToViewWindow`: brings the right and bottom edges of an
@@ -212,4 +231,93 @@ pub fn map_win_show_map_all(
 /// its window.
 pub fn show_map(game: &Game, host: &mut (impl Drawing + WindowSystem)) {
     map_win_show_map_all(host, &game.map_window.port, &game.map_window.screen);
+}
+
+fn moved_by(area: &Rect, across: i16, down: i16) -> Rect {
+    Rect {
+        left: area.left.wrapping_add(across),
+        top: area.top.wrapping_add(down),
+        right: area.right.wrapping_add(across),
+        bottom: area.bottom.wrapping_add(down),
+    }
+}
+
+/// The original's `MapWin_ShowMap`: copies a part of the map window's drawing port onto
+/// its window. The part is counted from the corner of the window's frame and ends where
+/// the frame's width and height do; nothing is copied when nothing of it is left.
+pub fn map_win_show_map(
+    host: &mut (impl Drawing + WindowSystem),
+    window: &ChildWindow,
+    port: &Port,
+    screen: &Screen,
+    shown: ScreenBox,
+) {
+    let mut within_frame = Rect {
+        left: shown.x,
+        top: shown.y,
+        right: shown.x.wrapping_add(shown.width),
+        bottom: shown.y.wrapping_add(shown.height),
+    };
+    map_win_conform_to_view_window(window, &mut within_frame);
+    let on_window = moved_by(&within_frame, window.rect.left, window.rect.top);
+    if !rect_is_empty(&on_window) {
+        copy_rect_to_screen_1038_e38f(host, port, screen, Some(&on_window));
+    }
+}
+
+/// A point of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPoint {
+    pub x: i16,
+    pub y: i16,
+}
+
+/// The map wraps from east to west, so a column is also one map's width to either side
+/// of itself. Gives whichever of those is nearer the centre column.
+fn column_nearest(center_column: i16, column: i16, map_width: i16) -> i16 {
+    let distance_from_center = |column: i16| column.wrapping_sub(center_column).wrapping_abs();
+    let one_map_west = column.wrapping_sub(map_width);
+    let one_map_east = column.wrapping_add(map_width);
+    if distance_from_center(column) > distance_from_center(one_map_west) {
+        one_map_west
+    } else if distance_from_center(column) > distance_from_center(one_map_east) {
+        one_map_east
+    } else {
+        column
+    }
+}
+
+/// Where a square starts along the frame when the centre square is drawn in the middle
+/// of a frame of the given length.
+fn start_along_frame(squares_from_center: i16, square_size: i16, frame_length: i16) -> i16 {
+    let center_square_start = frame_length.wrapping_sub(square_size) / 2;
+    squares_from_center
+        .wrapping_mul(square_size)
+        .wrapping_add(center_square_start)
+}
+
+/// The original's `mappos_to_winpos`: where in the map window a map square is drawn, by
+/// the square the window draws in the middle of its frame.
+pub fn mappos_to_winpos(
+    map_window: &MapWindow,
+    window: &ChildWindow,
+    map_size: MapSize,
+    column: i16,
+    row: i16,
+) -> WindowPoint {
+    let square_size = map_win_tile_size(map_window);
+    let frame = &window.rect;
+    let drawn_column = column_nearest(map_window.center_column, column, map_size.width);
+    let columns_from_center = drawn_column.wrapping_sub(map_window.center_column);
+    let rows_from_center = row.wrapping_sub(map_window.center_row);
+    WindowPoint {
+        x: start_along_frame(
+            columns_from_center,
+            square_size,
+            rect_width_1038_dfbd(frame),
+        )
+        .wrapping_add(frame.left),
+        y: start_along_frame(rows_from_center, square_size, rect_height_1038_dfdc(frame))
+            .wrapping_add(frame.top),
+    }
 }
