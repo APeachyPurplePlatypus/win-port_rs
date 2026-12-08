@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 const ORACLE_PROGRAM: &str = env!("ORIGINAL_ORACLE");
 /// The oracle reads the routine's name from a field of this size, padded with zeros.
-const ROUTINE_NAME_BYTES: usize = 32;
+const ROUTINE_NAME_BYTES: usize = 48;
 
 /// Runs `routine` of the original game over `cases` and returns its results, both as the
 /// fixed-size records described beside that routine in `oracle/oracle.c`.

@@ -103,6 +103,7 @@ fn for_each_button_case(mut visit: impl FnMut(Button, Handler)) -> Vec<u8> {
         for enabled in NUMBERS {
             for given in REFS {
                 let button = Button {
+                    system_window: 0,
                     action: Handler(action),
                     enabled,
                 };

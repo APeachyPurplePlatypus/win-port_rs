@@ -1,9 +1,38 @@
-//! The game's calls on the system's windows and on the events waiting for them, under each
-//! of the names the original has for them.
+//! The game's calls on the system's windows, menus, fonts, keys and mouse and on the events
+//! waiting for them, under each of the names the original has for them.
 
-use crate::host::{TickClock, WindowSystem};
-use crate::screen_area::Rect;
-use crate::window_ref::Screen;
+use crate::control::{Button, Control};
+use crate::drawing::Font;
+use crate::host::{TickClock, WindowSystem, KEY_KIND_CONTROL, KEY_KIND_SHIFT, KEY_KIND_WAITING};
+use crate::list_window::ListWindow;
+use crate::screen_area::{rect_width_1048_d69b, Rect};
+use crate::window_object::Menu;
+use crate::window_ref::{Screen, WindowRef};
+
+/// The width of the game's own screen.
+const WIDEST_SMALL_DESKTOP: i16 = 0x280;
+
+fn own_window_or_none(screen: &Screen, own: i8) -> WindowRef {
+    if own != 0 {
+        screen.window
+    } else {
+        WindowRef::NONE
+    }
+}
+
+/// The windows a list window lists.
+///
+/// Panics for a count above the windows the list has room for, where the original reads
+/// what lies past them.
+fn items_in_use(list: &ListWindow) -> &[i16] {
+    let in_use = usize::try_from(list.count).unwrap_or(0);
+    assert!(
+        in_use <= list.item_windows.len(),
+        "list_hide_items reads item {0} of {0}",
+        list.item_windows.len()
+    );
+    &list.item_windows[..in_use]
+}
 
 /// The original's `win_disable_1010_e459`: notes that a window object takes no input, and has
 /// the system refuse input for its window.
@@ -683,4 +712,354 @@ pub fn win_set_back_color_1060_85da(system: &mut impl WindowSystem, screen: &Scr
 /// The original's `win_set_title`: sets the title of a window object's window.
 pub fn win_set_title(system: &mut impl WindowSystem, screen: &Screen, title: &[u8]) {
     system.set_window_title(screen.window, title);
+}
+
+/// The original's `MSGetTextLength_1050_8391`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1050_8391(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSGetTextLength_1058_be29`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1058_be29(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSGetLineHeight_1050_834b`: how tall a font's lines are, as the system
+/// answers.
+pub fn msget_line_height_1050_834b(system: &mut impl WindowSystem, font: &Font) -> i16 {
+    system.line_height(font.handle)
+}
+
+/// The original's `MSGetTextLength_1010_e2d2`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1010_e2d2(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSIsWindowMinimized_of_1048_d8ad`: whether a window object's window is an
+/// icon, as the system answers.
+pub fn msis_window_minimized_of_1048_d8ad(system: &mut impl WindowSystem, screen: &Screen) -> i16 {
+    system.is_window_minimized(screen.window)
+}
+
+/// The original's `Screen_LButtonPressed`: asks the system about the left mouse button, for a
+/// window object's window or for no window, and gives its answer.
+pub fn screen_lbutton_pressed(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    own: i8,
+    remove: i8,
+    wait: i8,
+) -> i16 {
+    system.wait_mouse_button(own_window_or_none(screen, own), true, remove, wait)
+}
+
+/// The original's `ctl_flag_clear`: makes a button one that cannot be pressed, and asks for it
+/// to be painted.
+pub fn ctl_flag_clear(system: &mut impl WindowSystem, button: &mut Button) {
+    button.enabled = 0;
+    system.invalidate_control(button.system_window);
+}
+
+/// The original's `ColChild_IsSmallDesktop`: whether the desktop is no wider than the game's
+/// own screen. The original is also handed a window, which it never reads.
+pub fn col_child_is_small_desktop(system: &mut impl WindowSystem) -> i16 {
+    let desktop = system.desktop_size();
+    i16::from(rect_width_1048_d69b(&desktop) <= WIDEST_SMALL_DESKTOP)
+}
+
+/// The original's `MSEnableItem_1048_e2dd`: lets an item of a menu be chosen, or not.
+pub fn msenable_item_1048_e2dd(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    item_id: u32,
+    enable: i8,
+) {
+    system.enable_menu_item(menu.handle, item_id, enable);
+}
+
+/// The original's `MSGetTextLength_1060_6977`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1060_6977(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSHideControl_1010_e54d`: hides a control that has a window of its own.
+pub fn mshide_control_1010_e54d(system: &mut impl WindowSystem, control: &Control) {
+    if control.system_window != 0 {
+        system.hide_control(control.system_window);
+    }
+}
+
+/// The original's `MSHideControl_1060_669f`: hides a control that has a window of its own.
+pub fn mshide_control_1060_669f(system: &mut impl WindowSystem, control: &Control) {
+    if control.system_window != 0 {
+        system.hide_control(control.system_window);
+    }
+}
+
+/// The original's `MSShowControl_1010_e574`: shows a control that has a window of its own, and
+/// asks for it to be painted.
+pub fn msshow_control_1010_e574(system: &mut impl WindowSystem, control: &Control) {
+    if control.system_window != 0 {
+        system.show_control(control.system_window);
+        system.invalidate_control(control.system_window);
+    }
+}
+
+/// The original's `ctl_flag_set`: makes a button one that can be pressed, and asks for it to
+/// be painted.
+pub fn ctl_flag_set(system: &mut impl WindowSystem, button: &mut Button) {
+    button.enabled = 1;
+    system.invalidate_control(button.system_window);
+}
+
+/// The original's `win_set_icon_1060_61b9`: sets the icon of a window object's window.
+pub fn win_set_icon_1060_61b9(system: &mut impl WindowSystem, screen: &Screen, icon: i16) {
+    system.set_window_icon(screen.window, icon);
+}
+
+/// The original's `MSShowControl_1050_8459`: shows a control that has a window of its own, and
+/// asks for it to be painted.
+pub fn msshow_control_1050_8459(system: &mut impl WindowSystem, control: &Control) {
+    if control.system_window != 0 {
+        system.show_control(control.system_window);
+        system.invalidate_control(control.system_window);
+    }
+}
+
+/// The original's `get_mouse_pos_for`: where the mouse is in a window object's window.
+pub fn get_mouse_pos_for(system: &mut impl WindowSystem, screen: &Screen) -> (i16, i16) {
+    system.mouse_position(screen.window)
+}
+
+/// The original's `win_set_icon_1058_b9ab`: sets the icon of a window object's window.
+pub fn win_set_icon_1058_b9ab(system: &mut impl WindowSystem, screen: &Screen, icon: i16) {
+    system.set_window_icon(screen.window, icon);
+}
+
+/// The original's `MSDeleteMenuItem_1008_d791`: takes an item out of a menu.
+pub fn msdelete_menu_item_1008_d791(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    position: i16,
+    item: i16,
+) {
+    system.delete_menu_item(menu.handle, position, item);
+}
+
+/// The original's `MSDeleteMenuItem_1048_e2bb`: takes an item out of a menu.
+pub fn msdelete_menu_item_1048_e2bb(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    position: i16,
+    item: i16,
+) {
+    system.delete_menu_item(menu.handle, position, item);
+}
+
+/// The original's `MSEnableItem_1008_cec2`: lets an item of a menu be chosen, or not.
+pub fn msenable_item_1008_cec2(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    item_id: u32,
+    enable: i8,
+) {
+    system.enable_menu_item(menu.handle, item_id, enable);
+}
+
+/// The original's `MSGetTextLength_1038_8713`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1038_8713(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSGetTextLength_1040_44a9`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1040_44a9(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSGetTextLength_1040_a8dd`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1040_a8dd(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSGetTextLength_1048_dc4e`: how wide a text is in a font, as the system
+/// answers.
+pub fn msget_text_length_1048_dc4e(
+    system: &mut impl WindowSystem,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    system.text_length(font.handle, text)
+}
+
+/// The original's `MSIsWindowMinimized_of_1060_67e4`: whether a window object's window is an
+/// icon, as the system answers.
+pub fn msis_window_minimized_of_1060_67e4(system: &mut impl WindowSystem, screen: &Screen) -> i16 {
+    system.is_window_minimized(screen.window)
+}
+
+/// The original's `MSShowControl_1058_c26f`: shows a control that has a window of its own, and
+/// asks for it to be painted.
+pub fn msshow_control_1058_c26f(system: &mut impl WindowSystem, control: &Control) {
+    if control.system_window != 0 {
+        system.show_control(control.system_window);
+        system.invalidate_control(control.system_window);
+    }
+}
+
+/// The original's `MSShowControl_1060_68a5`: shows a control that has a window of its own, and
+/// asks for it to be painted.
+pub fn msshow_control_1060_68a5(system: &mut impl WindowSystem, control: &Control) {
+    if control.system_window != 0 {
+        system.show_control(control.system_window);
+        system.invalidate_control(control.system_window);
+    }
+}
+
+/// The original's `Screen_ShiftKeyPressed`: whether the shift key is down, as the system
+/// answers. The original is also handed a window object, which it never reads.
+pub fn screen_shift_key_pressed(system: &mut impl WindowSystem) -> i16 {
+    system.is_key_pressed(KEY_KIND_SHIFT)
+}
+
+/// The original's `get_mouse_pos_for_1050_8f2b`: where the mouse is in a window object's
+/// window.
+pub fn get_mouse_pos_for_1050_8f2b(system: &mut impl WindowSystem, screen: &Screen) -> (i16, i16) {
+    system.mouse_position(screen.window)
+}
+
+/// The original's `scroll_get_range_ex_1060_adea`: the least and greatest places of the scroll
+/// bar across a window object's window.
+pub fn scroll_get_range_ex_1060_adea(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+) -> (i16, i16) {
+    system.scroll_range(screen.window, false)
+}
+
+/// The original's `scroll_get_range_ex_1060_ae1d`: the least and greatest places of the scroll
+/// bar down a window object's window.
+pub fn scroll_get_range_ex_1060_ae1d(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+) -> (i16, i16) {
+    system.scroll_range(screen.window, true)
+}
+
+/// The original's `submenu_of_1038_e55f`: the menu that opens from a place in a menu, as the
+/// system answers.
+pub fn submenu_of_1038_e55f(system: &mut impl WindowSystem, menu: &Menu, position: i16) -> u16 {
+    system.sub_menu(menu.handle, position)
+}
+
+/// The original's `submenu_of_1048_e8c1`: the menu that opens from a place in a menu, as the
+/// system answers.
+pub fn submenu_of_1048_e8c1(system: &mut impl WindowSystem, menu: &Menu, position: i16) -> u16 {
+    system.sub_menu(menu.handle, position)
+}
+
+/// The original's `submenu_of_1060_a938`: the menu that opens from a place in a menu, as the
+/// system answers.
+pub fn submenu_of_1060_a938(system: &mut impl WindowSystem, menu: &Menu, position: i16) -> u16 {
+    system.sub_menu(menu.handle, position)
+}
+
+/// The original's `win_set_drag_height_1048_d714`: sets how much of the top of a window
+/// object's window the mouse drags it by.
+pub fn win_set_drag_height_1048_d714(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    drag_height: i16,
+) {
+    system.set_drag_height(screen.window, drag_height);
+}
+
+/// The original's `win_set_drag_height_1058_bb82`: sets how much of the top of a window
+/// object's window the mouse drags it by.
+pub fn win_set_drag_height_1058_bb82(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    drag_height: i16,
+) {
+    system.set_drag_height(screen.window, drag_height);
+}
+
+/// The original's `win_set_icon_1038_e196`: sets the icon of a window object's window.
+pub fn win_set_icon_1038_e196(system: &mut impl WindowSystem, screen: &Screen, icon: i16) {
+    system.set_window_icon(screen.window, icon);
+}
+
+/// The original's `win_set_icon_1048_e191`: sets the icon of a window object's window.
+pub fn win_set_icon_1048_e191(system: &mut impl WindowSystem, screen: &Screen, icon: i16) {
+    system.set_window_icon(screen.window, icon);
+}
+
+/// The original's `Screen_RButtonPressed`: asks the system about the right mouse button, for a
+/// window object's window or for no window. The system is given the low bytes of the last two
+/// numbers.
+pub fn screen_rbutton_pressed(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    own: i8,
+    remove: i16,
+    wait: i16,
+) {
+    system.wait_mouse_button(
+        own_window_or_none(screen, own),
+        false,
+        remove as i8,
+        wait as i8,
+    );
+}
+
+/// The original's `is_ctrl_held`: whether the control key is down, as the system answers.
+pub fn is_ctrl_held(system: &mut impl WindowSystem) -> i16 {
+    system.is_key_pressed(KEY_KIND_CONTROL)
+}
+
+/// The original's `list_hide_items`: hides the windows a list window lists.
+pub fn list_hide_items(system: &mut impl WindowSystem, list: &ListWindow) {
+    for item_window in items_in_use(list) {
+        system.hide_control(*item_window);
+    }
+}
+
+/// The original's `pump_messages_syskey`: handles the waiting events, and gives whether a key
+/// was among them, as the system answers.
+pub fn pump_messages_syskey(system: &mut impl WindowSystem) -> i16 {
+    system.is_key_pressed(KEY_KIND_WAITING)
 }

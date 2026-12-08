@@ -35,7 +35,13 @@ fn assert_font_matches(routine: &str, ported_routine: fn(&Font) -> i16) {
         for number in [HANDLE, height] {
             oracle_input.extend(number.to_le_bytes());
         }
-        ported_results.extend(ported_routine(&Font { height }).to_le_bytes());
+        ported_results.extend(
+            ported_routine(&Font {
+                handle: HANDLE,
+                height,
+            })
+            .to_le_bytes(),
+        );
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
 }

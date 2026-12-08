@@ -6,6 +6,8 @@ use crate::window_ref::WindowRef;
 /// A font the game writes with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Font {
+    /// The font's handle in the system.
+    pub handle: i16,
     pub height: i16,
 }
 

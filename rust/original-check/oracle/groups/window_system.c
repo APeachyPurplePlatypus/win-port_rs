@@ -1,5 +1,5 @@
-/* window_system.c -- oracle runners for the game's calls on the system's windows and on the
- * events waiting for them.
+/* window_system.c -- oracle runners for the game's calls on the system's windows, menus,
+ * fonts, keys and mouse and on the events waiting for them.
  *
  * The system's routines are stood in for here: each stand-in notes that it was called and
  * with what, and a runner writes those notes after what the original routine gives.
@@ -9,11 +9,14 @@
  */
 #include "oracle_support.h"
 #include "classes.h"
+#include "records.h"
 
 typedef unsigned int far_ref;
 
 #define TITLE_BYTES 16
-#define NOTED_CALLS 2
+#define NOTED_CALLS 8
+#define LISTED_WINDOWS 8
+#define FIRST_LISTED_WINDOW 300
 
 enum system_call {
     DO_ALL_TASKS = 1,
@@ -29,36 +32,69 @@ enum system_call {
     SET_WINDOW_TITLE,
     VALIDATE_RECT,
     DISPOSE_WINDOW,
+    SET_WINDOW_ICON,
+    SET_DRAG_HEIGHT,
+    IS_WINDOW_MINIMIZED,
+    SHOW_CONTROL,
+    HIDE_CONTROL,
+    INVALIDATE_CONTROL,
+    SUB_MENU,
+    DELETE_MENU_ITEM,
+    ENABLE_MENU_ITEM,
+    IS_KEY_PRESSED,
+    MOUSE_POSITION,
+    WAIT_MOUSE_BUTTON,
+    SCROLL_RANGE,
+    TEXT_LENGTH,
+    LINE_HEIGHT,
+    DESKTOP_SIZE,
 };
 
-/* One call on the system: which, for which window, the numbers it was given, the title it
- * was given, and the area it was given if it was given one. What a call is not given is
- * nought. */
+/* One call on the system: which, for which window, the numbers it was given (a handle
+ * first where it was given one), the 32-bit number it was given, the text it was given,
+ * and the area it was given if it was given one. What a call is not given is nought. */
 struct noted_call {
     unsigned char call;
     far_ref window;
-    i16 numbers[2];
+    i16 numbers[3];
+    far_ref long_number;
     char title[TITLE_BYTES];
     unsigned char has_area;
     i16 edges[4];
 } __attribute__((packed));
 
 /* case: a window object's window (32-bit) and whether it takes no input (one byte); the
- *       number, the title in TITLE_BYTES bytes ended by a zero byte, whether there is an
- *       area (one byte) and the area's four edges (16-bit each) a routine may be given;
- *       what the system gives back where it gives something back (32-bit) */
+ *       three numbers (16-bit each), the 32-bit number, the text in TITLE_BYTES bytes ended
+ *       by a zero byte, whether there is an area (one byte) and the area's four edges
+ *       (16-bit each) a routine may be given; the handle of the control, button, menu and
+ *       font (16-bit); whether the button can be pressed (16-bit); how many windows the
+ *       list counts (16-bit); the desktop's four edges, and the two numbers the system
+ *       gives for the mouse and for a scroll bar (16-bit each); what the system gives back
+ *       where it gives one number back (32-bit) */
 struct system_case {
     far_ref window;
     signed char disabled;
-    i16 number;
+    i16 numbers[3];
+    far_ref long_number;
     char title[TITLE_BYTES];
     unsigned char has_area;
     i16 edges[4];
+    i16 handle;
+    i16 enabled;
+    i16 list_count;
+    i16 desktop[4];
+    i16 pair[2];
     far_ref system_answer;
 } __attribute__((packed));
 
 static struct system_case given;
 static DialogWin window_object;
+static DlgControl control;
+static SButton button;
+static MenuClass menu;
+static Font font;
+static ListItem listed[LISTED_WINDOWS];
+static ListWin list;
 static RECT given_area;
 static struct noted_call noted[NOTED_CALLS];
 static unsigned char calls_made;
@@ -74,6 +110,14 @@ static struct noted_call *note_call(enum system_call call, void *window)
     note->call = call;
     note->window = (far_ref)window;
     return note;
+}
+
+static void note_text(struct noted_call *note, const char *text)
+{
+    int position;
+
+    for (position = 0; position < TITLE_BYTES - 1 && text[position] != 0; position++)
+        note->title[position] = text[position];
 }
 
 __attribute__((weak)) void MSDoAllTasks(void) { note_call(DO_ALL_TASKS, 0); }
@@ -113,11 +157,7 @@ __attribute__((weak)) void MSSetBackground(MSWin *window, char index)
 
 __attribute__((weak)) void MSSetWinTitle(MSWin *window, const char *title)
 {
-    struct noted_call *note = note_call(SET_WINDOW_TITLE, window);
-    int position;
-
-    for (position = 0; position < TITLE_BYTES - 1 && title[position] != 0; position++)
-        note->title[position] = title[position];
+    note_text(note_call(SET_WINDOW_TITLE, window), title);
 }
 
 __attribute__((weak)) void MSValidRect(MSWin *window, RECT *area)
@@ -139,13 +179,141 @@ __attribute__((weak)) void *MSDisposeWindow(MSWin *window)
     return (void *)given.system_answer;
 }
 
+__attribute__((weak)) void win_set_icon_1078_2832(MSWin *window, int icon)
+{
+    note_call(SET_WINDOW_ICON, window)->numbers[0] = icon;
+}
+
+__attribute__((weak)) void win_set_drag_height_1078_2aef(MSWin *window, int drag_height)
+{
+    note_call(SET_DRAG_HEIGHT, window)->numbers[0] = drag_height;
+}
+
+__attribute__((weak)) int MSIsWindowMinimized(MSWin *window)
+{
+    note_call(IS_WINDOW_MINIMIZED, window);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) void show_hwnd(int handle)
+{
+    note_call(SHOW_CONTROL, 0)->numbers[0] = handle;
+}
+
+__attribute__((weak)) void hide_hwnd(int handle)
+{
+    note_call(HIDE_CONTROL, 0)->numbers[0] = handle;
+}
+
+__attribute__((weak)) void invalidate_hwnd(int handle)
+{
+    note_call(INVALIDATE_CONTROL, 0)->numbers[0] = handle;
+}
+
+__attribute__((weak)) unsigned MSGetSubMenu(unsigned handle, int position)
+{
+    struct noted_call *note = note_call(SUB_MENU, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = position;
+    return (u16)given.system_answer;
+}
+
+__attribute__((weak)) void MSDeleteMenuItem(unsigned handle, int position, int item)
+{
+    struct noted_call *note = note_call(DELETE_MENU_ITEM, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = position;
+    note->numbers[2] = item;
+}
+
+__attribute__((weak)) void menu_enable_item(unsigned handle, unsigned long id, char enable)
+{
+    struct noted_call *note = note_call(ENABLE_MENU_ITEM, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = (signed char)enable;
+    note->long_number = (far_ref)id;
+}
+
+__attribute__((weak)) int MSKeyPressed(int kind)
+{
+    note_call(IS_KEY_PRESSED, 0)->numbers[0] = kind;
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) void MSGetMousePos(MSWin *window, int *x, int *y)
+{
+    note_call(MOUSE_POSITION, window);
+    *x = given.pair[0];
+    *y = given.pair[1];
+}
+
+__attribute__((weak)) int wait_mouse_button(MSWin *window, char left, char remove, char wait)
+{
+    struct noted_call *note = note_call(WAIT_MOUSE_BUTTON, window);
+
+    note->numbers[0] = (signed char)left;
+    note->numbers[1] = (signed char)remove;
+    note->numbers[2] = (signed char)wait;
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) void scroll_get_range_ex_1070_604d(MSWin *window, int *least,
+                                                         int *greatest, int flag)
+{
+    note_call(SCROLL_RANGE, window)->numbers[0] = flag;
+    *least = given.pair[0];
+    *greatest = given.pair[1];
+}
+
+__attribute__((weak)) int MSGetTextLength(unsigned handle, const char *text)
+{
+    struct noted_call *note = note_call(TEXT_LENGTH, 0);
+
+    note->numbers[0] = handle;
+    note_text(note, text);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int MSGetLineHeight(unsigned handle)
+{
+    note_call(LINE_HEIGHT, 0)->numbers[0] = handle;
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) void MSGetDesktopSize(void *area)
+{
+    RECT *desktop = area;
+
+    note_call(DESKTOP_SIZE, 0);
+    desktop->left = given.desktop[0];
+    desktop->top = given.desktop[1];
+    desktop->right = given.desktop[2];
+    desktop->bottom = given.desktop[3];
+}
+
 static int read_system_case(void)
 {
+    int item;
+
     if (!read_exactly(&given, sizeof given))
         return 0;
     fill_with_pattern(&window_object, sizeof window_object, 35);
     window_object.win = (void *)given.window;
     window_object.disabled = given.disabled;
+    fill_with_pattern(&control, sizeof control, 36);
+    control.hwnd = given.handle;
+    fill_with_pattern(&button, sizeof button, 37);
+    button.hwnd = given.handle;
+    button.enabled = given.enabled;
+    menu.hmenu = given.handle;
+    font.hfont = given.handle;
+    list.count = given.list_count;
+    list.items = listed;
+    for (item = 0; item < LISTED_WINDOWS; item++)
+        listed[item].hwnd = FIRST_LISTED_WINDOW + item;
     given_area.left = given.edges[0];
     given_area.top = given.edges[1];
     given_area.right = given.edges[2];
@@ -156,76 +324,82 @@ static int read_system_case(void)
     return 1;
 }
 
-/* answer: what the routine gives (32-bit; nought where it gives nothing), the window
+/* answer: what the routine gives (32-bit; nought where it gives nothing), the two numbers
+ *         it gives through pointers (16-bit each; nought where it gives none), the window
  *         object's window (32-bit) and whether it takes no input (one byte) afterwards,
- *         how many calls on the system were made (one byte), then the first NOTED_CALLS
- *         of them */
-static void write_system_answer(long result)
+ *         whether the button can be pressed afterwards (16-bit), how many calls on the
+ *         system were made (one byte), then the first NOTED_CALLS of them */
+static void write_system_answer_with_pair(long result, int first, int second)
 {
     i32 result_given = (i32)result;
     far_ref window = (far_ref)window_object.win;
 
     write_exactly(&result_given, sizeof result_given);
+    write_i16(first);
+    write_i16(second);
     write_exactly(&window, sizeof window);
     write_exactly(&window_object.disabled, 1);
+    write_i16(button.enabled);
     write_exactly(&calls_made, 1);
     write_exactly(noted, sizeof noted);
 }
 
-#define SILENT_RUNNER(routine) \
+static void write_system_answer(long result)
+{
+    write_system_answer_with_pair(result, 0, 0);
+}
+
+#define GIVING_NOTHING_RUNNER(routine, ...) \
     static void run_##routine##_cases(void) \
     { \
         while (read_system_case()) { \
-            routine(); \
+            routine(__VA_ARGS__); \
             write_system_answer(0); \
         } \
     }
-#define ANSWERING_RUNNER(routine) \
+#define GIVING_NUMBER_RUNNER(routine, ...) \
     static void run_##routine##_cases(void) \
     { \
         while (read_system_case()) \
-            write_system_answer(routine()); \
+            write_system_answer(routine(__VA_ARGS__)); \
     }
-#define NUMBER_RUNNER(routine) \
+#define WINDOW_PAIR_RUNNER(routine) \
     static void run_##routine##_cases(void) \
     { \
         while (read_system_case()) { \
-            routine(given.number); \
-            write_system_answer(0); \
+            int first = 0, second = 0; \
+            routine((void *)&window_object, &first, &second); \
+            write_system_answer_with_pair(0, first, second); \
         } \
     }
-#define WINDOW_RUNNER(routine) \
-    static void run_##routine##_cases(void) \
-    { \
-        while (read_system_case()) { \
-            routine((void *)&window_object); \
-            write_system_answer(0); \
-        } \
-    }
-#define WINDOW_NUMBER_RUNNER(routine) \
-    static void run_##routine##_cases(void) \
-    { \
-        while (read_system_case()) { \
-            routine((void *)&window_object, given.number); \
-            write_system_answer(0); \
-        } \
-    }
-#define WINDOW_TITLE_RUNNER(routine) \
-    static void run_##routine##_cases(void) \
-    { \
-        while (read_system_case()) { \
-            routine((void *)&window_object, given.title); \
-            write_system_answer(0); \
-        } \
-    }
+
+#define THE_WINDOW (void *)&window_object
+#define SILENT_RUNNER(routine) GIVING_NOTHING_RUNNER(routine)
+#define ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine)
+#define NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, given.numbers[0])
+#define WINDOW_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, THE_WINDOW)
+#define WINDOW_NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, THE_WINDOW, given.numbers[0])
+#define WINDOW_TITLE_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, THE_WINDOW, given.title)
 #define WINDOW_AREA_RUNNER(routine) \
-    static void run_##routine##_cases(void) \
-    { \
-        while (read_system_case()) { \
-            routine((void *)&window_object, given.has_area ? &given_area : 0); \
-            write_system_answer(0); \
-        } \
-    }
+    GIVING_NOTHING_RUNNER(routine, THE_WINDOW, given.has_area ? &given_area : 0)
+#define WINDOW_ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine, THE_WINDOW)
+#define SCREEN_ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine, THE_WINDOW)
+#define CONTROL_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &control)
+#define BUTTON_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &button)
+#define MENU_ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine, &menu, given.numbers[0])
+#define MENU_TWO_NUMBERS_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, &menu, given.numbers[0], given.numbers[1])
+#define MENU_ITEM_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, &menu, given.long_number, (char)given.numbers[0])
+#define LEFT_BUTTON_RUNNER(routine) \
+    GIVING_NUMBER_RUNNER(routine, THE_WINDOW, (char)given.numbers[0], (char)given.numbers[1], \
+                         (char)given.numbers[2])
+#define RIGHT_BUTTON_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, THE_WINDOW, (char)given.numbers[0], given.numbers[1], \
+                          given.numbers[2])
+#define FONT_TEXT_RUNNER(routine) GIVING_NUMBER_RUNNER(routine, &font, given.title)
+#define FONT_ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine, &font)
+#define LIST_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &list)
 
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
@@ -342,6 +516,49 @@ WINDOW_NUMBER_RUNNER(win_set_back_color_1048_e152)
 WINDOW_NUMBER_RUNNER(win_set_back_color_1050_8f5c)
 WINDOW_NUMBER_RUNNER(win_set_back_color_1060_85da)
 WINDOW_TITLE_RUNNER(win_set_title)
+FONT_TEXT_RUNNER(MSGetTextLength_1050_8391)
+FONT_TEXT_RUNNER(MSGetTextLength_1058_be29)
+FONT_ANSWERING_RUNNER(MSGetLineHeight_1050_834b)
+FONT_TEXT_RUNNER(MSGetTextLength_1010_e2d2)
+WINDOW_ANSWERING_RUNNER(MSIsWindowMinimized_of_1048_d8ad)
+LEFT_BUTTON_RUNNER(Screen_LButtonPressed)
+BUTTON_RUNNER(ctl_flag_clear)
+SCREEN_ANSWERING_RUNNER(ColChild_IsSmallDesktop)
+MENU_ITEM_RUNNER(MSEnableItem_1048_e2dd)
+FONT_TEXT_RUNNER(MSGetTextLength_1060_6977)
+CONTROL_RUNNER(MSHideControl_1010_e54d)
+CONTROL_RUNNER(MSHideControl_1060_669f)
+CONTROL_RUNNER(MSShowControl_1010_e574)
+BUTTON_RUNNER(ctl_flag_set)
+WINDOW_NUMBER_RUNNER(win_set_icon_1060_61b9)
+CONTROL_RUNNER(MSShowControl_1050_8459)
+WINDOW_PAIR_RUNNER(get_mouse_pos_for)
+WINDOW_NUMBER_RUNNER(win_set_icon_1058_b9ab)
+MENU_TWO_NUMBERS_RUNNER(MSDeleteMenuItem_1008_d791)
+MENU_TWO_NUMBERS_RUNNER(MSDeleteMenuItem_1048_e2bb)
+MENU_ITEM_RUNNER(MSEnableItem_1008_cec2)
+FONT_TEXT_RUNNER(MSGetTextLength_1038_8713)
+FONT_TEXT_RUNNER(MSGetTextLength_1040_44a9)
+FONT_TEXT_RUNNER(MSGetTextLength_1040_a8dd)
+FONT_TEXT_RUNNER(MSGetTextLength_1048_dc4e)
+WINDOW_ANSWERING_RUNNER(MSIsWindowMinimized_of_1060_67e4)
+CONTROL_RUNNER(MSShowControl_1058_c26f)
+CONTROL_RUNNER(MSShowControl_1060_68a5)
+SCREEN_ANSWERING_RUNNER(Screen_ShiftKeyPressed)
+WINDOW_PAIR_RUNNER(get_mouse_pos_for_1050_8f2b)
+WINDOW_PAIR_RUNNER(scroll_get_range_ex_1060_adea)
+WINDOW_PAIR_RUNNER(scroll_get_range_ex_1060_ae1d)
+MENU_ANSWERING_RUNNER(submenu_of_1038_e55f)
+MENU_ANSWERING_RUNNER(submenu_of_1048_e8c1)
+MENU_ANSWERING_RUNNER(submenu_of_1060_a938)
+WINDOW_NUMBER_RUNNER(win_set_drag_height_1048_d714)
+WINDOW_NUMBER_RUNNER(win_set_drag_height_1058_bb82)
+WINDOW_NUMBER_RUNNER(win_set_icon_1038_e196)
+WINDOW_NUMBER_RUNNER(win_set_icon_1048_e191)
+RIGHT_BUTTON_RUNNER(Screen_RButtonPressed)
+ANSWERING_RUNNER(is_ctrl_held)
+LIST_RUNNER(list_hide_items)
+ANSWERING_RUNNER(pump_messages_syskey)
 
 const struct oracle_runner window_system_runners[] = {
     { "win_disable_1010_e459", run_win_disable_1010_e459_cases },
@@ -459,6 +676,49 @@ const struct oracle_runner window_system_runners[] = {
     { "win_set_back_color_1050_8f5c", run_win_set_back_color_1050_8f5c_cases },
     { "win_set_back_color_1060_85da", run_win_set_back_color_1060_85da_cases },
     { "win_set_title", run_win_set_title_cases },
+    { "MSGetTextLength_1050_8391", run_MSGetTextLength_1050_8391_cases },
+    { "MSGetTextLength_1058_be29", run_MSGetTextLength_1058_be29_cases },
+    { "MSGetLineHeight_1050_834b", run_MSGetLineHeight_1050_834b_cases },
+    { "MSGetTextLength_1010_e2d2", run_MSGetTextLength_1010_e2d2_cases },
+    { "MSIsWindowMinimized_of_1048_d8ad", run_MSIsWindowMinimized_of_1048_d8ad_cases },
+    { "Screen_LButtonPressed", run_Screen_LButtonPressed_cases },
+    { "ctl_flag_clear", run_ctl_flag_clear_cases },
+    { "ColChild_IsSmallDesktop", run_ColChild_IsSmallDesktop_cases },
+    { "MSEnableItem_1048_e2dd", run_MSEnableItem_1048_e2dd_cases },
+    { "MSGetTextLength_1060_6977", run_MSGetTextLength_1060_6977_cases },
+    { "MSHideControl_1010_e54d", run_MSHideControl_1010_e54d_cases },
+    { "MSHideControl_1060_669f", run_MSHideControl_1060_669f_cases },
+    { "MSShowControl_1010_e574", run_MSShowControl_1010_e574_cases },
+    { "ctl_flag_set", run_ctl_flag_set_cases },
+    { "win_set_icon_1060_61b9", run_win_set_icon_1060_61b9_cases },
+    { "MSShowControl_1050_8459", run_MSShowControl_1050_8459_cases },
+    { "get_mouse_pos_for", run_get_mouse_pos_for_cases },
+    { "win_set_icon_1058_b9ab", run_win_set_icon_1058_b9ab_cases },
+    { "MSDeleteMenuItem_1008_d791", run_MSDeleteMenuItem_1008_d791_cases },
+    { "MSDeleteMenuItem_1048_e2bb", run_MSDeleteMenuItem_1048_e2bb_cases },
+    { "MSEnableItem_1008_cec2", run_MSEnableItem_1008_cec2_cases },
+    { "MSGetTextLength_1038_8713", run_MSGetTextLength_1038_8713_cases },
+    { "MSGetTextLength_1040_44a9", run_MSGetTextLength_1040_44a9_cases },
+    { "MSGetTextLength_1040_a8dd", run_MSGetTextLength_1040_a8dd_cases },
+    { "MSGetTextLength_1048_dc4e", run_MSGetTextLength_1048_dc4e_cases },
+    { "MSIsWindowMinimized_of_1060_67e4", run_MSIsWindowMinimized_of_1060_67e4_cases },
+    { "MSShowControl_1058_c26f", run_MSShowControl_1058_c26f_cases },
+    { "MSShowControl_1060_68a5", run_MSShowControl_1060_68a5_cases },
+    { "Screen_ShiftKeyPressed", run_Screen_ShiftKeyPressed_cases },
+    { "get_mouse_pos_for_1050_8f2b", run_get_mouse_pos_for_1050_8f2b_cases },
+    { "scroll_get_range_ex_1060_adea", run_scroll_get_range_ex_1060_adea_cases },
+    { "scroll_get_range_ex_1060_ae1d", run_scroll_get_range_ex_1060_ae1d_cases },
+    { "submenu_of_1038_e55f", run_submenu_of_1038_e55f_cases },
+    { "submenu_of_1048_e8c1", run_submenu_of_1048_e8c1_cases },
+    { "submenu_of_1060_a938", run_submenu_of_1060_a938_cases },
+    { "win_set_drag_height_1048_d714", run_win_set_drag_height_1048_d714_cases },
+    { "win_set_drag_height_1058_bb82", run_win_set_drag_height_1058_bb82_cases },
+    { "win_set_icon_1038_e196", run_win_set_icon_1038_e196_cases },
+    { "win_set_icon_1048_e191", run_win_set_icon_1048_e191_cases },
+    { "Screen_RButtonPressed", run_Screen_RButtonPressed_cases },
+    { "is_ctrl_held", run_is_ctrl_held_cases },
+    { "list_hide_items", run_list_hide_items_cases },
+    { "pump_messages_syskey", run_pump_messages_syskey_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
