@@ -28,6 +28,7 @@ pub mod diplomacy;
 pub mod directions;
 pub mod docks;
 pub mod drawing;
+pub mod drawn_square;
 pub mod europe_trade;
 pub mod fathers;
 pub mod field_yield;
