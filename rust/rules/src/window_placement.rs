@@ -16,6 +16,8 @@ pub struct Placement {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GamePrefs {
     pub count: i16,
+    /// Not nought while the windows are laid out as the game lays them out.
+    pub use_default_layout: i16,
     pub placements: [Placement; MOST_PLACEMENTS],
 }
 
@@ -75,4 +77,10 @@ pub const NO_WINDOW_STATE: i16 = -1;
 pub fn game_prefs_window_state(prefs: &GamePrefs, window: i16) -> i16 {
     game_prefs_get_window(prefs, window)
         .map_or(NO_WINDOW_STATE, |entry| prefs.placements[entry].state)
+}
+
+/// The original's `get_w_a`: whether the windows are laid out as the game lays them out,
+/// and not as the player left them.
+pub fn get_w_a(prefs: &GamePrefs) -> i16 {
+    prefs.use_default_layout
 }

@@ -3,6 +3,8 @@
 //! The original keeps far pointers to its window objects. The port keeps the 32 bits of such
 //! a pointer as a number that stands for the window, and nought for no window.
 
+use crate::event_table::Handler;
+use crate::far_pointer::FarPointer;
 use crate::game::Game;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,6 +18,8 @@ impl WindowRef {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Screen {
     pub window: WindowRef,
+    /// The colours the window object draws with.
+    pub color_table: FarPointer,
 }
 
 /// The part of a window object that takes events.
@@ -23,6 +27,12 @@ pub struct Screen {
 pub struct EventWindow {
     /// Not nought while the window's modal loop runs.
     pub running: i16,
+    pub min_track_width: i16,
+    pub min_track_height: i16,
+    pub max_track_width: i16,
+    pub max_track_height: i16,
+    /// The routine the window calls for a command of its controls.
+    pub command_handler: Handler,
 }
 
 /// The original's `GetEventWindow`: the window whose event is being handled.

@@ -1,0 +1,219 @@
+//! What the controls of a window keep: its buttons, check boxes, radio sets, scroll bars and
+//! the regions that take clicks.
+
+use crate::event_table::Handler;
+use crate::far_pointer::FarPointer;
+use crate::window_ref::WindowRef;
+
+/// What every control keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Control {
+    pub kind: i16,
+    pub id: i16,
+    pub window: WindowRef,
+    pub system_window: i16,
+    pub next: FarPointer,
+    /// Not nought for the control that takes the keyboard when its window opens.
+    pub initial_focus: i8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Button {
+    pub action: Handler,
+    pub enabled: i16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CheckBox {
+    pub checked: i16,
+    pub enabled: i16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageButton {
+    pub on_click: Handler,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScrollBar {
+    pub on_change: Handler,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RadioSet {
+    pub on_double_click: Handler,
+    pub current_item: i16,
+    pub items: FarPointer,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Region {
+    pub on_click: Handler,
+}
+
+/// The original's `ctl_next_1060_abe3`: the control after this one in its window.
+pub fn ctl_next_1060_abe3(control: &Control) -> FarPointer {
+    control.next
+}
+
+/// The original's `ctl_id_1060_abca`: the control's number in its window.
+pub fn ctl_id_1060_abca(control: &Control) -> i16 {
+    control.id
+}
+
+/// The original's `ctl_kind_1060_ac19`: what kind of control this is.
+pub fn ctl_kind_1060_ac19(control: &Control) -> i16 {
+    control.kind
+}
+
+/// The original's `ctl_hwnd_1060_ac4a`: the system's window the control draws in.
+pub fn ctl_hwnd_1060_ac4a(control: &Control) -> i16 {
+    control.system_window
+}
+
+/// The original's `ctl_window_1060_ab51`: the window the control belongs to.
+pub fn ctl_window_1060_ab51(control: &Control) -> WindowRef {
+    control.window
+}
+
+/// The original's `ctl_window_1050_948e`: the window the control belongs to.
+pub fn ctl_window_1050_948e(control: &Control) -> WindowRef {
+    control.window
+}
+
+/// The original's `get_initial_focus`: whether the control takes the keyboard when its window
+/// opens.
+pub fn get_initial_focus(control: &Control) -> i8 {
+    control.initial_focus
+}
+
+/// The original's `set_initial_focus`: makes the control the one that takes the keyboard when
+/// its window opens.
+pub fn set_initial_focus(control: &mut Control) {
+    control.initial_focus = 1;
+}
+
+/// The original's `set_button_action_1058_c17f`: names the routine a button calls when it is
+/// pressed.
+pub fn set_button_action_1058_c17f(button: &mut Button, action: Handler) {
+    button.action = action;
+}
+
+/// The original's `set_button_action_1030_e5bf`: names the routine a button calls when it is
+/// pressed.
+pub fn set_button_action_1030_e5bf(button: &mut Button, action: Handler) {
+    button.action = action;
+}
+
+/// The original's `set_button_action_1010_eaf5`: names the routine a button calls when it is
+/// pressed.
+pub fn set_button_action_1010_eaf5(button: &mut Button, action: Handler) {
+    button.action = action;
+}
+
+/// The original's `set_button_action_1048_e087`: names the routine a button calls when it is
+/// pressed.
+pub fn set_button_action_1048_e087(button: &mut Button, action: Handler) {
+    button.action = action;
+}
+
+/// The original's `set_button_action_1050_8b2c`: names the routine a button calls when it is
+/// pressed.
+pub fn set_button_action_1050_8b2c(button: &mut Button, action: Handler) {
+    button.action = action;
+}
+
+/// The original's `get_button_enabled_1060_ac31`: whether a button can be pressed.
+pub fn get_button_enabled_1060_ac31(button: &Button) -> i16 {
+    button.enabled
+}
+
+/// The original's `get_check_enabled_1060_ac63`: whether a check box can be changed.
+pub fn get_check_enabled_1060_ac63(check: &CheckBox) -> i16 {
+    check.enabled
+}
+
+/// The original's `get_checked_1050_8d83`: whether a check box is checked.
+pub fn get_checked_1050_8d83(check: &CheckBox) -> i16 {
+    check.checked
+}
+
+/// The original's `set_checked_1050_87a2`: checks a check box or clears it.
+pub fn set_checked_1050_87a2(check: &mut CheckBox, checked: i16) {
+    check.checked = checked;
+}
+
+/// The original's `set_control_action_1048_d65a`: names the routine a picture button calls
+/// when it is clicked.
+pub fn set_control_action_1048_d65a(button: &mut ImageButton, action: Handler) {
+    button.on_click = action;
+}
+
+/// The original's `set_control_action_1010_eb0f`: names the routine a picture button calls
+/// when it is clicked.
+pub fn set_control_action_1010_eb0f(button: &mut ImageButton, action: Handler) {
+    button.on_click = action;
+}
+
+/// The original's `set_control_action_1040_aecc`: names the routine a picture button calls
+/// when it is clicked.
+pub fn set_control_action_1040_aecc(button: &mut ImageButton, action: Handler) {
+    button.on_click = action;
+}
+
+/// The original's `set_control_action_1058_bb68`: names the routine a picture button calls
+/// when it is clicked.
+pub fn set_control_action_1058_bb68(button: &mut ImageButton, action: Handler) {
+    button.on_click = action;
+}
+
+/// The original's `set_control_action_1060_6584`: names the routine a picture button calls
+/// when it is clicked.
+pub fn set_control_action_1060_6584(button: &mut ImageButton, action: Handler) {
+    button.on_click = action;
+}
+
+/// The original's `set_control_action_1060_6685`: names the routine a scroll bar calls when it
+/// is moved.
+pub fn set_control_action_1060_6685(bar: &mut ScrollBar, action: Handler) {
+    bar.on_change = action;
+}
+
+/// The original's `get_cur_item_1050_848f`: which button of a radio set is chosen.
+pub fn get_cur_item_1050_848f(radios: &RadioSet) -> i16 {
+    radios.current_item
+}
+
+/// The original's `set_cur_item_1050_88f0`: chooses a button of a radio set.
+pub fn set_cur_item_1050_88f0(radios: &mut RadioSet, current_item: i16) {
+    radios.current_item = current_item;
+}
+
+/// The original's `get_items_1060_ac7c`: where a radio set keeps its buttons.
+pub fn get_items_1060_ac7c(radios: &RadioSet) -> FarPointer {
+    radios.items
+}
+
+/// The original's `set_radio_dblclk_1050_88d6`: names the routine a radio set calls when a
+/// button is clicked twice.
+pub fn set_radio_dblclk_1050_88d6(radios: &mut RadioSet, action: Handler) {
+    radios.on_double_click = action;
+}
+
+/// The original's `set_region_click_1010_e93f`: names the routine a region of a window calls
+/// when it is clicked.
+pub fn set_region_click_1010_e93f(region: &mut Region, action: Handler) {
+    region.on_click = action;
+}
+
+/// The original's `set_region_click_1048_e033`: names the routine a region of a window calls
+/// when it is clicked.
+pub fn set_region_click_1048_e033(region: &mut Region, action: Handler) {
+    region.on_click = action;
+}
+
+/// The original's `set_region_click_1050_89cd`: names the routine a region of a window calls
+/// when it is clicked.
+pub fn set_region_click_1050_89cd(region: &mut Region, action: Handler) {
+    region.on_click = action;
+}

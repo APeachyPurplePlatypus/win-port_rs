@@ -1,0 +1,224 @@
+//! What the game's window objects keep besides which window they are: the colours they
+//! draw with, the sizes they may be dragged to, and the routines they call.
+
+use crate::event_table::Handler;
+use crate::far_pointer::FarPointer;
+use crate::screen_area::Rect;
+use crate::window_ref::{EventWindow, Screen};
+
+/// The part of a window object that holds its controls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DialogWindow {
+    /// Not nought while the keys move between the window's controls.
+    pub keyboard_nav: i8,
+}
+
+/// The part of a window object every window of the game has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GameWindow {
+    pub relayout: Handler,
+}
+
+/// The frame of a child window: the map, a colony, Europe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChildWindow {
+    pub repaint: Handler,
+    pub rect: Rect,
+}
+
+/// A film being played.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flic {
+    /// The routine called each time the film starts over.
+    pub loop_hook: Handler,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Menu {
+    pub handle: i16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReportWindow {
+    pub kind: i16,
+}
+
+/// The original's `get_ctable_1010_ee6f`: the colours a window object draws with.
+pub fn get_ctable_1010_ee6f(screen: &Screen) -> FarPointer {
+    screen.color_table
+}
+
+/// The original's `get_ctable_1040_b1ea`: the colours a window object draws with.
+pub fn get_ctable_1040_b1ea(screen: &Screen) -> FarPointer {
+    screen.color_table
+}
+
+/// The original's `get_ctable_1048_e5f6`: the colours a window object draws with.
+pub fn get_ctable_1048_e5f6(screen: &Screen) -> FarPointer {
+    screen.color_table
+}
+
+/// The original's `get_ctable_1058_c3d9`: the colours a window object draws with.
+pub fn get_ctable_1058_c3d9(screen: &Screen) -> FarPointer {
+    screen.color_table
+}
+
+/// The original's `get_ctable_1060_6b75`: the colours a window object draws with.
+pub fn get_ctable_1060_6b75(screen: &Screen) -> FarPointer {
+    screen.color_table
+}
+
+/// The original's `get_ctable_1060_aa47`: the colours a window object draws with.
+pub fn get_ctable_1060_aa47(screen: &Screen) -> FarPointer {
+    screen.color_table
+}
+
+/// The original's `get_ctable_1060_af34`: the colours a window object draws with.
+pub fn get_ctable_1060_af34(screen: &Screen) -> FarPointer {
+    screen.color_table
+}
+
+/// The original's `get_max_track_size_1060_af79`: the greatest width and height a window may
+/// be dragged to.
+pub fn get_max_track_size_1060_af79(window: &EventWindow) -> (i16, i16) {
+    (window.max_track_width, window.max_track_height)
+}
+
+/// The original's `get_min_track_size_1060_af51`: the least width and height a window may be
+/// dragged to.
+pub fn get_min_track_size_1060_af51(window: &EventWindow) -> (i16, i16) {
+    (window.min_track_width, window.min_track_height)
+}
+
+/// The original's `set_max_track_size_1038_e1f7`: sets the greatest width and height a window
+/// may be dragged to.
+pub fn set_max_track_size_1038_e1f7(window: &mut EventWindow, width: i16, height: i16) {
+    window.max_track_width = width;
+    window.max_track_height = height;
+}
+
+/// The original's `set_max_track_size_1050_0d1f`: sets the greatest width and height a window
+/// may be dragged to.
+pub fn set_max_track_size_1050_0d1f(window: &mut EventWindow, width: i16, height: i16) {
+    window.max_track_width = width;
+    window.max_track_height = height;
+}
+
+/// The original's `set_max_track_size_1060_6197`: sets the greatest width and height a window
+/// may be dragged to.
+pub fn set_max_track_size_1060_6197(window: &mut EventWindow, width: i16, height: i16) {
+    window.max_track_width = width;
+    window.max_track_height = height;
+}
+
+/// The original's `set_min_track_size_1038_e1d5`: sets the least width and height a window may
+/// be dragged to.
+pub fn set_min_track_size_1038_e1d5(window: &mut EventWindow, width: i16, height: i16) {
+    window.min_track_width = width;
+    window.min_track_height = height;
+}
+
+/// The original's `set_min_track_size_1048_e130`: sets the least width and height a window may
+/// be dragged to.
+pub fn set_min_track_size_1048_e130(window: &mut EventWindow, width: i16, height: i16) {
+    window.min_track_width = width;
+    window.min_track_height = height;
+}
+
+/// The original's `set_min_track_size_1060_6175`: sets the least width and height a window may
+/// be dragged to.
+pub fn set_min_track_size_1060_6175(window: &mut EventWindow, width: i16, height: i16) {
+    window.min_track_width = width;
+    window.min_track_height = height;
+}
+
+/// The original's `set_command_handler_1038_e1ba`: names the routine a window calls for a
+/// command of its controls.
+pub fn set_command_handler_1038_e1ba(window: &mut EventWindow, handler: Handler) {
+    window.command_handler = handler;
+}
+
+/// The original's `set_command_handler_1048_e176`: names the routine a window calls for a
+/// command of its controls.
+pub fn set_command_handler_1048_e176(window: &mut EventWindow, handler: Handler) {
+    window.command_handler = handler;
+}
+
+/// The original's `set_keyboard_nav_1010_eb29`: says whether the keys move between a window's
+/// controls.
+pub fn set_keyboard_nav_1010_eb29(window: &mut DialogWindow, keyboard_nav: i8) {
+    window.keyboard_nav = keyboard_nav;
+}
+
+/// The original's `set_keyboard_nav_1038_e047`: says whether the keys move between a window's
+/// controls.
+pub fn set_keyboard_nav_1038_e047(window: &mut DialogWindow, keyboard_nav: i8) {
+    window.keyboard_nav = keyboard_nav;
+}
+
+/// The original's `set_keyboard_nav_1048_deb3`: says whether the keys move between a window's
+/// controls.
+pub fn set_keyboard_nav_1048_deb3(window: &mut DialogWindow, keyboard_nav: i8) {
+    window.keyboard_nav = keyboard_nav;
+}
+
+/// The original's `set_keyboard_nav_1058_b992`: says whether the keys move between a window's
+/// controls.
+pub fn set_keyboard_nav_1058_b992(window: &mut DialogWindow, keyboard_nav: i8) {
+    window.keyboard_nav = keyboard_nav;
+}
+
+/// The original's `set_keyboard_nav_1060_615c`: says whether the keys move between a window's
+/// controls.
+pub fn set_keyboard_nav_1060_615c(window: &mut DialogWindow, keyboard_nav: i8) {
+    window.keyboard_nav = keyboard_nav;
+}
+
+/// The original's `set_relayout_handler_1048_d738`: names the routine a window calls to lay
+/// itself out again.
+pub fn set_relayout_handler_1048_d738(window: &mut GameWindow, handler: Handler) {
+    window.relayout = handler;
+}
+
+/// The original's `set_relayout_handler_1050_857d`: names the routine a window calls to lay
+/// itself out again.
+pub fn set_relayout_handler_1050_857d(window: &mut GameWindow, handler: Handler) {
+    window.relayout = handler;
+}
+
+/// The original's `set_repaint_handler_1038_e10b`: names the routine a child window calls to
+/// paint itself.
+pub fn set_repaint_handler_1038_e10b(window: &mut ChildWindow, handler: Handler) {
+    window.repaint = handler;
+}
+
+/// The original's `set_repaint_handler_1058_ba08`: names the routine a child window calls to
+/// paint itself.
+pub fn set_repaint_handler_1058_ba08(window: &mut ChildWindow, handler: Handler) {
+    window.repaint = handler;
+}
+
+/// The original's `get_window_rect_1058_bcd5`: a child window's area.
+pub fn get_window_rect_1058_bcd5(window: &ChildWindow) -> Rect {
+    window.rect
+}
+
+/// The original's `get_window_rect_1060_61dd`: a child window's area.
+pub fn get_window_rect_1060_61dd(window: &ChildWindow) -> Rect {
+    window.rect
+}
+
+/// The original's `set_handler_574`: names the routine a film calls each time it starts over.
+pub fn set_handler_574(flic: &mut Flic, handler: Handler) {
+    flic.loop_hook = handler;
+}
+
+/// The original's `get_w_0`: the system's handle of a menu.
+pub fn get_w_0(menu: &Menu) -> i16 {
+    menu.handle
+}
+
+/// The original's `get_w_77a`: which report a report window shows.
+pub fn get_w_77a(window: &ReportWindow) -> i16 {
+    window.kind
+}

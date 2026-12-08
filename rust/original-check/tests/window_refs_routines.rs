@@ -2,6 +2,7 @@
 //! are added to the map window's and the colony window's messages as in the original.
 
 use colonization_rules::child_window::{colony_message, viceroy_message, OWN_MESSAGE_BYTES};
+use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::{Game, COLONY_MESSAGE_WORD_COUNT};
 use colonization_rules::heap::Heap;
 use colonization_rules::nation_words::MISC_WORD_COUNT;
@@ -124,7 +125,10 @@ fn event_win_end_modal_matches_the_original() {
             extend_with_windows(&mut oracle_input, windows);
             oracle_input.extend(running.to_le_bytes());
             let mut game = game_attending(windows);
-            let mut window = EventWindow { running };
+            let mut window = EventWindow {
+                running,
+                ..EventWindow::default()
+            };
             event_win_end_modal(&mut game, &mut window);
             extend_with_attended_windows(&mut ported_results, &game);
             ported_results.extend(window.running.to_le_bytes());
@@ -154,6 +158,7 @@ fn the_window_of_a_screen_matches_the_original() {
             oracle_input.extend((!window).to_le_bytes());
             let screen = Screen {
                 window: WindowRef(window),
+                color_table: FarPointer(!window),
             };
             extend_with_window(&mut ported_results, window_of(&screen));
         }
