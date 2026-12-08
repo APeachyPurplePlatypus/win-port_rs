@@ -388,6 +388,28 @@ static void run_on_screen_cases(void)
 }
 
 /* case: the first and last column shown, the first and last row shown, then the area's
+ *       first column, first row, count of columns and count of rows (16-bit each)
+ * answer: the area's four numbers afterwards, in the same order (16-bit each) */
+static void run_ConformToViewSize_cases(void)
+{
+    i16 arguments[8];
+    int area[4];
+    int index;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_view_x0 = arguments[0];
+        g_view_x1 = arguments[1];
+        g_view_y0 = arguments[2];
+        g_view_y1 = arguments[3];
+        for (index = 0; index < 4; index++)
+            area[index] = arguments[4 + index];
+        ConformToViewSize(&area[0], &area[1], &area[2], &area[3]);
+        for (index = 0; index < 4; index++)
+            write_i16(area[index]);
+    }
+}
+
+/* case: the first and last column shown, the first and last row shown, then the area's
  *       first column, first row, last column and last row (16-bit each)
  * answer: the area's four edges afterwards, in the same order (16-bit each) */
 static void run_ConformToView_cases(void)
@@ -683,6 +705,7 @@ const struct oracle_runner game_facts_runners[] = {
     { "InBox", run_InBox_cases },
     { "on_screen", run_on_screen_cases },
     { "ConformToView", run_ConformToView_cases },
+    { "ConformToViewSize", run_ConformToViewSize_cases },
     { "revolution_setup", run_revolution_setup_cases },
     { "avail_of_father", run_avail_of_father_cases },
     { "count_fathers_owned", run_count_fathers_owned_cases },

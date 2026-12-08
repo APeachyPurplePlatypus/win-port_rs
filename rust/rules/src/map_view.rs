@@ -58,3 +58,26 @@ pub fn set_cursor_pos(game: &mut Game, x: i16, y: i16) {
         game.cursor = MapCursor { column: x, row: y };
     }
 }
+
+/// Brings a run of squares, given by its first square and its length, inside the squares
+/// shown. A run wholly outside comes back with a length of nought.
+fn conform_run(first: &mut i16, length: &mut i16, first_shown: i16, last_shown: i16) {
+    let last = first.wrapping_add(*length).wrapping_sub(1);
+    *first = max_int_1040_445d(*first, first_shown);
+    let last = min_int_1040_4483(last, last_shown);
+    *length = max_int_1040_445d(0, last.wrapping_sub(*first).wrapping_add(1));
+}
+
+/// The original's `ConformToViewSize`: brings a part of the map, given by its first square
+/// and its size, inside the part the main window shows. A part wholly outside comes back
+/// with a size of nought that way.
+pub fn conform_to_view_size(
+    view: &MapView,
+    first_column: &mut i16,
+    first_row: &mut i16,
+    columns: &mut i16,
+    rows: &mut i16,
+) {
+    conform_run(first_column, columns, view.first_column, view.last_column);
+    conform_run(first_row, rows, view.first_row, view.last_row);
+}

@@ -20,7 +20,7 @@ pub fn is_ship(kind: UnitKind) -> bool {
     (UnitKind::FIRST_SHIP.0..=UnitKind::LAST_SHIP.0).contains(&kind.0)
 }
 
-fn unit_record(game: &Game, unit_index: i16) -> &Unit {
+pub(crate) fn unit_record(game: &Game, unit_index: i16) -> &Unit {
     &game.units.records[unit_index as usize]
 }
 

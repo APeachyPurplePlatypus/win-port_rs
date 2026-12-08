@@ -1,8 +1,12 @@
 //! How much a European power's computer player wants another colony.
 
-use crate::arithmetic::max_int_1028_e350;
+use crate::arithmetic::{max_int_1028_e350, min_int_1028_e376};
+use crate::colonist::{any_spec, CONVERT};
 use crate::game::Game;
 use crate::nation::european_power;
+use crate::nearest::find_close_colony;
+use crate::unit::{Unit, UnitKind};
+use crate::unit_facts::unit_record;
 
 const MOST_COLONIES_ON_THE_MAP: i16 = 0x30;
 const WISH_OF_A_POWER_WITH_NOWHERE_TO_GROW: i16 = 8;
@@ -51,4 +55,74 @@ pub fn build_another_colony(game: &Game, nation: i16) -> i16 {
         wish = wish.wrapping_sub(colony_count.wrapping_mul(shortfall.wrapping_add(1)));
     }
     max_int_1028_e350(0, wish)
+}
+
+const DISTANCE_FOR_EACH_POINT: i16 = 5;
+const POINTS_WITH_NO_COLONY_FOUND: i16 = 2;
+const POINTS_FOR_PIONEERS: i16 = 2;
+const POINTS_FOR_SOLDIERS: i16 = -2;
+const POINTS_FOR_DRAGOONS: i16 = -3;
+const POINTS_FOR_COLONISTS: i16 = -2;
+const POINTS_FOR_A_TRAINED_COLONIST: i16 = -2;
+const POINTS_FOR_A_CONVERT: i16 = -20;
+const TURNS_FOR_EACH_POINT_SHIFT: u32 = 4;
+
+/// What the kind of a unit and its colonist's training add to its fitness to found a
+/// colony.
+fn points_for_the_unit_itself(unit: &Unit) -> i16 {
+    let kind = unit.kind();
+    if kind == UnitKind::PIONEERS {
+        return POINTS_FOR_PIONEERS;
+    }
+    if kind == UnitKind::SOLDIERS {
+        return POINTS_FOR_SOLDIERS;
+    }
+    if kind == UnitKind::DRAGOONS {
+        return POINTS_FOR_DRAGOONS;
+    }
+    if kind != UnitKind::COLONISTS {
+        return 0;
+    }
+    let specialty = i16::from(unit.specialty().0);
+    let mut points = POINTS_FOR_COLONISTS;
+    if any_spec(specialty) {
+        points += POINTS_FOR_A_TRAINED_COLONIST;
+    }
+    if specialty == CONVERT {
+        points += POINTS_FOR_A_CONVERT;
+    }
+    points
+}
+
+/// The original's `unit_build_factor`: what a unit loses, as a founder of a colony for its
+/// power's computer player, by what it is and where it stands. Never above nought.
+///
+/// A power with colonies counts the distance to its nearest one on the given body of land,
+/// which is looked for and so becomes the current colony. Pioneers gain, soldiers, dragoons
+/// and colonists lose, a trained colonist more and a convert most of all. A power that
+/// wants another colony adds a point for every sixteen turns since the turn its record
+/// keeps as `founded`.
+pub fn unit_build_factor(game: &mut Game, nation: i16, unit_index: i16, land: i16) -> i16 {
+    const ROUTINE: &str = "unit_build_factor";
+    let power = european_power(nation, ROUTINE);
+    let unit = *unit_record(game, unit_index);
+
+    let mut points = 0;
+    if game.standings.colony_counts[power] != 0 {
+        let (x, y) = (i16::from(unit.x()), i16::from(unit.y()));
+        points = if find_close_colony(game, x, y, nation, land) >= 0 {
+            game.nearest_distance / DISTANCE_FOR_EACH_POINT - 1
+        } else {
+            POINTS_WITH_NO_COLONY_FOUND
+        };
+    }
+    points += points_for_the_unit_itself(&unit);
+    if build_another_colony(game, nation) != 0 {
+        let turns_since_founding = game
+            .header
+            .turn_counter()
+            .wrapping_sub(game.nations[power].founded());
+        points = points.wrapping_add(turns_since_founding >> TURNS_FOR_EACH_POINT_SHIFT);
+    }
+    min_int_1028_e376(0, points)
 }

@@ -126,6 +126,37 @@ static void run_ColChild_AddToMessage_cases(void)
 __attribute__((weak)) int g_view_w;
 __attribute__((weak)) int g_view_h;
 
+/* case: a message case, then the amount of gold to add (32-bit)
+ * answer: as for a message case */
+static void run_ColChild_AddBucksToMessage_cases(void)
+{
+    long amount;
+
+    while (read_message_case() && read_exactly(&amount, sizeof amount)) {
+        ColChild_AddBucksToMessage(&window, amount);
+        write_message();
+    }
+}
+
+#define NOT_WRITTEN 0x5a5a
+
+/* case: the kind of message (16-bit)
+ * answer: the two numbers the routine gives, each NOT_WRITTEN beforehand (16-bit each) */
+static void run_ColChild_GetMessageColors_cases(void)
+{
+    i16 kind;
+    int first;
+    int second;
+
+    while (read_exactly(&kind, sizeof kind)) {
+        first = NOT_WRITTEN;
+        second = NOT_WRITTEN;
+        ColChild_GetMessageColors(&window, kind, &first, &second);
+        write_i16(first);
+        write_i16(second);
+    }
+}
+
 /* Wider than any count of squares a case reaches, so that the C port's own limit on the
  * square (its PORT: edit) never applies and the routine answers as the 1995 one. */
 #define VIEW_WITHOUT_LIMIT 0x10000
@@ -177,6 +208,8 @@ const struct oracle_runner child_windows_runners[] = {
     { "ColChild_BackspaceMessage", run_ColChild_BackspaceMessage_cases },
     { "ColChild_AddNumberToMessage", run_ColChild_AddNumberToMessage_cases },
     { "ColChild_AddToMessage", run_ColChild_AddToMessage_cases },
+    { "ColChild_AddBucksToMessage", run_ColChild_AddBucksToMessage_cases },
+    { "ColChild_GetMessageColors", run_ColChild_GetMessageColors_cases },
     { "MapWin_WinPos2MapPos", run_MapWin_WinPos2MapPos_cases },
     { "MapWin_GetZoom", run_MapWin_GetZoom_cases },
     { "MapWin_TileSize", run_MapWin_TileSize_cases },

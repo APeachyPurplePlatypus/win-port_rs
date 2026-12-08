@@ -16,10 +16,12 @@ use colonization_rules::directions::{
     adjacent_foreign_owner, count_plane1_around, field_index, in_view, scan_for_terrain,
     water_access, which_move, zoc, zoc_2, zoc_4, StepTables,
 };
+use colonization_rules::expansion::unit_build_factor;
 use colonization_rules::field_yield::compute_yield;
 use colonization_rules::fortification::unfortify;
 use colonization_rules::game::Game;
 use colonization_rules::host::TickClock;
+use colonization_rules::leader::LeaderTraits;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_planes as planes;
 use colonization_rules::map_planes::{
@@ -942,6 +944,188 @@ fn find_close_colony_matches_the_original() {
         ported_results.push(u8::from(current.are_grid_marks_done));
     }
     assert_matches_original("find_close_colony", &oracle_input, &ported_results);
+}
+
+const SETTLER_UNIT: usize = 2;
+const HEADER_TURN_COUNTER_OFFSET: usize = 14;
+const NATION_FOUNDED_OFFSET: usize = 70;
+
+/// What a power's computer player knows of the power when it judges a founder.
+#[derive(Clone, Copy)]
+struct PowerStanding {
+    colony_count: u8,
+    population: u8,
+    cargo_capacity: u8,
+    colonies_with_room: i8,
+    average_colony_size: i16,
+    expansion: i8,
+}
+
+/// A power with no colony; one with colonies and none with room; one that wants no other
+/// colony; and one that does. The first two have the flat wish of `build_another_colony`.
+const POWER_STANDINGS: [PowerStanding; 4] = [
+    PowerStanding {
+        colony_count: 0,
+        population: 9,
+        cargo_capacity: 4,
+        colonies_with_room: 1,
+        average_colony_size: 3,
+        expansion: 1,
+    },
+    PowerStanding {
+        colony_count: 2,
+        population: 9,
+        cargo_capacity: 4,
+        colonies_with_room: 0,
+        average_colony_size: 5,
+        expansion: -1,
+    },
+    PowerStanding {
+        colony_count: 2,
+        population: 2,
+        cargo_capacity: 0,
+        colonies_with_room: 1,
+        average_colony_size: 9,
+        expansion: 0,
+    },
+    PowerStanding {
+        colony_count: 3,
+        population: 30,
+        cargo_capacity: 8,
+        colonies_with_room: 2,
+        average_colony_size: 9,
+        expansion: 2,
+    },
+];
+
+/// The nation asked about has the standing numbered `standing_of_nation`, and each other
+/// power one of the other three, so that reading the wrong power's shows.
+fn standing_of_each_power(nation: i16, standing_of_nation: usize) -> [PowerStanding; 4] {
+    std::array::from_fn(|power| {
+        let places_after_nation = (power + 4 - nation as usize) % 4;
+        POWER_STANDINGS[(standing_of_nation + places_after_nation) % 4]
+    })
+}
+
+/// A unit of each kind the routine tells apart and of one it does not, and colonists of
+/// every speciality it tells apart: untrained ones, trained ones, a convert, and a
+/// speciality below nought.
+const SETTLERS: [(u8, i8); 13] = [
+    (0, 0),
+    (0, 20),
+    (0, 24),
+    (0, 25),
+    (0, 26),
+    (0, 27),
+    (0, 28),
+    (0, -1),
+    (1, 27),
+    (2, 27),
+    (3, 0),
+    (4, 5),
+    (19, 27),
+];
+
+/// Each settler of each nation, on squares near colonies and far from them, with no colony
+/// on the map, some and all six, for no body of land, bodies with and without a colony of
+/// the nation, and the request for ports; for each standing of the nation; and for a count
+/// of turns above and below the count its record keeps as `founded`.
+///
+/// Left out: counts of turns whose difference does not fit 16 bits, which wraps in the 1995
+/// program and not in the oracle's wider `int`; and a leader whose expansion is 4, for whom
+/// `build_another_colony` divides by nought.
+#[test]
+fn unit_build_factor_matches_the_original() {
+    const OWNERS: [u8; LISTED_PLACE_COUNT] = [0, 1, 0, 2, 1, 0];
+    const COUNTS: [i16; 3] = [0, 3, 6];
+    const SQUARES: [(u8, u8); 4] = [(1, 1), (6, 5), (0, 0), (7, 7)];
+    const LANDS: [i16; 4] = [-1, 1, 3, -2];
+    const TURNS_AND_FOUNDED: [(i16, i16); 2] = [(100, 20), (5, 300)];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for count in COUNTS {
+        for (x, y) in SQUARES {
+            for nation in 0..4i16 {
+                for land in LANDS {
+                    let nearest_case = NearestCase {
+                        places: places_owned_by(OWNERS),
+                        count,
+                        x: i16::from(x),
+                        y: i16::from(y),
+                        nation,
+                        land,
+                        view_nation: 0,
+                        controls: [0, 1, 1, 1],
+                    };
+                    for standing_of_nation in 0..POWER_STANDINGS.len() {
+                        let standings = standing_of_each_power(nation, standing_of_nation);
+                        for (turn_counter, founded) in TURNS_AND_FOUNDED {
+                            for (kind, specialty) in SETTLERS {
+                                oracle_input.extend(nearest_case.oracle_input());
+                                oracle_input.extend([kind, specialty as u8]);
+                                extend_with_i16s(&mut oracle_input, &[turn_counter, founded]);
+                                oracle_input.extend(standings.map(|power| power.colony_count));
+                                oracle_input.extend(standings.map(|power| power.population));
+                                oracle_input.extend(standings.map(|power| power.cargo_capacity));
+                                oracle_input
+                                    .extend(standings.map(|power| power.colonies_with_room as u8));
+                                extend_with_i16s(
+                                    &mut oracle_input,
+                                    &standings.map(|power| power.average_colony_size),
+                                );
+                                for power in standings {
+                                    oracle_input.extend([0, power.expansion as u8, 0, 0]);
+                                }
+
+                                let mut game = nearest_case.game();
+                                set_header_i16(&mut game, HEADER_COLONY_COUNT_OFFSET, count);
+                                set_header_i16(&mut game, HEADER_TURN_COUNTER_OFFSET, turn_counter);
+                                for (colony, place) in
+                                    game.colonies.iter_mut().zip(nearest_case.places)
+                                {
+                                    colony.0[PLACE_X_OFFSET] = place.x;
+                                    colony.0[PLACE_Y_OFFSET] = place.y;
+                                    colony.0[COLONY_NATION_OFFSET] = place.owner;
+                                    colony.0[COLONY_STATUS_OFFSET] = place.status;
+                                }
+                                let settler = &mut game.units.records[SETTLER_UNIT].0;
+                                settler[UNIT_X_OFFSET] = x;
+                                settler[UNIT_Y_OFFSET] = y;
+                                settler[UNIT_KIND_OFFSET] = kind;
+                                settler[UNIT_SPECIALTY_OFFSET] = specialty as u8;
+                                game.nations[nation as usize].0
+                                    [NATION_FOUNDED_OFFSET..NATION_FOUNDED_OFFSET + 2]
+                                    .copy_from_slice(&founded.to_le_bytes());
+                                game.standings.colony_counts =
+                                    standings.map(|power| power.colony_count);
+                                game.standings.populations =
+                                    standings.map(|power| power.population);
+                                game.standings.cargo_capacities =
+                                    standings.map(|power| power.cargo_capacity);
+                                game.standings.colonies_with_room =
+                                    standings.map(|power| power.colonies_with_room);
+                                game.standings.average_colony_sizes =
+                                    standings.map(|power| power.average_colony_size);
+                                game.leader_traits = standings
+                                    .map(|power| LeaderTraits([0, power.expansion as u8, 0, 0]));
+                                game.current.colony_requested = NOT_SET;
+
+                                let points =
+                                    unit_build_factor(&mut game, nation, SETTLER_UNIT as i16, land);
+
+                                extend_with_i16s(
+                                    &mut ported_results,
+                                    &[points, game.nearest_distance, game.current.colony_requested],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("unit_build_factor", &oracle_input, &ported_results);
 }
 
 /// Settlements of four tribes, asked for with no nation, each of three of them, a tribe

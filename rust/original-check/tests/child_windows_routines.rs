@@ -2,10 +2,10 @@
 //! their own message, and the map window's zoom.
 
 use colonization_rules::child_window::{
-    col_child_activate_message, col_child_add_number_to_message, col_child_add_string_to_message,
-    col_child_add_to_message, col_child_backspace_message, col_child_cancel_message,
-    map_win_get_zoom, map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage,
-    OWN_MESSAGE_BYTES,
+    col_child_activate_message, col_child_add_bucks_to_message, col_child_add_number_to_message,
+    col_child_add_string_to_message, col_child_add_to_message, col_child_backspace_message,
+    col_child_cancel_message, col_child_get_message_colors, map_win_get_zoom, map_win_tile_size,
+    map_win_win_pos2_map_pos, MapWindow, OwnMessage, OWN_MESSAGE_BYTES,
 };
 use colonization_rules::heap::Heap;
 use colonization_rules::map_view::MapView;
@@ -239,4 +239,55 @@ fn map_win_win_pos2_map_pos_matches_the_original() {
 #[should_panic(expected = "MapWin_WinPos2MapPos divides by a square size of 0 at zoom -8")]
 fn a_square_size_of_nought_is_refused() {
     map_win_win_pos2_map_pos(&MapWindow { zoom: -8 }, &MapView::BLANK, 10, 10);
+}
+
+/// No gold, small and large amounts, debts, and the ends of what 32 bits hold, added to
+/// each message.
+#[test]
+fn col_child_add_bucks_to_message_matches_the_original() {
+    const AMOUNTS: [i32; 9] = [0, 5, 999, 1000, 1_234_567, -1, -40_000, i32::MAX, i32::MIN];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for text in MESSAGES {
+        for amount in AMOUNTS {
+            let mut message = own_message(text, false, 2);
+            extend_with_message(&mut oracle_input, &message);
+            oracle_input.extend([0u8; 2 + ADDITION_BYTES]);
+            oracle_input.extend(amount.to_le_bytes());
+            col_child_add_bucks_to_message(&mut message, amount);
+            extend_with_message(&mut ported_results, &message);
+        }
+    }
+    assert_matches_original("ColChild_AddBucksToMessage", &oracle_input, &ported_results);
+}
+
+/// Every kind the routine knows, the kinds on either side of them, and kinds whose low
+/// byte is one it knows.
+#[test]
+fn col_child_get_message_colors_matches_the_original() {
+    const KINDS: [i16; 12] = [
+        i16::MIN,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        0x100,
+        0x101,
+        0x103,
+        i16::MAX,
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for kind in KINDS {
+        oracle_input.extend(kind.to_le_bytes());
+        let colors = col_child_get_message_colors(kind);
+        ported_results.extend(colors.first.to_le_bytes());
+        ported_results.extend(colors.second.to_le_bytes());
+    }
+    assert_matches_original("ColChild_GetMessageColors", &oracle_input, &ported_results);
 }

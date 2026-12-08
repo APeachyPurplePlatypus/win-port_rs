@@ -1,7 +1,9 @@
 //! What the game's child windows (the map, a colony, Europe) keep besides their picture.
 
 use crate::map_view::MapView;
-use crate::text::{strings, write_decimal, TextPool, LONGEST_NUMBER_BYTES};
+use crate::text::{
+    say_bucks, strings, terminated_text, write_decimal, TextPool, LONGEST_NUMBER_BYTES,
+};
 
 pub const OWN_MESSAGE_BYTES: usize = 0xa0;
 const TERMINATOR: u8 = 0;
@@ -189,4 +191,40 @@ fn square_and_third(distance: i16, square_size: i16, third_size: i16) -> (i16, u
         _ => LAST_THIRD,
     };
     (whole_squares, third)
+}
+
+/// The original's `ColChild_AddBucksToMessage`: adds an amount of gold to the message, and
+/// a space after it.
+pub fn col_child_add_bucks_to_message(message: &mut OwnMessage, amount: i32) {
+    const ROUTINE: &str = "ColChild_AddBucksToMessage";
+    const AMOUNT_LINE_BYTES: usize = 0x14;
+
+    let mut amount_line = [TERMINATOR; AMOUNT_LINE_BYTES];
+    say_bucks(&mut amount_line, amount);
+    let amount_text = terminated_text(&amount_line, 0, ROUTINE);
+    col_child_add_string_to_message(message, amount_text);
+}
+
+/// The two numbers a kind of message is given by `ColChild_GetMessageColors`. The 1995
+/// program fetches them for every message it shows and then uses neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageColors {
+    pub first: i16,
+    pub second: i16,
+}
+
+/// The original's `ColChild_GetMessageColors`: the two numbers of a kind of message. A
+/// kind it does not know has those of kind 0.
+pub fn col_child_get_message_colors(kind: i16) -> MessageColors {
+    const SECOND_OF_EVERY_KIND: i16 = 0x22;
+
+    let first = match kind {
+        1 | 2 => 0x95,
+        3 => 0x0c,
+        _ => 0x44,
+    };
+    MessageColors {
+        first,
+        second: SECOND_OF_EVERY_KIND,
+    }
 }
