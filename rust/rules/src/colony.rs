@@ -28,6 +28,7 @@ pub const BUILDING_BITS_OFFSET: usize = 132;
 /// Two bytes of bits, one bit for each kind of goods the custom house sells.
 pub const CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
 pub const CONSTRUCTION_ITEM_OFFSET: usize = 148;
+const WANTED_GOODS_OFFSET: usize = 141;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;
 /// One byte per European power, non-zero for a power that has seen the colony.
 /// One 16-bit amount per kind of goods.
@@ -97,6 +98,15 @@ impl Colony {
 
     pub fn warehouse_level(&self) -> u8 {
         self.0[WAREHOUSE_LEVEL_OFFSET]
+    }
+
+    /// The kind of goods the colony asks ships to bring, negative for none.
+    pub fn wanted_goods(&self) -> i8 {
+        self.0[WANTED_GOODS_OFFSET] as i8
+    }
+
+    pub fn set_wanted_goods(&mut self, goods: i8) {
+        self.0[WANTED_GOODS_OFFSET] = goods as u8;
     }
 
     /// The liberty bells the colony has gathered.

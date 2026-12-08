@@ -32,6 +32,36 @@ static void run_setup_building_cases(void)
     }
 }
 
+#define DOCKS_PURCHASE_COUNT 6
+#define DOCKS_PURCHASE_PATTERN_SALT 281
+#define A_HANDLE 0x5a5a
+
+__attribute__((weak)) int g_seam_handle;
+
+/* Before each case the buildings, the kinds of the lines and what the docks sell hold their
+ * patterns, and the handle of the block the map pictures' makers share is A_HANDLE.
+ * case: one byte, which nothing reads
+ * answer: every byte of the buildings, the kind of each line (one byte each), every byte
+ *         of what the docks sell, then one byte of truth: whether the handle is still set */
+static void run_init_data_cases(void)
+{
+    unsigned char unread;
+
+    while (read_exactly(&unread, sizeof unread)) {
+        fill_with_pattern(g_buildings, BUILDING_COUNT * sizeof(BuildingRec),
+                          LINED_BUILDING_PATTERN_SALT);
+        fill_with_pattern(g_site_kind, SITE_KIND_COUNT, SITE_KIND_PATTERN_SALT);
+        fill_with_pattern(g_recruit, DOCKS_PURCHASE_COUNT * sizeof(Recruit),
+                          DOCKS_PURCHASE_PATTERN_SALT);
+        g_seam_handle = A_HANDLE;
+        init_data();
+        write_exactly(g_buildings, BUILDING_COUNT * sizeof(BuildingRec));
+        write_exactly(g_site_kind, SITE_KIND_COUNT);
+        write_exactly(g_recruit, DOCKS_PURCHASE_COUNT * sizeof(Recruit));
+        write_truth(g_seam_handle != 0);
+    }
+}
+
 struct site_case {
     unsigned char building_bits[BUILDING_BITS_BYTE_COUNT];
     signed char lesser_buildings[BUILDING_COUNT];
@@ -148,6 +178,7 @@ static void run_sort_pairs_by_key_cases(void)
 
 const struct oracle_runner building_lines_runners[] = {
     { "setup_building", run_setup_building_cases },
+    { "init_data", run_init_data_cases },
     { "building_class_if_own", run_building_class_if_own_cases },
     { "building_class_value", run_building_class_value_cases },
     { "reset_building_sequence", run_reset_building_sequence_cases },

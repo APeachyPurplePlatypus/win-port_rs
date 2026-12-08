@@ -15,6 +15,8 @@ use crate::current::CurrentRecords;
 use crate::directions::StepTables;
 use crate::drawn_square::DrawnSquares;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
+use crate::file_names::DataFolder;
+use crate::game_brains::GameBrains;
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
@@ -27,6 +29,7 @@ use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
+use crate::production_row::ProductionRow;
 use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
 use crate::random::RandomGenerator;
 use crate::ranking::Standings;
@@ -53,6 +56,7 @@ pub const SITE_COUNT: usize = 15;
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
 const TURN_COUNTER_OFFSET: usize = 14;
+const GAME_IN_PROGRESS_OFFSET: usize = 66;
 const SELECTED_UNIT_OFFSET: usize = 18;
 const TURN_NATION_OFFSET: usize = 20;
 const VIEW_NATION_OFFSET: usize = 22;
@@ -87,6 +91,11 @@ impl GameHeader {
     /// How many turns have been played.
     pub fn turn_counter(&self) -> i16 {
         read_i16(&self.0, TURN_COUNTER_OFFSET)
+    }
+
+    /// Marks whether a game is under way: not nought while one is.
+    pub fn set_game_in_progress(&mut self, mark: i16) {
+        write_i16(&mut self.0, GAME_IN_PROGRESS_OFFSET, mark);
     }
 
     /// The nation whose turn it is.
@@ -247,6 +256,15 @@ pub struct Game {
     pub standings: Standings,
     pub steps: StepTables,
     pub drawn_squares: DrawnSquares,
+    /// The block of memory the makers of map pictures share, once there is one.
+    pub seam_block: Option<Vec<u8>>,
+    pub brains: GameBrains,
+    /// Whether the game was loaded from a file and has not yet had a turn played.
+    pub is_loaded: bool,
+    /// What each kind of goods is counted as worth to each European power.
+    pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    pub data_folder: DataFolder,
+    pub production_row: ProductionRow,
     pub regions: RegionCensus,
     /// How many of the field steps a colony reaches, by the number `colony_map_status` gives
     /// for it less one.
@@ -348,6 +366,12 @@ impl Game {
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
             drawn_squares: DrawnSquares::default(),
+            seam_block: None,
+            brains: GameBrains::default(),
+            is_loaded: false,
+            goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
+            data_folder: DataFolder::UNUSED,
+            production_row: ProductionRow::default(),
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],

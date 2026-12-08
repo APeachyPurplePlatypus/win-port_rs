@@ -10,8 +10,9 @@
 use colonization_rules::drawn_square::{
     neighbor_bits, neighbor_bits_alt, neighbor_is_forest_1038_d44f, neighbor_is_forest_1040_00d5,
     neighbor_mask_1038_d4b9, neighbor_mask_1040_013f, neighbor_terrain_scan_1038_d520,
-    neighbor_terrain_scan_1040_02cc, orthogonal_neighbor_bits, tile_neighbor_clear,
-    tile_neighbor_mask, tile_neighbor_match, tile_neighbor_match_alt, DrawnSquares, Surroundings,
+    neighbor_terrain_scan_1040_02cc, orthogonal_neighbor_bits, scan_ocean_dither,
+    tile_neighbor_clear, tile_neighbor_mask, tile_neighbor_match, tile_neighbor_match_alt, Coast,
+    DrawnSquares, Surroundings,
 };
 use colonization_rules::game::Game;
 use original_check::assert_matches_original;
@@ -153,6 +154,7 @@ impl SquareCase {
                 terrain: self.terrain_found_before[1],
                 ..Surroundings::default()
             },
+            ..DrawnSquares::default()
         };
         game
     }
@@ -325,6 +327,38 @@ fn neighbor_mask_1040_013f_matches_the_original() {
         roll_mask,
         |game, passed_on, unused| neighbor_mask_1040_013f(game, passed_on, unused),
     );
+}
+
+/// The scan of a water square's coast, on a place and with a terrain found before that
+/// are its own and not either maker's, and with corners and a class from the scan before
+/// that it must clear.
+#[test]
+fn scan_ocean_dither_matches_the_original() {
+    const ROUTINE: &str = "ScanOceanDither";
+    const NOT_CLEARED: u8 = 0xff;
+
+    let mut dice = Dice(ROUTINE.len() as u32);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for _ in 0..CASE_COUNT {
+        let terrain_found_before = dice.terrain();
+        let case = SquareCase::rolled(&mut dice, [i16::from(terrain_found_before), 0]);
+        oracle_input.extend(case.oracle_bytes());
+        let mut game = case.game();
+        game.drawn_squares.water_terrain_position = case.positions[4] as usize;
+        game.drawn_squares.water_coast = Coast {
+            corner_bits: [NOT_CLEARED; 4],
+            terrain: terrain_found_before,
+            terrain_class: NOT_CLEARED,
+        };
+        let land_neighbours = scan_ocean_dither(&mut game);
+        let coast = game.drawn_squares.water_coast;
+        ported_results.extend(land_neighbours.to_le_bytes());
+        ported_results.extend(coast.corner_bits);
+        ported_results.push(coast.terrain);
+        ported_results.push(coast.terrain_class);
+    }
+    assert_matches_original(ROUTINE, &oracle_input, &ported_results);
 }
 
 #[test]

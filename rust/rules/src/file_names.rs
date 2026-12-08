@@ -82,6 +82,37 @@ pub fn join_path(destination: &mut [u8], folder: &[u8], file_name: &[u8]) {
     capitalise(destination, ROUTINE);
 }
 
+pub const DATA_FOLDER_BYTES: usize = 60;
+
+/// The folder the game's data files are in, when they are not where the program runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataFolder {
+    pub is_used: bool,
+    /// The folder's name, ended by a zero byte.
+    pub name: [u8; DATA_FOLDER_BYTES],
+}
+
+impl DataFolder {
+    pub const UNUSED: DataFolder = DataFolder {
+        is_used: false,
+        name: [TERMINATOR; DATA_FOLDER_BYTES],
+    };
+}
+
+/// The original's `make_data_path`: writes to `destination` where a data file is: its
+/// name as given, or, when the data folder is used, the folder and the name as one path,
+/// which `join_path` makes capitals.
+pub fn make_data_path(data_folder: &DataFolder, destination: &mut [u8], file_name: &[u8]) {
+    const ROUTINE: &str = "make_data_path";
+
+    if data_folder.is_used {
+        join_path(destination, &data_folder.name, file_name);
+        return;
+    }
+    destination[0] = TERMINATOR;
+    append_text(destination, terminated_text(file_name, 0, ROUTINE), ROUTINE);
+}
+
 const SAVE_SLOT_FILE_NAME: &[u8] = b"COLONY.SAV";
 
 /// The original's `save_slot_file_name`: writes the name the saved games' files share. The

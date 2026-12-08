@@ -3,3 +3,4 @@ set_file_extension
 join_path
 save_slot_file_name
 BuildSaveGameName
+make_data_path

@@ -125,6 +125,28 @@ static void run_join_path_cases(void)
     }
 }
 
+/* case: the destination's NAME_BYTES bytes, one byte that says whether the data folder is
+ *       used, the folder's PART_BYTES bytes, the file name's PART_BYTES bytes
+ * answer: the destination's bytes afterwards, then one byte that is 1 when the routine
+ *         returned the destination */
+static void run_make_data_path_cases(void)
+{
+    char destination[NAME_BYTES];
+    unsigned char is_folder_used;
+    char file_name[PART_BYTES];
+
+    while (read_exactly(destination, sizeof destination)
+           && read_exactly(&is_folder_used, sizeof is_folder_used)
+           && read_exactly(g_data_dir, PART_BYTES) && read_exactly(file_name, sizeof file_name)) {
+        unsigned char returned_destination;
+
+        g_use_data_dir = is_folder_used;
+        returned_destination = make_data_path(destination, file_name) == destination;
+        write_exactly(destination, sizeof destination);
+        write_exactly(&returned_destination, sizeof returned_destination);
+    }
+}
+
 /* case: the name's NAME_BYTES bytes, the value the routine never reads (16-bit)
  * answer: the name's bytes afterwards */
 static void run_save_slot_file_name_cases(void)
@@ -159,6 +181,7 @@ const struct oracle_runner file_names_runners[] = {
     { "ensure_extension", run_ensure_extension_cases },
     { "set_file_extension", run_set_file_extension_cases },
     { "join_path", run_join_path_cases },
+    { "make_data_path", run_make_data_path_cases },
     { "save_slot_file_name", run_save_slot_file_name_cases },
     { "BuildSaveGameName", run_build_save_game_name_cases },
 };

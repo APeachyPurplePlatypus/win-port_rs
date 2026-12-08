@@ -2,6 +2,7 @@
 //! it short of, and what follows from it.
 
 use crate::colony::{self, Colony};
+use crate::colony_facts::get_warehouse;
 use crate::colony_facts::{building_level, building_of_job, has_building, job_of_building};
 use crate::colony_people::guys_at_building;
 use crate::game::Game;
@@ -319,4 +320,23 @@ pub fn factory_cash_flow(game: &mut Game, raw_goods: i16, finished_goods: i16) {
         made
     };
     simple_cash_flow(game, raw_goods, used);
+}
+
+const NO_GOODS_WANTED: i8 = -1;
+
+/// The original's `ask_for_cargo`: has the current colony ask ships for a kind of goods,
+/// or stop asking for it. A colony asks only when told to, when it has room left for the
+/// goods and when it makes none itself; otherwise, if these are the goods it was asking
+/// for, it asks for none.
+pub fn ask_for_cargo(game: &mut Game, goods: i16, is_asked: i16) {
+    const ROUTINE: &str = "ask_for_cargo";
+    let has_room = get_warehouse(game) > stock_of_current_colony(game, goods, ROUTINE);
+    let makes_none = game.cash_flow.production[tally_entry(goods, ROUTINE)] == 0;
+    let goods_as_kept = goods as i8;
+    let colony = &mut game.colonies[game.current.colony_record];
+    if is_asked != 0 && has_room && makes_none {
+        colony.set_wanted_goods(goods_as_kept);
+    } else if colony.wanted_goods() == goods_as_kept {
+        colony.set_wanted_goods(NO_GOODS_WANTED);
+    }
 }

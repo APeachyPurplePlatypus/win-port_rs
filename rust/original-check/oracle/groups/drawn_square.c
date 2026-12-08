@@ -31,6 +31,10 @@ __attribute__((weak)) unsigned char g_sq_land_mask;
 __attribute__((weak)) unsigned char g_sq_corner_bits[CORNERS];
 __attribute__((weak)) unsigned char g_sq_terrain;
 __attribute__((weak)) unsigned char g_sq_class;
+__attribute__((weak)) unsigned char *g_cur_cell;
+__attribute__((weak)) unsigned char g_coast_edges[CORNERS];
+__attribute__((weak)) unsigned char g_cell_terrain;
+__attribute__((weak)) unsigned char g_cell_class;
 
 /* case: the column step and the row step of each direction (one signed byte each); the
  *   map's width, the map mode, where in its plane each of the five places kept is (the
@@ -161,6 +165,29 @@ static void run_neighbor_terrain_scan_1040_02cc_cases(void)
         write_square_answer(neighbor_terrain_scan_1040_02cc());
 }
 
+#define NOT_CLEARED 0xff
+
+/* The scan is on the place in the terrain that the case gives for the region maker's
+ * sites, which neither maker's terrain is on, and found, the time before, the terrain in
+ * the low byte of the first number. Before each case the corners and the class hold
+ * NOT_CLEARED.
+ * case: a square case
+ * answer: the routine's result (16-bit), then the four corners, the terrain and its class
+ *   (one byte each) */
+static void run_ScanOceanDither_cases(void)
+{
+    while (read_square_case()) {
+        g_cur_cell = square.terrain + square.positions[4];
+        g_cell_terrain = (unsigned char)square.arguments[0];
+        __builtin_memset(g_coast_edges, NOT_CLEARED, CORNERS);
+        g_cell_class = NOT_CLEARED;
+        write_i16(ScanOceanDither());
+        write_exactly(g_coast_edges, CORNERS);
+        write_exactly(&g_cell_terrain, 1);
+        write_exactly(&g_cell_class, 1);
+    }
+}
+
 static void run_neighbor_mask_1038_d4b9_cases(void)
 {
     while (read_square_case())
@@ -187,6 +214,7 @@ const struct oracle_runner drawn_square_runners[] = {
     { "tile_neighbor_clear", run_tile_neighbor_clear_cases },
     { "neighbor_terrain_scan_1038_d520", run_neighbor_terrain_scan_1038_d520_cases },
     { "neighbor_terrain_scan_1040_02cc", run_neighbor_terrain_scan_1040_02cc_cases },
+    { "ScanOceanDither", run_ScanOceanDither_cases },
 };
 const unsigned drawn_square_runner_count =
     sizeof drawn_square_runners / sizeof drawn_square_runners[0];

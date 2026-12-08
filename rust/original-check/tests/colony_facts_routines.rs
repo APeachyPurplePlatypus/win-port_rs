@@ -1,6 +1,7 @@
 //! The routines about a colony's storage and buildings, a nation's gold, terrain kinds and
 //! trade routes give the same results as the original ones.
 
+use colonization_rules::cash_flow::ask_for_cargo;
 use colonization_rules::colony::Colony;
 use colonization_rules::colony_facts::{
     colony_rebel, get_production_class, get_production_name, get_warehouse, job_of_building,
@@ -14,7 +15,9 @@ use colonization_rules::terrain::terrain_fix_2;
 use colonization_rules::treasury::check_gold;
 use original_check::{assert_matches_original, pattern_byte, NATION_PATTERN_SALT};
 
+const COLONY_WANTED_GOODS_OFFSET: usize = 141;
 const COLONY_WAREHOUSE_LEVEL_OFFSET: usize = 149;
+const COLONY_STOCK_OFFSET: usize = 154;
 const COLONY_NATION_OFFSET: usize = 26;
 const COLONY_BELLS_OFFSET: usize = 194;
 const COLONY_BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
@@ -478,4 +481,65 @@ fn get_production_name_matches_the_original() {
         extend_with_i16s(&mut ported_results, &[start_in_pool]);
     }
     assert_matches_original("get_production_name", &oracle_input, &ported_results);
+}
+
+/// Every kind of goods a colony stocks, asked for and not, with a stock below the room,
+/// equal to it and above it for two sizes of warehouse, made and not made by the colony,
+/// which beforehand asks for none, for these goods, for other goods, and for goods whose
+/// number has these goods' low byte only by being kept in a byte.
+///
+/// Left out: goods past the sixteen stocked, whose stock is read from what follows it.
+#[test]
+fn ask_for_cargo_matches_the_original() {
+    const COLONY_RECORDS: [usize; 2] = [0, 47];
+    const WAREHOUSE_LEVELS: [i16; 2] = [0, 2];
+    const ASKED: [i16; 4] = [0, 1, -1, 0x100];
+    const STOCKS: [i16; 6] = [0, 99, 100, 101, 300, 301];
+    const PRODUCTIONS: [i16; 3] = [0, 5, -3];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for colony_record in COLONY_RECORDS {
+        for warehouse_level in WAREHOUSE_LEVELS {
+            for goods in 0..16i16 {
+                for is_asked in ASKED {
+                    for stock in STOCKS {
+                        for production in PRODUCTIONS {
+                            for wanted_before in [-1, goods, (goods + 1) % 16, goods - 256] {
+                                extend_with_i16s(
+                                    &mut oracle_input,
+                                    &[
+                                        colony_record as i16,
+                                        warehouse_level,
+                                        goods,
+                                        is_asked,
+                                        stock,
+                                        production,
+                                        wanted_before,
+                                    ],
+                                );
+
+                                let mut game = Game::blank();
+                                game.current.colony_record = colony_record;
+                                let colony = &mut game.colonies[colony_record].0;
+                                colony[COLONY_WAREHOUSE_LEVEL_OFFSET] = warehouse_level as u8;
+                                colony[COLONY_WANTED_GOODS_OFFSET] = wanted_before as u8;
+                                let stock_position = COLONY_STOCK_OFFSET + 2 * goods as usize;
+                                colony[stock_position..stock_position + 2]
+                                    .copy_from_slice(&stock.to_le_bytes());
+                                game.cash_flow.production[goods as usize] = production;
+
+                                ask_for_cargo(&mut game, goods, is_asked);
+
+                                ported_results.push(
+                                    game.colonies[colony_record].0[COLONY_WANTED_GOODS_OFFSET],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("ask_for_cargo", &oracle_input, &ported_results);
 }
