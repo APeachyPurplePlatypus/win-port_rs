@@ -4,6 +4,7 @@ use crate::building::{Building, BuildingTable};
 use crate::cash_flow::{
     BuildNeed, BuildNeedTable, CashFlow, GoodsInputs, BUILD_NEED_COUNT, TALLIED_GOODS_COUNT,
 };
+use crate::child_window::OwnMessage;
 use crate::colonist::{Specialty, SpecialtyTable, SPECIALTY_COUNT};
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::colony_facts::{
@@ -46,6 +47,7 @@ use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
+use crate::window_ref::WindowRef;
 
 pub const GAME_HEADER_BYTES: usize = 142;
 pub const SPECIALTY_TALLY_COUNT: usize = 29;
@@ -54,6 +56,7 @@ pub const FEATURE_WORD_COUNT: usize = 5;
 pub const SITE_KIND_COUNT: usize = 16;
 pub const SITE_COUNT: usize = 15;
 pub const GOODS_NAME_WORD_COUNT: usize = 20;
+pub const COLONY_MESSAGE_WORD_COUNT: usize = 19;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
@@ -266,6 +269,14 @@ pub struct Game {
     pub is_super_window_open: bool,
     pub is_game_disc_in_drive: bool,
     pub village_prices: VillagePrices,
+    pub event_window: WindowRef,
+    pub modal_window: WindowRef,
+    pub popup_parent: WindowRef,
+    pub backdrop_window: WindowRef,
+    pub map_window_message: OwnMessage,
+    pub colony_window_message: OwnMessage,
+    /// The number of the stored text for each word of the colony screen's messages.
+    pub colony_message_words: [i16; COLONY_MESSAGE_WORD_COUNT],
     /// How many settlements each tribe has.
     pub tribe_settlement_counts: [u8; TRIBE_COUNT],
     /// The number of the stored text that names each kind of goods.
@@ -386,6 +397,13 @@ impl Game {
             is_super_window_open: false,
             is_game_disc_in_drive: false,
             village_prices: VillagePrices::NONE,
+            event_window: WindowRef::NONE,
+            modal_window: WindowRef::NONE,
+            popup_parent: WindowRef::NONE,
+            backdrop_window: WindowRef::NONE,
+            map_window_message: OwnMessage::BLANK,
+            colony_window_message: OwnMessage::BLANK,
+            colony_message_words: [0; COLONY_MESSAGE_WORD_COUNT],
             tribe_settlement_counts: [0; TRIBE_COUNT],
             goods_name_words: [0; GOODS_NAME_WORD_COUNT],
             debug_options: 0,

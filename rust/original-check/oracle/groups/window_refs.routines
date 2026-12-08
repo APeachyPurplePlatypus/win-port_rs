@@ -1,0 +1,15 @@
+GetEventWindow
+SetEventWindow
+IsBackdrop
+SetPopupParent
+popup_owner_get
+EventWin_EndModal
+get_win_1008_e4e5
+get_win_1030_ed1f
+get_win_1038_e372
+get_win_1040_aee6
+get_win_1048_e6d0
+get_win_1050_94fb
+get_win_1060_ab6e
+viceroy_message
+colony_message

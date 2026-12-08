@@ -1,0 +1,95 @@
+//! Which window the game is attending to.
+//!
+//! The original keeps far pointers to its window objects. The port keeps the 32 bits of such
+//! a pointer as a number that stands for the window, and nought for no window.
+
+use crate::game::Game;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowRef(pub u32);
+
+impl WindowRef {
+    pub const NONE: WindowRef = WindowRef(0);
+}
+
+/// The part of every window object that says which window of the system it draws in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Screen {
+    pub window: WindowRef,
+}
+
+/// The part of a window object that takes events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventWindow {
+    /// Not nought while the window's modal loop runs.
+    pub running: i16,
+}
+
+/// The original's `GetEventWindow`: the window whose event is being handled.
+pub fn get_event_window(game: &Game) -> WindowRef {
+    game.event_window
+}
+
+/// The original's `SetEventWindow`: names the window whose event is being handled, and
+/// gives the one named before.
+pub fn set_event_window(game: &mut Game, window: WindowRef) -> WindowRef {
+    std::mem::replace(&mut game.event_window, window)
+}
+
+/// The original's `IsBackdrop`: the window that covers the desktop behind the game's
+/// opening screens, or none.
+pub fn is_backdrop(game: &Game) -> WindowRef {
+    game.backdrop_window
+}
+
+/// The original's `SetPopupParent`: names the window that popups open over.
+pub fn set_popup_parent(game: &mut Game, parent: WindowRef) {
+    game.popup_parent = parent;
+}
+
+/// The original's `popup_owner_get`: the window that popups open over.
+pub fn popup_owner_get(game: &Game) -> WindowRef {
+    game.popup_parent
+}
+
+/// The original's `EventWin_EndModal`: ends a window's modal loop, and leaves the game
+/// with no modal window whichever window that was.
+pub fn event_win_end_modal(game: &mut Game, window: &mut EventWindow) {
+    game.modal_window = WindowRef::NONE;
+    window.running = 0;
+}
+
+/// The original's `get_win_1008_e4e5`: the system's window a window object draws in.
+pub fn get_win_1008_e4e5(screen: &Screen) -> WindowRef {
+    screen.window
+}
+
+/// The original's `get_win_1030_ed1f`: the system's window a window object draws in.
+pub fn get_win_1030_ed1f(screen: &Screen) -> WindowRef {
+    screen.window
+}
+
+/// The original's `get_win_1038_e372`: the system's window a window object draws in.
+pub fn get_win_1038_e372(screen: &Screen) -> WindowRef {
+    screen.window
+}
+
+/// The original's `get_win_1040_aee6`: the system's window a window object draws in.
+pub fn get_win_1040_aee6(screen: &Screen) -> WindowRef {
+    screen.window
+}
+
+/// The original's `get_win_1048_e6d0`: the system's window a window object draws in.
+pub fn get_win_1048_e6d0(screen: &Screen) -> WindowRef {
+    screen.window
+}
+
+/// The original's `get_win_1050_94fb`: the system's window a window object draws in.
+pub fn get_win_1050_94fb(screen: &Screen) -> WindowRef {
+    screen.window
+}
+
+/// The original's `get_win_1060_ab6e`: the system's window a window object draws in.
+pub fn get_win_1060_ab6e(screen: &Screen) -> WindowRef {
+    screen.window
+}
