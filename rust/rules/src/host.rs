@@ -120,6 +120,8 @@ pub trait WindowSystem {
     fn move_control(&mut self, control_window: i16, x: i16, y: i16);
     /// Gives a window a menu.
     fn set_window_menu(&mut self, window: WindowRef, menu: i16);
+    /// Shows the menu bar again where the system hides it behind a screen.
+    fn show_menu_bar(&mut self);
 }
 
 /// The routines a window object names to be called back: for laying itself out, painting

@@ -66,6 +66,7 @@ enum system_call {
     SET_SCROLL_BAR_PLACE,
     MOVE_CONTROL,
     SET_WINDOW_MENU,
+    SHOW_MENU_BAR,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -962,6 +963,57 @@ static void close_europe(void *screen) { EuropeWin_Done(screen); }
 static void close_colony(void *screen) { ColonyWin_Done(screen); }
 static void run_EuropeWin_Done_cases(void) { run_closing_cases(close_europe); }
 static void run_ColonyWin_Done_cases(void) { run_closing_cases(close_colony); }
+
+__attribute__((weak)) void MSShowMenuBar(void) { note_call(SHOW_MENU_BAR, 0); }
+
+/* The screen is clicked on its OK button, being the window whose event is handled or not.
+ * case:   the modal window (32-bit); whether the screen's modal loop runs, whether the
+ *         screen is the window whose event is handled, and the number the click is given
+ *         (16-bit each)
+ * answer: the modal window afterwards (32-bit); whether the loop runs and how many bytes
+ *         of the screen changed (16-bit each); how many calls were made on the system (one
+ *         byte) and the calls */
+struct ok_click_case {
+    far_ref modal_window;
+    i16 running;
+    i16 is_event_handled;
+    i16 number;
+} __attribute__((packed));
+
+static void run_ok_click_cases(void (*click_ok)(int number))
+{
+    static char screen[SCREEN_OBJECT_BYTES];
+    static char screen_before[SCREEN_OBJECT_BYTES];
+    struct ok_click_case click_given;
+    EventWin *window = (EventWin *)(screen + PORT_DIALOG_BASE);
+    int changed_bytes;
+    int position;
+
+    while (read_exactly(&click_given, sizeof click_given)) {
+        __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+        window->running = click_given.running;
+        __builtin_memcpy(screen_before, screen, sizeof screen);
+        g_modal_win = (EventWin *)click_given.modal_window;
+        g_current_window = click_given.is_event_handled ? window : 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        click_ok(click_given.number);
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof screen; position++)
+            changed_bytes += screen[position] != screen_before[position];
+        click_given.modal_window = (far_ref)g_modal_win;
+        write_exactly(&click_given.modal_window, sizeof click_given.modal_window);
+        write_i16(window->running);
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+static void click_europe_ok(int number) { EuropeWin_OnOKClick(number); }
+static void click_colony_ok(int number) { ColonyWin_OnOKClick(number); }
+static void run_EuropeWin_OnOKClick_cases(void) { run_ok_click_cases(click_europe_ok); }
+static void run_ColonyWin_OnOKClick_cases(void) { run_ok_click_cases(click_colony_ok); }
 
 /* case:   the window of the map window's dialog and of its drawing port (32-bit each),
  *         the four edges of its frame, and where the part to show starts, across and
@@ -1901,6 +1953,8 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_Done", run_EuropeWin_Done_cases },
     { "ColonyWin_Done", run_ColonyWin_Done_cases },
     { "ShowMapRegion", run_ShowMapRegion_cases },
+    { "EuropeWin_OnOKClick", run_EuropeWin_OnOKClick_cases },
+    { "ColonyWin_OnOKClick", run_ColonyWin_OnOKClick_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
