@@ -31,6 +31,7 @@ pub mod docks;
 pub mod drawing;
 pub mod drawn_square;
 pub mod europe_trade;
+pub mod event_table;
 pub mod expansion;
 pub mod fathers;
 pub mod field_yield;
