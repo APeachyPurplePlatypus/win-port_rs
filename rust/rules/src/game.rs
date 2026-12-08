@@ -15,6 +15,7 @@ use crate::current::CurrentRecords;
 use crate::directions::StepTables;
 use crate::drawn_square::DrawnSquares;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
+use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
 use crate::map_view::MapView;
@@ -51,6 +52,7 @@ pub const SITE_COUNT: usize = 15;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
+const TURN_COUNTER_OFFSET: usize = 14;
 const SELECTED_UNIT_OFFSET: usize = 18;
 const TURN_NATION_OFFSET: usize = 20;
 const VIEW_NATION_OFFSET: usize = 22;
@@ -80,6 +82,11 @@ impl GameHeader {
 
     pub fn year(&self) -> i16 {
         read_i16(&self.0, YEAR_OFFSET)
+    }
+
+    /// How many turns have been played.
+    pub fn turn_counter(&self) -> i16 {
+        read_i16(&self.0, TURN_COUNTER_OFFSET)
     }
 
     /// The nation whose turn it is.
@@ -234,6 +241,7 @@ pub struct Game {
     pub specialty_tally: [u8; SPECIALTY_TALLY_COUNT],
     /// The colour each European power's units and colonies are drawn in.
     pub nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
+    pub leader_traits: [LeaderTraits; EUROPEAN_NATION_COUNT as usize],
     pub view: MapView,
     pub standings: Standings,
     pub steps: StepTables,
@@ -333,6 +341,7 @@ impl Game {
             seed_base: 0,
             specialty_tally: [0; SPECIALTY_TALLY_COUNT],
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
+            leader_traits: [LeaderTraits([0; LEADER_TRAITS_BYTES]); EUROPEAN_NATION_COUNT as usize],
             view: MapView::BLANK,
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
