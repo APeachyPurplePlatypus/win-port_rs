@@ -129,6 +129,7 @@ fn assert_popup_setter_matches(routine: &str, set: impl Fn(&mut Popup, i16, Hand
             let mut popup = Popup {
                 min_height: number,
                 columns: number.wrapping_add(2),
+                flags: 0,
                 result: number.wrapping_add(30),
                 width: number.wrapping_add(400),
                 on_click: Handler(reference),
@@ -156,6 +157,22 @@ fn each_number_of_a_popup_is_set_as_in_the_original() {
     for (routine, set_number) in SETTERS {
         assert_popup_setter_matches(routine, |popup, number, _| set_number(popup, number));
     }
+}
+
+/// Every bit of the flags alone, all of them and none.
+#[test]
+fn popup_help_me_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for flags in (0..16).map(|bit| 1i16 << bit).chain([0, -1, 0x7f, !0x80]) {
+        let popup = Popup {
+            flags,
+            ..Popup::default()
+        };
+        oracle_input.extend(flags.to_le_bytes());
+        ported_results.extend(popup_help_me(&popup).to_le_bytes());
+    }
+    assert_matches_original("Popup_help_me", &oracle_input, &ported_results);
 }
 
 #[test]

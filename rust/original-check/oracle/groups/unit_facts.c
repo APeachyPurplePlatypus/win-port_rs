@@ -99,6 +99,28 @@ static void run_move_rate_cases(void)
     }
 }
 
+/* case: a unit case, the selected unit (16-bit), the six numbers the turn routines keep
+ *       (16-bit each)
+ * answer: how much of the unit's movement allowance is spent (one byte), the six numbers
+ *         afterwards */
+static void run_end_unit_turn_cases(void)
+{
+    struct unit_case unit_case;
+    struct pattern_kept kept;
+    i16 selected_unit;
+
+    fill_unit_fact_tables();
+    while (read_unit_case(&unit_case) && read_exactly(&selected_unit, sizeof selected_unit)
+           && read_exactly(&g_game_brains, sizeof g_game_brains)) {
+        set_up_unit_case(&unit_case, &kept);
+        g_game.selected_unit = selected_unit;
+        end_unit_turn(unit_case.unit);
+        write_exactly(&g_units[unit_case.unit].moves_used, 1);
+        write_exactly(&g_game_brains, sizeof g_game_brains);
+        put_pattern_back(&unit_case, &kept);
+    }
+}
+
 /* case: a unit case
  * answer: the job (16-bit) */
 static void run_job_of_unit_cases(void)
@@ -228,6 +250,7 @@ static void run_ColonistIcon_cases(void)
 
 const struct oracle_runner unit_facts_runners[] = {
     { "move_rate", run_move_rate_cases },
+    { "end_unit_turn", run_end_unit_turn_cases },
     { "job_of_unit", run_job_of_unit_cases },
     { "is_colonist", run_is_colonist_cases },
     { "get_combat", run_get_combat_cases },

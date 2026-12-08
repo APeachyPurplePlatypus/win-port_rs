@@ -451,7 +451,7 @@ fn assert_thunk_matches(routine: &str, thunk: Thunk) {
     assert_matches_original(routine, &oracle_input, &ported_results);
 }
 
-const THUNKS: [(&str, Thunk); 158] = [
+const THUNKS: [(&str, Thunk); 159] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -1113,6 +1113,7 @@ const THUNKS: [(&str, Thunk); 158] = [
     ("pump_messages_syskey", |system, _, _| {
         number(pump_messages_syskey(system))
     }),
+    ("shift_key", |system, _, _| number(shift_key(system))),
 ];
 
 #[test]

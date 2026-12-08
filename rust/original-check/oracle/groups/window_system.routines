@@ -156,3 +156,4 @@ Screen_RButtonPressed
 is_ctrl_held
 list_hide_items
 pump_messages_syskey
+shift_key

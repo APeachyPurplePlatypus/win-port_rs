@@ -162,6 +162,19 @@ POPUP_NUMBER_RUNNER(Popup_set_result)
 POPUP_NUMBER_RUNNER(Popup_set_width)
 POPUP_NUMBER_RUNNER(Popup_set_height)
 
+/* case: a popup's flags (16-bit)
+ * answer: what the routine gives (16-bit) */
+static void run_Popup_help_me_cases(void)
+{
+    i16 flags;
+
+    while (read_exactly(&flags, sizeof flags)) {
+        fill_with_pattern(&popup, sizeof popup, 34);
+        popup.flags = flags;
+        write_i16(Popup_help_me(&popup));
+    }
+}
+
 /* case: the marks that the opening film, the picture viewer, the work buffer's dialog and
  *       the bordered window were sent away, whether the bordered window's modal loop runs
  *       (16-bit each), the modal window (32-bit)
@@ -243,6 +256,7 @@ const struct oracle_runner dismissals_runners[] = {
     { "Popup_set_result", run_Popup_set_result_cases },
     { "Popup_set_width", run_Popup_set_width_cases },
     { "Popup_set_height", run_Popup_set_height_cases },
+    { "Popup_help_me", run_Popup_help_me_cases },
     { "opening_dismiss_1040_7d80", run_opening_dismiss_1040_7d80_cases },
     { "opening_dismiss_1040_7d94", run_opening_dismiss_1040_7d94_cases },
     { "viewer_dismiss_handler", run_viewer_dismiss_handler_cases },
