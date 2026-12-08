@@ -231,6 +231,9 @@ pub fn empty_1010_bf37(_first_unused: i16, _second_unused: i16) {}
 /// The original's `empty_1038_af7e`: does nothing with the two numbers it is given.
 pub fn empty_1038_af7e(_first_unused: i16, _second_unused: i16) {}
 
+/// The original's `bottom_box`: does nothing with the number it is given.
+pub fn bottom_box(_unused: i16) {}
+
 /// The original's `move_cursor`: does nothing with the direction it is given.
 pub fn move_cursor(_unused: i16) {}
 

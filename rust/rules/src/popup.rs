@@ -1,12 +1,17 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
+use crate::drawing::Font;
 use crate::event_table::Handler;
+use crate::host::WindowSystem;
+use crate::window_system::msget_line_height_1050_834b;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Popup {
     pub min_height: i16,
     pub columns: i16,
     pub flags: i16,
+    /// The room above and below the text of a popup's buttons.
+    pub vertical_padding: i16,
     pub result: i16,
     pub width: i16,
     pub on_click: Handler,
@@ -19,6 +24,32 @@ const HELP_FLAG: i16 = 0x80;
 /// The original's `Popup_help_me`: whether a popup offers help.
 pub fn popup_help_me(popup: &Popup) -> i16 {
     i16::from(popup.flags & HELP_FLAG != 0)
+}
+
+const ITEM_WIDTH: i16 = 0x20;
+const ROOM_AROUND_EDITED_TEXT: i16 = 8;
+const ROOM_AROUND_BUTTON_PADDING: i16 = 2;
+
+/// The original's `Popup_item_x_size`: how wide an item of a popup's list is, the same for
+/// every popup.
+pub fn popup_item_x_size(_popup: &Popup) -> i16 {
+    ITEM_WIDTH
+}
+
+/// The original's `Popup_edit_y_size`: how tall a box for typing in is, in the font the
+/// popup writes with. The original reads the font through the popup.
+pub fn popup_edit_y_size(system: &mut impl WindowSystem, font: &Font) -> i16 {
+    msget_line_height_1050_834b(system, font).wrapping_add(ROOM_AROUND_EDITED_TEXT)
+}
+
+/// The original's `Popup_button_y_size`: how tall a popup's buttons are, in the font the
+/// popup writes with. The original reads the font through the popup.
+pub fn popup_button_y_size(system: &mut impl WindowSystem, popup: &Popup, font: &Font) -> i16 {
+    let padding_above_and_below = popup
+        .vertical_padding
+        .wrapping_add(ROOM_AROUND_BUTTON_PADDING)
+        .wrapping_shl(1);
+    msget_line_height_1050_834b(system, font).wrapping_add(padding_above_and_below)
 }
 
 /// The original's `Popup_set_columns`: sets how many columns a popup's list has.

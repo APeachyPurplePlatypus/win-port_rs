@@ -880,6 +880,16 @@ static void run_scale_pair_by_4_cases(void)
     }
 }
 
+static void run_bottom_box_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        bottom_box(numbers[0]);
+        write_truth(1);
+    }
+}
+
 static void run_move_cursor_cases(void)
 {
     i16 numbers[2];
@@ -982,6 +992,7 @@ const struct oracle_runner placeholders_runners[] = {
     { "scale_pair_by_4", run_scale_pair_by_4_cases },
     { "mode_dispatch", run_mode_dispatch_cases },
     { "move_cursor", run_move_cursor_cases },
+    { "bottom_box", run_bottom_box_cases },
     { "MiniWin_ChangeScale", run_MiniWin_ChangeScale_cases },
 };
 const unsigned placeholders_runner_count =

@@ -157,3 +157,6 @@ is_ctrl_held
 list_hide_items
 pump_messages_syskey
 shift_key
+FreezeMenus
+Popup_edit_y_size
+Popup_button_y_size

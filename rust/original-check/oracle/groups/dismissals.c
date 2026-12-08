@@ -162,6 +162,19 @@ POPUP_NUMBER_RUNNER(Popup_set_result)
 POPUP_NUMBER_RUNNER(Popup_set_width)
 POPUP_NUMBER_RUNNER(Popup_set_height)
 
+/* case: a popup's window (32-bit)
+ * answer: what the routine gives (16-bit) */
+static void run_Popup_item_x_size_cases(void)
+{
+    far_ref window;
+
+    while (read_exactly(&window, sizeof window)) {
+        fill_with_pattern(&popup, sizeof popup, 34);
+        popup.win = (void *)window;
+        write_i16(Popup_item_x_size(&popup));
+    }
+}
+
 /* case: a popup's flags (16-bit)
  * answer: what the routine gives (16-bit) */
 static void run_Popup_help_me_cases(void)
@@ -257,6 +270,7 @@ const struct oracle_runner dismissals_runners[] = {
     { "Popup_set_width", run_Popup_set_width_cases },
     { "Popup_set_height", run_Popup_set_height_cases },
     { "Popup_help_me", run_Popup_help_me_cases },
+    { "Popup_item_x_size", run_Popup_item_x_size_cases },
     { "opening_dismiss_1040_7d80", run_opening_dismiss_1040_7d80_cases },
     { "opening_dismiss_1040_7d94", run_opening_dismiss_1040_7d94_cases },
     { "viewer_dismiss_handler", run_viewer_dismiss_handler_cases },
