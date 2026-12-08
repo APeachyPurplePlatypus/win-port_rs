@@ -163,6 +163,58 @@ fn a_chain_that_leads_where_no_control_is_stops_the_port() {
     dialog_win_add_control(&mut Controls::default(), &mut window, address_of(0));
 }
 
+#[test]
+fn find_control_matches_the_original() {
+    /// None takes the keyboard, the first, the last, two, and one with a byte below
+    /// nought.
+    const FOCUS: [[i8; CONTROL_COUNT]; 5] = [
+        [0, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0],
+        [0, 0, 0, 0, 1],
+        [0, 1, 0, 1, 0],
+        [0, 0, -128, 0, 0],
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chain in every_chain() {
+        for focus in FOCUS {
+            extend_with_chain(&mut oracle_input, &chain);
+            for byte in focus {
+                oracle_input.extend(byte.to_le_bytes());
+            }
+            oracle_input.push(0);
+            let (window, mut controls) = window_and_controls(&chain);
+            for (number, initial_focus) in focus.into_iter().enumerate() {
+                let address = address_of(number as i8);
+                let control = *controls.get(address).expect("every control is kept");
+                controls.keep_at(
+                    address,
+                    Control {
+                        initial_focus,
+                        ..control
+                    },
+                );
+            }
+            let found = find_control(&controls, &window);
+            ported_results.extend(number_at(found).to_le_bytes());
+        }
+    }
+    assert_matches_original("find_control", &oracle_input, &ported_results);
+}
+
+#[test]
+fn controls_unlink_all_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chain in every_chain() {
+        extend_with_chain(&mut oracle_input, &chain);
+        let (mut window, mut controls) = window_and_controls(&chain);
+        controls_unlink_all(&mut controls, &mut window);
+        extend_with_chain(&mut ported_results, &chain_of(&window, &controls));
+    }
+    assert_matches_original("controls_unlink_all", &oracle_input, &ported_results);
+}
+
 type Setter = fn(&mut Controls, FarPointer, &mut DialogWindow, &ControlSetup);
 
 const SETTERS: [(&str, Setter); 9] = [

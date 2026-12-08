@@ -135,3 +135,15 @@ pub fn msseek_file_1040_a877(files: &mut impl FileSystem, file: &DiskFile, offse
 pub fn msfile_size_1040_aa60(files: &mut impl FileSystem, file: &DiskFile) -> i32 {
     files.file_size(file)
 }
+
+/// How far `read_byte` moves the file on after its byte.
+const MOVE_AFTER_BYTE: i32 = 0xffff;
+
+/// The original's `read_byte`: reads one byte of a file and gives it, as a signed number.
+pub fn read_byte(files: &mut impl FileSystem, file: &DiskFile) -> i8 {
+    let mut byte = [0];
+    read_file_1040_a84d(files, file, &mut byte);
+    // BUG(1995) B66: the file is moved on by 65,535 bytes, not back by one.
+    msseek_file_1040_a877(files, file, MOVE_AFTER_BYTE);
+    byte[0] as i8
+}

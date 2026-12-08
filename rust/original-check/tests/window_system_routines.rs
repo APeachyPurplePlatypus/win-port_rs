@@ -14,9 +14,9 @@ use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
 };
 use colonization_rules::popup_lists::{
-    popup_button, popup_edit, popup_find_item, popup_get_check, popup_grey, popup_hilite,
-    popup_item, popup_set_active, popup_set_check, popup_set_heap, popup_set_list, popup_set_title,
-    popup_string,
+    clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
+    popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
+    popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::Menu;
@@ -568,6 +568,10 @@ enum Step {
     CheckItem(i16, i16),
     AskChecked(i16),
     ChooseItem(i16),
+    AddCheck(&'static [u8], i16, i16),
+    FindEdit(i16),
+    UngreyItems,
+    UnhiliteItems,
 }
 
 /// A popup with an empty block and what it is given, one step after the other.
@@ -644,6 +648,10 @@ fn extend_with_step(bytes: &mut Vec<u8>, step: Option<Step>) {
         Some(Step::CheckItem(id, checked)) => (10, [id, checked], false, NO_TEXT, NO_TEXT),
         Some(Step::AskChecked(id)) => (11, [id, 0], false, NO_TEXT, NO_TEXT),
         Some(Step::ChooseItem(id)) => (12, [id, 0], false, NO_TEXT, NO_TEXT),
+        Some(Step::AddCheck(text, id, checked)) => (13, [id, checked], false, text, NO_TEXT),
+        Some(Step::FindEdit(index)) => (14, [index, 0], false, NO_TEXT, NO_TEXT),
+        Some(Step::UngreyItems) => (15, [0, 0], false, NO_TEXT, NO_TEXT),
+        Some(Step::UnhiliteItems) => (16, [0, 0], false, NO_TEXT, NO_TEXT),
     };
     for number in numbers {
         bytes.extend(number.to_le_bytes());
@@ -749,6 +757,18 @@ fn run_step(system: &mut NotingSystem, popup: &mut Popup, font: &Font, step: Ste
         Step::AskChecked(id) => i32::from(popup_get_check(popup, id)).to_le_bytes(),
         Step::ChooseItem(id) => {
             popup_set_active(popup, id);
+            NOTHING
+        }
+        Step::AddCheck(text, id, checked) => {
+            held_place_bytes(Some(popup_check(system, popup, font, text, id, checked)))
+        }
+        Step::FindEdit(index) => held_place_bytes(list_find_by_field6(popup, index)),
+        Step::UngreyItems => {
+            clear_list_bit_1(popup);
+            NOTHING
+        }
+        Step::UnhiliteItems => {
+            clear_list_bit_2(popup);
             NOTHING
         }
     }
@@ -1160,6 +1180,74 @@ fn popup_set_active_matches_the_original() {
     scripts_on_three_items("Popup_set_active", |id, _| {
         vec![Step::ChooseItem(8), Step::ChooseItem(id)]
     });
+}
+
+#[test]
+fn popup_check_matches_the_original() {
+    let mut scripts = Vec::new();
+    for flags in [0, 5, 0x1002, -1] {
+        for checked in [0, 1, -1, 0x100] {
+            scripts.push(Script {
+                flags,
+                answer: 9,
+                letter_width: 7,
+                ..Script::of(&[
+                    Step::AddCheck(b"First", 3, checked),
+                    Step::AddCheck(b"", 4, checked),
+                    Step::AddItem(b"Third", 5),
+                    Step::AskChecked(3),
+                    Step::AskChecked(4),
+                    Step::AskChecked(5),
+                ])
+            });
+        }
+    }
+    assert_scripts_match("Popup_check", &scripts);
+}
+
+#[test]
+fn list_find_by_field6_matches_the_original() {
+    let a_box = Step::AddEdit {
+        label: b"Name:",
+        text: None,
+        letter_limit: 4,
+    };
+    let mut scripts = Vec::new();
+    for counted_already in [0, 7, -1] {
+        for box_count in 0..=3 {
+            for index in [0, 1, 2, 3, 7, 8, -1] {
+                let mut steps = vec![a_box; box_count];
+                steps.push(Step::FindEdit(index));
+                scripts.push(Script {
+                    counted_already,
+                    ..Script::of(&steps)
+                });
+            }
+        }
+    }
+    assert_scripts_match("list_find_by_field6", &scripts);
+}
+
+#[test]
+fn each_clearing_of_a_flag_of_every_item_matches_the_original() {
+    let marked_items = [
+        Step::AddCheck(b"First", 5, 1),
+        Step::AddItem(b"", 8),
+        Step::GreyItem(5, 1),
+        Step::HiliteItem(5, 1),
+        Step::HiliteItem(8, 1),
+    ];
+    for (routine, clearing) in [
+        ("clear_list_bit_1", Step::UngreyItems),
+        ("clear_list_bit_2", Step::UnhiliteItems),
+    ] {
+        let scripts = [
+            Script::of(&[clearing]),
+            Script::of(&[&marked_items[..], &[clearing]].concat()),
+            Script::of(&[&marked_items[..3], &[clearing]].concat()),
+        ];
+        assert_scripts_match(routine, &scripts);
+    }
 }
 
 #[test]

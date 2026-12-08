@@ -290,3 +290,11 @@ fn each_call_on_the_files_matches_the_original() {
         assert_call_matches(routine, call);
     }
 }
+
+/// The byte is read and the file then moved on, so the system's last call is the move.
+#[test]
+fn read_byte_matches_the_original() {
+    assert_call_matches("read_byte", |files, file, _, _| {
+        i32::from(read_byte(files, file))
+    });
+}

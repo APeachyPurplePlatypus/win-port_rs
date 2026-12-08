@@ -185,4 +185,8 @@ Popup_hilite
 Popup_set_check
 Popup_get_check
 Popup_set_active
+Popup_check
+list_find_by_field6
+clear_list_bit_1
+clear_list_bit_2
 Popup_set_heap

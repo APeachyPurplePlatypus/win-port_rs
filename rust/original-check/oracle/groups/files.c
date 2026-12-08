@@ -179,8 +179,10 @@ FILE_RUNNER(write_file_1050_919a, int write_file_1050_919a(void *file, void *byt
 FILE_RUNNER(save_write_field, int save_write_field(void *file, void *bytes, long byte_count), &file, buffer, given.byte_count)
 FILE_RUNNER(MSSeekFile_1040_a877, int MSSeekFile_1040_a877(void *file, long offset), &file, given.offset)
 FILE_RUNNER(MSFileSize_1040_aa60, long MSFileSize_1040_aa60(MSFile *file), &file)
+FILE_RUNNER(read_byte, char read_byte(void *file), &file)
 
 const struct oracle_runner files_runners[] = {
+    { "read_byte", run_read_byte_cases },
     { "file_MSOpenFile_1038_e492", run_file_MSOpenFile_1038_e492_cases },
     { "file_MSOpenFile_1040_a922", run_file_MSOpenFile_1040_a922_cases },
     { "file_MSOpenFile_1050_9096", run_file_MSOpenFile_1050_9096_cases },
