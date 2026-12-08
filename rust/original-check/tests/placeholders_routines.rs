@@ -17,7 +17,7 @@ use colonization_rules::placeholders::{
     empty_1040_8505, empty_1040_a184, empty_1048_3a13, empty_1048_3a21, empty_1048_4ee9,
     empty_1048_5705, empty_1048_5713, empty_1048_5721, empty_1048_572f, empty_1048_5fd7,
     empty_1048_772d, empty_1048_773b, empty_1048_7749, empty_1048_d47d, empty_1050_6f21,
-    empty_1060_08c1,
+    empty_1060_08c1, mini_win_change_scale, move_cursor,
 };
 use original_check::assert_matches_original;
 
@@ -187,6 +187,10 @@ fn routines_given_one_number_come_back() {
     assert_original_comes_back("empty_1010_be3e");
     empty_1040_a184(FIRST_NUMBER);
     assert_original_comes_back("empty_1040_a184");
+    move_cursor(FIRST_NUMBER);
+    assert_original_comes_back("move_cursor");
+    mini_win_change_scale(FIRST_NUMBER);
+    assert_original_comes_back("MiniWin_ChangeScale");
 }
 
 #[test]

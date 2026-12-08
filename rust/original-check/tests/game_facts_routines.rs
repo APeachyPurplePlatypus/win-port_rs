@@ -19,7 +19,7 @@ use colonization_rules::game::{Game, PendingLandUse};
 use colonization_rules::icon::pick_ship_in_chain;
 use colonization_rules::independence::{freedom_level, revolution_setup};
 use colonization_rules::job_choice::job_available;
-use colonization_rules::map_view::{conform_to_view, on_screen, MapView};
+use colonization_rules::map_view::{conform_to_view, conform_to_view_size, on_screen, MapView};
 use colonization_rules::nation::{
     nation_flag_is_clear, set_father, NationControl, NationTable, NATION_RECORD_BYTES,
 };
@@ -1515,4 +1515,56 @@ fn nation_flag_is_clear_matches_the_original() {
         }
     }
     assert_matches_original("nation_flag_is_clear", &oracle_input, &ported_results);
+}
+
+/// An area that starts before, at, inside and past the part of the map shown, with no
+/// size, a size below nought, and sizes that end inside the part shown and past it; the
+/// part shown lies the right way round and crossed.
+///
+/// Left out: starts and sizes near the ends of what 16 bits hold, whose sums wrap in the
+/// 1995 program and not in the oracle's wider `int`.
+#[test]
+fn conform_to_view_size_matches_the_original() {
+    const VIEWS: [MapView; 2] = [
+        MapView {
+            first_column: 2,
+            last_column: 9,
+            first_row: 3,
+            last_row: 7,
+        },
+        MapView {
+            first_column: 9,
+            last_column: 2,
+            first_row: 7,
+            last_row: 3,
+        },
+    ];
+    const STARTS: [i16; 8] = [-300, -3, 2, 3, 5, 9, 12, 300];
+    const SIZES: [i16; 7] = [-5, 0, 1, 3, 6, 20, 400];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for view in VIEWS {
+        for first_column in STARTS {
+            for first_row in STARTS {
+                for columns in SIZES {
+                    for rows in SIZES {
+                        let shown = [
+                            view.first_column,
+                            view.last_column,
+                            view.first_row,
+                            view.last_row,
+                        ];
+                        let mut area = [first_column, first_row, columns, rows];
+                        extend_with_i16s(&mut oracle_input, &shown);
+                        extend_with_i16s(&mut oracle_input, &area);
+                        let [x, y, width, height] = &mut area;
+                        conform_to_view_size(&view, x, y, width, height);
+                        extend_with_i16s(&mut ported_results, &area);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("ConformToViewSize", &oracle_input, &ported_results);
 }

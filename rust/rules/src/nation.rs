@@ -23,6 +23,7 @@ pub const FATHER_COUNT_OFFSET: usize = 20;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 pub const GOLD_OFFSET: usize = 42;
 pub const TREATIES_OFFSET: usize = 52;
+const FOUNDED_OFFSET: usize = 70;
 /// The state of the generator that draws the power's next recruit.
 pub const RECRUIT_GENERATOR_OFFSET: usize = 68;
 /// A number added to each of the power's draws.
@@ -67,6 +68,11 @@ impl AsMut<[u8]> for Nation {
 
 impl Nation {
     pub const BLANK: Nation = Nation([0; NATION_RECORD_BYTES]);
+
+    /// The count of turns the record keeps under the original's name `founded`.
+    pub fn founded(&self) -> i16 {
+        i16::from_le_bytes([self.0[FOUNDED_OFFSET], self.0[FOUNDED_OFFSET + 1]])
+    }
 }
 
 pub type NationTable = [Nation; EUROPEAN_NATION_COUNT as usize];

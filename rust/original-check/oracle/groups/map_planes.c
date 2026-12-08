@@ -471,6 +471,68 @@ static void run_find_close_colony_cases(void)
     }
 }
 
+#define SETTLER_UNIT 2
+#define POWER_COUNT 4
+
+/* What unit_build_factor reads besides a nearest case: the unit's kind and speciality (one
+ * byte each); the count of turns and the count the nation's record keeps as `founded`
+ * (16-bit each); then for each power its colonies, its colonists, its ships' holds (one
+ * byte each), its colonies with room (one signed byte), its average colony size (16-bit)
+ * and its leader's four bytes */
+struct settler_case {
+    unsigned char kind;
+    signed char specialty;
+    i16 turn_counter;
+    i16 founded;
+    unsigned char colony_counts[POWER_COUNT];
+    unsigned char populations[POWER_COUNT];
+    unsigned char cargo_capacities[POWER_COUNT];
+    signed char colonies_with_room[POWER_COUNT];
+    i16 average_colony_sizes[POWER_COUNT];
+    unsigned char leader_traits[POWER_COUNT][sizeof(LeaderFace)];
+} __attribute__((packed));
+
+/* Before each case the distance and the colony number remembered hold NOT_SET. Unit
+ * SETTLER_UNIT stands on the nearest case's square.
+ * case: a nearest case, its places being colonies, then a settler case
+ * answer: the routine's result, the distance noted and the colony number remembered
+ *         (16-bit each) */
+static void run_unit_build_factor_cases(void)
+{
+    struct nearest_case nearest_case;
+    struct settler_case settler_case;
+    int index;
+
+    while (read_nearest_case(&nearest_case)
+           && read_exactly(&settler_case, sizeof settler_case)) {
+        g_game.colony_count = nearest_case.count;
+        for (index = 0; index < LISTED_PLACE_COUNT; index++) {
+            g_colonies[index].x = nearest_case.places[index].x;
+            g_colonies[index].y = nearest_case.places[index].y;
+            g_colonies[index].nation = nearest_case.places[index].owner;
+            g_colonies[index].status = nearest_case.places[index].status;
+        }
+        g_units[SETTLER_UNIT].x = (unsigned char)nearest_case.x;
+        g_units[SETTLER_UNIT].y = (unsigned char)nearest_case.y;
+        g_units[SETTLER_UNIT].type = settler_case.kind;
+        g_units[SETTLER_UNIT].spec = settler_case.specialty;
+        g_game.turn_counter = settler_case.turn_counter;
+        g_nations[nearest_case.nation].founded = settler_case.founded;
+        __builtin_memcpy(g_nation_colony_count, settler_case.colony_counts, POWER_COUNT);
+        __builtin_memcpy(g_nation_population, settler_case.populations, POWER_COUNT);
+        __builtin_memcpy(g_nation_cargo_capacity, settler_case.cargo_capacities, POWER_COUNT);
+        __builtin_memcpy(g_colonies_with_room, settler_case.colonies_with_room, POWER_COUNT);
+        __builtin_memcpy(g_avg_colony_size, settler_case.average_colony_sizes,
+                         sizeof settler_case.average_colony_sizes);
+        __builtin_memcpy(g_leader_traits, settler_case.leader_traits,
+                         sizeof settler_case.leader_traits);
+        g_cur_colony_idx = NOT_SET;
+        write_i16(unit_build_factor(nearest_case.nation, SETTLER_UNIT, nearest_case.land));
+        write_i16(g_nearest_dist);
+        write_i16(g_cur_colony_idx);
+    }
+}
+
 /* Before each case the distance and the settlement number remembered hold NOT_SET,
  * settlement record SETTLEMENT_RECORD_BEFORE is current and so is tribe TRIBE_BEFORE.
  * case: a nearest case, its places being settlements; their status is not used
@@ -1855,6 +1917,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "get_unit_region", run_get_unit_region_cases },
     { "pick_up_unit", run_pick_up_unit_cases },
     { "find_close_colony", run_find_close_colony_cases },
+    { "unit_build_factor", run_unit_build_factor_cases },
     { "find_close_village", run_find_close_village_cases },
     { "is_city", run_is_city_cases },
     { "is_colony", run_is_colony_cases },
