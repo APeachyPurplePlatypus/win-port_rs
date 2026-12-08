@@ -6,7 +6,7 @@ use crate::message_arguments::set_name_slot_1050_8e3a;
 use crate::nation::EUROPEAN_NATION_COUNT;
 use crate::record::{field_position, table_i16};
 use crate::terrain::{self, TerrainFacts};
-use crate::text::{say_number, say_string, space_string, terminated_text};
+use crate::text::{append_text, say_number, say_string, space_string, strings, terminated_text};
 use crate::unit::{Specialty as UnitSpecialty, UnitKind};
 use crate::unit_table::UNIT_TABLE_CAPACITY;
 
@@ -137,4 +137,48 @@ pub fn popup_country(game: &mut Game, slot: i16, capital_kept: i16, nation: i16)
     say_country(game, nation, capital_kept, &mut line);
     let name = terminated_text(&line, 0, "popup_country");
     set_name_slot_1050_8e3a(&mut game.message_arguments, slot, name);
+}
+
+/// How many bytes the original keeps for the name the encyclopedia shows.
+pub const DISPLAY_NAME_BYTES: usize = 80;
+
+/// An entry of the encyclopedia: the stored text of its name, which list it is in, and
+/// its place in that list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PediaEntry {
+    pub name: i16,
+    pub category: i16,
+    pub index: i16,
+}
+
+const PEDIA_TERRAIN_CATEGORY: i16 = 2;
+const PEDIA_TERRAIN_AFTER_THE_FORESTED: i16 = 0x10;
+
+fn is_forested_terrain_entry(entry: &PediaEntry) -> bool {
+    entry.category == PEDIA_TERRAIN_CATEGORY
+        && (FIRST_FORESTED_TERRAIN..PEDIA_TERRAIN_AFTER_THE_FORESTED).contains(&entry.index)
+}
+
+/// The original's `PediaWin_PediaName`: writes the name the encyclopedia shows for an
+/// entry, with "forest" after the name of a forested kind of terrain, and gives it.
+///
+/// Panics for a name longer than the original keeps room for.
+pub fn pedia_win_pedia_name<'a>(game: &'a mut Game, entry: &PediaEntry) -> &'a [u8] {
+    const ROUTINE: &str = "PediaWin_PediaName";
+
+    game.display_name[0] = 0;
+    append_text(
+        &mut game.display_name,
+        strings(&game.text_pool, entry.name),
+        ROUTINE,
+    );
+    if is_forested_terrain_entry(entry) {
+        space_string(&mut game.display_name);
+        say_string(
+            &mut game.display_name,
+            &game.text_pool,
+            game.feature_words[FEATURE_FOREST],
+        );
+    }
+    terminated_text(&game.display_name, 0, ROUTINE)
 }

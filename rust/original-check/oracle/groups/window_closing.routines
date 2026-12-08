@@ -1,0 +1,14 @@
+PediaWin_Close
+ColonyWin_DoExit
+close_log_file
+reset_popup_font
+fame_OnLMouseDown
+PediaWin_PediaName
+report_error_1040_a948
+report_error_1028_e4db
+ReportWin_OnLaborMouseMove
+GetEventWindow
+EventWin_EndModal
+strings
+space_string
+say_string

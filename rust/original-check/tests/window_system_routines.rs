@@ -32,6 +32,9 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::screen_area::{Rect, ScreenBox};
+use colonization_rules::window_closing::{
+    colony_win_done, europe_win_done, ColonyWindow, EuropeWindow,
+};
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, set_hpage, set_vpage,
     ChildWindow, DialogWindow, GameWindow, Menu,
@@ -1242,6 +1245,84 @@ fn the_scroll_page_routines_match_the_original() {
                     ported_routine(&mut system, &screen, &mut paged_window, page);
                     ported_results.extend(paged_window.horizontal_page.to_le_bytes());
                     ported_results.extend(paged_window.vertical_page.to_le_bytes());
+                    ported_results.push(system.calls.len() as u8);
+                    let mut noted_bytes = Vec::new();
+                    for noted in system.calls.iter().take(NOTED_CALLS) {
+                        extend_with_noted_call(&mut noted_bytes, noted);
+                    }
+                    noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                    ported_results.extend(noted_bytes);
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// What a closing routine changed in its screen: the number the screen shows, of two bytes.
+const CHANGED_SCREEN_BYTES: i16 = 2;
+/// Matches `oracle/groups/window_system.c`: the two bytes that hold what a screen shows
+/// are both this beforehand.
+const SHOWN_BEFORE: i16 = 0x5a5a;
+
+/// Closes a screen and gives what it shows afterwards.
+type ClosingRoutine = fn(&mut Game, &mut NotingSystem, &Screen) -> i16;
+
+fn close_europe(game: &mut Game, system: &mut NotingSystem, _screen: &Screen) -> i16 {
+    let mut europe_window = EuropeWindow {
+        nation: SHOWN_BEFORE,
+    };
+    europe_win_done(game, system, &mut europe_window);
+    europe_window.nation
+}
+
+fn close_colony(game: &mut Game, system: &mut NotingSystem, screen: &Screen) -> i16 {
+    let mut colony_window = ColonyWindow {
+        colony: SHOWN_BEFORE,
+    };
+    colony_win_done(game, system, &mut colony_window, screen);
+    colony_window.colony
+}
+
+/// Each pair of windows for the main window and the screen, with Europe's screen open and
+/// not. The original keeps whether Europe's screen is open as a number and the port as a
+/// truth, so it is given as nought or one.
+#[test]
+fn the_closing_screens_match_the_original() {
+    const ROUTINES: [(&str, ClosingRoutine); 2] = [
+        ("EuropeWin_Done", close_europe),
+        ("ColonyWin_Done", close_colony),
+    ];
+
+    for (routine, ported_routine) in ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for main_window in WINDOWS {
+            for window in WINDOWS {
+                for is_europe_open in [false, true] {
+                    oracle_input.extend(main_window.to_le_bytes());
+                    oracle_input.extend(window.to_le_bytes());
+                    oracle_input.extend(i16::from(is_europe_open).to_le_bytes());
+
+                    let mut game = Game::blank();
+                    game.main_window.window = WindowRef(main_window);
+                    game.is_europe_screen_open = is_europe_open;
+                    let mut system = NotingSystem {
+                        calls: Vec::new(),
+                        answer: 0,
+                        letter_width: 0,
+                        desktop: DESKTOPS[0],
+                        pair: (0, 0),
+                    };
+                    let screen = Screen {
+                        window: WindowRef(window),
+                        color_table: FarPointer::NONE,
+                        disabled: 0,
+                    };
+                    let shown_afterwards = ported_routine(&mut game, &mut system, &screen);
+                    ported_results.extend(CHANGED_SCREEN_BYTES.to_le_bytes());
+                    ported_results.extend(shown_afterwards.to_le_bytes());
+                    ported_results.extend(i16::from(game.is_europe_screen_open).to_le_bytes());
                     ported_results.push(system.calls.len() as u8);
                     let mut noted_bytes = Vec::new();
                     for noted in system.calls.iter().take(NOTED_CALLS) {

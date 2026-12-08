@@ -1,6 +1,7 @@
 //! The game's calls on the files it reads and writes, under each of the names the
 //! original has for them.
 
+use crate::game::Game;
 use crate::host::FileSystem;
 
 /// A file as the game holds it: how it is open. The system's own record of the file,
@@ -146,4 +147,13 @@ pub fn read_byte(files: &mut impl FileSystem, file: &DiskFile) -> i8 {
     // BUG(1995) B66: the file is moved on by 65,535 bytes, not back by one.
     msseek_file_1040_a877(files, file, MOVE_AFTER_BYTE);
     byte[0] as i8
+}
+
+const LOG_FILE_WAS_NOT_OPEN: i16 = 0;
+
+/// The original's `close_log_file`: forgets which step of loading a map failed. The log
+/// file it would close is never open.
+pub fn close_log_file(game: &mut Game) -> i16 {
+    game.map_load_error = 0;
+    LOG_FILE_WAS_NOT_OPEN
 }
