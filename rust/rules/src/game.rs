@@ -262,6 +262,8 @@ pub struct Game {
     /// Whether the game was loaded from a file and has not yet had a turn played.
     pub is_loaded: bool,
     pub is_super_window_open: bool,
+    pub is_game_disc_in_drive: bool,
+    pub colony_mode: u8,
     /// A mark `flag_4bee_set` raises and nothing in the 1995 program reads.
     pub is_mark_4bee_raised: bool,
     /// What each kind of goods is counted as worth to each European power.
@@ -373,6 +375,8 @@ impl Game {
             brains: GameBrains::default(),
             is_loaded: false,
             is_super_window_open: false,
+            is_game_disc_in_drive: false,
+            colony_mode: 0,
             is_mark_4bee_raised: false,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,

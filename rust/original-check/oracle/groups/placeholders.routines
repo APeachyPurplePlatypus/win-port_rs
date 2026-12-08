@@ -78,3 +78,4 @@ move_cursor
 MiniWin_ChangeScale
 europe_select_unit
 scale_pair_by_4
+mode_dispatch

@@ -492,6 +492,36 @@ struct settler_case {
     unsigned char leader_traits[POWER_COUNT][sizeof(LeaderFace)];
 } __attribute__((packed));
 
+/* Makes the game what a nearest case and a settler case say, the places being colonies. */
+static void apply_settler_case(const struct nearest_case *nearest_case,
+                               const struct settler_case *settler_case)
+{
+    int index;
+
+    g_game.colony_count = nearest_case->count;
+    for (index = 0; index < LISTED_PLACE_COUNT; index++) {
+        g_colonies[index].x = nearest_case->places[index].x;
+        g_colonies[index].y = nearest_case->places[index].y;
+        g_colonies[index].nation = nearest_case->places[index].owner;
+        g_colonies[index].status = nearest_case->places[index].status;
+    }
+    g_units[SETTLER_UNIT].x = (unsigned char)nearest_case->x;
+    g_units[SETTLER_UNIT].y = (unsigned char)nearest_case->y;
+    g_units[SETTLER_UNIT].type = settler_case->kind;
+    g_units[SETTLER_UNIT].spec = settler_case->specialty;
+    g_game.turn_counter = settler_case->turn_counter;
+    g_nations[nearest_case->nation].founded = settler_case->founded;
+    __builtin_memcpy(g_nation_colony_count, settler_case->colony_counts, POWER_COUNT);
+    __builtin_memcpy(g_nation_population, settler_case->populations, POWER_COUNT);
+    __builtin_memcpy(g_nation_cargo_capacity, settler_case->cargo_capacities, POWER_COUNT);
+    __builtin_memcpy(g_colonies_with_room, settler_case->colonies_with_room, POWER_COUNT);
+    __builtin_memcpy(g_avg_colony_size, settler_case->average_colony_sizes,
+                     sizeof settler_case->average_colony_sizes);
+    __builtin_memcpy(g_leader_traits, settler_case->leader_traits,
+                     sizeof settler_case->leader_traits);
+    g_cur_colony_idx = NOT_SET;
+}
+
 /* Before each case the distance and the colony number remembered hold NOT_SET. Unit
  * SETTLER_UNIT stands on the nearest case's square.
  * case: a nearest case, its places being colonies, then a settler case
@@ -501,33 +531,52 @@ static void run_unit_build_factor_cases(void)
 {
     struct nearest_case nearest_case;
     struct settler_case settler_case;
-    int index;
 
     while (read_nearest_case(&nearest_case)
            && read_exactly(&settler_case, sizeof settler_case)) {
-        g_game.colony_count = nearest_case.count;
-        for (index = 0; index < LISTED_PLACE_COUNT; index++) {
-            g_colonies[index].x = nearest_case.places[index].x;
-            g_colonies[index].y = nearest_case.places[index].y;
-            g_colonies[index].nation = nearest_case.places[index].owner;
-            g_colonies[index].status = nearest_case.places[index].status;
-        }
-        g_units[SETTLER_UNIT].x = (unsigned char)nearest_case.x;
-        g_units[SETTLER_UNIT].y = (unsigned char)nearest_case.y;
-        g_units[SETTLER_UNIT].type = settler_case.kind;
-        g_units[SETTLER_UNIT].spec = settler_case.specialty;
-        g_game.turn_counter = settler_case.turn_counter;
-        g_nations[nearest_case.nation].founded = settler_case.founded;
-        __builtin_memcpy(g_nation_colony_count, settler_case.colony_counts, POWER_COUNT);
-        __builtin_memcpy(g_nation_population, settler_case.populations, POWER_COUNT);
-        __builtin_memcpy(g_nation_cargo_capacity, settler_case.cargo_capacities, POWER_COUNT);
-        __builtin_memcpy(g_colonies_with_room, settler_case.colonies_with_room, POWER_COUNT);
-        __builtin_memcpy(g_avg_colony_size, settler_case.average_colony_sizes,
-                         sizeof settler_case.average_colony_sizes);
-        __builtin_memcpy(g_leader_traits, settler_case.leader_traits,
-                         sizeof settler_case.leader_traits);
-        g_cur_colony_idx = NOT_SET;
+        apply_settler_case(&nearest_case, &settler_case);
         write_i16(unit_build_factor(nearest_case.nation, SETTLER_UNIT, nearest_case.land));
+        write_i16(g_nearest_dist);
+        write_i16(g_cur_colony_idx);
+    }
+}
+
+#define REGION_COUNT 16
+
+/* What region_build_factor reads: how many squares each body of land has (16-bit each); how
+ * many native settlements stand on each, then how many colonies each European nation has on
+ * each (one byte each) */
+struct region_census {
+    i16 sizes[REGION_COUNT];
+    unsigned char settlements[REGION_COUNT];
+    unsigned char colonies[EUROPEAN_NATION_COUNT][REGION_COUNT];
+};
+
+static void apply_region_census(const struct region_census *census)
+{
+    __builtin_memcpy(g_region_size, census->sizes, sizeof census->sizes);
+    __builtin_memcpy(g_region_settlements, census->settlements, sizeof census->settlements);
+    __builtin_memcpy(g_region_colony_count, census->colonies, sizeof census->colonies);
+}
+
+/* Before each case the distance and the colony number remembered hold NOT_SET. Unit
+ * SETTLER_UNIT stands on the nearest case's square.
+ * case: a nearest case, its places being colonies and its body of land not used, then a
+ *       settler case and a region census
+ * answer: the routine's result, the distance noted and the colony number remembered
+ *         (16-bit each) */
+static void run_unit_build_another_cases(void)
+{
+    struct nearest_case nearest_case;
+    struct settler_case settler_case;
+    struct region_census census;
+
+    while (read_nearest_case(&nearest_case)
+           && read_exactly(&settler_case, sizeof settler_case)
+           && read_exactly(&census, sizeof census)) {
+        apply_settler_case(&nearest_case, &settler_case);
+        apply_region_census(&census);
+        write_i16(unit_build_another(nearest_case.nation, SETTLER_UNIT));
         write_i16(g_nearest_dist);
         write_i16(g_cur_colony_idx);
     }
@@ -1197,28 +1246,18 @@ static void run_ocean_tile_yield_cases(void)
     }
 }
 
-#define REGION_COUNT 16
-
-/* case: how many squares each body of land has (16-bit each); how many native settlements
- *       stand on each, then how many colonies each European nation has on each (one byte
- *       each); the nation, the body of land (16-bit each)
+/* case: a region census; the nation, the body of land (16-bit each)
  * answer: the routine's result (16-bit) */
 static void run_region_build_factor_cases(void)
 {
     struct {
-        i16 sizes[REGION_COUNT];
-        unsigned char settlements[REGION_COUNT];
-        unsigned char colonies[EUROPEAN_NATION_COUNT][REGION_COUNT];
+        struct region_census census;
         i16 nation;
         i16 region;
     } region_case;
 
     while (read_exactly(&region_case, sizeof region_case)) {
-        __builtin_memcpy(g_region_size, region_case.sizes, sizeof region_case.sizes);
-        __builtin_memcpy(g_region_settlements, region_case.settlements,
-                         sizeof region_case.settlements);
-        __builtin_memcpy(g_region_colony_count, region_case.colonies,
-                         sizeof region_case.colonies);
+        apply_region_census(&region_case.census);
         write_i16(region_build_factor(region_case.nation, region_case.region));
     }
 }
@@ -1963,6 +2002,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "create_village", run_create_village_cases },
     { "colony_tile_nibble", run_colony_tile_nibble_cases },
     { "region_build_factor", run_region_build_factor_cases },
+    { "unit_build_another", run_unit_build_another_cases },
     { "set_course_for_europe", run_set_course_for_europe_cases },
     { "get_voyage_delay", run_get_voyage_delay_cases },
     { "get_field", run_get_field_cases },

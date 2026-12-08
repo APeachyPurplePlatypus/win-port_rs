@@ -16,7 +16,7 @@ use colonization_rules::directions::{
     adjacent_foreign_owner, count_plane1_around, field_index, in_view, scan_for_terrain,
     water_access, which_move, zoc, zoc_2, zoc_4, StepTables,
 };
-use colonization_rules::expansion::unit_build_factor;
+use colonization_rules::expansion::{unit_build_another, unit_build_factor};
 use colonization_rules::field_yield::compute_yield;
 use colonization_rules::fortification::unfortify;
 use colonization_rules::game::Game;
@@ -947,6 +947,8 @@ fn find_close_colony_matches_the_original() {
 }
 
 const SETTLER_UNIT: usize = 2;
+const REGION_COUNT: usize = 16;
+const CENSUS_SPREAD_COUNT: usize = 3;
 const HEADER_TURN_COUNTER_OFFSET: usize = 14;
 const NATION_FOUNDED_OFFSET: usize = 70;
 
@@ -1026,6 +1028,9 @@ const SETTLERS: [(u8, i8); 13] = [
     (19, 27),
 ];
 
+/// Gives `visit` each settler case: what the oracle reads for it, the game it describes, its
+/// nation, its body of land, and which standing the nation has.
+///
 /// Each settler of each nation, on squares near colonies and far from them, with no colony
 /// on the map, some and all six, for no body of land, bodies with and without a colony of
 /// the nation, and the request for ports; for each standing of the nation; and for a count
@@ -1034,16 +1039,13 @@ const SETTLERS: [(u8, i8); 13] = [
 /// Left out: counts of turns whose difference does not fit 16 bits, which wraps in the 1995
 /// program and not in the oracle's wider `int`; and a leader whose expansion is 4, for whom
 /// `build_another_colony` divides by nought.
-#[test]
-fn unit_build_factor_matches_the_original() {
+fn for_each_settler_case(mut visit: impl FnMut(&[u8], Game, i16, i16, usize)) {
     const OWNERS: [u8; LISTED_PLACE_COUNT] = [0, 1, 0, 2, 1, 0];
     const COUNTS: [i16; 3] = [0, 3, 6];
-    const SQUARES: [(u8, u8); 4] = [(1, 1), (6, 5), (0, 0), (7, 7)];
+    const SQUARES: [(u8, u8); 5] = [(1, 1), (6, 5), (0, 0), (7, 7), (4, 5)];
     const LANDS: [i16; 4] = [-1, 1, 3, -2];
     const TURNS_AND_FOUNDED: [(i16, i16); 2] = [(100, 20), (5, 300)];
 
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
     for count in COUNTS {
         for (x, y) in SQUARES {
             for nation in 0..4i16 {
@@ -1062,20 +1064,20 @@ fn unit_build_factor_matches_the_original() {
                         let standings = standing_of_each_power(nation, standing_of_nation);
                         for (turn_counter, founded) in TURNS_AND_FOUNDED {
                             for (kind, specialty) in SETTLERS {
-                                oracle_input.extend(nearest_case.oracle_input());
-                                oracle_input.extend([kind, specialty as u8]);
-                                extend_with_i16s(&mut oracle_input, &[turn_counter, founded]);
-                                oracle_input.extend(standings.map(|power| power.colony_count));
-                                oracle_input.extend(standings.map(|power| power.population));
-                                oracle_input.extend(standings.map(|power| power.cargo_capacity));
-                                oracle_input
+                                let mut case_input = nearest_case.oracle_input();
+                                case_input.extend([kind, specialty as u8]);
+                                extend_with_i16s(&mut case_input, &[turn_counter, founded]);
+                                case_input.extend(standings.map(|power| power.colony_count));
+                                case_input.extend(standings.map(|power| power.population));
+                                case_input.extend(standings.map(|power| power.cargo_capacity));
+                                case_input
                                     .extend(standings.map(|power| power.colonies_with_room as u8));
                                 extend_with_i16s(
-                                    &mut oracle_input,
+                                    &mut case_input,
                                     &standings.map(|power| power.average_colony_size),
                                 );
                                 for power in standings {
-                                    oracle_input.extend([0, power.expansion as u8, 0, 0]);
+                                    case_input.extend([0, power.expansion as u8, 0, 0]);
                                 }
 
                                 let mut game = nearest_case.game();
@@ -1111,13 +1113,7 @@ fn unit_build_factor_matches_the_original() {
                                     .map(|power| LeaderTraits([0, power.expansion as u8, 0, 0]));
                                 game.current.colony_requested = NOT_SET;
 
-                                let points =
-                                    unit_build_factor(&mut game, nation, SETTLER_UNIT as i16, land);
-
-                                extend_with_i16s(
-                                    &mut ported_results,
-                                    &[points, game.nearest_distance, game.current.colony_requested],
-                                );
+                                visit(&case_input, game, nation, land, standing_of_nation);
                             }
                         }
                     }
@@ -1125,7 +1121,74 @@ fn unit_build_factor_matches_the_original() {
             }
         }
     }
+}
+
+#[test]
+fn unit_build_factor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for_each_settler_case(|case_input, mut game, nation, land, _| {
+        oracle_input.extend(case_input);
+        let points = unit_build_factor(&mut game, nation, SETTLER_UNIT as i16, land);
+        extend_with_i16s(
+            &mut ported_results,
+            &[points, game.nearest_distance, game.current.colony_requested],
+        );
+    });
     assert_matches_original("unit_build_factor", &oracle_input, &ported_results);
+}
+
+/// A census of the bodies of land that differs with `spread`: bodies with no place, with
+/// only settlements, with only another nation's colonies and with more places than room.
+fn region_census(spread: usize) -> RegionCensus {
+    const SIZES: [i16; REGION_COUNT] = [
+        0, 11, 12, 13, 23, 24, 25, 36, 48, 120, 1200, -1, -12, -13, 35, 60,
+    ];
+    RegionCensus {
+        sizes: SIZES,
+        settlement_counts: std::array::from_fn(|region| ((region + spread) % 4) as u8),
+        colony_counts: std::array::from_fn(|nation| {
+            std::array::from_fn(|region| {
+                let has_colonies = (region / 2 + nation + spread).is_multiple_of(5);
+                if has_colonies {
+                    (1 + nation + spread) as u8
+                } else {
+                    0
+                }
+            })
+        }),
+        ..RegionCensus::BLANK
+    }
+}
+
+fn extend_with_census(bytes: &mut Vec<u8>, census: &RegionCensus) {
+    extend_with_i16s(bytes, &census.sizes);
+    bytes.extend(census.settlement_counts);
+    bytes.extend(census.colony_counts.as_flattened());
+}
+
+/// The settler cases of `unit_build_factor`, whose unit stands on land of the first body,
+/// on land of the fourth whose column and row exchanged are ocean, on ocean and on the
+/// map's border; each with a census of the bodies of land that changes
+/// with the standing of the nation. The body of land a settler case names is not used: the
+/// routine takes the one under the unit.
+///
+/// Left out: what the settler cases leave out.
+#[test]
+fn unit_build_another_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for_each_settler_case(|case_input, mut game, nation, _, variant| {
+        game.regions = region_census(variant % CENSUS_SPREAD_COUNT);
+        oracle_input.extend(case_input);
+        extend_with_census(&mut oracle_input, &game.regions);
+        let wish = unit_build_another(&mut game, nation, SETTLER_UNIT as i16);
+        extend_with_i16s(
+            &mut ported_results,
+            &[wish, game.nearest_distance, game.current.colony_requested],
+        );
+    });
+    assert_matches_original("unit_build_another", &oracle_input, &ported_results);
 }
 
 /// Settlements of four tribes, asked for with no nation, each of three of them, a tribe
@@ -2127,35 +2190,13 @@ fn ocean_tile_yield_matches_the_original() {
 /// the original reads from outside its tables.
 #[test]
 fn region_build_factor_matches_the_original() {
-    const REGION_COUNT: usize = 16;
-    const SIZES: [i16; REGION_COUNT] = [
-        0, 11, 12, 13, 23, 24, 25, 36, 48, 120, 1200, -1, -12, -13, 35, 60,
-    ];
-    const SPREAD_COUNT: usize = 3;
-
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
-    for spread in 0..SPREAD_COUNT {
-        let census = RegionCensus {
-            sizes: SIZES,
-            settlement_counts: std::array::from_fn(|region| ((region + spread) % 4) as u8),
-            colony_counts: std::array::from_fn(|nation| {
-                std::array::from_fn(|region| {
-                    let has_colonies = (region / 2 + nation + spread).is_multiple_of(5);
-                    if has_colonies {
-                        (1 + nation + spread) as u8
-                    } else {
-                        0
-                    }
-                })
-            }),
-            ..RegionCensus::BLANK
-        };
+    for spread in 0..CENSUS_SPREAD_COUNT {
+        let census = region_census(spread);
         for nation in 0..EUROPEAN_NATION_COUNT as i16 {
             for region in [-5, -1].into_iter().chain(0..REGION_COUNT as i16) {
-                extend_with_i16s(&mut oracle_input, &census.sizes);
-                oracle_input.extend(census.settlement_counts);
-                oracle_input.extend(census.colony_counts.as_flattened());
+                extend_with_census(&mut oracle_input, &census);
                 extend_with_i16s(&mut oracle_input, &[nation, region]);
                 extend_with_i16s(
                     &mut ported_results,

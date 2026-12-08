@@ -3,8 +3,10 @@
 use crate::arithmetic::{max_int_1028_e350, min_int_1028_e376};
 use crate::colonist::{any_spec, CONVERT};
 use crate::game::Game;
+use crate::map_planes::land_region_at;
 use crate::nation::european_power;
 use crate::nearest::find_close_colony;
+use crate::regions::region_build_factor;
 use crate::unit::{Unit, UnitKind};
 use crate::unit_facts::unit_record;
 
@@ -125,4 +127,16 @@ pub fn unit_build_factor(game: &mut Game, nation: i16, unit_index: i16, land: i1
         points = points.wrapping_add(turns_since_founding >> TURNS_FOR_EACH_POINT_SHIFT);
     }
     min_int_1028_e376(0, points)
+}
+
+/// The original's `unit_build_another`: how much a power's computer player wants a unit to
+/// found another colony where it stands: the power's wish for another colony, what the
+/// body of land under the unit invites, and what the unit itself loses. Never below nought.
+pub fn unit_build_another(game: &mut Game, nation: i16, unit_index: i16) -> i16 {
+    let unit = *unit_record(game, unit_index);
+    let land = land_region_at(game, i16::from(unit.x()), i16::from(unit.y()));
+    let wish = build_another_colony(game, nation)
+        .wrapping_add(region_build_factor(&game.regions, nation, land))
+        .wrapping_add(unit_build_factor(game, nation, unit_index, land));
+    max_int_1028_e350(0, wish)
 }

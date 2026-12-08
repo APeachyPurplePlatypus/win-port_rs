@@ -1,6 +1,7 @@
 //! The routines that do nothing come back, in the original as here. They change nothing and
 //! answer nothing, so there is nothing else to compare.
 
+use colonization_rules::game::Game;
 use colonization_rules::placeholders::{
     empty_1008_1572, empty_1008_4bec, empty_1008_b346, empty_1008_b354, empty_1010_a7b9,
     empty_1010_bdc0, empty_1010_bdce, empty_1010_bddc, empty_1010_bdf8, empty_1010_be06,
@@ -17,7 +18,8 @@ use colonization_rules::placeholders::{
     empty_1040_8505, empty_1040_a184, empty_1048_3a13, empty_1048_3a21, empty_1048_4ee9,
     empty_1048_5705, empty_1048_5713, empty_1048_5721, empty_1048_572f, empty_1048_5fd7,
     empty_1048_772d, empty_1048_773b, empty_1048_7749, empty_1048_d47d, empty_1050_6f21,
-    empty_1060_08c1, europe_select_unit, mini_win_change_scale, move_cursor, scale_pair_by_4,
+    empty_1060_08c1, europe_select_unit, mini_win_change_scale, mode_dispatch, move_cursor,
+    scale_pair_by_4,
 };
 use original_check::assert_matches_original;
 
@@ -177,6 +179,23 @@ fn routines_given_nothing_come_back() {
     assert_original_comes_back("empty_1050_6f21");
     empty_1060_08c1();
     assert_original_comes_back("empty_1060_08c1");
+}
+
+/// Every mode a byte can hold: the three that have a routine and all that have none.
+#[test]
+fn mode_dispatch_comes_back() {
+    const NOT_USED: i16 = 0;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for colony_mode in 0..=u8::MAX {
+        oracle_input.extend(i16::from(colony_mode).to_le_bytes());
+        oracle_input.extend(NOT_USED.to_le_bytes());
+        let mut game = Game::blank();
+        game.colony_mode = colony_mode;
+        mode_dispatch(&game);
+        ported_results.extend(CAME_BACK);
+    }
+    assert_matches_original("mode_dispatch", &oracle_input, &ported_results);
 }
 
 #[test]
