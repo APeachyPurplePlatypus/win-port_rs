@@ -16,13 +16,14 @@ defaults:
 
 jobs:
   compare-with-original:
-    # The full check: every ported routine against the original C routine. It needs a C
-    # compiler that can build 32-bit programs, which the Linux runner has once gcc-multilib is in.
+    # The full check: every ported routine against the original routine. It needs a C and a
+    # C++ compiler that can build 32-bit programs, which the Linux runner has once
+    # gcc-multilib and g++-multilib are in.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install the 32-bit C compiler support
-        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Install the 32-bit C and C++ compiler support
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib g++-multilib
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - name: Formatting

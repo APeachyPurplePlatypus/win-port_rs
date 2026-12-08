@@ -5,9 +5,13 @@
 //! routines to link for it, one name a line. Adding a group means adding those two files and
 //! nothing else: this script finds every group, links the routines they list, and writes the
 //! table the oracle looks runners up in.
+//!
+//! A group whose routines include some that only a C++ compiler builds (those that reach into
+//! the base of a window object) lists them in `oracle/groups/NAME.cxx_routines` instead.
 
 use std::collections::BTreeSet;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -49,6 +53,17 @@ fn main() {
         let original = find_original_routine(&repository_root, &routine);
         println!("cargo:rerun-if-changed={}", original.display());
         sources.push(c_source_of(&original, &output_directory));
+    }
+
+    println!("cargo:rerun-if-env-changed=CXX");
+    for routine in cxx_routines_listed_by(&group_names) {
+        let original = find_original_routine(&repository_root, &routine);
+        println!("cargo:rerun-if-changed={}", original.display());
+        sources.push(compile_cxx_routine(
+            &repository_root,
+            &original,
+            &output_directory,
+        ));
     }
 
     let oracle_program = output_directory.join("oracle");
@@ -98,15 +113,32 @@ fn routines_listed_by(group_names: &[String]) -> BTreeSet<String> {
                 list.display()
             )
         });
-        routines.extend(
-            listed
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(String::from),
-        );
+        routines.extend(names_listed_in(&listed));
     }
     routines
+}
+
+/// Every original routine the groups list as needing the C++ compiler. A group need not
+/// have such a list.
+fn cxx_routines_listed_by(group_names: &[String]) -> BTreeSet<String> {
+    let mut routines = BTreeSet::new();
+    for group_name in group_names {
+        let list = Path::new(GROUPS_DIRECTORY).join(format!("{group_name}.cxx_routines"));
+        if !list.exists() {
+            continue;
+        }
+        let listed = fs::read_to_string(&list)
+            .unwrap_or_else(|error| panic!("could not read {}: {error}", list.display()));
+        routines.extend(names_listed_in(&listed));
+    }
+    routines
+}
+
+fn names_listed_in(list: &str) -> impl Iterator<Item = String> + '_ {
+    list.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(String::from)
 }
 
 fn find_original_routine(repository_root: &Path, routine: &str) -> PathBuf {
@@ -193,21 +225,68 @@ fn defines_global(c_source: &str, global: &str) -> bool {
     })
 }
 
+/// What the C and the C++ compiler are both given.
+fn shared_compiler_options(repository_root: &Path) -> Vec<OsString> {
+    let include_directory = repository_root.join("include");
+    let mut options: Vec<OsString> = [
+        // The game's records have their 1995 sizes only in a 32-bit build.
+        "-m32",
+        "-O0",
+        "-w",
+        // The shared header names Windows calling conventions these compilers do not have.
+        "-D__stdcall=",
+        "-D__cdecl=",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    for directory in [
+        PathBuf::from(ORACLE_DIRECTORY),
+        include_directory.join("gen"),
+        include_directory,
+    ] {
+        options.push("-I".into());
+        options.push(directory.into());
+    }
+    options
+}
+
+/// Compiles an original routine that only a C++ compiler builds, and gives the object file
+/// to link into the oracle.
+fn compile_cxx_routine(
+    repository_root: &Path,
+    original: &Path,
+    output_directory: &Path,
+) -> PathBuf {
+    let compiler = env::var("CXX").unwrap_or_else(|_| "c++".to_string());
+    let object = output_directory
+        .join(original.file_stem().expect("a file name"))
+        .with_extension("o");
+    let status = Command::new(&compiler)
+        .args(["-x", "c++", "-std=gnu++03"])
+        // The oracle is linked as a C program, which has no C++ runtime to call.
+        .args(["-fno-exceptions", "-fno-rtti"])
+        .args(shared_compiler_options(repository_root))
+        .arg("-c")
+        .arg(original)
+        .arg("-o")
+        .arg(&object)
+        .status()
+        .unwrap_or_else(|error| panic!("could not start the C++ compiler `{compiler}`: {error}"));
+    assert!(
+        status.success(),
+        "`{compiler} -m32` could not build {} ({status}). The comparison with the original \
+         needs a C++ compiler that can build 32-bit objects; set CXX to one.",
+        original.display()
+    );
+    object
+}
+
 fn compile_oracle(repository_root: &Path, sources: &[PathBuf], oracle_program: &Path) {
     let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_string());
-    let include_directory = repository_root.join("include");
     let status = Command::new(&compiler)
-        // The game's records have their 1995 sizes only in a 32-bit build.
-        .arg("-m32")
-        .args(["-std=gnu99", "-O0", "-w"])
-        // The shared header names Windows calling conventions this compiler does not have.
-        .args(["-D__stdcall=", "-D__cdecl="])
-        .arg("-I")
-        .arg(ORACLE_DIRECTORY)
-        .arg("-I")
-        .arg(include_directory.join("gen"))
-        .arg("-I")
-        .arg(&include_directory)
+        .arg("-std=gnu99")
+        .args(shared_compiler_options(repository_root))
         .args(sources)
         .args(global_alias_options(repository_root))
         .arg("-o")

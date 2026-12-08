@@ -6,7 +6,9 @@
  *
  * A group is one file in groups/ with a list beside it (NAME.routines) of the original
  * routines it needs. It defines its runners and exports them as NAME_runners and
- * NAME_runner_count; the build script finds every group and links them all.
+ * NAME_runner_count; the build script finds every group and links them all. An original
+ * routine that only a C++ compiler builds, because it reaches into the base of a window
+ * object, is listed in NAME.cxx_routines instead; a runner calls it as it calls any other.
  *
  * `int` is 32 bits here and was 16 in the 1995 program. Cases must keep every intermediate
  * value inside 16 bits, where the two agree.

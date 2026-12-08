@@ -100,6 +100,7 @@ fn grport_get_win_matches_the_original() {
             width: 640,
             height: 480,
             window: WindowRef(window),
+            ..Port::default()
         };
         oracle_input.extend(port.width.to_le_bytes());
         oracle_input.extend(port.height.to_le_bytes());
