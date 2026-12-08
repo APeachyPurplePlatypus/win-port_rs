@@ -86,7 +86,70 @@ static void run_rect_width_1060_63b5_cases(void) { run_area_cases(rect_width_106
 static void run_rect_width_1060_8865_cases(void) { run_area_cases(rect_width_1060_8865); }
 static void run_rect_width_1060_ae90_cases(void) { run_area_cases(rect_width_1060_ae90); }
 
+#define PICTURE_BYTES 32
+
+/* These take the picture, or the thing, that the area starts.
+ * case and answer: as for the routines that take the area */
+static void run_bounds_cases(int (*measure)(void *))
+{
+    union {
+        unsigned char picture[PICTURE_BYTES];
+        i16 edges[4];
+    } given;
+
+    __builtin_memset(&given, 0, sizeof given);
+    while (read_exactly(given.edges, sizeof given.edges))
+        write_i16(measure(&given));
+}
+
+static int rect_width_1010_2b62_of(void *picture) { return rect_width_1010_2b62(picture); }
+static void run_rect_width_1010_2b62_cases(void) { run_bounds_cases(rect_width_1010_2b62_of); }
+static int rect_width_1020_ace9_of(void *picture) { return rect_width_1020_ace9(picture); }
+static void run_rect_width_1020_ace9_cases(void) { run_bounds_cases(rect_width_1020_ace9_of); }
+static int rect_width_1038_87fa_of(void *picture) { return rect_width_1038_87fa(picture); }
+static void run_rect_width_1038_87fa_cases(void) { run_bounds_cases(rect_width_1038_87fa_of); }
+static int rect_width_1050_841c_of(void *picture) { return rect_width_1050_841c(picture); }
+static void run_rect_width_1050_841c_cases(void) { run_bounds_cases(rect_width_1050_841c_of); }
+extern int rect_width_1060_88e7(void *bounds);
+static void run_rect_width_1060_88e7_cases(void) { run_bounds_cases(rect_width_1060_88e7); }
+static int rect_height_1010_2b81_of(void *picture) { return rect_height_1010_2b81(picture); }
+static void run_rect_height_1010_2b81_cases(void) { run_bounds_cases(rect_height_1010_2b81_of); }
+static int rect_height_1020_ad08_of(void *picture) { return rect_height_1020_ad08(picture); }
+static void run_rect_height_1020_ad08_cases(void) { run_bounds_cases(rect_height_1020_ad08_of); }
+static int rect_height_1050_83da_of(void *picture) { return rect_height_1050_83da(picture); }
+static void run_rect_height_1050_83da_cases(void) { run_bounds_cases(rect_height_1050_83da_of); }
+extern int rect_height_1060_8906(void *bounds);
+static void run_rect_height_1060_8906_cases(void) { run_bounds_cases(rect_height_1060_8906); }
+
+extern int rect_is_empty(RECT *area);
+
+/* case: the area's four edges (16-bit each)
+ * answer: the routine's result (one byte) */
+static void run_rect_is_empty_cases(void)
+{
+    i16 edges[4];
+    RECT area;
+
+    while (read_exactly(edges, sizeof edges)) {
+        area.left = edges[0];
+        area.top = edges[1];
+        area.right = edges[2];
+        area.bottom = edges[3];
+        write_truth(rect_is_empty(&area));
+    }
+}
+
 const struct oracle_runner screen_area_runners[] = {
+    { "rect_width_1010_2b62", run_rect_width_1010_2b62_cases },
+    { "rect_width_1020_ace9", run_rect_width_1020_ace9_cases },
+    { "rect_width_1038_87fa", run_rect_width_1038_87fa_cases },
+    { "rect_width_1050_841c", run_rect_width_1050_841c_cases },
+    { "rect_width_1060_88e7", run_rect_width_1060_88e7_cases },
+    { "rect_height_1010_2b81", run_rect_height_1010_2b81_cases },
+    { "rect_height_1020_ad08", run_rect_height_1020_ad08_cases },
+    { "rect_height_1050_83da", run_rect_height_1050_83da_cases },
+    { "rect_height_1060_8906", run_rect_height_1060_8906_cases },
+    { "rect_is_empty", run_rect_is_empty_cases },
     { "rect_height_1008_d5ee", run_rect_height_1008_d5ee_cases },
     { "rect_height_1010_2ec7", run_rect_height_1010_2ec7_cases },
     { "rect_height_1010_ed8b", run_rect_height_1010_ed8b_cases },

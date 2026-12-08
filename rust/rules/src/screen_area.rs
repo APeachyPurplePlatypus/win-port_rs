@@ -186,6 +186,66 @@ pub fn rect_height_1060_aeaf(area: &Rect) -> i16 {
     area.height()
 }
 
+/// The original's `rect_width_1010_2b62`: how far the right edge is from the left in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_width_1010_2b62(bounds: &Rect) -> i16 {
+    bounds.width()
+}
+
+/// The original's `rect_width_1020_ace9`: how far the right edge is from the left in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_width_1020_ace9(bounds: &Rect) -> i16 {
+    bounds.width()
+}
+
+/// The original's `rect_width_1038_87fa`: how far the right edge is from the left in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_width_1038_87fa(bounds: &Rect) -> i16 {
+    bounds.width()
+}
+
+/// The original's `rect_width_1050_841c`: how far the right edge is from the left in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_width_1050_841c(bounds: &Rect) -> i16 {
+    bounds.width()
+}
+
+/// The original's `rect_width_1060_88e7`: how far the right edge is from the left in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_width_1060_88e7(bounds: &Rect) -> i16 {
+    bounds.width()
+}
+
+/// The original's `rect_height_1010_2b81`: how far the bottom edge is from the top in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_height_1010_2b81(bounds: &Rect) -> i16 {
+    bounds.height()
+}
+
+/// The original's `rect_height_1020_ad08`: how far the bottom edge is from the top in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_height_1020_ad08(bounds: &Rect) -> i16 {
+    bounds.height()
+}
+
+/// The original's `rect_height_1050_83da`: how far the bottom edge is from the top in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_height_1050_83da(bounds: &Rect) -> i16 {
+    bounds.height()
+}
+
+/// The original's `rect_height_1060_8906`: how far the bottom edge is from the top in the
+/// bounds that a picture, or whatever else the original is handed, starts with.
+pub fn rect_height_1060_8906(bounds: &Rect) -> i16 {
+    bounds.height()
+}
+
+/// The original's `rect_is_empty`: whether an area's far edges are at or before its near
+/// ones, either way. The distances are worked out in 16 bits.
+pub fn rect_is_empty(area: &Rect) -> bool {
+    area.width() <= 0 || area.height() <= 0
+}
+
 /// The original's `inShipyard`: whether a point of the colony screen is inside the
 /// shipyard's part of it, edges excluded.
 pub fn in_shipyard(x: i16, y: i16) -> bool {
