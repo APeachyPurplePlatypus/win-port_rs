@@ -10,6 +10,13 @@ pub const LEVEL_OFFSET: usize = 2;
 pub const LAND_SALES_OFFSET: usize = 5;
 /// One byte per nation: the tribe's treaty with it.
 pub const TREATIES_OFFSET: usize = 58;
+const MUSKETS_OFFSET: usize = 7;
+const HORSE_HERDS_OFFSET: usize = 8;
+const HORSES_OFFSET: usize = 10;
+const SILVER_BASE_OFFSET: usize = 12;
+const GOODS_DRIFT_OFFSET: usize = 14;
+const GOODS_DRIFT_ENTRY_BYTES: usize = 2;
+const GOODS_DRIFT_COUNT: usize = 16;
 const ANGER_OFFSET: usize = 70;
 const ANGER_ENTRY_BYTES: usize = 2;
 
@@ -32,6 +39,40 @@ impl AsMut<[u8]> for Tribe {
 
 impl Tribe {
     pub const BLANK: Tribe = Tribe([0; TRIBE_RECORD_BYTES]);
+
+    pub fn level(&self) -> u8 {
+        self.0[LEVEL_OFFSET]
+    }
+
+    pub fn muskets(&self) -> i8 {
+        self.0[MUSKETS_OFFSET] as i8
+    }
+
+    pub fn horse_herds(&self) -> i8 {
+        self.0[HORSE_HERDS_OFFSET] as i8
+    }
+
+    pub fn horses(&self) -> i16 {
+        self.i16_at(HORSES_OFFSET)
+    }
+
+    pub fn silver_base(&self) -> i16 {
+        self.i16_at(SILVER_BASE_OFFSET)
+    }
+
+    /// How the tribe's trade in a kind of goods has drifted: above nought when it has
+    /// plenty.
+    pub fn goods_drift(&self, goods: usize) -> i16 {
+        assert!(
+            goods < GOODS_DRIFT_COUNT,
+            "the tribe has no drift for goods {goods}"
+        );
+        self.i16_at(GOODS_DRIFT_OFFSET + goods * GOODS_DRIFT_ENTRY_BYTES)
+    }
+
+    fn i16_at(&self, offset: usize) -> i16 {
+        i16::from_le_bytes([self.0[offset], self.0[offset + 1]])
+    }
 }
 
 pub type TribeTable = [Tribe; TRIBE_COUNT];

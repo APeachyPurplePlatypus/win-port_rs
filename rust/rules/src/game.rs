@@ -28,6 +28,7 @@ use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_N
 use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
+use crate::native_trade::VillagePrices;
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
 use crate::production_row::ProductionRow;
 use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
@@ -52,6 +53,7 @@ pub const FOUNDING_WORD_COUNT: usize = 6;
 pub const FEATURE_WORD_COUNT: usize = 5;
 pub const SITE_KIND_COUNT: usize = 16;
 pub const SITE_COUNT: usize = 15;
+pub const GOODS_NAME_WORD_COUNT: usize = 20;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
@@ -263,6 +265,13 @@ pub struct Game {
     pub is_loaded: bool,
     pub is_super_window_open: bool,
     pub is_game_disc_in_drive: bool,
+    pub village_prices: VillagePrices,
+    /// How many settlements each tribe has.
+    pub tribe_settlement_counts: [u8; TRIBE_COUNT],
+    /// The number of the stored text that names each kind of goods.
+    pub goods_name_words: [i16; GOODS_NAME_WORD_COUNT],
+    /// The options of the debug menu, one bit each.
+    pub debug_options: i16,
     pub colony_mode: u8,
     /// A mark `flag_4bee_set` raises and nothing in the 1995 program reads.
     pub is_mark_4bee_raised: bool,
@@ -376,6 +385,10 @@ impl Game {
             is_loaded: false,
             is_super_window_open: false,
             is_game_disc_in_drive: false,
+            village_prices: VillagePrices::NONE,
+            tribe_settlement_counts: [0; TRIBE_COUNT],
+            goods_name_words: [0; GOODS_NAME_WORD_COUNT],
+            debug_options: 0,
             colony_mode: 0,
             is_mark_4bee_raised: false,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],

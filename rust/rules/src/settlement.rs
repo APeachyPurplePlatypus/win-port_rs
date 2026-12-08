@@ -56,6 +56,14 @@ impl Settlement {
         self.0[FLAGS_OFFSET] |= LOST_A_UNIT_FLAG;
     }
 
+    pub fn size(&self) -> u8 {
+        self.0[SIZE_OFFSET]
+    }
+
+    pub fn is_capital(&self) -> bool {
+        self.0[FLAGS_OFFSET] & CAPITAL_FLAG != 0
+    }
+
     /// The nation number of the tribe that owns the settlement.
     pub fn owner(&self) -> u8 {
         self.0[OWNER_OFFSET]
