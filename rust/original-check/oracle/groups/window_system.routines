@@ -205,6 +205,9 @@ FreezeMenus
 Popup_edit_y_size
 Popup_button_y_size
 Popup_button_x_size
+ctl_move
+MSSetSBValue
+eventwin_set_menu
 Popup_item_y_size
 Popup_item
 Popup_find_item

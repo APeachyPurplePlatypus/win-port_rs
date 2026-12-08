@@ -5,7 +5,7 @@ use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::host::{Handlers, WindowSystem};
 use crate::screen_area::Rect;
-use crate::window_ref::{EventWindow, Screen};
+use crate::window_ref::{get_win_1060_ab6e, EventWindow, Screen};
 use crate::window_system::{scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d};
 
 /// The part of a window object that holds its controls.
@@ -268,6 +268,19 @@ pub fn set_hpage(
     if range_is_at_least(scroll_get_range_ex_1060_adea(system, screen), page) {
         window.horizontal_page = page;
     }
+}
+
+/// The original's `eventwin_set_menu`: gives a window object's window a menu, and notes
+/// where the menu's object is.
+pub fn eventwin_set_menu(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    window: &mut EventWindow,
+    menu_object: FarPointer,
+    menu: &Menu,
+) {
+    system.set_window_menu(get_win_1060_ab6e(screen), get_w_0(menu));
+    window.menu = menu_object;
 }
 
 /// The original's `set_vpage`: sets how far a click beside the thumb of the window's

@@ -3,6 +3,7 @@
 
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
+use crate::host::WindowSystem;
 use crate::screen_area::Rect;
 use crate::window_ref::WindowRef;
 
@@ -42,6 +43,8 @@ pub struct ImageButton {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollBar {
     pub on_change: Handler,
+    /// The place the bar's thumb shows.
+    pub place: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -232,4 +235,21 @@ pub fn radio_count_1060_ac99(radios: &RadioSet) -> i16 {
 /// The original's `checkbox_disable`: makes a check box one that cannot be changed.
 pub fn checkbox_disable(check: &mut CheckBox) {
     check.enabled = 0;
+}
+
+/// The original's `ctl_move`: moves a control's own window, keeping its size.
+pub fn ctl_move(system: &mut impl WindowSystem, control: &Control, x: i16, y: i16) {
+    system.move_control(control.system_window, x, y);
+}
+
+/// The original's `MSSetSBValue`: notes the place a scroll bar's thumb shows, and has the
+/// system show it there.
+pub fn msset_sbvalue(
+    system: &mut impl WindowSystem,
+    control: &Control,
+    bar: &mut ScrollBar,
+    place: i16,
+) {
+    bar.place = place;
+    system.set_scroll_bar_place(control.system_window, place);
 }

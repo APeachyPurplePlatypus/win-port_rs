@@ -63,6 +63,9 @@ enum system_call {
     COPY_ONTO_SCREEN,
     FOCUS_AT_OR_AFTER,
     HANDLER_CALLED,
+    SET_SCROLL_BAR_PLACE,
+    MOVE_CONTROL,
+    SET_WINDOW_MENU,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -288,6 +291,28 @@ __attribute__((weak)) void scroll_set_range(int handle, int least, int greatest)
     note->numbers[0] = handle;
     note->numbers[1] = least;
     note->numbers[2] = greatest;
+}
+
+__attribute__((weak)) void scroll_set_pos(int handle, int place)
+{
+    struct noted_call *note = note_call(SET_SCROLL_BAR_PLACE, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = place;
+}
+
+__attribute__((weak)) void move_hwnd_keeping_size(unsigned handle, int x, int y)
+{
+    struct noted_call *note = note_call(MOVE_CONTROL, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = x;
+    note->numbers[2] = y;
+}
+
+__attribute__((weak)) void win_set_menu(MSWin *window, unsigned menu_handle)
+{
+    note_call(SET_WINDOW_MENU, window)->numbers[0] = menu_handle;
 }
 
 __attribute__((weak)) void *MSDisposeWindow(MSWin *window)
@@ -533,6 +558,39 @@ static void write_system_answer(long result)
     GIVING_NOTHING_RUNNER(routine, &menu, (long)given.long_number, given.title)
 #define CONTROL_TWO_NUMBERS_RUNNER(routine) \
     GIVING_NOTHING_RUNNER(routine, &control, given.numbers[0], given.numbers[1])
+#define CONTROL_PLACE_RUNNER(routine) CONTROL_TWO_NUMBERS_RUNNER(routine)
+/* As a system case, for a scroll bar whose handle is the case's handle; what the routine
+ * gives is the place the bar's thumb shows afterwards. */
+#define SCROLL_BAR_PLACE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static SScrollBar bar; \
+\
+        while (read_system_case()) { \
+            fill_with_pattern(&bar, sizeof bar, 52); \
+            bar.hwnd = given.handle; \
+            routine(&bar, given.numbers[0]); \
+            write_system_answer(bar.pos); \
+        } \
+    }
+/* As a system case, for a window object whose window is the case's window and the menu
+ * whose handle is the case's handle; what the routine gives is where the window's menu
+ * object is afterwards, MENU_OBJECT_MARK for the menu handed over. */
+#define MENU_OBJECT_MARK 0x4d4e5500
+#define EVENT_WINDOW_MENU_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static EventWin event_window; \
+\
+        while (read_system_case()) { \
+            fill_with_pattern(&event_window, sizeof event_window, 53); \
+            event_window.win = (void *)given.window; \
+            routine(&event_window, &menu); \
+            write_system_answer(event_window.menu == (void *)&menu \
+                                    ? MENU_OBJECT_MARK \
+                                    : (int)(far_ref)event_window.menu); \
+        } \
+    }
 #define GAME_WINDOW_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &game_window)
 #define GAME_WINDOW_AREA_RUNNER(routine) \
     GIVING_NOTHING_RUNNER(routine, &game_window, given.has_area ? &given_area : 0)
@@ -1563,6 +1621,9 @@ SILENT_RUNNER(FreezeMenus)
 POPUP_ANSWERING_RUNNER(Popup_edit_y_size)
 POPUP_ANSWERING_RUNNER(Popup_button_y_size)
 POPUP_TEXT_ANSWERING_RUNNER(Popup_button_x_size)
+CONTROL_PLACE_RUNNER(ctl_move)
+SCROLL_BAR_PLACE_RUNNER(MSSetSBValue)
+EVENT_WINDOW_MENU_RUNNER(eventwin_set_menu)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
 
@@ -1798,6 +1859,9 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_edit_y_size", run_Popup_edit_y_size_cases },
     { "Popup_button_y_size", run_Popup_button_y_size_cases },
     { "Popup_button_x_size", run_Popup_button_x_size_cases },
+    { "ctl_move", run_ctl_move_cases },
+    { "MSSetSBValue", run_MSSetSBValue_cases },
+    { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },

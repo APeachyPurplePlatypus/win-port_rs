@@ -236,7 +236,10 @@ fn each_setter_of_a_control_with_one_action_matches_the_original() {
             image_button_after(set_control_action_1060_6584, before, given)
         }),
         ("set_control_action_1060_6685", |before, given| {
-            let mut bar = ScrollBar { on_change: before };
+            let mut bar = ScrollBar {
+                on_change: before,
+                ..ScrollBar::default()
+            };
             set_control_action_1060_6685(&mut bar, given);
             bar.on_change
         }),

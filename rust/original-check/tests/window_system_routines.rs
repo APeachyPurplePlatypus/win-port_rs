@@ -3,7 +3,7 @@
 //! window, with the same values.
 
 use colonization_rules::child_window::MapWindow;
-use colonization_rules::control::{Button, Control};
+use colonization_rules::control::{ctl_move, msset_sbvalue, Button, Control, ScrollBar};
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::drawing::{Font, Port};
 use colonization_rules::event_table::Handler;
@@ -36,8 +36,8 @@ use colonization_rules::screen_windows::{
     colony_win_done, europe_win_done, ColonyWindow, EuropeWindow,
 };
 use colonization_rules::window_object::{
-    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, set_hpage, set_vpage,
-    ChildWindow, DialogWindow, GameWindow, Menu,
+    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, eventwin_set_menu,
+    set_hpage, set_vpage, ChildWindow, DialogWindow, GameWindow, Menu,
 };
 use colonization_rules::window_ref::{EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
@@ -94,6 +94,9 @@ enum SystemCall {
     CopyOntoScreen,
     FocusAtOrAfter,
     HandlerCalled,
+    SetScrollBarPlace,
+    MoveControl,
+    SetWindowMenu,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -357,6 +360,19 @@ impl WindowSystem for NotingSystem {
         self.note(SystemCall::SetScrollBarRange, WindowRef::NONE)
             .numbers = [control_window, least, greatest];
     }
+
+    fn set_scroll_bar_place(&mut self, control_window: i16, place: i16) {
+        self.note(SystemCall::SetScrollBarPlace, WindowRef::NONE)
+            .numbers = [control_window, place, 0];
+    }
+
+    fn move_control(&mut self, control_window: i16, x: i16, y: i16) {
+        self.note(SystemCall::MoveControl, WindowRef::NONE).numbers = [control_window, x, y];
+    }
+
+    fn set_window_menu(&mut self, window: WindowRef, menu: i16) {
+        self.note(SystemCall::SetWindowMenu, window).numbers[0] = menu;
+    }
 }
 
 impl Drawing for NotingSystem {
@@ -395,6 +411,9 @@ struct Objects {
     font: Font,
     list: ListWindow,
 }
+
+/// Matches `oracle/groups/window_system.c`: where a test's menu object is.
+const MENU_OBJECT_MARK: u32 = 0x4d4e_5500;
 
 /// What a routine may be given besides the object it works on.
 struct Given {
@@ -2240,7 +2259,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 200] = [
+const THUNKS: [(&str, Thunk); 203] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -3072,6 +3091,26 @@ const THUNKS: [(&str, Thunk); 200] = [
             &objects.font,
             given.title,
         ))
+    }),
+    ("ctl_move", |system, objects, given| {
+        ctl_move(system, &objects.control, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
+    ("MSSetSBValue", |system, objects, given| {
+        let mut bar = ScrollBar::default();
+        msset_sbvalue(system, &objects.control, &mut bar, given.numbers[0]);
+        number(bar.place)
+    }),
+    ("eventwin_set_menu", |system, objects, _| {
+        let mut window = EventWindow::default();
+        eventwin_set_menu(
+            system,
+            &objects.screen,
+            &mut window,
+            FarPointer(MENU_OBJECT_MARK),
+            &objects.menu,
+        );
+        number(window.menu.0 as i32)
     }),
 ];
 
