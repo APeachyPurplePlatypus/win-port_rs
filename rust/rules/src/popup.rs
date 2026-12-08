@@ -6,10 +6,19 @@ use crate::event_table::Handler;
 pub struct Popup {
     pub min_height: i16,
     pub columns: i16,
+    pub flags: i16,
     pub result: i16,
     pub width: i16,
     pub on_click: Handler,
     pub draw_sprite: Handler,
+}
+
+/// Set in a popup's flags for one that offers help.
+const HELP_FLAG: i16 = 0x80;
+
+/// The original's `Popup_help_me`: whether a popup offers help.
+pub fn popup_help_me(popup: &Popup) -> i16 {
+    i16::from(popup.flags & HELP_FLAG != 0)
 }
 
 /// The original's `Popup_set_columns`: sets how many columns a popup's list has.

@@ -101,6 +101,9 @@ static unsigned char calls_made;
 
 extern long ticks_to_report;
 
+/* The main window, which shift_key hands on unread. */
+__attribute__((weak)) MainWin g_main_win;
+
 static struct noted_call *note_call(enum system_call call, void *window)
 {
     static struct noted_call beyond_the_notes;
@@ -559,6 +562,7 @@ RIGHT_BUTTON_RUNNER(Screen_RButtonPressed)
 ANSWERING_RUNNER(is_ctrl_held)
 LIST_RUNNER(list_hide_items)
 ANSWERING_RUNNER(pump_messages_syskey)
+ANSWERING_RUNNER(shift_key)
 
 const struct oracle_runner window_system_runners[] = {
     { "win_disable_1010_e459", run_win_disable_1010_e459_cases },
@@ -719,6 +723,7 @@ const struct oracle_runner window_system_runners[] = {
     { "is_ctrl_held", run_is_ctrl_held_cases },
     { "list_hide_items", run_list_hide_items_cases },
     { "pump_messages_syskey", run_pump_messages_syskey_cases },
+    { "shift_key", run_shift_key_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

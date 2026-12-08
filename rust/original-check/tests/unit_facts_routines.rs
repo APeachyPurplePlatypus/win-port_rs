@@ -12,9 +12,11 @@
 use colonization_rules::colonist::{any_spec, colonist_icon};
 use colonization_rules::combat_strength::get_combat;
 use colonization_rules::game::Game;
+use colonization_rules::game_brains::GameBrains;
 use colonization_rules::record::Record;
 use colonization_rules::tribe_reach::tribe_radius;
 use colonization_rules::unit_facts::{cargo_holds_free, is_colonist, job_of_unit, move_rate};
+use colonization_rules::unit_turn::end_unit_turn;
 use original_check::{
     assert_matches_original, pattern_byte, NATION_PATTERN_SALT, TRIBE_PATTERN_SALT,
     UNIT_PATTERN_SALT,
@@ -192,6 +194,56 @@ fn move_rate_matches_the_original() {
     assert_unit_routine_matches("move_rate", &move_rate_cases(), |game, unit_index| {
         vec![move_rate(game, unit_index)]
     });
+}
+
+/// Move-rate cases thinned to every seventh, each with the unit selected, another unit
+/// selected and no unit selected, and with the turn's phase at nought and not.
+#[test]
+fn end_unit_turn_matches_the_original() {
+    const NO_UNIT_SELECTED: i16 = -1;
+    const PHASES: [i16; 3] = [0, 100, -1];
+
+    let patterned_game = game_with_patterned_tables();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (case_number, unit_case) in move_rate_cases().into_iter().step_by(7).enumerate() {
+        let unit_index = unit_case.unit_index;
+        let selected_units = [unit_index, unit_index.wrapping_add(1), NO_UNIT_SELECTED];
+        let selected_unit = selected_units[case_number % selected_units.len()];
+        let brains = GameBrains {
+            first_number: 11,
+            step: 12,
+            phase: PHASES[case_number / 3 % PHASES.len()],
+            awaiting_human: 14,
+            nation: 15,
+            unit_held: 16,
+        };
+        oracle_input.extend(unit_case.oracle_input());
+        oracle_input.extend(selected_unit.to_le_bytes());
+        extend_with_brains(&mut oracle_input, &brains);
+
+        let mut game = unit_case.game(&patterned_game);
+        game.header.set_selected_unit(selected_unit);
+        game.brains = brains;
+        end_unit_turn(&mut game, unit_index);
+        ported_results.push(game.units.records[unit_index as usize].moves_used());
+        extend_with_brains(&mut ported_results, &game.brains);
+    }
+    assert_matches_original("end_unit_turn", &oracle_input, &ported_results);
+}
+
+fn extend_with_brains(bytes: &mut Vec<u8>, brains: &GameBrains) {
+    extend_with_i16s(
+        bytes,
+        &[
+            brains.first_number,
+            brains.step,
+            brains.phase,
+            brains.awaiting_human,
+            brains.nation,
+            brains.unit_held,
+        ],
+    );
 }
 
 /// Every kind with every job byte.

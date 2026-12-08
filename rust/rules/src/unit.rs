@@ -165,6 +165,10 @@ impl Unit {
         self.0[MOVES_USED_OFFSET]
     }
 
+    pub fn set_moves_used(&mut self, thirds_of_a_move: u8) {
+        self.0[MOVES_USED_OFFSET] = thirds_of_a_move;
+    }
+
     pub fn orders(&self) -> Orders {
         Orders(self.0[ORDERS_OFFSET])
     }

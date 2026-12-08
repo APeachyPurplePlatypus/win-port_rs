@@ -1063,3 +1063,8 @@ pub fn list_hide_items(system: &mut impl WindowSystem, list: &ListWindow) {
 pub fn pump_messages_syskey(system: &mut impl WindowSystem) -> i16 {
     system.is_key_pressed(KEY_KIND_WAITING)
 }
+
+/// The original's `shift_key`: whether the shift key is down, asked for the main window.
+pub fn shift_key(system: &mut impl WindowSystem) -> i16 {
+    screen_shift_key_pressed(system)
+}
