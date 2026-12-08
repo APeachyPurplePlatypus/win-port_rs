@@ -25,16 +25,17 @@ pub struct GamePrefs {
 /// Panics when the search goes past the last placement the preferences have room for,
 /// which a count above that room lets it do.
 pub fn game_prefs_get_window(prefs: &GamePrefs, window: i16) -> Option<usize> {
-    for entry in 0..prefs.count.max(0) as usize {
-        assert!(
-            entry < MOST_PLACEMENTS,
-            "GamePrefs_GetWindow reads placement {entry} of {MOST_PLACEMENTS}"
-        );
-        if prefs.placements[entry].window == window {
-            return Some(entry);
-        }
-    }
-    None
+    let in_use = usize::try_from(prefs.count).unwrap_or(0);
+    let found = prefs
+        .placements
+        .iter()
+        .take(in_use)
+        .position(|placement| placement.window == window);
+    assert!(
+        found.is_some() || in_use <= MOST_PLACEMENTS,
+        "GamePrefs_GetWindow reads placement {MOST_PLACEMENTS} of {MOST_PLACEMENTS}"
+    );
+    found
 }
 
 /// The original's `GamePrefs_RegisterWindow`: adds a window's placement after those in

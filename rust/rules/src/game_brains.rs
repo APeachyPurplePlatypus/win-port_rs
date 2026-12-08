@@ -4,7 +4,6 @@
 use crate::arithmetic::max_int_1008_ce9c;
 use crate::current::set_europe;
 use crate::game::Game;
-use crate::market::GOODS_KIND_COUNT;
 use crate::nation::{Nation, EUROPEAN_NATION_COUNT, PRICES_OFFSET};
 use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::unit::{self, Unit};
@@ -55,9 +54,8 @@ pub fn game_brains_init(game: &mut Game) {
     if game.is_loaded {
         for nation in 0..EUROPEAN_NATION_COUNT {
             set_europe(game, i16::from(nation));
-            for goods in 0..GOODS_KIND_COUNT {
-                game.goods_values[usize::from(nation)][goods] = goods_value(game, goods);
-            }
+            game.goods_values[usize::from(nation)] =
+                std::array::from_fn(|goods| goods_value(game, goods));
         }
     }
     game.brains.awaiting_human = 0;
