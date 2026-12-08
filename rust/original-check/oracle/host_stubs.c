@@ -35,7 +35,7 @@ void srand_rtl(unsigned seed)
     generator_state = (unsigned short)seed;
 }
 
-long MSGetTicks_1040_aaa0(void)
+long MSGetTicks(void)
 {
     return ticks_to_report;
 }

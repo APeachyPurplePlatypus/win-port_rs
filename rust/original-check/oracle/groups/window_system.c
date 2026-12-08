@@ -1,0 +1,464 @@
+/* window_system.c -- oracle runners for the game's calls on the system's windows and on the
+ * events waiting for them.
+ *
+ * The system's routines are stood in for here: each stand-in notes that it was called and
+ * with what, and a runner writes those notes after what the original routine gives.
+ *
+ * Each runner reads fixed-size cases from standard input and writes a fixed-size answer for
+ * each; the layouts are written above the runners. See oracle_support.h.
+ */
+#include "oracle_support.h"
+#include "classes.h"
+
+typedef unsigned int far_ref;
+
+#define TITLE_BYTES 16
+#define NOTED_CALLS 2
+
+enum system_call {
+    DO_ALL_TASKS = 1,
+    DO_TASK,
+    FLUSH_INPUT,
+    WAIT_TICKS,
+    SHOW_WINDOW,
+    HIDE_WINDOW,
+    SET_FOCUS,
+    CENTER_WINDOW,
+    ENABLE_WINDOW,
+    SET_BACKGROUND,
+    SET_WINDOW_TITLE,
+    VALIDATE_RECT,
+    DISPOSE_WINDOW,
+};
+
+/* One call on the system: which, for which window, the numbers it was given, the title it
+ * was given, and the area it was given if it was given one. What a call is not given is
+ * nought. */
+struct noted_call {
+    unsigned char call;
+    far_ref window;
+    i16 numbers[2];
+    char title[TITLE_BYTES];
+    unsigned char has_area;
+    i16 edges[4];
+} __attribute__((packed));
+
+/* case: a window object's window (32-bit) and whether it takes no input (one byte); the
+ *       number, the title in TITLE_BYTES bytes ended by a zero byte, whether there is an
+ *       area (one byte) and the area's four edges (16-bit each) a routine may be given;
+ *       what the system gives back where it gives something back (32-bit) */
+struct system_case {
+    far_ref window;
+    signed char disabled;
+    i16 number;
+    char title[TITLE_BYTES];
+    unsigned char has_area;
+    i16 edges[4];
+    far_ref system_answer;
+} __attribute__((packed));
+
+static struct system_case given;
+static DialogWin window_object;
+static RECT given_area;
+static struct noted_call noted[NOTED_CALLS];
+static unsigned char calls_made;
+
+extern long ticks_to_report;
+
+static struct noted_call *note_call(enum system_call call, void *window)
+{
+    static struct noted_call beyond_the_notes;
+    struct noted_call *note = calls_made < NOTED_CALLS ? &noted[calls_made] : &beyond_the_notes;
+
+    calls_made++;
+    note->call = call;
+    note->window = (far_ref)window;
+    return note;
+}
+
+__attribute__((weak)) void MSDoAllTasks(void) { note_call(DO_ALL_TASKS, 0); }
+__attribute__((weak)) void MSFlushInput(void) { note_call(FLUSH_INPUT, 0); }
+__attribute__((weak)) void MSShowWindow(MSWin *window) { note_call(SHOW_WINDOW, window); }
+__attribute__((weak)) void MSHideWindow(MSWin *window) { note_call(HIDE_WINDOW, window); }
+__attribute__((weak)) void MSSetFocus(MSWin *window) { note_call(SET_FOCUS, window); }
+
+__attribute__((weak)) int MSDoTask(void)
+{
+    note_call(DO_TASK, 0);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) void MSWaitTicks(int ticks)
+{
+    note_call(WAIT_TICKS, 0)->numbers[0] = ticks;
+}
+
+__attribute__((weak)) void MSCenterWindow(MSWin *window, int dx, int dy)
+{
+    struct noted_call *note = note_call(CENTER_WINDOW, window);
+
+    note->numbers[0] = dx;
+    note->numbers[1] = dy;
+}
+
+__attribute__((weak)) void MSEnableWindow(void *window, int on)
+{
+    note_call(ENABLE_WINDOW, window)->numbers[0] = on;
+}
+
+__attribute__((weak)) void MSSetBackground(MSWin *window, char index)
+{
+    note_call(SET_BACKGROUND, window)->numbers[0] = (unsigned char)index;
+}
+
+__attribute__((weak)) void MSSetWinTitle(MSWin *window, const char *title)
+{
+    struct noted_call *note = note_call(SET_WINDOW_TITLE, window);
+    int position;
+
+    for (position = 0; position < TITLE_BYTES - 1 && title[position] != 0; position++)
+        note->title[position] = title[position];
+}
+
+__attribute__((weak)) void MSValidRect(MSWin *window, RECT *area)
+{
+    struct noted_call *note = note_call(VALIDATE_RECT, window);
+
+    if (area == 0)
+        return;
+    note->has_area = 1;
+    note->edges[0] = area->left;
+    note->edges[1] = area->top;
+    note->edges[2] = area->right;
+    note->edges[3] = area->bottom;
+}
+
+__attribute__((weak)) void *MSDisposeWindow(MSWin *window)
+{
+    note_call(DISPOSE_WINDOW, window);
+    return (void *)given.system_answer;
+}
+
+static int read_system_case(void)
+{
+    if (!read_exactly(&given, sizeof given))
+        return 0;
+    fill_with_pattern(&window_object, sizeof window_object, 35);
+    window_object.win = (void *)given.window;
+    window_object.disabled = given.disabled;
+    given_area.left = given.edges[0];
+    given_area.top = given.edges[1];
+    given_area.right = given.edges[2];
+    given_area.bottom = given.edges[3];
+    ticks_to_report = (long)given.system_answer;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
+}
+
+/* answer: what the routine gives (32-bit; nought where it gives nothing), the window
+ *         object's window (32-bit) and whether it takes no input (one byte) afterwards,
+ *         how many calls on the system were made (one byte), then the first NOTED_CALLS
+ *         of them */
+static void write_system_answer(long result)
+{
+    i32 result_given = (i32)result;
+    far_ref window = (far_ref)window_object.win;
+
+    write_exactly(&result_given, sizeof result_given);
+    write_exactly(&window, sizeof window);
+    write_exactly(&window_object.disabled, 1);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+#define SILENT_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            routine(); \
+            write_system_answer(0); \
+        } \
+    }
+#define ANSWERING_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) \
+            write_system_answer(routine()); \
+    }
+#define NUMBER_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            routine(given.number); \
+            write_system_answer(0); \
+        } \
+    }
+#define WINDOW_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            routine((void *)&window_object); \
+            write_system_answer(0); \
+        } \
+    }
+#define WINDOW_NUMBER_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            routine((void *)&window_object, given.number); \
+            write_system_answer(0); \
+        } \
+    }
+#define WINDOW_TITLE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            routine((void *)&window_object, given.title); \
+            write_system_answer(0); \
+        } \
+    }
+#define WINDOW_AREA_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            routine((void *)&window_object, given.has_area ? &given_area : 0); \
+            write_system_answer(0); \
+        } \
+    }
+
+WINDOW_RUNNER(win_disable_1010_e459)
+SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
+WINDOW_RUNNER(win_enable_1010_e4d4)
+SILENT_RUNNER(MSDoAllTasks_1008_ce3f)
+SILENT_RUNNER(MSDoAllTasks_1048_d701)
+SILENT_RUNNER(MSDoAllTasks_1050_8be7)
+WINDOW_RUNNER(MSHideWindow_of_1050_8cd8)
+SILENT_RUNNER(call_message_pump)
+SILENT_RUNNER(MSDoAllTasks_1010_2a54)
+SILENT_RUNNER(MSDoAllTasks_1058_bc15)
+WINDOW_RUNNER(MSHideWindow_of_1048_d4d5)
+NUMBER_RUNNER(MSWaitTicks_1048_dbd6)
+WINDOW_RUNNER(win_center_1050_851f)
+SILENT_RUNNER(MSDoAllTasks_1030_e5fe)
+SILENT_RUNNER(MSDoAllTasks_1038_e2a2)
+SILENT_RUNNER(MSDoAllTasks_1040_ac99)
+SILENT_RUNNER(MSDoAllTasks_1060_6149)
+ANSWERING_RUNNER(MSDoTask_1030_e630)
+SILENT_RUNNER(MSFlushInput_1008_cefc)
+WINDOW_RUNNER(MSHideWindow_of_1030_e647)
+NUMBER_RUNNER(MSWaitTicks_1010_e5f6)
+WINDOW_RUNNER(win_center_1030_e5d9)
+WINDOW_RUNNER(win_hide_1008_d0bc)
+WINDOW_RUNNER(win_set_focus)
+WINDOW_RUNNER(win_show)
+SILENT_RUNNER(MSDoAllTasks_1020_ac2d)
+SILENT_RUNNER(MSDoAllTasks_1060_86b6)
+ANSWERING_RUNNER(MSDoTask_1010_2b2a)
+ANSWERING_RUNNER(MSDoTask_1040_a7f5)
+ANSWERING_RUNNER(MSDoTask_1048_db08)
+ANSWERING_RUNNER(MSDoTask_1050_8d23)
+SILENT_RUNNER(MSFlushInput_1060_6713)
+ANSWERING_RUNNER(MSGetTicks_1008_cee5)
+ANSWERING_RUNNER(MSGetTicks_1010_2bbf)
+ANSWERING_RUNNER(MSGetTicks_1040_aaa0)
+ANSWERING_RUNNER(MSGetTicks_1060_87d0)
+WINDOW_RUNNER(MSHideWindow_of_1010_2b41)
+WINDOW_RUNNER(MSHideWindow_of_1040_a80c)
+WINDOW_RUNNER(MSSetFocus_of_1010_eb8f)
+WINDOW_RUNNER(MSSetFocus_of_1048_e0cd)
+WINDOW_RUNNER(MSShowWindow_of_1010_29c1)
+WINDOW_RUNNER(MSShowWindow_of_1050_8ff2)
+WINDOW_RUNNER(MSShowWindow_of_1060_8623)
+WINDOW_RUNNER(dialog_dispose_window_1050_906a)
+WINDOW_RUNNER(win_center_1008_dacd)
+WINDOW_RUNNER(win_center_1010_299c)
+WINDOW_RUNNER(win_center_1020_abcb)
+WINDOW_RUNNER(win_center_1040_a778)
+WINDOW_RUNNER(win_center_1048_d80b)
+WINDOW_RUNNER(win_center_1060_60e7)
+WINDOW_RUNNER(win_disable_1050_8c93)
+WINDOW_RUNNER(win_enable_1050_82e1)
+SILENT_RUNNER(MSDoAllTasks_1038_887b)
+ANSWERING_RUNNER(MSDoTask_1060_87e7)
+ANSWERING_RUNNER(MSDoTask_1060_add3)
+SILENT_RUNNER(MSFlushInput_1010_e5aa)
+SILENT_RUNNER(MSFlushInput_1050_8d10)
+SILENT_RUNNER(MSFlushInput_1058_bba6)
+ANSWERING_RUNNER(MSGetTicks_1050_8cf9)
+WINDOW_RUNNER(MSHideWindow_of_1010_eb6e)
+WINDOW_RUNNER(MSHideWindow_of_1020_ac40)
+WINDOW_RUNNER(MSHideWindow_of_1060_691b)
+WINDOW_RUNNER(MSHideWindow_of_1060_87fe)
+WINDOW_RUNNER(MSSetFocus_of_1008_d136)
+WINDOW_RUNNER(MSSetFocus_of_1038_e53e)
+WINDOW_RUNNER(MSSetFocus_of_1040_b07b)
+WINDOW_RUNNER(MSSetFocus_of_1050_954c)
+WINDOW_RUNNER(MSSetFocus_of_1058_c508)
+WINDOW_TITLE_RUNNER(MSSetWinTitle_of_1008_dbb3)
+WINDOW_TITLE_RUNNER(MSSetWinTitle_of_1010_edd2)
+WINDOW_TITLE_RUNNER(MSSetWinTitle_of_1038_e517)
+WINDOW_TITLE_RUNNER(MSSetWinTitle_of_1058_c555)
+WINDOW_RUNNER(MSShowWindow_of_1010_f0a0)
+WINDOW_RUNNER(MSShowWindow_of_1020_b106)
+WINDOW_RUNNER(MSShowWindow_of_1030_ef7f)
+WINDOW_RUNNER(MSShowWindow_of_1038_8c1b)
+WINDOW_RUNNER(MSShowWindow_of_1040_b3ca)
+WINDOW_RUNNER(MSShowWindow_of_1048_ecce)
+WINDOW_RUNNER(MSShowWindow_of_1058_c6e8)
+WINDOW_RUNNER(MSShowWindow_of_1060_6ce9)
+NUMBER_RUNNER(MSWaitTicks_1010_2d59)
+NUMBER_RUNNER(MSWaitTicks_1020_a9c5)
+NUMBER_RUNNER(MSWaitTicks_1038_8927)
+NUMBER_RUNNER(MSWaitTicks_1038_e2f1)
+WINDOW_RUNNER(dialog_dispose_window_1010_ef10)
+WINDOW_RUNNER(dialog_dispose_window_1020_af04)
+WINDOW_RUNNER(dialog_dispose_window_1040_b09c)
+WINDOW_RUNNER(dialog_dispose_window_1048_e895)
+WINDOW_RUNNER(dialog_dispose_window_1058_c529)
+WINDOW_RUNNER(dialog_dispose_window_1060_6c08)
+WINDOW_AREA_RUNNER(port_validate_rect)
+WINDOW_AREA_RUNNER(port_validate_rect_1008_eba9)
+WINDOW_AREA_RUNNER(port_validate_rect_1010_3157)
+WINDOW_AREA_RUNNER(port_validate_rect_1010_edab)
+WINDOW_AREA_RUNNER(port_validate_rect_1020_b0df)
+WINDOW_AREA_RUNNER(port_validate_rect_1030_ed3c)
+WINDOW_AREA_RUNNER(port_validate_rect_1038_8b15)
+WINDOW_AREA_RUNNER(port_validate_rect_1038_e582)
+WINDOW_AREA_RUNNER(port_validate_rect_1040_b27d)
+WINDOW_AREA_RUNNER(port_validate_rect_1050_94d4)
+WINDOW_AREA_RUNNER(port_validate_rect_1058_c6c1)
+WINDOW_AREA_RUNNER(port_validate_rect_1060_6b4e)
+WINDOW_AREA_RUNNER(port_validate_rect_1060_b0a8)
+WINDOW_RUNNER(win_center_1038_8837)
+WINDOW_RUNNER(win_center_1058_c020)
+WINDOW_RUNNER(win_center_1060_85fe)
+WINDOW_RUNNER(win_disable_1008_d766)
+WINDOW_RUNNER(win_enable_1008_d809)
+WINDOW_RUNNER(win_enable_1060_6798)
+WINDOW_NUMBER_RUNNER(win_set_back_color_1008_d60e)
+WINDOW_NUMBER_RUNNER(win_set_back_color_1010_2978)
+WINDOW_NUMBER_RUNNER(win_set_back_color_1048_e152)
+WINDOW_NUMBER_RUNNER(win_set_back_color_1050_8f5c)
+WINDOW_NUMBER_RUNNER(win_set_back_color_1060_85da)
+WINDOW_TITLE_RUNNER(win_set_title)
+
+const struct oracle_runner window_system_runners[] = {
+    { "win_disable_1010_e459", run_win_disable_1010_e459_cases },
+    { "MSDoAllTasks_1010_e5bd", run_MSDoAllTasks_1010_e5bd_cases },
+    { "win_enable_1010_e4d4", run_win_enable_1010_e4d4_cases },
+    { "MSDoAllTasks_1008_ce3f", run_MSDoAllTasks_1008_ce3f_cases },
+    { "MSDoAllTasks_1048_d701", run_MSDoAllTasks_1048_d701_cases },
+    { "MSDoAllTasks_1050_8be7", run_MSDoAllTasks_1050_8be7_cases },
+    { "MSHideWindow_of_1050_8cd8", run_MSHideWindow_of_1050_8cd8_cases },
+    { "call_message_pump", run_call_message_pump_cases },
+    { "MSDoAllTasks_1010_2a54", run_MSDoAllTasks_1010_2a54_cases },
+    { "MSDoAllTasks_1058_bc15", run_MSDoAllTasks_1058_bc15_cases },
+    { "MSHideWindow_of_1048_d4d5", run_MSHideWindow_of_1048_d4d5_cases },
+    { "MSWaitTicks_1048_dbd6", run_MSWaitTicks_1048_dbd6_cases },
+    { "win_center_1050_851f", run_win_center_1050_851f_cases },
+    { "MSDoAllTasks_1030_e5fe", run_MSDoAllTasks_1030_e5fe_cases },
+    { "MSDoAllTasks_1038_e2a2", run_MSDoAllTasks_1038_e2a2_cases },
+    { "MSDoAllTasks_1040_ac99", run_MSDoAllTasks_1040_ac99_cases },
+    { "MSDoAllTasks_1060_6149", run_MSDoAllTasks_1060_6149_cases },
+    { "MSDoTask_1030_e630", run_MSDoTask_1030_e630_cases },
+    { "MSFlushInput_1008_cefc", run_MSFlushInput_1008_cefc_cases },
+    { "MSHideWindow_of_1030_e647", run_MSHideWindow_of_1030_e647_cases },
+    { "MSWaitTicks_1010_e5f6", run_MSWaitTicks_1010_e5f6_cases },
+    { "win_center_1030_e5d9", run_win_center_1030_e5d9_cases },
+    { "win_hide_1008_d0bc", run_win_hide_1008_d0bc_cases },
+    { "win_set_focus", run_win_set_focus_cases },
+    { "win_show", run_win_show_cases },
+    { "MSDoAllTasks_1020_ac2d", run_MSDoAllTasks_1020_ac2d_cases },
+    { "MSDoAllTasks_1060_86b6", run_MSDoAllTasks_1060_86b6_cases },
+    { "MSDoTask_1010_2b2a", run_MSDoTask_1010_2b2a_cases },
+    { "MSDoTask_1040_a7f5", run_MSDoTask_1040_a7f5_cases },
+    { "MSDoTask_1048_db08", run_MSDoTask_1048_db08_cases },
+    { "MSDoTask_1050_8d23", run_MSDoTask_1050_8d23_cases },
+    { "MSFlushInput_1060_6713", run_MSFlushInput_1060_6713_cases },
+    { "MSGetTicks_1008_cee5", run_MSGetTicks_1008_cee5_cases },
+    { "MSGetTicks_1010_2bbf", run_MSGetTicks_1010_2bbf_cases },
+    { "MSGetTicks_1040_aaa0", run_MSGetTicks_1040_aaa0_cases },
+    { "MSGetTicks_1060_87d0", run_MSGetTicks_1060_87d0_cases },
+    { "MSHideWindow_of_1010_2b41", run_MSHideWindow_of_1010_2b41_cases },
+    { "MSHideWindow_of_1040_a80c", run_MSHideWindow_of_1040_a80c_cases },
+    { "MSSetFocus_of_1010_eb8f", run_MSSetFocus_of_1010_eb8f_cases },
+    { "MSSetFocus_of_1048_e0cd", run_MSSetFocus_of_1048_e0cd_cases },
+    { "MSShowWindow_of_1010_29c1", run_MSShowWindow_of_1010_29c1_cases },
+    { "MSShowWindow_of_1050_8ff2", run_MSShowWindow_of_1050_8ff2_cases },
+    { "MSShowWindow_of_1060_8623", run_MSShowWindow_of_1060_8623_cases },
+    { "dialog_dispose_window_1050_906a", run_dialog_dispose_window_1050_906a_cases },
+    { "win_center_1008_dacd", run_win_center_1008_dacd_cases },
+    { "win_center_1010_299c", run_win_center_1010_299c_cases },
+    { "win_center_1020_abcb", run_win_center_1020_abcb_cases },
+    { "win_center_1040_a778", run_win_center_1040_a778_cases },
+    { "win_center_1048_d80b", run_win_center_1048_d80b_cases },
+    { "win_center_1060_60e7", run_win_center_1060_60e7_cases },
+    { "win_disable_1050_8c93", run_win_disable_1050_8c93_cases },
+    { "win_enable_1050_82e1", run_win_enable_1050_82e1_cases },
+    { "MSDoAllTasks_1038_887b", run_MSDoAllTasks_1038_887b_cases },
+    { "MSDoTask_1060_87e7", run_MSDoTask_1060_87e7_cases },
+    { "MSDoTask_1060_add3", run_MSDoTask_1060_add3_cases },
+    { "MSFlushInput_1010_e5aa", run_MSFlushInput_1010_e5aa_cases },
+    { "MSFlushInput_1050_8d10", run_MSFlushInput_1050_8d10_cases },
+    { "MSFlushInput_1058_bba6", run_MSFlushInput_1058_bba6_cases },
+    { "MSGetTicks_1050_8cf9", run_MSGetTicks_1050_8cf9_cases },
+    { "MSHideWindow_of_1010_eb6e", run_MSHideWindow_of_1010_eb6e_cases },
+    { "MSHideWindow_of_1020_ac40", run_MSHideWindow_of_1020_ac40_cases },
+    { "MSHideWindow_of_1060_691b", run_MSHideWindow_of_1060_691b_cases },
+    { "MSHideWindow_of_1060_87fe", run_MSHideWindow_of_1060_87fe_cases },
+    { "MSSetFocus_of_1008_d136", run_MSSetFocus_of_1008_d136_cases },
+    { "MSSetFocus_of_1038_e53e", run_MSSetFocus_of_1038_e53e_cases },
+    { "MSSetFocus_of_1040_b07b", run_MSSetFocus_of_1040_b07b_cases },
+    { "MSSetFocus_of_1050_954c", run_MSSetFocus_of_1050_954c_cases },
+    { "MSSetFocus_of_1058_c508", run_MSSetFocus_of_1058_c508_cases },
+    { "MSSetWinTitle_of_1008_dbb3", run_MSSetWinTitle_of_1008_dbb3_cases },
+    { "MSSetWinTitle_of_1010_edd2", run_MSSetWinTitle_of_1010_edd2_cases },
+    { "MSSetWinTitle_of_1038_e517", run_MSSetWinTitle_of_1038_e517_cases },
+    { "MSSetWinTitle_of_1058_c555", run_MSSetWinTitle_of_1058_c555_cases },
+    { "MSShowWindow_of_1010_f0a0", run_MSShowWindow_of_1010_f0a0_cases },
+    { "MSShowWindow_of_1020_b106", run_MSShowWindow_of_1020_b106_cases },
+    { "MSShowWindow_of_1030_ef7f", run_MSShowWindow_of_1030_ef7f_cases },
+    { "MSShowWindow_of_1038_8c1b", run_MSShowWindow_of_1038_8c1b_cases },
+    { "MSShowWindow_of_1040_b3ca", run_MSShowWindow_of_1040_b3ca_cases },
+    { "MSShowWindow_of_1048_ecce", run_MSShowWindow_of_1048_ecce_cases },
+    { "MSShowWindow_of_1058_c6e8", run_MSShowWindow_of_1058_c6e8_cases },
+    { "MSShowWindow_of_1060_6ce9", run_MSShowWindow_of_1060_6ce9_cases },
+    { "MSWaitTicks_1010_2d59", run_MSWaitTicks_1010_2d59_cases },
+    { "MSWaitTicks_1020_a9c5", run_MSWaitTicks_1020_a9c5_cases },
+    { "MSWaitTicks_1038_8927", run_MSWaitTicks_1038_8927_cases },
+    { "MSWaitTicks_1038_e2f1", run_MSWaitTicks_1038_e2f1_cases },
+    { "dialog_dispose_window_1010_ef10", run_dialog_dispose_window_1010_ef10_cases },
+    { "dialog_dispose_window_1020_af04", run_dialog_dispose_window_1020_af04_cases },
+    { "dialog_dispose_window_1040_b09c", run_dialog_dispose_window_1040_b09c_cases },
+    { "dialog_dispose_window_1048_e895", run_dialog_dispose_window_1048_e895_cases },
+    { "dialog_dispose_window_1058_c529", run_dialog_dispose_window_1058_c529_cases },
+    { "dialog_dispose_window_1060_6c08", run_dialog_dispose_window_1060_6c08_cases },
+    { "port_validate_rect", run_port_validate_rect_cases },
+    { "port_validate_rect_1008_eba9", run_port_validate_rect_1008_eba9_cases },
+    { "port_validate_rect_1010_3157", run_port_validate_rect_1010_3157_cases },
+    { "port_validate_rect_1010_edab", run_port_validate_rect_1010_edab_cases },
+    { "port_validate_rect_1020_b0df", run_port_validate_rect_1020_b0df_cases },
+    { "port_validate_rect_1030_ed3c", run_port_validate_rect_1030_ed3c_cases },
+    { "port_validate_rect_1038_8b15", run_port_validate_rect_1038_8b15_cases },
+    { "port_validate_rect_1038_e582", run_port_validate_rect_1038_e582_cases },
+    { "port_validate_rect_1040_b27d", run_port_validate_rect_1040_b27d_cases },
+    { "port_validate_rect_1050_94d4", run_port_validate_rect_1050_94d4_cases },
+    { "port_validate_rect_1058_c6c1", run_port_validate_rect_1058_c6c1_cases },
+    { "port_validate_rect_1060_6b4e", run_port_validate_rect_1060_6b4e_cases },
+    { "port_validate_rect_1060_b0a8", run_port_validate_rect_1060_b0a8_cases },
+    { "win_center_1038_8837", run_win_center_1038_8837_cases },
+    { "win_center_1058_c020", run_win_center_1058_c020_cases },
+    { "win_center_1060_85fe", run_win_center_1060_85fe_cases },
+    { "win_disable_1008_d766", run_win_disable_1008_d766_cases },
+    { "win_enable_1008_d809", run_win_enable_1008_d809_cases },
+    { "win_enable_1060_6798", run_win_enable_1060_6798_cases },
+    { "win_set_back_color_1008_d60e", run_win_set_back_color_1008_d60e_cases },
+    { "win_set_back_color_1010_2978", run_win_set_back_color_1010_2978_cases },
+    { "win_set_back_color_1048_e152", run_win_set_back_color_1048_e152_cases },
+    { "win_set_back_color_1050_8f5c", run_win_set_back_color_1050_8f5c_cases },
+    { "win_set_back_color_1060_85da", run_win_set_back_color_1060_85da_cases },
+    { "win_set_title", run_win_set_title_cases },
+};
+const unsigned window_system_runner_count =
+    sizeof window_system_runners / sizeof window_system_runners[0];

@@ -1,0 +1,686 @@
+//! The game's calls on the system's windows and on the events waiting for them, under each
+//! of the names the original has for them.
+
+use crate::host::{TickClock, WindowSystem};
+use crate::screen_area::Rect;
+use crate::window_ref::Screen;
+
+/// The original's `win_disable_1010_e459`: notes that a window object takes no input, and has
+/// the system refuse input for its window.
+pub fn win_disable_1010_e459(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.disabled = 1;
+    system.enable_window(screen.window, false);
+}
+
+/// The original's `MSDoAllTasks_1010_e5bd`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1010_e5bd(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `win_enable_1010_e4d4`: notes that a window object takes input, and has the
+/// system take input for its window.
+pub fn win_enable_1010_e4d4(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.disabled = 0;
+    system.enable_window(screen.window, true);
+}
+
+/// The original's `MSDoAllTasks_1008_ce3f`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1008_ce3f(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoAllTasks_1048_d701`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1048_d701(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoAllTasks_1050_8be7`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1050_8be7(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSHideWindow_of_1050_8cd8`: hides a window object's window.
+pub fn mshide_window_of_1050_8cd8(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `call_message_pump`: lets the system handle one waiting event.
+pub fn call_message_pump(system: &mut impl WindowSystem) {
+    system.do_task();
+}
+
+/// The original's `MSDoAllTasks_1010_2a54`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1010_2a54(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoAllTasks_1058_bc15`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1058_bc15(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSHideWindow_of_1048_d4d5`: hides a window object's window.
+pub fn mshide_window_of_1048_d4d5(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSWaitTicks_1048_dbd6`: waits the given number of ticks.
+pub fn mswait_ticks_1048_dbd6(system: &mut impl WindowSystem, ticks: i16) {
+    system.wait_ticks(ticks);
+}
+
+/// The original's `win_center_1050_851f`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1050_851f(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `MSDoAllTasks_1030_e5fe`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1030_e5fe(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoAllTasks_1038_e2a2`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1038_e2a2(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoAllTasks_1040_ac99`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1040_ac99(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoAllTasks_1060_6149`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1060_6149(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoTask_1030_e630`: lets the system handle one waiting event, and gives
+/// what the system answers.
+pub fn msdo_task_1030_e630(system: &mut impl WindowSystem) -> i16 {
+    system.do_task()
+}
+
+/// The original's `MSFlushInput_1008_cefc`: throws away the keys and clicks that are waiting.
+pub fn msflush_input_1008_cefc(system: &mut impl WindowSystem) {
+    system.flush_input();
+}
+
+/// The original's `MSHideWindow_of_1030_e647`: hides a window object's window.
+pub fn mshide_window_of_1030_e647(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSWaitTicks_1010_e5f6`: waits the given number of ticks.
+pub fn mswait_ticks_1010_e5f6(system: &mut impl WindowSystem, ticks: i16) {
+    system.wait_ticks(ticks);
+}
+
+/// The original's `win_center_1030_e5d9`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1030_e5d9(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_hide_1008_d0bc`: hides a window object's window.
+pub fn win_hide_1008_d0bc(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `win_set_focus`: gives the keyboard to a window object's window.
+pub fn win_set_focus(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `win_show`: shows a window object's window.
+pub fn win_show(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSDoAllTasks_1020_ac2d`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1020_ac2d(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoAllTasks_1060_86b6`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1060_86b6(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoTask_1010_2b2a`: lets the system handle one waiting event, and gives
+/// what the system answers.
+pub fn msdo_task_1010_2b2a(system: &mut impl WindowSystem) -> i16 {
+    system.do_task()
+}
+
+/// The original's `MSDoTask_1040_a7f5`: lets the system handle one waiting event, and gives
+/// what the system answers.
+pub fn msdo_task_1040_a7f5(system: &mut impl WindowSystem) -> i16 {
+    system.do_task()
+}
+
+/// The original's `MSDoTask_1048_db08`: lets the system handle one waiting event, and gives
+/// what the system answers.
+pub fn msdo_task_1048_db08(system: &mut impl WindowSystem) -> i16 {
+    system.do_task()
+}
+
+/// The original's `MSDoTask_1050_8d23`: lets the system handle one waiting event, and gives
+/// what the system answers.
+pub fn msdo_task_1050_8d23(system: &mut impl WindowSystem) -> i16 {
+    system.do_task()
+}
+
+/// The original's `MSFlushInput_1060_6713`: throws away the keys and clicks that are waiting.
+pub fn msflush_input_1060_6713(system: &mut impl WindowSystem) {
+    system.flush_input();
+}
+
+/// The original's `MSGetTicks_1008_cee5`: how long the program has been running, in ticks.
+pub fn msget_ticks_1008_cee5(clock: &mut impl TickClock) -> i32 {
+    clock.ticks()
+}
+
+/// The original's `MSGetTicks_1010_2bbf`: how long the program has been running, in ticks.
+pub fn msget_ticks_1010_2bbf(clock: &mut impl TickClock) -> i32 {
+    clock.ticks()
+}
+
+/// The original's `MSGetTicks_1040_aaa0`: how long the program has been running, in ticks.
+pub fn msget_ticks_1040_aaa0(clock: &mut impl TickClock) -> i32 {
+    clock.ticks()
+}
+
+/// The original's `MSGetTicks_1060_87d0`: how long the program has been running, in ticks.
+pub fn msget_ticks_1060_87d0(clock: &mut impl TickClock) -> i32 {
+    clock.ticks()
+}
+
+/// The original's `MSHideWindow_of_1010_2b41`: hides a window object's window.
+pub fn mshide_window_of_1010_2b41(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSHideWindow_of_1040_a80c`: hides a window object's window.
+pub fn mshide_window_of_1040_a80c(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSSetFocus_of_1010_eb8f`: gives the keyboard to a window object's window.
+pub fn msset_focus_of_1010_eb8f(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `MSSetFocus_of_1048_e0cd`: gives the keyboard to a window object's window.
+pub fn msset_focus_of_1048_e0cd(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1010_29c1`: shows a window object's window.
+pub fn msshow_window_of_1010_29c1(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1050_8ff2`: shows a window object's window.
+pub fn msshow_window_of_1050_8ff2(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1060_8623`: shows a window object's window.
+pub fn msshow_window_of_1060_8623(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `dialog_dispose_window_1050_906a`: closes a window object's window, and
+/// keeps in its place what the system gives back.
+pub fn dialog_dispose_window_1050_906a(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.window = system.dispose_window(screen.window);
+}
+
+/// The original's `win_center_1008_dacd`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1008_dacd(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_center_1010_299c`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1010_299c(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_center_1020_abcb`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1020_abcb(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_center_1040_a778`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1040_a778(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_center_1048_d80b`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1048_d80b(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_center_1060_60e7`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1060_60e7(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_disable_1050_8c93`: notes that a window object takes no input, and has
+/// the system refuse input for its window.
+pub fn win_disable_1050_8c93(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.disabled = 1;
+    system.enable_window(screen.window, false);
+}
+
+/// The original's `win_enable_1050_82e1`: notes that a window object takes input, and has the
+/// system take input for its window.
+pub fn win_enable_1050_82e1(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.disabled = 0;
+    system.enable_window(screen.window, true);
+}
+
+/// The original's `MSDoAllTasks_1038_887b`: lets the system handle every event that is waiting.
+pub fn msdo_all_tasks_1038_887b(system: &mut impl WindowSystem) {
+    system.do_all_tasks();
+}
+
+/// The original's `MSDoTask_1060_87e7`: lets the system handle one waiting event, and gives
+/// what the system answers.
+pub fn msdo_task_1060_87e7(system: &mut impl WindowSystem) -> i16 {
+    system.do_task()
+}
+
+/// The original's `MSDoTask_1060_add3`: lets the system handle one waiting event, and gives
+/// what the system answers.
+pub fn msdo_task_1060_add3(system: &mut impl WindowSystem) -> i16 {
+    system.do_task()
+}
+
+/// The original's `MSFlushInput_1010_e5aa`: throws away the keys and clicks that are waiting.
+pub fn msflush_input_1010_e5aa(system: &mut impl WindowSystem) {
+    system.flush_input();
+}
+
+/// The original's `MSFlushInput_1050_8d10`: throws away the keys and clicks that are waiting.
+pub fn msflush_input_1050_8d10(system: &mut impl WindowSystem) {
+    system.flush_input();
+}
+
+/// The original's `MSFlushInput_1058_bba6`: throws away the keys and clicks that are waiting.
+pub fn msflush_input_1058_bba6(system: &mut impl WindowSystem) {
+    system.flush_input();
+}
+
+/// The original's `MSGetTicks_1050_8cf9`: how long the program has been running, in ticks.
+pub fn msget_ticks_1050_8cf9(clock: &mut impl TickClock) -> i32 {
+    clock.ticks()
+}
+
+/// The original's `MSHideWindow_of_1010_eb6e`: hides a window object's window.
+pub fn mshide_window_of_1010_eb6e(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSHideWindow_of_1020_ac40`: hides a window object's window.
+pub fn mshide_window_of_1020_ac40(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSHideWindow_of_1060_691b`: hides a window object's window.
+pub fn mshide_window_of_1060_691b(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSHideWindow_of_1060_87fe`: hides a window object's window.
+pub fn mshide_window_of_1060_87fe(system: &mut impl WindowSystem, screen: &Screen) {
+    system.hide_window(screen.window);
+}
+
+/// The original's `MSSetFocus_of_1008_d136`: gives the keyboard to a window object's window.
+pub fn msset_focus_of_1008_d136(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `MSSetFocus_of_1038_e53e`: gives the keyboard to a window object's window.
+pub fn msset_focus_of_1038_e53e(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `MSSetFocus_of_1040_b07b`: gives the keyboard to a window object's window.
+pub fn msset_focus_of_1040_b07b(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `MSSetFocus_of_1050_954c`: gives the keyboard to a window object's window.
+pub fn msset_focus_of_1050_954c(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `MSSetFocus_of_1058_c508`: gives the keyboard to a window object's window.
+pub fn msset_focus_of_1058_c508(system: &mut impl WindowSystem, screen: &Screen) {
+    system.set_focus(screen.window);
+}
+
+/// The original's `MSSetWinTitle_of_1008_dbb3`: sets the title of a window object's window.
+pub fn msset_win_title_of_1008_dbb3(system: &mut impl WindowSystem, screen: &Screen, title: &[u8]) {
+    system.set_window_title(screen.window, title);
+}
+
+/// The original's `MSSetWinTitle_of_1010_edd2`: sets the title of a window object's window.
+pub fn msset_win_title_of_1010_edd2(system: &mut impl WindowSystem, screen: &Screen, title: &[u8]) {
+    system.set_window_title(screen.window, title);
+}
+
+/// The original's `MSSetWinTitle_of_1038_e517`: sets the title of a window object's window.
+pub fn msset_win_title_of_1038_e517(system: &mut impl WindowSystem, screen: &Screen, title: &[u8]) {
+    system.set_window_title(screen.window, title);
+}
+
+/// The original's `MSSetWinTitle_of_1058_c555`: sets the title of a window object's window.
+pub fn msset_win_title_of_1058_c555(system: &mut impl WindowSystem, screen: &Screen, title: &[u8]) {
+    system.set_window_title(screen.window, title);
+}
+
+/// The original's `MSShowWindow_of_1010_f0a0`: shows a window object's window.
+pub fn msshow_window_of_1010_f0a0(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1020_b106`: shows a window object's window.
+pub fn msshow_window_of_1020_b106(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1030_ef7f`: shows a window object's window.
+pub fn msshow_window_of_1030_ef7f(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1038_8c1b`: shows a window object's window.
+pub fn msshow_window_of_1038_8c1b(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1040_b3ca`: shows a window object's window.
+pub fn msshow_window_of_1040_b3ca(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1048_ecce`: shows a window object's window.
+pub fn msshow_window_of_1048_ecce(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1058_c6e8`: shows a window object's window.
+pub fn msshow_window_of_1058_c6e8(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSShowWindow_of_1060_6ce9`: shows a window object's window.
+pub fn msshow_window_of_1060_6ce9(system: &mut impl WindowSystem, screen: &Screen) {
+    system.show_window(screen.window);
+}
+
+/// The original's `MSWaitTicks_1010_2d59`: waits the given number of ticks.
+pub fn mswait_ticks_1010_2d59(system: &mut impl WindowSystem, ticks: i16) {
+    system.wait_ticks(ticks);
+}
+
+/// The original's `MSWaitTicks_1020_a9c5`: waits the given number of ticks.
+pub fn mswait_ticks_1020_a9c5(system: &mut impl WindowSystem, ticks: i16) {
+    system.wait_ticks(ticks);
+}
+
+/// The original's `MSWaitTicks_1038_8927`: waits the given number of ticks.
+pub fn mswait_ticks_1038_8927(system: &mut impl WindowSystem, ticks: i16) {
+    system.wait_ticks(ticks);
+}
+
+/// The original's `MSWaitTicks_1038_e2f1`: waits the given number of ticks.
+pub fn mswait_ticks_1038_e2f1(system: &mut impl WindowSystem, ticks: i16) {
+    system.wait_ticks(ticks);
+}
+
+/// The original's `dialog_dispose_window_1010_ef10`: closes a window object's window, and
+/// keeps in its place what the system gives back.
+pub fn dialog_dispose_window_1010_ef10(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.window = system.dispose_window(screen.window);
+}
+
+/// The original's `dialog_dispose_window_1020_af04`: closes a window object's window, and
+/// keeps in its place what the system gives back.
+pub fn dialog_dispose_window_1020_af04(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.window = system.dispose_window(screen.window);
+}
+
+/// The original's `dialog_dispose_window_1040_b09c`: closes a window object's window, and
+/// keeps in its place what the system gives back.
+pub fn dialog_dispose_window_1040_b09c(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.window = system.dispose_window(screen.window);
+}
+
+/// The original's `dialog_dispose_window_1048_e895`: closes a window object's window, and
+/// keeps in its place what the system gives back.
+pub fn dialog_dispose_window_1048_e895(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.window = system.dispose_window(screen.window);
+}
+
+/// The original's `dialog_dispose_window_1058_c529`: closes a window object's window, and
+/// keeps in its place what the system gives back.
+pub fn dialog_dispose_window_1058_c529(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.window = system.dispose_window(screen.window);
+}
+
+/// The original's `dialog_dispose_window_1060_6c08`: closes a window object's window, and
+/// keeps in its place what the system gives back.
+pub fn dialog_dispose_window_1060_6c08(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.window = system.dispose_window(screen.window);
+}
+
+/// The original's `port_validate_rect`: tells the system that an area of a window object's
+/// window needs no painting.
+pub fn port_validate_rect(system: &mut impl WindowSystem, screen: &Screen, area: Option<&Rect>) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1008_eba9`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1008_eba9(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1010_3157`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1010_3157(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1010_edab`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1010_edab(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1020_b0df`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1020_b0df(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1030_ed3c`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1030_ed3c(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1038_8b15`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1038_8b15(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1038_e582`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1038_e582(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1040_b27d`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1040_b27d(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1050_94d4`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1050_94d4(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1058_c6c1`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1058_c6c1(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1060_6b4e`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1060_6b4e(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `port_validate_rect_1060_b0a8`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1060_b0a8(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    system.validate_rect(screen.window, area);
+}
+
+/// The original's `win_center_1038_8837`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1038_8837(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_center_1058_c020`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1058_c020(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_center_1060_85fe`: puts a window object's window in the middle of the
+/// screen.
+pub fn win_center_1060_85fe(system: &mut impl WindowSystem, screen: &Screen) {
+    system.center_window(screen.window, 0, 0);
+}
+
+/// The original's `win_disable_1008_d766`: notes that a window object takes no input, and has
+/// the system refuse input for its window.
+pub fn win_disable_1008_d766(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.disabled = 1;
+    system.enable_window(screen.window, false);
+}
+
+/// The original's `win_enable_1008_d809`: notes that a window object takes input, and has the
+/// system take input for its window.
+pub fn win_enable_1008_d809(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.disabled = 0;
+    system.enable_window(screen.window, true);
+}
+
+/// The original's `win_enable_1060_6798`: notes that a window object takes input, and has the
+/// system take input for its window.
+pub fn win_enable_1060_6798(system: &mut impl WindowSystem, screen: &mut Screen) {
+    screen.disabled = 0;
+    system.enable_window(screen.window, true);
+}
+
+/// The original's `win_set_back_color_1008_d60e`: sets the colour behind a window object's
+/// window. The system is given the low byte of the colour's number.
+pub fn win_set_back_color_1008_d60e(system: &mut impl WindowSystem, screen: &Screen, color: i16) {
+    system.set_background(screen.window, color as u8);
+}
+
+/// The original's `win_set_back_color_1010_2978`: sets the colour behind a window object's
+/// window. The system is given the low byte of the colour's number.
+pub fn win_set_back_color_1010_2978(system: &mut impl WindowSystem, screen: &Screen, color: i16) {
+    system.set_background(screen.window, color as u8);
+}
+
+/// The original's `win_set_back_color_1048_e152`: sets the colour behind a window object's
+/// window. The system is given the low byte of the colour's number.
+pub fn win_set_back_color_1048_e152(system: &mut impl WindowSystem, screen: &Screen, color: i16) {
+    system.set_background(screen.window, color as u8);
+}
+
+/// The original's `win_set_back_color_1050_8f5c`: sets the colour behind a window object's
+/// window. The system is given the low byte of the colour's number.
+pub fn win_set_back_color_1050_8f5c(system: &mut impl WindowSystem, screen: &Screen, color: i16) {
+    system.set_background(screen.window, color as u8);
+}
+
+/// The original's `win_set_back_color_1060_85da`: sets the colour behind a window object's
+/// window. The system is given the low byte of the colour's number.
+pub fn win_set_back_color_1060_85da(system: &mut impl WindowSystem, screen: &Screen, color: i16) {
+    system.set_background(screen.window, color as u8);
+}
+
+/// The original's `win_set_title`: sets the title of a window object's window.
+pub fn win_set_title(system: &mut impl WindowSystem, screen: &Screen, title: &[u8]) {
+    system.set_window_title(screen.window, title);
+}

@@ -159,6 +159,7 @@ fn the_window_of_a_screen_matches_the_original() {
             let screen = Screen {
                 window: WindowRef(window),
                 color_table: FarPointer(!window),
+                disabled: 0,
             };
             extend_with_window(&mut ported_results, window_of(&screen));
         }
