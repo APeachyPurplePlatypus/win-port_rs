@@ -1,0 +1,5 @@
+set_colony
+set_europe
+ColChild_AddToMessage
+ColChild_AddStringToMessage
+strings

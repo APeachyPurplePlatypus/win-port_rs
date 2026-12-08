@@ -238,3 +238,4 @@ set_hpage
 set_vpage
 MiniWin_LeftMouseClick
 MiniWin_RightMouseClick
+ShowMapRegion

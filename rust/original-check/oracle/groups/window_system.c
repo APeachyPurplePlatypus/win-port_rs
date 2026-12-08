@@ -938,6 +938,46 @@ static void run_MapWin_ShowMap_cases(void)
     }
 }
 
+/* case:   the window of the map window's dialog and of its drawing port (32-bit each),
+ *         the four edges of its frame, the first column and row the map window shows, the
+ *         width and height of a square, and the column, row, width and height of the box
+ *         of squares to show (16-bit each)
+ * answer: how many calls were made on the system (one byte) and the calls, as for a
+ *         system case */
+static void run_ShowMapRegion_cases(void)
+{
+    struct {
+        far_ref window;
+        far_ref surface;
+        i16 frame[4];
+        i16 first_square[2];
+        i16 square_size[2];
+        i16 box[4];
+    } __attribute__((packed)) region_given;
+    GRPort *port = (GRPort *)THE_CHILD_AS_GAME_WINDOW->port;
+    DialogWin *dialog = (DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+
+    while (read_exactly(&region_given, sizeof region_given)) {
+        fill_with_pattern(&map_window, sizeof map_window, 44);
+        port->win = (void *)region_given.surface;
+        dialog->win = (void *)region_given.window;
+        child_window.rect.left = region_given.frame[0];
+        child_window.rect.top = region_given.frame[1];
+        child_window.rect.right = region_given.frame[2];
+        child_window.rect.bottom = region_given.frame[3];
+        g_view_x0 = region_given.first_square[0];
+        g_view_y0 = region_given.first_square[1];
+        g_tile_w = region_given.square_size[0];
+        g_tile_h = region_given.square_size[1];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ShowMapRegion(region_given.box[0], region_given.box[1], region_given.box[2],
+                      region_given.box[3]);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 #define SILENT_RUNNER(routine) GIVING_NOTHING_RUNNER(routine)
 #define ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine)
 #define NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, given.numbers[0])
@@ -1796,6 +1836,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MiniWin_RightMouseClick", run_MiniWin_RightMouseClick_cases },
     { "EuropeWin_Done", run_EuropeWin_Done_cases },
     { "ColonyWin_Done", run_ColonyWin_Done_cases },
+    { "ShowMapRegion", run_ShowMapRegion_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

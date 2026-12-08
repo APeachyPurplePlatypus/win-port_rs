@@ -16,8 +16,8 @@ use colonization_rules::list_window::ListWindow;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
-    map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor, show_map, MapWindowObject,
-    MapWindowParts, MAP_WINDOW_OBJECT,
+    map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region,
+    MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::mini_window::{
@@ -32,7 +32,7 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::screen_area::{Rect, ScreenBox};
-use colonization_rules::window_closing::{
+use colonization_rules::screen_windows::{
     colony_win_done, europe_win_done, ColonyWindow, EuropeWindow,
 };
 use colonization_rules::window_object::{
@@ -1025,6 +1025,103 @@ fn map_win_show_map_matches_the_original() {
         }
     }
     assert_matches_original("MapWin_ShowMap", &oracle_input, &ported_results);
+}
+
+/// A frame that starts away from the window's corner; a map window that shows the map
+/// from its corner and from further in; squares of two sizes, one of no width and one of
+/// a width below nought; boxes that start before, at and after the first square shown,
+/// of no squares, of fewer than none, of one and of several.
+///
+/// Left out: squares and boxes whose products do not fit 16 bits, which the oracle's
+/// wider `int` would not wrap as the original's does. Within 16 bits a box without width
+/// or height is an empty area, which `MapWin_ShowMap` copies nothing of either, so these
+/// cases do not tell the routine's own refusal of such a box from that one.
+#[test]
+fn show_map_region_matches_the_original() {
+    const FRAME: Rect = Rect {
+        left: 10,
+        top: 32,
+        right: 330,
+        bottom: 232,
+    };
+    const FIRST_SQUARES: [(i16, i16); 2] = [(0, 0), (12, 7)];
+    const SQUARE_SIZES: [(i16, i16); 4] = [(32, 32), (16, 20), (0, 32), (-8, 8)];
+    const STARTS: [i16; 4] = [-1, 0, 3, 14];
+    const COUNTS: [i16; 4] = [-2, 0, 1, 5];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for first_square in FIRST_SQUARES {
+        for square_size in SQUARE_SIZES {
+            for column in STARTS {
+                for row in STARTS {
+                    for columns in COUNTS {
+                        for rows in COUNTS {
+                            variant += 1;
+                            let window = cycled(&WINDOWS, variant);
+                            let surface = cycled(&LONG_NUMBERS, variant);
+                            let column = column + first_square.0;
+                            let row = row + first_square.1;
+                            oracle_input.extend(window.to_le_bytes());
+                            oracle_input.extend(surface.to_le_bytes());
+                            extend_with_edges(&mut oracle_input, FRAME);
+                            for number in [
+                                first_square.0,
+                                first_square.1,
+                                square_size.0,
+                                square_size.1,
+                                column,
+                                row,
+                                columns,
+                                rows,
+                            ] {
+                                oracle_input.extend(number.to_le_bytes());
+                            }
+
+                            let mut game = Game::blank();
+                            game.view.first_column = first_square.0;
+                            game.view.first_row = first_square.1;
+                            game.view.square_width = square_size.0;
+                            game.view.square_height = square_size.1;
+                            game.map_window = MapWindowObject {
+                                child: ChildWindow {
+                                    rect: FRAME,
+                                    ..ChildWindow::default()
+                                },
+                                port: Port {
+                                    window: WindowRef(surface),
+                                    ..Port::default()
+                                },
+                                screen: Screen {
+                                    window: WindowRef(window),
+                                    color_table: FarPointer::NONE,
+                                    disabled: 0,
+                                },
+                                ..MapWindowObject::default()
+                            };
+                            let mut system = NotingSystem {
+                                calls: Vec::new(),
+                                answer: 0,
+                                letter_width: 0,
+                                desktop: DESKTOPS[0],
+                                pair: (0, 0),
+                            };
+                            show_map_region(&game, &mut system, column, row, columns, rows);
+                            ported_results.push(system.calls.len() as u8);
+                            let mut noted_bytes = Vec::new();
+                            for noted in system.calls.iter().take(NOTED_CALLS) {
+                                extend_with_noted_call(&mut noted_bytes, noted);
+                            }
+                            noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                            ported_results.extend(noted_bytes);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("ShowMapRegion", &oracle_input, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`.

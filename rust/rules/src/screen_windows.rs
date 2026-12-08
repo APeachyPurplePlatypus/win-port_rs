@@ -1,8 +1,11 @@
-//! What the game's windows do as they are closed.
+//! The windows of the colony screen and of Europe's screen: what each shows, the messages
+//! written on them, and what closing them leaves behind.
 
+use crate::child_window::{col_child_add_to_message, text_number_of_word, OwnMessage};
+use crate::current::{set_colony, set_europe};
 use crate::game::Game;
 use crate::host::WindowSystem;
-use crate::window_ref::{event_win_end_modal, EventWindow, Screen, WindowRef};
+use crate::window_ref::Screen;
 use crate::window_system::{
     mshide_window_of_1010_eb6e, msset_focus_of_1010_eb8f, msset_focus_of_1048_e0cd,
 };
@@ -49,15 +52,32 @@ pub fn colony_win_done(
     msset_focus_of_1010_eb8f(system, &game.main_window);
 }
 
-/// The original's `fame_OnLMouseDown`: a click on the hall of fame ends its modal loop.
-/// The original finds the hall of fame as the window whose event is being handled.
-///
-/// Panics while no window's event is being handled, where the original would write
-/// through a pointer to nothing.
-pub fn fame_on_lmouse_down(game: &mut Game, hall_of_fame: &mut EventWindow) {
-    assert!(
-        game.event_window != WindowRef::NONE,
-        "fame_OnLMouseDown ends the modal loop of no window"
-    );
-    event_win_end_modal(game, hall_of_fame);
+/// The original's `ColonyWin_ColonyMessage`: makes the colony the screen shows current,
+/// and adds one of the colony screen's words to the screen's message, with a space after
+/// it.
+pub fn colony_win_colony_message(
+    game: &mut Game,
+    colony_window: &ColonyWindow,
+    message: &mut OwnMessage,
+    word: i16,
+) {
+    set_colony(game, colony_window.colony);
+    let text_number =
+        text_number_of_word(&game.colony_message_words, word, "ColonyWin_ColonyMessage");
+    col_child_add_to_message(message, &game.text_pool, text_number);
+}
+
+/// The original's `EuropeWin_EuropeMessage`: makes the power whose Europe the screen shows
+/// current, and adds one of the colony screen's words to the screen's message, with a
+/// space after it.
+pub fn europe_win_europe_message(
+    game: &mut Game,
+    europe_window: &EuropeWindow,
+    message: &mut OwnMessage,
+    word: i16,
+) {
+    set_europe(game, europe_window.nation);
+    let text_number =
+        text_number_of_word(&game.colony_message_words, word, "EuropeWin_EuropeMessage");
+    col_child_add_to_message(message, &game.text_pool, text_number);
 }

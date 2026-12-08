@@ -275,6 +275,40 @@ pub fn map_win_show_map(
     }
 }
 
+/// The original's `ShowMapRegion`: copies onto the game's map window the part of its
+/// drawing port that shows a box of map squares, unless the box has no width or no
+/// height on the screen.
+pub fn show_map_region(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    column: i16,
+    row: i16,
+    columns: i16,
+    rows: i16,
+) {
+    let view = &game.view;
+    let shown = ScreenBox {
+        x: column
+            .wrapping_sub(view.first_column)
+            .wrapping_mul(view.square_width),
+        y: row
+            .wrapping_sub(view.first_row)
+            .wrapping_mul(view.square_height),
+        width: view.square_width.wrapping_mul(columns),
+        height: view.square_height.wrapping_mul(rows),
+    };
+    if shown.width > 0 && shown.height > 0 {
+        let map_window = &game.map_window;
+        map_win_show_map(
+            host,
+            &map_window.child,
+            &map_window.port,
+            &map_window.screen,
+            shown,
+        );
+    }
+}
+
 /// A point of a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowPoint {
