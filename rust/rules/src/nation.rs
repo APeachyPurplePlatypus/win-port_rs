@@ -9,6 +9,8 @@ pub const NATION_RECORD_BYTES: usize = 316;
 pub const NATION_TEXT_RECORD_BYTES: usize = 52;
 
 pub const FLAGS_OFFSET: usize = 0;
+/// The flag of a nation that has won its independence.
+pub const INDEPENDENT_FLAG: u8 = 0x04;
 /// The flag of a nation whose buildings that cost upkeep make half.
 pub const HALVES_UPKEPT_BUILDINGS_FLAG: u8 = 0x10;
 /// A signed byte: the tax rate in percent.
@@ -162,4 +164,14 @@ pub fn set_father(nations: &mut NationTable, nation: i16, father: i16, is_given:
 /// numbered `father`.
 pub fn nation_flag_is_clear(nations: &NationTable, nation: i16, father: i16) -> bool {
     !has_father(nations, nation, father)
+}
+
+/// A European power's place in the tables that hold one entry for each of the four. A
+/// routine that the original lets read past such a table stops here instead.
+pub(crate) fn european_power(nation: i16, routine: &str) -> usize {
+    assert!(
+        (0..i16::from(EUROPEAN_NATION_COUNT)).contains(&nation),
+        "{routine} reads what is kept for nation {nation}, and only the {EUROPEAN_NATION_COUNT} European powers have it"
+    );
+    nation as usize
 }

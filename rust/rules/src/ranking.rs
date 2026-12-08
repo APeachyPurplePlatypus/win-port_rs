@@ -15,6 +15,13 @@ pub struct Standings {
     /// How many colonists each power has.
     pub populations: [u8; NATION_COUNT],
     pub colony_counts: [u8; NATION_COUNT],
+    /// How many of each power's colonists live in its colonies.
+    pub colony_populations: [u8; NATION_COUNT],
+    pub average_colony_sizes: [i16; NATION_COUNT],
+    /// How many of each power's colonies the computer player holds to have room to grow.
+    pub colonies_with_room: [i8; NATION_COUNT],
+    /// How many holds each power's ships have between them.
+    pub cargo_capacities: [u8; NATION_COUNT],
     pub unit_counts: [u8; NATION_COUNT],
     pub ship_counts: [u8; NATION_COUNT],
     /// How many of each power's ships are making for a sea lane to Europe.
@@ -30,6 +37,10 @@ impl Standings {
     pub const BLANK: Standings = Standings {
         populations: [0; NATION_COUNT],
         colony_counts: [0; NATION_COUNT],
+        colony_populations: [0; NATION_COUNT],
+        average_colony_sizes: [0; NATION_COUNT],
+        colonies_with_room: [0; NATION_COUNT],
+        cargo_capacities: [0; NATION_COUNT],
         unit_counts: [0; NATION_COUNT],
         ship_counts: [0; NATION_COUNT],
         ships_in_transit: [0; NATION_COUNT],

@@ -13,6 +13,10 @@ pub struct RegionCensus {
     pub settlement_counts: [u8; REGION_COUNT],
     /// How many colonies each European power has on each.
     pub colony_counts: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    /// How many units each European power has on each.
+    pub unit_counts: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    /// The attack strength of each European power's land units on each.
+    pub attacks: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
 }
 
 impl RegionCensus {
@@ -20,6 +24,8 @@ impl RegionCensus {
         sizes: [0; REGION_COUNT],
         settlement_counts: [0; REGION_COUNT],
         colony_counts: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+        unit_counts: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+        attacks: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
     };
 
     /// A power's colonies on a body of land, read by position in the whole table as the

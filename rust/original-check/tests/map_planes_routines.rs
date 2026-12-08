@@ -1965,6 +1965,7 @@ fn region_build_factor_matches_the_original() {
                     }
                 })
             }),
+            ..RegionCensus::BLANK
         };
         for nation in 0..EUROPEAN_NATION_COUNT as i16 {
             for region in [-5, -1].into_iter().chain(0..REGION_COUNT as i16) {

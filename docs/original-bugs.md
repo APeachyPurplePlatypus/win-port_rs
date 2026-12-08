@@ -55,6 +55,7 @@ Game rules:
 | B19 | `eligible_to_build` | The item a colony is already building stays allowed whatever the rules say, unless the unit whose number equals the item's is a soldier and the colony has the building whose number equals the item's building or unit kind: a construction item is used as a unit's number. |
 | B27 | `compute_colonist_yield` | Whether a worker's output is halved depends on the upkeep of the best building of the job's line that stands in the colony. With none standing, or for a job done in no building, the building is number -1 and the upkeep is read from the record before the first building. The table of the tribes' words ends where the buildings' table begins, so the byte read is the high byte of the last tribe's adjective. The port reads that byte. |
 | B28 | `route_remove` | When a trade route is removed, a unit on a later route should move down to the route one lower. The lowered route number is written as the unit's stop instead, and the unit keeps its old route number, which now names the route after its own, or none. `route_delete` holds a second copy of the loop, which writes the route. |
+| B29 | `is_enemy` | A computer player keeps the peace with another power while the human player, having dealings without peace with that power, is stronger in arms than it or has more colonists than it. The test is written twice, once for the nation that judges and once for the other; the second copy still compares the player's colonists with the judging nation's, not the other's. |
 
 Display and files:
 

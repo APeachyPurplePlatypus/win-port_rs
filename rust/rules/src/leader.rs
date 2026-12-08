@@ -1,0 +1,21 @@
+//! The temper of each European power's leader, which the computer player consults.
+
+/// One leader's traits, as the original keeps them: a signed byte each and a byte unused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeaderTraits(pub [u8; LEADER_TRAITS_BYTES]);
+
+pub const LEADER_TRAITS_BYTES: usize = 4;
+const AGGRESSION_OFFSET: usize = 0;
+const EXPANSION_OFFSET: usize = 1;
+
+impl LeaderTraits {
+    /// How readily the leader goes to war.
+    pub fn aggression(&self) -> i8 {
+        self.0[AGGRESSION_OFFSET] as i8
+    }
+
+    /// How eagerly the leader founds colonies.
+    pub fn expansion(&self) -> i8 {
+        self.0[EXPANSION_OFFSET] as i8
+    }
+}
