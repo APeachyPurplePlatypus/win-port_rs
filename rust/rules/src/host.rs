@@ -135,6 +135,9 @@ pub trait Drawing {
     /// Copies the `source` area of a drawing port onto a window object's window, to where
     /// `destination` begins.
     fn copy_to_screen(&mut self, port: &Port, screen: &Screen, source: &Rect, destination: &Rect);
+    /// Copies the `source` area of one drawing port onto the `destination` area of
+    /// another.
+    fn copy_to_port(&mut self, from: &Port, onto: &Port, source: &Rect, destination: &Rect);
 }
 
 /// The files the game reads and writes, as the original's own file calls reach them.

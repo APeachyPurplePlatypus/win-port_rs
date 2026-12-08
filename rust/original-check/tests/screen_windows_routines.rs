@@ -1,5 +1,5 @@
-//! The messages written on the colony screen and on Europe's screen are as in the
-//! original.
+//! The messages written on the colony screen and on Europe's screen, and the parts of
+//! their pictures they show, are as in the original.
 //!
 //! The stored texts are the same for every case, as the oracle's group makes them: text
 //! number n is two letters, a capital that goes round the alphabet with n and a small one
@@ -7,12 +7,17 @@
 
 use colonization_rules::child_window::{OwnMessage, OWN_MESSAGE_BYTES};
 use colonization_rules::current::{set_colony, set_europe};
+use colonization_rules::drawing::Port;
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
+use colonization_rules::host::Drawing;
+use colonization_rules::screen_area::Rect;
 use colonization_rules::screen_windows::{
-    colony_win_colony_message, europe_win_europe_message, ColonyWindow, EuropeWindow,
+    colony_win_colony_message, colony_win_update_colony, europe_win_europe_message,
+    europe_win_update_europe, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::text::TextPool;
+use colonization_rules::window_ref::{Screen, WindowRef};
 use original_check::assert_matches_original;
 
 const TEXT_COUNT: i16 = 64;
@@ -130,4 +135,110 @@ fn a_europe_screen_word_before_the_table_is_refused() {
 #[test]
 fn the_message_bytes_match_the_group() {
     assert_eq!(OWN_MESSAGE_BYTES, 0xa0);
+}
+
+/// Notes each copy from one port to another as the oracle's group writes it: the surface
+/// copied from, the one copied onto, and the two areas.
+#[derive(Default)]
+struct NotedCopies {
+    bytes: Vec<u8>,
+    calls_made: i16,
+}
+
+fn area_bytes(area: &Rect) -> impl Iterator<Item = u8> {
+    [area.left, area.top, area.right, area.bottom]
+        .into_iter()
+        .flat_map(i16::to_le_bytes)
+}
+
+impl Drawing for NotedCopies {
+    fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
+        panic!("no routine checked here copies onto a window");
+    }
+
+    fn copy_to_port(&mut self, from: &Port, onto: &Port, source: &Rect, destination: &Rect) {
+        self.bytes.extend(from.window.0.to_le_bytes());
+        self.bytes.extend(onto.window.0.to_le_bytes());
+        self.bytes.extend(area_bytes(source));
+        self.bytes.extend(area_bytes(destination));
+        self.calls_made += 1;
+    }
+}
+
+/// Shows a part of a screen's picture.
+type PictureRoutine = fn(&mut NotedCopies, &ScreenPicture, i16, i16, i16, i16);
+
+const PICTURE_ROUTINES: [(&str, PictureRoutine); 2] = [
+    (
+        "ColonyWin_UpdateColony",
+        |drawing, screen, x, y, width, height| {
+            colony_win_update_colony(drawing, screen, x, y, width, height)
+        },
+    ),
+    (
+        "EuropeWin_UpdateEurope",
+        |drawing, screen, x, y, width, height| {
+            europe_win_update_europe(drawing, screen, x, y, width, height)
+        },
+    ),
+];
+
+/// A picture shown at the window's corner, inside it and above and left of it; parts at
+/// the picture's corner, inside it and before it, of no size, of some size and of a
+/// negative size. Each of the four numbers of a part and of where the picture is shown
+/// differs from the others, so a number put in the wrong place shows.
+///
+/// Left out: parts and places whose sums leave 16 bits, where the oracle's wider
+/// arithmetic is cut down to 16 bits only when the area is stored; the port wraps them.
+#[test]
+fn the_parts_of_the_pictures_shown_match_the_original() {
+    const SHOWN_AT: [[i16; 4]; 3] = [[0, 0, 640, 480], [13, 29, 301, 217], [-7, -19, 100, 90]];
+    const PARTS: [[i16; 4]; 5] = [
+        [0, 0, 0, 0],
+        [0, 0, 32, 48],
+        [5, 11, 17, 23],
+        [-3, -9, 40, 21],
+        [50, 60, -8, -4],
+    ];
+    const WINDOW_SURFACE: u32 = 0x1234_5678;
+    const PICTURE_SURFACE: u32 = 0x0bad_cafe;
+
+    for (routine, ported_routine) in PICTURE_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for shown_at in SHOWN_AT {
+            for part in PARTS {
+                oracle_input.extend(shown_at.into_iter().flat_map(i16::to_le_bytes));
+                oracle_input.extend(WINDOW_SURFACE.to_le_bytes());
+                oracle_input.extend(PICTURE_SURFACE.to_le_bytes());
+                oracle_input.extend(part.into_iter().flat_map(i16::to_le_bytes));
+
+                let window_port = Port {
+                    window: WindowRef(WINDOW_SURFACE),
+                    ..Port::default()
+                };
+                let picture = Port {
+                    window: WindowRef(PICTURE_SURFACE),
+                    ..Port::default()
+                };
+                let [left, top, right, bottom] = shown_at;
+                let screen = ScreenPicture {
+                    window_port: &window_port,
+                    picture: &picture,
+                    shown_at: &Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                };
+                let mut copies = NotedCopies::default();
+                let [x, y, width, height] = part;
+                ported_routine(&mut copies, &screen, x, y, width, height);
+                ported_results.extend(&copies.bytes);
+                ported_results.extend(copies.calls_made.to_le_bytes());
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }
