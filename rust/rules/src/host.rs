@@ -1,6 +1,8 @@
 //! What the rules ask of the program around them.
 
+use crate::control_chain::Controls;
 use crate::drawing::Port;
+use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
 use crate::screen_area::Rect;
 use crate::window_ref::{Screen, WindowRef};
@@ -106,6 +108,9 @@ pub trait WindowSystem {
     /// Gives an item of a menu a new text. `text` is without the zero byte that ends it
     /// in the original.
     fn set_menu_item_text(&mut self, menu: i16, item_id: i32, text: &[u8]);
+    /// Gives the keyboard to the control at `control`, or to the first after it in
+    /// `controls` that can take it. `window` is the window of the controls' window object.
+    fn focus_at_or_after(&mut self, window: WindowRef, controls: &Controls, control: FarPointer);
     /// Sets the least and the greatest place of a scroll bar that is a control.
     fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16);
 }

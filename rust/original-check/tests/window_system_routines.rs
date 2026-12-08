@@ -3,6 +3,7 @@
 //! window, with the same values.
 
 use colonization_rules::control::{Button, Control};
+use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::drawing::{Font, Port};
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
@@ -19,7 +20,7 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::screen_area::Rect;
-use colonization_rules::window_object::Menu;
+use colonization_rules::window_object::{DialogWindow, Menu};
 use colonization_rules::window_ref::{Screen, WindowRef};
 use colonization_rules::window_system::*;
 use original_check::assert_matches_original;
@@ -73,6 +74,7 @@ enum SystemCall {
     SetScrollBarRange,
     CopyFromPort,
     CopyOntoScreen,
+    FocusAtOrAfter,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -328,6 +330,10 @@ impl WindowSystem for NotingSystem {
         noted.long_number = item_id as u32;
     }
 
+    fn focus_at_or_after(&mut self, window: WindowRef, _controls: &Controls, control: FarPointer) {
+        self.note(SystemCall::FocusAtOrAfter, window).numbers[0] = chained_control_at(control);
+    }
+
     fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16) {
         self.note(SystemCall::SetScrollBarRange, WindowRef::NONE)
             .numbers = [control_window, least, greatest];
@@ -551,6 +557,121 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
             }
             noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
             ported_results.extend(noted_bytes);
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Matches the dialog windows with a chain of controls of `oracle/groups/window_system.c`.
+const CHAINED_CONTROLS: usize = 3;
+const CHAIN_ADDRESS: u32 = 0x1060_4000;
+const CONTROL_SPACING: u32 = 0x20;
+
+fn address_of_chained_control(which: Option<usize>) -> FarPointer {
+    which.map_or(FarPointer::NONE, |which| {
+        FarPointer(CHAIN_ADDRESS + CONTROL_SPACING * which as u32)
+    })
+}
+
+fn chained_control_at(address: FarPointer) -> i16 {
+    ((address.0 - CHAIN_ADDRESS) / CONTROL_SPACING) as i16
+}
+
+fn chain_byte(which: Option<usize>) -> u8 {
+    which.map_or(0xff, |which| which as u8)
+}
+
+/// Every order in which some of the chained controls, each once at most, can follow one
+/// another from a window's first control.
+///
+/// Left out: chains that come back to a control already passed, which the original
+/// follows for ever when no control on them takes the keyboard.
+fn every_chain() -> Vec<Vec<usize>> {
+    let mut chains = vec![Vec::new()];
+    let mut grown_from = 0;
+    while grown_from < chains.len() {
+        for added in 0..CHAINED_CONTROLS {
+            if !chains[grown_from].contains(&added) {
+                let mut longer = chains[grown_from].clone();
+                longer.push(added);
+                chains.push(longer);
+            }
+        }
+        grown_from += 1;
+    }
+    chains
+}
+
+type FocusRoutine = fn(&mut NotingSystem, &Controls, &Screen, &DialogWindow);
+
+fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
+    const FOCUS_BYTES: [i8; 3] = [0, 1, -128];
+    const KEYBOARD_NAV_BYTES: [i8; 3] = [0, 1, -1];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (chain_number, chain) in every_chain().iter().enumerate() {
+        for focus_pattern in 0..FOCUS_BYTES.len().pow(CHAINED_CONTROLS as u32) {
+            for keyboard_nav in KEYBOARD_NAV_BYTES {
+                let window = cycled(&WINDOWS, chain_number + focus_pattern);
+                let disabled = cycled(&DISABLED_BYTES, focus_pattern);
+                let first = chain.first().copied();
+                let next_of = |which: usize| {
+                    let place = chain.iter().position(|&chained| chained == which)?;
+                    chain.get(place + 1).copied()
+                };
+                let initial_focus_of = |which: usize| {
+                    FOCUS_BYTES
+                        [focus_pattern / FOCUS_BYTES.len().pow(which as u32) % FOCUS_BYTES.len()]
+                };
+                oracle_input.extend(window.to_le_bytes());
+                oracle_input.extend(disabled.to_le_bytes());
+                oracle_input.extend(keyboard_nav.to_le_bytes());
+                oracle_input.push(chain_byte(first));
+                oracle_input.extend((0..CHAINED_CONTROLS).map(|which| chain_byte(next_of(which))));
+                oracle_input
+                    .extend((0..CHAINED_CONTROLS).map(|which| initial_focus_of(which) as u8));
+
+                let mut controls = Controls::default();
+                for which in 0..CHAINED_CONTROLS {
+                    controls.keep_at(
+                        address_of_chained_control(Some(which)),
+                        Control {
+                            next: address_of_chained_control(next_of(which)),
+                            initial_focus: initial_focus_of(which),
+                            ..Control::default()
+                        },
+                    );
+                }
+                let screen = Screen {
+                    window: WindowRef(window),
+                    color_table: FarPointer::NONE,
+                    disabled,
+                };
+                let dialog = DialogWindow {
+                    first_control: address_of_chained_control(first),
+                    keyboard_nav,
+                };
+                let mut system = NotingSystem {
+                    calls: Vec::new(),
+                    answer: 0,
+                    letter_width: 0,
+                    desktop: DESKTOPS[0],
+                    pair: (0, 0),
+                };
+                ported_routine(&mut system, &controls, &screen, &dialog);
+                ported_results.extend(0i32.to_le_bytes());
+                ported_results.extend([0u8; 4]);
+                ported_results.extend(window.to_le_bytes());
+                ported_results.extend(disabled.to_le_bytes());
+                ported_results.extend(0i16.to_le_bytes());
+                ported_results.push(system.calls.len() as u8);
+                let mut noted_bytes = Vec::new();
+                for noted in system.calls.iter().take(NOTED_CALLS) {
+                    extend_with_noted_call(&mut noted_bytes, noted);
+                }
+                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                ported_results.extend(noted_bytes);
+            }
         }
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
@@ -1315,6 +1436,51 @@ fn popup_set_heap_matches_the_original() {
         }
     }
     assert_matches_original("Popup_set_heap", &oracle_input, &ported_results);
+}
+
+const FOCUS_ROUTINES: [(&str, FocusRoutine); 32] = [
+    (
+        "DialogWin_SetDefaultControlFocus",
+        dialog_win_set_default_control_focus,
+    ),
+    ("win_show_and_focus_1008_dbda", win_show_and_focus_1008_dbda),
+    ("win_show_and_focus_1010_2e7f", win_show_and_focus_1010_2e7f),
+    ("win_show_and_focus_1010_e4ff", win_show_and_focus_1010_e4ff),
+    ("win_show_and_focus_1010_ecec", win_show_and_focus_1010_ecec),
+    ("win_show_and_focus_1020_aedb", win_show_and_focus_1020_aedb),
+    ("win_show_and_focus_1030_ecf6", win_show_and_focus_1030_ecf6),
+    ("win_show_and_focus_1038_8aec", win_show_and_focus_1038_8aec),
+    ("win_show_and_focus_1038_e279", win_show_and_focus_1038_e279),
+    ("win_show_and_focus_1040_ac70", win_show_and_focus_1040_ac70),
+    ("win_show_and_focus_1040_b052", win_show_and_focus_1040_b052),
+    ("win_show_and_focus_1048_d8f7", win_show_and_focus_1048_d8f7),
+    ("win_show_and_focus_1048_e7ca", win_show_and_focus_1048_e7ca),
+    ("win_show_and_focus_1050_911f", win_show_and_focus_1050_911f),
+    ("win_show_and_focus_1050_94ab", win_show_and_focus_1050_94ab),
+    ("win_show_and_focus_1058_bc47", win_show_and_focus_1058_bc47),
+    ("win_show_and_focus_1058_c4df", win_show_and_focus_1058_c4df),
+    ("win_show_and_focus_1060_6b25", win_show_and_focus_1060_6b25),
+    ("win_show_and_focus_1060_8ae2", win_show_and_focus_1060_8ae2),
+    ("win_take_focus", win_take_focus),
+    ("show_window_1008_d117", show_window_1008_d117),
+    ("show_window_1010_2af0", show_window_1010_2af0),
+    ("show_window_1010_e404", show_window_1010_e404),
+    ("show_window_1020_ac0e", show_window_1020_ac0e),
+    ("show_window_1030_e611", show_window_1030_e611),
+    ("show_window_1038_885c", show_window_1038_885c),
+    ("show_window_1040_a79d", show_window_1040_a79d),
+    ("show_window_1048_dd42", show_window_1048_dd42),
+    ("show_window_1050_8bc8", show_window_1050_8bc8),
+    ("show_window_1058_bc28", show_window_1058_bc28),
+    ("show_window_1060_612a", show_window_1060_612a),
+    ("show_window_1060_87b1", show_window_1060_87b1),
+];
+
+#[test]
+fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
+    for (routine, ported_routine) in FOCUS_ROUTINES {
+        assert_focus_matches(routine, ported_routine);
+    }
 }
 
 const THUNKS: [(&str, Thunk); 200] = [

@@ -61,6 +61,7 @@ enum system_call {
     SET_SCROLL_BAR_RANGE,
     COPY_FROM_PORT,
     COPY_ONTO_SCREEN,
+    FOCUS_AT_OR_AFTER,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -534,6 +535,82 @@ static void write_system_answer(long result)
 #define GAME_WINDOW_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &game_window)
 #define GAME_WINDOW_AREA_RUNNER(routine) \
     GIVING_NOTHING_RUNNER(routine, &game_window, given.has_area ? &given_area : 0)
+/* A dialog window with a chain of controls.
+ * case:   the window object's window (32-bit) and whether it takes no input (one byte);
+ *         whether the keys move between its controls (one byte); which of the
+ *         CHAINED_CONTROLS controls is its first, which comes after each, and for each
+ *         whether it takes the keyboard when the window opens (one byte each; -1 for no
+ *         control)
+ * answer: as for a system case; a call that gives the keyboard to a control is noted with
+ *         the window object's window and which control it was given */
+#define CHAINED_CONTROLS 3
+
+struct focus_case {
+    far_ref window;
+    signed char disabled;
+    signed char keyboard_nav;
+    signed char first;
+    signed char next[CHAINED_CONTROLS];
+    signed char initial_focus[CHAINED_CONTROLS];
+} __attribute__((packed));
+
+static DlgControl chained[CHAINED_CONTROLS];
+
+static DlgControl *chained_control(int which)
+{
+    return which < 0 ? 0 : &chained[which];
+}
+
+__attribute__((weak)) void focus_at_or_after(void *window, void *control)
+{
+    struct noted_call *note = note_call(FOCUS_AT_OR_AFTER, ((DialogWin *)window)->win);
+
+    note->numbers[0] = (DlgControl *)control - chained;
+}
+
+static int read_focus_case(void)
+{
+    struct focus_case focus;
+    int which;
+
+    if (!read_exactly(&focus, sizeof focus))
+        return 0;
+    fill_with_pattern(&window_object, sizeof window_object, 40);
+    window_object.win = (void *)focus.window;
+    window_object.disabled = focus.disabled;
+    window_object.keyboard_nav = focus.keyboard_nav;
+    window_object.first_ctl = chained_control(focus.first);
+    for (which = 0; which < CHAINED_CONTROLS; which++) {
+        fill_with_pattern(&chained[which], sizeof chained[which], 41 + which);
+        chained[which].next = chained_control(focus.next[which]);
+        chained[which].initial_focus = focus.initial_focus[which];
+    }
+    __builtin_memset(&button, 0, sizeof button);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
+}
+
+#define FOCUS_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_focus_case()) { \
+            routine(THE_WINDOW); \
+            write_system_answer(0); \
+        } \
+    }
+/* For a routine given a game window: the dialog window with its chain is the game
+ * window's own, and is put back where the answer is written from. */
+#define GAME_WINDOW_FOCUS_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_focus_case()) { \
+            *(DialogWin *)game_window.dialog = window_object; \
+            routine(&game_window); \
+            window_object = *(DialogWin *)game_window.dialog; \
+            write_system_answer(0); \
+        } \
+    }
 #define SILENT_RUNNER(routine) GIVING_NOTHING_RUNNER(routine)
 #define ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine)
 #define NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, given.numbers[0])
@@ -1084,11 +1161,43 @@ GAME_WINDOW_RUNNER(copy_all_to_screen_1050_843b)
 GAME_WINDOW_RUNNER(copy_all_to_screen_1058_c1bf)
 GAME_WINDOW_RUNNER(copy_all_to_screen_1060_610c)
 GAME_WINDOW_RUNNER(copy_all_to_screen_1060_ae72)
+FOCUS_RUNNER(win_show_and_focus_1008_dbda)
+FOCUS_RUNNER(win_show_and_focus_1010_2e7f)
+FOCUS_RUNNER(win_show_and_focus_1010_e4ff)
+FOCUS_RUNNER(win_show_and_focus_1010_ecec)
+FOCUS_RUNNER(win_show_and_focus_1020_aedb)
+FOCUS_RUNNER(win_show_and_focus_1030_ecf6)
+FOCUS_RUNNER(win_show_and_focus_1038_8aec)
+FOCUS_RUNNER(win_show_and_focus_1038_e279)
+FOCUS_RUNNER(win_show_and_focus_1040_ac70)
+FOCUS_RUNNER(win_show_and_focus_1040_b052)
+FOCUS_RUNNER(win_show_and_focus_1048_d8f7)
+FOCUS_RUNNER(win_show_and_focus_1048_e7ca)
+FOCUS_RUNNER(win_show_and_focus_1050_911f)
+FOCUS_RUNNER(win_show_and_focus_1050_94ab)
+FOCUS_RUNNER(win_show_and_focus_1058_bc47)
+FOCUS_RUNNER(win_show_and_focus_1058_c4df)
+FOCUS_RUNNER(win_show_and_focus_1060_6b25)
+FOCUS_RUNNER(win_show_and_focus_1060_8ae2)
+FOCUS_RUNNER(win_take_focus)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1008_d117)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1010_2af0)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1010_e404)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1020_ac0e)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1030_e611)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1038_885c)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1040_a79d)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1048_dd42)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1050_8bc8)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1058_bc28)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1060_612a)
+GAME_WINDOW_FOCUS_RUNNER(show_window_1060_87b1)
 SILENT_RUNNER(FreezeMenus)
 POPUP_ANSWERING_RUNNER(Popup_edit_y_size)
 POPUP_ANSWERING_RUNNER(Popup_button_y_size)
 POPUP_TEXT_ANSWERING_RUNNER(Popup_button_x_size)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
+FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
 
 const struct oracle_runner window_system_runners[] = {
     { "win_disable_1010_e459", run_win_disable_1010_e459_cases },
@@ -1287,11 +1396,43 @@ const struct oracle_runner window_system_runners[] = {
     { "copy_all_to_screen_1058_c1bf", run_copy_all_to_screen_1058_c1bf_cases },
     { "copy_all_to_screen_1060_610c", run_copy_all_to_screen_1060_610c_cases },
     { "copy_all_to_screen_1060_ae72", run_copy_all_to_screen_1060_ae72_cases },
+    { "win_show_and_focus_1008_dbda", run_win_show_and_focus_1008_dbda_cases },
+    { "win_show_and_focus_1010_2e7f", run_win_show_and_focus_1010_2e7f_cases },
+    { "win_show_and_focus_1010_e4ff", run_win_show_and_focus_1010_e4ff_cases },
+    { "win_show_and_focus_1010_ecec", run_win_show_and_focus_1010_ecec_cases },
+    { "win_show_and_focus_1020_aedb", run_win_show_and_focus_1020_aedb_cases },
+    { "win_show_and_focus_1030_ecf6", run_win_show_and_focus_1030_ecf6_cases },
+    { "win_show_and_focus_1038_8aec", run_win_show_and_focus_1038_8aec_cases },
+    { "win_show_and_focus_1038_e279", run_win_show_and_focus_1038_e279_cases },
+    { "win_show_and_focus_1040_ac70", run_win_show_and_focus_1040_ac70_cases },
+    { "win_show_and_focus_1040_b052", run_win_show_and_focus_1040_b052_cases },
+    { "win_show_and_focus_1048_d8f7", run_win_show_and_focus_1048_d8f7_cases },
+    { "win_show_and_focus_1048_e7ca", run_win_show_and_focus_1048_e7ca_cases },
+    { "win_show_and_focus_1050_911f", run_win_show_and_focus_1050_911f_cases },
+    { "win_show_and_focus_1050_94ab", run_win_show_and_focus_1050_94ab_cases },
+    { "win_show_and_focus_1058_bc47", run_win_show_and_focus_1058_bc47_cases },
+    { "win_show_and_focus_1058_c4df", run_win_show_and_focus_1058_c4df_cases },
+    { "win_show_and_focus_1060_6b25", run_win_show_and_focus_1060_6b25_cases },
+    { "win_show_and_focus_1060_8ae2", run_win_show_and_focus_1060_8ae2_cases },
+    { "win_take_focus", run_win_take_focus_cases },
+    { "show_window_1008_d117", run_show_window_1008_d117_cases },
+    { "show_window_1010_2af0", run_show_window_1010_2af0_cases },
+    { "show_window_1010_e404", run_show_window_1010_e404_cases },
+    { "show_window_1020_ac0e", run_show_window_1020_ac0e_cases },
+    { "show_window_1030_e611", run_show_window_1030_e611_cases },
+    { "show_window_1038_885c", run_show_window_1038_885c_cases },
+    { "show_window_1040_a79d", run_show_window_1040_a79d_cases },
+    { "show_window_1048_dd42", run_show_window_1048_dd42_cases },
+    { "show_window_1050_8bc8", run_show_window_1050_8bc8_cases },
+    { "show_window_1058_bc28", run_show_window_1058_bc28_cases },
+    { "show_window_1060_612a", run_show_window_1060_612a_cases },
+    { "show_window_1060_87b1", run_show_window_1060_87b1_cases },
     { "FreezeMenus", run_FreezeMenus_cases },
     { "Popup_edit_y_size", run_Popup_edit_y_size_cases },
     { "Popup_button_y_size", run_Popup_button_y_size_cases },
     { "Popup_button_x_size", run_Popup_button_x_size_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
+    { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },
     { "Popup_find_item", run_popup_script_cases },
     { "Popup_string", run_popup_script_cases },
