@@ -5,3 +5,4 @@ heap_destroy
 heap_get
 memblock_hook
 report_error_1040_aa02
+init_record

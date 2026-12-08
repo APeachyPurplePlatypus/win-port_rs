@@ -1,8 +1,9 @@
 //! What a unit carries.
 
 use crate::arithmetic::min_int_1018_b329;
+use crate::colony::{Colony, STOCK_OFFSET};
 use crate::game::Game;
-use crate::record::{field_position, table_byte, table_byte_mut};
+use crate::record::{field_position, table_byte, table_byte_mut, table_i16, write_table_i16};
 use crate::unit::{Unit, CARGO_OFFSET, HOLD_OFFSET};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{unit_type_byte, HOLDS_OFFSET};
@@ -193,4 +194,30 @@ pub fn fold_goods_index(goods: i16) -> i16 {
         goods if goods >= FIRST_GOODS_FOLDED => goods.wrapping_sub(FOLD_DISTANCE),
         goods => goods,
     }
+}
+
+const BYTES_OF_A_STOCK_ENTRY: i32 = 2;
+
+/// The original's `colony_unload_slot`: takes one cargo slot away from a unit and adds
+/// what it held to the current colony's stock of those goods. An unused slot changes
+/// nothing.
+///
+/// The original returns a value it never set, which nothing reads: nothing is given here.
+pub fn colony_unload_slot(game: &mut Game, unit_index: i16, slot: i16) {
+    const ROUTINE: &str = "colony_unload_slot";
+
+    let goods = unload_cargo(game, unit_index, slot);
+    if goods < 0 {
+        return;
+    }
+    let stock_position = field_position::<Colony>(game.current.colony_record as i16, STOCK_OFFSET)
+        + i32::from(goods) * BYTES_OF_A_STOCK_ENTRY;
+    let stock = table_i16(&game.colonies, stock_position, ROUTINE);
+    let stock_with_cargo = stock.wrapping_add(game.found_cargo_amount);
+    write_table_i16(
+        &mut game.colonies,
+        stock_position,
+        stock_with_cargo,
+        ROUTINE,
+    );
 }

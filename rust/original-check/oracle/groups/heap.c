@@ -105,6 +105,25 @@ static void run_heap_create_cases(void)
     }
 }
 
+/* case: the heap, what it is to be for (16-bit), whether the caller has a block for it and
+ *       whether that block is locked (one byte each), the size to hand out (16-bit)
+ * answer: the heap afterwards */
+static void run_init_record_cases(void)
+{
+    struct {
+        i16 kind;
+        unsigned char has_block;
+        unsigned char is_locked;
+        i16 size;
+    } given;
+
+    while (read_heap() && read_exactly(&given, sizeof given)) {
+        init_record(&heap, given.kind, given.has_block ? HEAP_HANDLE : 0,
+                    given.is_locked ? (intptr_t)block : 0, given.size);
+        write_heap();
+    }
+}
+
 /* case: the heap
  * answer: the routine's result (16-bit), the heap afterwards */
 static void run_heap_lock_cases(void)
@@ -175,6 +194,7 @@ static void run_empty_reporter_cases(void)
 
 const struct oracle_runner heap_runners[] = {
     { "heap_create", run_heap_create_cases },
+    { "init_record", run_init_record_cases },
     { "heap_lock", run_heap_lock_cases },
     { "heap_release", run_heap_release_cases },
     { "heap_destroy", run_heap_destroy_cases },

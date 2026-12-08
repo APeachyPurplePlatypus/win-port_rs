@@ -9,7 +9,7 @@
 //! only the block or none, so the comparisons of `heap_destroy` leave the handle out.
 
 use colonization_rules::heap::{
-    heap_create, heap_destroy, heap_get, heap_lock, heap_release, memblock_hook,
+    heap_create, heap_destroy, heap_get, heap_lock, heap_release, init_record, memblock_hook,
     report_error_1040_aa02, Heap,
 };
 use original_check::assert_matches_original;
@@ -84,6 +84,37 @@ fn heap_create_matches_the_original() {
         }
     }
     assert_matches_original("heap_create", &oracle_input, &ported_results);
+}
+
+/// Every third heap, set up for kinds whose low eight bits and whose higher bits differ,
+/// over a block or none, locked or not, with sizes on both sides of nought.
+#[test]
+fn init_record_matches_the_original() {
+    const NEW_KINDS: [i16; 5] = [0, 2, 0x7f, 0x1ff, -1];
+    const SIZES: [i16; 5] = [0, 1, 0x1af4, i16::MAX, -1];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for heap in every_heap().into_iter().step_by(3) {
+        for kind in NEW_KINDS {
+            for has_block in [false, true] {
+                for is_locked in [false, true] {
+                    for size in SIZES {
+                        let mut heap = heap.clone();
+                        oracle_input.extend(heap_bytes(&heap));
+                        oracle_input.extend(kind.to_le_bytes());
+                        oracle_input.extend([has_block, is_locked].map(u8::from));
+                        oracle_input.extend(size.to_le_bytes());
+
+                        let memory = has_block.then(|| vec![0; BLOCK_BYTES]);
+                        init_record(&mut heap, kind, memory, is_locked, size);
+                        ported_results.extend(heap_bytes(&heap));
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("init_record", &oracle_input, &ported_results);
 }
 
 #[test]
