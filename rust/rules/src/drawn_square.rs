@@ -2,7 +2,8 @@
 //!
 //! The original has two makers of map pictures, one for a single square and one for a
 //! region of the map. Each keeps where its square is in the map's planes and what it last
-//! found around it; the routines here come in pairs, one for each maker.
+//! found around it; the routines here come in pairs, one for each maker. A third scan, of
+//! the coast of a water square, keeps its own place and findings.
 
 use crate::directions::DIRECTION_COUNT;
 use crate::game::Game;
@@ -25,6 +26,15 @@ pub struct Surroundings {
     pub terrain_class: u8,
 }
 
+/// What the scan of a water square's coast keeps: the corners, the terrain and its class,
+/// as in [`Surroundings`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Coast {
+    pub corner_bits: [u8; CORNER_COUNT],
+    pub terrain: u8,
+    pub terrain_class: u8,
+}
+
 /// Where each maker's square is in the planes of the map, and what each last found
 /// around it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +49,8 @@ pub struct DrawnSquares {
     /// when everything is shown.
     pub region_seen_mask: u8,
     pub region_surroundings: Surroundings,
+    pub water_terrain_position: usize,
+    pub water_coast: Coast,
 }
 
 fn byte_beside(plane: &[u8], position: usize, offset: i32, routine: &str) -> u8 {
@@ -352,4 +364,22 @@ pub fn neighbor_mask_1040_013f(game: &Game, passed_on: i16, _unused: i16) -> i16
     sides_drawn_as_forest(game, |game, bytes_away| {
         neighbor_is_forest_1040_00d5(game, passed_on, bytes_away)
     })
+}
+
+/// The original's `ScanOceanDither`: notes the coast of the water square the scan is on:
+/// which corners land touches, and the terrain of the last side that is land. Answers how
+/// many of the eight squares around it are land.
+pub fn scan_ocean_dither(game: &mut Game) -> i16 {
+    let found = surroundings_of(
+        game,
+        game.drawn_squares.water_terrain_position,
+        game.drawn_squares.water_coast.terrain,
+        "ScanOceanDither",
+    );
+    game.drawn_squares.water_coast = Coast {
+        corner_bits: found.corner_bits,
+        terrain: found.terrain,
+        terrain_class: found.terrain_class,
+    };
+    i16::from(found.land_neighbours)
 }

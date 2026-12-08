@@ -12,7 +12,8 @@
 //! library's documentation says of its own.
 
 use colonization_rules::file_names::{
-    build_save_game_name, ensure_extension, join_path, save_slot_file_name, set_file_extension,
+    build_save_game_name, ensure_extension, join_path, make_data_path, save_slot_file_name,
+    set_file_extension, DataFolder, DATA_FOLDER_BYTES,
 };
 use colonization_rules::game::Game;
 use original_check::{assert_matches_original, pattern_byte};
@@ -124,6 +125,40 @@ fn join_path_matches_the_original() {
         }
     }
     assert_matches_original("join_path", &oracle_input, &ported_results);
+}
+
+/// Every file name of up to three characters, with the data folder unused and with
+/// folders that end in a backslash and that do not, over a destination that holds another
+/// text. An unused folder still has a name, which must not be read.
+///
+/// Left out: an empty folder that is used, which `join_path` refuses.
+#[test]
+fn make_data_path_matches_the_original() {
+    const FOLDERS: [&[u8]; 3] = [b"d", b"Dat\\", b"a.b"];
+    const RETURNED_DESTINATION: u8 = 1;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for file_name in every_text_of(NAME_CHARACTERS, 3) {
+        for folder in FOLDERS {
+            for is_used in [false, true] {
+                let mut destination: [u8; NAME_BYTES] = buffer_holding(b"old text");
+                let folder: [u8; PART_BYTES] = buffer_holding(folder);
+                let file_name: [u8; PART_BYTES] = buffer_holding(&file_name);
+                oracle_input.extend(destination);
+                oracle_input.push(u8::from(is_used));
+                oracle_input.extend(folder);
+                oracle_input.extend(file_name);
+                let mut name = [0; DATA_FOLDER_BYTES];
+                name[..PART_BYTES].copy_from_slice(&folder);
+                let data_folder = DataFolder { is_used, name };
+                make_data_path(&data_folder, &mut destination, &file_name);
+                ported_results.extend(destination);
+                ported_results.push(RETURNED_DESTINATION);
+            }
+        }
+    }
+    assert_matches_original("make_data_path", &oracle_input, &ported_results);
 }
 
 #[test]

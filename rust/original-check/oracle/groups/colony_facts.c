@@ -24,6 +24,29 @@ static void run_get_warehouse_cases(void)
     }
 }
 
+#define STOCKED_GOODS_COUNT 16
+
+/* Before each case the colony makes none of any goods but the one the case names.
+ * case: the colony record to make current, its warehouse level, the goods, whether to ask
+ *       for them, the colony's stock of them, how much of them it makes, and the goods it
+ *       asks for beforehand (16-bit each)
+ * answer: the goods it asks for afterwards (one signed byte) */
+static void run_ask_for_cargo_cases(void)
+{
+    i16 arguments[7];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_cur_colony_rec = &g_colonies[arguments[0]];
+        g_cur_colony_rec->warehouses = (unsigned char)arguments[1];
+        g_cur_colony_rec->stock[arguments[2]] = arguments[4];
+        __builtin_memset(g_prod, 0, STOCKED_GOODS_COUNT * sizeof g_prod[0]);
+        g_prod[arguments[2]] = arguments[5];
+        g_cur_colony_rec->wanted_goods = (signed char)arguments[6];
+        ask_for_cargo(arguments[2], arguments[3]);
+        write_exactly(&g_cur_colony_rec->wanted_goods, 1);
+    }
+}
+
 /* The nation table holds its pattern apart from the gold a case sets.
  * case: the nation (16-bit), its gold (32-bit)
  * answer: the gold reported (32-bit) */
@@ -212,6 +235,7 @@ static void run_get_unit_route_cases(void)
 
 const struct oracle_runner colony_facts_runners[] = {
     { "get_warehouse", run_get_warehouse_cases },
+    { "ask_for_cargo", run_ask_for_cargo_cases },
     { "check_gold", run_check_gold_cases },
     { "get_production_class", run_get_production_class_cases },
     { "set_building", run_set_building_cases },

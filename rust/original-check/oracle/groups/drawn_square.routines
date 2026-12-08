@@ -11,3 +11,4 @@ neighbor_terrain_scan_1038_d520
 neighbor_terrain_scan_1040_02cc
 neighbor_mask_1038_d4b9
 neighbor_mask_1040_013f
+ScanOceanDither

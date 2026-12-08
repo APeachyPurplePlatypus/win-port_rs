@@ -15,6 +15,7 @@ use crate::current::CurrentRecords;
 use crate::directions::StepTables;
 use crate::drawn_square::DrawnSquares;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
+use crate::file_names::DataFolder;
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
@@ -27,6 +28,7 @@ use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
+use crate::production_row::ProductionRow;
 use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
 use crate::random::RandomGenerator;
 use crate::ranking::Standings;
@@ -247,6 +249,8 @@ pub struct Game {
     pub standings: Standings,
     pub steps: StepTables,
     pub drawn_squares: DrawnSquares,
+    pub data_folder: DataFolder,
+    pub production_row: ProductionRow,
     pub regions: RegionCensus,
     /// How many of the field steps a colony reaches, by the number `colony_map_status` gives
     /// for it less one.
@@ -348,6 +352,8 @@ impl Game {
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
             drawn_squares: DrawnSquares::default(),
+            data_folder: DataFolder::UNUSED,
+            production_row: ProductionRow::default(),
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],
