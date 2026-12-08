@@ -289,10 +289,91 @@ pub fn compute_europe_cargo_box(hold: i16) -> ScreenBox {
 /// The original's `inShipyard`: whether a point of the colony screen is inside the
 /// shipyard's part of it, edges excluded.
 pub fn in_shipyard(x: i16, y: i16) -> bool {
-    const LEFT_EDGE: i16 = 0x11c;
-    const RIGHT_EDGE: i16 = 0x1bf;
-    const TOP_EDGE: i16 = 0x102;
-    const BOTTOM_EDGE: i16 = 0x192;
+    const SHIPYARD: Edges = Edges {
+        left: 0x11c,
+        right: 0x1bf,
+        top: 0x102,
+        bottom: 0x192,
+    };
 
-    x > LEFT_EDGE && x < RIGHT_EDGE && y > TOP_EDGE && y < BOTTOM_EDGE
+    SHIPYARD.surround(x, y)
+}
+
+/// The four edges of a part of a screen. A point on an edge is outside the part.
+struct Edges {
+    left: i16,
+    right: i16,
+    top: i16,
+    bottom: i16,
+}
+
+impl Edges {
+    fn surround(&self, x: i16, y: i16) -> bool {
+        x > self.left && x < self.right && y > self.top && y < self.bottom
+    }
+}
+
+/// The original's `inUnitsBox`: whether a point of the Europe screen is inside the part that
+/// shows the units waiting on the docks, edges excluded.
+pub fn in_units_box(x: i16, y: i16) -> bool {
+    const UNITS_BOX: Edges = Edges {
+        left: 0x1bf,
+        right: 0x280,
+        top: 0x102,
+        bottom: 0x195,
+    };
+
+    UNITS_BOX.surround(x, y)
+}
+
+/// The original's `inCargoBox`: whether a point of the Europe screen is inside the part that
+/// shows the holds of the ship at the docks, edges excluded.
+pub fn in_cargo_box(x: i16, y: i16) -> bool {
+    const CARGO_BOX: Edges = Edges {
+        left: 0x122,
+        right: 0x1b0,
+        top: 0x16e,
+        bottom: 0x190,
+    };
+
+    CARGO_BOX.surround(x, y)
+}
+
+/// The original's `inMarketBox`: whether a point of the Europe screen is inside the part that
+/// shows the market along the bottom, edges excluded.
+pub fn in_market_box(x: i16, y: i16) -> bool {
+    const MARKET_BOX: Edges = Edges {
+        left: 0x0,
+        right: 0x262,
+        top: 0x198,
+        bottom: 0x1c9,
+    };
+
+    MARKET_BOX.surround(x, y)
+}
+
+/// The original's `inInboundBox`: whether a point of the Europe screen is inside the part that
+/// shows the ships sailing to Europe, edges excluded.
+pub fn in_inbound_box(x: i16, y: i16) -> bool {
+    const INBOUND_BOX: Edges = Edges {
+        left: 0x8f,
+        right: 0x11a,
+        top: 0x102,
+        bottom: 0x17b,
+    };
+
+    INBOUND_BOX.surround(x, y)
+}
+
+/// The original's `inOutboundBox`: whether a point of the Europe screen is inside the part that
+/// shows the ships sailing to the New World, edges excluded.
+pub fn in_outbound_box(x: i16, y: i16) -> bool {
+    const OUTBOUND_BOX: Edges = Edges {
+        left: 0x2,
+        right: 0x8d,
+        top: 0x102,
+        bottom: 0x17b,
+    };
+
+    OUTBOUND_BOX.surround(x, y)
 }

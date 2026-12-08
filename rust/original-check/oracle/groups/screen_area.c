@@ -171,7 +171,28 @@ static void run_compute_europe_cargo_box_cases(void)
     run_cargo_box_cases(compute_europe_cargo_box);
 }
 
+/* case: the point's x and y (16-bit each)
+ * answer: one byte of truth */
+static void run_point_cases(int (*holds)(int, int))
+{
+    i16 point[2];
+
+    while (read_exactly(point, sizeof point))
+        write_truth(holds(point[0], point[1]));
+}
+
+static void run_inUnitsBox_cases(void) { run_point_cases(inUnitsBox); }
+static void run_inCargoBox_cases(void) { run_point_cases(inCargoBox); }
+static void run_inMarketBox_cases(void) { run_point_cases(inMarketBox); }
+static void run_inInboundBox_cases(void) { run_point_cases(inInboundBox); }
+static void run_inOutboundBox_cases(void) { run_point_cases(inOutboundBox); }
+
 const struct oracle_runner screen_area_runners[] = {
+    { "inUnitsBox", run_inUnitsBox_cases },
+    { "inCargoBox", run_inCargoBox_cases },
+    { "inMarketBox", run_inMarketBox_cases },
+    { "inInboundBox", run_inInboundBox_cases },
+    { "inOutboundBox", run_inOutboundBox_cases },
     { "compute_colony_cargo_box", run_compute_colony_cargo_box_cases },
     { "compute_europe_cargo_box", run_compute_europe_cargo_box_cases },
     { "rect_width_1010_2b62", run_rect_width_1010_2b62_cases },

@@ -41,3 +41,8 @@ rect_height_1060_8906
 rect_is_empty
 compute_colony_cargo_box
 compute_europe_cargo_box
+inUnitsBox
+inCargoBox
+inMarketBox
+inInboundBox
+inOutboundBox

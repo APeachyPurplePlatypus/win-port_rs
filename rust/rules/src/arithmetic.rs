@@ -437,3 +437,33 @@ pub fn min_ptr_1048_f021<'number>(first: &'number i16, second: &'number i16) -> 
 pub fn min_ptr_1050_979f<'number>(first: &'number i16, second: &'number i16) -> &'number i16 {
     smaller_place(first, second)
 }
+
+/// The original's `min_char_ptr_1020_b2f3`: of two small numbers, the one kept in the place
+/// that holds the smaller, the second when they are equal.
+pub fn min_char_ptr_1020_b2f3<'number>(first: &'number i8, second: &'number i8) -> &'number i8 {
+    if *first < *second {
+        first
+    } else {
+        second
+    }
+}
+
+/// The original's `min_char_ptr_1030_f50a`: of two small numbers, the one kept in the place
+/// that holds the smaller, the second when they are equal.
+pub fn min_char_ptr_1030_f50a<'number>(first: &'number i8, second: &'number i8) -> &'number i8 {
+    if *first < *second {
+        first
+    } else {
+        second
+    }
+}
+
+/// The original's `min_char_ptr_1048_efbd`: of two small numbers, the one kept in the place
+/// that holds the smaller, the second when they are equal.
+pub fn min_char_ptr_1048_efbd<'number>(first: &'number i8, second: &'number i8) -> &'number i8 {
+    if *first < *second {
+        first
+    } else {
+        second
+    }
+}

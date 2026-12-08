@@ -49,7 +49,24 @@ static void run_min_ptr_1038_8dc4_cases(void) { run_choice_cases(min_ptr_1038_8d
 static void run_min_ptr_1048_f021_cases(void) { run_choice_cases(min_ptr_1048_f021); }
 static void run_min_ptr_1050_979f_cases(void) { run_choice_cases(min_ptr_1050_979f); }
 
+/* case: the two numbers (one signed byte each)
+ * answer: one byte, 0 when the first is chosen and 1 when the second is */
+static void run_small_choice_cases(char *(*choose)(char *, char *))
+{
+    signed char numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers))
+        write_truth(choose((char *)&numbers[0], (char *)&numbers[1]) == (char *)&numbers[1]);
+}
+
+static void run_min_char_ptr_1020_b2f3_cases(void) { run_small_choice_cases(min_char_ptr_1020_b2f3); }
+static void run_min_char_ptr_1030_f50a_cases(void) { run_small_choice_cases(min_char_ptr_1030_f50a); }
+static void run_min_char_ptr_1048_efbd_cases(void) { run_small_choice_cases(min_char_ptr_1048_efbd); }
+
 const struct oracle_runner pointer_choice_runners[] = {
+    { "min_char_ptr_1020_b2f3", run_min_char_ptr_1020_b2f3_cases },
+    { "min_char_ptr_1030_f50a", run_min_char_ptr_1030_f50a_cases },
+    { "min_char_ptr_1048_efbd", run_min_char_ptr_1048_efbd_cases },
     { "max_ptr_1018_b55a", run_max_ptr_1018_b55a_cases },
     { "max_ptr_1020_e7e6", run_max_ptr_1020_e7e6_cases },
     { "max_ptr_1028_e5ff", run_max_ptr_1028_e5ff_cases },

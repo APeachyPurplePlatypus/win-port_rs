@@ -1,0 +1,112 @@
+//! The routines whose answer does not depend on the game give the same answers as the
+//! original ones.
+//!
+//! The numbers handed over fit 16 bits and none is worked on, so nothing is left out for the
+//! oracle's wider `int`.
+
+use colonization_rules::fixed_answers::{
+    return_arg2_1040_a4df, return_arg2_1040_a509, return_arg2_1040_a572, return_arg2_1040_a587,
+    return_arg2_1040_a59c, return_one_1038_cf4b, return_zero_1008_b239, return_zero_1040_74b9,
+    return_zero_1040_7d05, return_zero_1040_7d19, return_zero_1040_a4b7, return_zero_1040_a4cb,
+};
+use original_check::assert_matches_original;
+
+const NUMBERS: [i16; 7] = [i16::MIN, -257, -1, 0, 1, 256, i16::MAX];
+
+fn extend_with_i16s(bytes: &mut Vec<u8>, numbers: &[i16]) {
+    for number in numbers {
+        bytes.extend(number.to_le_bytes());
+    }
+}
+
+/// Whatever numbers lie where the original's arguments would be, the answer is the same.
+fn assert_fixed_answer_matches(routine: &str, ported_routine: fn() -> i16) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for first in NUMBERS {
+        for second in NUMBERS {
+            extend_with_i16s(&mut oracle_input, &[first, second, first]);
+            ported_results.extend(ported_routine().to_le_bytes());
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+type ThreeNumberRoutine = fn(i16, i16, i16) -> i16;
+
+/// Every pairing of the answer with the numbers that are not read.
+fn assert_given_number_matches(routine: &str, ported_routine: ThreeNumberRoutine) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for answer in NUMBERS {
+        for third in NUMBERS {
+            for fourth in NUMBERS {
+                extend_with_i16s(&mut oracle_input, &[answer, third, fourth, third]);
+                ported_results.extend(ported_routine(answer, third, fourth).to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn return_zero_1008_b239_matches_the_original() {
+    assert_fixed_answer_matches("return_zero_1008_b239", return_zero_1008_b239);
+}
+
+#[test]
+fn return_zero_1040_74b9_matches_the_original() {
+    assert_fixed_answer_matches("return_zero_1040_74b9", return_zero_1040_74b9);
+}
+
+#[test]
+fn return_zero_1040_7d05_matches_the_original() {
+    assert_fixed_answer_matches("return_zero_1040_7d05", return_zero_1040_7d05);
+}
+
+#[test]
+fn return_zero_1040_7d19_matches_the_original() {
+    assert_fixed_answer_matches("return_zero_1040_7d19", return_zero_1040_7d19);
+}
+
+#[test]
+fn return_zero_1040_a4b7_matches_the_original() {
+    assert_fixed_answer_matches("return_zero_1040_a4b7", return_zero_1040_a4b7);
+}
+
+#[test]
+fn return_zero_1040_a4cb_matches_the_original() {
+    assert_fixed_answer_matches("return_zero_1040_a4cb", return_zero_1040_a4cb);
+}
+
+#[test]
+fn return_one_1038_cf4b_matches_the_original() {
+    assert_fixed_answer_matches("return_one_1038_cf4b", return_one_1038_cf4b);
+}
+
+#[test]
+fn return_arg2_1040_a4df_matches_the_original() {
+    assert_given_number_matches("return_arg2_1040_a4df", return_arg2_1040_a4df);
+}
+
+#[test]
+fn return_arg2_1040_a509_matches_the_original() {
+    assert_given_number_matches("return_arg2_1040_a509", return_arg2_1040_a509);
+}
+
+#[test]
+fn return_arg2_1040_a572_matches_the_original() {
+    assert_given_number_matches("return_arg2_1040_a572", return_arg2_1040_a572);
+}
+
+#[test]
+fn return_arg2_1040_a587_matches_the_original() {
+    assert_given_number_matches("return_arg2_1040_a587", |answer, third, fourth| {
+        return_arg2_1040_a587(answer, third, fourth, third)
+    });
+}
+
+#[test]
+fn return_arg2_1040_a59c_matches_the_original() {
+    assert_given_number_matches("return_arg2_1040_a59c", return_arg2_1040_a59c);
+}
