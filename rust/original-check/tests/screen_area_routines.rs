@@ -2,18 +2,19 @@
 //! ones.
 
 use colonization_rules::screen_area::{
-    compute_colony_cargo_box, compute_europe_cargo_box, in_cargo_box, in_inbound_box,
-    in_market_box, in_outbound_box, in_units_box, rect_height_1008_d5ee, rect_height_1010_2b81,
-    rect_height_1010_2ec7, rect_height_1010_ed8b, rect_height_1020_ad08, rect_height_1020_b03e,
-    rect_height_1030_e9b2, rect_height_1038_8986, rect_height_1038_dfdc, rect_height_1040_aa80,
-    rect_height_1048_d6ba, rect_height_1048_dae9, rect_height_1050_832b, rect_height_1050_83da,
-    rect_height_1058_bd4c, rect_height_1060_63d4, rect_height_1060_8906, rect_height_1060_8b0b,
-    rect_height_1060_aeaf, rect_is_empty, rect_width_1008_d5cf, rect_width_1010_2b62,
-    rect_width_1010_2ea8, rect_width_1010_ed6c, rect_width_1020_ace9, rect_width_1020_b01f,
-    rect_width_1030_e4e5, rect_width_1038_87fa, rect_width_1038_8967, rect_width_1038_dfbd,
-    rect_width_1040_44e8, rect_width_1040_a903, rect_width_1048_d69b, rect_width_1048_daca,
-    rect_width_1050_830c, rect_width_1050_841c, rect_width_1058_bd2d, rect_width_1060_63b5,
-    rect_width_1060_8865, rect_width_1060_88e7, rect_width_1060_ae90, Rect, ScreenBox,
+    colony_mouse_area, compute_colony_cargo_box, compute_europe_cargo_box, europe_mouse_area,
+    in_cargo_box, in_inbound_box, in_market_box, in_outbound_box, in_units_box,
+    rect_height_1008_d5ee, rect_height_1010_2b81, rect_height_1010_2ec7, rect_height_1010_ed8b,
+    rect_height_1020_ad08, rect_height_1020_b03e, rect_height_1030_e9b2, rect_height_1038_8986,
+    rect_height_1038_dfdc, rect_height_1040_aa80, rect_height_1048_d6ba, rect_height_1048_dae9,
+    rect_height_1050_832b, rect_height_1050_83da, rect_height_1058_bd4c, rect_height_1060_63d4,
+    rect_height_1060_8906, rect_height_1060_8b0b, rect_height_1060_aeaf, rect_is_empty,
+    rect_width_1008_d5cf, rect_width_1010_2b62, rect_width_1010_2ea8, rect_width_1010_ed6c,
+    rect_width_1020_ace9, rect_width_1020_b01f, rect_width_1030_e4e5, rect_width_1038_87fa,
+    rect_width_1038_8967, rect_width_1038_dfbd, rect_width_1040_44e8, rect_width_1040_a903,
+    rect_width_1048_d69b, rect_width_1048_daca, rect_width_1050_830c, rect_width_1050_841c,
+    rect_width_1058_bd2d, rect_width_1060_63b5, rect_width_1060_8865, rect_width_1060_88e7,
+    rect_width_1060_ae90, Rect, ScreenBox,
 };
 use original_check::assert_matches_original;
 
@@ -259,4 +260,66 @@ fn in_outbound_box_matches_the_original() {
         bottom: 0x17b,
     };
     assert_part_matches("inOutboundBox", part, in_outbound_box);
+}
+
+/// Every number that is an edge of some part of the screen, with the one before it and the
+/// one after it, and the ends of what 16 bits hold.
+fn numbers_around_every(edges: &[i16]) -> Vec<i16> {
+    let mut numbers = vec![i16::MIN, i16::MAX];
+    for edge in edges {
+        numbers.extend([edge - 1, *edge, edge + 1]);
+    }
+    numbers
+}
+
+/// Every column short of, on and past an edge of a part, with every such row: each corner
+/// of each part and each crossing of two parts' edges is among them.
+fn assert_areas_match(
+    routine: &str,
+    column_edges: &[i16],
+    row_edges: &[i16],
+    ported_routine: fn(i16, i16) -> i16,
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for x in numbers_around_every(column_edges) {
+        for y in numbers_around_every(row_edges) {
+            oracle_input.extend(x.to_le_bytes());
+            oracle_input.extend(y.to_le_bytes());
+            ported_results.extend(ported_routine(x, y).to_le_bytes());
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn europe_mouse_area_matches_the_original() {
+    const COLUMN_EDGES: [i16; 12] = [
+        0, 0x262, 0x8f, 0x11a, 2, 0x8d, 0x11c, 0x1bf, 0x280, 0x122, 0x1b0, 0x160,
+    ];
+    const ROW_EDGES: [i16; 9] = [
+        0x198, 0x1c9, 0x102, 0x17b, 0x192, 0x195, 0x16e, 0x190, 0x140,
+    ];
+    assert_areas_match(
+        "EuropeMouseArea",
+        &COLUMN_EDGES,
+        &ROW_EDGES,
+        europe_mouse_area,
+    );
+}
+
+#[test]
+fn colony_mouse_area_matches_the_original() {
+    const COLUMN_EDGES: [i16; 12] = [
+        0, 0x190, 0x262, 0x19e, 0x258, 0x1a8, 0x268, 0xf0, 0xf2, 0x19c, 0xfa, 0x194,
+    ];
+    const ROW_EDGES: [i16; 11] = [
+        0, 0x109, 0x186, 0x1b8, 0x110, 0x183, 0x24, 0xe4, 0x184, 0x161, 0x80,
+    ];
+    assert_areas_match(
+        "ColonyMouseArea",
+        &COLUMN_EDGES,
+        &ROW_EDGES,
+        colony_mouse_area,
+    );
 }

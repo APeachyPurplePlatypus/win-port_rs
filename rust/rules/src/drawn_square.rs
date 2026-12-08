@@ -320,3 +320,36 @@ pub fn neighbor_terrain_scan_1040_02cc(game: &mut Game) -> i16 {
     game.drawn_squares.region_surroundings = found;
     i16::from(found.land_neighbours)
 }
+
+fn sides_drawn_as_forest(game: &Game, is_forest: impl Fn(&Game, i16) -> bool) -> i16 {
+    let row = game.map_size.width;
+    let sides = [
+        (row.wrapping_neg(), NORTH_SIDE),
+        (row, SOUTH_SIDE),
+        (-1, WEST_SIDE),
+        (1, EAST_SIDE),
+    ];
+    let mut found = 0;
+    for (bytes_away, side) in sides {
+        if is_forest(game, bytes_away) {
+            found += side;
+        }
+    }
+    found
+}
+
+/// The original's `neighbor_mask_1038_d4b9`: for the square the single-square maker is on,
+/// the sides whose neighbour is drawn as forest.
+pub fn neighbor_mask_1038_d4b9(game: &Game, passed_on: i16, _unused: i16) -> i16 {
+    sides_drawn_as_forest(game, |game, bytes_away| {
+        neighbor_is_forest_1038_d44f(game, passed_on, bytes_away)
+    })
+}
+
+/// The original's `neighbor_mask_1040_013f`: for the square the region maker is on, the
+/// sides whose neighbour is drawn as forest.
+pub fn neighbor_mask_1040_013f(game: &Game, passed_on: i16, _unused: i16) -> i16 {
+    sides_drawn_as_forest(game, |game, bytes_away| {
+        neighbor_is_forest_1040_00d5(game, passed_on, bytes_away)
+    })
+}

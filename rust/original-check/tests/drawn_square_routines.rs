@@ -9,9 +9,9 @@
 
 use colonization_rules::drawn_square::{
     neighbor_bits, neighbor_bits_alt, neighbor_is_forest_1038_d44f, neighbor_is_forest_1040_00d5,
-    neighbor_terrain_scan_1038_d520, neighbor_terrain_scan_1040_02cc, orthogonal_neighbor_bits,
-    tile_neighbor_clear, tile_neighbor_mask, tile_neighbor_match, tile_neighbor_match_alt,
-    DrawnSquares, Surroundings,
+    neighbor_mask_1038_d4b9, neighbor_mask_1040_013f, neighbor_terrain_scan_1038_d520,
+    neighbor_terrain_scan_1040_02cc, orthogonal_neighbor_bits, tile_neighbor_clear,
+    tile_neighbor_mask, tile_neighbor_match, tile_neighbor_match_alt, DrawnSquares, Surroundings,
 };
 use colonization_rules::game::Game;
 use original_check::assert_matches_original;
@@ -306,6 +306,24 @@ fn neighbor_terrain_scan_1040_02cc_matches_the_original() {
         "neighbor_terrain_scan_1040_02cc",
         roll_nothing,
         |game, _, _| neighbor_terrain_scan_1040_02cc(game),
+    );
+}
+
+#[test]
+fn neighbor_mask_1038_d4b9_matches_the_original() {
+    assert_routine_matches(
+        "neighbor_mask_1038_d4b9",
+        roll_mask,
+        |game, passed_on, unused| neighbor_mask_1038_d4b9(game, passed_on, unused),
+    );
+}
+
+#[test]
+fn neighbor_mask_1040_013f_matches_the_original() {
+    assert_routine_matches(
+        "neighbor_mask_1040_013f",
+        roll_mask,
+        |game, passed_on, unused| neighbor_mask_1040_013f(game, passed_on, unused),
     );
 }
 

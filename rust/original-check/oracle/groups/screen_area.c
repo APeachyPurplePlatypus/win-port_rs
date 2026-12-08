@@ -187,7 +187,22 @@ static void run_inMarketBox_cases(void) { run_point_cases(inMarketBox); }
 static void run_inInboundBox_cases(void) { run_point_cases(inInboundBox); }
 static void run_inOutboundBox_cases(void) { run_point_cases(inOutboundBox); }
 
+/* case: the point's x and y (16-bit each)
+ * answer: the part of the screen the routine names (16-bit) */
+static void run_named_part_cases(int (*area_of)(int, int))
+{
+    i16 point[2];
+
+    while (read_exactly(point, sizeof point))
+        write_i16(area_of(point[0], point[1]));
+}
+
+static void run_EuropeMouseArea_cases(void) { run_named_part_cases(EuropeMouseArea); }
+static void run_ColonyMouseArea_cases(void) { run_named_part_cases(ColonyMouseArea); }
+
 const struct oracle_runner screen_area_runners[] = {
+    { "EuropeMouseArea", run_EuropeMouseArea_cases },
+    { "ColonyMouseArea", run_ColonyMouseArea_cases },
     { "inUnitsBox", run_inUnitsBox_cases },
     { "inCargoBox", run_inCargoBox_cases },
     { "inMarketBox", run_inMarketBox_cases },
