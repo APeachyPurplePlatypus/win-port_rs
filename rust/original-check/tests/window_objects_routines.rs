@@ -161,6 +161,7 @@ fn each_keyboard_nav_setter_matches_the_original() {
                 oracle_input.extend(given.to_le_bytes());
                 let mut window = DialogWindow {
                     keyboard_nav: before,
+                    ..DialogWindow::default()
                 };
                 set_keyboard_nav(&mut window, given);
                 ported_results.extend(window.keyboard_nav.to_le_bytes());
