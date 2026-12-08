@@ -42,6 +42,7 @@ pub struct ScrollBar {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RadioSet {
     pub on_double_click: Handler,
+    pub count: i16,
     pub current_item: i16,
     pub items: FarPointer,
 }
@@ -216,4 +217,14 @@ pub fn set_region_click_1048_e033(region: &mut Region, action: Handler) {
 /// when it is clicked.
 pub fn set_region_click_1050_89cd(region: &mut Region, action: Handler) {
     region.on_click = action;
+}
+
+/// The original's `radio_count_1060_ac99`: how many buttons a radio set has.
+pub fn radio_count_1060_ac99(radios: &RadioSet) -> i16 {
+    radios.count
+}
+
+/// The original's `checkbox_disable`: makes a check box one that cannot be changed.
+pub fn checkbox_disable(check: &mut CheckBox) {
+    check.enabled = 0;
 }

@@ -1,6 +1,7 @@
 //! Marks the windows leave in the game's state for one another.
 
 use crate::game::Game;
+use crate::window_ref::event_win_end_modal;
 
 /// The original's `super_win_set_open`: notes that the super window is up, when told so.
 /// Told otherwise, it leaves the note as it was.
@@ -33,4 +34,51 @@ const QUIT_WAS_NOTED: i16 = 1;
 pub fn set_quit_flag(game: &mut Game) -> i16 {
     game.is_quitting = true;
     QUIT_WAS_NOTED
+}
+
+/// The original's `opening_dismiss_1040_7d80`: notes that the player has sent the opening
+/// film away.
+pub fn opening_dismiss_1040_7d80(game: &mut Game) {
+    game.is_opening_dismissed = true;
+}
+
+/// The original's `opening_dismiss_1040_7d94`: notes that the player has sent the opening
+/// film away.
+pub fn opening_dismiss_1040_7d94(game: &mut Game) {
+    game.is_opening_dismissed = true;
+}
+
+const DISMISSAL_WAS_NOTED: i16 = 1;
+
+/// The original's `viewer_dismiss_handler`: notes that the player has sent the picture
+/// viewer away, and says that it did.
+pub fn viewer_dismiss_handler(game: &mut Game) -> i16 {
+    game.is_viewer_dismissed = true;
+    DISMISSAL_WAS_NOTED
+}
+
+/// The original's `work_buffer_dismiss_handler`: notes that the player has sent the work
+/// buffer's dialog away, and says that it did.
+pub fn work_buffer_dismiss_handler(game: &mut Game) -> i16 {
+    game.is_work_buffer_dismissed = true;
+    DISMISSAL_WAS_NOTED
+}
+
+fn dismiss_bordered_window(game: &mut Game) {
+    game.is_bordered_window_dismissed = true;
+    let mut window = game.bordered_window;
+    event_win_end_modal(game, &mut window);
+    game.bordered_window = window;
+}
+
+/// The original's `bordered_win_dismiss_1020_665a`: notes that the bordered window was
+/// sent away, which nothing in the 1995 program reads, and ends its modal loop.
+pub fn bordered_win_dismiss_1020_665a(game: &mut Game) {
+    dismiss_bordered_window(game);
+}
+
+/// The original's `bordered_win_dismiss_1020_667c`: notes that the bordered window was
+/// sent away, which nothing in the 1995 program reads, and ends its modal loop.
+pub fn bordered_win_dismiss_1020_667c(game: &mut Game) {
+    dismiss_bordered_window(game);
 }

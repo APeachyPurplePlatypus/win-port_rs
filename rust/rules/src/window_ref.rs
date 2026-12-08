@@ -35,6 +35,17 @@ pub struct EventWindow {
     pub command_handler: Handler,
 }
 
+impl EventWindow {
+    pub const NOT_RUNNING: EventWindow = EventWindow {
+        running: 0,
+        min_track_width: 0,
+        min_track_height: 0,
+        max_track_width: 0,
+        max_track_height: 0,
+        command_handler: Handler::NONE,
+    };
+}
+
 /// The original's `GetEventWindow`: the window whose event is being handled.
 pub fn get_event_window(game: &Game) -> WindowRef {
     game.event_window

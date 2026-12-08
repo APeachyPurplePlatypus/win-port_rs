@@ -278,6 +278,7 @@ fn for_each_radio_case(mut visit: impl FnMut(RadioSet, Handler, i16)) -> Vec<u8>
                 let given_item = NUMBERS[place];
                 let radios = RadioSet {
                     on_double_click: Handler(on_double_click),
+                    count: !current_item,
                     current_item,
                     items: FarPointer(!on_double_click ^ 0x0101),
                 };

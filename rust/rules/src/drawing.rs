@@ -1,6 +1,7 @@
 //! The sizes of what the game draws with and on: fonts, drawing ports and pictures.
 
 use crate::screen_area::Rect;
+use crate::window_ref::WindowRef;
 
 /// A font the game writes with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +14,7 @@ pub struct Font {
 pub struct Port {
     pub width: i16,
     pub height: i16,
+    pub window: WindowRef,
 }
 
 /// A picture: the bounds it was cut from, and the area of it that is drawn.
@@ -355,4 +357,9 @@ pub fn sprite_height_1060_8842(sprite: &Sprite) -> i16 {
 /// The original's `sprite_height_1060_aafc`: how tall the drawn area of a picture is.
 pub fn sprite_height_1060_aafc(sprite: &Sprite) -> i16 {
     sprite.height()
+}
+
+/// The original's `GRPort_GetWin_1038_e355`: the window a drawing port draws in.
+pub fn grport_get_win_1038_e355(port: &Port) -> WindowRef {
+    port.window
 }
