@@ -3,6 +3,7 @@
 
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
+use crate::host::Handlers;
 use crate::screen_area::Rect;
 use crate::window_ref::{EventWindow, Screen};
 
@@ -25,6 +26,8 @@ pub struct GameWindow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChildWindow {
     pub repaint: Handler,
+    /// The routine the window calls when its size has changed.
+    pub resize: Handler,
     pub rect: Rect,
 }
 
@@ -186,6 +189,30 @@ pub fn set_relayout_handler_1048_d738(window: &mut GameWindow, handler: Handler)
 /// itself out again.
 pub fn set_relayout_handler_1050_857d(window: &mut GameWindow, handler: Handler) {
     window.relayout = handler;
+}
+
+/// The original's `call_relayout_handler`: calls the routine a window lays itself out
+/// again with, if it has one.
+pub fn call_relayout_handler(handlers: &mut impl Handlers, window: &GameWindow) {
+    if window.relayout != Handler::NONE {
+        handlers.call(window.relayout);
+    }
+}
+
+/// The original's `call_repaint_handler`: calls the routine a child window paints itself
+/// with, if it has one.
+pub fn call_repaint_handler(handlers: &mut impl Handlers, window: &ChildWindow) {
+    if window.repaint != Handler::NONE {
+        handlers.call(window.repaint);
+    }
+}
+
+/// The original's `call_handler_slot_1894`: tells the routine a child window has for a
+/// change of its size, if it has one, how the size changed.
+pub fn call_handler_slot_1894(handlers: &mut impl Handlers, window: &ChildWindow, size_code: i16) {
+    if window.resize != Handler::NONE {
+        handlers.call_with_number(window.resize, size_code);
+    }
 }
 
 /// The original's `set_repaint_handler_1038_e10b`: names the routine a child window calls to

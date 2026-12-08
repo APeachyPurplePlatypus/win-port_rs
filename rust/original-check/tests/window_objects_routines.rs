@@ -187,6 +187,7 @@ fn relayout_after(set: fn(&mut GameWindow, Handler), before: Handler, given: Han
 fn repaint_after(set: fn(&mut ChildWindow, Handler), before: Handler, given: Handler) -> Handler {
     let mut window = ChildWindow {
         repaint: before,
+        resize: Handler::NONE,
         rect: NO_AREA,
     };
     set(&mut window, given);
@@ -251,6 +252,7 @@ fn each_window_rect_getter_matches_the_original() {
         for left in NUMBERS {
             let window = ChildWindow {
                 repaint: Handler::NONE,
+                resize: Handler::NONE,
                 rect: Rect {
                     left,
                     top: left.wrapping_add(3),

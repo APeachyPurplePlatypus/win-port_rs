@@ -62,6 +62,7 @@ enum system_call {
     COPY_FROM_PORT,
     COPY_ONTO_SCREEN,
     FOCUS_AT_OR_AFTER,
+    HANDLER_CALLED,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -611,6 +612,88 @@ static int read_focus_case(void)
             write_system_answer(0); \
         } \
     }
+/* A child window with the routines it names to be called back.
+ * case:   the window object's window and the surface of its drawing port (32-bit each);
+ *         whether it names a routine for laying itself out, for painting itself and for a
+ *         change of its size (one byte each); the number a routine is given (16-bit); the
+ *         four edges of its port's bounds (16-bit each)
+ * answer: how far into the window object the window whose event is being handled is, or
+ *         nought for none (32-bit); how many calls were made (one byte), then the first
+ *         NOTED_CALLS of them. A routine called back is noted with which of the three it
+ *         is, and the number it was given if it is given one. */
+struct handler_case {
+    far_ref window;
+    far_ref surface;
+    unsigned char has_relayout;
+    unsigned char has_repaint;
+    unsigned char has_resize;
+    i16 number;
+    i16 bounds[4];
+} __attribute__((packed));
+
+enum { RELAYOUT_HANDLER = 1, REPAINT_HANDLER, RESIZE_HANDLER };
+
+static ColChild child_window;
+static struct handler_case handler_given;
+
+static void lay_out_again(void) { note_call(HANDLER_CALLED, 0)->numbers[0] = RELAYOUT_HANDLER; }
+static void paint_again(void) { note_call(HANDLER_CALLED, 0)->numbers[0] = REPAINT_HANDLER; }
+static void take_new_size(int size_code)
+{
+    struct noted_call *note = note_call(HANDLER_CALLED, 0);
+
+    note->numbers[0] = RESIZE_HANDLER;
+    note->numbers[1] = size_code;
+}
+
+#define THE_CHILD_AS_GAME_WINDOW ((GameWin *)child_window.gamewin)
+
+static int read_handler_case(void)
+{
+    GRPort *port = (GRPort *)THE_CHILD_AS_GAME_WINDOW->port;
+    DialogWin *dialog = (DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+
+    if (!read_exactly(&handler_given, sizeof handler_given))
+        return 0;
+    fill_with_pattern(&child_window, sizeof child_window, 44);
+    port->win = (void *)handler_given.surface;
+    port->bounds.left = handler_given.bounds[0];
+    port->bounds.top = handler_given.bounds[1];
+    port->bounds.right = handler_given.bounds[2];
+    port->bounds.bottom = handler_given.bounds[3];
+    dialog->win = (void *)handler_given.window;
+    THE_CHILD_AS_GAME_WINDOW->relayout = handler_given.has_relayout ? (void *)lay_out_again : 0;
+    child_window.repaint = handler_given.has_repaint ? (void *)paint_again : 0;
+    child_window.resize = handler_given.has_resize ? (void *)take_new_size : 0;
+    g_current_window = 0;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
+}
+
+static void write_handler_answer(void)
+{
+    i32 place_in_the_object =
+        g_current_window == 0 ? 0 : (i32)((char *)g_current_window - (char *)&child_window);
+
+    write_exactly(&place_in_the_object, sizeof place_in_the_object);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+#define HANDLER_RUNNER(routine, ...) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_handler_case()) { \
+            routine(__VA_ARGS__); \
+            write_handler_answer(); \
+        } \
+    }
+HANDLER_RUNNER(call_relayout_handler, THE_CHILD_AS_GAME_WINDOW)
+HANDLER_RUNNER(call_repaint_handler, &child_window)
+HANDLER_RUNNER(call_handler_slot_1894, &child_window, handler_given.number)
+HANDLER_RUNNER(GameWin_Redraw, THE_CHILD_AS_GAME_WINDOW)
+
 #define SILENT_RUNNER(routine) GIVING_NOTHING_RUNNER(routine)
 #define ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine)
 #define NUMBER_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, given.numbers[0])
@@ -1450,6 +1533,10 @@ const struct oracle_runner window_system_runners[] = {
     { "clear_list_bit_1", run_popup_script_cases },
     { "clear_list_bit_2", run_popup_script_cases },
     { "Popup_set_heap", run_Popup_set_heap_cases },
+    { "call_relayout_handler", run_call_relayout_handler_cases },
+    { "call_repaint_handler", run_call_repaint_handler_cases },
+    { "call_handler_slot_1894", run_call_handler_slot_1894_cases },
+    { "GameWin_Redraw", run_GameWin_Redraw_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

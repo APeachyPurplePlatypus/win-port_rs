@@ -47,6 +47,7 @@ pub mod fortification;
 pub mod game;
 pub mod game_brains;
 pub mod game_data;
+pub mod game_window;
 pub mod heap;
 pub mod host;
 pub mod icon;

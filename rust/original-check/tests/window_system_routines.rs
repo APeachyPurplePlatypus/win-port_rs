@@ -7,8 +7,10 @@ use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Co
 use colonization_rules::drawing::{Font, Port};
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::game::Game;
+use colonization_rules::game_window::game_win_redraw;
 use colonization_rules::heap::{held_place_bytes, Heap};
-use colonization_rules::host::{Drawing, TickClock, WindowSystem};
+use colonization_rules::host::{Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::popup::{
@@ -20,7 +22,10 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::screen_area::Rect;
-use colonization_rules::window_object::{DialogWindow, Menu};
+use colonization_rules::window_object::{
+    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, ChildWindow, DialogWindow,
+    GameWindow, Menu,
+};
 use colonization_rules::window_ref::{Screen, WindowRef};
 use colonization_rules::window_system::*;
 use original_check::assert_matches_original;
@@ -75,6 +80,7 @@ enum SystemCall {
     CopyFromPort,
     CopyOntoScreen,
     FocusAtOrAfter,
+    HandlerCalled,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -344,6 +350,18 @@ impl Drawing for NotingSystem {
     fn copy_to_screen(&mut self, port: &Port, screen: &Screen, source: &Rect, destination: &Rect) {
         self.note(SystemCall::CopyFromPort, port.window).area = Some(*source);
         self.note(SystemCall::CopyOntoScreen, screen.window).area = Some(*destination);
+    }
+}
+
+impl Handlers for NotingSystem {
+    fn call(&mut self, handler: Handler) {
+        self.note(SystemCall::HandlerCalled, WindowRef::NONE)
+            .numbers[0] = handler.0 as i16;
+    }
+
+    fn call_with_number(&mut self, handler: Handler, number: i16) {
+        self.note(SystemCall::HandlerCalled, WindowRef::NONE)
+            .numbers = [handler.0 as i16, number, 0];
     }
 }
 
@@ -675,6 +693,116 @@ fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
         }
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Match the routines called back of `oracle/groups/window_system.c`.
+const RELAYOUT_HANDLER: Handler = Handler(1);
+const REPAINT_HANDLER: Handler = Handler(2);
+const RESIZE_HANDLER: Handler = Handler(3);
+/// How far into a game window its dialog window is, which is where the original points
+/// for the window whose event is being handled.
+const DIALOG_PLACE_IN_A_GAME_WINDOW: WindowRef = WindowRef(0x26);
+
+/// A child window, in the parts the routines are given.
+struct ChildParts {
+    game_window: GameWindow,
+    child: ChildWindow,
+    port: Port,
+    screen: Screen,
+}
+
+type HandlerRoutine = fn(&mut Game, &mut NotingSystem, &ChildParts, i16);
+
+const HANDLER_ROUTINES: [(&str, HandlerRoutine); 4] = [
+    ("call_relayout_handler", |_, system, parts, _| {
+        call_relayout_handler(system, &parts.game_window)
+    }),
+    ("call_repaint_handler", |_, system, parts, _| {
+        call_repaint_handler(system, &parts.child)
+    }),
+    ("call_handler_slot_1894", |_, system, parts, size_code| {
+        call_handler_slot_1894(system, &parts.child, size_code)
+    }),
+    ("GameWin_Redraw", |game, system, parts, _| {
+        game_win_redraw(
+            game,
+            system,
+            DIALOG_PLACE_IN_A_GAME_WINDOW,
+            &parts.game_window,
+            &parts.port,
+            &parts.screen,
+        )
+    }),
+];
+
+#[test]
+fn each_routine_that_calls_a_window_back_matches_the_original() {
+    fn named(is_named: bool, handler: Handler) -> Handler {
+        if is_named {
+            handler
+        } else {
+            Handler::NONE
+        }
+    }
+
+    for (routine, ported_routine) in HANDLER_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for named_handlers in 0..8usize {
+            for (variant, size_code) in NUMBERS.into_iter().enumerate() {
+                let has_relayout = named_handlers & 1 != 0;
+                let has_repaint = named_handlers & 2 != 0;
+                let has_resize = named_handlers & 4 != 0;
+                let window = cycled(&WINDOWS, variant + named_handlers);
+                let surface = cycled(&LONG_NUMBERS, variant);
+                let bounds = cycled(&DESKTOPS, variant + named_handlers);
+                oracle_input.extend(window.to_le_bytes());
+                oracle_input.extend(surface.to_le_bytes());
+                oracle_input.extend([has_relayout, has_repaint, has_resize].map(u8::from));
+                oracle_input.extend(size_code.to_le_bytes());
+                extend_with_edges(&mut oracle_input, bounds);
+
+                let parts = ChildParts {
+                    game_window: GameWindow {
+                        relayout: named(has_relayout, RELAYOUT_HANDLER),
+                    },
+                    child: ChildWindow {
+                        repaint: named(has_repaint, REPAINT_HANDLER),
+                        resize: named(has_resize, RESIZE_HANDLER),
+                        rect: Rect::default(),
+                    },
+                    port: Port {
+                        window: WindowRef(surface),
+                        bounds,
+                        ..Port::default()
+                    },
+                    screen: Screen {
+                        window: WindowRef(window),
+                        color_table: FarPointer::NONE,
+                        disabled: 0,
+                    },
+                };
+                let mut game = Game::blank();
+                let mut system = NotingSystem {
+                    calls: Vec::new(),
+                    answer: 0,
+                    letter_width: 0,
+                    desktop: DESKTOPS[0],
+                    pair: (0, 0),
+                };
+                ported_routine(&mut game, &mut system, &parts, size_code);
+                ported_results.extend(game.event_window.0.to_le_bytes());
+                ported_results.push(system.calls.len() as u8);
+                let mut noted_bytes = Vec::new();
+                for noted in system.calls.iter().take(NOTED_CALLS) {
+                    extend_with_noted_call(&mut noted_bytes, noted);
+                }
+                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                ported_results.extend(noted_bytes);
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }
 
 /// Matches the popup scripts of `oracle/groups/window_system.c`.
