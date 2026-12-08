@@ -274,13 +274,25 @@ __attribute__((weak)) void scroll_get_range_ex_1070_604d(MSWin *window, int *lea
     *greatest = given.pair[1];
 }
 
+/* A text is as long as the case's answer and this much more for each of its letters. */
+static int width_of_a_letter;
+
+static int letters_of(const char *text)
+{
+    int count = 0;
+
+    while (text[count] != 0)
+        count++;
+    return count;
+}
+
 __attribute__((weak)) int MSGetTextLength(unsigned handle, const char *text)
 {
     struct noted_call *note = note_call(TEXT_LENGTH, 0);
 
     note->numbers[0] = handle;
     note_text(note, text);
-    return (i16)given.system_answer;
+    return (i16)(given.system_answer + width_of_a_letter * letters_of(text));
 }
 
 __attribute__((weak)) int MSGetLineHeight(unsigned handle)
@@ -424,6 +436,302 @@ static void write_system_answer(long result)
             write_system_answer((i16)routine(&popup, given.title)); \
     }
 #define LIST_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &list)
+
+
+/* The routines that fill a popup run as scripts: a popup with an empty block is given up to
+ * SCRIPT_STEPS things to show, one after the other, and what it and its block hold
+ * afterwards is the answer. A place in the block travels as 32 bits: nought for none, else
+ * the place with HELD_IN_THE_BLOCK set, which is how the port's block holds one. */
+#define ARENA_BYTES 0x800
+#define SCRIPT_STEPS 6
+#define STEP_TEXT_BYTES 12
+#define EXTRA_BUTTON_LIMIT 3
+#define HELD_IN_THE_BLOCK 0x10000
+#define POPUP_HEAP_KIND 9
+/* The handle the heap group's stand-in for asking for memory gives. */
+#define POPUP_HEAP_HANDLE 5
+
+extern PopupItem *Popup_item(Popup *popup, char *text, int id);
+extern PopupItem *Popup_find_item(Popup *popup, int id);
+extern PopupLine *Popup_string(Popup *popup, char *text);
+extern void Popup_set_title(Popup *popup, char *title);
+extern void Popup_button(Popup *popup, char *label);
+extern PopupEdit *Popup_edit(Popup *popup, char *label, char *text, int letter_limit);
+extern void Popup_set_list(Popup *popup, int rows, int width);
+extern void Popup_set_heap(Popup *popup, unsigned size);
+extern void Popup_grey(Popup *popup, int id, int greyed);
+extern void Popup_hilite(Popup *popup, int id, int hilited);
+extern void Popup_set_check(Popup *popup, int id, int checked);
+extern int Popup_get_check(Popup *popup, int id);
+extern void Popup_set_active(Popup *popup, int id);
+
+enum step_kind {
+    NO_STEP,
+    ADD_ITEM,
+    FIND_ITEM,
+    ADD_LINE,
+    SET_TITLE,
+    ADD_BUTTON,
+    ADD_EDIT,
+    SET_LIST,
+    GREY_ITEM,
+    HILITE_ITEM,
+    CHECK_ITEM,
+    ASK_CHECKED,
+    CHOOSE_ITEM
+};
+
+struct popup_step {
+    i16 number;
+    i16 second_number;
+    unsigned char kind;
+    unsigned char has_text;
+    char text[STEP_TEXT_BYTES];
+    char label[STEP_TEXT_BYTES];
+};
+
+/* case: what the system answers (32-bit), how much longer a text is for each letter, how
+ *       much of the block is handed out and left, the popup's flags, item margin, item
+ *       width, label width, box width, count of extra buttons and count of lines, items
+ *       and boxes alike (16-bit each), then SCRIPT_STEPS steps: two numbers (16-bit each),
+ *       the kind, whether a box is given text (one byte each), a text and a label */
+struct popup_script {
+    far_ref system_answer;
+    i16 letter_width;
+    u16 arena_used;
+    u16 arena_avail;
+    i16 flags;
+    i16 item_margin;
+    i16 item_width;
+    i16 label_width;
+    i16 edit_width;
+    i16 extra_button_count;
+    i16 counted_already;
+    struct popup_step steps[SCRIPT_STEPS];
+};
+
+static char arena_block[ARENA_BYTES];
+
+/* The game's bounded copy, as the C library's: `count` bytes are written, the letters of
+ * `source` up to its ending and then zeros. */
+__attribute__((weak)) char *STRNCPY(char *destination, const char *source, unsigned count)
+{
+    unsigned position = 0;
+
+    for (; position < count && source[position] != 0; position++)
+        destination[position] = source[position];
+    for (; position < count; position++)
+        destination[position] = 0;
+    return destination;
+}
+
+static far_ref held_place(const void *pointer)
+{
+    if (pointer == 0)
+        return 0;
+    return (far_ref)((const char *)pointer - arena_block) | HELD_IN_THE_BLOCK;
+}
+
+/* Replaces the pointer in a field of the block by the place it points at. */
+static void hold_place_in(void *pointer_field)
+{
+    void *pointer;
+    far_ref held;
+
+    __builtin_memcpy(&pointer, pointer_field, sizeof pointer);
+    held = held_place(pointer);
+    __builtin_memcpy(pointer_field, &held, sizeof held);
+}
+
+static void hold_places_in_the_block(void)
+{
+    PopupItem *item = popup.items;
+    PopupLine *line = popup.lines;
+    PopupEdit *edit = popup.edit_items;
+
+    while (item != 0) {
+        PopupItem *next = item->next;
+
+        hold_place_in(&item->text);
+        hold_place_in(&item->next);
+        hold_place_in(&item->prev);
+        item = next;
+    }
+    while (line != 0) {
+        PopupLine *next = line->next;
+
+        hold_place_in(&line->text);
+        hold_place_in(&line->next);
+        line = next;
+    }
+    while (edit != 0) {
+        PopupEdit *next = edit->next;
+
+        hold_place_in(&edit->label);
+        hold_place_in(&edit->buf);
+        hold_place_in(&edit->next);
+        edit = next;
+    }
+}
+
+static int read_popup_script(struct popup_script *script)
+{
+    if (!read_exactly(script, sizeof *script))
+        return 0;
+    __builtin_memset(&given, 0, sizeof given);
+    given.system_answer = script->system_answer;
+    width_of_a_letter = script->letter_width;
+    __builtin_memset(arena_block, 0, sizeof arena_block);
+    __builtin_memset(&popup, 0, sizeof popup);
+    popup.font = &font;
+    popup.arena.kind = POPUP_HEAP_KIND;
+    popup.arena.owns_handle = 1;
+    popup.arena.handle = POPUP_HEAP_HANDLE;
+    popup.arena.ptr = arena_block;
+    popup.arena.used = script->arena_used;
+    popup.arena.size = script->arena_avail;
+    popup.arena.avail = script->arena_avail;
+    popup.flags = script->flags;
+    popup.item_margin = script->item_margin;
+    popup.item_w = script->item_width;
+    popup.label_w = script->label_width;
+    popup.edit_w = script->edit_width;
+    popup.n_extra = script->extra_button_count;
+    popup.n_lines = script->counted_already;
+    popup.n_items = script->counted_already;
+    popup.n_edits = script->counted_already;
+    return 1;
+}
+
+/* What the step's routine gives: a place in the block, a number, or nought. */
+static far_ref run_popup_step(struct popup_step *step)
+{
+    switch (step->kind) {
+    case ADD_ITEM:
+        return held_place(Popup_item(&popup, step->text, step->number));
+    case FIND_ITEM:
+        return held_place(Popup_find_item(&popup, step->number));
+    case ADD_LINE:
+        return held_place(Popup_string(&popup, step->text));
+    case SET_TITLE:
+        Popup_set_title(&popup, step->text);
+        return 0;
+    case ADD_BUTTON:
+        Popup_button(&popup, step->label);
+        return 0;
+    case ADD_EDIT:
+        return held_place(
+            Popup_edit(&popup, step->label, step->has_text ? step->text : 0, step->number));
+    case SET_LIST:
+        Popup_set_list(&popup, step->number, step->second_number);
+        return 0;
+    case GREY_ITEM:
+        Popup_grey(&popup, step->number, step->second_number);
+        return 0;
+    case HILITE_ITEM:
+        Popup_hilite(&popup, step->number, step->second_number);
+        return 0;
+    case CHECK_ITEM:
+        Popup_set_check(&popup, step->number, step->second_number);
+        return 0;
+    case ASK_CHECKED:
+        return (far_ref)Popup_get_check(&popup, step->number);
+    case CHOOSE_ITEM:
+        Popup_set_active(&popup, step->number);
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static void write_place(const void *pointer)
+{
+    far_ref held = held_place(pointer);
+
+    write_exactly(&held, sizeof held);
+}
+
+/* answer: what each step gave (32-bit each); the places of the popup's title, chosen item,
+ *         first item, last item, first line, first box and extra buttons' labels (32-bit
+ *         each); its flags, counts of lines, boxes, items and extra buttons, the list's
+ *         width, height and rows, and the widths of items, labels and boxes (16-bit
+ *         each); how much of the block is handed out and left (16-bit each); the block */
+static void run_popup_script_cases(void)
+{
+    struct popup_script script;
+    int step;
+    int button;
+
+    while (read_popup_script(&script)) {
+        for (step = 0; step < SCRIPT_STEPS; step++) {
+            far_ref given_by_step = run_popup_step(&script.steps[step]);
+
+            write_exactly(&given_by_step, sizeof given_by_step);
+        }
+        write_place(popup.title);
+        write_place(popup.sel_item);
+        write_place(popup.items);
+        write_place(popup.last_item);
+        write_place(popup.lines);
+        write_place(popup.edit_items);
+        for (button = 0; button < EXTRA_BUTTON_LIMIT; button++)
+            write_place(popup.extra_labels[button]);
+        write_i16(popup.flags);
+        write_i16(popup.n_lines);
+        write_i16(popup.n_edits);
+        write_i16(popup.n_items);
+        write_i16(popup.n_extra);
+        write_i16(popup.list_w);
+        write_i16(popup.list_h);
+        write_i16(popup.list_rows);
+        write_i16(popup.item_w);
+        write_i16(popup.label_w);
+        write_i16(popup.edit_w);
+        write_i16(popup.arena.used);
+        write_i16(popup.arena.avail);
+        hold_places_in_the_block();
+        write_exactly(arena_block, sizeof arena_block);
+        width_of_a_letter = 0;
+    }
+}
+
+/* Popup_set_heap
+ * case:   how much of the popup's block is handed out, how large it is, how much is left
+ *         and the size asked for (16-bit each); whether the popup owns its block, has one
+ *         and has it locked, and a byte left unread
+ * answer: what the heap is for, whether it owns its block, has one and has it locked (one
+ *         byte each); how much is handed out, how large it is and how much is left */
+static void run_Popup_set_heap_cases(void)
+{
+    struct {
+        u16 used;
+        u16 size;
+        u16 avail;
+        u16 size_asked;
+        unsigned char owns_block;
+        unsigned char has_block;
+        unsigned char is_locked;
+        unsigned char unread;
+    } heap_case;
+
+    while (read_exactly(&heap_case, sizeof heap_case)) {
+        __builtin_memset(&popup, 0, sizeof popup);
+        popup.arena.owns_handle = (char)heap_case.owns_block;
+        popup.arena.handle = heap_case.has_block ? POPUP_HEAP_HANDLE : 0;
+        popup.arena.ptr = heap_case.is_locked ? arena_block : 0;
+        popup.arena.used = heap_case.used;
+        popup.arena.size = heap_case.size;
+        popup.arena.avail = heap_case.avail;
+        Popup_set_heap(&popup, heap_case.size_asked);
+        write_exactly(&popup.arena.kind, 1);
+        write_truth(popup.arena.owns_handle);
+        write_truth(popup.arena.handle);
+        write_truth(popup.arena.ptr != 0);
+        write_i16(popup.arena.used);
+        write_i16(popup.arena.size);
+        write_i16(popup.arena.avail);
+    }
+}
 
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
@@ -755,6 +1063,19 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_button_y_size", run_Popup_button_y_size_cases },
     { "Popup_button_x_size", run_Popup_button_x_size_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
+    { "Popup_item", run_popup_script_cases },
+    { "Popup_find_item", run_popup_script_cases },
+    { "Popup_string", run_popup_script_cases },
+    { "Popup_set_title", run_popup_script_cases },
+    { "Popup_button", run_popup_script_cases },
+    { "Popup_edit", run_popup_script_cases },
+    { "Popup_set_list", run_popup_script_cases },
+    { "Popup_grey", run_popup_script_cases },
+    { "Popup_hilite", run_popup_script_cases },
+    { "Popup_set_check", run_popup_script_cases },
+    { "Popup_get_check", run_popup_script_cases },
+    { "Popup_set_active", run_popup_script_cases },
+    { "Popup_set_heap", run_Popup_set_heap_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

@@ -136,6 +136,7 @@ fn assert_popup_setter_matches(routine: &str, set: impl Fn(&mut Popup, i16, Hand
                 width: number.wrapping_add(400),
                 on_click: Handler(reference),
                 draw_sprite: Handler(!reference),
+                ..Popup::default()
             };
             extend_with_popup(&mut oracle_input, &popup);
             oracle_input.extend(given_number.to_le_bytes());

@@ -3,23 +3,53 @@
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
 use crate::drawing::Font;
 use crate::event_table::Handler;
+use crate::heap::Heap;
 use crate::host::WindowSystem;
 use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Popup {
     pub min_height: i16,
+    pub line_count: i16,
+    pub edit_count: i16,
+    pub item_count: i16,
+    /// How many buttons the popup has besides its own.
+    pub extra_button_count: i16,
     pub columns: i16,
     pub flags: i16,
+    pub list_width: i16,
+    pub list_height: i16,
+    pub list_rows: i16,
+    /// The room added to the width of each item's text.
+    pub item_margin: i16,
     /// The room above and below the text of a popup's buttons.
     pub vertical_padding: i16,
     /// The room between a popup's buttons.
     pub horizontal_gap: i16,
     pub result: i16,
+    /// How wide the widest label of a box for typing in is.
+    pub label_width: i16,
+    /// How wide the widest item is.
+    pub item_width: i16,
     pub width: i16,
+    /// How wide the widest box for typing in is, with its label.
+    pub edit_width: i16,
+    /// Where in the popup's block its title is, as the places below are.
+    pub title: Option<usize>,
+    pub chosen_item: Option<usize>,
+    pub first_item: Option<usize>,
+    pub last_item: Option<usize>,
+    pub first_line: Option<usize>,
+    pub first_edit: Option<usize>,
     pub on_click: Handler,
     pub draw_sprite: Handler,
+    /// The block the popup keeps its texts and lists in.
+    pub arena: Heap,
+    pub extra_button_labels: [Option<usize>; EXTRA_BUTTON_LIMIT],
 }
+
+/// How many buttons a popup may have besides its own.
+pub const EXTRA_BUTTON_LIMIT: usize = 3;
 
 /// Set in a popup's flags for one that offers help.
 const HELP_FLAG: i16 = 0x80;

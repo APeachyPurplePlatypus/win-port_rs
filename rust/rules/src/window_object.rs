@@ -9,6 +9,8 @@ use crate::window_ref::{EventWindow, Screen};
 /// The part of a window object that holds its controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DialogWindow {
+    /// Where the first of the window's controls is, each holding where the next is.
+    pub first_control: FarPointer,
     /// Not nought while the keys move between the window's controls.
     pub keyboard_nav: i8,
 }

@@ -7,6 +7,28 @@
 /// What the heap routines answer when nothing went wrong.
 const NO_ERROR: i16 = 0;
 
+/// How many bytes a place in a block takes where a block holds it. The original holds a
+/// far pointer there: where in its segment, then the segment.
+pub const HELD_PLACE_BYTES: usize = 4;
+/// What stands for the segment of a held place: the port has one block to point into.
+const IN_THE_BLOCK: u16 = 1;
+/// What stands for the segment where no place is held, as in the original's null pointer.
+const NOWHERE: u16 = 0;
+
+/// A place in a block, or none, as the bytes a block holds it in.
+///
+/// Panics when the place is further into the block than 16 bits can say.
+pub fn held_place_bytes(held: Option<usize>) -> [u8; HELD_PLACE_BYTES] {
+    let Some(place) = held else {
+        return [0; HELD_PLACE_BYTES];
+    };
+    let offset = u16::try_from(place)
+        .unwrap_or_else(|_| panic!("no heap's block reaches as far as byte {place}"));
+    let [low, high] = offset.to_le_bytes();
+    let [segment_low, segment_high] = IN_THE_BLOCK.to_le_bytes();
+    [low, high, segment_low, segment_high]
+}
+
 /// One heap: its block, and how much of the block has been handed out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heap {
@@ -24,6 +46,12 @@ pub struct Heap {
     pub size: u16,
     /// How many bytes are left to hand out.
     pub avail: u16,
+}
+
+impl Default for Heap {
+    fn default() -> Heap {
+        Heap::unallocated()
+    }
 }
 
 impl Heap {
@@ -66,6 +94,61 @@ impl Heap {
             Some(memory) if self.is_locked => memory,
             _ => panic!("{reader} reads a heap whose block is not locked"),
         }
+    }
+
+    /// `count` bytes of the block from `start`.
+    ///
+    /// Panics, naming `reader`, when they are not all in the block.
+    fn bytes_at(&self, start: usize, count: usize, reader: &str) -> &[u8] {
+        self.locked_memory(reader)
+            .get(start..start + count)
+            .unwrap_or_else(|| panic!("{reader} reads past the end of a heap's block"))
+    }
+
+    /// `count` bytes of the block from `start`, to write.
+    ///
+    /// Panics, naming `writer`, when they are not all in the block.
+    fn bytes_at_mut(&mut self, start: usize, count: usize, writer: &str) -> &mut [u8] {
+        self.locked_memory_mut(writer)
+            .get_mut(start..start + count)
+            .unwrap_or_else(|| panic!("{writer} writes past the end of a heap's block"))
+    }
+
+    /// The 16-bit number the block holds at `place`.
+    pub(crate) fn number_at(&self, place: usize, reader: &str) -> i16 {
+        let bytes = self.bytes_at(place, 2, reader);
+        i16::from_le_bytes([bytes[0], bytes[1]])
+    }
+
+    /// Puts a 16-bit number in the block at `place`.
+    pub(crate) fn set_number_at(&mut self, place: usize, number: i16, writer: &str) {
+        self.bytes_at_mut(place, 2, writer)
+            .copy_from_slice(&number.to_le_bytes());
+    }
+
+    /// The place in the block that the block itself holds at `place`, if it holds one.
+    pub(crate) fn place_at(&self, place: usize, reader: &str) -> Option<usize> {
+        let bytes = self.bytes_at(place, HELD_PLACE_BYTES, reader);
+        let is_held = u16::from_le_bytes([bytes[2], bytes[3]]) != NOWHERE;
+        is_held.then(|| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
+    }
+
+    /// Puts a place in the block, or none, in the block at `place`.
+    pub(crate) fn set_place_at(&mut self, place: usize, held: Option<usize>, writer: &str) {
+        self.bytes_at_mut(place, HELD_PLACE_BYTES, writer)
+            .copy_from_slice(&held_place_bytes(held));
+    }
+
+    /// Puts `text` and the zero byte that ends it in the block at `place`.
+    pub(crate) fn set_text_at(&mut self, place: usize, text: &[u8], writer: &str) {
+        let bytes = self.bytes_at_mut(place, text.len() + 1, writer);
+        bytes[..text.len()].copy_from_slice(text);
+        bytes[text.len()] = 0;
+    }
+
+    /// Puts `count` zero bytes in the block from `place`.
+    pub(crate) fn clear_bytes_at(&mut self, place: usize, count: usize, writer: &str) {
+        self.bytes_at_mut(place, count, writer).fill(0);
     }
 
     /// The block's bytes, to write.
@@ -152,4 +235,34 @@ pub fn heap_get(heap: &mut Heap, byte_count: u16) -> usize {
     heap.used = heap.used.wrapping_add(byte_count);
     heap.avail = heap.avail.wrapping_sub(byte_count);
     start
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const READER: &str = "the test";
+
+    #[test]
+    fn the_start_of_a_block_is_a_place_a_block_can_hold() {
+        let mut heap = Heap::locked_over(vec![0xff; 8]);
+        heap.set_place_at(4, Some(0), READER);
+        assert_eq!(heap.place_at(4, READER), Some(0));
+        heap.set_place_at(4, None, READER);
+        assert_eq!(heap.place_at(4, READER), None);
+    }
+
+    #[test]
+    fn a_text_put_in_a_block_is_ended_with_a_zero_byte() {
+        let mut heap = Heap::locked_over(vec![0xff; 4]);
+        heap.set_text_at(1, b"ab", READER);
+        assert_eq!(heap.memory, Some(vec![0xff, b'a', b'b', 0]));
+    }
+
+    #[test]
+    #[should_panic(expected = "the test writes past the end of a heap's block")]
+    fn a_text_that_does_not_fit_the_block_is_refused() {
+        let mut heap = Heap::locked_over(vec![0; 2]);
+        heap.set_text_at(0, b"ab", READER);
+    }
 }
