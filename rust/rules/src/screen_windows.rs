@@ -3,8 +3,10 @@
 
 use crate::child_window::{col_child_add_to_message, text_number_of_word, OwnMessage};
 use crate::current::{set_colony, set_europe};
+use crate::drawing::Port;
 use crate::game::Game;
-use crate::host::WindowSystem;
+use crate::host::{Drawing, WindowSystem};
+use crate::screen_area::Rect;
 use crate::window_ref::Screen;
 use crate::window_system::{
     mshide_window_of_1010_eb6e, msset_focus_of_1010_eb8f, msset_focus_of_1048_e0cd,
@@ -80,4 +82,62 @@ pub fn europe_win_europe_message(
     let text_number =
         text_number_of_word(&game.colony_message_words, word, "EuropeWin_EuropeMessage");
     col_child_add_to_message(message, &game.text_pool, text_number);
+}
+
+/// What a screen draws with: the port of its window, the port it keeps its picture in,
+/// and where in the window the picture is shown.
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenPicture<'a> {
+    pub window_port: &'a Port,
+    pub picture: &'a Port,
+    pub shown_at: &'a Rect,
+}
+
+fn show_part_of_picture(
+    drawing: &mut impl Drawing,
+    screen: &ScreenPicture,
+    x: i16,
+    y: i16,
+    width: i16,
+    height: i16,
+) {
+    let part = Rect {
+        left: x,
+        top: y,
+        right: x.wrapping_add(width),
+        bottom: y.wrapping_add(height),
+    };
+    let in_window = Rect {
+        left: part.left.wrapping_add(screen.shown_at.left),
+        top: part.top.wrapping_add(screen.shown_at.top),
+        right: part.right.wrapping_add(screen.shown_at.left),
+        bottom: part.bottom.wrapping_add(screen.shown_at.top),
+    };
+    drawing.copy_to_port(screen.picture, screen.window_port, &part, &in_window);
+}
+
+/// The original's `EuropeWin_UpdateEurope`: copies a part of the Europe screen's picture
+/// onto its window, where the picture is shown.
+pub fn europe_win_update_europe(
+    drawing: &mut impl Drawing,
+    europe_screen: &ScreenPicture,
+    x: i16,
+    y: i16,
+    width: i16,
+    height: i16,
+) {
+    show_part_of_picture(drawing, europe_screen, x, y, width, height);
+}
+
+/// The original's `ColonyWin_UpdateColony`: copies a part of the colony screen's picture
+/// onto its window, where the picture is shown.
+pub fn colony_win_update_colony(
+    drawing: &mut impl Drawing,
+    colony_screen: &ScreenPicture,
+    x: i16,
+    y: i16,
+    width: i16,
+    height: i16,
+) {
+    show_part_of_picture(drawing, colony_screen, x, y, width, height);
 }

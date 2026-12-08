@@ -1,5 +1,5 @@
 /* screen_windows.c -- oracle runners for the messages written on the colony screen and on
- * Europe's screen.
+ * Europe's screen, and for the parts of their pictures they show.
  *
  * Each runner reads fixed-size cases from standard input and writes a fixed-size answer for
  * each; the layouts are written above the runners. See oracle_support.h.
@@ -110,7 +110,92 @@ static void run_EuropeWin_EuropeMessage_cases(void)
     run_word_cases(close_europe, add_europe_word);
 }
 
+/* The copy from one drawing port to another is noted, not made. */
+static struct {
+    GRPort *from;
+    unsigned int from_surface;
+    unsigned int onto_surface;
+    i16 source[4];
+    i16 destination[4];
+    i16 calls_made;
+} __attribute__((packed)) copy_noted;
+
+static void note_area(i16 *noted, RECT *area)
+{
+    noted[0] = area->left;
+    noted[1] = area->top;
+    noted[2] = area->right;
+    noted[3] = area->bottom;
+}
+
+__attribute__((weak)) void GRPort_CopyToPort(GRPort *from, GRPort *onto, RECT *source,
+                                             RECT *destination)
+{
+    copy_noted.from = from;
+    copy_noted.from_surface = (unsigned int)from->win;
+    copy_noted.onto_surface = (unsigned int)onto->win;
+    note_area(copy_noted.source, source);
+    note_area(copy_noted.destination, destination);
+    copy_noted.calls_made++;
+}
+
+__attribute__((weak)) void CopyRect(RECT *copy, RECT *area) { *copy = *area; }
+
+/* A screen's own port is where the screen begins; where it keeps the port of its picture
+ * is found by having it show a part of the picture once.
+ * case:   where the picture is shown in the window (left, top, right, bottom); the
+ *         surface of the window's port and of the picture's port (32-bit each); the
+ *         part's x, y, width and height (16-bit unless said)
+ * answer: the surface copied from and the one copied onto (32-bit each); the area copied
+ *         from and the area copied onto; how many copies were made */
+struct picture_case {
+    i16 shown_at[4];
+    unsigned int window_surface;
+    unsigned int picture_surface;
+    i16 part[4];
+} __attribute__((packed));
+
+static void run_picture_cases(void (*show_part)(void *, int, int, int, int))
+{
+    struct picture_case given;
+    ColChild *child = (ColChild *)screen;
+    GRPort *window_port = (GRPort *)screen;
+    GRPort *picture;
+
+    __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+    show_part(screen, 0, 0, 0, 0);
+    picture = copy_noted.from;
+    while (read_exactly(&given, sizeof given)) {
+        __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+        __builtin_memset(&copy_noted, 0, sizeof copy_noted);
+        child->rect.left = given.shown_at[0];
+        child->rect.top = given.shown_at[1];
+        child->rect.right = given.shown_at[2];
+        child->rect.bottom = given.shown_at[3];
+        window_port->win = (void *)given.window_surface;
+        picture->win = (void *)given.picture_surface;
+        show_part(screen, given.part[0], given.part[1], given.part[2], given.part[3]);
+        write_exactly(&copy_noted.from_surface,
+                      sizeof copy_noted - sizeof copy_noted.from);
+    }
+}
+
+static void show_europe_part(void *shown_on, int x, int y, int width, int height)
+{
+    EuropeWin_UpdateEurope(shown_on, x, y, width, height);
+}
+
+static void show_colony_part(void *shown_on, int x, int y, int width, int height)
+{
+    ColonyWin_UpdateColony(shown_on, x, y, width, height);
+}
+
+static void run_EuropeWin_UpdateEurope_cases(void) { run_picture_cases(show_europe_part); }
+static void run_ColonyWin_UpdateColony_cases(void) { run_picture_cases(show_colony_part); }
+
 const struct oracle_runner screen_windows_runners[] = {
+    { "ColonyWin_UpdateColony", run_ColonyWin_UpdateColony_cases },
+    { "EuropeWin_UpdateEurope", run_EuropeWin_UpdateEurope_cases },
     { "ColonyWin_ColonyMessage", run_ColonyWin_ColonyMessage_cases },
     { "EuropeWin_EuropeMessage", run_EuropeWin_EuropeMessage_cases },
 };

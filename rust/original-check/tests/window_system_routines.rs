@@ -380,6 +380,10 @@ impl Drawing for NotingSystem {
         self.note(SystemCall::CopyFromPort, port.window).area = Some(*source);
         self.note(SystemCall::CopyOntoScreen, screen.window).area = Some(*destination);
     }
+
+    fn copy_to_port(&mut self, _from: &Port, _onto: &Port, _source: &Rect, _destination: &Rect) {
+        panic!("no routine checked here copies from one port to another");
+    }
 }
 
 impl Handlers for NotingSystem {
