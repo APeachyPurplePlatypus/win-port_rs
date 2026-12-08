@@ -99,11 +99,13 @@ static void run_move_rate_cases(void)
     }
 }
 
+enum turn_ender { END_UNIT_TURN, ORDERS_HOLD, PERFORM_ORDERS_FORTIFY };
+
 /* case: a unit case, the selected unit (16-bit), the six numbers the turn routines keep
  *       (16-bit each)
- * answer: how much of the unit's movement allowance is spent (one byte), the six numbers
- *         afterwards */
-static void run_end_unit_turn_cases(void)
+ * answer: how much of the unit's movement allowance is spent and its orders (one byte
+ *         each), the six numbers afterwards */
+static void run_turn_ender_cases(enum turn_ender ender)
 {
     struct unit_case unit_case;
     struct pattern_kept kept;
@@ -114,12 +116,22 @@ static void run_end_unit_turn_cases(void)
            && read_exactly(&g_game_brains, sizeof g_game_brains)) {
         set_up_unit_case(&unit_case, &kept);
         g_game.selected_unit = selected_unit;
-        end_unit_turn(unit_case.unit);
+        if (ender == END_UNIT_TURN)
+            end_unit_turn(unit_case.unit);
+        else if (ender == ORDERS_HOLD)
+            orders_hold();
+        else
+            perform_orders_fortify(unit_case.unit);
         write_exactly(&g_units[unit_case.unit].moves_used, 1);
+        write_exactly(&g_units[unit_case.unit].orders, 1);
         write_exactly(&g_game_brains, sizeof g_game_brains);
         put_pattern_back(&unit_case, &kept);
     }
 }
+
+static void run_end_unit_turn_cases(void) { run_turn_ender_cases(END_UNIT_TURN); }
+static void run_orders_hold_cases(void) { run_turn_ender_cases(ORDERS_HOLD); }
+static void run_perform_orders_fortify_cases(void) { run_turn_ender_cases(PERFORM_ORDERS_FORTIFY); }
 
 /* case: a unit case
  * answer: the job (16-bit) */
@@ -251,6 +263,8 @@ static void run_ColonistIcon_cases(void)
 const struct oracle_runner unit_facts_runners[] = {
     { "move_rate", run_move_rate_cases },
     { "end_unit_turn", run_end_unit_turn_cases },
+    { "orders_hold", run_orders_hold_cases },
+    { "perform_orders_fortify", run_perform_orders_fortify_cases },
     { "job_of_unit", run_job_of_unit_cases },
     { "is_colonist", run_is_colonist_cases },
     { "get_combat", run_get_combat_cases },

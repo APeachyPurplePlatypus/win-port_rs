@@ -1,9 +1,10 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
+use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
 use crate::drawing::Font;
 use crate::event_table::Handler;
 use crate::host::WindowSystem;
-use crate::window_system::msget_line_height_1050_834b;
+use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Popup {
@@ -12,6 +13,8 @@ pub struct Popup {
     pub flags: i16,
     /// The room above and below the text of a popup's buttons.
     pub vertical_padding: i16,
+    /// The room between a popup's buttons.
+    pub horizontal_gap: i16,
     pub result: i16,
     pub width: i16,
     pub on_click: Handler,
@@ -50,6 +53,32 @@ pub fn popup_button_y_size(system: &mut impl WindowSystem, popup: &Popup, font: 
         .wrapping_add(ROOM_AROUND_BUTTON_PADDING)
         .wrapping_shl(1);
     msget_line_height_1050_834b(system, font).wrapping_add(padding_above_and_below)
+}
+
+/// The original's `Popup_item_y_size`: how tall an item of a popup's list is: a line and
+/// a quarter of the font the popup writes with, at most the item's width and at least
+/// one line. The original reads the font through the popup.
+pub fn popup_item_y_size(system: &mut impl WindowSystem, popup: &Popup, font: &Font) -> i16 {
+    let width = popup_item_x_size(popup);
+    let line_and_a_quarter = msget_line_height_1050_834b(system, font).wrapping_mul(5) >> 2;
+    let height = *min_ptr_1050_979f(&width, &line_and_a_quarter);
+    max_int_1050_836b(height, msget_line_height_1050_834b(system, font))
+}
+
+/// The original's `Popup_button_x_size`: how wide a button with the given text is, in
+/// the font the popup writes with. The original reads the font through the popup.
+pub fn popup_button_x_size(
+    system: &mut impl WindowSystem,
+    popup: &Popup,
+    font: &Font,
+    text: &[u8],
+) -> i16 {
+    let room_around_text = popup
+        .horizontal_gap
+        .wrapping_mul(2)
+        .wrapping_add(2)
+        .wrapping_shl(1);
+    msget_text_length_1050_8391(system, font, text).wrapping_add(room_around_text)
 }
 
 /// The original's `Popup_set_columns`: sets how many columns a popup's list has.

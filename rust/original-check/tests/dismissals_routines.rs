@@ -131,6 +131,7 @@ fn assert_popup_setter_matches(routine: &str, set: impl Fn(&mut Popup, i16, Hand
                 columns: number.wrapping_add(2),
                 flags: 0,
                 vertical_padding: 0,
+                horizontal_gap: 0,
                 result: number.wrapping_add(30),
                 width: number.wrapping_add(400),
                 on_click: Handler(reference),

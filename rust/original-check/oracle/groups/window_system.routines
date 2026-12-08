@@ -160,3 +160,5 @@ shift_key
 FreezeMenus
 Popup_edit_y_size
 Popup_button_y_size
+Popup_button_x_size
+Popup_item_y_size

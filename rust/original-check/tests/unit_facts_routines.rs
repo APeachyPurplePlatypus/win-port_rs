@@ -16,7 +16,7 @@ use colonization_rules::game_brains::GameBrains;
 use colonization_rules::record::Record;
 use colonization_rules::tribe_reach::tribe_radius;
 use colonization_rules::unit_facts::{cargo_holds_free, is_colonist, job_of_unit, move_rate};
-use colonization_rules::unit_turn::end_unit_turn;
+use colonization_rules::unit_turn::{end_unit_turn, orders_hold, perform_orders_fortify};
 use original_check::{
     assert_matches_original, pattern_byte, NATION_PATTERN_SALT, TRIBE_PATTERN_SALT,
     UNIT_PATTERN_SALT,
@@ -196,10 +196,21 @@ fn move_rate_matches_the_original() {
     });
 }
 
-/// Move-rate cases thinned to every seventh, each with the unit selected, another unit
-/// selected and no unit selected, and with the turn's phase at nought and not.
-#[test]
-fn end_unit_turn_matches_the_original() {
+/// Which unit is selected in a case: the unit itself, the one after it or none.
+#[derive(Clone, Copy)]
+enum Selected {
+    Itself,
+    TheNext,
+    Nothing,
+}
+
+/// Move-rate cases thinned to every seventh, each with one of the selections given and
+/// with the turn's phase at nought and not.
+fn assert_turn_ender_matches(
+    routine: &str,
+    selections: &[Selected],
+    end_turn: impl Fn(&mut Game, i16),
+) {
     const NO_UNIT_SELECTED: i16 = -1;
     const PHASES: [i16; 3] = [0, 100, -1];
 
@@ -208,8 +219,11 @@ fn end_unit_turn_matches_the_original() {
     let mut ported_results = Vec::new();
     for (case_number, unit_case) in move_rate_cases().into_iter().step_by(7).enumerate() {
         let unit_index = unit_case.unit_index;
-        let selected_units = [unit_index, unit_index.wrapping_add(1), NO_UNIT_SELECTED];
-        let selected_unit = selected_units[case_number % selected_units.len()];
+        let selected_unit = match selections[case_number % selections.len()] {
+            Selected::Itself => unit_index,
+            Selected::TheNext => unit_index.wrapping_add(1),
+            Selected::Nothing => NO_UNIT_SELECTED,
+        };
         let brains = GameBrains {
             first_number: 11,
             step: 12,
@@ -225,11 +239,36 @@ fn end_unit_turn_matches_the_original() {
         let mut game = unit_case.game(&patterned_game);
         game.header.set_selected_unit(selected_unit);
         game.brains = brains;
-        end_unit_turn(&mut game, unit_index);
-        ported_results.push(game.units.records[unit_index as usize].moves_used());
+        end_turn(&mut game, unit_index);
+        let unit = &game.units.records[unit_index as usize];
+        ported_results.extend([unit.moves_used(), unit.orders().0]);
         extend_with_brains(&mut ported_results, &game.brains);
     }
-    assert_matches_original("end_unit_turn", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+const ANY_SELECTION: [Selected; 3] = [Selected::Itself, Selected::TheNext, Selected::Nothing];
+
+#[test]
+fn end_unit_turn_matches_the_original() {
+    assert_turn_ender_matches("end_unit_turn", &ANY_SELECTION, end_unit_turn);
+}
+
+#[test]
+fn perform_orders_fortify_matches_the_original() {
+    assert_turn_ender_matches(
+        "perform_orders_fortify",
+        &ANY_SELECTION,
+        perform_orders_fortify,
+    );
+}
+
+/// The routine works on the selected unit, so the unit of each case is the selected one.
+#[test]
+fn orders_hold_matches_the_original() {
+    assert_turn_ender_matches("orders_hold", &[Selected::Itself], |game, _| {
+        orders_hold(game)
+    });
 }
 
 fn extend_with_brains(bytes: &mut Vec<u8>, brains: &GameBrains) {
