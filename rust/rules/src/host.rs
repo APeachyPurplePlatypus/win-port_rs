@@ -2,6 +2,7 @@
 
 use crate::control_chain::Controls;
 use crate::drawing::Port;
+use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
 use crate::screen_area::Rect;
@@ -113,6 +114,14 @@ pub trait WindowSystem {
     fn focus_at_or_after(&mut self, window: WindowRef, controls: &Controls, control: FarPointer);
     /// Sets the least and the greatest place of a scroll bar that is a control.
     fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16);
+}
+
+/// The routines a window object names to be called back: for laying itself out, painting
+/// itself, and the like.
+pub trait Handlers {
+    fn call(&mut self, handler: Handler);
+    /// Calls a routine that is given one number.
+    fn call_with_number(&mut self, handler: Handler, number: i16);
 }
 
 /// What the game's drawing ports are copied to and from.

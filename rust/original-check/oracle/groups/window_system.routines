@@ -223,3 +223,10 @@ list_find_by_field6
 clear_list_bit_1
 clear_list_bit_2
 Popup_set_heap
+call_relayout_handler
+call_repaint_handler
+call_handler_slot_1894
+GameWin_Redraw
+MapWin_Recenter
+MapWin_ZoomIn
+MapWin_ZoomOut

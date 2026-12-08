@@ -1064,24 +1064,28 @@ fn on_screen_matches_the_original() {
             last_column: 9,
             first_row: 3,
             last_row: 7,
+            ..MapView::BLANK
         },
         MapView {
             first_column: 5,
             last_column: 5,
             first_row: 6,
             last_row: 6,
+            ..MapView::BLANK
         },
         MapView {
             first_column: 9,
             last_column: 2,
             first_row: 7,
             last_row: 3,
+            ..MapView::BLANK
         },
         MapView {
             first_column: -3,
             last_column: 3,
             first_row: -2,
             last_row: 2,
+            ..MapView::BLANK
         },
     ];
 
@@ -1420,12 +1424,14 @@ fn conform_to_view_matches_the_original() {
             last_column: 9,
             first_row: 3,
             last_row: 7,
+            ..MapView::BLANK
         },
         MapView {
             first_column: 9,
             last_column: 2,
             first_row: 7,
             last_row: 3,
+            ..MapView::BLANK
         },
     ];
     const EDGES: [i16; 8] = [i16::MIN, -3, 2, 3, 5, 9, 12, i16::MAX];
@@ -1531,12 +1537,14 @@ fn conform_to_view_size_matches_the_original() {
             last_column: 9,
             first_row: 3,
             last_row: 7,
+            ..MapView::BLANK
         },
         MapView {
             first_column: 9,
             last_column: 2,
             first_row: 7,
             last_row: 3,
+            ..MapView::BLANK
         },
     ];
     const STARTS: [i16; 8] = [-300, -3, 2, 3, 5, 9, 12, 300];
