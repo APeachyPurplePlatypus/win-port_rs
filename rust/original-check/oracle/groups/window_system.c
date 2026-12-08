@@ -14,7 +14,7 @@
 typedef unsigned int far_ref;
 
 #define TITLE_BYTES 16
-#define NOTED_CALLS 8
+#define NOTED_CALLS 17
 #define LISTED_WINDOWS 8
 #define FIRST_LISTED_WINDOW 300
 
@@ -93,6 +93,7 @@ static DlgControl control;
 static SButton button;
 static MenuClass menu;
 static Font font;
+static Popup popup;
 static ListItem listed[LISTED_WINDOWS];
 static ListWin list;
 static RECT given_area;
@@ -103,6 +104,8 @@ extern long ticks_to_report;
 
 /* The main window, which shift_key hands on unread. */
 __attribute__((weak)) MainWin g_main_win;
+/* The menus FreezeMenus greys commands of. */
+__attribute__((weak)) MenuClass g_menu_owner;
 
 static struct noted_call *note_call(enum system_call call, void *window)
 {
@@ -313,6 +316,10 @@ static int read_system_case(void)
     button.enabled = given.enabled;
     menu.hmenu = given.handle;
     font.hfont = given.handle;
+    g_menu_owner.hmenu = given.handle;
+    fill_with_pattern(&popup, sizeof popup, 38);
+    popup.font = &font;
+    popup.pad_y = given.numbers[0];
     list.count = given.list_count;
     list.items = listed;
     for (item = 0; item < LISTED_WINDOWS; item++)
@@ -402,6 +409,13 @@ static void write_system_answer(long result)
                           given.numbers[2])
 #define FONT_TEXT_RUNNER(routine) GIVING_NUMBER_RUNNER(routine, &font, given.title)
 #define FONT_ANSWERING_RUNNER(routine) GIVING_NUMBER_RUNNER(routine, &font)
+/* The routine's sum is kept to 16 bits, as the 1995 program's int keeps it. */
+#define POPUP_ANSWERING_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) \
+            write_system_answer((i16)routine(&popup)); \
+    }
 #define LIST_RUNNER(routine) GIVING_NOTHING_RUNNER(routine, &list)
 
 WINDOW_RUNNER(win_disable_1010_e459)
@@ -563,6 +577,9 @@ ANSWERING_RUNNER(is_ctrl_held)
 LIST_RUNNER(list_hide_items)
 ANSWERING_RUNNER(pump_messages_syskey)
 ANSWERING_RUNNER(shift_key)
+SILENT_RUNNER(FreezeMenus)
+POPUP_ANSWERING_RUNNER(Popup_edit_y_size)
+POPUP_ANSWERING_RUNNER(Popup_button_y_size)
 
 const struct oracle_runner window_system_runners[] = {
     { "win_disable_1010_e459", run_win_disable_1010_e459_cases },
@@ -724,6 +741,9 @@ const struct oracle_runner window_system_runners[] = {
     { "list_hide_items", run_list_hide_items_cases },
     { "pump_messages_syskey", run_pump_messages_syskey_cases },
     { "shift_key", run_shift_key_cases },
+    { "FreezeMenus", run_FreezeMenus_cases },
+    { "Popup_edit_y_size", run_Popup_edit_y_size_cases },
+    { "Popup_button_y_size", run_Popup_button_y_size_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

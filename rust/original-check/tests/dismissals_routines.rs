@@ -130,6 +130,7 @@ fn assert_popup_setter_matches(routine: &str, set: impl Fn(&mut Popup, i16, Hand
                 min_height: number,
                 columns: number.wrapping_add(2),
                 flags: 0,
+                vertical_padding: 0,
                 result: number.wrapping_add(30),
                 width: number.wrapping_add(400),
                 on_click: Handler(reference),
@@ -157,6 +158,17 @@ fn each_number_of_a_popup_is_set_as_in_the_original() {
     for (routine, set_number) in SETTERS {
         assert_popup_setter_matches(routine, |popup, number, _| set_number(popup, number));
     }
+}
+
+#[test]
+fn popup_item_x_size_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for window in REFS {
+        oracle_input.extend(window.to_le_bytes());
+        ported_results.extend(popup_item_x_size(&Popup::default()).to_le_bytes());
+    }
+    assert_matches_original("Popup_item_x_size", &oracle_input, &ported_results);
 }
 
 /// Every bit of the flags alone, all of them and none.

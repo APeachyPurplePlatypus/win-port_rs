@@ -8,6 +8,8 @@ use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::host::{TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
+use colonization_rules::menu_items::freeze_menus;
+use colonization_rules::popup::{popup_button_y_size, popup_edit_y_size, Popup};
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::Menu;
 use colonization_rules::window_ref::{Screen, WindowRef};
@@ -16,7 +18,7 @@ use original_check::assert_matches_original;
 
 /// Matches `oracle/groups/window_system.c`.
 const TITLE_BYTES: usize = 16;
-const NOTED_CALLS: usize = 8;
+const NOTED_CALLS: usize = 17;
 const LISTED_WINDOWS: [i16; 8] = [300, 301, 302, 303, 304, 305, 306, 307];
 
 #[derive(Clone, Copy)]
@@ -451,7 +453,7 @@ fn assert_thunk_matches(routine: &str, thunk: Thunk) {
     assert_matches_original(routine, &oracle_input, &ported_results);
 }
 
-const THUNKS: [(&str, Thunk); 159] = [
+const THUNKS: [(&str, Thunk); 162] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -1114,6 +1116,20 @@ const THUNKS: [(&str, Thunk); 159] = [
         number(pump_messages_syskey(system))
     }),
     ("shift_key", |system, _, _| number(shift_key(system))),
+    ("FreezeMenus", |system, objects, _| {
+        freeze_menus(system, &objects.menu);
+        nothing()
+    }),
+    ("Popup_edit_y_size", |system, objects, _| {
+        number(popup_edit_y_size(system, &objects.font))
+    }),
+    ("Popup_button_y_size", |system, objects, given| {
+        let popup = Popup {
+            vertical_padding: given.numbers[0],
+            ..Popup::default()
+        };
+        number(popup_button_y_size(system, &popup, &objects.font))
+    }),
 ];
 
 #[test]
