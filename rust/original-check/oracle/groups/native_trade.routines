@@ -1,0 +1,15 @@
+indian_supply_and_demand
+set_colony
+get_field
+field_index
+on_map
+terrain_at
+terrain_type
+map_get
+map_index_in_range
+minimax
+max_int_1030_ead6
+max_int_1040_aab7
+min_int_1040_aadd
+strings
+write_in_color
