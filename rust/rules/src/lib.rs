@@ -100,6 +100,7 @@ pub mod text_reader;
 pub mod transit;
 pub mod treasury;
 pub mod tribe;
+pub mod tribe_census;
 pub mod tribe_reach;
 pub mod unit;
 pub mod unit_chain;

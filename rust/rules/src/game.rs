@@ -39,7 +39,7 @@ use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
 use crate::random::RandomGenerator;
 use crate::ranking::Standings;
 use crate::record::{read_i16, write_i16};
-use crate::regions::RegionCensus;
+use crate::regions::{RegionCensus, REGION_COUNT};
 use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
@@ -290,6 +290,12 @@ pub struct Game {
     pub colony_message_words: [i16; COLONY_MESSAGE_WORD_COUNT],
     /// How many settlements each tribe has.
     pub tribe_settlement_counts: [u8; TRIBE_COUNT],
+    /// The attack strength of each tribe's units, 255 at most.
+    pub tribe_strengths: [u8; TRIBE_COUNT],
+    /// How many people live in each tribe's settlements.
+    pub tribe_populations: [u8; TRIBE_COUNT],
+    /// The attack strength of each tribe's units on each body of land, 255 at most.
+    pub tribe_region_strengths: [[u8; REGION_COUNT]; TRIBE_COUNT],
     /// The number of the stored text that names each kind of goods.
     pub goods_name_words: [i16; GOODS_NAME_WORD_COUNT],
     /// The options of the debug menu, one bit each.
@@ -436,6 +442,9 @@ impl Game {
             colony_window_message: OwnMessage::BLANK,
             colony_message_words: [0; COLONY_MESSAGE_WORD_COUNT],
             tribe_settlement_counts: [0; TRIBE_COUNT],
+            tribe_strengths: [0; TRIBE_COUNT],
+            tribe_populations: [0; TRIBE_COUNT],
+            tribe_region_strengths: [[0; REGION_COUNT]; TRIBE_COUNT],
             goods_name_words: [0; GOODS_NAME_WORD_COUNT],
             debug_options: 0,
             colony_mode: 0,
