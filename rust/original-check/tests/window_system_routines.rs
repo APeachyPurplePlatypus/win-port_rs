@@ -15,10 +15,14 @@ use colonization_rules::host::{Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_recenter, map_win_reposition, map_win_show_map_all, map_win_zoom_in, map_win_zoom_out,
-    recenter_map_on_cursor, show_map, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
+    map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor, show_map, MapWindowObject,
+    MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::freeze_menus;
+use colonization_rules::mini_window::{
+    mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
+};
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
 };
@@ -27,12 +31,12 @@ use colonization_rules::popup_lists::{
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
-use colonization_rules::screen_area::Rect;
+use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::window_object::{
-    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, ChildWindow, DialogWindow,
-    GameWindow, Menu,
+    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, set_hpage, set_vpage,
+    ChildWindow, DialogWindow, GameWindow, Menu,
 };
-use colonization_rules::window_ref::{Screen, WindowRef};
+use colonization_rules::window_ref::{EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
 use original_check::assert_matches_original;
 
@@ -742,7 +746,7 @@ impl ChildParts {
 /// Gives what the routine gives, nought where it gives nothing.
 type HandlerRoutine = fn(&mut Game, &mut NotingSystem, &mut ChildParts, (i16, i16)) -> i16;
 
-const HANDLER_ROUTINES: [(&str, HandlerRoutine); 11] = [
+const HANDLER_ROUTINES: [(&str, HandlerRoutine); 12] = [
     ("call_relayout_handler", |_, system, parts, _| {
         call_relayout_handler(system, &parts.game_window);
         0
@@ -798,6 +802,22 @@ const HANDLER_ROUTINES: [(&str, HandlerRoutine); 11] = [
         parts.map_window = map_window;
         zoom
     }),
+    ("MapWin_SetZoom", |game, system, parts, (zoom_before, _)| {
+        let zoom_asked_for = parts.map_window.zoom;
+        let mut map_window = MapWindow {
+            zoom: zoom_before,
+            ..parts.map_window
+        };
+        map_win_set_zoom(
+            game,
+            system,
+            &parts.for_redrawing(),
+            &mut map_window,
+            zoom_asked_for,
+        );
+        parts.map_window = map_window;
+        0
+    }),
     ("MapWin_ZoomOut", |game, system, parts, _| {
         let mut map_window = parts.map_window;
         let zoom = map_win_zoom_out(game, system, &parts.for_redrawing(), &mut map_window);
@@ -849,7 +869,10 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                         resize: named(has_resize, RESIZE_HANDLER),
                         rect: Rect::default(),
                     },
-                    map_window: MapWindow { zoom },
+                    map_window: MapWindow {
+                        zoom,
+                        ..MapWindow::default()
+                    },
                     port: Port {
                         window: WindowRef(surface),
                         bounds,
@@ -902,6 +925,331 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                 }
                 noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
                 ported_results.extend(noted_bytes);
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// Frames at and away from the window's corner and one turned inside out, with parts that
+/// start before, in and past each frame and end before, at and past its width and height,
+/// so that a part is copied whole, cut short, and not at all.
+///
+/// Left out: edges past a few thousand either way, whose sums the oracle's wider `int`
+/// would not wrap as the original's does.
+#[test]
+fn map_win_show_map_matches_the_original() {
+    const FRAMES: [Rect; 3] = [
+        Rect {
+            left: 10,
+            top: 32,
+            right: 110,
+            bottom: 82,
+        },
+        Rect {
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 50,
+        },
+        Rect {
+            left: 40,
+            top: 20,
+            right: 30,
+            bottom: 10,
+        },
+    ];
+    const STARTS: [i16; 6] = [-20, 0, 1, 49, 99, 300];
+    const LENGTHS: [i16; 7] = [-30, 0, 1, 50, 51, 100, 621];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for frame in FRAMES {
+        for x in STARTS {
+            for width in LENGTHS {
+                for y in STARTS {
+                    for height in LENGTHS {
+                        variant += 1;
+                        let window = cycled(&WINDOWS, variant);
+                        let surface = cycled(&LONG_NUMBERS, variant);
+                        oracle_input.extend(window.to_le_bytes());
+                        oracle_input.extend(surface.to_le_bytes());
+                        extend_with_edges(&mut oracle_input, frame);
+                        for number in [x, y, width, height] {
+                            oracle_input.extend(number.to_le_bytes());
+                        }
+
+                        let mut system = NotingSystem {
+                            calls: Vec::new(),
+                            answer: 0,
+                            letter_width: 0,
+                            desktop: DESKTOPS[0],
+                            pair: (0, 0),
+                        };
+                        map_win_show_map(
+                            &mut system,
+                            &ChildWindow {
+                                rect: frame,
+                                ..ChildWindow::default()
+                            },
+                            &Port {
+                                window: WindowRef(surface),
+                                ..Port::default()
+                            },
+                            &Screen {
+                                window: WindowRef(window),
+                                color_table: FarPointer::NONE,
+                                disabled: 0,
+                            },
+                            ScreenBox {
+                                x,
+                                y,
+                                width,
+                                height,
+                            },
+                        );
+                        ported_results.push(system.calls.len() as u8);
+                        let mut noted_bytes = Vec::new();
+                        for noted in system.calls.iter().take(NOTED_CALLS) {
+                            extend_with_noted_call(&mut noted_bytes, noted);
+                        }
+                        noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                        ported_results.extend(noted_bytes);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("MapWin_ShowMap", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const MINI_WINDOW_MARK: u32 = 0x4d49;
+
+type MiniClickRoutine = fn(&mut Game, &mut NotingSystem, &MiniWindowParts, i16, i16);
+
+const MINI_CLICK_ROUTINES: [(&str, MiniClickRoutine); 2] = [
+    ("MiniWin_LeftMouseClick", mini_win_left_mouse_click),
+    ("MiniWin_RightMouseClick", |_, _, mini_window, x, y| {
+        mini_win_right_mouse_click(mini_window.map_area, x, y)
+    }),
+];
+
+/// Clicks on each edge of the small map's area, one past each edge and inside, with the
+/// small map at and away from the area's corner and squares of sizes that do and do not
+/// divide the distance, one of them less than nought.
+///
+/// Left out: a square size of nought, which the original divides by, and places whose
+/// sums do not fit 16 bits.
+#[test]
+fn the_mini_window_click_routines_match_the_original() {
+    const MAP_AREAS: [Rect; 2] = [
+        Rect {
+            left: 4,
+            top: 20,
+            right: 120,
+            bottom: 164,
+        },
+        Rect {
+            left: -3,
+            top: 0,
+            right: 0,
+            bottom: 7,
+        },
+    ];
+    const ORIGINS: [(i16, i16); 2] = [(0, 0), (3, 5)];
+    const SQUARES: [(i16, i16); 3] = [(1, 1), (2, 3), (-4, 7)];
+
+    for (routine, ported_routine) in MINI_CLICK_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        let mut variant = 0;
+        for map_area in MAP_AREAS {
+            let columns = [
+                map_area.left - 1,
+                map_area.left,
+                map_area.left + 2,
+                map_area.right,
+                map_area.right + 1,
+            ];
+            let rows = [
+                map_area.top - 1,
+                map_area.top,
+                map_area.top + 6,
+                map_area.bottom,
+                map_area.bottom + 1,
+            ];
+            for x in columns {
+                for y in rows {
+                    for origin in ORIGINS {
+                        for square in SQUARES {
+                            variant += 1;
+                            let has_relayout = variant % 2 == 0;
+                            let map_window_window = cycled(&WINDOWS, variant);
+                            let mini_window_window = cycled(&WINDOWS, variant + 1);
+                            let surface = cycled(&LONG_NUMBERS, variant);
+                            let bounds = cycled(&DESKTOPS, variant);
+                            oracle_input.extend(map_window_window.to_le_bytes());
+                            oracle_input.extend(surface.to_le_bytes());
+                            oracle_input.extend([has_relayout, false, false].map(u8::from));
+                            for number in [x, y, 0] {
+                                oracle_input.extend(number.to_le_bytes());
+                            }
+                            extend_with_edges(&mut oracle_input, bounds);
+                            oracle_input.extend(mini_window_window.to_le_bytes());
+                            extend_with_edges(&mut oracle_input, map_area);
+                            for number in [origin.0, origin.1, square.0, square.1] {
+                                oracle_input.extend(number.to_le_bytes());
+                            }
+
+                            let mut game = Game::blank();
+                            game.map_window = MapWindowObject {
+                                game_window: GameWindow {
+                                    relayout: if has_relayout {
+                                        RELAYOUT_HANDLER
+                                    } else {
+                                        Handler::NONE
+                                    },
+                                },
+                                port: Port {
+                                    window: WindowRef(surface),
+                                    bounds,
+                                    ..Port::default()
+                                },
+                                screen: Screen {
+                                    window: WindowRef(map_window_window),
+                                    color_table: FarPointer::NONE,
+                                    disabled: 0,
+                                },
+                                ..MapWindowObject::default()
+                            };
+                            game.mini_map = MiniMapLayout {
+                                origin_x: origin.0,
+                                origin_y: origin.1,
+                                square_width: square.0,
+                                square_height: square.1,
+                            };
+                            game.event_window = WindowRef(MINI_WINDOW_MARK);
+                            let mut controls = Controls::default();
+                            controls.keep_at(
+                                address_of_chained_control(Some(0)),
+                                Control {
+                                    next: FarPointer::NONE,
+                                    initial_focus: 1,
+                                    ..Control::default()
+                                },
+                            );
+                            let mini_window_screen = Screen {
+                                window: WindowRef(mini_window_window),
+                                color_table: FarPointer::NONE,
+                                disabled: 0,
+                            };
+                            let mini_window_dialog = DialogWindow {
+                                first_control: address_of_chained_control(Some(0)),
+                                keyboard_nav: 1,
+                            };
+                            let mut system = NotingSystem {
+                                calls: Vec::new(),
+                                answer: 0,
+                                letter_width: 0,
+                                desktop: DESKTOPS[0],
+                                pair: (0, 0),
+                            };
+                            ported_routine(
+                                &mut game,
+                                &mut system,
+                                &MiniWindowParts {
+                                    map_area: &map_area,
+                                    controls: &controls,
+                                    screen: &mini_window_screen,
+                                    dialog: &mini_window_dialog,
+                                },
+                                x,
+                                y,
+                            );
+                            for number in [0, 0, game.view.center_column, game.view.center_row] {
+                                ported_results.extend(number.to_le_bytes());
+                            }
+                            let place_in_the_object = if game.event_window == MAP_WINDOW_OBJECT {
+                                DIALOG_PLACE_IN_A_GAME_WINDOW
+                            } else {
+                                game.event_window.0
+                            };
+                            ported_results.extend(place_in_the_object.to_le_bytes());
+                            ported_results.push(system.calls.len() as u8);
+                            let mut noted_bytes = Vec::new();
+                            for noted in system.calls.iter().take(NOTED_CALLS) {
+                                extend_with_noted_call(&mut noted_bytes, noted);
+                            }
+                            noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                            ported_results.extend(noted_bytes);
+                        }
+                    }
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PAGE_BEFORE: i16 = 0x5a5a;
+
+type PageRoutine = fn(&mut NotingSystem, &Screen, &mut EventWindow, i16);
+
+const PAGE_ROUTINES: [(&str, PageRoutine); 2] =
+    [("set_hpage", set_hpage), ("set_vpage", set_vpage)];
+
+/// Scroll bars with no range, a range forwards and a range backwards, and pages shorter
+/// than each range, as long, and longer.
+///
+/// Left out: ranges longer than 16 bits hold, which the oracle's wider `int` would not
+/// wrap as the original's does.
+#[test]
+fn the_scroll_page_routines_match_the_original() {
+    const RANGES: [(i16, i16); 5] = [(0, 0), (0, 10), (5, 4), (-10, 10), (100, -100)];
+    const PAGES: [i16; 10] = [-201, -200, -1, 0, 1, 9, 10, 11, 20, 21];
+
+    for (routine, ported_routine) in PAGE_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for window in WINDOWS {
+            for range in RANGES {
+                for page in PAGES {
+                    oracle_input.extend(window.to_le_bytes());
+                    for number in [range.0, range.1, page] {
+                        oracle_input.extend(number.to_le_bytes());
+                    }
+
+                    let mut system = NotingSystem {
+                        calls: Vec::new(),
+                        answer: 0,
+                        letter_width: 0,
+                        desktop: DESKTOPS[0],
+                        pair: range,
+                    };
+                    let screen = Screen {
+                        window: WindowRef(window),
+                        color_table: FarPointer::NONE,
+                        disabled: 0,
+                    };
+                    let mut paged_window = EventWindow {
+                        horizontal_page: PAGE_BEFORE,
+                        vertical_page: PAGE_BEFORE,
+                        ..EventWindow::default()
+                    };
+                    ported_routine(&mut system, &screen, &mut paged_window, page);
+                    ported_results.extend(paged_window.horizontal_page.to_le_bytes());
+                    ported_results.extend(paged_window.vertical_page.to_le_bytes());
+                    ported_results.push(system.calls.len() as u8);
+                    let mut noted_bytes = Vec::new();
+                    for noted in system.calls.iter().take(NOTED_CALLS) {
+                        extend_with_noted_call(&mut noted_bytes, noted);
+                    }
+                    noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                    ported_results.extend(noted_bytes);
+                }
             }
         }
         assert_matches_original(routine, &oracle_input, &ported_results);

@@ -5,10 +5,10 @@
 //! oracle's wider `int`.
 
 use colonization_rules::fixed_answers::{
-    return_arg2_1040_a4df, return_arg2_1040_a509, return_arg2_1040_a572, return_arg2_1040_a587,
-    return_arg2_1040_a59c, return_one_1038_cf4b, return_zero_1008_b239, return_zero_1040_74b9,
-    return_zero_1040_7d05, return_zero_1040_7d19, return_zero_1040_a4b7, return_zero_1040_a4cb,
-    write_in_color,
+    center_and_draw, center_and_draw2, return_arg2_1040_a4df, return_arg2_1040_a509,
+    return_arg2_1040_a572, return_arg2_1040_a587, return_arg2_1040_a59c, return_one_1038_cf4b,
+    return_zero_1008_b239, return_zero_1040_74b9, return_zero_1040_7d05, return_zero_1040_7d19,
+    return_zero_1040_a4b7, return_zero_1040_a4cb, write_in_color,
 };
 use original_check::assert_matches_original;
 
@@ -115,4 +115,45 @@ fn return_arg2_1040_a59c_matches_the_original() {
 #[test]
 fn write_in_color_matches_the_original() {
     assert_given_number_matches("write_in_color", write_in_color);
+}
+
+type CenteringRoutine = fn(i16, i16, [i16; 3]) -> i16;
+
+const CENTERING_ROUTINES: [(&str, CenteringRoutine); 2] = [
+    ("center_and_draw", |x, span_width, [y, color, _]| {
+        center_and_draw(x, span_width, y, color)
+    }),
+    (
+        "center_and_draw2",
+        |x, span_width, [third, fourth, fifth]| {
+            center_and_draw2(x, span_width, third, fourth, fifth)
+        },
+    ),
+];
+
+/// Spans that start before, at and after the line's start, of widths even, odd and less
+/// than nought, so that the centre falls before, at and after nought.
+///
+/// Left out: a start and half a width whose sum does not fit 16 bits, which the oracle's
+/// wider `int` would not wrap as the original's does.
+#[test]
+fn the_centering_routines_match_the_original() {
+    const STARTS: [i16; 9] = [-3000, -321, -2, -1, 0, 1, 2, 320, 3000];
+    const SPAN_WIDTHS: [i16; 11] = [-6000, -640, -3, -2, -1, 0, 1, 2, 3, 640, 6000];
+    const PASSED_ON: [[i16; 3]; 3] = [[0, 0, 0], [-1, 7, i16::MAX], [i16::MIN, 300, -9]];
+
+    for (routine, ported_routine) in CENTERING_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for x in STARTS {
+            for span_width in SPAN_WIDTHS {
+                for passed_on in PASSED_ON {
+                    extend_with_i16s(&mut oracle_input, &[x, span_width]);
+                    extend_with_i16s(&mut oracle_input, &passed_on);
+                    ported_results.extend(ported_routine(x, span_width, passed_on).to_le_bytes());
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }

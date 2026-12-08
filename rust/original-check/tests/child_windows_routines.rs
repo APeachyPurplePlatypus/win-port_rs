@@ -178,7 +178,13 @@ fn assert_zoom_routine_matches(routine: &str, ported_routine: fn(&MapWindow) -> 
     let mut ported_results = Vec::new();
     for zoom in ZOOMS {
         oracle_input.extend(zoom.to_le_bytes());
-        ported_results.extend(ported_routine(&MapWindow { zoom }).to_le_bytes());
+        ported_results.extend(
+            ported_routine(&MapWindow {
+                zoom,
+                ..MapWindow::default()
+            })
+            .to_le_bytes(),
+        );
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
 }
@@ -198,6 +204,7 @@ fn map_win_tile_size_wraps_in_16_bits() {
     const ZOOM_WHOSE_SIZE_WRAPS: i16 = 1016;
     let window = MapWindow {
         zoom: ZOOM_WHOSE_SIZE_WRAPS,
+        ..MapWindow::default()
     };
     assert_eq!(map_win_tile_size(&window), i16::MIN / 8);
 }
@@ -227,7 +234,15 @@ fn map_win_win_pos2_map_pos_matches_the_original() {
                         first_row,
                         ..MapView::BLANK
                     };
-                    let pointed = map_win_win_pos2_map_pos(&MapWindow { zoom }, &view, x, y);
+                    let pointed = map_win_win_pos2_map_pos(
+                        &MapWindow {
+                            zoom,
+                            ..MapWindow::default()
+                        },
+                        &view,
+                        x,
+                        y,
+                    );
                     for number in [pointed.column, pointed.row, pointed.part] {
                         ported_results.extend(number.to_le_bytes());
                     }
@@ -241,7 +256,15 @@ fn map_win_win_pos2_map_pos_matches_the_original() {
 #[test]
 #[should_panic(expected = "MapWin_WinPos2MapPos divides by a square size of 0 at zoom -8")]
 fn a_square_size_of_nought_is_refused() {
-    map_win_win_pos2_map_pos(&MapWindow { zoom: -8 }, &MapView::BLANK, 10, 10);
+    map_win_win_pos2_map_pos(
+        &MapWindow {
+            zoom: -8,
+            ..MapWindow::default()
+        },
+        &MapView::BLANK,
+        10,
+        10,
+    );
 }
 
 /// No gold, small and large amounts, debts, and the ends of what 32 bits hold, added to
