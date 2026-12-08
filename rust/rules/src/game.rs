@@ -13,6 +13,7 @@ use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
+use crate::drawn_square::DrawnSquares;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
@@ -236,6 +237,7 @@ pub struct Game {
     pub view: MapView,
     pub standings: Standings,
     pub steps: StepTables,
+    pub drawn_squares: DrawnSquares,
     pub regions: RegionCensus,
     /// How many of the field steps a colony reaches, by the number `colony_map_status` gives
     /// for it less one.
@@ -334,6 +336,7 @@ impl Game {
             view: MapView::BLANK,
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
+            drawn_squares: DrawnSquares::default(),
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],

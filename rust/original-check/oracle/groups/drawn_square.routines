@@ -1,0 +1,11 @@
+neighbor_bits
+neighbor_bits_alt
+orthogonal_neighbor_bits
+tile_neighbor_mask
+tile_neighbor_match
+tile_neighbor_match_alt
+neighbor_is_forest_1038_d44f
+neighbor_is_forest_1040_00d5
+tile_neighbor_clear
+neighbor_terrain_scan_1038_d520
+neighbor_terrain_scan_1040_02cc
