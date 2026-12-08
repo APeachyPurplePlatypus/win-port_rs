@@ -467,3 +467,12 @@ pub fn min_char_ptr_1048_efbd<'number>(first: &'number i8, second: &'number i8) 
         second
     }
 }
+
+const LARGEST_BYTE: i16 = 0xff;
+
+/// The original's `plus`: adds a number to a byte, which holds 255 at most afterwards. A
+/// sum below nought leaves the byte holding the sum's low eight bits.
+pub fn plus(byte: &mut u8, added: i16) {
+    let sum = i16::from(*byte).wrapping_add(added);
+    *byte = *min_ptr_1030_f474(&sum, &LARGEST_BYTE) as u8;
+}

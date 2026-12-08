@@ -13,8 +13,10 @@ use colonization_rules::game_window::game_win_redraw;
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
+use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_recenter, map_win_zoom_in, map_win_zoom_out, MapWindowParts,
+    map_win_recenter, map_win_reposition, map_win_show_map_all, map_win_zoom_in, map_win_zoom_out,
+    recenter_map_on_cursor, show_map, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::freeze_menus;
 use colonization_rules::popup::{
@@ -705,7 +707,7 @@ const REPAINT_HANDLER: Handler = Handler(2);
 const RESIZE_HANDLER: Handler = Handler(3);
 /// How far into a game window its dialog window is, which is where the original points
 /// for the window whose event is being handled.
-const DIALOG_PLACE_IN_A_GAME_WINDOW: WindowRef = WindowRef(0x26);
+const DIALOG_PLACE_IN_A_GAME_WINDOW: u32 = 0x26;
 
 /// The map window, in the parts the routines are given.
 struct ChildParts {
@@ -717,9 +719,19 @@ struct ChildParts {
 }
 
 impl ChildParts {
+    fn as_the_games_map_window(&self) -> MapWindowObject {
+        MapWindowObject {
+            game_window: self.game_window,
+            child: self.child,
+            map: self.map_window,
+            port: self.port,
+            screen: self.screen,
+        }
+    }
+
     fn for_redrawing(&self) -> MapWindowParts<'_> {
         MapWindowParts {
-            window_object: DIALOG_PLACE_IN_A_GAME_WINDOW,
+            window_object: MAP_WINDOW_OBJECT,
             window: &self.game_window,
             port: &self.port,
             screen: &self.screen,
@@ -730,7 +742,7 @@ impl ChildParts {
 /// Gives what the routine gives, nought where it gives nothing.
 type HandlerRoutine = fn(&mut Game, &mut NotingSystem, &mut ChildParts, (i16, i16)) -> i16;
 
-const HANDLER_ROUTINES: [(&str, HandlerRoutine); 7] = [
+const HANDLER_ROUTINES: [(&str, HandlerRoutine); 11] = [
     ("call_relayout_handler", |_, system, parts, _| {
         call_relayout_handler(system, &parts.game_window);
         0
@@ -750,7 +762,7 @@ const HANDLER_ROUTINES: [(&str, HandlerRoutine); 7] = [
         game_win_redraw(
             game,
             system,
-            DIALOG_PLACE_IN_A_GAME_WINDOW,
+            MAP_WINDOW_OBJECT,
             &parts.game_window,
             &parts.port,
             &parts.screen,
@@ -759,6 +771,25 @@ const HANDLER_ROUTINES: [(&str, HandlerRoutine); 7] = [
     }),
     ("MapWin_Recenter", |game, system, parts, (x, y)| {
         map_win_recenter(game, system, &parts.for_redrawing(), x, y);
+        0
+    }),
+    ("MapWin_Reposition", |game, system, parts, (x, y)| {
+        let map_window = parts.map_window;
+        map_win_reposition(game, system, &parts.for_redrawing(), &map_window, x, y);
+        0
+    }),
+    ("MapWin_ShowMap_all", |_, system, parts, _| {
+        map_win_show_map_all(system, &parts.port, &parts.screen);
+        0
+    }),
+    ("recenter_map_on_cursor", |game, system, parts, _| {
+        game.map_window = parts.as_the_games_map_window();
+        recenter_map_on_cursor(game, system);
+        0
+    }),
+    ("ShowMap", |game, system, parts, _| {
+        game.map_window = parts.as_the_games_map_window();
+        show_map(game, system);
         0
     }),
     ("MapWin_ZoomIn", |game, system, parts, _| {
@@ -831,6 +862,12 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     },
                 };
                 let mut game = Game::blank();
+                game.cursor = MapCursor {
+                    column: size_code,
+                    row: second_number,
+                };
+                game.view.first_column = bounds.left;
+                game.view.first_row = bounds.top;
                 let mut system = NotingSystem {
                     calls: Vec::new(),
                     answer: 0,
@@ -852,7 +889,12 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                 ] {
                     ported_results.extend(number.to_le_bytes());
                 }
-                ported_results.extend(game.event_window.0.to_le_bytes());
+                let place_in_the_object = if game.event_window == MAP_WINDOW_OBJECT {
+                    DIALOG_PLACE_IN_A_GAME_WINDOW
+                } else {
+                    game.event_window.0
+                };
+                ported_results.extend(place_in_the_object.to_le_bytes());
                 ported_results.push(system.calls.len() as u8);
                 let mut noted_bytes = Vec::new();
                 for noted in system.calls.iter().take(NOTED_CALLS) {

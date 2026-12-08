@@ -1,7 +1,7 @@
 //! What the map window does when the map is centred elsewhere, zoomed, or shown in a
 //! window of another size.
 
-use crate::child_window::{map_win_tile_size, MapWindow};
+use crate::child_window::{map_win_tile_size, map_win_win_pos2_map_pos, MapWindow};
 use crate::drawing::Port;
 use crate::game::Game;
 use crate::game_window::game_win_redraw;
@@ -9,11 +9,37 @@ use crate::host::{Drawing, Handlers, WindowSystem};
 use crate::screen_area::{rect_height_1038_dfdc, rect_width_1038_dfbd, Rect};
 use crate::window_object::{ChildWindow, GameWindow};
 use crate::window_ref::{Screen, WindowRef};
+use crate::window_system::copy_all_to_screen_1038_e428;
 
 const MOST_ZOOMED_IN: i16 = 4;
 const MOST_ZOOMED_OUT: i16 = -4;
 /// The map's outermost squares are never shown.
 const FIRST_SQUARE_SHOWN_AT_MOST: i16 = 1;
+
+/// Where the original keeps the map window's window object, as `import/addresses.json`
+/// records it: the number of its segment above its place in that segment.
+pub const MAP_WINDOW_OBJECT: WindowRef = WindowRef((20 << 16) | 1662);
+
+/// The map window, of which the game has one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MapWindowObject {
+    pub game_window: GameWindow,
+    pub child: ChildWindow,
+    pub map: MapWindow,
+    pub port: Port,
+    pub screen: Screen,
+}
+
+impl MapWindowObject {
+    fn parts(&self) -> MapWindowParts<'_> {
+        MapWindowParts {
+            window_object: MAP_WINDOW_OBJECT,
+            window: &self.game_window,
+            port: &self.port,
+            screen: &self.screen,
+        }
+    }
+}
 
 /// The parts of the map window that drawing it afresh needs. `window_object` is where the
 /// original keeps the window object.
@@ -139,4 +165,51 @@ pub fn map_win_compute_view_parameters(
     view.first_row = first_square_shown(view.center_row, view.rows, map_size.height);
     view.last_column = view.first_column.wrapping_add(view.columns);
     view.last_row = view.first_row.wrapping_add(view.rows);
+}
+
+/// The original's `ComputeViewParameters`: works out what the game's map window shows.
+pub fn compute_view_parameters(game: &mut Game) {
+    let map_window = game.map_window;
+    map_win_compute_view_parameters(game, &map_window.map, &map_window.child);
+}
+
+/// The original's `recenter_map_on_cursor`: centres the map on the square the cursor is
+/// on and draws the game's map window afresh.
+pub fn recenter_map_on_cursor(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem),
+) {
+    let map_window = game.map_window;
+    let cursor = game.cursor;
+    map_win_recenter(game, host, &map_window.parts(), cursor.column, cursor.row);
+}
+
+/// The original's `MapWin_Reposition`: centres the map on the square under a point of the
+/// map window and draws the map window afresh.
+pub fn map_win_reposition(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem),
+    parts: &MapWindowParts,
+    map_window: &MapWindow,
+    x: i16,
+    y: i16,
+) {
+    let pointed = map_win_win_pos2_map_pos(map_window, &game.view, x, y);
+    map_win_recenter(game, host, parts, pointed.column, pointed.row);
+}
+
+/// The original's `MapWin_ShowMap_all`: copies all of the map window's drawing port onto
+/// its window.
+pub fn map_win_show_map_all(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+) {
+    copy_all_to_screen_1038_e428(host, port, screen);
+}
+
+/// The original's `ShowMap`: copies all of the drawing port of the game's map window onto
+/// its window.
+pub fn show_map(game: &Game, host: &mut (impl Drawing + WindowSystem)) {
+    map_win_show_map_all(host, &game.map_window.port, &game.map_window.screen);
 }

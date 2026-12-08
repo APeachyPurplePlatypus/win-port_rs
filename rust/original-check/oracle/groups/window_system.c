@@ -617,7 +617,8 @@ static int read_focus_case(void)
  *         whether it names a routine for laying itself out, for painting itself and for a
  *         change of its size (one byte each); the two numbers a routine is given (16-bit
  *         each); how far the map is zoomed (16-bit); the four edges of its port's bounds
- *         (16-bit each)
+ *         (16-bit each). The two numbers are also the column and row the cursor is on,
+ *         and the first two edges the first column and row the map window shows.
  * answer: what the routine gives, nought where it gives nothing, how far the map is
  *         zoomed and the column and row the map is centred on afterwards (16-bit each);
  *         how far into the window object the window whose event is being handled is, or
@@ -636,9 +637,17 @@ struct handler_case {
     i16 bounds[4];
 } __attribute__((packed));
 
+/* Wider than any count of squares a case reaches, so that the C port's own limit on the
+ * square MapWin_WinPos2MapPos gives (its PORT: edit) never applies. */
+#define VIEW_WITHOUT_LIMIT 0x10000
+__attribute__((weak)) int g_view_w;
+__attribute__((weak)) int g_view_h;
+
 enum { RELAYOUT_HANDLER = 1, REPAINT_HANDLER, RESIZE_HANDLER };
 
-static MapWin map_window;
+/* The game's own map window, which the routines given no window work on. */
+__attribute__((weak)) MapWin g_map_window;
+#define map_window g_map_window
 #define child_window (*(ColChild *)map_window.colchild)
 static struct handler_case handler_given;
 
@@ -665,6 +674,12 @@ static int read_handler_case(void)
     map_window.zoom = handler_given.zoom;
     g_map_center_x = 0;
     g_map_center_y = 0;
+    g_cursor_x = handler_given.number;
+    g_cursor_y = handler_given.second_number;
+    g_view_x0 = handler_given.bounds[0];
+    g_view_y0 = handler_given.bounds[1];
+    g_view_w = VIEW_WITHOUT_LIMIT;
+    g_view_h = VIEW_WITHOUT_LIMIT;
     port->win = (void *)handler_given.surface;
     port->bounds.left = handler_given.bounds[0];
     port->bounds.top = handler_given.bounds[1];
@@ -710,6 +725,10 @@ static void write_handler_answer(int result)
     }
 HANDLER_RUNNER(MapWin_Recenter, &map_window, handler_given.number, handler_given.second_number)
 ZOOM_RUNNER(MapWin_ZoomIn)
+HANDLER_RUNNER(MapWin_Reposition, &map_window, handler_given.number, handler_given.second_number)
+HANDLER_RUNNER(MapWin_ShowMap_all, &map_window)
+HANDLER_RUNNER(recenter_map_on_cursor)
+HANDLER_RUNNER(ShowMap)
 ZOOM_RUNNER(MapWin_ZoomOut)
 HANDLER_RUNNER(call_relayout_handler, THE_CHILD_AS_GAME_WINDOW)
 HANDLER_RUNNER(call_repaint_handler, &child_window)
@@ -1562,6 +1581,10 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_Recenter", run_MapWin_Recenter_cases },
     { "MapWin_ZoomIn", run_MapWin_ZoomIn_cases },
     { "MapWin_ZoomOut", run_MapWin_ZoomOut_cases },
+    { "MapWin_Reposition", run_MapWin_Reposition_cases },
+    { "MapWin_ShowMap_all", run_MapWin_ShowMap_all_cases },
+    { "recenter_map_on_cursor", run_recenter_map_on_cursor_cases },
+    { "ShowMap", run_ShowMap_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

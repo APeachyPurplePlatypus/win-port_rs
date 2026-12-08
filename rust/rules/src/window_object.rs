@@ -23,7 +23,7 @@ pub struct GameWindow {
 }
 
 /// The frame of a child window: the map, a colony, Europe.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChildWindow {
     pub repaint: Handler,
     /// The routine the window calls when its size has changed.
