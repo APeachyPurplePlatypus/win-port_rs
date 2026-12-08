@@ -4,10 +4,11 @@
 use crate::child_window::{col_child_add_to_message, text_number_of_word, OwnMessage};
 use crate::current::{set_colony, set_europe};
 use crate::drawing::Port;
+use crate::fixed_answers::colony_win_do_exit;
 use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
 use crate::screen_area::Rect;
-use crate::window_ref::Screen;
+use crate::window_ref::{event_win_end_modal, EventWindow, Screen, WindowRef};
 use crate::window_system::{
     mshide_window_of_1010_eb6e, msset_focus_of_1010_eb8f, msset_focus_of_1048_e0cd,
 };
@@ -140,4 +141,39 @@ pub fn colony_win_update_colony(
     height: i16,
 ) {
     show_part_of_picture(drawing, colony_screen, x, y, width, height);
+}
+
+/// The original's `EuropeWin_OnOKClick`: a click on the Europe screen's OK button shows
+/// the menu bar and ends the screen's modal loop. The original finds the screen as the
+/// window whose event is being handled, and does nothing while there is none.
+pub fn europe_win_on_okclick(
+    game: &mut Game,
+    system: &mut impl WindowSystem,
+    europe_screen: &mut EventWindow,
+    _number: i16,
+) {
+    if game.event_window == WindowRef::NONE {
+        return;
+    }
+    system.show_menu_bar();
+    event_win_end_modal(game, europe_screen);
+}
+
+/// The original's `ColonyWin_OnOKClick`: a click on the colony screen's exit button shows
+/// the menu bar and, when the colony may be left, ends the screen's modal loop. The
+/// original finds the screen as the window whose event is being handled, and does nothing
+/// while there is none.
+pub fn colony_win_on_okclick(
+    game: &mut Game,
+    system: &mut impl WindowSystem,
+    colony_screen: &mut EventWindow,
+    _number: i16,
+) {
+    if game.event_window == WindowRef::NONE {
+        return;
+    }
+    system.show_menu_bar();
+    if colony_win_do_exit() != 0 {
+        event_win_end_modal(game, colony_screen);
+    }
 }

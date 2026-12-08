@@ -27,3 +27,5 @@ MapWin_SetZoom
 MapWin_ShowMap
 EuropeWin_Done
 ColonyWin_Done
+EuropeWin_OnOKClick
+ColonyWin_OnOKClick

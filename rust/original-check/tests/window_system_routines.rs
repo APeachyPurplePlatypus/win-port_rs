@@ -33,7 +33,8 @@ use colonization_rules::popup_lists::{
 };
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
-    colony_win_done, europe_win_done, ColonyWindow, EuropeWindow,
+    colony_win_done, colony_win_on_okclick, europe_win_done, europe_win_on_okclick, ColonyWindow,
+    EuropeWindow,
 };
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, eventwin_set_menu,
@@ -97,6 +98,7 @@ enum SystemCall {
     SetScrollBarPlace,
     MoveControl,
     SetWindowMenu,
+    ShowMenuBar,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -372,6 +374,10 @@ impl WindowSystem for NotingSystem {
 
     fn set_window_menu(&mut self, window: WindowRef, menu: i16) {
         self.note(SystemCall::SetWindowMenu, window).numbers[0] = menu;
+    }
+
+    fn show_menu_bar(&mut self) {
+        self.note(SystemCall::ShowMenuBar, WindowRef::NONE);
     }
 }
 
@@ -1450,6 +1456,73 @@ fn the_closing_screens_match_the_original() {
                     }
                     noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
                     ported_results.extend(noted_bytes);
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// Clicks a screen's OK button.
+type OkClickRoutine = fn(&mut Game, &mut NotingSystem, &mut EventWindow, i16);
+
+/// The screen being the window whose event is handled and not; each kind of modal
+/// window; a loop that runs, one that does not, and numbers of one byte and of two; the
+/// number the click is given, which no screen reads.
+#[test]
+fn the_ok_clicks_match_the_original() {
+    const ROUTINES: [(&str, OkClickRoutine); 2] = [
+        ("EuropeWin_OnOKClick", europe_win_on_okclick),
+        ("ColonyWin_OnOKClick", colony_win_on_okclick),
+    ];
+    const THE_SCREEN: WindowRef = WindowRef(0x1048_0200);
+
+    for (routine, ported_routine) in ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for modal_window in WINDOWS {
+            for running in [0i16, 1, -1, 0x100] {
+                for is_event_handled in [false, true] {
+                    for number in [0i16, 7, -1] {
+                        oracle_input.extend(modal_window.to_le_bytes());
+                        oracle_input.extend(running.to_le_bytes());
+                        oracle_input.extend(i16::from(is_event_handled).to_le_bytes());
+                        oracle_input.extend(number.to_le_bytes());
+
+                        let mut game = Game::blank();
+                        game.modal_window = WindowRef(modal_window);
+                        if is_event_handled {
+                            game.event_window = THE_SCREEN;
+                        }
+                        let mut system = NotingSystem {
+                            calls: Vec::new(),
+                            answer: 0,
+                            letter_width: 0,
+                            desktop: DESKTOPS[0],
+                            pair: (0, 0),
+                        };
+                        let mut screen = EventWindow {
+                            running,
+                            ..EventWindow::NOT_RUNNING
+                        };
+                        ported_routine(&mut game, &mut system, &mut screen, number);
+                        let changed_bytes = running
+                            .to_le_bytes()
+                            .iter()
+                            .zip(screen.running.to_le_bytes())
+                            .filter(|(before, after)| **before != *after)
+                            .count() as i16;
+                        ported_results.extend(game.modal_window.0.to_le_bytes());
+                        ported_results.extend(screen.running.to_le_bytes());
+                        ported_results.extend(changed_bytes.to_le_bytes());
+                        ported_results.push(system.calls.len() as u8);
+                        let mut noted_bytes = Vec::new();
+                        for noted in system.calls.iter().take(NOTED_CALLS) {
+                            extend_with_noted_call(&mut noted_bytes, noted);
+                        }
+                        noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                        ported_results.extend(noted_bytes);
+                    }
                 }
             }
         }
