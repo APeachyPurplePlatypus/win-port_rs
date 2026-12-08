@@ -3789,10 +3789,10 @@ impl ProductionCase {
         game.header.0[HEADER_DIFFICULTY_OFFSET] = self.difficulty;
         game.tribe_words[Self::LAST_TRIBE].0[Self::TRIBE_ADJECTIVE_HIGH_BYTE_OFFSET] =
             self.last_tribe_adjective_high_byte;
-        for building in 0..Self::BUILDING_COUNT {
-            let facts = &mut game.buildings[building].0;
-            facts[BUILDING_GREATER_OFFSET] = Self::greater_building(building) as u8;
-            facts[BUILDING_UPKEEP_OFFSET] = (self.upkeep)(building) as u8;
+        let lined_buildings = game.buildings.iter_mut().take(Self::BUILDING_COUNT);
+        for (building, facts) in lined_buildings.enumerate() {
+            facts.0[BUILDING_GREATER_OFFSET] = Self::greater_building(building) as u8;
+            facts.0[BUILDING_UPKEEP_OFFSET] = (self.upkeep)(building) as u8;
         }
         for (job, building) in game.building_of_job.iter_mut().enumerate() {
             *building = Self::building_of_job(job) as u8;
