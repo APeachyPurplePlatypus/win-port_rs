@@ -169,4 +169,9 @@ Popup_set_title
 Popup_button
 Popup_edit
 Popup_set_list
+Popup_grey
+Popup_hilite
+Popup_set_check
+Popup_get_check
+Popup_set_active
 Popup_set_heap

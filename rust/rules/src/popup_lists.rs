@@ -16,8 +16,10 @@ pub const ITEM_TEXT: usize = 6;
 pub const ITEM_NEXT: usize = 10;
 pub const ITEM_PREVIOUS: usize = 14;
 const ITEM_BYTES: u16 = 0x12;
-/// Set in the flags of an item whose text is empty.
-const ITEM_WITHOUT_TEXT: i16 = 1;
+/// Set in the flags of an item that cannot be chosen; one without text starts so.
+const GREYED_ITEM_FLAG: i16 = 1;
+const HILITED_ITEM_FLAG: i16 = 2;
+const CHECKED_ITEM_FLAG: i16 = 4;
 /// An item's text is given room for one letter more than it has.
 const SPARE_ITEM_LETTERS: u16 = 1;
 
@@ -113,11 +115,7 @@ pub fn popup_item(
     popup
         .arena
         .set_place_at(item + ITEM_TEXT, Some(text_place), WRITER);
-    let flags = if text.is_empty() {
-        ITEM_WITHOUT_TEXT
-    } else {
-        0
-    };
+    let flags = if text.is_empty() { GREYED_ITEM_FLAG } else { 0 };
     popup.arena.set_number_at(item + ITEM_FLAGS, flags, WRITER);
     popup.arena.set_number_at(item + ITEM_ID, id, WRITER);
     let width = msget_text_length_1050_8391(system, font, text)
@@ -143,6 +141,59 @@ pub fn popup_find_item(popup: &Popup, id: i16) -> Option<usize> {
         item = popup.arena.place_at(place + ITEM_NEXT, READER);
     }
     None
+}
+
+/// Sets or clears `flag` in the first of the popup's items with the given id, if any has
+/// it.
+fn set_item_flag(popup: &mut Popup, id: i16, flag: i16, is_set: bool, writer: &str) {
+    let Some(item) = popup_find_item(popup, id) else {
+        return;
+    };
+    let flags = popup.arena.number_at(item + ITEM_FLAGS, writer);
+    let changed_flags = if is_set { flags | flag } else { flags & !flag };
+    popup
+        .arena
+        .set_number_at(item + ITEM_FLAGS, changed_flags, writer);
+}
+
+/// The original's `Popup_grey`: makes the item with the given id one that cannot be
+/// chosen when `greyed` is not nought, and one that can when it is.
+pub fn popup_grey(popup: &mut Popup, id: i16, greyed: i16) {
+    set_item_flag(popup, id, GREYED_ITEM_FLAG, greyed != 0, "Popup_grey");
+}
+
+/// The original's `Popup_hilite`: marks the item with the given id as hilited when
+/// `hilited` is not nought, and as not when it is.
+pub fn popup_hilite(popup: &mut Popup, id: i16, hilited: i16) {
+    set_item_flag(popup, id, HILITED_ITEM_FLAG, hilited != 0, "Popup_hilite");
+}
+
+/// The original's `Popup_set_check`: checks the item with the given id when `checked` is
+/// not nought, and unchecks it when it is.
+pub fn popup_set_check(popup: &mut Popup, id: i16, checked: i16) {
+    set_item_flag(
+        popup,
+        id,
+        CHECKED_ITEM_FLAG,
+        checked != 0,
+        "Popup_set_check",
+    );
+}
+
+/// The original's `Popup_get_check`: 1 when the item with the given id is checked, 0
+/// when it is not or no item has the id.
+pub fn popup_get_check(popup: &Popup, id: i16) -> i16 {
+    let Some(item) = popup_find_item(popup, id) else {
+        return 0;
+    };
+    let flags = popup.arena.number_at(item + ITEM_FLAGS, "Popup_get_check");
+    i16::from(flags & CHECKED_ITEM_FLAG != 0)
+}
+
+/// The original's `Popup_set_active`: makes the item with the given id the chosen one,
+/// or none the chosen one when no item has the id.
+pub fn popup_set_active(popup: &mut Popup, id: i16) {
+    popup.chosen_item = popup_find_item(popup, id);
 }
 
 /// The text of a line without its marks, and the flag the marks set.

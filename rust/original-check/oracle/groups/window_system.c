@@ -459,8 +459,27 @@ extern void Popup_button(Popup *popup, char *label);
 extern PopupEdit *Popup_edit(Popup *popup, char *label, char *text, int letter_limit);
 extern void Popup_set_list(Popup *popup, int rows, int width);
 extern void Popup_set_heap(Popup *popup, unsigned size);
+extern void Popup_grey(Popup *popup, int id, int greyed);
+extern void Popup_hilite(Popup *popup, int id, int hilited);
+extern void Popup_set_check(Popup *popup, int id, int checked);
+extern int Popup_get_check(Popup *popup, int id);
+extern void Popup_set_active(Popup *popup, int id);
 
-enum step_kind { NO_STEP, ADD_ITEM, FIND_ITEM, ADD_LINE, SET_TITLE, ADD_BUTTON, ADD_EDIT, SET_LIST };
+enum step_kind {
+    NO_STEP,
+    ADD_ITEM,
+    FIND_ITEM,
+    ADD_LINE,
+    SET_TITLE,
+    ADD_BUTTON,
+    ADD_EDIT,
+    SET_LIST,
+    GREY_ITEM,
+    HILITE_ITEM,
+    CHECK_ITEM,
+    ASK_CHECKED,
+    CHOOSE_ITEM
+};
 
 struct popup_step {
     i16 number;
@@ -584,7 +603,7 @@ static int read_popup_script(struct popup_script *script)
     return 1;
 }
 
-/* What the step's routine gives: a place in the block, or nought. */
+/* What the step's routine gives: a place in the block, a number, or nought. */
 static far_ref run_popup_step(struct popup_step *step)
 {
     switch (step->kind) {
@@ -605,6 +624,20 @@ static far_ref run_popup_step(struct popup_step *step)
             Popup_edit(&popup, step->label, step->has_text ? step->text : 0, step->number));
     case SET_LIST:
         Popup_set_list(&popup, step->number, step->second_number);
+        return 0;
+    case GREY_ITEM:
+        Popup_grey(&popup, step->number, step->second_number);
+        return 0;
+    case HILITE_ITEM:
+        Popup_hilite(&popup, step->number, step->second_number);
+        return 0;
+    case CHECK_ITEM:
+        Popup_set_check(&popup, step->number, step->second_number);
+        return 0;
+    case ASK_CHECKED:
+        return (far_ref)Popup_get_check(&popup, step->number);
+    case CHOOSE_ITEM:
+        Popup_set_active(&popup, step->number);
         return 0;
     default:
         return 0;
@@ -1037,6 +1070,11 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_button", run_popup_script_cases },
     { "Popup_edit", run_popup_script_cases },
     { "Popup_set_list", run_popup_script_cases },
+    { "Popup_grey", run_popup_script_cases },
+    { "Popup_hilite", run_popup_script_cases },
+    { "Popup_set_check", run_popup_script_cases },
+    { "Popup_get_check", run_popup_script_cases },
+    { "Popup_set_active", run_popup_script_cases },
     { "Popup_set_heap", run_Popup_set_heap_cases },
 };
 const unsigned window_system_runner_count =

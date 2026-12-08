@@ -14,8 +14,9 @@ use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
 };
 use colonization_rules::popup_lists::{
-    popup_button, popup_edit, popup_find_item, popup_item, popup_set_heap, popup_set_list,
-    popup_set_title, popup_string,
+    popup_button, popup_edit, popup_find_item, popup_get_check, popup_grey, popup_hilite,
+    popup_item, popup_set_active, popup_set_check, popup_set_heap, popup_set_list, popup_set_title,
+    popup_string,
 };
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::Menu;
@@ -491,6 +492,11 @@ enum Step {
         rows: i16,
         width: i16,
     },
+    GreyItem(i16, i16),
+    HiliteItem(i16, i16),
+    CheckItem(i16, i16),
+    AskChecked(i16),
+    ChooseItem(i16),
 }
 
 /// A popup with an empty block and what it is given, one step after the other.
@@ -562,6 +568,11 @@ fn extend_with_step(bytes: &mut Vec<u8>, step: Option<Step>) {
             label,
         ),
         Some(Step::SetList { rows, width }) => (7, [rows, width], false, NO_TEXT, NO_TEXT),
+        Some(Step::GreyItem(id, greyed)) => (8, [id, greyed], false, NO_TEXT, NO_TEXT),
+        Some(Step::HiliteItem(id, hilited)) => (9, [id, hilited], false, NO_TEXT, NO_TEXT),
+        Some(Step::CheckItem(id, checked)) => (10, [id, checked], false, NO_TEXT, NO_TEXT),
+        Some(Step::AskChecked(id)) => (11, [id, 0], false, NO_TEXT, NO_TEXT),
+        Some(Step::ChooseItem(id)) => (12, [id, 0], false, NO_TEXT, NO_TEXT),
     };
     for number in numbers {
         bytes.extend(number.to_le_bytes());
@@ -618,33 +629,56 @@ fn scripted_popup(script: &Script) -> Popup {
     }
 }
 
-/// What the step's routine gives: a place in the popup's block, or none.
-fn run_step(
-    system: &mut NotingSystem,
-    popup: &mut Popup,
-    font: &Font,
-    step: Step,
-) -> Option<usize> {
+/// What the step's routine gives, as the 32 bits an answer has it in: a place in the
+/// popup's block, a number, or nought.
+fn run_step(system: &mut NotingSystem, popup: &mut Popup, font: &Font, step: Step) -> [u8; 4] {
+    const NOTHING: [u8; 4] = [0; 4];
     match step {
-        Step::AddItem(text, id) => Some(popup_item(system, popup, font, text, id)),
-        Step::FindItem(id) => popup_find_item(popup, id),
-        Step::AddLine(text) => Some(popup_string(popup, text)),
+        Step::AddItem(text, id) => {
+            held_place_bytes(Some(popup_item(system, popup, font, text, id)))
+        }
+        Step::FindItem(id) => held_place_bytes(popup_find_item(popup, id)),
+        Step::AddLine(text) => held_place_bytes(Some(popup_string(popup, text))),
         Step::SetTitle(text) => {
             popup_set_title(popup, text);
-            None
+            NOTHING
         }
         Step::AddButton(label) => {
             popup_button(popup, label);
-            None
+            NOTHING
         }
         Step::AddEdit {
             label,
             text,
             letter_limit,
-        } => Some(popup_edit(system, popup, font, label, text, letter_limit)),
+        } => held_place_bytes(Some(popup_edit(
+            system,
+            popup,
+            font,
+            label,
+            text,
+            letter_limit,
+        ))),
         Step::SetList { rows, width } => {
             popup_set_list(system, popup, font, rows, width);
-            None
+            NOTHING
+        }
+        Step::GreyItem(id, greyed) => {
+            popup_grey(popup, id, greyed);
+            NOTHING
+        }
+        Step::HiliteItem(id, hilited) => {
+            popup_hilite(popup, id, hilited);
+            NOTHING
+        }
+        Step::CheckItem(id, checked) => {
+            popup_set_check(popup, id, checked);
+            NOTHING
+        }
+        Step::AskChecked(id) => i32::from(popup_get_check(popup, id)).to_le_bytes(),
+        Step::ChooseItem(id) => {
+            popup_set_active(popup, id);
+            NOTHING
         }
     }
 }
@@ -669,11 +703,10 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
     let mut popup = scripted_popup(script);
     let mut bytes = Vec::new();
     for step in 0..SCRIPT_STEPS {
-        let given_by_step = script
-            .steps
-            .get(step)
-            .and_then(|&step| run_step(&mut system, &mut popup, &font, step));
-        bytes.extend(held_place_bytes(given_by_step));
+        let given_by_step = script.steps.get(step).map_or([0; 4], |&step| {
+            run_step(&mut system, &mut popup, &font, step)
+        });
+        bytes.extend(given_by_step);
     }
     for place in [
         popup.title,
@@ -987,6 +1020,75 @@ fn what_a_popup_is_given_in_turn_matches_the_original() {
         });
     }
     assert_scripts_match("Popup_item", &scripts);
+}
+
+/// Three items, two with the same id and the last without text, then `steps`.
+fn scripts_on_three_items(routine: &str, steps_of: impl Fn(i16, i16) -> Vec<Step>) {
+    /// Ids the items have, twice or once, and ids none has.
+    const IDS: [i16; 4] = [5, 8, 0, -1];
+    /// Nought, one, and numbers whose low byte or low bit is nought.
+    const SWITCHES: [i16; 5] = [0, 1, -1, 0x100, 2];
+    let items = [
+        Step::AddItem(b"First", 5),
+        Step::AddItem(b"Second", 5),
+        Step::AddItem(b"", 8),
+    ];
+    let mut scripts = Vec::new();
+    for id in IDS {
+        for switch in SWITCHES {
+            let steps = steps_of(id, switch);
+            scripts.push(Script::of(&[&items[..], &steps[..]].concat()));
+            scripts.push(Script::of(&steps));
+        }
+    }
+    assert_scripts_match(routine, &scripts);
+}
+
+#[test]
+fn popup_grey_matches_the_original() {
+    scripts_on_three_items("Popup_grey", |id, greyed| {
+        vec![Step::GreyItem(id, greyed), Step::GreyItem(8, greyed)]
+    });
+}
+
+#[test]
+fn popup_hilite_matches_the_original() {
+    scripts_on_three_items("Popup_hilite", |id, hilited| {
+        vec![
+            Step::HiliteItem(id, 1),
+            Step::HiliteItem(id, hilited),
+            Step::HiliteItem(8, hilited),
+        ]
+    });
+}
+
+#[test]
+fn popup_set_check_matches_the_original() {
+    scripts_on_three_items("Popup_set_check", |id, checked| {
+        vec![
+            Step::CheckItem(id, 1),
+            Step::CheckItem(id, checked),
+            Step::CheckItem(8, checked),
+        ]
+    });
+}
+
+#[test]
+fn popup_get_check_matches_the_original() {
+    scripts_on_three_items("Popup_get_check", |id, checked| {
+        vec![
+            Step::CheckItem(5, checked),
+            Step::HiliteItem(8, 1),
+            Step::AskChecked(id),
+        ]
+    });
+}
+
+#[test]
+fn popup_set_active_matches_the_original() {
+    scripts_on_three_items("Popup_set_active", |id, _| {
+        vec![Step::ChooseItem(8), Step::ChooseItem(id)]
+    });
 }
 
 #[test]
