@@ -1,7 +1,7 @@
 //! Marks the windows leave in the game's state for one another.
 
 use crate::game::Game;
-use crate::window_ref::event_win_end_modal;
+use crate::window_ref::{event_win_end_modal, EventWindow, WindowRef};
 
 /// The original's `super_win_set_open`: notes that the super window is up, when told so.
 /// Told otherwise, it leaves the note as it was.
@@ -145,4 +145,17 @@ pub fn super_win_left_mouse_down(game: &mut Game) {
 /// window that waits for one, unless the super window is up.
 pub fn super_win_right_mouse_down(game: &mut Game) {
     dismiss_unless_super_window_is_open(game);
+}
+
+/// The original's `fame_OnLMouseDown`: a click on the hall of fame ends its modal loop.
+/// The original finds the hall of fame as the window whose event is being handled.
+///
+/// Panics while no window's event is being handled, where the original would write
+/// through a pointer to nothing.
+pub fn fame_on_lmouse_down(game: &mut Game, hall_of_fame: &mut EventWindow) {
+    assert!(
+        game.event_window != WindowRef::NONE,
+        "fame_OnLMouseDown ends the modal loop of no window"
+    );
+    event_win_end_modal(game, hall_of_fame);
 }

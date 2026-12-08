@@ -1,0 +1,133 @@
+//! The messages written on the colony screen and on Europe's screen are as in the
+//! original.
+//!
+//! The stored texts are the same for every case, as the oracle's group makes them: text
+//! number n is two letters, a capital that goes round the alphabet with n and a small one
+//! that counts the rounds.
+
+use colonization_rules::child_window::{OwnMessage, OWN_MESSAGE_BYTES};
+use colonization_rules::current::{set_colony, set_europe};
+use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
+use colonization_rules::screen_windows::{
+    colony_win_colony_message, europe_win_europe_message, ColonyWindow, EuropeWindow,
+};
+use colonization_rules::text::TextPool;
+use original_check::assert_matches_original;
+
+const TEXT_COUNT: i16 = 64;
+const LETTER_COUNT: i16 = 26;
+/// Matches `oracle/groups/screen_windows.c`.
+const COLONY_CURRENT_BEFORE: i16 = 1;
+const NATION_CURRENT_BEFORE: i16 = 2;
+const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+
+fn game_with_stored_texts() -> Game {
+    let mut game = Game::blank();
+    let bytes = (0..TEXT_COUNT)
+        .flat_map(|number| {
+            [
+                b'A' + (number % LETTER_COUNT) as u8,
+                b'a' + (number / LETTER_COUNT) as u8,
+                0,
+            ]
+        })
+        .collect();
+    game.text_pool = TextPool {
+        heap: Heap::locked_over(bytes),
+        count: TEXT_COUNT,
+        ..TextPool::empty()
+    };
+    game
+}
+
+fn own_message(text: &[u8]) -> OwnMessage {
+    let mut message = OwnMessage {
+        text: std::array::from_fn(|position| 0x80 | position as u8),
+        is_active: true,
+        kind: 0,
+    };
+    message.text[..text.len()].copy_from_slice(text);
+    message.text[text.len()] = 0;
+    message
+}
+
+/// Adds a word to the message of a screen that shows what it is told.
+type WordRoutine = fn(&mut Game, i16, &mut OwnMessage, i16);
+
+const WORD_ROUTINES: [(&str, WordRoutine); 2] = [
+    ("ColonyWin_ColonyMessage", |game, colony, message, word| {
+        colony_win_colony_message(game, &ColonyWindow { colony }, message, word)
+    }),
+    ("EuropeWin_EuropeMessage", |game, nation, message, word| {
+        europe_win_europe_message(game, &EuropeWindow { nation }, message, word)
+    }),
+];
+
+/// An empty message and one with words on it; a screen that shows the first colony or
+/// power, a later one, one past the colonies there are and nothing; the first word, one
+/// in the middle and the last; with two colonies and four.
+///
+/// Left out: words outside the table of words, which the port refuses, as the tests after
+/// this one show.
+#[test]
+fn the_screens_messages_match_the_original() {
+    const MESSAGES: [&[u8]; 2] = [b"", b"Two words "];
+    const SHOWN: [i16; 5] = [0, 1, 3, -1, 9];
+    const WORDS: [(i16, i16); 3] = [(0, 7), (9, 40), (18, 63)];
+    const OTHER_TEXT_NUMBER: i16 = 30;
+    const COLONY_COUNTS: [i16; 2] = [2, 4];
+
+    for (routine, ported_routine) in WORD_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for text in MESSAGES {
+            for shown in SHOWN {
+                for (word, text_number) in WORDS {
+                    for colony_count in COLONY_COUNTS {
+                        let mut message = own_message(text);
+                        oracle_input.extend(message.text);
+                        for number in [shown, word, text_number, OTHER_TEXT_NUMBER, colony_count] {
+                            oracle_input.extend(number.to_le_bytes());
+                        }
+
+                        let mut game = game_with_stored_texts();
+                        game.colony_message_words.fill(OTHER_TEXT_NUMBER);
+                        game.colony_message_words[word as usize] = text_number;
+                        game.header.0[HEADER_COLONY_COUNT_OFFSET..HEADER_COLONY_COUNT_OFFSET + 2]
+                            .copy_from_slice(&colony_count.to_le_bytes());
+                        set_colony(&mut game, COLONY_CURRENT_BEFORE);
+                        set_europe(&mut game, NATION_CURRENT_BEFORE);
+                        ported_routine(&mut game, shown, &mut message, word);
+                        ported_results.extend(message.text);
+                        ported_results.extend(game.current.colony_requested.to_le_bytes());
+                        ported_results.extend((game.current.colony_record as i16).to_le_bytes());
+                        ported_results.extend(game.current.nation.to_le_bytes());
+                    }
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+#[test]
+#[should_panic(expected = "ColonyWin_ColonyMessage reads word 19 of a table of 19")]
+fn a_colony_screen_word_past_the_table_is_refused() {
+    let mut game = game_with_stored_texts();
+    let mut message = own_message(b"");
+    colony_win_colony_message(&mut game, &ColonyWindow { colony: 0 }, &mut message, 19);
+}
+
+#[test]
+#[should_panic(expected = "EuropeWin_EuropeMessage reads word -1 of a table of 19")]
+fn a_europe_screen_word_before_the_table_is_refused() {
+    let mut game = game_with_stored_texts();
+    let mut message = own_message(b"");
+    europe_win_europe_message(&mut game, &EuropeWindow { nation: 0 }, &mut message, -1);
+}
+
+#[test]
+fn the_message_bytes_match_the_group() {
+    assert_eq!(OWN_MESSAGE_BYTES, 0xa0);
+}

@@ -14,7 +14,7 @@ use colonization_rules::placeholders::{
     report_error_1028_e4db, report_error_1040_a948, report_win_on_labor_mouse_move,
 };
 use colonization_rules::text::TextPool;
-use colonization_rules::window_closing::fame_on_lmouse_down;
+use colonization_rules::window_marks::fame_on_lmouse_down;
 use colonization_rules::window_ref::{EventWindow, WindowRef};
 use original_check::assert_matches_original;
 

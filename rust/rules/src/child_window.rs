@@ -267,7 +267,7 @@ pub fn col_child_cancel_if_active(message: &mut OwnMessage) -> i16 {
 ///
 /// Panics, naming `routine`, for a word outside the table: the original reads whatever
 /// lies beside it, and no routine has been shown to do so.
-fn text_number_of_word(words: &[i16], word: i16, routine: &str) -> i16 {
+pub(crate) fn text_number_of_word(words: &[i16], word: i16, routine: &str) -> i16 {
     usize::try_from(word)
         .ok()
         .and_then(|word| words.get(word).copied())
