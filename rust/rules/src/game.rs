@@ -48,7 +48,7 @@ use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
-use crate::window_ref::WindowRef;
+use crate::window_ref::{EventWindow, WindowRef};
 
 pub const GAME_HEADER_BYTES: usize = 142;
 pub const SPECIALTY_TALLY_COUNT: usize = 29;
@@ -291,6 +291,12 @@ pub struct Game {
     /// Raised by a button of a dialog for the routine that opened the dialog.
     pub is_dialog_done: bool,
     pub is_quitting: bool,
+    pub is_opening_dismissed: bool,
+    pub is_viewer_dismissed: bool,
+    pub is_work_buffer_dismissed: bool,
+    pub is_bordered_window_dismissed: bool,
+    /// The part of the bordered window that takes events.
+    pub bordered_window: EventWindow,
     /// What each kind of goods is counted as worth to each European power.
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
@@ -417,6 +423,11 @@ impl Game {
             control_look: ControlLook::UNSET,
             is_dialog_done: false,
             is_quitting: false,
+            is_opening_dismissed: false,
+            is_viewer_dismissed: false,
+            is_work_buffer_dismissed: false,
+            is_bordered_window_dismissed: false,
+            bordered_window: EventWindow::NOT_RUNNING,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),

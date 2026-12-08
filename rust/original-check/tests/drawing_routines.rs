@@ -20,6 +20,7 @@ use colonization_rules::drawing::{
     sprite_width_1060_60c4, sprite_width_1060_881f, sprite_width_1060_aad9, Font, Port, Sprite,
 };
 use colonization_rules::screen_area::Rect;
+use colonization_rules::window_ref::WindowRef;
 use original_check::assert_matches_original;
 
 /// Nothing, small sizes, the ends of a byte and the ends of the 16-bit range.
@@ -48,7 +49,14 @@ fn assert_port_matches(routine: &str, ported_routine: fn(&Port) -> i16) {
             for number in [width, height] {
                 oracle_input.extend(number.to_le_bytes());
             }
-            ported_results.extend(ported_routine(&Port { width, height }).to_le_bytes());
+            ported_results.extend(
+                ported_routine(&Port {
+                    width,
+                    height,
+                    window: WindowRef::NONE,
+                })
+                .to_le_bytes(),
+            );
         }
     }
     assert_matches_original(routine, &oracle_input, &ported_results);

@@ -85,3 +85,9 @@ pub fn game_brains_unit_goto_xy(game: &mut Game, x: i16, y: i16) -> i16 {
 pub fn get_w_6(brains: &GameBrains) -> i16 {
     brains.awaiting_human
 }
+
+/// The original's `panel_clear_4`: sets the turn's phase back to nought. The original is
+/// also handed a second number, which it never reads.
+pub fn panel_clear_4(brains: &mut GameBrains) {
+    brains.phase = PHASE_FOR_THE_NEXT_UNIT;
+}
