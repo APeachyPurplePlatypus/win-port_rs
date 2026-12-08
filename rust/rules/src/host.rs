@@ -17,7 +17,16 @@ pub trait TickClock {
     fn ticks(&mut self) -> i32;
 }
 
-/// The windows of the system the game runs on, and the events waiting for them.
+/// Asks [`WindowSystem::is_key_pressed`] whether the shift key is down.
+pub const KEY_KIND_SHIFT: i16 = 0x100;
+/// Asks [`WindowSystem::is_key_pressed`] whether the control key is down.
+pub const KEY_KIND_CONTROL: i16 = 0x200;
+/// Asks [`WindowSystem::is_key_pressed`] whether a key is among the waiting events, which
+/// are all handled in the asking.
+pub const KEY_KIND_WAITING: i16 = 0x400;
+
+/// The windows, menus, fonts, keys and mouse of the system the game runs on, and the events
+/// waiting for them.
 pub trait WindowSystem {
     /// Handles every event that is waiting.
     fn do_all_tasks(&mut self);
@@ -42,4 +51,36 @@ pub trait WindowSystem {
     fn validate_rect(&mut self, window: WindowRef, area: Option<&Rect>);
     /// Closes a window, and gives what the original keeps in its place afterwards.
     fn dispose_window(&mut self, window: WindowRef) -> WindowRef;
+    fn set_window_icon(&mut self, window: WindowRef, icon: i16);
+    /// Sets how much of the top of a window the mouse drags it by.
+    fn set_drag_height(&mut self, window: WindowRef, drag_height: i16);
+    /// Not nought for a window that is shown as an icon.
+    fn is_window_minimized(&mut self, window: WindowRef) -> i16;
+    /// Shows a control by the handle of its own window.
+    fn show_control(&mut self, control_window: i16);
+    fn hide_control(&mut self, control_window: i16);
+    /// Asks for a control to be painted again.
+    fn invalidate_control(&mut self, control_window: i16);
+    /// The handle of the menu that opens from a place in a menu.
+    fn sub_menu(&mut self, menu: i16, position: i16) -> u16;
+    fn delete_menu_item(&mut self, menu: i16, position: i16, item: i16);
+    /// Lets an item of a menu be chosen where `enable` is not nought.
+    fn enable_menu_item(&mut self, menu: i16, item_id: u32, enable: i8);
+    /// Answers for one of the `KEY_KIND` numbers; what it answers for another is not
+    /// established.
+    fn is_key_pressed(&mut self, kind: i16) -> i16;
+    /// Where the mouse is in a window: across, then down.
+    fn mouse_position(&mut self, window: WindowRef) -> (i16, i16);
+    /// Whether the left or the right mouse button was let go, among the events waiting
+    /// for a window or, for no window, among them all. `remove` not nought takes the
+    /// mouse events looked at out of those waiting; `wait` not nought keeps looking until
+    /// the button is let go.
+    fn wait_mouse_button(&mut self, window: WindowRef, left: bool, remove: i8, wait: i8) -> i16;
+    /// The least and the greatest place of one of a window's two scroll bars.
+    fn scroll_range(&mut self, window: WindowRef, is_vertical: bool) -> (i16, i16);
+    /// How wide a text is in a font. `text` is without the zero byte that ends it in the
+    /// original.
+    fn text_length(&mut self, font: i16, text: &[u8]) -> i16;
+    fn line_height(&mut self, font: i16) -> i16;
+    fn desktop_size(&mut self) -> Rect;
 }

@@ -19,6 +19,8 @@ pub struct Control {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Button {
+    /// The handle of the button's own window in the system.
+    pub system_window: i16,
     pub action: Handler,
     pub enabled: i16,
 }

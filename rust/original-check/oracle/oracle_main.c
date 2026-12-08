@@ -10,7 +10,7 @@
 extern long read(int descriptor, void *buffer, unsigned long count);
 extern long write(int descriptor, const void *buffer, unsigned long count);
 
-#define ROUTINE_NAME_BYTES 32
+#define ROUTINE_NAME_BYTES 48
 #define UNKNOWN_ROUTINE_EXIT_CODE 2
 #define STANDARD_INPUT 0
 #define STANDARD_OUTPUT 1
