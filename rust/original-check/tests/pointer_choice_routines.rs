@@ -7,7 +7,8 @@
 
 use colonization_rules::arithmetic::{
     max_ptr_1018_b55a, max_ptr_1020_e7e6, max_ptr_1028_e5ff, max_ptr_1030_f4a6, max_ptr_1038_8d92,
-    max_ptr_1040_b582, max_ptr_1048_efef, max_ptr_1050_97d1, min_ptr_1010_f2b7, min_ptr_1020_b325,
+    max_ptr_1040_b582, max_ptr_1048_efef, max_ptr_1050_97d1, min_char_ptr_1020_b2f3,
+    min_char_ptr_1030_f50a, min_char_ptr_1048_efbd, min_ptr_1010_f2b7, min_ptr_1020_b325,
     min_ptr_1020_e818, min_ptr_1028_e5cd, min_ptr_1030_f474, min_ptr_1038_8dc4, min_ptr_1048_f021,
     min_ptr_1050_979f,
 };
@@ -72,4 +73,36 @@ choice_tests! {
     min_ptr_1038_8dc4_matches_the_original: min_ptr_1038_8dc4;
     min_ptr_1048_f021_matches_the_original: min_ptr_1048_f021;
     min_ptr_1050_979f_matches_the_original: min_ptr_1050_979f;
+}
+
+type SmallChoice = for<'number> fn(&'number i8, &'number i8) -> &'number i8;
+
+/// Every pair of numbers a signed byte holds.
+fn assert_small_choice_matches(routine: &str, choose: SmallChoice) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for first in i8::MIN..=i8::MAX {
+        for second in i8::MIN..=i8::MAX {
+            oracle_input.extend(first.to_le_bytes());
+            oracle_input.extend(second.to_le_bytes());
+            let is_second_chosen = std::ptr::eq(choose(&first, &second), &second);
+            ported_results.push(u8::from(is_second_chosen));
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn min_char_ptr_1020_b2f3_matches_the_original() {
+    assert_small_choice_matches("min_char_ptr_1020_b2f3", min_char_ptr_1020_b2f3);
+}
+
+#[test]
+fn min_char_ptr_1030_f50a_matches_the_original() {
+    assert_small_choice_matches("min_char_ptr_1030_f50a", min_char_ptr_1030_f50a);
+}
+
+#[test]
+fn min_char_ptr_1048_efbd_matches_the_original() {
+    assert_small_choice_matches("min_char_ptr_1048_efbd", min_char_ptr_1048_efbd);
 }

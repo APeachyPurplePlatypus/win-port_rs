@@ -2,18 +2,18 @@
 //! ones.
 
 use colonization_rules::screen_area::{
-    compute_colony_cargo_box, compute_europe_cargo_box, rect_height_1008_d5ee,
-    rect_height_1010_2b81, rect_height_1010_2ec7, rect_height_1010_ed8b, rect_height_1020_ad08,
-    rect_height_1020_b03e, rect_height_1030_e9b2, rect_height_1038_8986, rect_height_1038_dfdc,
-    rect_height_1040_aa80, rect_height_1048_d6ba, rect_height_1048_dae9, rect_height_1050_832b,
-    rect_height_1050_83da, rect_height_1058_bd4c, rect_height_1060_63d4, rect_height_1060_8906,
-    rect_height_1060_8b0b, rect_height_1060_aeaf, rect_is_empty, rect_width_1008_d5cf,
-    rect_width_1010_2b62, rect_width_1010_2ea8, rect_width_1010_ed6c, rect_width_1020_ace9,
-    rect_width_1020_b01f, rect_width_1030_e4e5, rect_width_1038_87fa, rect_width_1038_8967,
-    rect_width_1038_dfbd, rect_width_1040_44e8, rect_width_1040_a903, rect_width_1048_d69b,
-    rect_width_1048_daca, rect_width_1050_830c, rect_width_1050_841c, rect_width_1058_bd2d,
-    rect_width_1060_63b5, rect_width_1060_8865, rect_width_1060_88e7, rect_width_1060_ae90, Rect,
-    ScreenBox,
+    compute_colony_cargo_box, compute_europe_cargo_box, in_cargo_box, in_inbound_box,
+    in_market_box, in_outbound_box, in_units_box, rect_height_1008_d5ee, rect_height_1010_2b81,
+    rect_height_1010_2ec7, rect_height_1010_ed8b, rect_height_1020_ad08, rect_height_1020_b03e,
+    rect_height_1030_e9b2, rect_height_1038_8986, rect_height_1038_dfdc, rect_height_1040_aa80,
+    rect_height_1048_d6ba, rect_height_1048_dae9, rect_height_1050_832b, rect_height_1050_83da,
+    rect_height_1058_bd4c, rect_height_1060_63d4, rect_height_1060_8906, rect_height_1060_8b0b,
+    rect_height_1060_aeaf, rect_is_empty, rect_width_1008_d5cf, rect_width_1010_2b62,
+    rect_width_1010_2ea8, rect_width_1010_ed6c, rect_width_1020_ace9, rect_width_1020_b01f,
+    rect_width_1030_e4e5, rect_width_1038_87fa, rect_width_1038_8967, rect_width_1038_dfbd,
+    rect_width_1040_44e8, rect_width_1040_a903, rect_width_1048_d69b, rect_width_1048_daca,
+    rect_width_1050_830c, rect_width_1050_841c, rect_width_1058_bd2d, rect_width_1060_63b5,
+    rect_width_1060_8865, rect_width_1060_88e7, rect_width_1060_ae90, Rect, ScreenBox,
 };
 use original_check::assert_matches_original;
 
@@ -171,4 +171,92 @@ fn compute_colony_cargo_box_matches_the_original() {
 #[test]
 fn compute_europe_cargo_box_matches_the_original() {
     assert_cargo_box_matches("compute_europe_cargo_box", compute_europe_cargo_box);
+}
+
+/// Each number with the one before it and the one after it, and the ends of what 16 bits
+/// hold: for an edge, a point short of it, on it and past it.
+fn numbers_around(edges: [i16; 2]) -> Vec<i16> {
+    let mut numbers = vec![i16::MIN, i16::MAX];
+    for edge in edges {
+        numbers.extend([edge - 1, edge, edge + 1]);
+    }
+    numbers.push(edges[0] + (edges[1] - edges[0]) / 2);
+    numbers
+}
+
+struct PartOfScreen {
+    left: i16,
+    right: i16,
+    top: i16,
+    bottom: i16,
+}
+
+/// Points short of, on and past each edge of the part, in its middle and at the ends of
+/// what 16 bits hold, every column with every row.
+fn assert_part_matches(routine: &str, part: PartOfScreen, ported_routine: fn(i16, i16) -> bool) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for x in numbers_around([part.left, part.right]) {
+        for y in numbers_around([part.top, part.bottom]) {
+            oracle_input.extend(x.to_le_bytes());
+            oracle_input.extend(y.to_le_bytes());
+            ported_results.push(u8::from(ported_routine(x, y)));
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn in_units_box_matches_the_original() {
+    let part = PartOfScreen {
+        left: 0x1bf,
+        right: 0x280,
+        top: 0x102,
+        bottom: 0x195,
+    };
+    assert_part_matches("inUnitsBox", part, in_units_box);
+}
+
+#[test]
+fn in_cargo_box_matches_the_original() {
+    let part = PartOfScreen {
+        left: 0x122,
+        right: 0x1b0,
+        top: 0x16e,
+        bottom: 0x190,
+    };
+    assert_part_matches("inCargoBox", part, in_cargo_box);
+}
+
+#[test]
+fn in_market_box_matches_the_original() {
+    let part = PartOfScreen {
+        left: 0x0,
+        right: 0x262,
+        top: 0x198,
+        bottom: 0x1c9,
+    };
+    assert_part_matches("inMarketBox", part, in_market_box);
+}
+
+#[test]
+fn in_inbound_box_matches_the_original() {
+    let part = PartOfScreen {
+        left: 0x8f,
+        right: 0x11a,
+        top: 0x102,
+        bottom: 0x17b,
+    };
+    assert_part_matches("inInboundBox", part, in_inbound_box);
+}
+
+#[test]
+fn in_outbound_box_matches_the_original() {
+    let part = PartOfScreen {
+        left: 0x2,
+        right: 0x8d,
+        top: 0x102,
+        bottom: 0x17b,
+    };
+    assert_part_matches("inOutboundBox", part, in_outbound_box);
 }

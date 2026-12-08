@@ -32,6 +32,7 @@ pub mod europe_trade;
 pub mod fathers;
 pub mod field_yield;
 pub mod file_names;
+pub mod fixed_answers;
 pub mod fortification;
 pub mod game;
 pub mod game_data;
