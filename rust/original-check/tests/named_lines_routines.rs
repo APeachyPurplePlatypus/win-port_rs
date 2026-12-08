@@ -13,10 +13,12 @@
 
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
-use colonization_rules::named_lines::{freedom_name, say_country, say_special, say_terrain};
+use colonization_rules::named_lines::{
+    freedom_name, popup_country, say_country, say_special, say_terrain,
+};
 use colonization_rules::nation_words::get_america_name;
 use colonization_rules::text::TextPool;
-use original_check::assert_matches_original;
+use original_check::{assert_matches_original, pattern_byte};
 
 const LINE_BYTES: usize = 24;
 const TEXT_COUNT: i16 = 64;
@@ -275,4 +277,42 @@ fn say_country_refuses_a_nation_that_is_no_european_power() {
 #[should_panic(expected = "get_america_name reads the land of nation -1")]
 fn get_america_name_refuses_a_nation_that_is_no_european_power() {
     get_america_name(&Game::blank(), -1);
+}
+
+/// The first name slot, one between and the last, for each European power, with the
+/// capital kept and not, and two choices of the words.
+#[test]
+fn popup_country_matches_the_original() {
+    const MISC_THE: usize = 36;
+    const WORD_CHOICES: [(i16, [i16; 4]); 2] = [(20, [10, 11, 12, 13]), (51, [33, 0, 63, 26])];
+    const SLOTS: [i16; 3] = [0, 3, 6];
+    const COUNTRY_SLOTS_PATTERN_SALT: usize = 61;
+
+    let mut patterned_game = game_with_stored_texts();
+    for (position, byte) in patterned_game
+        .message_arguments
+        .names
+        .iter_mut()
+        .enumerate()
+    {
+        *byte = pattern_byte(position, COUNTRY_SLOTS_PATTERN_SALT);
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for slot in SLOTS {
+        for nation in 0..EUROPEAN_NATION_COUNT {
+            for capital_kept in [0, 1, -1, 0x100] {
+                for (the, names) in WORD_CHOICES {
+                    extend_with_i16s(&mut oracle_input, &[slot, nation, capital_kept, the]);
+                    extend_with_i16s(&mut oracle_input, &names);
+                    let mut game = patterned_game.clone();
+                    game.misc_words[MISC_THE] = the;
+                    game.nation_names = names;
+                    popup_country(&mut game, slot, capital_kept, nation);
+                    ported_results.extend(game.message_arguments.names);
+                }
+            }
+        }
+    }
+    assert_matches_original("popup_country", &oracle_input, &ported_results);
 }

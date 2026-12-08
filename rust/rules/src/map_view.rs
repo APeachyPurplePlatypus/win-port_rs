@@ -1,6 +1,8 @@
-//! The part of the map the main window shows.
+//! The part of the map the main window shows, and the cursor on it.
 
 use crate::arithmetic::{max_int_1040_445d, min_int_1040_4483};
+use crate::game::Game;
+use crate::map::on_map;
 
 /// The first and last columns and rows of the map that are on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,4 +42,19 @@ pub fn conform_to_view(
     *first_row = max_int_1040_445d(*first_row, view.first_row);
     *last_column = min_int_1040_4483(*last_column, view.last_column);
     *last_row = min_int_1040_4483(*last_row, view.last_row);
+}
+
+/// The square of the map the cursor is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MapCursor {
+    pub column: i16,
+    pub row: i16,
+}
+
+/// The original's `set_cursor_pos`: puts the cursor on a square, if the square is inside
+/// the map's border squares.
+pub fn set_cursor_pos(game: &mut Game, x: i16, y: i16) {
+    if on_map(game.map_size, x, y) {
+        game.cursor = MapCursor { column: x, row: y };
+    }
 }

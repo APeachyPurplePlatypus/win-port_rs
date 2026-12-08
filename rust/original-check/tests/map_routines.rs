@@ -1,6 +1,8 @@
 //! The ported map routines give the same results as the original ones.
 
+use colonization_rules::game::Game;
 use colonization_rules::map::{map_dist, map_index_in_range, on_map, MapSize};
+use colonization_rules::map_view::{set_cursor_pos, MapCursor};
 use original_check::assert_matches_original;
 
 /// The standard map, degenerate maps, and the largest a 16-bit size can be. The most negative
@@ -94,4 +96,36 @@ fn map_dist_matches_the_original() {
         }
     }
     assert_matches_original("map_dist", &oracle_input, &ported_results);
+}
+
+/// Every square the tests of `on_map` use, on maps of each of their sizes, with the cursor
+/// somewhere else before.
+#[test]
+fn set_cursor_pos_matches_the_original() {
+    const CURSOR_BEFORE: MapCursor = MapCursor {
+        column: -77,
+        row: 1234,
+    };
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for width in MAP_DIMENSIONS {
+        for height in MAP_DIMENSIONS {
+            for x in COORDINATES {
+                for y in COORDINATES {
+                    let numbers = [width, height, CURSOR_BEFORE.column, CURSOR_BEFORE.row, x, y];
+                    for number in numbers {
+                        oracle_input.extend(number.to_le_bytes());
+                    }
+                    let mut game = Game::blank();
+                    game.map_size = MapSize { width, height };
+                    game.cursor = CURSOR_BEFORE;
+                    set_cursor_pos(&mut game, x, y);
+                    ported_results.extend(game.cursor.column.to_le_bytes());
+                    ported_results.extend(game.cursor.row.to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original("set_cursor_pos", &oracle_input, &ported_results);
 }

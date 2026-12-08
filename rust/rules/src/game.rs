@@ -18,7 +18,7 @@ use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
-use crate::map_view::MapView;
+use crate::map_view::{MapCursor, MapView};
 use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
 use crate::message_arguments::MessageArguments;
 use crate::message_buffer::MessageBuffer;
@@ -243,6 +243,7 @@ pub struct Game {
     pub nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
     pub leader_traits: [LeaderTraits; EUROPEAN_NATION_COUNT as usize],
     pub view: MapView,
+    pub cursor: MapCursor,
     pub standings: Standings,
     pub steps: StepTables,
     pub drawn_squares: DrawnSquares,
@@ -343,6 +344,7 @@ impl Game {
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
             leader_traits: [LeaderTraits([0; LEADER_TRAITS_BYTES]); EUROPEAN_NATION_COUNT as usize],
             view: MapView::BLANK,
+            cursor: MapCursor::default(),
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
             drawn_squares: DrawnSquares::default(),
