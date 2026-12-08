@@ -71,7 +71,7 @@ struct layout_case {
  *       each)
  * answer: the kind of each place (16 bytes), the place of each line and the building at
  *         each place (15 bytes each), then the generator's state (32-bit) */
-static void run_make_building_table_cases(void)
+static void run_layout_cases(void (*lay_out)(void))
 {
     struct layout_case given;
     int building;
@@ -99,13 +99,16 @@ static void run_make_building_table_cases(void)
         g_cur_colony_rec->y = (unsigned char)given.y;
         __builtin_memcpy(g_cur_colony_rec->flags, given.building_bits,
                          BUILDING_BITS_BYTE_COUNT);
-        make_building_table();
+        lay_out();
         write_exactly(g_site_kind, SITE_KIND_COUNT);
         write_exactly(g_site_slot, SITE_COUNT);
         write_exactly(g_site_building, SITE_COUNT);
         write_generator_state();
     }
 }
+
+static void run_make_building_table_cases(void) { run_layout_cases(make_building_table); }
+static void run_compute_colony_screen_cases(void) { run_layout_cases(compute_colony_screen); }
 
 #define DOCKS_PLACE_COUNT 3
 #define FATHER_BYTES 4
@@ -179,6 +182,7 @@ const struct oracle_runner docks_and_sites_runners[] = {
     { "setup_purchase", run_setup_purchase_cases },
     { "strategy_routine", run_strategy_routine_cases },
     { "make_building_table", run_make_building_table_cases },
+    { "compute_colony_screen", run_compute_colony_screen_cases },
     { "fill_docks", run_fill_docks_cases },
     { "sort_colonists_by_profession", run_sort_colonists_by_profession_cases },
 };

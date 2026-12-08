@@ -347,6 +347,69 @@ fn popup_say_matches_the_original() {
     assert_matches_original("popup_say", &oracle_input, &ported_results);
 }
 
+/// The version and the date go into the first two slots, whatever the slots held.
+#[test]
+fn say_version_matches_the_original() {
+    const NUMBER_NOT_GIVEN: i16 = 0;
+
+    let mut arguments = patterned_arguments();
+    message_arguments::say_version(&mut arguments);
+    assert_matches_original(
+        "say_version",
+        &NUMBER_NOT_GIVEN.to_le_bytes(),
+        &arguments.names,
+    );
+}
+
+/// The first general word, the last and some between, each given each stored text, the
+/// text after the last stored one and the text for a number past the count, while every
+/// other word has another text.
+#[test]
+fn set_text_word_matches_the_original() {
+    const POOL_BYTES: usize = 32;
+    const STORED_TEXTS: &[u8] = b"one\0two\0\0fourth\0left over\0";
+    const STORED_TEXT_COUNT: i16 = 4;
+    const BEYOND_COUNT_TEXT: [u8; 5] = *b"none\0";
+    const TEXT_OF_WORDS_NOT_ASKED_FOR: i16 = 1;
+    const WORDS: [i16; 5] = [0, 1, 40, 219, 220];
+    const SLOTS: [i16; 3] = [0, 3, NAME_SLOT_COUNT as i16 - 1];
+
+    let mut pool = STORED_TEXTS.to_vec();
+    pool.resize(POOL_BYTES, 0);
+    let mut patterned_game = Game::blank();
+    patterned_game.message_arguments = patterned_arguments();
+    patterned_game.text_pool.heap = Heap::locked_over(pool.clone());
+    patterned_game.text_pool.count = STORED_TEXT_COUNT;
+    patterned_game.text_pool.beyond_count_text = BEYOND_COUNT_TEXT;
+    patterned_game.misc_words.fill(TEXT_OF_WORDS_NOT_ASKED_FOR);
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for slot in SLOTS {
+        for word in WORDS {
+            for text_number in 0..=STORED_TEXT_COUNT + 2 {
+                oracle_input.extend(slot.to_le_bytes());
+                oracle_input.extend(&pool);
+                oracle_input.extend(STORED_TEXT_COUNT.to_le_bytes());
+                oracle_input.extend(BEYOND_COUNT_TEXT);
+                oracle_input.extend(text_number.to_le_bytes());
+                oracle_input.extend(word.to_le_bytes());
+                let mut game = patterned_game.clone();
+                game.misc_words[word as usize] = text_number;
+                message_arguments::set_text_word(&mut game, slot, word);
+                ported_results.extend(game.message_arguments.names);
+            }
+        }
+    }
+    assert_matches_original("set_text_word", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "set_text_word reads word 221 of the 221 general words")]
+fn a_word_past_the_general_words_is_refused() {
+    message_arguments::set_text_word(&mut Game::blank(), 0, 221);
+}
+
 /// These match the oracle's `expand_text_template` runner.
 const TEMPLATE_BYTES: usize = 48;
 const MESSAGE_BYTES: usize = 128;

@@ -2,7 +2,7 @@
 //! where a colony's buildings are drawn and the order of a colony's people give the same
 //! results as the original ones.
 
-use colonization_rules::building_sites::make_building_table;
+use colonization_rules::building_sites::{compute_colony_screen, make_building_table};
 use colonization_rules::colony_people::sort_colonists_by_profession;
 use colonization_rules::game::{Game, SITE_COUNT};
 use colonization_rules::host::TickClock;
@@ -190,8 +190,7 @@ fn lines_out_of_order() -> BuildingLines {
 /// Colonies in different places, reseeded from different numbers, with no buildings, all,
 /// and two mixtures; with the families of buildings in the order of the places and out of
 /// it; asked for as the first colony and as another.
-#[test]
-fn make_building_table_matches_the_original() {
+fn assert_layout_matches(routine: &str, lay_out: fn(&mut Game, &mut dyn TickClock)) {
     const TICKS: i32 = 123_456_789;
     const SEED_BASES: [i32; 3] = [0, 77, 0x1234_5678];
     const PLACES: [(u8, u8); 4] = [(0, 0), (20, 30), (57, 71), (3, 200)];
@@ -240,7 +239,7 @@ fn make_building_table_matches_the_original() {
                         record[COLONY_Y_OFFSET] = y;
                         record[COLONY_BUILDING_BITS_OFFSET..][..BUILDING_BITS_BYTE_COUNT]
                             .copy_from_slice(&building_bits);
-                        make_building_table(&mut game, &mut FixedClock(TICKS));
+                        lay_out(&mut game, &mut FixedClock(TICKS));
                         ported_results.extend(game.site_kinds);
                         ported_results.extend(game.site_slots.map(|place| place as u8));
                         ported_results.extend(game.site_buildings.map(|building| building as u8));
@@ -250,7 +249,17 @@ fn make_building_table_matches_the_original() {
             }
         }
     }
-    assert_matches_original("make_building_table", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn make_building_table_matches_the_original() {
+    assert_layout_matches("make_building_table", make_building_table);
+}
+
+#[test]
+fn compute_colony_screen_matches_the_original() {
+    assert_layout_matches("compute_colony_screen", compute_colony_screen);
 }
 
 struct DocksCase {

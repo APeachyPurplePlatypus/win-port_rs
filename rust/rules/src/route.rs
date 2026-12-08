@@ -1,8 +1,13 @@
 //! Trade routes: their records, which route and stop are current, and the route a unit is on.
 
 use crate::arithmetic::max_ptr_1028_e5ff;
+use crate::colony;
 use crate::game::Game;
-use crate::record::{field_position, table_byte, table_byte_mut, write_table_i16, Record};
+use crate::nation::european_power;
+use crate::record::{
+    field_position, table_byte, table_byte_mut, table_i16, write_table_i16, Record,
+};
+use crate::text::{strings, terminated_text};
 use crate::unit::{Orders, Unit, ROUTE_OFFSET};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{unit_type_byte, HOLDS_OFFSET};
@@ -299,4 +304,29 @@ fn close_gap_in_stops(game: &mut Game, removed_stop: i16) {
     }
     let count = table_byte_mut(&mut game.routes, count_position, ROUTINE);
     *count = count.wrapping_sub(1);
+}
+
+/// What a stop holds in place of a colony when it is the nation's port in Europe.
+const EUROPE_STOP: i16 = 0x3e7;
+
+/// The original's `dest_name`: the name of a stop of the current trade route, which is its
+/// colony's name or, for the port in Europe, the name of the nation on turn.
+pub fn dest_name(game: &Game, stop: i16) -> &[u8] {
+    const ROUTINE: &str = "dest_name";
+    let stop_position = i32::from(position_of_stop(game, stop));
+    let colony = table_i16(&game.routes, stop_position, ROUTINE);
+    if colony == EUROPE_STOP {
+        let nation_on_turn = european_power(game.header.turn_nation(), ROUTINE);
+        return strings(&game.text_pool, game.nation_names[nation_on_turn]);
+    }
+    let colony_record = usize::try_from(colony)
+        .ok()
+        .and_then(|colony| game.colonies.get(colony))
+        .unwrap_or_else(|| {
+            panic!(
+                "{ROUTINE} reads the name of colony {colony}, and the table holds {}",
+                game.colonies.len()
+            )
+        });
+    terminated_text(&colony_record.0, colony::NAME_OFFSET, ROUTINE)
 }

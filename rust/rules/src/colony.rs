@@ -7,6 +7,8 @@ pub const COLONY_TABLE_CAPACITY: usize = 48;
 
 pub const X_OFFSET: usize = 0;
 pub const Y_OFFSET: usize = 1;
+/// The colony's name, ended by a zero byte.
+pub const NAME_OFFSET: usize = 2;
 pub const NATION_OFFSET: usize = 26;
 pub const STATUS_OFFSET: usize = 28;
 /// The status flag of a colony that ships can reach.

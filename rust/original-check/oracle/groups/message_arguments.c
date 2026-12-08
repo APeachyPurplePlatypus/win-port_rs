@@ -187,6 +187,55 @@ static void run_popup_say_cases(void)
     }
 }
 
+/* Before each case the name slots hold their pattern.
+ * case: one number the routine is not given (16-bit)
+ * answer: every byte of the name slots */
+static void run_say_version_cases(void)
+{
+    i16 not_given;
+
+    while (read_exactly(&not_given, sizeof not_given)) {
+        fill_with_pattern(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES,
+                          NAME_SLOTS_PATTERN_SALT);
+        say_version();
+        write_exactly(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES);
+    }
+}
+
+#define GENERAL_WORD_COUNT 221
+#define TEXT_OF_WORDS_NOT_ASKED_FOR 1
+
+/* Before each case the name slots hold their pattern and every general word but the one
+ * asked for has one text.
+ * case: as for popup_say, then the general word asked for (16-bit); the number of the text
+ *       is the one that word is given
+ * answer: every byte of the name slots */
+static void run_set_text_word_cases(void)
+{
+    static char pool[POPUP_POOL_BYTES];
+    i16 slot;
+    i16 count;
+    i16 text_number;
+    i16 word;
+    int other_word;
+
+    g_text_pool.ptr = pool;
+    while (read_exactly(&slot, sizeof slot) && read_exactly(pool, sizeof pool)
+           && read_exactly(&count, sizeof count)
+           && read_exactly(g_str_null, POPUP_BEYOND_COUNT_TEXT_BYTES)
+           && read_exactly(&text_number, sizeof text_number)
+           && read_exactly(&word, sizeof word)) {
+        g_text_count = count;
+        for (other_word = 0; other_word < GENERAL_WORD_COUNT; other_word++)
+            g_misc_words[other_word] = TEXT_OF_WORDS_NOT_ASKED_FOR;
+        g_misc_words[word] = text_number;
+        fill_with_pattern(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES,
+                          NAME_SLOTS_PATTERN_SALT);
+        set_text_word(slot, word);
+        write_exactly(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES);
+    }
+}
+
 #define TEMPLATE_BYTES 48
 #define MESSAGE_BYTES 128
 #define TEMPLATE_POOL_BYTES 64
@@ -226,6 +275,8 @@ static void run_expand_text_template_cases(void)
 const struct oracle_runner message_arguments_runners[] = {
     { "expand_text_template", run_expand_text_template_cases },
     { "popup_say", run_popup_say_cases },
+    { "say_version", run_say_version_cases },
+    { "set_text_word", run_set_text_word_cases },
     { "set_name_slot", run_set_name_slot_cases },
     { "set_name_slot_1008_cdca", run_set_name_slot_1008_cdca_cases },
     { "set_name_slot_1010_e658", run_set_name_slot_1010_e658_cases },
