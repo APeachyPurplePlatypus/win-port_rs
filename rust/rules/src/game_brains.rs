@@ -80,3 +80,8 @@ pub fn game_brains_unit_goto_xy(game: &mut Game, x: i16, y: i16) -> i16 {
     game.brains.phase = PHASE_FOR_THE_NEXT_UNIT;
     0
 }
+
+/// The original's `get_w_6`: whether the turn is waiting for the human player.
+pub fn get_w_6(brains: &GameBrains) -> i16 {
+    brains.awaiting_human
+}

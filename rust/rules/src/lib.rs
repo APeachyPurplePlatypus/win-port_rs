@@ -102,6 +102,7 @@ pub mod unit_type;
 pub mod village;
 pub mod voyage;
 pub mod window_marks;
+pub mod window_object;
 pub mod window_placement;
 pub mod window_ref;
 pub mod woodcut;

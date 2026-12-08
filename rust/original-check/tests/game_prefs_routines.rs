@@ -23,6 +23,7 @@ const NOWHERE: Rect = Rect {
 fn prefs_with_windows(count: i16, window_of: impl Fn(usize) -> i16) -> GamePrefs {
     GamePrefs {
         count,
+        use_default_layout: 0,
         placements: std::array::from_fn(|entry| Placement {
             window: window_of(entry),
             area: NOWHERE,
@@ -82,6 +83,7 @@ fn patterned_number(placement_bytes: &[u8], offset: usize) -> i16 {
 fn patterned_prefs(count: i16) -> GamePrefs {
     GamePrefs {
         count,
+        use_default_layout: 0,
         placements: std::array::from_fn(|entry| {
             let bytes: [u8; BYTES_OF_A_PLACEMENT] = std::array::from_fn(|offset| {
                 pattern_byte(
