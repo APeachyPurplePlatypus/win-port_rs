@@ -8,6 +8,8 @@
 
 /* The original defines this in load_map_file, which is not linked here. */
 __attribute__((weak)) MapSize g_map_size;
+__attribute__((weak)) i16 g_cursor_x;
+__attribute__((weak)) i16 g_cursor_y;
 
 /* case: map width, map height, x, y (16-bit each)
  * answer: 1 when the square is on the map, else 0 (one byte) */
@@ -42,7 +44,25 @@ static void run_map_dist_cases(void)
         write_i16(map_dist(squares[0], squares[1], squares[2], squares[3]));
 }
 
+/* case: map width, map height, the column and the row the cursor is on, x, y (16-bit each)
+ * answer: the column and the row the cursor is on afterwards (16-bit each) */
+static void run_set_cursor_pos_cases(void)
+{
+    i16 cursor[2];
+    i16 square[2];
+
+    while (read_exactly(&g_map_size, sizeof g_map_size) && read_exactly(cursor, sizeof cursor)
+           && read_exactly(square, sizeof square)) {
+        g_cursor_x = cursor[0];
+        g_cursor_y = cursor[1];
+        set_cursor_pos(square[0], square[1]);
+        write_i16(g_cursor_x);
+        write_i16(g_cursor_y);
+    }
+}
+
 const struct oracle_runner map_runners[] = {
+    { "set_cursor_pos", run_set_cursor_pos_cases },
     { "on_map", run_on_map_cases },
     { "map_index_in_range", run_map_index_in_range_cases },
     { "map_dist", run_map_dist_cases },

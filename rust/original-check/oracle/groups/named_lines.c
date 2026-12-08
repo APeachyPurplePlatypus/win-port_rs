@@ -143,7 +143,33 @@ static void run_get_america_name_cases(void)
     }
 }
 
+#define NAME_SLOT_COUNT 7
+#define NAME_SLOT_BYTES 80
+#define COUNTRY_SLOTS_PATTERN_SALT 61
+
+/* Before each case the name slots hold their pattern.
+ * case: the slot, the nation, whether the capital is kept, the word "The", then the name
+ *       of each European power's country (16-bit each)
+ * answer: every byte of the name slots */
+static void run_popup_country_cases(void)
+{
+    i16 arguments[4 + EUROPEAN_NATION_COUNT];
+    int nation;
+
+    store_the_texts();
+    while (read_exactly(arguments, sizeof arguments)) {
+        g_misc_words[MISC_THE] = arguments[3];
+        for (nation = 0; nation < EUROPEAN_NATION_COUNT; nation++)
+            g_nation_name[nation] = arguments[4 + nation];
+        fill_with_pattern(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES,
+                          COUNTRY_SLOTS_PATTERN_SALT);
+        popup_country(arguments[0], arguments[2], arguments[1]);
+        write_exactly(g_name_slots, NAME_SLOT_COUNT * NAME_SLOT_BYTES);
+    }
+}
+
 const struct oracle_runner named_lines_runners[] = {
+    { "popup_country", run_popup_country_cases },
     { "say_terrain", run_say_terrain_cases },
     { "say_country", run_say_country_cases },
     { "say_special", run_say_special_cases },

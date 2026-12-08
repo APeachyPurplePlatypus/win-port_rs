@@ -2,10 +2,11 @@
 
 use crate::colonist::{self, any_spec, job_index, Specialty};
 use crate::game::Game;
+use crate::message_arguments::set_name_slot_1050_8e3a;
 use crate::nation::EUROPEAN_NATION_COUNT;
 use crate::record::{field_position, table_i16};
 use crate::terrain::{self, TerrainFacts};
-use crate::text::{say_number, say_string, space_string};
+use crate::text::{say_number, say_string, space_string, terminated_text};
 use crate::unit::{Specialty as UnitSpecialty, UnitKind};
 use crate::unit_table::UNIT_TABLE_CAPACITY;
 
@@ -124,4 +125,16 @@ pub fn freedom_name(game: &Game, listed_number: i16, line: &mut [u8]) {
         line,
         listed_number.wrapping_sub(THINGS_LISTED_BEFORE_THE_FATHERS),
     );
+}
+
+/// The original builds the country's name in a buffer of this many bytes.
+const COUNTRY_LINE_BYTES: usize = 0x50;
+
+/// The original's `popup_country`: puts a nation's country, as [`say_country`] names it,
+/// into a name slot.
+pub fn popup_country(game: &mut Game, slot: i16, capital_kept: i16, nation: i16) {
+    let mut line = [0; COUNTRY_LINE_BYTES];
+    say_country(game, nation, capital_kept, &mut line);
+    let name = terminated_text(&line, 0, "popup_country");
+    set_name_slot_1050_8e3a(&mut game.message_arguments, slot, name);
 }
