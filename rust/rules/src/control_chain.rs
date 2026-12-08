@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 
 use crate::control::{ctl_id_1060_abca, ctl_next_1060_abe3, get_initial_focus, Control};
 use crate::far_pointer::FarPointer;
+use crate::host::WindowSystem;
 use crate::screen_area::Rect;
 use crate::window_object::DialogWindow;
-use crate::window_ref::WindowRef;
+use crate::window_ref::{Screen, WindowRef};
 
 /// The controls of the game's windows, each found by where the original keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -108,6 +109,38 @@ pub fn dialog_win_remove_control(controls: &mut Controls, window: &mut DialogWin
         }
         before = candidate;
     }
+}
+
+/// The original's `DialogWin_SetDefaultControlFocus`: gives the keyboard to the first of
+/// the window's controls that takes it when the window opens, or to the window's first
+/// control when none does. Nothing is done for a window with no controls, or one whose
+/// keys do not move between its controls.
+pub fn dialog_win_set_default_control_focus(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    let Some(default_control) = default_control_of(controls, window) else {
+        return;
+    };
+    if window.keyboard_nav != 0 {
+        system.focus_at_or_after(screen.window, controls, default_control);
+    }
+}
+
+fn default_control_of(controls: &Controls, window: &DialogWindow) -> Option<FarPointer> {
+    const READER: &str = "DialogWin_SetDefaultControlFocus";
+
+    let mut address = window.first_control;
+    while address != FarPointer::NONE {
+        let control = controls.at(address, READER);
+        if get_initial_focus(control) != 0 {
+            return Some(address);
+        }
+        address = ctl_next_1060_abe3(control);
+    }
+    (window.first_control != FarPointer::NONE).then_some(window.first_control)
 }
 
 /// The original's `find_control`: where the first of the window's controls that takes

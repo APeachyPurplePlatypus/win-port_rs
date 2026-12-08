@@ -2,13 +2,14 @@
 //! waiting for them, under each of the names the original has for them.
 
 use crate::control::{Button, Control};
+use crate::control_chain::{dialog_win_set_default_control_focus, Controls};
 use crate::drawing::{Font, Port};
 use crate::host::{
     Drawing, TickClock, WindowSystem, KEY_KIND_CONTROL, KEY_KIND_SHIFT, KEY_KIND_WAITING,
 };
 use crate::list_window::ListWindow;
 use crate::screen_area::{rect_width_1048_d69b, Rect};
-use crate::window_object::Menu;
+use crate::window_object::{DialogWindow, Menu};
 use crate::window_ref::{Screen, WindowRef};
 
 /// The width of the game's own screen.
@@ -1446,4 +1447,382 @@ pub fn copy_all_to_screen_1060_ae72(
     screen: &Screen,
 ) {
     copy_rect_to_screen_1060_afe6(host, port, screen, None);
+}
+
+/// The original's `win_show_and_focus_1008_dbda`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1008_dbda(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1010_2e7f`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1010_2e7f(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1010_29c1(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1010_e4ff`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1010_e4ff(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msset_focus_of_1010_eb8f(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1010_ecec`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1010_ecec(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1010_f0a0(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1020_aedb`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1020_aedb(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1020_b106(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1030_ecf6`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1030_ecf6(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1030_ef7f(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1038_8aec`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1038_8aec(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1038_8c1b(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1038_e279`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1038_e279(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msset_focus_of_1038_e53e(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1040_ac70`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1040_ac70(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msset_focus_of_1040_b07b(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1040_b052`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1040_b052(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1040_b3ca(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1048_d8f7`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1048_d8f7(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msset_focus_of_1048_e0cd(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1048_e7ca`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1048_e7ca(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1048_ecce(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1050_911f`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1050_911f(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msset_focus_of_1050_954c(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1050_94ab`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1050_94ab(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1050_8ff2(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1058_bc47`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1058_bc47(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msset_focus_of_1058_c508(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1058_c4df`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1058_c4df(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1058_c6e8(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1060_6b25`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1060_6b25(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1060_6ce9(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_show_and_focus_1060_8ae2`: does to a window object's window what the
+/// routine it calls first does, then gives the keyboard to the control of the window that
+/// takes it first.
+pub fn win_show_and_focus_1060_8ae2(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    msshow_window_of_1060_8623(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `win_take_focus`: does to a window object's window what the routine it calls
+/// first does, then gives the keyboard to the control of the window that takes it first.
+pub fn win_take_focus(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_set_focus(system, screen);
+    dialog_win_set_default_control_focus(system, controls, screen, window);
+}
+
+/// The original's `show_window_1008_d117`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1008_d117(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1008_dbda(system, controls, screen, window);
+}
+
+/// The original's `show_window_1010_2af0`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1010_2af0(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1010_2e7f(system, controls, screen, window);
+}
+
+/// The original's `show_window_1010_e404`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1010_e404(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1010_ecec(system, controls, screen, window);
+}
+
+/// The original's `show_window_1020_ac0e`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1020_ac0e(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1020_aedb(system, controls, screen, window);
+}
+
+/// The original's `show_window_1030_e611`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1030_e611(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1030_ecf6(system, controls, screen, window);
+}
+
+/// The original's `show_window_1038_885c`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1038_885c(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1038_8aec(system, controls, screen, window);
+}
+
+/// The original's `show_window_1040_a79d`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1040_a79d(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1040_b052(system, controls, screen, window);
+}
+
+/// The original's `show_window_1048_dd42`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1048_dd42(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1048_e7ca(system, controls, screen, window);
+}
+
+/// The original's `show_window_1050_8bc8`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1050_8bc8(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1050_94ab(system, controls, screen, window);
+}
+
+/// The original's `show_window_1058_bc28`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1058_bc28(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1058_c4df(system, controls, screen, window);
+}
+
+/// The original's `show_window_1060_612a`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1060_612a(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1060_6b25(system, controls, screen, window);
+}
+
+/// The original's `show_window_1060_87b1`: shows a game window and gives the keyboard to the
+/// control of the window that takes it first.
+pub fn show_window_1060_87b1(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    window: &DialogWindow,
+) {
+    win_show_and_focus_1060_8ae2(system, controls, screen, window);
 }
