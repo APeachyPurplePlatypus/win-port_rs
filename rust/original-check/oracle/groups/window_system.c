@@ -764,6 +764,41 @@ static void run_MapWin_SetZoom_cases(void)
     }
 }
 
+/* Before each case both pages hold PAGE_BEFORE.
+ * case:   the window object's window (32-bit); the least and the greatest place the system
+ *         gives for a scroll bar, and the page asked for (16-bit each)
+ * answer: the window's horizontal and vertical pages afterwards (16-bit each), how many
+ *         calls were made on the system (one byte) and the calls, as for a system case */
+#define PAGE_BEFORE 0x5a5a
+#define PAGE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static EventWin paged_window; \
+        struct { \
+            far_ref window; \
+            i16 range[2]; \
+            i16 page; \
+        } __attribute__((packed)) page_given; \
+\
+        while (read_exactly(&page_given, sizeof page_given)) { \
+            fill_with_pattern(&paged_window, sizeof paged_window, 45); \
+            paged_window.win = (void *)page_given.window; \
+            paged_window.hpage = PAGE_BEFORE; \
+            paged_window.vpage = PAGE_BEFORE; \
+            given.pair[0] = page_given.range[0]; \
+            given.pair[1] = page_given.range[1]; \
+            __builtin_memset(noted, 0, sizeof noted); \
+            calls_made = 0; \
+            routine(&paged_window, page_given.page); \
+            write_i16(paged_window.hpage); \
+            write_i16(paged_window.vpage); \
+            write_exactly(&calls_made, 1); \
+            write_exactly(noted, sizeof noted); \
+        } \
+    }
+PAGE_RUNNER(set_hpage)
+PAGE_RUNNER(set_vpage)
+
 /* case:   the window of the map window's dialog and of its drawing port (32-bit each),
  *         the four edges of its frame, and where the part to show starts, across and
  *         down, with its width and height (16-bit each)
@@ -1649,6 +1684,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ShowMap", run_ShowMap_cases },
     { "MapWin_SetZoom", run_MapWin_SetZoom_cases },
     { "MapWin_ShowMap", run_MapWin_ShowMap_cases },
+    { "set_hpage", run_set_hpage_cases },
+    { "set_vpage", run_set_vpage_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

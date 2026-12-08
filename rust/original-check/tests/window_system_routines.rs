@@ -30,10 +30,10 @@ use colonization_rules::popup_lists::{
 };
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::window_object::{
-    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, ChildWindow, DialogWindow,
-    GameWindow, Menu,
+    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, set_hpage, set_vpage,
+    ChildWindow, DialogWindow, GameWindow, Menu,
 };
-use colonization_rules::window_ref::{Screen, WindowRef};
+use colonization_rules::window_ref::{EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
 use original_check::assert_matches_original;
 
@@ -1019,6 +1019,69 @@ fn map_win_show_map_matches_the_original() {
         }
     }
     assert_matches_original("MapWin_ShowMap", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PAGE_BEFORE: i16 = 0x5a5a;
+
+type PageRoutine = fn(&mut NotingSystem, &Screen, &mut EventWindow, i16);
+
+const PAGE_ROUTINES: [(&str, PageRoutine); 2] =
+    [("set_hpage", set_hpage), ("set_vpage", set_vpage)];
+
+/// Scroll bars with no range, a range forwards and a range backwards, and pages shorter
+/// than each range, as long, and longer.
+///
+/// Left out: ranges longer than 16 bits hold, which the oracle's wider `int` would not
+/// wrap as the original's does.
+#[test]
+fn the_scroll_page_routines_match_the_original() {
+    const RANGES: [(i16, i16); 5] = [(0, 0), (0, 10), (5, 4), (-10, 10), (100, -100)];
+    const PAGES: [i16; 10] = [-201, -200, -1, 0, 1, 9, 10, 11, 20, 21];
+
+    for (routine, ported_routine) in PAGE_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for window in WINDOWS {
+            for range in RANGES {
+                for page in PAGES {
+                    oracle_input.extend(window.to_le_bytes());
+                    for number in [range.0, range.1, page] {
+                        oracle_input.extend(number.to_le_bytes());
+                    }
+
+                    let mut system = NotingSystem {
+                        calls: Vec::new(),
+                        answer: 0,
+                        letter_width: 0,
+                        desktop: DESKTOPS[0],
+                        pair: range,
+                    };
+                    let screen = Screen {
+                        window: WindowRef(window),
+                        color_table: FarPointer::NONE,
+                        disabled: 0,
+                    };
+                    let mut paged_window = EventWindow {
+                        horizontal_page: PAGE_BEFORE,
+                        vertical_page: PAGE_BEFORE,
+                        ..EventWindow::default()
+                    };
+                    ported_routine(&mut system, &screen, &mut paged_window, page);
+                    ported_results.extend(paged_window.horizontal_page.to_le_bytes());
+                    ported_results.extend(paged_window.vertical_page.to_le_bytes());
+                    ported_results.push(system.calls.len() as u8);
+                    let mut noted_bytes = Vec::new();
+                    for noted in system.calls.iter().take(NOTED_CALLS) {
+                        extend_with_noted_call(&mut noted_bytes, noted);
+                    }
+                    noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                    ported_results.extend(noted_bytes);
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }
 
 /// Matches the popup scripts of `oracle/groups/window_system.c`.

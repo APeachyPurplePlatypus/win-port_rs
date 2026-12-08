@@ -3,9 +3,10 @@
 
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
-use crate::host::Handlers;
+use crate::host::{Handlers, WindowSystem};
 use crate::screen_area::Rect;
 use crate::window_ref::{EventWindow, Screen};
+use crate::window_system::{scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d};
 
 /// The part of a window object that holds its controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -250,4 +251,34 @@ pub fn get_w_0(menu: &Menu) -> i16 {
 /// The original's `get_w_77a`: which report a report window shows.
 pub fn get_w_77a(window: &ReportWindow) -> i16 {
     window.kind
+}
+
+fn range_is_at_least((least, greatest): (i16, i16), page: i16) -> bool {
+    greatest.wrapping_sub(least) >= page
+}
+
+/// The original's `set_hpage`: sets how far a click beside the thumb of the window's
+/// horizontal scroll bar scrolls, unless that is further than the bar's whole range.
+pub fn set_hpage(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    window: &mut EventWindow,
+    page: i16,
+) {
+    if range_is_at_least(scroll_get_range_ex_1060_adea(system, screen), page) {
+        window.horizontal_page = page;
+    }
+}
+
+/// The original's `set_vpage`: sets how far a click beside the thumb of the window's
+/// vertical scroll bar scrolls, unless that is further than the bar's whole range.
+pub fn set_vpage(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    window: &mut EventWindow,
+    page: i16,
+) {
+    if range_is_at_least(scroll_get_range_ex_1060_ae1d(system, screen), page) {
+        window.vertical_page = page;
+    }
 }

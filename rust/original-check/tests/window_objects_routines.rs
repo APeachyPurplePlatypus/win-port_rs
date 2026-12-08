@@ -64,6 +64,7 @@ fn for_each_event_window_case(mut visit: impl FnMut(EventWindow, i16, i16, Handl
                 max_track_width: size.wrapping_add(640),
                 max_track_height: size.wrapping_add(480),
                 command_handler: Handler(REFS[place % REFS.len()]),
+                ..EventWindow::default()
             };
             let given_width = given_size;
             let given_height = given_size.wrapping_sub(11);

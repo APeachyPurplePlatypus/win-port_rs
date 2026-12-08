@@ -33,6 +33,10 @@ pub struct EventWindow {
     pub min_track_height: i16,
     pub max_track_width: i16,
     pub max_track_height: i16,
+    /// How far a click beside the thumb of the window's horizontal scroll bar scrolls.
+    pub horizontal_page: i16,
+    /// How far a click beside the thumb of the window's vertical scroll bar scrolls.
+    pub vertical_page: i16,
     /// The routine the window calls for a command of its controls.
     pub command_handler: Handler,
 }
@@ -44,6 +48,8 @@ impl EventWindow {
         min_track_height: 0,
         max_track_width: 0,
         max_track_height: 0,
+        horizontal_page: 0,
+        vertical_page: 0,
         command_handler: Handler::NONE,
     };
 }
