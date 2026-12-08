@@ -48,6 +48,7 @@ pub mod game_data;
 pub mod heap;
 pub mod host;
 pub mod icon;
+pub mod icon_row;
 pub mod immigration;
 pub mod independence;
 pub mod job_choice;

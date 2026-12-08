@@ -15,6 +15,7 @@ use crate::combat_strength::CombatSides;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
+use crate::drawing::Sprite;
 use crate::drawn_square::DrawnSquares;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
@@ -297,6 +298,8 @@ pub struct Game {
     pub is_bordered_window_dismissed: bool,
     /// The part of the bordered window that takes events.
     pub bordered_window: EventWindow,
+    /// The pictures of units, buildings and goods the screens draw in rows.
+    pub icon_sprites: [Sprite; ICON_SPRITE_COUNT],
     /// What each kind of goods is counted as worth to each European power.
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
@@ -340,6 +343,9 @@ pub struct Game {
     /// The message being built for the screen.
     pub message_buffer: MessageBuffer,
 }
+
+/// How many pictures the original keeps for drawing in rows.
+pub const ICON_SPRITE_COUNT: usize = 0x84;
 
 impl Game {
     /// A game with every record zeroed, as the original's data is before a game is set up.
@@ -428,6 +434,7 @@ impl Game {
             is_work_buffer_dismissed: false,
             is_bordered_window_dismissed: false,
             bordered_window: EventWindow::NOT_RUNNING,
+            icon_sprites: [Sprite::EMPTY; ICON_SPRITE_COUNT],
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),

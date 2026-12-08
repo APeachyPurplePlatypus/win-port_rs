@@ -27,6 +27,22 @@ pub struct Sprite {
 }
 
 impl Sprite {
+    /// A picture with no bounds and no area, as the original's are before they are loaded.
+    pub const EMPTY: Sprite = Sprite {
+        bounds: Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        area: Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+    };
+
     fn width(&self) -> i16 {
         self.area.right.wrapping_sub(self.area.left)
     }
