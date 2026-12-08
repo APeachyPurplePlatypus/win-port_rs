@@ -60,6 +60,17 @@ enum SystemCall {
     TextLength,
     LineHeight,
     DesktopSize,
+    IsLeftButtonDown,
+    IsWindowMaximized,
+    MaximizeWindow,
+    RestoreWindow,
+    FitWindow,
+    ParentSize,
+    WindowSize,
+    SetCursor,
+    SetCursorById,
+    SetMenuItemText,
+    SetScrollBarRange,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -268,6 +279,57 @@ impl WindowSystem for NotingSystem {
         self.note(SystemCall::DesktopSize, WindowRef::NONE);
         self.desktop
     }
+
+    fn is_left_button_down(&mut self) -> i16 {
+        self.note(SystemCall::IsLeftButtonDown, WindowRef::NONE);
+        self.answer as i16
+    }
+
+    fn is_window_maximized(&mut self, window: WindowRef) -> i16 {
+        self.note(SystemCall::IsWindowMaximized, window);
+        self.answer as i16
+    }
+
+    fn maximize_window(&mut self, window: WindowRef) {
+        self.note(SystemCall::MaximizeWindow, window);
+    }
+
+    fn restore_window(&mut self, window: WindowRef) {
+        self.note(SystemCall::RestoreWindow, window);
+    }
+
+    fn fit_window(&mut self, window: WindowRef, area: Option<&Rect>) {
+        self.note(SystemCall::FitWindow, window).area = area.copied();
+    }
+
+    fn parent_size(&mut self, window: WindowRef) -> Rect {
+        self.note(SystemCall::ParentSize, window);
+        self.desktop
+    }
+
+    fn window_size(&mut self, window: WindowRef) -> Rect {
+        self.note(SystemCall::WindowSize, window);
+        self.desktop
+    }
+
+    fn set_cursor(&mut self, window: WindowRef, cursor: i16, now: i16) {
+        self.note(SystemCall::SetCursor, window).numbers = [cursor, now, 0];
+    }
+
+    fn set_cursor_by_id(&mut self, window: WindowRef, cursor_id: i16) {
+        self.note(SystemCall::SetCursorById, window).numbers[0] = cursor_id;
+    }
+
+    fn set_menu_item_text(&mut self, menu: i16, item_id: i32, text: &[u8]) {
+        let noted = self.note_text(SystemCall::SetMenuItemText, WindowRef::NONE, text);
+        noted.numbers[0] = menu;
+        noted.long_number = item_id as u32;
+    }
+
+    fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16) {
+        self.note(SystemCall::SetScrollBarRange, WindowRef::NONE)
+            .numbers = [control_window, least, greatest];
+    }
 }
 
 impl TickClock for NotingSystem {
@@ -314,6 +376,15 @@ fn number(result: impl Into<i32>) -> Outcome {
 
 fn pair(pair: (i16, i16)) -> Outcome {
     Outcome { result: 0, pair }
+}
+
+/// An area travels as the oracle sends it: right and bottom in the high and low halves
+/// of the result, left and top as the pair.
+fn area(area: Rect) -> Outcome {
+    Outcome {
+        result: (i32::from(area.right) << 16) | i32::from(area.bottom as u16),
+        pair: (area.left, area.top),
+    }
 }
 
 type Thunk = fn(&mut NotingSystem, &mut Objects, &Given) -> Outcome;
@@ -1142,7 +1213,7 @@ fn popup_set_heap_matches_the_original() {
     assert_matches_original("Popup_set_heap", &oracle_input, &ported_results);
 }
 
-const THUNKS: [(&str, Thunk); 163] = [
+const THUNKS: [(&str, Thunk); 174] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -1805,6 +1876,46 @@ const THUNKS: [(&str, Thunk); 163] = [
         number(pump_messages_syskey(system))
     }),
     ("shift_key", |system, _, _| number(shift_key(system))),
+    ("Screen_LButtonDownNow", |system, _, _| {
+        number(screen_lbutton_down_now(system))
+    }),
+    ("MSIsWindowMaximized_of", |system, objects, _| {
+        number(msis_window_maximized_of(system, &objects.screen))
+    }),
+    ("MSMaximizeWindow_of", |system, objects, _| {
+        msmaximize_window_of(system, &objects.screen);
+        nothing()
+    }),
+    ("MSRestoreWindow_of", |system, objects, _| {
+        msrestore_window_of(system, &objects.screen);
+        nothing()
+    }),
+    ("win_move_to_rect", |system, objects, given| {
+        win_move_to_rect(system, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("MSGetSizeParent_of", |system, objects, _| {
+        area(msget_size_parent_of(system, &objects.screen))
+    }),
+    ("MSGetWinSize_of_1048_e1d6", |system, objects, _| {
+        area(msget_win_size_of_1048_e1d6(system, &objects.screen))
+    }),
+    ("MSSetCursor_of", |system, objects, given| {
+        msset_cursor_of(system, &objects.screen, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
+    ("win_load_cursor", |system, objects, given| {
+        win_load_cursor(system, &objects.screen, given.numbers[0]);
+        nothing()
+    }),
+    ("MSModifyMenu_1048_e300", |system, objects, given| {
+        msmodify_menu_1048_e300(system, &objects.menu, given.long_number as i32, given.title);
+        nothing()
+    }),
+    ("MSSetSBRange", |system, objects, given| {
+        msset_sbrange(system, &objects.control, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
     ("FreezeMenus", |system, objects, _| {
         freeze_menus(system, &objects.menu);
         nothing()

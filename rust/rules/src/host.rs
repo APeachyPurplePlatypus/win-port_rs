@@ -83,4 +83,27 @@ pub trait WindowSystem {
     fn text_length(&mut self, font: i16, text: &[u8]) -> i16;
     fn line_height(&mut self, font: i16) -> i16;
     fn desktop_size(&mut self) -> Rect;
+    /// Not nought while the left mouse button is held down.
+    fn is_left_button_down(&mut self) -> i16;
+    /// Not nought for a window that fills the screen.
+    fn is_window_maximized(&mut self, window: WindowRef) -> i16;
+    fn maximize_window(&mut self, window: WindowRef);
+    /// Gives a window that fills the screen or is shown as an icon its own size back.
+    fn restore_window(&mut self, window: WindowRef);
+    /// Moves and sizes a window to an area. `area` is `None` where the original hands
+    /// the system no area.
+    fn fit_window(&mut self, window: WindowRef, area: Option<&Rect>);
+    /// The inside of the window a window is in.
+    fn parent_size(&mut self, window: WindowRef) -> Rect;
+    fn window_size(&mut self, window: WindowRef) -> Rect;
+    /// Sets the pointer the mouse shows over a window; `now` not nought shows it at once.
+    fn set_cursor(&mut self, window: WindowRef, cursor: i16, now: i16);
+    /// Sets the pointer the mouse shows over a window to the one the program keeps under
+    /// a number.
+    fn set_cursor_by_id(&mut self, window: WindowRef, cursor_id: i16);
+    /// Gives an item of a menu a new text. `text` is without the zero byte that ends it
+    /// in the original.
+    fn set_menu_item_text(&mut self, menu: i16, item_id: i32, text: &[u8]);
+    /// Sets the least and the greatest place of a scroll bar that is a control.
+    fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16);
 }
