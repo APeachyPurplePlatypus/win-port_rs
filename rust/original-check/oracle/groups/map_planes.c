@@ -1449,6 +1449,79 @@ static void run_compute_colony_yield_cases(void)
     }
 }
 
+extern int village_bribe(int settlement, int nation, int x, int y);
+
+#define BRIBE_SETTLEMENT_COUNT 3
+#define BRIBE_TRIBE_COUNT 8
+#define BRIBE_TRIBE_PATTERN_SALT 331
+#define BRIBE_LEVEL_COUNT 4
+#define BRIBE_ANGER_STEP 25
+
+struct bribe_case {
+    Settlement settlements[BRIBE_SETTLEMENT_COUNT];
+    i16 settlement_count;
+    i16 settlement;
+    i16 turn_nation;
+    i16 anger;
+    i16 scenery_seed;
+    i16 bonus_resource;
+    unsigned char level;
+    unsigned char land_sales;
+    unsigned char difficulty;
+    signed char control;
+    unsigned char population;
+    unsigned char father_bits[FATHER_BYTES];
+    unsigned char unused;
+};
+
+/* The tribes hold their pattern; then tribe N has the case's level plus N, modulo
+ * BRIBE_LEVEL_COUNT, the case's land sold plus N, and the case's anger plus N times
+ * BRIBE_ANGER_STEP with the nation whose turn it is. Before each case settlement
+ * SETTLEMENT_RECORD_BEFORE and tribe TRIBE_BEFORE are current.
+ * case: a surroundings case: the column, the row, the nation; then a struct bribe_case:
+ *       the first settlements' records; how many settlements there are, the settlement
+ *       asked about, the nation whose turn it is, the tribes' anger with it, the scenery
+ *       seed and the bonus resource of every kind of terrain (16-bit each); the tribes'
+ *       level and land sold, the difficulty, who controls the nation, its population (one
+ *       byte each), its founding fathers (four bytes) and one byte not used
+ * answer: the routine's result, the settlement and the tribe made current (16-bit each) */
+static void run_village_bribe_cases(void)
+{
+    struct surroundings_case surroundings;
+    struct bribe_case given;
+    int nation;
+    int index;
+
+    while (read_surroundings_case(&surroundings) && read_exactly(&given, sizeof given)) {
+        nation = surroundings.arguments[2];
+        fill_with_pattern(g_tribes, BRIBE_TRIBE_COUNT * sizeof(Tribe), BRIBE_TRIBE_PATTERN_SALT);
+        for (index = 0; index < BRIBE_TRIBE_COUNT; index++) {
+            g_tribes[index].level = (given.level + index) % BRIBE_LEVEL_COUNT;
+            g_tribes[index].count = given.land_sales + index;
+            g_tribes[index].anger[given.turn_nation] = given.anger + index * BRIBE_ANGER_STEP;
+        }
+        for (index = 0; index < BRIBE_SETTLEMENT_COUNT; index++)
+            g_settlements[index] = given.settlements[index];
+        g_game.settlement_count = given.settlement_count;
+        g_game.turn_nation = given.turn_nation;
+        g_game.difficulty = given.difficulty;
+        g_nation_text[nation].control = given.control;
+        g_nation_population[nation] = given.population;
+        __builtin_memcpy(g_nations[nation].father_bits, given.father_bits, FATHER_BYTES);
+        g_scenery_seed = given.scenery_seed;
+        for (index = 0; index < TERRAIN_BONUS_COUNT; index++)
+            g_terrain_bonus[index] = given.bonus_resource;
+        g_cur_settlement = NOT_SET;
+        g_cur_settlement_rec = &g_settlements[SETTLEMENT_RECORD_BEFORE];
+        g_cur_tribe = TRIBE_BEFORE;
+        g_cur_tribe_rec = &g_tribes[TRIBE_BEFORE];
+        write_i16(village_bribe(given.settlement, nation, surroundings.arguments[0],
+                                surroundings.arguments[1]));
+        write_i16(g_cur_settlement_rec - g_settlements);
+        write_i16(g_cur_tribe);
+    }
+}
+
 /* case: a field case: the column, the row, one number not used
  * answer: the routine's result (one byte) */
 static void run_get_field_cases(void)
@@ -1775,6 +1848,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "get_yield_type", run_get_yield_type_cases },
     { "compute_yield", run_compute_yield_cases },
     { "compute_colony_yield", run_compute_colony_yield_cases },
+    { "village_bribe", run_village_bribe_cases },
     { "get_valid_square_2", run_get_valid_square_2_cases },
     { "square_ok", run_square_ok_cases },
     { "scan_for_one_terrain", run_scan_for_one_terrain_cases },
