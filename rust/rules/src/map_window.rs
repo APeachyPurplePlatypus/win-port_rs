@@ -198,9 +198,19 @@ pub fn recenter_map_on_cursor(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem),
 ) {
-    let map_window = game.map_window;
     let cursor = game.cursor;
-    map_win_recenter(game, host, &map_window.parts(), cursor.column, cursor.row);
+    recenter_the_games_map_window(game, host, cursor.column, cursor.row);
+}
+
+/// Centres the map on a square and draws the game's map window afresh.
+pub(crate) fn recenter_the_games_map_window(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem),
+    column: i16,
+    row: i16,
+) {
+    let map_window = game.map_window;
+    map_win_recenter(game, host, &map_window.parts(), column, row);
 }
 
 /// The original's `MapWin_Reposition`: centres the map on the square under a point of the

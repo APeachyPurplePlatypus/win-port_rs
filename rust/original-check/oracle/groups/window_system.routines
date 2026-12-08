@@ -236,3 +236,5 @@ recenter_map_on_cursor
 ShowMap
 set_hpage
 set_vpage
+MiniWin_LeftMouseClick
+MiniWin_RightMouseClick

@@ -28,6 +28,7 @@ use crate::map_window::MapWindowObject;
 use crate::market::{GoodsTrade, GoodsTradeTable, GOODS_KIND_COUNT};
 use crate::message_arguments::MessageArguments;
 use crate::message_buffer::MessageBuffer;
+use crate::mini_window::MiniMapLayout;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
@@ -262,6 +263,7 @@ pub struct Game {
     pub view: MapView,
     pub cursor: MapCursor,
     pub map_window: MapWindowObject,
+    pub mini_map: MiniMapLayout,
     pub standings: Standings,
     pub steps: StepTables,
     pub drawn_squares: DrawnSquares,
@@ -421,6 +423,12 @@ impl Game {
             view: MapView::BLANK,
             cursor: MapCursor::default(),
             map_window: MapWindowObject::default(),
+            mini_map: MiniMapLayout {
+                origin_x: 0,
+                origin_y: 0,
+                square_width: 0,
+                square_height: 0,
+            },
             standings: Standings::BLANK,
             steps: StepTables::BLANK,
             drawn_squares: DrawnSquares::default(),

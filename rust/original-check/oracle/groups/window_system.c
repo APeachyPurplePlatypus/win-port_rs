@@ -764,6 +764,54 @@ static void run_MapWin_SetZoom_cases(void)
     }
 }
 
+/* A click on the mini window, which is the window whose event is being handled and has one
+ * control, the first of the chain, that takes the keyboard when the window opens.
+ * case:   a handler case for the map window, its two numbers being where the click was;
+ *         then the mini window's window (32-bit), the four edges of the area its small
+ *         map is drawn in, how far the small map starts from that area's corner, across
+ *         and down, and the width and height of its squares (16-bit each)
+ * answer: as for a handler case; while the window whose event is being handled is still
+ *         the mini window, its place in the object is MINI_WINDOW_MARK */
+#define MINI_WINDOW_MARK 0x4d49
+#define MINI_CLICK_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static MiniWin mini_window; \
+        DialogWin *mini_dialog = (DialogWin *)((char *)&mini_window + PORT_DIALOG_BASE); \
+        struct { \
+            far_ref window; \
+            i16 map_area[4]; \
+            i16 origin[2]; \
+            i16 square[2]; \
+        } __attribute__((packed)) mini_given; \
+\
+        while (read_handler_case() && read_exactly(&mini_given, sizeof mini_given)) { \
+            fill_with_pattern(&mini_window, sizeof mini_window, 46); \
+            fill_with_pattern(&chained[0], sizeof chained[0], 41); \
+            chained[0].next = 0; \
+            chained[0].initial_focus = 1; \
+            mini_dialog->win = (void *)mini_given.window; \
+            mini_dialog->disabled = 0; \
+            mini_dialog->keyboard_nav = 1; \
+            mini_dialog->first_ctl = &chained[0]; \
+            mini_window.clip.left = mini_given.map_area[0]; \
+            mini_window.clip.top = mini_given.map_area[1]; \
+            mini_window.clip.right = mini_given.map_area[2]; \
+            mini_window.clip.bottom = mini_given.map_area[3]; \
+            g_view_org_x = mini_given.origin[0]; \
+            g_view_org_y = mini_given.origin[1]; \
+            g_view_tile_w = mini_given.square[0]; \
+            g_view_tile_h = mini_given.square[1]; \
+            g_current_window = mini_dialog; \
+            routine(handler_given.number, handler_given.second_number); \
+            if (g_current_window == (void *)mini_dialog) \
+                g_current_window = (char *)&map_window + MINI_WINDOW_MARK; \
+            write_handler_answer(0); \
+        } \
+    }
+MINI_CLICK_RUNNER(MiniWin_LeftMouseClick)
+MINI_CLICK_RUNNER(MiniWin_RightMouseClick)
+
 /* Before each case both pages hold PAGE_BEFORE.
  * case:   the window object's window (32-bit); the least and the greatest place the system
  *         gives for a scroll bar, and the page asked for (16-bit each)
@@ -1686,6 +1734,8 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_ShowMap", run_MapWin_ShowMap_cases },
     { "set_hpage", run_set_hpage_cases },
     { "set_vpage", run_set_vpage_cases },
+    { "MiniWin_LeftMouseClick", run_MiniWin_LeftMouseClick_cases },
+    { "MiniWin_RightMouseClick", run_MiniWin_RightMouseClick_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

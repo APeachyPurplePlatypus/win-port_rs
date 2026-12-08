@@ -20,6 +20,9 @@ use colonization_rules::map_window::{
     MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::freeze_menus;
+use colonization_rules::mini_window::{
+    mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
+};
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
 };
@@ -1019,6 +1022,175 @@ fn map_win_show_map_matches_the_original() {
         }
     }
     assert_matches_original("MapWin_ShowMap", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const MINI_WINDOW_MARK: u32 = 0x4d49;
+
+type MiniClickRoutine = fn(&mut Game, &mut NotingSystem, &MiniWindowParts, i16, i16);
+
+const MINI_CLICK_ROUTINES: [(&str, MiniClickRoutine); 2] = [
+    ("MiniWin_LeftMouseClick", mini_win_left_mouse_click),
+    ("MiniWin_RightMouseClick", |_, _, mini_window, x, y| {
+        mini_win_right_mouse_click(mini_window.map_area, x, y)
+    }),
+];
+
+/// Clicks on each edge of the small map's area, one past each edge and inside, with the
+/// small map at and away from the area's corner and squares of sizes that do and do not
+/// divide the distance, one of them less than nought.
+///
+/// Left out: a square size of nought, which the original divides by, and places whose
+/// sums do not fit 16 bits.
+#[test]
+fn the_mini_window_click_routines_match_the_original() {
+    const MAP_AREAS: [Rect; 2] = [
+        Rect {
+            left: 4,
+            top: 20,
+            right: 120,
+            bottom: 164,
+        },
+        Rect {
+            left: -3,
+            top: 0,
+            right: 0,
+            bottom: 7,
+        },
+    ];
+    const ORIGINS: [(i16, i16); 2] = [(0, 0), (3, 5)];
+    const SQUARES: [(i16, i16); 3] = [(1, 1), (2, 3), (-4, 7)];
+
+    for (routine, ported_routine) in MINI_CLICK_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        let mut variant = 0;
+        for map_area in MAP_AREAS {
+            let columns = [
+                map_area.left - 1,
+                map_area.left,
+                map_area.left + 2,
+                map_area.right,
+                map_area.right + 1,
+            ];
+            let rows = [
+                map_area.top - 1,
+                map_area.top,
+                map_area.top + 6,
+                map_area.bottom,
+                map_area.bottom + 1,
+            ];
+            for x in columns {
+                for y in rows {
+                    for origin in ORIGINS {
+                        for square in SQUARES {
+                            variant += 1;
+                            let has_relayout = variant % 2 == 0;
+                            let map_window_window = cycled(&WINDOWS, variant);
+                            let mini_window_window = cycled(&WINDOWS, variant + 1);
+                            let surface = cycled(&LONG_NUMBERS, variant);
+                            let bounds = cycled(&DESKTOPS, variant);
+                            oracle_input.extend(map_window_window.to_le_bytes());
+                            oracle_input.extend(surface.to_le_bytes());
+                            oracle_input.extend([has_relayout, false, false].map(u8::from));
+                            for number in [x, y, 0] {
+                                oracle_input.extend(number.to_le_bytes());
+                            }
+                            extend_with_edges(&mut oracle_input, bounds);
+                            oracle_input.extend(mini_window_window.to_le_bytes());
+                            extend_with_edges(&mut oracle_input, map_area);
+                            for number in [origin.0, origin.1, square.0, square.1] {
+                                oracle_input.extend(number.to_le_bytes());
+                            }
+
+                            let mut game = Game::blank();
+                            game.map_window = MapWindowObject {
+                                game_window: GameWindow {
+                                    relayout: if has_relayout {
+                                        RELAYOUT_HANDLER
+                                    } else {
+                                        Handler::NONE
+                                    },
+                                },
+                                port: Port {
+                                    window: WindowRef(surface),
+                                    bounds,
+                                    ..Port::default()
+                                },
+                                screen: Screen {
+                                    window: WindowRef(map_window_window),
+                                    color_table: FarPointer::NONE,
+                                    disabled: 0,
+                                },
+                                ..MapWindowObject::default()
+                            };
+                            game.mini_map = MiniMapLayout {
+                                origin_x: origin.0,
+                                origin_y: origin.1,
+                                square_width: square.0,
+                                square_height: square.1,
+                            };
+                            game.event_window = WindowRef(MINI_WINDOW_MARK);
+                            let mut controls = Controls::default();
+                            controls.keep_at(
+                                address_of_chained_control(Some(0)),
+                                Control {
+                                    next: FarPointer::NONE,
+                                    initial_focus: 1,
+                                    ..Control::default()
+                                },
+                            );
+                            let mini_window_screen = Screen {
+                                window: WindowRef(mini_window_window),
+                                color_table: FarPointer::NONE,
+                                disabled: 0,
+                            };
+                            let mini_window_dialog = DialogWindow {
+                                first_control: address_of_chained_control(Some(0)),
+                                keyboard_nav: 1,
+                            };
+                            let mut system = NotingSystem {
+                                calls: Vec::new(),
+                                answer: 0,
+                                letter_width: 0,
+                                desktop: DESKTOPS[0],
+                                pair: (0, 0),
+                            };
+                            ported_routine(
+                                &mut game,
+                                &mut system,
+                                &MiniWindowParts {
+                                    map_area: &map_area,
+                                    controls: &controls,
+                                    screen: &mini_window_screen,
+                                    dialog: &mini_window_dialog,
+                                },
+                                x,
+                                y,
+                            );
+                            for number in [0, 0, game.view.center_column, game.view.center_row] {
+                                ported_results.extend(number.to_le_bytes());
+                            }
+                            let place_in_the_object = if game.event_window == MAP_WINDOW_OBJECT {
+                                DIALOG_PLACE_IN_A_GAME_WINDOW
+                            } else {
+                                game.event_window.0
+                            };
+                            ported_results.extend(place_in_the_object.to_le_bytes());
+                            ported_results.push(system.calls.len() as u8);
+                            let mut noted_bytes = Vec::new();
+                            for noted in system.calls.iter().take(NOTED_CALLS) {
+                                extend_with_noted_call(&mut noted_bytes, noted);
+                            }
+                            noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                            ported_results.extend(noted_bytes);
+                        }
+                    }
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }
 
 /// Matches `oracle/groups/window_system.c`.

@@ -65,6 +65,7 @@ pub mod market;
 pub mod menu_items;
 pub mod message_arguments;
 pub mod message_buffer;
+pub mod mini_window;
 pub mod music;
 pub mod named_lines;
 pub mod nation;
