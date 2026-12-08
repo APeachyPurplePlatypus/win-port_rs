@@ -114,6 +114,12 @@ pub trait WindowSystem {
     fn focus_at_or_after(&mut self, window: WindowRef, controls: &Controls, control: FarPointer);
     /// Sets the least and the greatest place of a scroll bar that is a control.
     fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16);
+    /// Sets the place the thumb of a scroll bar that is a control shows.
+    fn set_scroll_bar_place(&mut self, control_window: i16, place: i16);
+    /// Moves a control that has a window of its own, keeping its size.
+    fn move_control(&mut self, control_window: i16, x: i16, y: i16);
+    /// Gives a window a menu.
+    fn set_window_menu(&mut self, window: WindowRef, menu: i16);
 }
 
 /// The routines a window object names to be called back: for laying itself out, painting

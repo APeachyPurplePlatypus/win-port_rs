@@ -58,6 +58,7 @@ pub mod job_choice;
 pub mod leader;
 pub mod list_window;
 pub mod map;
+pub mod map_making;
 pub mod map_planes;
 pub mod map_view;
 pub mod map_window;

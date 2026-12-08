@@ -39,6 +39,8 @@ pub struct EventWindow {
     pub vertical_page: i16,
     /// The routine the window calls for a command of its controls.
     pub command_handler: Handler,
+    /// Where the window's menu object is, nought for none.
+    pub menu: FarPointer,
 }
 
 impl EventWindow {
@@ -50,6 +52,7 @@ impl EventWindow {
         max_track_height: 0,
         horizontal_page: 0,
         vertical_page: 0,
+        menu: FarPointer::NONE,
         command_handler: Handler::NONE,
     };
 }
