@@ -9,8 +9,8 @@
 
 use colonization_rules::byte_order::{
     colonies_swap_words, globals_swap_words, identity_ptr_1008_d74e, nation52_swap_word_at_32,
-    nations_swap_words, records18_swap_words, records_swap_words, swap_word_identity_1038_e4e2,
-    units_swap_words,
+    nations_swap_words, rec6_swap_words, records18_swap_words, records_swap_words,
+    swap_word_identity_1038_e4e2, units_swap_words, NationTripleTable,
 };
 use colonization_rules::colony::{Colony, COLONY_TABLE_CAPACITY};
 use colonization_rules::game::GameHeader;
@@ -72,6 +72,19 @@ fn globals_swap_words_matches_the_original() {
         ported_results.extend(header.0);
     }
     assert_matches_original("globals_swap_words", &oracle_input, &ported_results);
+}
+
+#[test]
+fn rec6_swap_words_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for filling in 0..FILLING_COUNT {
+        let mut triples: NationTripleTable = std::array::from_fn(|nation| filled(nation, filling));
+        oracle_input.extend(triples.iter().flatten());
+        rec6_swap_words(&mut triples);
+        ported_results.extend(triples.iter().flatten());
+    }
+    assert_matches_original("rec6_swap_words", &oracle_input, &ported_results);
 }
 
 #[test]

@@ -9,3 +9,7 @@ ColChild_AddToMessage
 MapWin_WinPos2MapPos
 ColChild_AddBucksToMessage
 ColChild_GetMessageColors
+ColChild_AddLongToMessage
+ColChild_AddMyBucksToMessage
+ColChild_CancelIfActive
+check_gold

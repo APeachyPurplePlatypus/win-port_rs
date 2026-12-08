@@ -12,6 +12,12 @@ pub struct ProductionRow {
     pub entry_count: i16,
 }
 
+/// The original's `ResetMultiIcon`: starts the row over. The entries it held stay where
+/// they are, past the count.
+pub fn reset_multi_icon(row: &mut ProductionRow) {
+    row.entry_count = 0;
+}
+
 /// The original's `AddMultiIcon`: adds an entry to the row, unless it has nothing to draw.
 ///
 /// Panics for an entry past the row's nine: the original writes it over what follows the

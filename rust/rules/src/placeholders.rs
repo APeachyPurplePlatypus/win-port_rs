@@ -235,5 +235,9 @@ pub fn move_cursor(_unused: i16) {}
 /// The original's `MiniWin_ChangeScale`: does nothing with the scale it is given.
 pub fn mini_win_change_scale(_unused: i16) {}
 
+/// The original's `scale_pair_by_4`: multiplies each of its two numbers by four and keeps
+/// neither result.
+pub fn scale_pair_by_4(_first: i16, _second: i16) {}
+
 /// The original's `europe_select_unit`: does nothing.
 pub fn europe_select_unit() {}

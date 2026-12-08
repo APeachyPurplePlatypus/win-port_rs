@@ -59,3 +59,20 @@ pub fn game_prefs_register_window(prefs: &mut GamePrefs, window: i16, area: &Rec
     };
     prefs.count += 1;
 }
+
+/// The original's `GamePrefs_WindowArea`: gives the area a window was left with. The area
+/// stays as it was when the preferences hold no placement for the window.
+pub fn game_prefs_window_area(prefs: &GamePrefs, window: i16, area: &mut Rect) {
+    if let Some(entry) = game_prefs_get_window(prefs, window) {
+        *area = prefs.placements[entry].area;
+    }
+}
+
+pub const NO_WINDOW_STATE: i16 = -1;
+
+/// The original's `GamePrefs_WindowState`: the state a window was left in, or
+/// `NO_WINDOW_STATE` when the preferences hold no placement for it.
+pub fn game_prefs_window_state(prefs: &GamePrefs, window: i16) -> i16 {
+    game_prefs_get_window(prefs, window)
+        .map_or(NO_WINDOW_STATE, |entry| prefs.placements[entry].state)
+}

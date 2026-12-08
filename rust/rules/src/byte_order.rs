@@ -9,7 +9,7 @@
 
 use crate::colony::{ColonyTable, COLONY_TABLE_CAPACITY};
 use crate::game::GameHeader;
-use crate::nation::{NationTable, NationTextTable};
+use crate::nation::{NationTable, NationTextTable, EUROPEAN_NATION_COUNT};
 use crate::settlement::{SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::tribe::TribeTable;
 use crate::unit_table::{UnitTable, UNIT_TABLE_CAPACITY};
@@ -65,3 +65,13 @@ fn refuse_a_pass_beyond_the_table(routine: &str, record_count: i16, table_capaci
         "{routine} would pass over {record_count} records of a table that holds {table_capacity}"
     );
 }
+
+pub const NATION_TRIPLE_BYTES: usize = 6;
+
+/// The three 16-bit numbers a saved game keeps for each of the four powers after their
+/// names, as their bytes.
+pub type NationTripleTable = [[u8; NATION_TRIPLE_BYTES]; EUROPEAN_NATION_COUNT as usize];
+
+/// The original's `rec6_swap_words`: the pass over the four powers' triples of numbers,
+/// which changes nothing.
+pub fn rec6_swap_words(_triples: &mut NationTripleTable) {}

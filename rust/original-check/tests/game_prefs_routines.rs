@@ -2,7 +2,8 @@
 
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_placement::{
-    game_prefs_get_window, game_prefs_register_window, GamePrefs, Placement,
+    game_prefs_get_window, game_prefs_register_window, game_prefs_window_area,
+    game_prefs_window_state, GamePrefs, Placement, MOST_PLACEMENTS,
 };
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -177,4 +178,51 @@ fn game_prefs_register_window_matches_the_original() {
 fn a_placement_before_the_first_is_refused() {
     let mut prefs = patterned_prefs(-1);
     game_prefs_register_window(&mut prefs, 1, &NOWHERE, 0);
+}
+
+const NOT_WRITTEN: i16 = 0x5a5a;
+const AREA_NOT_WRITTEN: Rect = Rect {
+    left: NOT_WRITTEN,
+    top: NOT_WRITTEN,
+    right: NOT_WRITTEN,
+    bottom: NOT_WRITTEN,
+};
+
+/// The window of every placement, and windows no placement has.
+fn windows_asked_for(prefs: &GamePrefs) -> Vec<i16> {
+    const WINDOWS_WITHOUT_A_PLACEMENT: [i16; 3] = [1, -1, 0x7abc];
+    let mut windows: Vec<i16> = prefs.placements.iter().map(|held| held.window).collect();
+    for window in WINDOWS_WITHOUT_A_PLACEMENT {
+        assert!(prefs.placements.iter().all(|held| held.window != window));
+        windows.push(window);
+    }
+    windows
+}
+
+#[test]
+fn game_prefs_window_area_matches_the_original() {
+    let prefs = patterned_prefs(MOST_PLACEMENTS as i16);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for window in windows_asked_for(&prefs) {
+        oracle_input.extend(window.to_le_bytes());
+        let mut area = AREA_NOT_WRITTEN;
+        game_prefs_window_area(&prefs, window, &mut area);
+        for number in [area.left, area.top, area.right, area.bottom] {
+            ported_results.extend(number.to_le_bytes());
+        }
+    }
+    assert_matches_original("GamePrefs_WindowArea", &oracle_input, &ported_results);
+}
+
+#[test]
+fn game_prefs_window_state_matches_the_original() {
+    let prefs = patterned_prefs(MOST_PLACEMENTS as i16);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for window in windows_asked_for(&prefs) {
+        oracle_input.extend(window.to_le_bytes());
+        ported_results.extend(game_prefs_window_state(&prefs, window).to_le_bytes());
+    }
+    assert_matches_original("GamePrefs_WindowState", &oracle_input, &ported_results);
 }

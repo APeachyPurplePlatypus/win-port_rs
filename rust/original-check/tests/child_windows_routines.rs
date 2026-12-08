@@ -2,11 +2,14 @@
 //! their own message, and the map window's zoom.
 
 use colonization_rules::child_window::{
-    col_child_activate_message, col_child_add_bucks_to_message, col_child_add_number_to_message,
+    col_child_activate_message, col_child_add_bucks_to_message, col_child_add_long_to_message,
+    col_child_add_my_bucks_to_message, col_child_add_number_to_message,
     col_child_add_string_to_message, col_child_add_to_message, col_child_backspace_message,
-    col_child_cancel_message, col_child_get_message_colors, map_win_get_zoom, map_win_tile_size,
-    map_win_win_pos2_map_pos, MapWindow, OwnMessage, OWN_MESSAGE_BYTES,
+    col_child_cancel_if_active, col_child_cancel_message, col_child_get_message_colors,
+    map_win_get_zoom, map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage,
+    OWN_MESSAGE_BYTES,
 };
+use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
 use colonization_rules::map_view::MapView;
 use colonization_rules::text::TextPool;
@@ -290,4 +293,93 @@ fn col_child_get_message_colors_matches_the_original() {
         ported_results.extend(colors.second.to_le_bytes());
     }
     assert_matches_original("ColChild_GetMessageColors", &oracle_input, &ported_results);
+}
+
+/// Amounts that differ in each of their four bytes, of either sign, and both ends of the
+/// range.
+const LONG_NUMBERS: [i32; 9] = [
+    0,
+    7,
+    -7,
+    0xffff,
+    0x1_0000,
+    0x1234_5678,
+    -0x1234_5678,
+    i32::MAX,
+    i32::MIN,
+];
+const BYTES_OF_GOLD: usize = 4;
+const NATION_GOLD_OFFSET: usize = 42;
+
+fn extend_with_message_case(bytes: &mut Vec<u8>, message: &OwnMessage, number: i16) {
+    extend_with_message(bytes, message);
+    bytes.extend(number.to_le_bytes());
+    bytes.extend([0u8; ADDITION_BYTES]);
+}
+
+#[test]
+fn col_child_add_long_to_message_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for text in MESSAGES {
+        for number in LONG_NUMBERS {
+            let mut message = own_message(text, true, 1);
+            extend_with_message_case(&mut oracle_input, &message, 0);
+            oracle_input.extend(number.to_le_bytes());
+            col_child_add_long_to_message(&mut message, number);
+            extend_with_message(&mut ported_results, &message);
+        }
+    }
+    assert_matches_original("ColChild_AddLongToMessage", &oracle_input, &ported_results);
+}
+
+/// Each of the four powers, each holding a different amount, the amounts moved round so
+/// that each power holds each of four.
+///
+/// Left out: a number that is no European power's, which reads outside the nation table.
+#[test]
+fn col_child_add_my_bucks_to_message_matches_the_original() {
+    const GOLD: [i32; 4] = [0, 1500, -20, 0x1234_5678];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for text in MESSAGES {
+        for first_amount in 0..GOLD.len() {
+            for nation in 0..4 {
+                let mut game = Game::blank();
+                let mut message = own_message(text, true, 1);
+                extend_with_message_case(&mut oracle_input, &message, nation);
+                for (holder, record) in game.nations.iter_mut().enumerate().take(GOLD.len()) {
+                    let gold = GOLD[(first_amount + holder) % GOLD.len()];
+                    oracle_input.extend(gold.to_le_bytes());
+                    record.0[NATION_GOLD_OFFSET..NATION_GOLD_OFFSET + BYTES_OF_GOLD]
+                        .copy_from_slice(&gold.to_le_bytes());
+                }
+                col_child_add_my_bucks_to_message(&mut message, &game.nations, nation);
+                extend_with_message(&mut ported_results, &message);
+            }
+        }
+    }
+    assert_matches_original(
+        "ColChild_AddMyBucksToMessage",
+        &oracle_input,
+        &ported_results,
+    );
+}
+
+#[test]
+fn col_child_cancel_if_active_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for text in MESSAGES {
+        for is_active in [false, true] {
+            for kind in KINDS {
+                let mut message = own_message(text, is_active, kind);
+                extend_with_message_case(&mut oracle_input, &message, 0);
+                let cancelled = col_child_cancel_if_active(&mut message);
+                extend_with_message(&mut ported_results, &message);
+                ported_results.extend(cancelled.to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original("ColChild_CancelIfActive", &oracle_input, &ported_results);
 }

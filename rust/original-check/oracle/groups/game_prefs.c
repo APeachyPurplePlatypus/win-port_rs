@@ -55,8 +55,40 @@ static void run_GamePrefs_RegisterWindow_cases(void)
     }
 }
 
+/* Before each case the placements hold their pattern and all are in use.
+ * case: the window asked for (16-bit)
+ * answer: the area's left, top, right and bottom afterwards, each NOT_WRITTEN beforehand,
+ *         and the state the routine gives (16-bit each) */
+#define NOT_WRITTEN 0x5a5a
+
+static void run_placement_lookup_cases(int reports_state)
+{
+    i16 window;
+    RECT area;
+
+    fill_with_pattern(prefs.windows, sizeof prefs.windows, PLACEMENT_PATTERN_SALT);
+    while (read_exactly(&window, sizeof window)) {
+        prefs.count = MOST_PLACEMENTS;
+        if (reports_state) {
+            write_i16(GamePrefs_WindowState(&prefs, window));
+            continue;
+        }
+        area.left = area.top = area.right = area.bottom = NOT_WRITTEN;
+        GamePrefs_WindowArea(&prefs, window, &area);
+        write_i16(area.left);
+        write_i16(area.top);
+        write_i16(area.right);
+        write_i16(area.bottom);
+    }
+}
+
+static void run_GamePrefs_WindowArea_cases(void) { run_placement_lookup_cases(0); }
+static void run_GamePrefs_WindowState_cases(void) { run_placement_lookup_cases(1); }
+
 const struct oracle_runner game_prefs_runners[] = {
     { "GamePrefs_GetWindow", run_GamePrefs_GetWindow_cases },
     { "GamePrefs_RegisterWindow", run_GamePrefs_RegisterWindow_cases },
+    { "GamePrefs_WindowArea", run_GamePrefs_WindowArea_cases },
+    { "GamePrefs_WindowState", run_GamePrefs_WindowState_cases },
 };
 const unsigned game_prefs_runner_count = sizeof game_prefs_runners / sizeof game_prefs_runners[0];

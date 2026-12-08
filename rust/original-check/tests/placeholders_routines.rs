@@ -17,7 +17,7 @@ use colonization_rules::placeholders::{
     empty_1040_8505, empty_1040_a184, empty_1048_3a13, empty_1048_3a21, empty_1048_4ee9,
     empty_1048_5705, empty_1048_5713, empty_1048_5721, empty_1048_572f, empty_1048_5fd7,
     empty_1048_772d, empty_1048_773b, empty_1048_7749, empty_1048_d47d, empty_1050_6f21,
-    empty_1060_08c1, europe_select_unit, mini_win_change_scale, move_cursor,
+    empty_1060_08c1, europe_select_unit, mini_win_change_scale, move_cursor, scale_pair_by_4,
 };
 use original_check::assert_matches_original;
 
@@ -177,6 +177,12 @@ fn routines_given_nothing_come_back() {
     assert_original_comes_back("empty_1050_6f21");
     empty_1060_08c1();
     assert_original_comes_back("empty_1060_08c1");
+}
+
+#[test]
+fn scale_pair_by_4_comes_back() {
+    scale_pair_by_4(FIRST_NUMBER, SECOND_NUMBER);
+    assert_original_comes_back("scale_pair_by_4");
 }
 
 #[test]

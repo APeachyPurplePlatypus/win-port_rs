@@ -55,6 +55,18 @@ static void run_nations_swap_words_cases(void)
     }
 }
 
+/* case: the four powers' triples of numbers
+ * answer: the bytes afterwards */
+static void run_rec6_swap_words_cases(void)
+{
+    static Rec6 triples[EUROPEAN_NATION_COUNT];
+
+    while (read_exactly(triples, sizeof triples)) {
+        rec6_swap_words(triples);
+        write_exactly(triples, sizeof triples);
+    }
+}
+
 /* case: the four powers' name records
  * answer: the bytes afterwards */
 static void run_nation52_swap_word_at_32_cases(void)
@@ -125,6 +137,7 @@ const struct oracle_runner byte_order_runners[] = {
     { "nations_swap_words", run_nations_swap_words_cases },
     { "nation52_swap_word_at_32", run_nation52_swap_word_at_32_cases },
     { "records_swap_words", run_records_swap_words_cases },
+    { "rec6_swap_words", run_rec6_swap_words_cases },
     { "units_swap_words", run_units_swap_words_cases },
     { "colonies_swap_words", run_colonies_swap_words_cases },
     { "records18_swap_words", run_records18_swap_words_cases },
