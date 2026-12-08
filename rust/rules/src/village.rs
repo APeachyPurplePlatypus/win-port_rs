@@ -4,7 +4,7 @@ use crate::arithmetic::{max_int_1038_86a6, max_ptr_1038_8d92};
 use crate::current::{set_tribe, set_village};
 use crate::game::Game;
 use crate::map::map_dist;
-use crate::map_planes::{feature_loc, owner_set};
+use crate::map_planes::{feature_loc, feature_set, owner_set};
 use crate::nation::{has_father, is_played_by_a_person};
 use crate::record::{field_position, table_byte, table_byte_mut, table_i16};
 use crate::resources::resource_at;
@@ -12,6 +12,7 @@ use crate::settlement::{
     self, Settlement, ANGER_ENTRY_BYTES, ANGER_OFFSET, CAPITAL_FLAG, FLAGS_OFFSET, OWNER_OFFSET,
     SETTLEMENT_TABLE_CAPACITY,
 };
+use crate::treasury::{check_gold, subtract_gold};
 use crate::tribe::{piss_factor, pissed, Tribe, LAND_SALES_OFFSET, LEVEL_OFFSET};
 
 /// The nation number of the first tribe; the tribes' records are numbered from zero.
@@ -198,4 +199,26 @@ pub fn village_bribe(game: &mut Game, settlement: i16, nation: i16, x: i16, y: i
         price = 0;
     }
     price >> 1
+}
+
+const LAND_PAID_FOR: i16 = 0x10;
+
+/// The original's `buy_this`: a nation the computer leads buys a square of the land a
+/// settlement claims, if it has the price and half as much again. The tribe counts one more
+/// square sold and the square is marked as paid for. A nation led by a person buys nothing
+/// here. Says whether the square was bought.
+pub fn buy_this(game: &mut Game, settlement: i16, nation: i16, x: i16, y: i16) -> bool {
+    if is_played_by_a_person(&game.nation_texts, nation, "buy_this") {
+        return false;
+    }
+    let price = village_bribe(game, settlement, nation, x, y);
+    let gold_after_paying = check_gold(&game.nations, nation).wrapping_sub(i32::from(price));
+    if gold_after_paying < i32::from(price >> 1) {
+        return false;
+    }
+    subtract_gold(&mut game.nations, nation, i32::from(price));
+    let land_sales = &mut game.tribes[game.current.tribe_record].0[LAND_SALES_OFFSET];
+    *land_sales = land_sales.wrapping_add(1);
+    feature_set(game, x, y, LAND_PAID_FOR, true);
+    true
 }

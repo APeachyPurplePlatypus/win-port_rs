@@ -139,7 +139,41 @@ static void run_rect_is_empty_cases(void)
     }
 }
 
+#define NOT_STORED 0x5a5a
+
+/* case: the hold (16-bit)
+ * answer: the box's column, row, width and height (16-bit each) */
+static void run_cargo_box_cases(void (*place)(int, int *, int *, int *, int *))
+{
+    i16 hold;
+    int x;
+    int y;
+    int width;
+    int height;
+
+    while (read_exactly(&hold, sizeof hold)) {
+        x = y = width = height = NOT_STORED;
+        place(hold, &x, &y, &width, &height);
+        write_i16(x);
+        write_i16(y);
+        write_i16(width);
+        write_i16(height);
+    }
+}
+
+static void run_compute_colony_cargo_box_cases(void)
+{
+    run_cargo_box_cases(compute_colony_cargo_box);
+}
+
+static void run_compute_europe_cargo_box_cases(void)
+{
+    run_cargo_box_cases(compute_europe_cargo_box);
+}
+
 const struct oracle_runner screen_area_runners[] = {
+    { "compute_colony_cargo_box", run_compute_colony_cargo_box_cases },
+    { "compute_europe_cargo_box", run_compute_europe_cargo_box_cases },
     { "rect_width_1010_2b62", run_rect_width_1010_2b62_cases },
     { "rect_width_1020_ace9", run_rect_width_1020_ace9_cases },
     { "rect_width_1038_87fa", run_rect_width_1038_87fa_cases },

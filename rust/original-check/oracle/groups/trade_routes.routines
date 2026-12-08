@@ -5,3 +5,4 @@ food_box_size
 clear_selected_orders
 clear_strategy_row
 route_remove
+kill_dest

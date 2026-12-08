@@ -1,5 +1,6 @@
 //! Trade routes: their records, which route and stop are current, and the route a unit is on.
 
+use crate::arithmetic::max_ptr_1028_e5ff;
 use crate::game::Game;
 use crate::record::{field_position, table_byte, table_byte_mut, write_table_i16, Record};
 use crate::unit::{Orders, Unit, ROUTE_OFFSET};
@@ -9,6 +10,8 @@ use crate::unit_type::{unit_type_byte, HOLDS_OFFSET};
 pub const ROUTE_RECORD_BYTES: usize = 74;
 pub const ROUTE_TABLE_CAPACITY: usize = 12;
 
+/// Where a route record keeps how many stops it has, an unsigned byte.
+pub const STOP_COUNT_OFFSET: u16 = 33;
 /// Where a route record keeps its stops, one after another.
 pub const STOPS_OFFSET: usize = 34;
 pub const STOP_BYTES: usize = 10;
@@ -49,13 +52,17 @@ pub fn set_dest(game: &mut Game, route: i16) {
 /// The original's `set_route`: makes a stop of the current trade route current, without
 /// checking the number.
 pub fn set_route(game: &mut Game, stop: i16) {
+    game.current.route_stop = stop;
+    game.current.route_stop_position = position_of_stop(game, stop);
+}
+
+/// Where a stop of the current route starts, counted as `route_record_position` is.
+fn position_of_stop(game: &Game, stop: i16) -> u16 {
     let stop_within_record =
         (STOPS_OFFSET as u16).wrapping_add(stop.wrapping_mul(STOP_BYTES as i16) as u16);
-    game.current.route_stop = stop;
-    game.current.route_stop_position = game
-        .current
+    game.current
         .route_record_position
-        .wrapping_add(stop_within_record);
+        .wrapping_add(stop_within_record)
 }
 
 const ROUTE_MASK: u8 = 0x0f;
@@ -200,16 +207,18 @@ pub fn set_order(game: &mut Game, order: i16, goods: i16) {
 const NO_ROUTE: i16 = 0;
 const FIRST_STOP: i16 = 0;
 
+fn is_carrier_of_nation_on_turn(game: &Game, unit_index: i16, routine: &str) -> bool {
+    let unit = game.units.records[unit_index as usize];
+    let is_of_nation_on_turn = unit.owner_nation() == game.header.turn_nation() as u8;
+    is_of_nation_on_turn && unit_type_byte(&game.unit_types, unit.kind(), HOLDS_OFFSET, routine) > 0
+}
+
 /// The original's `route_remove`: removes a trade route. Ships and wagon trains of the
 /// nation on turn that follow it are taken off it, the routes after it move down one
 /// place, and the count of routes comes down.
 pub fn route_remove(game: &mut Game, route: i16) {
     for unit_index in 0..game.header.unit_count() {
-        let unit = game.units.records[unit_index as usize];
-        let is_of_nation_on_turn = unit.owner_nation() == game.header.turn_nation() as u8;
-        let is_carrier =
-            unit_type_byte(&game.unit_types, unit.kind(), HOLDS_OFFSET, "route_remove") > 0;
-        if !is_of_nation_on_turn || !is_carrier {
+        if !is_carrier_of_nation_on_turn(game, unit_index, "route_remove") {
             continue;
         }
         let route_of_unit = get_unit_route(&game.units, unit_index);
@@ -240,4 +249,54 @@ fn close_gap_in_routes(game: &mut Game, removed_route: i16) {
         game.routes[route as usize] = game.routes[route as usize + 1];
     }
     game.header.set_trade_route_count(last_route);
+}
+
+/// The original's `kill_dest`: removes a stop from the current trade route. Ships and wagon
+/// trains of the nation on turn that follow the route and are bound for that stop or a
+/// later one are bound for the stop before theirs, the stops after it move down one place,
+/// and the count of stops comes down. Neither the stop nor the count is checked: stops past
+/// the four a route holds are whatever follows them in the table of routes.
+pub fn kill_dest(game: &mut Game, stop: i16) {
+    for unit_index in 0..game.header.unit_count() {
+        let follows_current_route = is_carrier_of_nation_on_turn(game, unit_index, "kill_dest")
+            && get_unit_route(&game.units, unit_index) == game.current.route;
+        if !follows_current_route {
+            continue;
+        }
+        let stop_of_unit = get_unit_dest(&game.units, unit_index);
+        if stop_of_unit >= stop {
+            let stop_before = stop_of_unit.wrapping_sub(1);
+            let new_stop = *max_ptr_1028_e5ff(&FIRST_STOP, &stop_before);
+            set_unit_dest(&mut game.units, unit_index, new_stop);
+        }
+    }
+    close_gap_in_stops(game, stop);
+}
+
+fn stop_count_position(game: &Game) -> i32 {
+    i32::from(
+        game.current
+            .route_record_position
+            .wrapping_add(STOP_COUNT_OFFSET),
+    )
+}
+
+/// The count is read again before every move, as the original reads it: a stop moved to
+/// before the first one lands on the count itself.
+fn close_gap_in_stops(game: &mut Game, removed_stop: i16) {
+    const ROUTINE: &str = "kill_dest";
+
+    let count_position = stop_count_position(game);
+    let mut stop = removed_stop;
+    while i16::from(table_byte(&game.routes, count_position, ROUTINE)) - 1 > stop {
+        let from = i32::from(position_of_stop(game, stop.wrapping_add(1)));
+        let to = i32::from(position_of_stop(game, stop));
+        for offset in 0..STOP_BYTES as i32 {
+            let moved_byte = table_byte(&game.routes, from + offset, ROUTINE);
+            *table_byte_mut(&mut game.routes, to + offset, ROUTINE) = moved_byte;
+        }
+        stop = stop.wrapping_add(1);
+    }
+    let count = table_byte_mut(&mut game.routes, count_position, ROUTINE);
+    *count = count.wrapping_sub(1);
 }

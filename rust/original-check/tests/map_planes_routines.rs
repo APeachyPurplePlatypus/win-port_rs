@@ -39,7 +39,7 @@ use colonization_rules::stack::stack_check;
 use colonization_rules::unit_chain::{move_to_bottom, pick_up_unit};
 use colonization_rules::unit_facts::get_unit_region;
 use colonization_rules::unit_removal::{blow_fake_unit, delete_unit, kill_stack};
-use colonization_rules::village::{create_village, village_bribe};
+use colonization_rules::village::{buy_this, create_village, village_bribe};
 use colonization_rules::voyage::{get_voyage_delay, set_course_for_europe};
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -4125,6 +4125,62 @@ impl BribeCase {
     }
 }
 
+/// Three settlements near one another: an ordinary one, a capital and one of the last
+/// tribe with every flag but the capital's.
+fn bribe_settlements() -> [[u8; BribeCase::SETTLEMENT_BYTES]; BribeCase::SETTLEMENT_COUNT] {
+    const CAPITAL: u8 = 0x04;
+    const SETTLEMENT_OWNER_OFFSET: usize = 2;
+    const SETTLEMENT_FLAGS_OFFSET: usize = 3;
+    const SETTLEMENT_PATTERN_SALT: usize = 337;
+    const SQUARES: [(u8, u8); 3] = [(2, 2), (5, 4), (6, 1)];
+    const OWNERS: [u8; 3] = [4, 7, 11];
+    const FLAGS: [u8; 3] = [0x00, CAPITAL, 0xfb];
+
+    std::array::from_fn(|record| {
+        let mut settlement: [u8; BribeCase::SETTLEMENT_BYTES] = std::array::from_fn(|offset| {
+            pattern_byte(
+                record * BribeCase::SETTLEMENT_BYTES + offset,
+                SETTLEMENT_PATTERN_SALT,
+            )
+        });
+        settlement[PLACE_X_OFFSET] = SQUARES[record].0;
+        settlement[PLACE_Y_OFFSET] = SQUARES[record].1;
+        settlement[SETTLEMENT_OWNER_OFFSET] = OWNERS[record];
+        settlement[SETTLEMENT_FLAGS_OFFSET] = FLAGS[record];
+        settlement
+    })
+}
+
+fn shuffled_bribe_case(shuffler: &mut Shuffler) -> BribeCase {
+    const SETTLEMENTS_ASKED: [i16; 5] = [0, 1, 2, 3, 80];
+    const ANGERS: [i16; 9] = [-3, 0, 24, 25, 49, 50, 74, 75, 100];
+    const LAND_SALES: [u8; 5] = [0, 1, 4, 9, 12];
+    const POPULATIONS: [u8; 7] = [0, 1, 8, 9, 10, 11, 200];
+    const FATHERS: [[u8; 4]; 3] = [[0; 4], [0x04, 0, 0, 0], [0xfb, 0xff, 0xff, 0xff]];
+    const BONUS_RESOURCES: [i16; 4] = [0, 1, 6, 12];
+
+    BribeCase {
+        square: (
+            (shuffler.next() % 10) as i16 - 1,
+            (shuffler.next() % 10) as i16 - 1,
+        ),
+        nation: shuffler.pick(&[0, 1, 2, 3]),
+        settlements: bribe_settlements(),
+        settlement_count: shuffler.pick(&[3, 3, 2]),
+        settlement: shuffler.pick(&SETTLEMENTS_ASKED),
+        turn_nation: shuffler.pick(&[0, 1, 2, 3]),
+        anger: shuffler.pick(&ANGERS),
+        scenery_seed: (shuffler.next() % 48) as i16 - 3,
+        bonus_resource: shuffler.pick(&BONUS_RESOURCES),
+        level: shuffler.pick(&[0, 1, 2, 3]),
+        land_sales: shuffler.pick(&LAND_SALES),
+        difficulty: shuffler.pick(&[0, 1, 2, 3, 4]),
+        control: shuffler.pick(&[0, 1, 2]),
+        population: shuffler.pick(&POPULATIONS),
+        father_bits: shuffler.pick(&FATHERS),
+    }
+}
+
 /// Twenty thousand askings: each power, led by a person or the computer at every level of
 /// difficulty, asks each of three settlements, an ordinary one, a capital and one of
 /// another tribe, and a settlement past those that exist, about squares near and far, with
@@ -4139,67 +4195,16 @@ impl BribeCase {
 #[test]
 fn village_bribe_matches_the_original() {
     const CASE_COUNT: usize = 20_000;
-    const CAPITAL: u8 = 0x04;
-    const SETTLEMENT_OWNER_OFFSET: usize = 2;
-    const SETTLEMENT_FLAGS_OFFSET: usize = 3;
-    const SETTLEMENT_PATTERN_SALT: usize = 337;
-    const SETTLEMENT_SQUARES: [(u8, u8); 3] = [(2, 2), (5, 4), (6, 1)];
-    const SETTLEMENT_OWNERS: [u8; 3] = [4, 7, 11];
-    const SETTLEMENT_FLAGS: [u8; 3] = [0x00, CAPITAL, 0xfb];
-    const SETTLEMENTS_ASKED: [i16; 5] = [0, 1, 2, 3, 80];
-    const ANGERS: [i16; 9] = [-3, 0, 24, 25, 49, 50, 74, 75, 100];
-    const LAND_SALES: [u8; 5] = [0, 1, 4, 9, 12];
-    const POPULATIONS: [u8; 7] = [0, 1, 8, 9, 10, 11, 200];
-    const FATHERS: [[u8; 4]; 3] = [[0; 4], [0x04, 0, 0, 0], [0xfb, 0xff, 0xff, 0xff]];
-    const BONUS_RESOURCES: [i16; 4] = [0, 1, 6, 12];
 
-    let settlements: [[u8; BribeCase::SETTLEMENT_BYTES]; BribeCase::SETTLEMENT_COUNT] =
-        std::array::from_fn(|record| {
-            let mut settlement: [u8; BribeCase::SETTLEMENT_BYTES] = std::array::from_fn(|offset| {
-                pattern_byte(
-                    record * BribeCase::SETTLEMENT_BYTES + offset,
-                    SETTLEMENT_PATTERN_SALT,
-                )
-            });
-            settlement[PLACE_X_OFFSET] = SETTLEMENT_SQUARES[record].0;
-            settlement[PLACE_Y_OFFSET] = SETTLEMENT_SQUARES[record].1;
-            settlement[SETTLEMENT_OWNER_OFFSET] = SETTLEMENT_OWNERS[record];
-            settlement[SETTLEMENT_FLAGS_OFFSET] = SETTLEMENT_FLAGS[record];
-            settlement
-        });
     let mut shuffler = Shuffler(0x1f12_3bb5);
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     for _ in 0..CASE_COUNT {
-        let case = BribeCase {
-            square: (
-                (shuffler.next() % 10) as i16 - 1,
-                (shuffler.next() % 10) as i16 - 1,
-            ),
-            nation: shuffler.pick(&[0, 1, 2, 3]),
-            settlements,
-            settlement_count: shuffler.pick(&[3, 3, 2]),
-            settlement: shuffler.pick(&SETTLEMENTS_ASKED),
-            turn_nation: shuffler.pick(&[0, 1, 2, 3]),
-            anger: shuffler.pick(&ANGERS),
-            scenery_seed: (shuffler.next() % 48) as i16 - 3,
-            bonus_resource: shuffler.pick(&BONUS_RESOURCES),
-            level: shuffler.pick(&[0, 1, 2, 3]),
-            land_sales: shuffler.pick(&LAND_SALES),
-            difficulty: shuffler.pick(&[0, 1, 2, 3, 4]),
-            control: shuffler.pick(&[0, 1, 2]),
-            population: shuffler.pick(&POPULATIONS),
-            father_bits: shuffler.pick(&FATHERS),
-        };
+        let case = shuffled_bribe_case(&mut shuffler);
         oracle_input.extend(case.oracle_input());
         let mut game = case.game();
-        let price = village_bribe(
-            &mut game,
-            case.settlement,
-            case.nation,
-            case.square.0,
-            case.square.1,
-        );
+        let (x, y) = case.square;
+        let price = village_bribe(&mut game, case.settlement, case.nation, x, y);
         extend_with_i16s(
             &mut ported_results,
             &[
@@ -4210,4 +4215,61 @@ fn village_bribe_matches_the_original() {
         );
     }
     assert_matches_original("village_bribe", &oracle_input, &ported_results);
+}
+
+/// Twenty thousand offers, over the cases of `village_bribe`: by nations with no gold, with
+/// the price, with one piece less than the price and half as much again, with exactly that,
+/// with plenty and with the most a power holds; two in three led by the computer.
+///
+/// Left out: what `village_bribe` leaves out.
+#[test]
+fn buy_this_matches_the_original() {
+    const CASE_COUNT: usize = 20_000;
+    const NATION_GOLD_OFFSET: usize = 42;
+    const TRIBE_LAND_SALES_OFFSET: usize = 5;
+    const PLENTY: i32 = 30_000;
+    const MOST_GOLD: i32 = 999_999;
+
+    let mut shuffler = Shuffler(0x7a3c_91d5);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for _ in 0..CASE_COUNT {
+        let case = BribeCase {
+            control: shuffler.pick(&[1, 0, 2]),
+            ..shuffled_bribe_case(&mut shuffler)
+        };
+        let (x, y) = case.square;
+        let price = i32::from(village_bribe(
+            &mut case.game(),
+            case.settlement,
+            case.nation,
+            x,
+            y,
+        ));
+        let price_and_half_again = price + (price >> 1);
+        let gold = shuffler.pick(&[
+            0,
+            price,
+            price_and_half_again - 1,
+            price_and_half_again,
+            PLENTY,
+            MOST_GOLD,
+        ]);
+        oracle_input.extend(case.oracle_input());
+        oracle_input.extend(gold.to_le_bytes());
+
+        let mut game = case.game();
+        let nation = case.nation as usize;
+        game.nations[nation].0[NATION_GOLD_OFFSET..][..4].copy_from_slice(&gold.to_le_bytes());
+        let is_bought = buy_this(&mut game, case.settlement, case.nation, x, y);
+        ported_results.push(u8::from(is_bought));
+        ported_results.extend(&game.nations[nation].0[NATION_GOLD_OFFSET..][..4]);
+        ported_results.extend(
+            game.tribes
+                .iter()
+                .map(|tribe| tribe.0[TRIBE_LAND_SALES_OFFSET]),
+        );
+        ported_results.extend(&game.map.features[..SMALL_MAP_BYTES]);
+    }
+    assert_matches_original("buy_this", &oracle_input, &ported_results);
 }

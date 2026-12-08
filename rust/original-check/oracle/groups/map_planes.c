@@ -1450,6 +1450,7 @@ static void run_compute_colony_yield_cases(void)
 }
 
 extern int village_bribe(int settlement, int nation, int x, int y);
+extern int buy_this(int kind, int nation, int x, int y);
 
 #define BRIBE_SETTLEMENT_COUNT 3
 #define BRIBE_TRIBE_COUNT 8
@@ -1485,40 +1486,72 @@ struct bribe_case {
  *       level and land sold, the difficulty, who controls the nation, its population (one
  *       byte each), its founding fathers (four bytes) and one byte not used
  * answer: the routine's result, the settlement and the tribe made current (16-bit each) */
+static int read_bribe_case(struct surroundings_case *surroundings, struct bribe_case *given)
+{
+    int nation;
+    int index;
+
+    if (!(read_surroundings_case(surroundings) && read_exactly(given, sizeof *given)))
+        return 0;
+    nation = surroundings->arguments[2];
+    fill_with_pattern(g_tribes, BRIBE_TRIBE_COUNT * sizeof(Tribe), BRIBE_TRIBE_PATTERN_SALT);
+    for (index = 0; index < BRIBE_TRIBE_COUNT; index++) {
+        g_tribes[index].level = (given->level + index) % BRIBE_LEVEL_COUNT;
+        g_tribes[index].count = given->land_sales + index;
+        g_tribes[index].anger[given->turn_nation] = given->anger + index * BRIBE_ANGER_STEP;
+    }
+    for (index = 0; index < BRIBE_SETTLEMENT_COUNT; index++)
+        g_settlements[index] = given->settlements[index];
+    g_game.settlement_count = given->settlement_count;
+    g_game.turn_nation = given->turn_nation;
+    g_game.difficulty = given->difficulty;
+    g_nation_text[nation].control = given->control;
+    g_nation_population[nation] = given->population;
+    __builtin_memcpy(g_nations[nation].father_bits, given->father_bits, FATHER_BYTES);
+    g_scenery_seed = given->scenery_seed;
+    for (index = 0; index < TERRAIN_BONUS_COUNT; index++)
+        g_terrain_bonus[index] = given->bonus_resource;
+    g_cur_settlement = NOT_SET;
+    g_cur_settlement_rec = &g_settlements[SETTLEMENT_RECORD_BEFORE];
+    g_cur_tribe = TRIBE_BEFORE;
+    g_cur_tribe_rec = &g_tribes[TRIBE_BEFORE];
+    return 1;
+}
+
 static void run_village_bribe_cases(void)
 {
     struct surroundings_case surroundings;
     struct bribe_case given;
+
+    while (read_bribe_case(&surroundings, &given)) {
+        write_i16(village_bribe(given.settlement, surroundings.arguments[2],
+                                surroundings.arguments[0], surroundings.arguments[1]));
+        write_i16(g_cur_settlement_rec - g_settlements);
+        write_i16(g_cur_tribe);
+    }
+}
+
+/* case: a bribe case, as for village_bribe, then the nation's gold (32-bit)
+ * answer: the routine's result (one byte), the nation's gold (32-bit), the land each tribe
+ *         has sold (one byte each), then the small map's features */
+static void run_buy_this_cases(void)
+{
+    struct surroundings_case surroundings;
+    struct bribe_case given;
+    i32 gold;
     int nation;
     int index;
 
-    while (read_surroundings_case(&surroundings) && read_exactly(&given, sizeof given)) {
+    while (read_bribe_case(&surroundings, &given) && read_exactly(&gold, sizeof gold)) {
         nation = surroundings.arguments[2];
-        fill_with_pattern(g_tribes, BRIBE_TRIBE_COUNT * sizeof(Tribe), BRIBE_TRIBE_PATTERN_SALT);
-        for (index = 0; index < BRIBE_TRIBE_COUNT; index++) {
-            g_tribes[index].level = (given.level + index) % BRIBE_LEVEL_COUNT;
-            g_tribes[index].count = given.land_sales + index;
-            g_tribes[index].anger[given.turn_nation] = given.anger + index * BRIBE_ANGER_STEP;
-        }
-        for (index = 0; index < BRIBE_SETTLEMENT_COUNT; index++)
-            g_settlements[index] = given.settlements[index];
-        g_game.settlement_count = given.settlement_count;
-        g_game.turn_nation = given.turn_nation;
-        g_game.difficulty = given.difficulty;
-        g_nation_text[nation].control = given.control;
-        g_nation_population[nation] = given.population;
-        __builtin_memcpy(g_nations[nation].father_bits, given.father_bits, FATHER_BYTES);
-        g_scenery_seed = given.scenery_seed;
-        for (index = 0; index < TERRAIN_BONUS_COUNT; index++)
-            g_terrain_bonus[index] = given.bonus_resource;
-        g_cur_settlement = NOT_SET;
-        g_cur_settlement_rec = &g_settlements[SETTLEMENT_RECORD_BEFORE];
-        g_cur_tribe = TRIBE_BEFORE;
-        g_cur_tribe_rec = &g_tribes[TRIBE_BEFORE];
-        write_i16(village_bribe(given.settlement, nation, surroundings.arguments[0],
-                                surroundings.arguments[1]));
-        write_i16(g_cur_settlement_rec - g_settlements);
-        write_i16(g_cur_tribe);
+        g_nations[nation].gold = gold;
+        write_truth(buy_this(given.settlement, nation, surroundings.arguments[0],
+                             surroundings.arguments[1]));
+        gold = g_nations[nation].gold;
+        write_exactly(&gold, sizeof gold);
+        for (index = 0; index < BRIBE_TRIBE_COUNT; index++)
+            write_exactly(&g_tribes[index].count, 1);
+        write_exactly(planes[1], SMALL_MAP_BYTES);
     }
 }
 
@@ -1849,6 +1882,7 @@ const struct oracle_runner map_planes_runners[] = {
     { "compute_yield", run_compute_yield_cases },
     { "compute_colony_yield", run_compute_colony_yield_cases },
     { "village_bribe", run_village_bribe_cases },
+    { "buy_this", run_buy_this_cases },
     { "get_valid_square_2", run_get_valid_square_2_cases },
     { "square_ok", run_square_ok_cases },
     { "scan_for_one_terrain", run_scan_for_one_terrain_cases },
