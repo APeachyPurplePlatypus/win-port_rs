@@ -1,0 +1,358 @@
+//! The sizes of what the game draws with and on: fonts, drawing ports and pictures.
+
+use crate::screen_area::Rect;
+
+/// A font the game writes with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Font {
+    pub height: i16,
+}
+
+/// A surface the game draws on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Port {
+    pub width: i16,
+    pub height: i16,
+}
+
+/// A picture: the bounds it was cut from, and the area of it that is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sprite {
+    pub bounds: Rect,
+    pub area: Rect,
+}
+
+impl Sprite {
+    fn width(&self) -> i16 {
+        self.area.right.wrapping_sub(self.area.left)
+    }
+
+    fn height(&self) -> i16 {
+        self.area.bottom.wrapping_sub(self.area.top)
+    }
+}
+
+/// The original's `font_height_1010_e73d`: how tall a font's lines are.
+pub fn font_height_1010_e73d(font: &Font) -> i16 {
+    font.height
+}
+
+/// The original's `font_height_1038_8739`: how tall a font's lines are.
+pub fn font_height_1038_8739(font: &Font) -> i16 {
+    font.height
+}
+
+/// The original's `font_height_1040_44cf`: how tall a font's lines are.
+pub fn font_height_1040_44cf(font: &Font) -> i16 {
+    font.height
+}
+
+/// The original's `font_height_1040_a8c4`: how tall a font's lines are.
+pub fn font_height_1040_a8c4(font: &Font) -> i16 {
+    font.height
+}
+
+/// The original's `font_height_1050_9106`: how tall a font's lines are.
+pub fn font_height_1050_9106(font: &Font) -> i16 {
+    font.height
+}
+
+/// The original's `font_height_1058_be4f`: how tall a font's lines are.
+pub fn font_height_1058_be4f(font: &Font) -> i16 {
+    font.height
+}
+
+/// The original's `font_height_1060_695e`: how tall a font's lines are.
+pub fn font_height_1060_695e(font: &Font) -> i16 {
+    font.height
+}
+
+/// The original's `port_width_1008_d707`: how wide a drawing port is.
+pub fn port_width_1008_d707(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1008_daf2`: how wide a drawing port is.
+pub fn port_width_1008_daf2(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1010_2a67`: how wide a drawing port is.
+pub fn port_width_1010_2a67(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1010_2ba0`: how wide a drawing port is.
+pub fn port_width_1010_2ba0(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1010_e3a8`: how wide a drawing port is.
+pub fn port_width_1010_e3a8(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1010_ebd4`: how wide a drawing port is.
+pub fn port_width_1010_ebd4(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1030_e93a`: how wide a drawing port is.
+pub fn port_width_1030_e93a(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1030_eee8`: how wide a drawing port is.
+pub fn port_width_1030_eee8(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1040_abae`: how wide a drawing port is.
+pub fn port_width_1040_abae(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1048_d4f6`: how wide a drawing port is.
+pub fn port_width_1048_d4f6(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1048_d853`: how wide a drawing port is.
+pub fn port_width_1048_d853(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1050_8b8a`: how wide a drawing port is.
+pub fn port_width_1050_8b8a(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1050_922e`: how wide a drawing port is.
+pub fn port_width_1050_922e(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1058_bcfb`: how wide a drawing port is.
+pub fn port_width_1058_bcfb(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1058_be8e`: how wide a drawing port is.
+pub fn port_width_1058_be8e(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1060_65ca`: how wide a drawing port is.
+pub fn port_width_1060_65ca(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1060_6886`: how wide a drawing port is.
+pub fn port_width_1060_6886(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1060_86c9`: how wide a drawing port is.
+pub fn port_width_1060_86c9(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1060_ab1f`: how wide a drawing port is.
+pub fn port_width_1060_ab1f(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1060_aef6`: how wide a drawing port is.
+pub fn port_width_1060_aef6(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1068_df51`: how wide a drawing port is.
+pub fn port_width_1068_df51(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_width_1068_e517`: how wide a drawing port is.
+pub fn port_width_1068_e517(port: &Port) -> i16 {
+    port.width
+}
+
+/// The original's `port_height_1008_d720`: how tall a drawing port is.
+pub fn port_height_1008_d720(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1008_db11`: how tall a drawing port is.
+pub fn port_height_1008_db11(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1010_2a80`: how tall a drawing port is.
+pub fn port_height_1010_2a80(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1010_e3c7`: how tall a drawing port is.
+pub fn port_height_1010_e3c7(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1010_ebed`: how tall a drawing port is.
+pub fn port_height_1010_ebed(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1030_e959`: how tall a drawing port is.
+pub fn port_height_1030_e959(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1030_ef01`: how tall a drawing port is.
+pub fn port_height_1030_ef01(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1040_abc7`: how tall a drawing port is.
+pub fn port_height_1040_abc7(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1048_d7c5`: how tall a drawing port is.
+pub fn port_height_1048_d7c5(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1048_d86c`: how tall a drawing port is.
+pub fn port_height_1048_d86c(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1050_8ba9`: how tall a drawing port is.
+pub fn port_height_1050_8ba9(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1050_9247`: how tall a drawing port is.
+pub fn port_height_1050_9247(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1058_bd14`: how tall a drawing port is.
+pub fn port_height_1058_bd14(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1058_c045`: how tall a drawing port is.
+pub fn port_height_1058_c045(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1060_65e3`: how tall a drawing port is.
+pub fn port_height_1060_65e3(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1060_699d`: how tall a drawing port is.
+pub fn port_height_1060_699d(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1060_86e2`: how tall a drawing port is.
+pub fn port_height_1060_86e2(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1060_ab38`: how tall a drawing port is.
+pub fn port_height_1060_ab38(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1060_af15`: how tall a drawing port is.
+pub fn port_height_1060_af15(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1068_9886`: how tall a drawing port is.
+pub fn port_height_1068_9886(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1068_df70`: how tall a drawing port is.
+pub fn port_height_1068_df70(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `port_height_1068_e530`: how tall a drawing port is.
+pub fn port_height_1068_e530(port: &Port) -> i16 {
+    port.height
+}
+
+/// The original's `sprite_width_1010_e60f`: how wide the drawn area of a picture is.
+pub fn sprite_width_1010_e60f(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_width_1038_86f0`: how wide the drawn area of a picture is.
+pub fn sprite_width_1038_86f0(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_width_1048_e0ee`: how wide the drawn area of a picture is.
+pub fn sprite_width_1048_e0ee(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_width_1050_83f9`: how wide the drawn area of a picture is.
+pub fn sprite_width_1050_83f9(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_width_1058_c203`: how wide the drawn area of a picture is.
+pub fn sprite_width_1058_c203(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_width_1060_60c4`: how wide the drawn area of a picture is.
+pub fn sprite_width_1060_60c4(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_width_1060_881f`: how wide the drawn area of a picture is.
+pub fn sprite_width_1060_881f(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_width_1060_aad9`: how wide the drawn area of a picture is.
+pub fn sprite_width_1060_aad9(sprite: &Sprite) -> i16 {
+    sprite.width()
+}
+
+/// The original's `sprite_height_1010_e681`: how tall the drawn area of a picture is.
+pub fn sprite_height_1010_e681(sprite: &Sprite) -> i16 {
+    sprite.height()
+}
+
+/// The original's `sprite_height_1038_8752`: how tall the drawn area of a picture is.
+pub fn sprite_height_1038_8752(sprite: &Sprite) -> i16 {
+    sprite.height()
+}
+
+/// The original's `sprite_height_1058_c24c`: how tall the drawn area of a picture is.
+pub fn sprite_height_1058_c24c(sprite: &Sprite) -> i16 {
+    sprite.height()
+}
+
+/// The original's `sprite_height_1060_69bc`: how tall the drawn area of a picture is.
+pub fn sprite_height_1060_69bc(sprite: &Sprite) -> i16 {
+    sprite.height()
+}
+
+/// The original's `sprite_height_1060_8842`: how tall the drawn area of a picture is.
+pub fn sprite_height_1060_8842(sprite: &Sprite) -> i16 {
+    sprite.height()
+}
+
+/// The original's `sprite_height_1060_aafc`: how tall the drawn area of a picture is.
+pub fn sprite_height_1060_aafc(sprite: &Sprite) -> i16 {
+    sprite.height()
+}
