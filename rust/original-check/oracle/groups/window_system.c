@@ -1388,6 +1388,126 @@ static void run_GamePrefs_Default_cases(void)
     }
 }
 
+extern void ColChild_ExtractSprite(ColChild *child);
+
+/* case:   nothing is read of it (one byte)
+ * answer: the width and height of the child window's pictures afterwards, and how many
+ *         bytes of the child window changed (16-bit each) */
+static void run_ColChild_ExtractSprite_cases(void)
+{
+    static char child_bytes[SCREEN_OBJECT_BYTES];
+    ColChild *child = (ColChild *)child_bytes;
+    char unread;
+    int position;
+    int changed;
+
+    while (read_exactly(&unread, 1)) {
+        __builtin_memset(child_bytes, UNTOUCHED_BYTE, sizeof child_bytes);
+        ColChild_ExtractSprite(child);
+        changed = 0;
+        for (position = 0; position < (int)sizeof child_bytes; position++)
+            changed += child_bytes[position] != UNTOUCHED_BYTE;
+        write_i16(child->tile_w);
+        write_i16(child->tile_h);
+        write_i16(changed);
+    }
+}
+
+#define ORDER_COUNT 17
+__attribute__((weak)) unsigned char g_order_flags[ORDER_COUNT];
+static MainWin orders_window;
+
+extern void MainWin_MenuReleaseOrders(MainWin *window);
+extern void MainWin_RightMouseClick(int x, int y);
+
+/* Before each case the orders' flags hold their pattern.
+ * case:   the handle of the main window's menu (16-bit)
+ * answer: the orders' flags afterwards (one byte each), how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_MainWin_MenuReleaseOrders_cases(void)
+{
+    i16 handle;
+
+    while (read_exactly(&handle, sizeof handle)) {
+        fill_with_pattern(&orders_window, sizeof orders_window, 73);
+        fill_with_pattern(g_order_flags, sizeof g_order_flags, 74);
+        orders_window.menu.hmenu = handle;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        MainWin_MenuReleaseOrders(&orders_window);
+        write_exactly(g_order_flags, sizeof g_order_flags);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* The main window's event is handled.
+ * case:   the main window's window (32-bit); the handle of its menu, the menu the system
+ *         gives as opening from it, and where the click was, across and down (16-bit each)
+ * answer: how many calls were made on the system (one byte) and the calls */
+static void run_MainWin_RightMouseClick_cases(void)
+{
+    struct {
+        far_ref window;
+        i16 handle;
+        i16 submenu;
+        i16 click[2];
+    } __attribute__((packed)) click_given;
+
+    while (read_exactly(&click_given, sizeof click_given)) {
+        fill_with_pattern(&orders_window, sizeof orders_window, 75);
+        ((Screen *)&orders_window)->win = (void *)click_given.window;
+        orders_window.menu.hmenu = click_given.handle;
+        given.system_answer = (far_ref)(u16)click_given.submenu;
+        g_current_window = &orders_window;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        MainWin_RightMouseClick(click_given.click[0], click_given.click[1]);
+        g_current_window = 0;
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+__attribute__((weak)) void *g_colony_window_ptr;
+__attribute__((weak)) int g_colony_ctl_visible;
+extern void ColonyWin_TimerProc(void);
+
+/* Where the colony screen keeps the button that blinks is found by hiding it in a screen
+ * whose every 16-bit place holds its own number: the handle the system is given says
+ * which place the button's handle is at.
+ * case:   whether the button is shown beforehand, and the handle of its own window
+ *         (16-bit each)
+ * answer: whether the button is shown afterwards (16-bit), how many calls were made on
+ *         the system (one byte) and the calls */
+static void run_ColonyWin_TimerProc_cases(void)
+{
+    static i16 screen_places[SCREEN_OBJECT_BYTES / 2];
+    i16 timer_given[2];
+    int place;
+    int handle_place;
+
+    for (place = 0; place < SCREEN_OBJECT_BYTES / 2; place++)
+        screen_places[place] = place;
+    g_colony_window_ptr = screen_places;
+    g_colony_ctl_visible = 1;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    ColonyWin_TimerProc();
+    handle_place = noted[0].numbers[0];
+    while (read_exactly(timer_given, sizeof timer_given)) {
+        __builtin_memset(screen_places, UNTOUCHED_BYTE, sizeof screen_places);
+        screen_places[handle_place] = timer_given[1];
+        g_colony_ctl_visible = timer_given[0];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ColonyWin_TimerProc();
+        write_i16(g_colony_ctl_visible);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 extern void ColChild_ResizeCWin(ColChild *child, int width, int height);
 
 /* case:   as for win_clamp_client_size, then the handle of the title button's own window
@@ -3320,6 +3440,10 @@ const struct oracle_runner window_system_runners[] = {
     { "MainWin_OnMove", run_MainWin_OnMove_cases },
     { "MainWin_OnSize", run_MainWin_OnSize_cases },
     { "GamePrefs_Default", run_GamePrefs_Default_cases },
+    { "ColChild_ExtractSprite", run_ColChild_ExtractSprite_cases },
+    { "MainWin_MenuReleaseOrders", run_MainWin_MenuReleaseOrders_cases },
+    { "MainWin_RightMouseClick", run_MainWin_RightMouseClick_cases },
+    { "ColonyWin_TimerProc", run_ColonyWin_TimerProc_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

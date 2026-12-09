@@ -37,6 +37,7 @@ use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
 use crate::native_trade::VillagePrices;
+use crate::orders_menu::ORDER_COUNT;
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
 use crate::production_row::ProductionRow;
 use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
@@ -299,6 +300,10 @@ pub struct Game {
     /// Whether the player has sent the closing pictures away.
     pub is_closing_dismissed: bool,
     pub is_game_disc_in_drive: bool,
+    /// Not nought while the button that blinks on the colony screen is shown.
+    pub colony_control_visible: i16,
+    /// For each order on the orders menu, not nought while the order may be given.
+    pub order_flags: [u8; ORDER_COUNT],
     /// Where the player left each window.
     pub prefs: GamePrefs,
     /// Whether a disc that is not the game's own was found in the drive and played from.
@@ -478,6 +483,8 @@ impl Game {
             is_about_done: false,
             is_closing_dismissed: false,
             is_game_disc_in_drive: false,
+            colony_control_visible: 0,
+            order_flags: [0; ORDER_COUNT],
             prefs: GamePrefs::EMPTY,
             is_other_disc_in_drive: false,
             is_europe_screen_open: false,

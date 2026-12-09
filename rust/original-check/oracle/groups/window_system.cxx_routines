@@ -43,3 +43,5 @@ SetDifficulty_DrawIt
 SetNations_DrawIt
 ColChild_MinButton
 ColChild_OnMove
+MainWin_RightMouseClick
+ColonyWin_TimerProc

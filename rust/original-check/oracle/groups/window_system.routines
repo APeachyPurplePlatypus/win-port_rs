@@ -286,6 +286,8 @@ ColChild_ResizeCWin
 MainWin_OnMove
 MainWin_OnSize
 GamePrefs_Default
+ColChild_ExtractSprite
+MainWin_MenuReleaseOrders
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit
