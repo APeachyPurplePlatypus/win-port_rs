@@ -7,7 +7,7 @@
 
 use colonization_rules::child_window::{OwnMessage, OWN_MESSAGE_BYTES};
 use colonization_rules::current::{set_colony, set_europe};
-use colonization_rules::drawing::Port;
+use colonization_rules::drawing::{Font, Port};
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
 use colonization_rules::host::Drawing;
@@ -162,6 +162,22 @@ impl Drawing for NotedCopies {
         self.bytes.extend(area_bytes(source));
         self.bytes.extend(area_bytes(destination));
         self.calls_made += 1;
+    }
+
+    fn set_text_color(&mut self, _: u8) {
+        panic!("no routine checked here sets the colour of text");
+    }
+
+    fn draw_text(&mut self, _: &Port, _: &Font, _: &[u8], _: i16, _: i16, _: i16) {
+        panic!("no routine checked here writes text");
+    }
+
+    fn fill_area(&mut self, _: &Port, _: &Rect, _: i16) {
+        panic!("no routine checked here fills an area");
+    }
+
+    fn draw_line(&mut self, _: &Port, _: &Rect) {
+        panic!("no routine checked here draws a line");
     }
 }
 

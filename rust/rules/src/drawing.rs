@@ -11,6 +11,30 @@ pub struct Font {
     pub height: i16,
 }
 
+impl Font {
+    pub const UNLOADED: Font = Font {
+        handle: 0,
+        height: 0,
+    };
+}
+
+/// The fonts the game keeps loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fonts {
+    pub small: Font,
+    pub heading: Font,
+    pub report: Font,
+}
+
+impl Fonts {
+    /// The fonts as they are before the game loads them.
+    pub const UNLOADED: Fonts = Fonts {
+        small: Font::UNLOADED,
+        heading: Font::UNLOADED,
+        report: Font::UNLOADED,
+    };
+}
+
 /// A surface the game draws on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Port {

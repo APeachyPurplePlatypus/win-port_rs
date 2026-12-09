@@ -26,6 +26,11 @@ pub struct Popup {
     pub vertical_padding: i16,
     /// The room between a popup's buttons.
     pub horizontal_gap: i16,
+    /// The colour the popup's text is drawn in.
+    pub text_color: i16,
+    /// The colour drawn in instead of the text's when one is asked for.
+    pub alternate_color: i16,
+    pub highlight_color: i16,
     pub result: i16,
     /// How wide the widest label of a box for typing in is.
     pub label_width: i16,

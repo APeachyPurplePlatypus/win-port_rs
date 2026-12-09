@@ -72,7 +72,10 @@ fn cdcontrol_win_on_ok_click_matches_the_original() {
     for button in [0i16, 0x65] {
         oracle_input.extend(button.to_le_bytes());
 
-        let mut window = CdControlWindow { done: UNTOUCHED };
+        let mut window = CdControlWindow {
+            done: UNTOUCHED,
+            ..CdControlWindow::default()
+        };
         cdcontrol_win_on_ok_click(&game_handling_the_dialogs_event(), &mut window);
         let numbers = [window.done, UNTOUCHED];
         ported_results.extend(changed_bytes(numbers).to_le_bytes());

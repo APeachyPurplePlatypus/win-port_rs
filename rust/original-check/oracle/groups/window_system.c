@@ -10,11 +10,12 @@
 #include "oracle_support.h"
 #include "classes.h"
 #include "records.h"
+#include "misc.h"
 
 typedef unsigned int far_ref;
 
 #define TITLE_BYTES 16
-#define NOTED_CALLS 17
+#define NOTED_CALLS 36
 #define LISTED_WINDOWS 8
 #define FIRST_LISTED_WINDOW 300
 
@@ -82,6 +83,10 @@ enum system_call {
     INSERT_MENU_ITEM_NEXT_ID,
     TRACK_POPUP_MENU,
     SCROLL_BAR_RANGE,
+    SET_TEXT_COLOR,
+    DRAW_TEXT,
+    FILL_AREA,
+    DRAW_LINE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1743,6 +1748,225 @@ static void run_Popup_set_heap_cases(void)
     }
 }
 
+
+/* What is drawn on a port is noted, not drawn. */
+__attribute__((weak)) unsigned char TextColor(unsigned char colour)
+{
+    note_call(SET_TEXT_COLOR, 0)->numbers[0] = colour;
+    return 0;
+}
+
+/* Noted for the port's surface: where, and how aligned; the text's first letters; and as
+ * the 32-bit number the font's handle below a sum over all the text's bytes, each times
+ * its place counted from one. */
+__attribute__((weak)) void GRPort_String(GRPort *port, unsigned *font_given, const char *text,
+                                         int x, int y, int align)
+{
+    struct noted_call *note = note_call(DRAW_TEXT, port->win);
+    unsigned short sum = 0;
+    int position;
+
+    for (position = 0; text[position] != 0; position++)
+        sum = (unsigned short)(sum + (unsigned char)text[position] * (position + 1));
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note->numbers[2] = align;
+    note->long_number = ((far_ref)sum << 16) | (unsigned short)((Font *)font_given)->hfont;
+    note_text(note, text);
+}
+
+__attribute__((weak)) void GRPort_FillColor(GRPort *port, RECT *area, int color)
+{
+    struct noted_call *note = note_call(FILL_AREA, port->win);
+
+    note->numbers[0] = color;
+    note_area(note, area);
+}
+
+/* Noted for the port's surface, with the line's two ends as an area's corners. */
+__attribute__((weak)) void GRPort_DrawLine(GRPort *port, short x1, short y1, short x2, short y2)
+{
+    struct noted_call *note = note_call(DRAW_LINE, port->win);
+
+    note->has_area = 1;
+    note->edges[0] = x1;
+    note->edges[1] = y1;
+    note->edges[2] = x2;
+    note->edges[3] = y2;
+}
+
+/* The fonts the routines checked here write with. */
+__attribute__((weak)) Font g_font_small;
+__attribute__((weak)) Font g_heading_font;
+__attribute__((weak)) Font g_report_font;
+
+static i16 music_time_known;
+static i16 music_minutes;
+static i16 music_seconds;
+
+__attribute__((weak)) int MSGetCDInfo(int *minutes, int *seconds, int *tracks)
+{
+    (void)tracks;
+    if (!music_time_known)
+        return 0;
+    *minutes = music_minutes;
+    *seconds = music_seconds;
+    return 1;
+}
+
+#define STORED_TEXTS 64
+#define BYTES_PER_STORED_TEXT 3
+#define LETTERS 26
+
+/* Text number n is two letters, a capital that goes round the alphabet with n and a small
+ * one that counts the rounds. */
+static void store_two_letter_texts(void)
+{
+    static char pool[STORED_TEXTS * BYTES_PER_STORED_TEXT];
+    int number;
+
+    for (number = 0; number < STORED_TEXTS; number++) {
+        pool[number * BYTES_PER_STORED_TEXT] = (char)('A' + number % LETTERS);
+        pool[number * BYTES_PER_STORED_TEXT + 1] = (char)('a' + number / LETTERS);
+        pool[number * BYTES_PER_STORED_TEXT + 2] = 0;
+    }
+    g_text_pool.ptr = pool;
+    g_text_count = STORED_TEXTS;
+}
+
+#define DRAWN_NUMBERS 6
+
+/* A window that is drawn on is SCREEN_OBJECT_BYTES bytes, more than any takes, holding
+ * UNTOUCHED_BYTE wherever a case puts nothing. The small font has the case's handle, the
+ * heading font the next and the report font the one after. Power 2 is current beforehand.
+ * case:   the window object's window and the surface of its port (32-bit each); the port's
+ *         width; the four edges of the window's inside; DRAWN_NUMBERS numbers for the
+ *         routine, said at each runner; the font's handle and height; the colour boxes
+ *         are filled with; what the system says a text's length is, and how much more for
+ *         each letter; whether the music's time is known, and its minutes and seconds
+ *         (16-bit unless said)
+ * answer: the power that is current (16-bit); how many calls were made on the system (one
+ *         byte) and the calls */
+struct drawn_case {
+    far_ref window;
+    far_ref surface;
+    i16 port_width;
+    i16 inside[4];
+    i16 numbers[DRAWN_NUMBERS];
+    i16 font_handle;
+    i16 font_height;
+    i16 fill_color;
+    i16 text_length;
+    i16 letter_width;
+    i16 time_known;
+    i16 minutes;
+    i16 seconds;
+} __attribute__((packed));
+
+static struct drawn_case drawn;
+static char drawn_window[SCREEN_OBJECT_BYTES];
+
+static void run_drawn_cases(void (*draw)(void))
+{
+    ColChild *child = (ColChild *)drawn_window;
+    GRPort *port = (GRPort *)drawn_window;
+
+    store_two_letter_texts();
+    while (read_exactly(&drawn, sizeof drawn)) {
+        __builtin_memset(drawn_window, UNTOUCHED_BYTE, sizeof drawn_window);
+        child->rect.left = drawn.inside[0];
+        child->rect.top = drawn.inside[1];
+        child->rect.right = drawn.inside[2];
+        child->rect.bottom = drawn.inside[3];
+        port->win = (void *)drawn.surface;
+        port->w = drawn.port_width;
+        ((DialogWin *)(drawn_window + PORT_DIALOG_BASE))->win = (void *)drawn.window;
+        g_font_small.hfont = drawn.font_handle;
+        g_font_small.height = drawn.font_height;
+        g_heading_font.hfont = drawn.font_handle + 1;
+        g_heading_font.height = drawn.font_height;
+        g_report_font.hfont = drawn.font_handle + 2;
+        g_report_font.height = drawn.font_height;
+        g_draw_color = (unsigned char)drawn.fill_color;
+        given.system_answer = (far_ref)drawn.text_length;
+        width_of_a_letter = drawn.letter_width;
+        music_time_known = drawn.time_known;
+        music_minutes = drawn.minutes;
+        music_seconds = drawn.seconds;
+        set_europe(2);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        draw();
+        write_i16(g_cur_nation);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    width_of_a_letter = 0;
+}
+
+/* numbers: the count, where it is written, across and down, its colour, and whether it is
+ * written on a box. The font is the small one. */
+static void draw_PutLabel(void)
+{
+    PutLabel((GRPort *)drawn_window, &g_font_small, drawn.numbers[0], drawn.numbers[1],
+             drawn.numbers[2], drawn.numbers[3], drawn.numbers[4]);
+}
+static void run_PutLabel_cases(void) { run_drawn_cases(draw_PutLabel); }
+
+/* numbers: the track being played. */
+static void draw_CDControlWin_DrawTrack(void)
+{
+    ((CDControlWin *)drawn_window)->track = drawn.numbers[0];
+    CDControlWin_DrawTrack((CDControlWin *)drawn_window);
+}
+static void run_CDControlWin_DrawTrack_cases(void) { run_drawn_cases(draw_CDControlWin_DrawTrack); }
+
+static void draw_CDControlWin_DrawTime(void) { CDControlWin_DrawTime((CDControlWin *)drawn_window); }
+static void run_CDControlWin_DrawTime_cases(void) { run_drawn_cases(draw_CDControlWin_DrawTime); }
+
+/* numbers: the number of the text that is the title. */
+static void draw_ReportWin_ColonyReportTop(void)
+{
+    g_misc_words[MISC_COLONY_ADVISOR_REPORT] = drawn.numbers[0];
+    ReportWin_ColonyReportTop((ReportWin *)drawn_window);
+}
+static void run_ReportWin_ColonyReportTop_cases(void)
+{
+    run_drawn_cases(draw_ReportWin_ColonyReportTop);
+}
+
+/* numbers: the numbers of the texts that are the title and the four headings, then the
+ * power the report is about. */
+static void draw_ReportWin_ShipReportTop(void)
+{
+    g_misc_words[MISC_NAVAL_ADVISOR_REPORT] = drawn.numbers[0];
+    g_misc_words[MISC_SHIP] = drawn.numbers[1];
+    g_misc_words[MISC_CARGO] = drawn.numbers[2];
+    g_misc_words[MISC_LOCATION] = drawn.numbers[3];
+    g_misc_words[MISC_DESTINATION] = drawn.numbers[4];
+    ReportWin_ShipReportTop((ReportWin *)drawn_window, drawn.numbers[5]);
+}
+static void run_ReportWin_ShipReportTop_cases(void) { run_drawn_cases(draw_ReportWin_ShipReportTop); }
+
+/* numbers: the kind of entry the window lists. */
+static void draw_PediaWin_DrawTitle(void)
+{
+    ((PediaWin *)drawn_window)->kind = drawn.numbers[0];
+    PediaWin_DrawTitle((PediaWin *)drawn_window);
+}
+static void run_PediaWin_DrawTitle_cases(void) { run_drawn_cases(draw_PediaWin_DrawTitle); }
+
+/* numbers: the popup's three colours, its text's, its other and its highlight; then the
+ * two things asked for. */
+static void draw_Popup_do_colors(void)
+{
+    __builtin_memset(&popup, 0, sizeof popup);
+    popup.text_color = drawn.numbers[0];
+    popup.f94 = drawn.numbers[1];
+    popup.hilite_color = drawn.numbers[2];
+    Popup_do_colors(&popup, drawn.numbers[3], drawn.numbers[4]);
+}
+static void run_Popup_do_colors_cases(void) { run_drawn_cases(draw_Popup_do_colors); }
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -2294,6 +2518,13 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_Close", run_EuropeWin_Close_cases },
     { "ColonyWin_Close", run_ColonyWin_Close_cases },
     { "win_clamp_client_size", run_win_clamp_client_size_cases },
+    { "PutLabel", run_PutLabel_cases },
+    { "CDControlWin_DrawTrack", run_CDControlWin_DrawTrack_cases },
+    { "CDControlWin_DrawTime", run_CDControlWin_DrawTime_cases },
+    { "ReportWin_ColonyReportTop", run_ReportWin_ColonyReportTop_cases },
+    { "ReportWin_ShipReportTop", run_ReportWin_ShipReportTop_cases },
+    { "PediaWin_DrawTitle", run_PediaWin_DrawTitle_cases },
+    { "Popup_do_colors", run_Popup_do_colors_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

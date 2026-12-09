@@ -20,6 +20,8 @@ pub struct ChoiceDialog {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CdControlWindow {
     pub done: i16,
+    /// The number of the track being played.
+    pub track: i16,
 }
 
 fn refuse_without_event_window(game: &Game, routine: &str) {
