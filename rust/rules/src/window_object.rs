@@ -1,13 +1,15 @@
 //! What the game's window objects keep besides which window they are: the colours they
 //! draw with, the sizes they may be dragged to, and the routines they call.
 
+use crate::control::{ctl_move, range_is_at_least, Control};
 use crate::drawing::{port_height_1048_d7c5, port_width_1048_d4f6, Port};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::host::{Handlers, WindowSystem};
 use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b, Rect};
 use crate::window_ref::{
-    get_win_1008_e4e5, get_win_1038_e372, get_win_1048_e6d0, get_win_1060_ab6e, EventWindow, Screen,
+    get_win_1008_e4e5, get_win_1038_e372, get_win_1048_e6d0, get_win_1060_ab6e, ColorTable,
+    EventWindow, Screen,
 };
 use crate::window_system::{
     scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d, submenu_of_1038_e55f,
@@ -267,10 +269,6 @@ pub fn get_w_77a(window: &ReportWindow) -> i16 {
     window.kind
 }
 
-fn range_is_at_least((least, greatest): (i16, i16), page: i16) -> bool {
-    greatest.wrapping_sub(least) >= page
-}
-
 /// The original's `set_hpage`: sets how far a click beside the thumb of the window's
 /// horizontal scroll bar scrolls, unless that is further than the bar's whole range.
 pub fn set_hpage(
@@ -408,6 +406,67 @@ pub fn win_clamp_client_size(
         within_track_bounds(width, least_width, greatest_width),
         within_track_bounds(height, least_height, greatest_height),
     );
+}
+
+/// The original's `win_set_cursor_1060_6275`: keeps a pointer for the mouse to show over a
+/// window object's window; `now` not nought shows it at once.
+pub fn win_set_cursor_1060_6275(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    cursor: &Cursor,
+    now: i16,
+) {
+    system.keep_cursor(screen.window, cursor.handle, now);
+}
+
+/// The original's `win_select_palette_1060_b07f`: has a window object's window draw with
+/// the palette of a set of colours.
+pub fn win_select_palette_1060_b07f(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    colors: &ColorTable,
+) {
+    system.select_palette(screen.window, colors.palette);
+}
+
+/// How much wider and higher than its inside a child window is.
+const CHILD_FRAME_WIDTH: i16 = 0x14;
+const CHILD_FRAME_HEIGHT: i16 = 0x2a;
+/// How far left of the window's right edge its title button starts.
+const TITLE_BUTTON_WIDTH: i16 = 0x20;
+const TITLE_BUTTON_TOP: i16 = 0;
+/// Where the inside of a child window starts, and how far it ends from the right and the
+/// bottom.
+const CHILD_INSIDE_LEFT: i16 = 0xa;
+const CHILD_INSIDE_TOP: i16 = 0x20;
+const CHILD_INSIDE_MARGIN: i16 = 0xa;
+
+/// The original's `ColChild_ResizeCWin`: resizes a child window to hold an inside of the
+/// size asked for, and moves its title button to its new right edge.
+pub fn col_child_resize_cwin(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    window: &EventWindow,
+    child: &mut ChildWindow,
+    title_button: &Control,
+    inside_width: i16,
+    inside_height: i16,
+) {
+    let width = inside_width.wrapping_add(CHILD_FRAME_WIDTH);
+    let height = inside_height.wrapping_add(CHILD_FRAME_HEIGHT);
+    ctl_move(
+        system,
+        title_button,
+        width.wrapping_sub(TITLE_BUTTON_WIDTH),
+        TITLE_BUTTON_TOP,
+    );
+    child.rect = Rect {
+        left: CHILD_INSIDE_LEFT,
+        top: CHILD_INSIDE_TOP,
+        right: width.wrapping_sub(CHILD_INSIDE_MARGIN),
+        bottom: height.wrapping_sub(CHILD_INSIDE_MARGIN),
+    };
+    win_clamp_client_size(system, screen, window, width, height);
 }
 
 /// The menu a popup opens from where no place is asked for.

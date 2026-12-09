@@ -1,6 +1,8 @@
 //! Which group of tunes the game's music plays from.
 
 use crate::game::Game;
+use crate::host::CdPlayer;
+use crate::random::rand_range;
 
 /// The original's `set_mood`: changes the group of tunes at once, without waiting for the
 /// tune that is playing to end.
@@ -52,4 +54,28 @@ pub fn load_tray(game: &mut Game) {
 /// The original's `soundQueue`: whether the game's own disc was noted to be in the drive.
 pub fn sound_queue(game: &Game) -> i16 {
     i16::from(game.is_game_disc_in_drive)
+}
+
+/// What the player answers for the tracks of a disc when it cannot say.
+const NO_TRACK_COUNT: i16 = -1;
+/// A disc with one track holds no music.
+const DISC_WITHOUT_MUSIC: i16 = 1;
+const GAME_DISC_TRACK_COUNT: i16 = 0x1b;
+const FIRST_TRACK: i16 = 1;
+
+/// The original's `PlayRandomTrack`: notes whether the disc in the drive is the game's
+/// own, which has 27 tracks, and plays a track picked at random from any other disc that
+/// has music. The player is given the low byte of the track's number.
+pub fn play_random_track(game: &mut Game, cd: &mut impl CdPlayer) {
+    let track_count = cd.cd_track_count();
+    game.is_game_disc_in_drive = track_count == GAME_DISC_TRACK_COUNT;
+    if matches!(
+        track_count,
+        NO_TRACK_COUNT | DISC_WITHOUT_MUSIC | GAME_DISC_TRACK_COUNT
+    ) {
+        return;
+    }
+    let track = rand_range(&mut game.random, FIRST_TRACK, track_count);
+    cd.play_cd_track(track as u8);
+    game.is_other_disc_in_drive = true;
 }

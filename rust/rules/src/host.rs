@@ -128,6 +128,13 @@ pub trait WindowSystem {
     /// Keeps a pointer for the mouse to show over a window and shows it now, unless the
     /// pointer is none.
     fn set_window_cursor(&mut self, window: WindowRef, cursor: i16);
+    /// Keeps a pointer for the mouse to show over a window, unless the pointer is none;
+    /// `now` not nought shows it at once.
+    fn keep_cursor(&mut self, window: WindowRef, cursor: i16, now: i16);
+    /// Has a window draw with a palette, where the screen draws through one.
+    fn select_palette(&mut self, window: WindowRef, palette: u16);
+    /// Sets how many letters an edit box that is a control takes.
+    fn set_edit_limit(&mut self, control_window: i16, limit: i16);
     /// How high the inside of a window is.
     fn client_height(&mut self, window: WindowRef) -> i16;
     /// How wide the inside of a window is.
@@ -201,6 +208,10 @@ pub trait CdPlayer {
     /// How far into the track the player is, in minutes and seconds, or nothing when it
     /// cannot say.
     fn cd_time(&mut self) -> Option<(i16, i16)>;
+    /// How many tracks the disc in the drive has, or -1 when the player cannot say.
+    fn cd_track_count(&mut self) -> i16;
+    /// Plays a track of the disc in the drive; 1 when it started and 0 when it did not.
+    fn play_cd_track(&mut self, track: u8) -> i32;
 }
 
 /// The files the game reads and writes, as the original's own file calls reach them.

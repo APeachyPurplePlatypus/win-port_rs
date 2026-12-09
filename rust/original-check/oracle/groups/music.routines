@@ -3,3 +3,4 @@ music_set_next_group
 music_by_number
 LoadTray
 soundQueue
+PlayRandomTrack

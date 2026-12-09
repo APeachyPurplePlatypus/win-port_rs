@@ -24,6 +24,13 @@ pub struct Screen {
     pub disabled: i8,
 }
 
+/// The colours a window object draws with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColorTable {
+    /// The handle of the system's palette of these colours.
+    pub palette: u16,
+}
+
 /// The part of a window object that takes events.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EventWindow {

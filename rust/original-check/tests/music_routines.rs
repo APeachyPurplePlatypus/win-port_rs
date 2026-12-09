@@ -1,9 +1,11 @@
 //! The routines that choose what music plays give the same results as the original ones.
 
 use colonization_rules::game::Game;
+use colonization_rules::host::CdPlayer;
 use colonization_rules::music::{
-    load_tray, music_by_number, music_set_next_group, set_mood, sound_queue,
+    load_tray, music_by_number, music_set_next_group, play_random_track, set_mood, sound_queue,
 };
+use colonization_rules::random::RandomGenerator;
 use original_check::assert_matches_original;
 
 /// Every 16-bit mood, set over a mood that differs from it. Nothing is left out: the
@@ -81,4 +83,73 @@ fn load_tray_matches_the_original() {
 #[test]
 fn sound_queue_matches_the_original() {
     assert_game_disc_routines_match("soundQueue");
+}
+
+/// A player that counts a given number of tracks and notes what it is asked to play.
+struct NotingPlayer {
+    track_count: i16,
+    tracks_played: Vec<i16>,
+}
+
+impl CdPlayer for NotingPlayer {
+    fn cd_time(&mut self) -> Option<(i16, i16)> {
+        panic!("PlayRandomTrack does not ask how far the track is")
+    }
+
+    fn cd_track_count(&mut self) -> i16 {
+        self.track_count
+    }
+
+    fn play_cd_track(&mut self, track: u8) -> i32 {
+        self.tracks_played.push(i16::from(track));
+        1
+    }
+}
+
+/// Every count of tracks from below none to past the game's own 27, some longer discs and
+/// the longest a 16-bit number counts, whose tracks pass what the player's one byte holds; each with four states of the generator and with
+/// each of the two notes down and up beforehand.
+#[test]
+fn play_random_track_matches_the_original() {
+    const GENERATOR_STATES: [u32; 4] = [0, 1, 0x1234_5678, 0xffff_ffff];
+    const LONGER_DISCS: [i16; 4] = [99, 255, 1000, i16::MAX];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for track_count in (-3..=60).chain(LONGER_DISCS) {
+        for state in GENERATOR_STATES {
+            for notes in 0..4 {
+                let was_game_disc = notes & 1 != 0;
+                let was_other_disc = notes & 2 != 0;
+                oracle_input.extend(state.to_le_bytes());
+                for number in [
+                    track_count,
+                    i16::from(was_game_disc),
+                    i16::from(was_other_disc),
+                ] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+
+                let mut game = Game::blank();
+                game.random = RandomGenerator { state };
+                game.is_game_disc_in_drive = was_game_disc;
+                game.is_other_disc_in_drive = was_other_disc;
+                let mut player = NotingPlayer {
+                    track_count,
+                    tracks_played: Vec::new(),
+                };
+                play_random_track(&mut game, &mut player);
+                for number in [
+                    i16::from(game.is_game_disc_in_drive),
+                    i16::from(game.is_other_disc_in_drive),
+                    player.tracks_played.len() as i16,
+                    player.tracks_played.last().copied().unwrap_or(0),
+                ] {
+                    ported_results.extend(number.to_le_bytes());
+                }
+                ported_results.extend(game.random.state.to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original("PlayRandomTrack", &oracle_input, &ported_results);
 }

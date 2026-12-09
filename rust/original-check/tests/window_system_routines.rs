@@ -4,7 +4,8 @@
 
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
-    ctl_get_scroll_range, ctl_move, msset_sbvalue, Button, Control, ScrollBar,
+    ctl_get_scroll_range, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page, Button, Control,
+    ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::dialog_buttons::CdControlWindow;
@@ -24,8 +25,8 @@ use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
     map_win_show_map_all, map_win_update_terrain, map_win_update_terrain_all, map_win_zoom_in,
-    map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region, MapWindowObject,
-    MapWindowParts, MAP_WINDOW_OBJECT,
+    map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region, update_terrain,
+    MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
@@ -47,14 +48,15 @@ use colonization_rules::screen_windows::{
 use colonization_rules::text::TextPool;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
-    cursor_load, eventwin_set_menu, menu_init, menu_insert_1048_e260, menu_insert_auto,
-    port_release_capture, port_set_capture, set_hpage, set_vpage, track_popup_submenu,
-    track_popup_submenu_1038_e2b5, win_clamp_client_size, win_client_height_1048_e5aa,
-    win_client_width_1048_e585, win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar,
-    win_redraw_menu_bar_1008_d7b3, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
-    ChildWindow, Cursor, DialogWindow, GameWindow, Menu,
+    col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init, menu_insert_1048_e260,
+    menu_insert_auto, port_release_capture, port_set_capture, set_hpage, set_vpage,
+    track_popup_submenu, track_popup_submenu_1038_e2b5, win_clamp_client_size,
+    win_client_height_1048_e5aa, win_client_width_1048_e585, win_minimize_of,
+    win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
+    win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
+    win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu,
 };
-use colonization_rules::window_ref::{EventWindow, Screen, WindowRef};
+use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
 use original_check::assert_matches_original;
 
@@ -138,6 +140,9 @@ enum SystemCall {
     CopyOntoPort,
     DrawRect,
     FrameInfoRect,
+    KeepCursor,
+    SelectPalette,
+    SetEditLimit,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -447,6 +452,18 @@ impl WindowSystem for NotingSystem {
         self.note(SystemCall::SetWindowCursor, window).numbers[0] = cursor;
     }
 
+    fn keep_cursor(&mut self, window: WindowRef, cursor: i16, now: i16) {
+        self.note(SystemCall::KeepCursor, window).numbers = [cursor, now, 0];
+    }
+
+    fn select_palette(&mut self, window: WindowRef, palette: u16) {
+        self.note(SystemCall::SelectPalette, window).numbers[0] = palette as i16;
+    }
+
+    fn set_edit_limit(&mut self, control_window: i16, limit: i16) {
+        self.note(SystemCall::SetEditLimit, WindowRef::NONE).numbers = [control_window, limit, 0];
+    }
+
     fn client_height(&mut self, window: WindowRef) -> i16 {
         self.note(SystemCall::ClientHeight, window);
         self.answer as i16
@@ -587,6 +604,14 @@ impl Drawing for NotingSystem {
 impl CdPlayer for NotingSystem {
     fn cd_time(&mut self) -> Option<(i16, i16)> {
         self.music_time
+    }
+
+    fn cd_track_count(&mut self) -> i16 {
+        panic!("no routine compared here counts the disc's tracks")
+    }
+
+    fn play_cd_track(&mut self, _track: u8) -> i32 {
+        panic!("no routine compared here plays a track")
     }
 }
 
@@ -1590,6 +1615,62 @@ fn the_scroll_page_routines_match_the_original() {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`.
+const BAR_PLACE_BEFORE: i16 = 0x1234;
+
+/// Scroll bars with no range, a range forwards and a range backwards, and pages shorter
+/// than each range, as long, and longer.
+///
+/// Left out: ranges longer than 16 bits hold, which the oracle's wider `int` would not
+/// wrap as the original's does.
+#[test]
+fn set_bar_page_matches_the_original() {
+    const HANDLES: [i16; 2] = [0x0456, -3];
+    const RANGES: [(i16, i16); 5] = [(0, 0), (0, 10), (5, 4), (-10, 10), (100, -100)];
+    const PAGES: [i16; 10] = [-201, -200, -1, 0, 1, 9, 10, 11, 20, 21];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in HANDLES {
+        for range in RANGES {
+            for page in PAGES {
+                for number in [handle, range.0, range.1, page] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+
+                let mut system = NotingSystem {
+                    calls: Vec::new(),
+                    answer: 0,
+                    letter_width: 0,
+                    desktop: DESKTOPS[0],
+                    pair: range,
+                    music_time: None,
+                };
+                let control = Control {
+                    system_window: handle,
+                    ..Control::default()
+                };
+                let mut bar = ScrollBar {
+                    page: PAGE_BEFORE,
+                    place: BAR_PLACE_BEFORE,
+                    ..ScrollBar::default()
+                };
+                set_bar_page(&mut system, &control, &mut bar, page);
+                ported_results.extend(bar.page.to_le_bytes());
+                ported_results.extend(bar.place.to_le_bytes());
+                ported_results.push(system.calls.len() as u8);
+                let mut noted_bytes = Vec::new();
+                for noted in system.calls.iter().take(NOTED_CALLS) {
+                    extend_with_noted_call(&mut noted_bytes, noted);
+                }
+                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                ported_results.extend(noted_bytes);
+            }
+        }
+    }
+    assert_matches_original("set_bar_page", &oracle_input, &ported_results);
+}
+
 /// What a closing routine changed in its screen: the number the screen shows, of two bytes.
 const CHANGED_SCREEN_BYTES: i16 = 2;
 /// Matches `oracle/groups/window_system.c`: the two bytes that hold what a screen shows
@@ -1818,6 +1899,90 @@ fn win_clamp_client_size_matches_the_original() {
         }
     }
     assert_matches_original("win_clamp_client_size", &oracle_input, &ported_results);
+}
+
+/// As for `win_clamp_client_size`, with insides that the frame's width and height take
+/// below, between and above the bounds, and two handles for the title button.
+///
+/// Left out: insides within 0x2a of the greatest number 16 bits hold, whose sum with the
+/// frame wraps in the original and not in the oracle's wider `int`.
+#[test]
+fn col_child_resize_cwin_matches_the_original() {
+    const BOUNDS: [([i16; 2], [i16; 2]); 4] = [
+        ([100, 60], [640, 480]),
+        ([0, 0], [0, 0]),
+        ([300, 200], [250, 150]),
+        ([-20, -10], [50, 40]),
+    ];
+    const SIZES: [i16; 9] = [-50, -42, -20, 0, 58, 80, 230, 460, 700];
+    const BUTTON_HANDLES: [i16; 2] = [0x0321, -7];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, (least, greatest)) in BOUNDS.into_iter().enumerate() {
+        for width in SIZES {
+            for height in SIZES {
+                let window = cycled(&WINDOWS, variant);
+                let button_handle = cycled(&BUTTON_HANDLES, variant);
+                oracle_input.extend(window.to_le_bytes());
+                for number in [
+                    least[0],
+                    least[1],
+                    greatest[0],
+                    greatest[1],
+                    width,
+                    height,
+                    button_handle,
+                ] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+
+                let mut system = NotingSystem {
+                    calls: Vec::new(),
+                    answer: 0,
+                    letter_width: 0,
+                    desktop: DESKTOPS[0],
+                    pair: (0, 0),
+                    music_time: None,
+                };
+                let screen = Screen {
+                    window: WindowRef(window),
+                    color_table: FarPointer::NONE,
+                    disabled: 0,
+                };
+                let event_window = EventWindow {
+                    min_track_width: least[0],
+                    min_track_height: least[1],
+                    max_track_width: greatest[0],
+                    max_track_height: greatest[1],
+                    ..EventWindow::default()
+                };
+                let title_button = Control {
+                    system_window: button_handle,
+                    ..Control::default()
+                };
+                let mut child = ChildWindow::default();
+                col_child_resize_cwin(
+                    &mut system,
+                    &screen,
+                    &event_window,
+                    &mut child,
+                    &title_button,
+                    width,
+                    height,
+                );
+                extend_with_edges(&mut ported_results, child.rect);
+                ported_results.push(system.calls.len() as u8);
+                let mut noted_bytes = Vec::new();
+                for noted in system.calls.iter().take(NOTED_CALLS) {
+                    extend_with_noted_call(&mut noted_bytes, noted);
+                }
+                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                ported_results.extend(noted_bytes);
+            }
+        }
+    }
+    assert_matches_original("ColChild_ResizeCWin", &oracle_input, &ported_results);
 }
 
 /// Clicks a screen's OK button.
@@ -3726,6 +3891,32 @@ fn map_win_update_terrain_all_matches_the_original() {
     });
 }
 
+/// As for `MapWin_UpdateTerrain_all`, with the game's own map window as the window.
+#[test]
+fn update_terrain_matches_the_original() {
+    const FRAMES: [[i16; 4]; 4] = [
+        [5, 5, 5, 50],
+        [10, 10, 3, 50],
+        [10, 10, 30, 10],
+        FRAME_AT_THE_FAR_RIGHT,
+    ];
+
+    let mut cases = drawn_windows().to_vec();
+    for inside in FRAMES {
+        cases.push(DrawnCase {
+            inside,
+            ..DrawnCase::PLAIN
+        });
+    }
+    assert_drawn_as_the_original("UpdateTerrain", &cases, |case, game, system| {
+        game.map_backdrop = picture_port_of(case);
+        game.map_window.port = case.port();
+        game.map_window.child = case.frame();
+        update_terrain(game, system);
+        NO_NUMBERS
+    });
+}
+
 /// Each zoom the map window takes, the one at which a square has no size and one past the
 /// most zoomed in; squares at, right of and below, and left of and above the first one
 /// shown, and one far from it.
@@ -4248,7 +4439,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 220] = [
+const THUNKS: [(&str, Thunk); 223] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -5189,6 +5380,25 @@ const THUNKS: [(&str, Thunk); 220] = [
             given.numbers[1],
             given.numbers[2],
         );
+        nothing()
+    }),
+    ("win_set_cursor_1060_6275", |system, objects, given| {
+        let cursor = Cursor {
+            handle: given.numbers[0],
+            ..Cursor::default()
+        };
+        win_set_cursor_1060_6275(system, &objects.screen, &cursor, given.numbers[1]);
+        nothing()
+    }),
+    ("win_select_palette_1060_b07f", |system, objects, given| {
+        let colors = ColorTable {
+            palette: given.numbers[0] as u16,
+        };
+        win_select_palette_1060_b07f(system, &objects.screen, &colors);
+        nothing()
+    }),
+    ("MSSetEBLimit", |system, objects, given| {
+        msset_eblimit(system, &objects.control, given.numbers[0]);
         nothing()
     }),
     ("ctl_get_scroll_range", |system, objects, _| {
