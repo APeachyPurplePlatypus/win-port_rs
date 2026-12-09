@@ -26,6 +26,7 @@ pub mod colony_production;
 pub mod colony_yield;
 pub mod combat_strength;
 pub mod construction;
+pub mod construction_menu;
 pub mod control;
 pub mod control_chain;
 pub mod control_look;

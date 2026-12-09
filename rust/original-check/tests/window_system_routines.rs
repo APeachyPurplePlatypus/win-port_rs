@@ -4,6 +4,8 @@
 
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
+use colonization_rules::colony_facts::get_production_cost;
+use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
     msset_eblimit, msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control,
@@ -4534,8 +4536,8 @@ fn run_script(script: &Script) -> Popup {
 }
 
 /// The popup after the script, and the answer's bytes for it.
-fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
-    let mut system = NotingSystem {
+fn script_system(script: &Script) -> NotingSystem {
+    NotingSystem {
         calls: Vec::new(),
         answer: script.answer,
         letter_width: script.letter_width,
@@ -4546,19 +4548,12 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
         window_size: None,
         memory_locks: 0,
         files: NotedFileCalls::default(),
-    };
-    let font = Font {
-        handle: 0,
-        height: 0,
-    };
-    let mut popup = scripted_popup(script);
-    let mut bytes = Vec::new();
-    for step in 0..SCRIPT_STEPS {
-        let given_by_step = script.steps.get(step).map_or([0; 4], |&step| {
-            run_step(&mut system, &mut popup, &font, step)
-        });
-        bytes.extend(given_by_step);
     }
+}
+
+/// The popup as the oracle's `write_scripted_popup` writes it.
+fn scripted_popup_answer(popup: &Popup) -> Vec<u8> {
+    let mut bytes = Vec::new();
     for place in [
         popup.title,
         popup.chosen_item,
@@ -4596,6 +4591,24 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
             .as_ref()
             .expect("a scripted popup has a block"),
     );
+    bytes
+}
+
+fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
+    let mut system = script_system(script);
+    let font = Font {
+        handle: 0,
+        height: 0,
+    };
+    let mut popup = scripted_popup(script);
+    let mut bytes = Vec::new();
+    for step in 0..SCRIPT_STEPS {
+        let given_by_step = script.steps.get(step).map_or([0; 4], |&step| {
+            run_step(&mut system, &mut popup, &font, step)
+        });
+        bytes.extend(given_by_step);
+    }
+    bytes.extend(scripted_popup_answer(&popup));
     (popup, bytes)
 }
 
@@ -8102,4 +8115,145 @@ fn an_overlay_past_the_last_is_refused() {
     game.seam_block = Some(seams);
     game.map_drawing.overlay_position = SQUARE_SEAMS_START;
     draw_tile_with_overlays(&game, &mut case.system(), 0);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CONSTRUCTION_COLONIES: usize = 4;
+const FIRST_UNIT_NAME_TEXT: i16 = 40;
+const CONSTRUCTION_BUILDING_SALT: usize = 211;
+const CONSTRUCTION_UNIT_TYPE_SALT: usize = 223;
+const CONSTRUCTION_COLONY_SALT: usize = 227;
+const NO_PRODUCTION_TITLE: usize = 5;
+const MISC_NOTHING_WORD: usize = 32;
+const MISC_COMPLETE_WORD: usize = 127;
+const TOOLS_GOODS: usize = 14;
+const HAMMERS_GOODS: usize = 16;
+const CONSTRUCTION_ITEMS: usize = 4;
+const SMALL_FIRST_LETTER: u8 = b'q';
+
+/// Fills each record's bytes with the pattern the oracle gives the whole table.
+fn fill_records_with_pattern<const BYTES: usize>(records: &mut [[u8; BYTES]], salt: usize) {
+    for (index, record) in records.iter_mut().enumerate() {
+        for (byte, value) in record.iter_mut().enumerate() {
+            *value = pattern_byte(index * BYTES + byte, salt);
+        }
+    }
+}
+
+/// A colony screen showing `colony`, which has put in `hammers`, and adding `items` in turn.
+struct ConstructionCase {
+    colony: i16,
+    hammers: i16,
+    items: [i16; CONSTRUCTION_ITEMS],
+}
+
+impl ConstructionCase {
+    fn game(&self) -> Game {
+        use colonization_rules::colony::HAMMERS_OFFSET;
+
+        let mut game = DrawnCase::PLAIN.game();
+        let mut buildings: Vec<_> = game.buildings.iter().map(|building| building.0).collect();
+        fill_records_with_pattern(&mut buildings, CONSTRUCTION_BUILDING_SALT);
+        for (number, (building, bytes)) in game.buildings.iter_mut().zip(buildings).enumerate() {
+            building.0 = bytes;
+            building.0[0..2].copy_from_slice(&(number as i16).to_le_bytes());
+        }
+        let mut unit_types: Vec<_> = game.unit_types.iter().map(|kind| kind.0).collect();
+        fill_records_with_pattern(&mut unit_types, CONSTRUCTION_UNIT_TYPE_SALT);
+        for (number, (unit_type, bytes)) in game.unit_types.iter_mut().zip(unit_types).enumerate() {
+            unit_type.0 = bytes;
+            let name = FIRST_UNIT_NAME_TEXT + number as i16;
+            unit_type.0[0..2].copy_from_slice(&name.to_le_bytes());
+        }
+        let pool = game
+            .text_pool
+            .heap
+            .memory
+            .as_mut()
+            .expect("the texts are stored");
+        pool[0] = SMALL_FIRST_LETTER;
+        game.data_words.colony_titles[NO_PRODUCTION_TITLE] = 1;
+        game.misc_words[MISC_COMPLETE_WORD] = 2;
+        game.misc_words[MISC_NOTHING_WORD] = 3;
+        game.goods_name_words[TOOLS_GOODS] = 4;
+        game.goods_name_words[HAMMERS_GOODS] = 5;
+        let mut colonies: Vec<_> = game.colonies[..CONSTRUCTION_COLONIES]
+            .iter()
+            .map(|colony| colony.0)
+            .collect();
+        fill_records_with_pattern(&mut colonies, CONSTRUCTION_COLONY_SALT);
+        for (colony, bytes) in game.colonies.iter_mut().zip(colonies) {
+            colony.0 = bytes;
+        }
+        let shown = self.colony as usize;
+        game.colonies[shown].0[HAMMERS_OFFSET..HAMMERS_OFFSET + 2]
+            .copy_from_slice(&self.hammers.to_le_bytes());
+        game.current.colony_requested = self.colony;
+        game
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        extend_with_script(&mut bytes, &Script::of(&[]));
+        for number in [self.colony, self.hammers].iter().chain(&self.items) {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn stays_within_16_bits(&self) -> bool {
+        let game = self.game();
+        self.items.iter().all(|item| {
+            let cost = i32::from(get_production_cost(&game, *item).hammers);
+            i16::try_from(cost - i32::from(self.hammers)).is_ok()
+        })
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let script = Script::of(&[]);
+        let mut system = script_system(&script);
+        let mut popup = scripted_popup(&script);
+        let game = self.game();
+        let colony_window = ColonyWindow {
+            colony: self.colony,
+        };
+        for item in self.items {
+            colony_win_build_list_add(&game, &mut system, &colony_window, &mut popup, item);
+        }
+        scripted_popup_answer(&popup)
+    }
+}
+
+/// Every construction item and those on each side of them, in each colony, with no hammers
+/// put in, some, more than any item costs, and fewer than none.
+///
+/// Left out: cases where an item's cost less the hammers put in leaves 16 bits, which the
+/// oracle's 32-bit int works out differently from the original's.
+#[test]
+fn colony_win_build_list_add_matches_the_original() {
+    const ITEMS: std::ops::RangeInclusive<i16> = -2..=50;
+    const HAMMERS_PUT_IN: [i16; 4] = [0, 40, i16::MAX, -300];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let items: Vec<i16> = ITEMS.collect();
+    for colony in 0..CONSTRUCTION_COLONIES as i16 {
+        for hammers in HAMMERS_PUT_IN {
+            for chunk in items.chunks(CONSTRUCTION_ITEMS) {
+                let mut case_items = [-1; CONSTRUCTION_ITEMS];
+                case_items[..chunk.len()].copy_from_slice(chunk);
+                let case = ConstructionCase {
+                    colony,
+                    hammers,
+                    items: case_items,
+                };
+                if !case.stays_within_16_bits() {
+                    continue;
+                }
+                oracle_input.extend(case.oracle_input());
+                ported_results.extend(case.ported_answer());
+            }
+        }
+    }
+    assert_matches_original("ColonyWin_build_list_add", &oracle_input, &ported_results);
 }

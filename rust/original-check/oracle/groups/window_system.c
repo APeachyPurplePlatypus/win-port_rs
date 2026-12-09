@@ -3085,16 +3085,46 @@ static void write_place(const void *pointer)
     write_exactly(&held, sizeof held);
 }
 
-/* answer: what each step gave (32-bit each); the places of the popup's title, chosen item,
- *         first item, last item, first line, first box and extra buttons' labels (32-bit
- *         each); its flags, counts of lines, boxes, items and extra buttons, the list's
- *         width, height and rows, and the widths of items, labels and boxes (16-bit
- *         each); how much of the block is handed out and left (16-bit each); the block */
+/* Writes the places of the popup's title, chosen item, first item, last item, first line,
+ * first box and extra buttons' labels (32-bit each); its flags, counts of lines, boxes,
+ * items and extra buttons, the list's width, height and rows, and the widths of items,
+ * labels and boxes (16-bit each); how much of the block is handed out and left (16-bit
+ * each); the block. */
+static void write_scripted_popup(void)
+{
+    int button;
+
+    write_place(popup.title);
+    write_place(popup.sel_item);
+    write_place(popup.items);
+    write_place(popup.last_item);
+    write_place(popup.lines);
+    write_place(popup.edit_items);
+    for (button = 0; button < EXTRA_BUTTON_LIMIT; button++)
+        write_place(popup.extra_labels[button]);
+    write_i16(popup.flags);
+    write_i16(popup.n_lines);
+    write_i16(popup.n_edits);
+    write_i16(popup.n_items);
+    write_i16(popup.n_extra);
+    write_i16(popup.list_w);
+    write_i16(popup.list_h);
+    write_i16(popup.list_rows);
+    write_i16(popup.item_w);
+    write_i16(popup.label_w);
+    write_i16(popup.edit_w);
+    write_i16(popup.arena.used);
+    write_i16(popup.arena.avail);
+    hold_places_in_the_block();
+    write_exactly(arena_block, sizeof arena_block);
+}
+
+/* answer: what each step gave (32-bit each), then the popup as write_scripted_popup writes
+ *         it */
 static void run_popup_script_cases(void)
 {
     struct popup_script script;
     int step;
-    int button;
 
     while (read_popup_script(&script)) {
         for (step = 0; step < SCRIPT_STEPS; step++) {
@@ -3102,29 +3132,7 @@ static void run_popup_script_cases(void)
 
             write_exactly(&given_by_step, sizeof given_by_step);
         }
-        write_place(popup.title);
-        write_place(popup.sel_item);
-        write_place(popup.items);
-        write_place(popup.last_item);
-        write_place(popup.lines);
-        write_place(popup.edit_items);
-        for (button = 0; button < EXTRA_BUTTON_LIMIT; button++)
-            write_place(popup.extra_labels[button]);
-        write_i16(popup.flags);
-        write_i16(popup.n_lines);
-        write_i16(popup.n_edits);
-        write_i16(popup.n_items);
-        write_i16(popup.n_extra);
-        write_i16(popup.list_w);
-        write_i16(popup.list_h);
-        write_i16(popup.list_rows);
-        write_i16(popup.item_w);
-        write_i16(popup.label_w);
-        write_i16(popup.edit_w);
-        write_i16(popup.arena.used);
-        write_i16(popup.arena.avail);
-        hold_places_in_the_block();
-        write_exactly(arena_block, sizeof arena_block);
+        write_scripted_popup();
         width_of_a_letter = 0;
     }
 }
@@ -3693,6 +3701,86 @@ static void draw_draw_tile_with_overlays(void)
 static void run_draw_tile_with_overlays_cases(void)
 {
     run_drawn_cases(draw_draw_tile_with_overlays);
+}
+
+/* ColonyWin_build_list_add
+ * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
+ * each building is named by the stored text of its number and each unit type by the one
+ * FIRST_UNIT_NAME_TEXT past its number. The first stored text starts with
+ * SMALL_FIRST_LETTER, so that one name starts with a small letter. The words of building
+ * nothing, of a building complete, of nothing, of tools and of hammers are the stored texts
+ * 1 to 5. The colony the screen shows is current and has put in the case's hammers.
+ * case: a popup script whose steps are not run, then the colony, its hammers and
+ *       CONSTRUCTION_ITEMS items to add in turn (16-bit each)
+ * answer: the popup as write_scripted_popup writes it */
+#define CONSTRUCTION_ITEMS 4
+#define CONSTRUCTION_COLONIES 4
+#define CONSTRUCTION_BUILDINGS 42
+#define CONSTRUCTION_UNIT_TYPES 24
+#define FIRST_UNIT_NAME_TEXT 40
+#define CONSTRUCTION_BUILDING_SALT 211
+#define CONSTRUCTION_UNIT_TYPE_SALT 223
+#define CONSTRUCTION_COLONY_SALT 227
+#define COLONY_SCREEN_BYTES 2580
+#define COLONY_SCREEN_COLONY_OFFSET 2578
+#define NO_PRODUCTION_TITLE 5
+#define MISC_NOTHING_WORD 32
+#define MISC_COMPLETE_WORD 127
+#define TOOLS_GOODS 14
+#define HAMMERS_GOODS 16
+#define SMALL_FIRST_LETTER 'q'
+
+extern void ColonyWin_build_list_add(void *colony_screen, Popup *popup, int item);
+
+struct construction_items {
+    i16 colony;
+    i16 hammers;
+    i16 items[CONSTRUCTION_ITEMS];
+};
+
+static char shown_colony_screen[COLONY_SCREEN_BYTES];
+
+static void set_up_construction(const struct construction_items *construction)
+{
+    int number;
+
+    fill_with_pattern(g_buildings, CONSTRUCTION_BUILDINGS * sizeof(BuildingRec),
+                      CONSTRUCTION_BUILDING_SALT);
+    for (number = 0; number < CONSTRUCTION_BUILDINGS; number++)
+        g_buildings[number].name = number;
+    fill_with_pattern(g_unit_types, CONSTRUCTION_UNIT_TYPES * sizeof(UnitType),
+                      CONSTRUCTION_UNIT_TYPE_SALT);
+    for (number = 0; number < CONSTRUCTION_UNIT_TYPES; number++)
+        g_unit_types[number].name = FIRST_UNIT_NAME_TEXT + number;
+    ((char *)g_text_pool.ptr)[0] = SMALL_FIRST_LETTER;
+    g_ctitle_word[NO_PRODUCTION_TITLE] = 1;
+    g_misc_words[MISC_COMPLETE_WORD] = 2;
+    g_misc_words[MISC_NOTHING_WORD] = 3;
+    g_goods_name_word[TOOLS_GOODS] = 4;
+    g_goods_name_word[HAMMERS_GOODS] = 5;
+    fill_with_pattern(g_colonies, CONSTRUCTION_COLONIES * sizeof(Colony),
+                      CONSTRUCTION_COLONY_SALT);
+    g_colonies[construction->colony].hammers = construction->hammers;
+    g_cur_colony_idx = construction->colony;
+    __builtin_memset(shown_colony_screen, 0, sizeof shown_colony_screen);
+    __builtin_memcpy(shown_colony_screen + COLONY_SCREEN_COLONY_OFFSET, &construction->colony,
+                     sizeof construction->colony);
+}
+
+static void run_ColonyWin_build_list_add_cases(void)
+{
+    struct popup_script script;
+    struct construction_items construction;
+    int item;
+
+    store_two_letter_texts();
+    while (read_popup_script(&script) && read_exactly(&construction, sizeof construction)) {
+        set_up_construction(&construction);
+        for (item = 0; item < CONSTRUCTION_ITEMS; item++)
+            ColonyWin_build_list_add(shown_colony_screen, &popup, construction.items[item]);
+        write_scripted_popup();
+        width_of_a_letter = 0;
+    }
 }
 
 /* The grid is in the case's inside.
@@ -4602,6 +4690,7 @@ const struct oracle_runner window_system_runners[] = {
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
     { "Popup_set_font", run_Popup_set_font_cases },
+    { "ColonyWin_build_list_add", run_ColonyWin_build_list_add_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },
     { "Popup_find_item", run_popup_script_cases },
