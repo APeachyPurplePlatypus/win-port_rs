@@ -273,7 +273,96 @@ static void run_text_open_cases(void)
     }
 }
 
+#define NAME_SLOTS_BYTES (7 * 80)
+#define GREAT_NAME_BYTES 24
+
+extern int text_search(void *unused, char *name, int line);
+extern void great(int slot, char *name, int line);
+extern void meek(int slot, int takes_first_line);
+
+/* What the two routines below share: before each case the reader is as before a case of
+ * text_open, the name slots hold a pattern, and the resource is found and held. */
+static struct {
+    unsigned char has_name;
+    char name[GREAT_NAME_BYTES];
+    i16 slot;
+    i16 line;
+    unsigned int bytes;
+    char text[RESOURCE_TEXT_BYTES];
+} __attribute__((packed)) lines_given;
+
+static int read_lines_case(void)
+{
+    int position;
+
+    if (!read_exactly(&lines_given, sizeof lines_given))
+        return 0;
+    __builtin_memset(&call_log, 0, sizeof call_log);
+    __builtin_memset(&noted, 0, sizeof noted);
+    system_answer = 0x21;
+    lock_answer_differs = 1;
+    lock_answer = 0x4000;
+    resource_bytes = lines_given.bytes;
+    __builtin_memcpy(resource_text, lines_given.text, sizeof resource_text);
+    for (position = 0; position < LOADED_TEXT_SHOWN; position++)
+        g_text[position] = 'a' + position % 26;
+    g_text[LOADED_TEXT_SHOWN - 1] = 0;
+    __builtin_memset(g_text_buf, 0, READER_BUFFER_BYTES);
+    __builtin_memcpy(g_text_buf, "ab,cd", 5);
+    __builtin_memcpy(g_restype_text_open, "TEXT", sizeof g_restype_text_open);
+    g_text_read_ptr = g_text + READ_PLACE_BEFORE;
+    g_text_cursor = g_text_buf + FIELD_PLACE_BEFORE;
+    fill_with_pattern(g_name_slots, NAME_SLOTS_BYTES, 91);
+    return 1;
+}
+
+static void write_lines_answer(void)
+{
+    lock_answer_differs = 0;
+    write_exactly(&call_log, sizeof call_log);
+    write_exactly(g_text_buf, READER_BUFFER_BYTES);
+    write_i16((int)(g_text_read_ptr - g_text));
+    write_field_cursor();
+    write_exactly(g_name_slots, NAME_SLOTS_BYTES);
+}
+
+/* case:   whether there is a name (one byte) and the name, ended by a zero byte, in
+ *         GREAT_NAME_BYTES bytes; a slot, which text_search does not read, and the line
+ *         (16-bit each); how many bytes the resource says it has (32-bit) and its
+ *         RESOURCE_TEXT_BYTES bytes
+ * answer: what text_search gives (16-bit; great and meek give nothing and nothing is
+ *         written for them; meek is given the line as its second number); the calls on the system; the line buffer; where the next line is read from
+ *         and whether the next field is read from the loaded text and where (16-bit
+ *         each); every byte of the name slots */
+static void run_text_search_cases(void)
+{
+    while (read_lines_case()) {
+        write_i16(text_search((void *)0x1234, lines_given.has_name ? lines_given.name : 0,
+                              lines_given.line));
+        write_lines_answer();
+    }
+}
+
+static void run_great_cases(void)
+{
+    while (read_lines_case()) {
+        great(lines_given.slot, lines_given.name, lines_given.line);
+        write_lines_answer();
+    }
+}
+
+static void run_meek_cases(void)
+{
+    while (read_lines_case()) {
+        meek(lines_given.slot, lines_given.line);
+        write_lines_answer();
+    }
+}
+
 const struct oracle_runner system_resources_runners[] = {
+    { "meek", run_meek_cases },
+    { "text_search", run_text_search_cases },
+    { "great", run_great_cases },
     { "text_open", run_text_open_cases },
     { "MSGetResource_1010_2d16", run_MSGetResource_1010_2d16_cases },
     { "MSGetResource_1060_8884", run_MSGetResource_1060_8884_cases },

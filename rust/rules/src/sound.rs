@@ -13,6 +13,8 @@ enum Sound {
     Effect { file_name: &'static str },
 }
 
+/// The sound number that stops the disc.
+pub const STOP_MUSIC: u16 = 0x01;
 const SMOKY_TUNE: u16 = 0x21;
 
 fn sound_numbered(number: u16) -> Sound {
@@ -20,7 +22,7 @@ fn sound_numbered(number: u16) -> Sound {
     let event_music = |file_name| Sound::EventMusic { file_name };
     let effect = |file_name| Sound::Effect { file_name };
     match number {
-        0x00 | 0x01 => Sound::StopTheDisc,
+        0x00 | STOP_MUSIC => Sound::StopTheDisc,
         0x20 => tune(9),
         SMOKY_TUNE => tune(6),
         0x22 => tune(13),

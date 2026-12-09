@@ -6,11 +6,12 @@
 
 use crate::far_pointer::FarPointer;
 use crate::host::Resources;
+use crate::message_arguments::{set_name_slot, MessageArguments};
 use crate::system_resources::{
     mslock_resource_1040_a99c, msrelease_resource_1040_a9d8, msunlock_resource_1040_a9bc,
     resource_find_1040_a976, ResourceKind, ResourceRef,
 };
-use crate::text::{strings_store, terminated_text, TextPool, TERMINATOR};
+use crate::text::{strings_store, terminated_text, text_close, TextPool, TERMINATOR};
 use crate::text_edit::{fileio_purge_all_spaces, stoi};
 
 /// How many bytes the game keeps for the text it has loaded.
@@ -138,6 +139,74 @@ pub fn text_open(
     msunlock_resource_1040_a9bc(resources, resource);
     msrelease_resource_1040_a9d8(resources, resource);
     TEXT_OPENED
+}
+
+const TEXT_FOUND: i16 = 0;
+const TEXT_NOT_FOUND: i16 = 1;
+
+/// The original's `text_search`: loads the text the game's resources hold under a name
+/// and reads its lines up to the one numbered `line`, counting from nought, which is then
+/// in the line buffer; below nought no line is read. The answer is 0, as [`text_open`]
+/// never says the text was not loaded: where it was not, the lines are read from the text
+/// loaded before.
+pub fn text_search(
+    reader: &mut TextReader,
+    resources: &mut impl Resources,
+    name: Option<&[u8]>,
+    line: i16,
+) -> i16 {
+    if text_open(reader, resources, name) != TEXT_OPENED {
+        text_close();
+        return TEXT_NOT_FOUND;
+    }
+    for _ in 0..=line {
+        text_get(reader);
+    }
+    text_close();
+    TEXT_FOUND
+}
+
+const GREAT_TEXTS: &[u8] = b"GREAT";
+
+/// The original's `great`: sets one of the names for the next message to a line of the
+/// text the game's resources hold under `GREAT` followed by `name`: the line numbered
+/// `line`, counting from nought. Below nought no line is read and the name set is the
+/// name the text was looked up under.
+pub fn great(
+    reader: &mut TextReader,
+    arguments: &mut MessageArguments,
+    resources: &mut impl Resources,
+    slot: i16,
+    name: &[u8],
+    line: i16,
+) {
+    let resource_name = [GREAT_TEXTS, name].concat();
+    let mut name_for_slot = resource_name.clone();
+    if text_open(reader, resources, Some(&resource_name)) == TEXT_OPENED {
+        for _ in 0..=line {
+            name_for_slot = text_get(reader).to_vec();
+        }
+    }
+    set_name_slot(arguments, slot, &name_for_slot);
+    text_close();
+}
+
+const MEEKNESS_TEXT: &[u8] = b"MEEKNESS";
+
+/// The original's `meek`: sets one of the names for the next message to the first line of
+/// the text the game's resources hold under `MEEKNESS`, or to its second.
+pub fn meek(
+    reader: &mut TextReader,
+    arguments: &mut MessageArguments,
+    resources: &mut impl Resources,
+    slot: i16,
+    takes_first_line: bool,
+) {
+    let last_line = if takes_first_line { 0 } else { 1 };
+    text_search(reader, resources, Some(MEEKNESS_TEXT), last_line);
+    let name_for_slot = terminated_text(&reader.line, 0, "meek").to_vec();
+    set_name_slot(arguments, slot, &name_for_slot);
+    text_close();
 }
 
 /// The original's `text_get`: reads the next line of the loaded text into the line buffer,

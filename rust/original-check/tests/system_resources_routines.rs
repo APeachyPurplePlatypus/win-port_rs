@@ -2,11 +2,13 @@
 
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::host::Resources;
+use colonization_rules::message_arguments::MessageArguments;
 use colonization_rules::system_resources::*;
 use colonization_rules::text_reader::{
-    text_get, text_item_get, text_open, TextReader, LOADED_TEXT_BYTES,
+    great, meek, text_get, text_item_get, text_open, text_search, TextReader, LOADED_TEXT_BYTES,
 };
 use original_check::assert_matches_original;
+use original_check::pattern_byte;
 
 /// Matches `oracle/groups/system_resources.c`.
 const NAME_BYTES: usize = 12;
@@ -393,4 +395,223 @@ fn text_open_matches_the_original() {
         }
     }
     assert_matches_original("text_open", &oracle_input, &ported_results);
+}
+
+const GREAT_NAME_BYTES: usize = 24;
+const NAME_SLOTS_PATTERN_SALT: usize = 91;
+
+/// What a case of the routines that read up to a line of a named text gives.
+#[derive(Clone, Copy)]
+struct LinesCase {
+    name: Option<&'static [u8]>,
+    slot: i16,
+    line: i16,
+    size: u32,
+    text: &'static [u8],
+}
+
+impl LinesCase {
+    fn resource_text(&self) -> [u8; RESOURCE_TEXT_BYTES] {
+        let mut resource_text = [b'#'; RESOURCE_TEXT_BYTES];
+        resource_text[..self.text.len()].copy_from_slice(self.text);
+        resource_text
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut name = self.name.unwrap_or(b"").to_vec();
+        name.resize(GREAT_NAME_BYTES, 0);
+        let mut bytes = vec![u8::from(self.name.is_some())];
+        bytes.extend(name);
+        bytes.extend(self.slot.to_le_bytes());
+        bytes.extend(self.line.to_le_bytes());
+        bytes.extend(self.size.to_le_bytes());
+        bytes.extend(self.resource_text());
+        bytes
+    }
+
+    fn resources(&self) -> LoggingResources {
+        LoggingResources {
+            found: 0x21,
+            held_at: 0x4000,
+            size: self.size,
+            text: self.resource_text(),
+            calls: Vec::new(),
+            name: Vec::new(),
+            kind: [0; 4],
+            bytes_copied: 0,
+        }
+    }
+}
+
+fn reader_before_a_case() -> TextReader {
+    const LOADED_TEXT_SHOWN: usize = 96;
+
+    let mut reader = TextReader::empty();
+    reader.loaded_text = (0..LOADED_TEXT_BYTES)
+        .map(|place| {
+            if place < LOADED_TEXT_SHOWN - 1 {
+                b'a' + (place % 26) as u8
+            } else {
+                0
+            }
+        })
+        .collect();
+    reader.line[..5].copy_from_slice(b"ab,cd");
+    reader.read_position = 3;
+    reader.line_cursor = 2;
+    reader
+}
+
+fn patterned_arguments() -> MessageArguments {
+    let mut arguments = MessageArguments::BLANK;
+    for (position, byte) in arguments.names.iter_mut().enumerate() {
+        *byte = pattern_byte(position, NAME_SLOTS_PATTERN_SALT);
+    }
+    arguments
+}
+
+fn extend_with_lines_answer(
+    bytes: &mut Vec<u8>,
+    resources: &LoggingResources,
+    reader: &TextReader,
+    arguments: &MessageArguments,
+) {
+    bytes.extend(resources.log_bytes());
+    bytes.extend(reader.line);
+    bytes.extend((reader.read_position as i16).to_le_bytes());
+    extend_with_field_cursor(bytes, reader);
+    bytes.extend(arguments.names);
+}
+
+const LINES_TEXT: &[u8] = b"first line\nsecond,with_fields\n\n  fourth  \nfifth";
+
+/// A text of five lines read up to each of them, to none (a line below nought) and to the
+/// line after the last, which is read from what the text loaded before left; a text of no
+/// bytes; no name, for which the lines are read from the text loaded before.
+///
+/// Left out: lines so far on that reading them leaves the loaded text, which the port
+/// refuses; the original then reads what follows the text in memory.
+#[test]
+fn text_search_matches_the_original() {
+    let mut cases = Vec::new();
+    for name in [Some(&b"SCORE"[..]), Some(b"A"), None] {
+        for line in -2..=5 {
+            for (size, text) in [(LINES_TEXT.len() as u32, LINES_TEXT), (0, b"")] {
+                cases.push(LinesCase {
+                    name,
+                    slot: 0,
+                    line,
+                    size,
+                    text,
+                });
+            }
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in cases {
+        oracle_input.extend(case.bytes());
+        let mut resources = case.resources();
+        let mut reader = reader_before_a_case();
+        let arguments = patterned_arguments();
+        let answer = text_search(&mut reader, &mut resources, case.name, case.line);
+        ported_results.extend(answer.to_le_bytes());
+        extend_with_lines_answer(&mut ported_results, &resources, &reader, &arguments);
+    }
+    assert_matches_original("text_search", &oracle_input, &ported_results);
+}
+
+/// Each name slot, with names of no letters, of one and of several; a text of five lines
+/// read up to each of them, to none (a line below nought), for which the slot is given
+/// the name the text was looked up under, and to the line after the last; a text of no
+/// bytes.
+///
+/// Left out: names that with `GREAT` before them pass the 31 letters a text is looked up
+/// under, slots past the last, and lines so far on that reading them leaves the loaded
+/// text, all of which the port refuses.
+#[test]
+fn great_matches_the_original() {
+    let mut cases = Vec::new();
+    for name in [&b""[..], b"X", b"FOUNDERS"] {
+        for slot in 0..7 {
+            for line in -1..=5 {
+                for (size, text) in [(LINES_TEXT.len() as u32, LINES_TEXT), (0, b"")] {
+                    cases.push(LinesCase {
+                        name: Some(name),
+                        slot,
+                        line,
+                        size,
+                        text,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in cases {
+        oracle_input.extend(case.bytes());
+        let mut resources = case.resources();
+        let mut reader = reader_before_a_case();
+        let mut arguments = patterned_arguments();
+        great(
+            &mut reader,
+            &mut arguments,
+            &mut resources,
+            case.slot,
+            case.name.expect("every case of great has a name"),
+            case.line,
+        );
+        extend_with_lines_answer(&mut ported_results, &resources, &reader, &arguments);
+    }
+    assert_matches_original("great", &oracle_input, &ported_results);
+}
+
+/// Each name slot, asked for the first line and for the second, by 1 and by other numbers
+/// that are not nought; a text of five lines, of one line and of no bytes, for which the
+/// lines are read from what the text loaded before left.
+///
+/// Left out: slots past the last, which the port refuses.
+#[test]
+fn meek_matches_the_original() {
+    const ONE_LINE: &[u8] = b"only";
+
+    let mut cases = Vec::new();
+    for slot in 0..7 {
+        for first_line_asked in [0i16, 1, 2, -1, 0x100] {
+            for (size, text) in [
+                (LINES_TEXT.len() as u32, LINES_TEXT),
+                (ONE_LINE.len() as u32, ONE_LINE),
+                (0, b""),
+            ] {
+                cases.push(LinesCase {
+                    name: None,
+                    slot,
+                    line: first_line_asked,
+                    size,
+                    text,
+                });
+            }
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in cases {
+        oracle_input.extend(case.bytes());
+        let mut resources = case.resources();
+        let mut reader = reader_before_a_case();
+        let mut arguments = patterned_arguments();
+        meek(
+            &mut reader,
+            &mut arguments,
+            &mut resources,
+            case.slot,
+            case.line != 0,
+        );
+        extend_with_lines_answer(&mut ported_results, &resources, &reader, &arguments);
+    }
+    assert_matches_original("meek", &oracle_input, &ported_results);
 }

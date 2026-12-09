@@ -201,7 +201,93 @@ static void run_sound_play_cases(void)
     }
 }
 
+__attribute__((weak)) int g_music_change;
+__attribute__((weak)) int g_pending_track;
+__attribute__((weak)) int g_cur_track;
+__attribute__((weak)) int g_prev_group;
+__attribute__((weak)) char g_debug_mode;
+
+extern void check_music(void);
+
+/* case:   generator state and the tick count the clock reports (32-bit each); the game's
+ *         flags, whether tunes are played, whether a change of tune was asked for, the
+ *         note of the game's disc and of another disc, the tracks the player counts, the
+ *         tune asked for, the tune playing, the mood, the mood to come, whether the game
+ *         is being tried out, whether the music of events is played, the mood before,
+ *         and the number the routine is given, where it takes one (16-bit each)
+ * answer: whether a change is still asked for, the two notes, the tune asked for, the
+ *         tune playing, the mood, the mood to come and the mood before (16-bit each); how
+ *         many calls the players were given (16-bit) and the first MOST_PLAYER_CALLS of
+ *         them; generator state afterwards (32-bit) */
+static void run_music_cases(void (*routine)(int))
+{
+    struct {
+        u32 state;
+        i32 ticks;
+        i16 flags;
+        i16 music;
+        i16 change;
+        i16 game_disc;
+        i16 other_disc;
+        i16 tracks;
+        i16 pending;
+        i16 playing;
+        i16 mood;
+        i16 next_mood;
+        i16 debug;
+        i16 event_music;
+        i16 mood_before;
+        i16 argument;
+    } __attribute__((packed)) music_given;
+
+    while (read_exactly(&music_given, sizeof music_given)) {
+        generator_state = music_given.state;
+        ticks_to_report = music_given.ticks;
+        g_game.game_flags = music_given.flags;
+        g_sound_music = music_given.music;
+        g_sound_event_music = music_given.event_music;
+        g_sound_effects = 1;
+        g_music_change = music_given.change;
+        g_cd_is_game_disc = music_given.game_disc;
+        g_cd_wrong_disc = music_given.other_disc;
+        disc_tracks = music_given.tracks;
+        g_pending_track = music_given.pending;
+        g_cur_track = music_given.playing;
+        g_mood = music_given.mood;
+        g_next_mood = music_given.next_mood;
+        g_prev_group = music_given.mood_before;
+        g_debug_mode = (char)music_given.debug;
+        play_track_answer = 1;
+        __builtin_memset(player_calls, 0, sizeof player_calls);
+        player_calls_made = 0;
+        routine(music_given.argument);
+        write_i16(g_music_change);
+        write_i16(g_cd_is_game_disc);
+        write_i16(g_cd_wrong_disc);
+        write_i16(g_pending_track);
+        write_i16(g_cur_track);
+        write_i16(g_mood);
+        write_i16(g_next_mood);
+        write_i16(g_prev_group);
+        write_i16(player_calls_made);
+        write_exactly(player_calls, sizeof player_calls);
+        write_generator_state();
+    }
+}
+
+extern void force_mood(int mood);
+extern void force_music(int track);
+
+static void check_music_without_a_number(int unused) { check_music(); }
+
+static void run_check_music_cases(void) { run_music_cases(check_music_without_a_number); }
+static void run_force_mood_cases(void) { run_music_cases(force_mood); }
+static void run_force_music_cases(void) { run_music_cases(force_music); }
+
 const struct oracle_runner music_runners[] = {
+    { "force_mood", run_force_mood_cases },
+    { "force_music", run_force_music_cases },
+    { "check_music", run_check_music_cases },
     { "sound_play", run_sound_play_cases },
     { "PlayRandomTrack", run_PlayRandomTrack_cases },
     { "music_set_next_group", run_music_set_next_group_cases },

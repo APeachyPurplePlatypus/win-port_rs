@@ -1,9 +1,10 @@
 //! The routines that choose what music plays give the same results as the original ones.
 
 use colonization_rules::game::Game;
-use colonization_rules::host::{CdPlayer, SoundPlayer};
+use colonization_rules::host::{CdPlayer, SoundPlayer, TickClock};
 use colonization_rules::music::{
-    load_tray, music_by_number, music_set_next_group, play_random_track, set_mood, sound_queue,
+    check_music, force_mood, force_music, load_tray, music_by_number, music_set_next_group,
+    play_random_track, set_mood, sound_queue,
 };
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::sound::sound_play;
@@ -335,4 +336,231 @@ fn sound_play_matches_the_original() {
         ported_results.extend(game.random.state.to_le_bytes());
     }
     assert_matches_original("sound_play", &oracle_input, &ported_results);
+}
+
+struct ClockReporting {
+    ticks: i32,
+}
+
+impl TickClock for ClockReporting {
+    fn ticks(&mut self) -> i32 {
+        self.ticks
+    }
+}
+
+/// What the game holds of its music before a routine that checks the music runs, and the
+/// number the routine is given, where it takes one.
+#[derive(Clone, Copy)]
+struct MusicCase {
+    state: u32,
+    ticks: i32,
+    flags: i16,
+    music: i16,
+    change: i16,
+    game_disc: i16,
+    is_other_disc: bool,
+    track_count: i16,
+    pending: i16,
+    playing: i16,
+    mood: i16,
+    next_mood: i16,
+    debug: i16,
+    event_music: i16,
+    mood_before: i16,
+    argument: i16,
+}
+
+impl MusicCase {
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(self.state.to_le_bytes());
+        bytes.extend(self.ticks.to_le_bytes());
+        for number in [
+            self.flags,
+            self.music,
+            self.change,
+            self.game_disc,
+            i16::from(self.is_other_disc),
+            self.track_count,
+            self.pending,
+            self.playing,
+            self.mood,
+            self.next_mood,
+            self.debug,
+            self.event_music,
+            self.mood_before,
+            self.argument,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        const HEADER_GAME_FLAGS_OFFSET: usize = 2;
+
+        let mut game = Game::blank();
+        game.random = RandomGenerator { state: self.state };
+        game.header.0[HEADER_GAME_FLAGS_OFFSET..HEADER_GAME_FLAGS_OFFSET + 2]
+            .copy_from_slice(&self.flags.to_le_bytes());
+        game.background_music_on = self.music;
+        game.event_music_on = self.event_music;
+        game.sound_effects_on = 1;
+        game.music_change = self.change;
+        game.is_game_disc_in_drive = self.game_disc != 0;
+        game.is_other_disc_in_drive = self.is_other_disc;
+        game.pending_tune = self.pending;
+        game.current_tune = self.playing;
+        game.mood = self.mood;
+        game.next_mood = self.next_mood;
+        game.previous_mood = self.mood_before;
+        game.debug_mode = self.debug as i8;
+        game
+    }
+}
+
+/// Tunes switched on and off with a change of tune asked for and not, and the game's disc
+/// noted and not; a disc the player cannot count, of one track, of five, of the game's 27
+/// and of more; a tune asked for, the first, one further on, and none; every mood from
+/// below none to past the last, with a mood to come; before independence and after it;
+/// the game tried out and not; the tune playing being none, each of the tunes the last
+/// three moods play, and one from the middle of the menu; the music of events on and
+/// off; a mood before that is and is not the mood. The clock, which the generator is
+/// restarted from before a tune is picked, counts differently in every case, so that each
+/// run of tunes is picked from, the rarer ones too, and a pick of the tune that is
+/// playing is picked again. The number a routine is given is none, nought, the mood
+/// before, the tune playing, and two others.
+///
+/// Left out: notes of the discs other than 0 and 1, all the game stores in them.
+fn music_cases() -> Vec<MusicCase> {
+    const SWITCHES: [[i16; 3]; 6] = [
+        [1, 0, 1],
+        [0, 0, 1],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0x100, 0x100, 0],
+        [0x100, 0, 1],
+    ];
+    const TRACK_COUNTS: [i16; 7] = [27, 27, -1, 1, 5, 28, 0];
+    const TUNES_ASKED_FOR: [i16; 3] = [-1, 0, 0x2b];
+    const TUNES_PLAYING: [i16; 5] = [0, 0x33, 0x35, 0x36, 0x22];
+    const FLAGS: [i16; 3] = [0, 1, 0x7ffe];
+    const CLOCK_STEP: u32 = 0x9e37_79b9;
+    const REPEATS: usize = 2;
+
+    let mut cases = Vec::new();
+    let mut case_number: u32 = 0;
+    for [music, change, game_disc] in SWITCHES {
+        for track_count in TRACK_COUNTS {
+            for pending in TUNES_ASKED_FOR {
+                for playing in TUNES_PLAYING {
+                    for mood in -1..=8i16 {
+                        for flags in FLAGS {
+                            for debug in [0i16, 1, 0x80] {
+                                for _ in 0..REPEATS {
+                                    case_number += 1;
+                                    let mood_before = if case_number.is_multiple_of(3) {
+                                        mood
+                                    } else {
+                                        (case_number % 9) as i16 - 1
+                                    };
+                                    let argument = match case_number % 6 {
+                                        0 => -1,
+                                        1 => 0,
+                                        2 => mood_before,
+                                        3 => playing,
+                                        4 => 5,
+                                        _ => 0x2b,
+                                    };
+                                    cases.push(MusicCase {
+                                        state: case_number.wrapping_mul(CLOCK_STEP),
+                                        ticks: (case_number.wrapping_mul(CLOCK_STEP) >> 7) as i32,
+                                        flags,
+                                        music,
+                                        change,
+                                        game_disc,
+                                        is_other_disc: case_number % 2 == 1,
+                                        track_count,
+                                        pending,
+                                        playing,
+                                        mood,
+                                        next_mood: (case_number % 9) as i16,
+                                        debug,
+                                        event_music: [1, 0, 0x100][(case_number / 2 % 3) as usize],
+                                        mood_before,
+                                        argument,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+fn assert_music_routine_matches(
+    routine: &str,
+    ported_routine: impl Fn(&mut Game, &mut NotingPlayers, &mut ClockReporting, i16),
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in music_cases() {
+        oracle_input.extend(case.bytes());
+
+        let mut game = case.game();
+        let mut players = NotingPlayers {
+            track_count: case.track_count,
+            play_answer: 1,
+            calls: Vec::new(),
+        };
+        let mut clock = ClockReporting { ticks: case.ticks };
+        ported_routine(&mut game, &mut players, &mut clock, case.argument);
+        assert!(
+            players.calls.len() <= MOST_PLAYER_CALLS,
+            "a case of {routine} makes more calls than are compared"
+        );
+        for number in [
+            game.music_change,
+            i16::from(game.is_game_disc_in_drive),
+            i16::from(game.is_other_disc_in_drive),
+            game.pending_tune,
+            game.current_tune,
+            game.mood,
+            game.next_mood,
+            game.previous_mood,
+            players.calls.len() as i16,
+        ] {
+            ported_results.extend(number.to_le_bytes());
+        }
+        let mut call_bytes: Vec<u8> = players.calls.iter().flat_map(PlayerCall::bytes).collect();
+        call_bytes.resize(MOST_PLAYER_CALLS * (1 + 2 + SOUND_NAME_BYTES), 0);
+        ported_results.extend(call_bytes);
+        ported_results.extend(game.random.state.to_le_bytes());
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// The cases are described at [`music_cases`].
+#[test]
+fn check_music_matches_the_original() {
+    assert_music_routine_matches("check_music", |game, players, clock, _| {
+        check_music(game, players, clock)
+    });
+}
+
+#[test]
+fn force_mood_matches_the_original() {
+    assert_music_routine_matches("force_mood", |game, players, clock, mood| {
+        force_mood(game, players, clock, mood)
+    });
+}
+
+#[test]
+fn force_music_matches_the_original() {
+    assert_music_routine_matches("force_music", |game, players, clock, tune| {
+        force_music(game, players, clock, tune)
+    });
 }
