@@ -15,7 +15,7 @@ use crate::combat_strength::CombatSides;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
-use crate::drawing::Sprite;
+use crate::drawing::{Fonts, Sprite};
 use crate::drawn_square::DrawnSquares;
 use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
@@ -325,6 +325,9 @@ pub struct Game {
     pub bordered_window: EventWindow,
     /// The pictures of units, buildings and goods the screens draw in rows.
     pub icon_sprites: [Sprite; ICON_SPRITE_COUNT],
+    pub fonts: Fonts,
+    /// The colour the windows fill their boxes with.
+    pub draw_color: u8,
     /// What each kind of goods is counted as worth to each European power.
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
@@ -482,6 +485,8 @@ impl Game {
             is_bordered_window_dismissed: false,
             bordered_window: EventWindow::NOT_RUNNING,
             icon_sprites: [Sprite::EMPTY; ICON_SPRITE_COUNT],
+            fonts: Fonts::UNLOADED,
+            draw_color: 0,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),

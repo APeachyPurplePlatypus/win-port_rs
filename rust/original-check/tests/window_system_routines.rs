@@ -7,13 +7,15 @@ use colonization_rules::control::{
     ctl_get_scroll_range, ctl_move, msset_sbvalue, Button, Control, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
-use colonization_rules::drawing::{Font, Port};
+use colonization_rules::dialog_buttons::CdControlWindow;
+use colonization_rules::drawing::{Font, Fonts, Port};
+use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::Game;
 use colonization_rules::game_window::game_win_redraw;
 use colonization_rules::heap::{held_place_bytes, Heap};
-use colonization_rules::host::{Drawing, Handlers, TickClock, WindowSystem};
+use colonization_rules::host::{CdPlayer, Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -38,6 +40,7 @@ use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, europe_win_close, europe_win_done,
     europe_win_europe_show_big, europe_win_on_okclick, ColonyWindow, EuropeWindow,
 };
+use colonization_rules::text::TextPool;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, cursor_load,
     eventwin_set_menu, menu_init, menu_insert_1048_e260, menu_insert_auto, port_release_capture,
@@ -53,7 +56,7 @@ use original_check::assert_matches_original;
 
 /// Matches `oracle/groups/window_system.c`.
 const TITLE_BYTES: usize = 16;
-const NOTED_CALLS: usize = 17;
+const NOTED_CALLS: usize = 36;
 const LISTED_WINDOWS: [i16; 8] = [300, 301, 302, 303, 304, 305, 306, 307];
 
 #[derive(Clone, Copy)]
@@ -121,6 +124,10 @@ enum SystemCall {
     InsertMenuItemNextId,
     TrackPopupMenu,
     ScrollBarRange,
+    SetTextColor,
+    DrawText,
+    FillArea,
+    DrawLine,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -181,6 +188,8 @@ struct NotingSystem {
     letter_width: i16,
     desktop: Rect,
     pair: (i16, i16),
+    /// How far into its track the music is, in minutes and seconds, where that is known.
+    music_time: Option<(i16, i16)>,
 }
 
 impl NotingSystem {
@@ -481,6 +490,38 @@ impl Drawing for NotingSystem {
     fn copy_to_port(&mut self, _from: &Port, _onto: &Port, _source: &Rect, _destination: &Rect) {
         panic!("no routine checked here copies from one port to another");
     }
+
+    fn set_text_color(&mut self, color: u8) {
+        self.note(SystemCall::SetTextColor, WindowRef::NONE).numbers[0] = i16::from(color);
+    }
+
+    /// Matches the oracle's stand-in: the text's first letters, and with the font's handle
+    /// a sum over all the text's bytes, each times its place counted from one.
+    fn draw_text(&mut self, port: &Port, font: &Font, text: &[u8], x: i16, y: i16, alignment: i16) {
+        let sum = text.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
+            sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
+        });
+        let first_letters = &text[..text.len().min(TITLE_BYTES - 1)];
+        let noted = self.note_text(SystemCall::DrawText, port.window, first_letters);
+        noted.numbers = [x, y, alignment];
+        noted.long_number = u32::from(sum) << 16 | u32::from(font.handle as u16);
+    }
+
+    fn fill_area(&mut self, port: &Port, area: &Rect, color: i16) {
+        let noted = self.note(SystemCall::FillArea, port.window);
+        noted.numbers[0] = color;
+        noted.area = Some(*area);
+    }
+
+    fn draw_line(&mut self, port: &Port, ends: &Rect) {
+        self.note(SystemCall::DrawLine, port.window).area = Some(*ends);
+    }
+}
+
+impl CdPlayer for NotingSystem {
+    fn cd_time(&mut self) -> Option<(i16, i16)> {
+        self.music_time
+    }
 }
 
 impl Handlers for NotingSystem {
@@ -666,6 +707,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 letter_width: 0,
                 desktop,
                 pair: system_pair,
+                music_time: None,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -808,6 +850,7 @@ fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
                     letter_width: 0,
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
+                    music_time: None,
                 };
                 ported_routine(&mut system, &controls, &screen, &dialog);
                 ported_results.extend(0i32.to_le_bytes());
@@ -1020,6 +1063,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     letter_width: 0,
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
+                    music_time: None,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -1109,6 +1153,7 @@ fn map_win_show_map_matches_the_original() {
                             letter_width: 0,
                             desktop: DESKTOPS[0],
                             pair: (0, 0),
+                            music_time: None,
                         };
                         map_win_show_map(
                             &mut system,
@@ -1226,6 +1271,7 @@ fn show_map_region_matches_the_original() {
                                 letter_width: 0,
                                 desktop: DESKTOPS[0],
                                 pair: (0, 0),
+                                music_time: None,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -1375,6 +1421,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 letter_width: 0,
                                 desktop: DESKTOPS[0],
                                 pair: (0, 0),
+                                music_time: None,
                             };
                             ported_routine(
                                 &mut game,
@@ -1448,6 +1495,7 @@ fn the_scroll_page_routines_match_the_original() {
                         letter_width: 0,
                         desktop: DESKTOPS[0],
                         pair: range,
+                        music_time: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1530,6 +1578,7 @@ fn the_closing_screens_match_the_original() {
                         letter_width: 0,
                         desktop: DESKTOPS[0],
                         pair: (0, 0),
+                        music_time: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1608,6 +1657,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             letter_width: 0,
                             desktop: DESKTOPS[0],
                             pair: (0, 0),
+                            music_time: None,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -1675,6 +1725,7 @@ fn win_clamp_client_size_matches_the_original() {
                         letter_width: 0,
                         desktop: DESKTOPS[0],
                         pair: (0, 0),
+                        music_time: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1740,6 +1791,7 @@ fn the_ok_clicks_match_the_original() {
                             letter_width: 0,
                             desktop: DESKTOPS[0],
                             pair: (0, 0),
+                            music_time: None,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -1800,6 +1852,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     letter_width: 0,
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
+                    music_time: None,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -2084,6 +2137,7 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
         letter_width: script.letter_width,
         desktop: DESKTOPS[0],
         pair: (0, 0),
+        music_time: None,
     };
     let font = Font {
         handle: 0,
@@ -2597,6 +2651,392 @@ fn popup_set_heap_matches_the_original() {
         }
     }
     assert_matches_original("Popup_set_heap", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: the texts stored for what is drawn.
+const STORED_TEXTS: i16 = 64;
+const NATION_CURRENT_BEFORE_DRAWING: i16 = 2;
+
+/// One case of something drawn on a window, as the oracle's runner reads it.
+#[derive(Clone, Copy)]
+struct DrawnCase {
+    window: u32,
+    surface: u32,
+    port_width: i16,
+    inside: [i16; 4],
+    numbers: [i16; 6],
+    font_handle: i16,
+    font_height: i16,
+    fill_color: i16,
+    text_length: i16,
+    letter_width: i16,
+    music_time: Option<(i16, i16)>,
+}
+
+impl DrawnCase {
+    const PLAIN: DrawnCase = DrawnCase {
+        window: 0x1234_5678,
+        surface: 0x0bad_cafe,
+        port_width: 640,
+        inside: [13, 29, 601, 417],
+        numbers: [0; 6],
+        font_handle: 0x71,
+        font_height: 9,
+        fill_color: 0xa3,
+        text_length: 3,
+        letter_width: 5,
+        music_time: None,
+    };
+
+    fn bytes(&self) -> Vec<u8> {
+        let (minutes, seconds) = self.music_time.unwrap_or((0, 0));
+        let mut bytes = Vec::new();
+        bytes.extend(self.window.to_le_bytes());
+        bytes.extend(self.surface.to_le_bytes());
+        let numbers = [self.port_width]
+            .into_iter()
+            .chain(self.inside)
+            .chain(self.numbers)
+            .chain([
+                self.font_handle,
+                self.font_height,
+                self.fill_color,
+                self.text_length,
+                self.letter_width,
+                i16::from(self.music_time.is_some()),
+                minutes,
+                seconds,
+            ]);
+        bytes.extend(numbers.flat_map(i16::to_le_bytes));
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        let text_bytes = (0..STORED_TEXTS)
+            .flat_map(|number| [b'A' + (number % 26) as u8, b'a' + (number / 26) as u8, 0])
+            .collect();
+        game.text_pool = TextPool {
+            heap: Heap::locked_over(text_bytes),
+            count: STORED_TEXTS,
+            ..TextPool::empty()
+        };
+        let font_with = |handle| Font {
+            handle,
+            height: self.font_height,
+        };
+        game.fonts = Fonts {
+            small: font_with(self.font_handle),
+            heading: font_with(self.font_handle + 1),
+            report: font_with(self.font_handle + 2),
+        };
+        game.draw_color = self.fill_color as u8;
+        game.current.nation = NATION_CURRENT_BEFORE_DRAWING;
+        game
+    }
+
+    fn system(&self) -> NotingSystem {
+        NotingSystem {
+            calls: Vec::new(),
+            answer: self.text_length as u32,
+            letter_width: self.letter_width,
+            desktop: DESKTOPS[0],
+            pair: (0, 0),
+            music_time: self.music_time,
+        }
+    }
+
+    fn port(&self) -> Port {
+        Port {
+            width: self.port_width,
+            window: WindowRef(self.surface),
+            ..Port::default()
+        }
+    }
+
+    fn screen(&self) -> Screen {
+        Screen {
+            window: WindowRef(self.window),
+            color_table: FarPointer::NONE,
+            disabled: 0,
+        }
+    }
+
+    fn frame(&self) -> ChildWindow {
+        let [left, top, right, bottom] = self.inside;
+        ChildWindow {
+            rect: Rect {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            ..ChildWindow::default()
+        }
+    }
+}
+
+/// Compares what `draw` has the system do for each case with the original routine.
+fn assert_drawn_as_the_original(
+    routine: &str,
+    cases: &[DrawnCase],
+    draw: impl Fn(&DrawnCase, &mut Game, &mut NotingSystem),
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in cases {
+        oracle_input.extend(case.bytes());
+
+        let mut game = case.game();
+        let mut system = case.system();
+        draw(case, &mut game, &mut system);
+        ported_results.extend(game.current.nation.to_le_bytes());
+        ported_results.push(system.calls.len() as u8);
+        let mut noted_bytes = Vec::new();
+        for noted in system.calls.iter().take(NOTED_CALLS) {
+            extend_with_noted_call(&mut noted_bytes, noted);
+        }
+        noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+        ported_results.extend(noted_bytes);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Two windows that differ in every value a case gives besides the routine's numbers.
+fn drawn_windows() -> [DrawnCase; 2] {
+    [
+        DrawnCase::PLAIN,
+        DrawnCase {
+            window: 1,
+            surface: 0x7fff_0002,
+            port_width: 333,
+            inside: [-7, -19, 100, 90],
+            font_handle: 0x203,
+            font_height: 14,
+            fill_color: 0x1ff,
+            text_length: 0,
+            letter_width: 8,
+            ..DrawnCase::PLAIN
+        },
+    ]
+}
+
+/// Counts of nought, less, one, two digits and five; each place; colours of one byte and
+/// of more; with a box and without; fonts of even and odd height.
+///
+/// Left out: places and lengths that take a sum past 16 bits, where the oracle's 32-bit
+/// `int` and the game's 16-bit one part.
+#[test]
+fn put_label_matches_the_original() {
+    const COUNTS: [i16; 7] = [0, -1, -300, 1, 12, 999, 32767];
+    const PLACES: [(i16, i16); 3] = [(0, 0), (41, 77), (-5, -9)];
+    const COLORS: [i16; 3] = [0xc, 0xff, 0x1fe];
+    const BOXED: [i16; 3] = [0, 1, -2];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for count in COUNTS {
+            for (x, y) in PLACES {
+                for color in COLORS {
+                    for boxed in BOXED {
+                        cases.push(DrawnCase {
+                            numbers: [count, x, y, color, boxed, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("PutLabel", &cases, |case, game, system| {
+        let [count, x, y, color, boxed, _] = case.numbers;
+        put_label(
+            system,
+            &case.port(),
+            &game.fonts.small,
+            count,
+            x,
+            y,
+            color,
+            boxed,
+        );
+    });
+}
+
+/// Tracks of one digit, two, nought and a negative number, in each window.
+#[test]
+fn cdcontrol_win_draw_track_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for track in [1i16, 9, 10, 27, 0, -3] {
+            cases.push(DrawnCase {
+                numbers: [track, 0, 0, 0, 0, 0],
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("CDControlWin_DrawTrack", &cases, |case, game, system| {
+        let window = CdControlWindow {
+            track: case.numbers[0],
+            ..CdControlWindow::default()
+        };
+        cdcontrol_win_draw_track(
+            game,
+            system,
+            &case.port(),
+            &case.screen(),
+            &case.frame(),
+            &window,
+        );
+    });
+}
+
+/// A time that is not known; seconds below ten, ten, and above; minutes of nought, one
+/// digit, two and three, the most the system's byte of minutes holds.
+#[test]
+fn cdcontrol_win_draw_time_matches_the_original() {
+    const TIMES: [Option<(i16, i16)>; 8] = [
+        None,
+        Some((0, 0)),
+        Some((0, 9)),
+        Some((3, 10)),
+        Some((4, 7)),
+        Some((12, 59)),
+        Some((99, 5)),
+        Some((255, 255)),
+    ];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for music_time in TIMES {
+            cases.push(DrawnCase {
+                music_time,
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("CDControlWin_DrawTime", &cases, |case, game, system| {
+        cdcontrol_win_draw_time(game, system, &case.port(), &case.screen(), &case.frame());
+    });
+}
+
+/// Ports of even, odd and no width, and one of negative width, whose half the original
+/// rounds towards nought.
+const PORT_WIDTHS: [i16; 5] = [640, 333, 0, 1, -7];
+
+/// Each stored text in turn as the title, on ports of every kind of width.
+///
+/// Left out: a text number at or past the count of stored texts, which `strings` is
+/// checked with by itself.
+#[test]
+fn report_win_colony_report_top_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in PORT_WIDTHS {
+            for title in [0i16, 1, 25, 26, 63] {
+                cases.push(DrawnCase {
+                    port_width,
+                    numbers: [title, 0, 0, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("ReportWin_ColonyReportTop", &cases, |case, game, system| {
+        game.misc_words[51] = case.numbers[0];
+        report_win_colony_report_top(game, system, &case.port(), &case.frame());
+    });
+}
+
+/// Titles and headings that all differ, each power, none and a number that is no power's.
+#[test]
+fn report_win_ship_report_top_matches_the_original() {
+    const TEXTS: [[i16; 5]; 2] = [[5, 6, 7, 8, 9], [63, 40, 0, 27, 13]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in PORT_WIDTHS {
+            for [title, ship, cargo, location, destination] in TEXTS {
+                for nation in [0i16, 1, 2, 3, -1, 9] {
+                    cases.push(DrawnCase {
+                        port_width,
+                        numbers: [title, ship, cargo, location, destination, nation],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ReportWin_ShipReportTop", &cases, |case, game, system| {
+        let [title, ship, cargo, location, destination, nation] = case.numbers;
+        game.misc_words[52] = title;
+        game.misc_words[61] = ship;
+        game.misc_words[62] = cargo;
+        game.misc_words[63] = location;
+        game.misc_words[64] = destination;
+        report_win_ship_report_top(game, system, &case.port(), &case.frame(), nation);
+    });
+}
+
+/// Each kind of entry, and kinds the window has no name for on either side of them.
+#[test]
+fn pedia_win_draw_title_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in PORT_WIDTHS {
+            for kind in [0i16, 1, 2, 3, 4, 5, 6, -1, 0x100] {
+                cases.push(DrawnCase {
+                    port_width,
+                    numbers: [kind, 0, 0, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_DrawTitle", &cases, |case, game, system| {
+        let window = PediaWindow {
+            kind: case.numbers[0],
+        };
+        pedia_win_draw_title(game, system, &case.port(), &case.frame(), &window);
+    });
+}
+
+/// Three colours that differ, one of more than a byte; each thing asked for, alone,
+/// together and not at all, as one and as other numbers that are not nought.
+#[test]
+fn popup_do_colors_matches_the_original() {
+    const COLORS: [[i16; 3]; 2] = [[0x11, 0x22, 0x33], [0x1fe, -1, 0]];
+    const ASKED: [i16; 3] = [0, 1, -0x100];
+
+    let mut cases = Vec::new();
+    for [text, alternate, highlight] in COLORS {
+        for wants_alternate in ASKED {
+            for wants_highlight in ASKED {
+                cases.push(DrawnCase {
+                    numbers: [
+                        text,
+                        alternate,
+                        highlight,
+                        wants_alternate,
+                        wants_highlight,
+                        0,
+                    ],
+                    ..DrawnCase::PLAIN
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("Popup_do_colors", &cases, |case, _game, system| {
+        let [text_color, alternate_color, highlight_color, wants_alternate, wants_highlight, _] =
+            case.numbers;
+        let popup = Popup {
+            text_color,
+            alternate_color,
+            highlight_color,
+            ..Popup::default()
+        };
+        popup_do_colors(system, &popup, wants_alternate, wants_highlight);
+    });
 }
 
 const FOCUS_ROUTINES: [(&str, FocusRoutine); 32] = [
@@ -3623,6 +4063,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         letter_width: 0,
         desktop: DESKTOPS[0],
         pair: (0, 0),
+        music_time: None,
     };
     list_hide_items(&mut system, &list);
 }

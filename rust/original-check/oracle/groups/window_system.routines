@@ -260,6 +260,13 @@ MiniWin_LeftMouseClick
 MiniWin_RightMouseClick
 ShowMapRegion
 win_clamp_client_size
+PutLabel
+CDControlWin_DrawTrack
+CDControlWin_DrawTime
+ReportWin_ColonyReportTop
+ReportWin_ShipReportTop
+PediaWin_DrawTitle
+Popup_do_colors
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit
@@ -269,3 +276,8 @@ get_win_1008_e4e5
 get_min_track_size_1060_af51
 get_max_track_size_1060_af79
 get_win_1038_e372
+strings
+say_string
+message_buf_set_1060_682a
+message_buf_cat_1060_684c
+message_buf_1060_686e

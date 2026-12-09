@@ -1,7 +1,7 @@
 //! What the rules ask of the program around them.
 
 use crate::control_chain::Controls;
-use crate::drawing::Port;
+use crate::drawing::{Font, Port};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
@@ -171,6 +171,23 @@ pub trait Drawing {
     /// Copies the `source` area of one drawing port onto the `destination` area of
     /// another.
     fn copy_to_port(&mut self, from: &Port, onto: &Port, source: &Rect, destination: &Rect);
+    /// Makes `color` the colour that text and lines are drawn in from now on.
+    fn set_text_color(&mut self, color: u8);
+    /// Writes `text`, given without the zero byte that ends it in the original, on a
+    /// drawing port at a place the `alignment` says how to read.
+    fn draw_text(&mut self, port: &Port, font: &Font, text: &[u8], x: i16, y: i16, alignment: i16);
+    /// Fills an area of a drawing port with one colour.
+    fn fill_area(&mut self, port: &Port, area: &Rect, color: i16);
+    /// Draws a line on a drawing port from one point to another, given as an area's
+    /// left and top and its right and bottom.
+    fn draw_line(&mut self, port: &Port, ends: &Rect);
+}
+
+/// The player of the music on the game's disc.
+pub trait CdPlayer {
+    /// How far into the track the player is, in minutes and seconds, or nothing when it
+    /// cannot say.
+    fn cd_time(&mut self) -> Option<(i16, i16)>;
 }
 
 /// The files the game reads and writes, as the original's own file calls reach them.

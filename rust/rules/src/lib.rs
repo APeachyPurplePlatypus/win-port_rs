@@ -34,6 +34,7 @@ pub mod directions;
 pub mod docks;
 pub mod drawing;
 pub mod drawn_square;
+pub mod drawn_text;
 pub mod europe_trade;
 pub mod event_table;
 pub mod expansion;
