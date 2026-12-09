@@ -10,8 +10,13 @@ pub const INDICATOR_COUNT: usize = 3;
 /// What an indicator's paired value is set to when its status is clear.
 pub const CLEARED_PAIRED_VALUE: u8 = 0xfe;
 
+/// The indicator of the market.
+pub const MARKET_INDICATOR: usize = 1;
+/// The indicator of the colony map.
+pub const COLONY_MAP_INDICATOR: usize = 2;
+
 /// What each indicator's redraw is asked to draw.
-const REDRAW_WHOLE: i16 = 1;
+pub const REDRAW_WHOLE: i16 = 1;
 
 /// One indicator's two bytes, which the original keeps next to each other.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

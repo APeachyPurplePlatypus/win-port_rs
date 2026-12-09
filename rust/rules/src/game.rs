@@ -1,6 +1,7 @@
 //! The whole state of one game: the original's global data as a single value.
 
 use crate::building::{Building, BuildingTable};
+use crate::byte_order::{NationTripleTable, NATION_TRIPLE_BYTES};
 use crate::cash_flow::{
     BuildNeed, BuildNeedTable, CashFlow, GoodsInputs, BUILD_NEED_COUNT, TALLIED_GOODS_COUNT,
 };
@@ -25,6 +26,7 @@ use crate::game_brains::GameBrains;
 use crate::indicators::{Indicator, INDICATOR_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
+use crate::map::{CoarseGrid, COARSE_GRID_COLUMNS, COARSE_GRID_ROWS};
 use crate::map_planes::MapPlanes;
 use crate::map_view::{MapCursor, MapView};
 use crate::map_window::MapWindowObject;
@@ -71,6 +73,7 @@ pub const COLONY_MESSAGE_WORD_COUNT: usize = 19;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
+const SEASON_OFFSET: usize = 12;
 const TURN_COUNTER_OFFSET: usize = 14;
 const GAME_IN_PROGRESS_OFFSET: usize = 66;
 const SELECTED_UNIT_OFFSET: usize = 18;
@@ -109,6 +112,11 @@ impl GameHeader {
     pub fn toggle_cheat_menu(&mut self) {
         let flags = read_i16(&self.0, GAME_FLAGS_OFFSET);
         write_i16(&mut self.0, GAME_FLAGS_OFFSET, flags ^ CHEAT_MENU_FLAG);
+    }
+
+    /// The season of the year, nought being spring.
+    pub fn season(&self) -> i16 {
+        read_i16(&self.0, SEASON_OFFSET)
     }
 
     pub fn year(&self) -> i16 {
@@ -219,6 +227,14 @@ pub struct Game {
     pub map_mode: i16,
     /// How many squares the map has, its width times its height.
     pub map_cells: i32,
+    /// How many bytes of each map plane are in use.
+    pub map_bytes: u32,
+    /// The land of the map, a byte for each block of squares.
+    pub coarse_land: CoarseGrid,
+    /// The water of the map, a byte for each block of squares.
+    pub coarse_sea: CoarseGrid,
+    /// How near the map window is drawn.
+    pub map_zoom: i16,
     pub units: UnitTable,
     pub unit_types: UnitTypeTable,
     pub unit_type_jobs: UnitTypeJobTable,
@@ -347,6 +363,10 @@ pub struct Game {
     /// The options of the debug menu, one bit each.
     pub debug_options: i16,
     pub colony_mode: u8,
+    /// Which panel of the colony screen is chosen.
+    pub panel_mode: i16,
+    /// Flipped between nought and one each time the colony screen's cursor is updated.
+    pub panel_toggle: i16,
     /// A mark `flag_4bee_set` raises and nothing in the 1995 program reads.
     pub is_mark_4bee_raised: bool,
     pub control_look: ControlLook,
@@ -425,6 +445,8 @@ pub struct Game {
     pub message_buffer: MessageBuffer,
     /// The three indicators of the screen redrawn when their status is cleared.
     pub indicators: [Indicator; INDICATOR_COUNT],
+    /// Six bytes for each European power, saved with the game.
+    pub nation_triples: NationTripleTable,
 }
 
 /// How many pictures the original keeps for drawing in rows.
@@ -442,6 +464,10 @@ impl Game {
             map: MapPlanes::empty(),
             map_mode: 0,
             map_cells: 0,
+            map_bytes: 0,
+            coarse_land: [[0; COARSE_GRID_ROWS]; COARSE_GRID_COLUMNS],
+            coarse_sea: [[0; COARSE_GRID_ROWS]; COARSE_GRID_COLUMNS],
+            map_zoom: 0,
             units: UnitTable::empty(),
             unit_types: [UnitType::BLANK; UNIT_TYPE_COUNT],
             unit_type_jobs: [UnitTypeJob::BLANK; UNIT_TYPE_COUNT],
@@ -540,6 +566,8 @@ impl Game {
             goods_name_words: [0; GOODS_NAME_WORD_COUNT],
             debug_options: 0,
             colony_mode: 0,
+            panel_mode: 0,
+            panel_toggle: 0,
             is_mark_4bee_raised: false,
             control_look: ControlLook::UNSET,
             is_dialog_done: false,
@@ -586,6 +614,7 @@ impl Game {
             text_reader: TextReader::empty(),
             message_buffer: MessageBuffer::BLANK,
             indicators: [Indicator::default(); INDICATOR_COUNT],
+            nation_triples: [[0; NATION_TRIPLE_BYTES]; EUROPEAN_NATION_COUNT as usize],
         }
     }
 }

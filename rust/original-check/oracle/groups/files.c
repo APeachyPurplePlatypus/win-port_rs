@@ -127,8 +127,27 @@ __attribute__((weak)) int MSReadFile(MSFile *read, void *into, long byte_count)
     return (i16)given.system_answer;
 }
 
+/* Where the bytes of every write are gathered while a runner asks for them, and how many
+ * have been written in all, those past the capacity included. */
+static unsigned char *collected_bytes;
+static long collected_capacity;
+static long collected_count;
+
+static void collect_written_bytes(const unsigned char *bytes, long byte_count)
+{
+    long position;
+
+    for (position = 0; position < byte_count; position++) {
+        if (collected_count < collected_capacity)
+            collected_bytes[collected_count] = bytes[position];
+        collected_count++;
+    }
+}
+
 __attribute__((weak)) int MSWriteFile(MSFile *written, void *from, long byte_count)
 {
+    if (collected_bytes != 0)
+        collect_written_bytes(from, byte_count);
     note_file_call(WRITE_FILE, written);
     noted.byte_count = byte_count;
     __builtin_memcpy(noted.bytes, from,
@@ -167,6 +186,21 @@ void serve_reads_from(const unsigned char *bytes, int failing_read)
     scripted_failing_read = failing_read;
     scripted_reads = 0;
     scripted_position = 0;
+}
+
+/* For a runner of another group whose routine writes a whole file: gathers the bytes of
+ * every write into `bytes`, up to `capacity` of them, until it is called with no bytes. */
+void collect_writes_into(unsigned char *bytes, long capacity)
+{
+    collected_bytes = bytes;
+    collected_capacity = capacity;
+    collected_count = 0;
+}
+
+/* For such a runner: how many bytes were written in all. */
+long collected_write_count(void)
+{
+    return collected_count;
 }
 
 /* For such a runner: how many reads were asked of the script. */

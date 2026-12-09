@@ -17,6 +17,16 @@ pub struct RegionCensus {
     pub unit_counts: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
     /// The attack strength of each European power's land units on each.
     pub attacks: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    /// What the power last counted found on each, one bit each.
+    pub flags: [u8; REGION_COUNT],
+    /// How many of each European power's colonists work on each.
+    pub populations: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    /// The defence strength of each European power's land units on each.
+    pub defences: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    /// The attack strength of each European power's land units in the field on each.
+    pub field_attacks: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    /// How much land fit to farm each has.
+    pub farmland: [u8; REGION_COUNT],
 }
 
 impl RegionCensus {
@@ -26,6 +36,11 @@ impl RegionCensus {
         colony_counts: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
         unit_counts: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
         attacks: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+        flags: [0; REGION_COUNT],
+        populations: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+        defences: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+        field_attacks: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+        farmland: [0; REGION_COUNT],
     };
 
     /// A power's colonies on a body of land, read by position in the whole table as the
