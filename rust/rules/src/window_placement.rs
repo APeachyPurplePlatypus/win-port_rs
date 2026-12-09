@@ -1,8 +1,10 @@
 //! Where the player left each of the game's windows, as the preferences keep it.
 
-use crate::screen_area::Rect;
+use crate::host::WindowSystem;
+use crate::screen_area::{rect_height_1040_aa80, rect_width_1040_a903, Rect};
 
 pub const MOST_PLACEMENTS: usize = 0x20;
+pub const SLOT_COUNT: usize = 8;
 
 /// Where one window was left and in what state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,13 +14,60 @@ pub struct Placement {
     pub state: i16,
 }
 
+impl Placement {
+    pub const NONE: Placement = Placement {
+        window: 0,
+        area: Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        state: 0,
+    };
+}
+
 /// The placements the preferences hold, the first `count` of them in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GamePrefs {
+    /// The number the preferences start with, which outlives a change of the desktop's
+    /// size.
+    pub leading_number: i32,
+    /// The size of the desktop the placements were made on.
+    pub desktop_width: i16,
+    pub desktop_height: i16,
     pub count: i16,
     /// Not nought while the windows are laid out as the game lays them out.
     pub use_default_layout: i16,
     pub placements: [Placement; MOST_PLACEMENTS],
+    pub slots: [i16; SLOT_COUNT],
+}
+
+impl GamePrefs {
+    pub const EMPTY: GamePrefs = GamePrefs {
+        leading_number: 0,
+        desktop_width: 0,
+        desktop_height: 0,
+        count: 0,
+        use_default_layout: 0,
+        placements: [Placement::NONE; MOST_PLACEMENTS],
+        slots: [0; SLOT_COUNT],
+    };
+}
+
+const DEFAULT_LEADING_NUMBER: i32 = 7;
+
+/// The original's `GamePrefs_Default`: preferences for the desktop as it is now, with no
+/// window placed and the windows laid out as the game lays them out. The placements keep
+/// what they held.
+pub fn game_prefs_default(system: &mut impl WindowSystem, prefs: &mut GamePrefs) {
+    let desktop = system.desktop_size();
+    prefs.desktop_width = rect_width_1040_a903(&desktop);
+    prefs.desktop_height = rect_height_1040_aa80(&desktop);
+    prefs.leading_number = DEFAULT_LEADING_NUMBER;
+    prefs.count = 0;
+    prefs.use_default_layout = 1;
+    prefs.slots = [0; SLOT_COUNT];
 }
 
 /// The original's `GamePrefs_GetWindow`: which placement is the given window's, the first

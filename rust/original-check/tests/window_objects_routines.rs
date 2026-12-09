@@ -190,6 +190,7 @@ fn repaint_after(set: fn(&mut ChildWindow, Handler), before: Handler, given: Han
         repaint: before,
         resize: Handler::NONE,
         rect: NO_AREA,
+        ..ChildWindow::default()
     };
     set(&mut window, given);
     window.repaint
@@ -260,6 +261,7 @@ fn each_window_rect_getter_matches_the_original() {
                     right: left.wrapping_add(640),
                     bottom: left.wrapping_add(480),
                 },
+                ..ChildWindow::default()
             };
             extend_with_rect(&mut oracle_input, &window.rect);
             extend_with_rect(&mut ported_results, &rect_of(&window));
@@ -302,6 +304,7 @@ fn each_number_getter_matches_the_original() {
                 area: NO_AREA,
                 state: 0,
             }; MOST_PLACEMENTS],
+            ..GamePrefs::EMPTY
         })
     });
 }

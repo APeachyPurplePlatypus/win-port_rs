@@ -243,6 +243,13 @@ static void note_area(struct noted_call *note, const RECT *area)
 }
 
 /* A size the system gives is the case's desktop. */
+/* Where a runner sets these, the system answers a maximized window and a window's size
+ * with them, and not with the case's one answer and the desktop. */
+static int maximized_differs;
+static i16 maximized_answer;
+static int window_size_differs;
+static i16 window_size_answer[4];
+
 static void give_size(RECT *size)
 {
     size->left = given.desktop[0];
@@ -260,7 +267,7 @@ __attribute__((weak)) int MSLButtonDown(void)
 __attribute__((weak)) int MSIsWindowMaximized(MSWin *window)
 {
     note_call(IS_WINDOW_MAXIMIZED, window);
-    return (i16)given.system_answer;
+    return maximized_differs ? maximized_answer : (i16)given.system_answer;
 }
 
 __attribute__((weak)) void MSMaximizeWindow(MSWin *window) { note_call(MAXIMIZE_WINDOW, window); }
@@ -289,7 +296,14 @@ __attribute__((weak)) void MSGetSizeParent(MSWin *window, RECT *size)
 __attribute__((weak)) void MSGetWinSize(MSWin *window, RECT *size)
 {
     note_call(WINDOW_SIZE, window);
-    give_size(size);
+    if (!window_size_differs) {
+        give_size(size);
+        return;
+    }
+    size->left = window_size_answer[0];
+    size->top = window_size_answer[1];
+    size->right = window_size_answer[2];
+    size->bottom = window_size_answer[3];
 }
 
 __attribute__((weak)) void MSSetCursor(MSWin *window, int cursor, int now)
@@ -1266,6 +1280,109 @@ static void run_win_clamp_client_size_cases(void)
         calls_made = 0;
         win_clamp_client_size((void *)game_window_bytes, clamp_given.asked[0],
                               clamp_given.asked[1]);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+__attribute__((weak)) GamePrefs g_prefs_root;
+
+extern void ColChild_MinButton(void);
+extern void ColChild_OnMove(void);
+extern void MainWin_OnMove(void);
+extern void MainWin_OnSize(void);
+extern void GamePrefs_Default(GamePrefs *prefs);
+
+#define MOST_PLACEMENTS 32
+#define PLACED_WINDOWS 3
+#define PREFS_SALT 71
+#define UNPLACED_WINDOW 0x7000
+
+/* A window's event is handled with the preferences holding their pattern. The first
+ * PLACED_WINDOWS placements are for the case's windows, each next for UNPLACED_WINDOW and
+ * its place. A child window is given one control, which is its first.
+ * case:   the window object's window (32-bit); how many placements are in use and the
+ *         windows of the first PLACED_WINDOWS (16-bit each); the number the child window's
+ *         placement is kept under (16-bit), whether it is kept and whether the keys move
+ *         between the window's controls (one byte each); what the system answers for the
+ *         window being an icon and being maximized (16-bit each); the four edges of the
+ *         desktop and of the window's parent, and the four of the window (16-bit each)
+ * answer: the preferences' bytes afterwards, how many calls were made on the system (one
+ *         byte) and the calls */
+static void run_placement_cases(void (*handle_event)(void), int is_child)
+{
+    static char child_bytes[SCREEN_OBJECT_BYTES];
+    struct {
+        far_ref window;
+        i16 count;
+        i16 placed[PLACED_WINDOWS];
+        i16 kept_under;
+        signed char is_kept;
+        signed char keyboard_nav;
+        i16 minimized;
+        i16 maximized;
+        i16 desktop[4];
+        i16 window_size[4];
+    } __attribute__((packed)) placed_given;
+    ColChild *child = (ColChild *)child_bytes;
+    DialogWin *dialog = (DialogWin *)(child_bytes + PORT_DIALOG_BASE);
+    int entry;
+
+    while (read_exactly(&placed_given, sizeof placed_given)) {
+        fill_with_pattern(&g_prefs_root, sizeof g_prefs_root, PREFS_SALT);
+        g_prefs_root.count = placed_given.count;
+        for (entry = 0; entry < MOST_PLACEMENTS; entry++)
+            g_prefs_root.windows[entry].id =
+                entry < PLACED_WINDOWS ? placed_given.placed[entry] : UNPLACED_WINDOW + entry;
+        __builtin_memset(child_bytes, UNTOUCHED_BYTE, sizeof child_bytes);
+        fill_with_pattern(&chained[0], sizeof chained[0], 72);
+        chained[0].next = 0;
+        chained[0].initial_focus = 0;
+        dialog->win = (void *)placed_given.window;
+        dialog->keyboard_nav = placed_given.keyboard_nav;
+        dialog->first_ctl = &chained[0];
+        child->which = placed_given.kept_under;
+        child->save_flag = placed_given.is_kept;
+        window_object.win = (void *)placed_given.window;
+        g_current_window = is_child ? (void *)dialog : (void *)&window_object;
+        given.system_answer = (far_ref)(i32)placed_given.minimized;
+        maximized_differs = 1;
+        maximized_answer = placed_given.maximized;
+        window_size_differs = 1;
+        __builtin_memcpy(given.desktop, placed_given.desktop, sizeof given.desktop);
+        __builtin_memcpy(window_size_answer, placed_given.window_size, sizeof window_size_answer);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        handle_event();
+        maximized_differs = 0;
+        window_size_differs = 0;
+        g_current_window = 0;
+        write_exactly(&g_prefs_root, sizeof g_prefs_root);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+static void run_ColChild_MinButton_cases(void) { run_placement_cases(ColChild_MinButton, 1); }
+static void run_ColChild_OnMove_cases(void) { run_placement_cases(ColChild_OnMove, 1); }
+static void run_MainWin_OnMove_cases(void) { run_placement_cases(MainWin_OnMove, 0); }
+static void run_MainWin_OnSize_cases(void) { run_placement_cases(MainWin_OnSize, 0); }
+
+/* Before each case the preferences hold their pattern.
+ * case:   the four edges of the desktop (16-bit each)
+ * answer: the preferences' bytes afterwards, how many calls were made on the system (one
+ *         byte) and the calls */
+static void run_GamePrefs_Default_cases(void)
+{
+    static GamePrefs prefs;
+    i16 desktop[4];
+
+    while (read_exactly(desktop, sizeof desktop)) {
+        fill_with_pattern(&prefs, sizeof prefs, PREFS_SALT);
+        __builtin_memcpy(given.desktop, desktop, sizeof given.desktop);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        GamePrefs_Default(&prefs);
+        write_exactly(&prefs, sizeof prefs);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
@@ -3198,6 +3315,11 @@ const struct oracle_runner window_system_runners[] = {
     { "set_bar_page", run_set_bar_page_cases },
     { "UpdateTerrain", run_UpdateTerrain_cases },
     { "ColChild_ResizeCWin", run_ColChild_ResizeCWin_cases },
+    { "ColChild_MinButton", run_ColChild_MinButton_cases },
+    { "ColChild_OnMove", run_ColChild_OnMove_cases },
+    { "MainWin_OnMove", run_MainWin_OnMove_cases },
+    { "MainWin_OnSize", run_MainWin_OnSize_cases },
+    { "GamePrefs_Default", run_GamePrefs_Default_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

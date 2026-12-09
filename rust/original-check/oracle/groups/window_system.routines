@@ -283,6 +283,9 @@ PediaWin_CargoLine
 set_bar_page
 UpdateTerrain
 ColChild_ResizeCWin
+MainWin_OnMove
+MainWin_OnSize
+GamePrefs_Default
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit
