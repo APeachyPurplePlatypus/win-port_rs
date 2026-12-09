@@ -8,7 +8,9 @@
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::Game;
 use colonization_rules::host::{FileSystem, TickClock};
-use colonization_rules::saved_game::save_game;
+use colonization_rules::saved_game::{
+    perform_save, save_game, DECADE_AUTOSAVE_SLOT, TURN_AUTOSAVE_SLOT, WINNING_SLOT,
+};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// These match `oracle/groups/saved_game.c`.
@@ -23,6 +25,8 @@ const NAME_BYTES: usize = 16;
 const NOTED_BYTES: usize = 16;
 const CLOSE_FILE_CALL: u8 = 3;
 
+const HEADER_YEAR_OFFSET: usize = 10;
+const HEADER_PLAYER_NATION_OFFSET: usize = 24;
 const HEADER_SETTLEMENT_COUNT_OFFSET: usize = 26;
 const HEADER_UNIT_COUNT_OFFSET: usize = 28;
 const HEADER_COLONY_COUNT_OFFSET: usize = 30;
@@ -346,6 +350,62 @@ fn save_game_matches_the_original() {
         ported_results.extend(ported_answer(&case));
     }
     assert_matches_original("save_game", &oracle_input, &ported_results);
+}
+
+/// The slots with names of their own, the slots on either side of them, nought and below
+/// nought, for each of the four powers and over years of two to four digits and below
+/// nought. A slot named for the year with a player that is none of the four is refused (see
+/// `BuildSaveGameName`), so those cases are given only the slots with names of their own.
+#[test]
+fn perform_save_matches_the_original() {
+    const NAMED_SLOTS: [i16; 3] = [DECADE_AUTOSAVE_SLOT, TURN_AUTOSAVE_SLOT, WINNING_SLOT];
+    const OTHER_SLOTS: [i16; 5] = [0, 1, 7, 11, -1];
+    const YEARS: [i16; 5] = [1492, 1600, 1850, 99, -5];
+    const PLAYERS_OF_NO_POWER: [i16; 2] = [4, -1];
+
+    let mut cases = Vec::new();
+    for player_nation in 0..4 {
+        for slot in NAMED_SLOTS.into_iter().chain(OTHER_SLOTS) {
+            cases.extend(YEARS.map(|year| [slot, player_nation, year]));
+        }
+    }
+    for player_nation in PLAYERS_OF_NO_POWER {
+        for slot in NAMED_SLOTS {
+            cases.push([slot, player_nation, YEARS[0]]);
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for [slot, player_nation, year] in cases {
+        oracle_input.extend(
+            [slot, player_nation, year]
+                .iter()
+                .flat_map(|word| word.to_le_bytes()),
+        );
+
+        let mut game = Case {
+            colony_count: 0,
+            unit_count: 0,
+            settlement_count: 0,
+            map_width: 58,
+            map_height: 72,
+            map_bytes: 0,
+            ticks: 0,
+        }
+        .game();
+        for (offset, value) in [
+            (HEADER_PLAYER_NATION_OFFSET, player_nation),
+            (HEADER_YEAR_OFFSET, year),
+        ] {
+            game.header.0[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut files = CollectingFiles::default();
+        perform_save(&mut game, &mut files, slot);
+        ported_results.extend(files.noted_call());
+        ported_results.extend((files.written.len() as i32).to_le_bytes());
+    }
+    assert_matches_original("perform_save", &oracle_input, &ported_results);
 }
 
 #[test]

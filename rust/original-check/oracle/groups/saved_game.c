@@ -152,7 +152,49 @@ static void run_save_game_cases(void)
     }
 }
 
+extern void perform_save(int slot);
+
+/* Every global the routine writes holds its pattern, the game header's counts and the map
+ * planes' bytes in use are nought, the map is 58 by 72, the clock is at nought and every
+ * file call answers 1.
+ * case: the slot, the player's nation and the year (16-bit each)
+ * answer: what the file calls left noted (see files.c), then how many bytes were written
+ *         (32-bit) */
+static void run_perform_save_cases(void)
+{
+    i16 arguments[3];
+    i32 written;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        fill_saved_globals();
+        __builtin_memcpy(g_save_magic, "COLONIZE", 9);
+        g_save_version = SAVE_VERSION;
+        g_game.colony_count = 0;
+        g_game.unit_count = 0;
+        g_game.settlement_count = 0;
+        g_game.player_nation = arguments[1];
+        g_game.year = arguments[2];
+        g_map_size.w = 58;
+        g_map_size.h = 72;
+        g_map_bytes = 0;
+        g_plane0 = planes[0];
+        g_plane1 = planes[1];
+        g_plane2 = planes[2];
+        g_plane3 = planes[3];
+        ticks_to_report = 0;
+        generator_state = 0;
+        answer_file_calls_with(1);
+        collect_writes_into(stream, STREAM_BYTES);
+        perform_save(arguments[0]);
+        written = (i32)collected_write_count();
+        collect_writes_into(0, 0);
+        write_file_calls_noted();
+        write_exactly(&written, sizeof written);
+    }
+}
+
 const struct oracle_runner saved_game_runners[] = {
     { "save_game", run_save_game_cases },
+    { "perform_save", run_perform_save_cases },
 };
 const unsigned saved_game_runner_count = sizeof saved_game_runners / sizeof saved_game_runners[0];

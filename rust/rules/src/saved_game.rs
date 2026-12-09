@@ -11,6 +11,7 @@ use crate::byte_order::{
     units_swap_words,
 };
 use crate::colony::COLONY_RECORD_BYTES;
+use crate::file_names::build_save_game_name;
 use crate::files::{
     disk_file_dtor, file_mscreate_file_1008_d89e, msclose_file_1008_d85e, save_write_field,
     DiskFile,
@@ -20,6 +21,7 @@ use crate::host::{FileSystem, TickClock};
 use crate::random::random_activate;
 use crate::record::Record;
 use crate::settlement::SETTLEMENT_RECORD_BYTES;
+use crate::text::terminated_text;
 use crate::unit::UNIT_RECORD_BYTES;
 
 /// What a saved-game file starts with: the game's name and a zero byte.
@@ -33,6 +35,22 @@ pub const SAVE_VERSION: i16 = 0x49;
 pub const GAME_SAVED: i16 = 0;
 /// How many bytes of the leaders' traits are saved.
 pub const SAVED_LEADER_TRAIT_BYTES: usize = 12;
+
+/// The slot saved to when the game is won.
+pub const WINNING_SLOT: i16 = 10;
+/// The slot saved to at the end of most turns.
+pub const TURN_AUTOSAVE_SLOT: i16 = 9;
+/// The slot saved to at the start of each decade.
+pub const DECADE_AUTOSAVE_SLOT: i16 = 8;
+
+/// The slots with names of their own, and those names.
+const NAMED_SLOTS: [(i16, &[u8]); 3] = [
+    (WINNING_SLOT, b"youwin.sav"),
+    (TURN_AUTOSAVE_SLOT, b"auto01.sav"),
+    (DECADE_AUTOSAVE_SLOT, b"auto02.sav"),
+];
+/// How many bytes the original keeps for the name of a slot's file.
+const SLOT_FILE_NAME_BYTES: usize = 0x50;
 
 const ROUTINE: &str = "save_game";
 
@@ -61,6 +79,24 @@ pub fn save_game(game: &mut Game, host: &mut (impl FileSystem + TickClock), name
     msclose_file_1008_d85e(host, &mut file);
     disk_file_dtor(host, &mut file);
     GAME_SAVED
+}
+
+/// The original's `perform_save`: saves the game to the file of the given slot. The
+/// winning and autosave slots have names of their own; any other slot is named for the
+/// player's nation and the year (see [`build_save_game_name`]).
+pub fn perform_save(game: &mut Game, host: &mut (impl FileSystem + TickClock), slot: i16) {
+    let mut built_name = [0; SLOT_FILE_NAME_BYTES];
+    let name = match NAMED_SLOTS
+        .iter()
+        .find(|(named_slot, _)| *named_slot == slot)
+    {
+        Some((_, name)) => name,
+        None => {
+            build_save_game_name(game, &mut built_name);
+            terminated_text(&built_name, 0, "perform_save")
+        }
+    };
+    save_game(game, host, name);
 }
 
 fn write_file_heading(host: &mut impl FileSystem, file: &DiskFile) {

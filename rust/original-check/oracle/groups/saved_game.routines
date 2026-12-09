@@ -15,3 +15,5 @@ random_activate
 randmize
 MSGetTicks_1040_aaa0
 MSCloseFile_1068_95b5
+perform_save
+BuildSaveGameName
