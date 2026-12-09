@@ -15,6 +15,7 @@ use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
+use crate::data_words::{DataTables, DataWords};
 use crate::directions::StepTables;
 use crate::drawing::{Fonts, Port, Sprite};
 use crate::drawn_icons::IconGrid;
@@ -23,10 +24,13 @@ use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
 use crate::game_brains::GameBrains;
+use crate::held_text_lines::HeldTextLines;
 use crate::indicators::{Indicator, INDICATOR_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map::{CoarseGrid, COARSE_GRID_COLUMNS, COARSE_GRID_ROWS};
+use crate::map_file::MAP_FILE_NAME_BYTES;
+use crate::map_pictures::{MapArt, MapDrawing};
 use crate::map_planes::MapPlanes;
 use crate::map_view::{MapCursor, MapView};
 use crate::map_window::MapWindowObject;
@@ -307,6 +311,8 @@ pub struct Game {
     pub drawn_squares: DrawnSquares,
     /// The block of memory the makers of map pictures share, once there is one.
     pub seam_block: Option<Vec<u8>>,
+    pub map_art: MapArt,
+    pub map_drawing: MapDrawing,
     pub brains: GameBrains,
     /// Whether the game was loaded from a file and has not yet had a turn played.
     pub is_loaded: bool,
@@ -338,6 +344,11 @@ pub struct Game {
     pub is_europe_screen_open: bool,
     /// Which step of loading a map failed, nought for none.
     pub map_load_error: i16,
+    /// The name of the map file to read, ended by a zero byte.
+    pub map_file_name: [u8; MAP_FILE_NAME_BYTES],
+    /// The version of the map file read last; while it is below nought, any version is
+    /// taken.
+    pub map_version: i16,
     /// The name the encyclopedia shows for an entry, ended by a zero byte.
     pub display_name: [u8; DISPLAY_NAME_BYTES],
     pub main_window: Screen,
@@ -422,6 +433,11 @@ pub struct Game {
     pub selected_colonist: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
     pub job_popup_active: i16,
+    /// How many colonists stand on the current colony's square, shown after its people.
+    pub colony_square_colonists: i16,
+    /// The space after each portrait in the colony screen's row of people; it can be below
+    /// nought.
+    pub portrait_gap: i8,
     pub message_arguments: MessageArguments,
     /// The group of tunes the music is playing from.
     pub mood: i16,
@@ -441,12 +457,16 @@ pub struct Game {
     pub check_mask: i16,
     /// Where the game is in the text file it has loaded.
     pub text_reader: TextReader,
+    /// Which text held in memory the game is reading lines of, and how far it has read.
+    pub held_text_lines: HeldTextLines,
     /// The message being built for the screen.
     pub message_buffer: MessageBuffer,
     /// The three indicators of the screen redrawn when their status is cleared.
     pub indicators: [Indicator; INDICATOR_COUNT],
     /// Six bytes for each European power, saved with the game.
     pub nation_triples: NationTripleTable,
+    pub data_words: DataWords,
+    pub data_tables: DataTables,
 }
 
 /// How many pictures the original keeps for drawing in rows.
@@ -527,6 +547,8 @@ impl Game {
             steps: StepTables::BLANK,
             drawn_squares: DrawnSquares::default(),
             seam_block: None,
+            map_art: MapArt::EMPTY,
+            map_drawing: MapDrawing::default(),
             brains: GameBrains::default(),
             is_loaded: false,
             is_super_window_open: false,
@@ -545,6 +567,8 @@ impl Game {
             is_other_disc_in_drive: false,
             is_europe_screen_open: false,
             map_load_error: 0,
+            map_file_name: [0; MAP_FILE_NAME_BYTES],
+            map_version: 0,
             display_name: [0; DISPLAY_NAME_BYTES],
             main_window: Screen {
                 window: WindowRef::NONE,
@@ -602,6 +626,8 @@ impl Game {
             foreign_owner: 0,
             scenery_seed: 0,
             selected_colonist: 0,
+            colony_square_colonists: 0,
+            portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
             next_mood: 0,
@@ -612,9 +638,12 @@ impl Game {
             debug_mode: 0,
             check_mask: 0,
             text_reader: TextReader::empty(),
+            held_text_lines: HeldTextLines::EMPTY,
             message_buffer: MessageBuffer::BLANK,
             indicators: [Indicator::default(); INDICATOR_COUNT],
             nation_triples: [[0; NATION_TRIPLE_BYTES]; EUROPEAN_NATION_COUNT as usize],
+            data_words: DataWords::BLANK,
+            data_tables: DataTables::BLANK,
         }
     }
 }

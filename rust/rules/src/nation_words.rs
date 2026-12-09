@@ -11,6 +11,8 @@ pub const TRIBE_WORDS_RECORD_BYTES: usize = 6;
 
 const TRIBE_PLURAL_NOUN_OFFSET: usize = 0;
 const TRIBE_ADJECTIVE_OFFSET: usize = 2;
+/// The three words of a tribe, in the order the game's files list them.
+pub const TRIBE_WORD_OFFSETS: [usize; 3] = [TRIBE_PLURAL_NOUN_OFFSET, TRIBE_ADJECTIVE_OFFSET, 4];
 
 /// The words for one tribe: its plural noun, its adjective and its kind of treasure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

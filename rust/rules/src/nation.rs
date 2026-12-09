@@ -42,7 +42,11 @@ pub const TRADE_AMOUNT_OFFSET: usize = 188;
 pub const SOLD_AMOUNT_OFFSET: usize = 252;
 const CONTROL_OFFSET: usize = 49;
 const COLONY_NAMES_USED_OFFSET: usize = 50;
-const COUNTRY_OFFSET: usize = 24;
+pub const COUNTRY_OFFSET: usize = 24;
+pub const LEADER_NAME_OFFSET: usize = 0;
+/// The column and the row of the square the power starts the game at, a byte each.
+pub const START_COLUMN_OFFSET: usize = 50;
+pub const START_ROW_OFFSET: usize = 51;
 const COUNTRY_BYTES: usize = 24;
 
 const BITS_PER_BYTE: i16 = 8;
@@ -81,6 +85,20 @@ pub type NationTable = [Nation; EUROPEAN_NATION_COUNT as usize];
 /// A European power's names and who plays it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NationText(pub [u8; NATION_TEXT_RECORD_BYTES]);
+
+impl Record for NationText {
+    const BYTE_COUNT: usize = NATION_TEXT_RECORD_BYTES;
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsMut<[u8]> for NationText {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
 
 impl NationText {
     pub const BLANK: NationText = NationText([0; NATION_TEXT_RECORD_BYTES]);

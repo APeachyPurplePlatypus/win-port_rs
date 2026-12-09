@@ -39,6 +39,10 @@ pub struct Popup {
     pub width: i16,
     /// How wide the widest box for typing in is, with its label.
     pub edit_width: i16,
+    /// The font the popup writes with.
+    pub font: Font,
+    /// How tall each item of the popup's list is.
+    pub row_height: i16,
     /// Where in the popup's block its title is, as the places below are.
     pub title: Option<usize>,
     pub chosen_item: Option<usize>,
@@ -98,6 +102,13 @@ pub fn popup_item_y_size(system: &mut impl WindowSystem, popup: &Popup, font: &F
     let line_and_a_quarter = msget_line_height_1050_834b(system, font).wrapping_mul(5) >> 2;
     let height = *min_ptr_1050_979f(&width, &line_and_a_quarter);
     max_int_1050_836b(height, msget_line_height_1050_834b(system, font))
+}
+
+/// The original's `Popup_set_font`: makes a popup write with a font, and sizes the items of
+/// its list for it.
+pub fn popup_set_font(system: &mut impl WindowSystem, popup: &mut Popup, font: Font) {
+    popup.font = font;
+    popup.row_height = popup_item_y_size(system, popup, &font);
 }
 
 /// The original's `Popup_button_x_size`: how wide a button with the given text is, in

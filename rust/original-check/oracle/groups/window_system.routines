@@ -229,6 +229,7 @@ MSSetEBLimit
 ctl_get_scroll_range
 eventwin_set_menu
 Popup_item_y_size
+Popup_set_font
 Popup_item
 Popup_find_item
 Popup_string
@@ -339,3 +340,7 @@ ComputeIconRow
 sprite_width_1038_86f0
 min_int_1038_8680
 max_int_1038_86a6
+GenerateTerrainSprite
+draw_terrain_sprite
+draw_neighbor_sprite
+draw_tile_with_overlays

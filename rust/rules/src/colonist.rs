@@ -9,6 +9,7 @@ pub const SPECIALTY_COUNT: usize = 28;
 pub const NAME_OFFSET: usize = 0;
 pub const EXPERT_NAME_OFFSET: usize = 2;
 pub const SCHOOL_OFFSET: usize = 4;
+pub const PRICE_OFFSET: usize = 6;
 
 /// What the game's files say of a speciality: its name, and the school that teaches it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -4,6 +4,8 @@
 
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
+use colonization_rules::colony_facts::get_production_cost;
+use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
     msset_eblimit, msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control,
@@ -30,6 +32,10 @@ use colonization_rules::host::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
+use colonization_rules::map_pictures::{
+    draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
+    MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
+};
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
@@ -49,7 +55,8 @@ use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
-    popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
+    popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, popup_set_font,
+    Popup,
 };
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
@@ -4529,8 +4536,8 @@ fn run_script(script: &Script) -> Popup {
 }
 
 /// The popup after the script, and the answer's bytes for it.
-fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
-    let mut system = NotingSystem {
+fn script_system(script: &Script) -> NotingSystem {
+    NotingSystem {
         calls: Vec::new(),
         answer: script.answer,
         letter_width: script.letter_width,
@@ -4541,19 +4548,12 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
         window_size: None,
         memory_locks: 0,
         files: NotedFileCalls::default(),
-    };
-    let font = Font {
-        handle: 0,
-        height: 0,
-    };
-    let mut popup = scripted_popup(script);
-    let mut bytes = Vec::new();
-    for step in 0..SCRIPT_STEPS {
-        let given_by_step = script.steps.get(step).map_or([0; 4], |&step| {
-            run_step(&mut system, &mut popup, &font, step)
-        });
-        bytes.extend(given_by_step);
     }
+}
+
+/// The popup as the oracle's `write_scripted_popup` writes it.
+fn scripted_popup_answer(popup: &Popup) -> Vec<u8> {
+    let mut bytes = Vec::new();
     for place in [
         popup.title,
         popup.chosen_item,
@@ -4591,6 +4591,24 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
             .as_ref()
             .expect("a scripted popup has a block"),
     );
+    bytes
+}
+
+fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
+    let mut system = script_system(script);
+    let font = Font {
+        handle: 0,
+        height: 0,
+    };
+    let mut popup = scripted_popup(script);
+    let mut bytes = Vec::new();
+    for step in 0..SCRIPT_STEPS {
+        let given_by_step = script.steps.get(step).map_or([0; 4], |&step| {
+            run_step(&mut system, &mut popup, &font, step)
+        });
+        bytes.extend(given_by_step);
+    }
+    bytes.extend(scripted_popup_answer(&popup));
     (popup, bytes)
 }
 
@@ -7899,4 +7917,343 @@ fn popup_item_y_size_matches_the_original() {
     let thunk: Thunk =
         |system, objects, _| number(popup_item_y_size(system, &Popup::default(), &objects.font));
     assert_thunk_matches_answering("Popup_item_y_size", thunk, &LINE_HEIGHTS);
+}
+
+/// The cases of `popup_item_y_size`, with what the popup holds afterwards.
+#[test]
+fn popup_set_font_matches_the_original() {
+    /// Matches `oracle/groups/window_system.c`.
+    const ROW_HEIGHT_UNSET: i16 = 0x5a5a;
+    const FONT_NOT_SET: i32 = -0x5a5b;
+    const LINE_HEIGHTS: [u32; 12] = [0, 1, 12, 25, 26, 27, 32, 33, 100, 6553, 0xffff, 0xe667];
+    let thunk: Thunk = |system, objects, _| {
+        let mut popup = Popup {
+            row_height: ROW_HEIGHT_UNSET,
+            ..Popup::default()
+        };
+        popup_set_font(system, &mut popup, objects.font);
+        if popup.font == objects.font {
+            number(popup.row_height)
+        } else {
+            number(FONT_NOT_SET)
+        }
+    };
+    assert_thunk_matches_answering("Popup_set_font", thunk, &LINE_HEIGHTS);
+}
+
+/// Matches `oracle/groups/window_system.c`: each table of the map's pictures numbered from
+/// its own base, the sites around a square in a map three columns wide, and where a
+/// square's overlays start in the seam block.
+const FIRST_TERRAIN_PICTURE: i16 = 0x1000;
+const FIRST_EDGE_PICTURE: i16 = 0x2000;
+const FIRST_GROUND_PICTURE: i16 = 0x3000;
+const FIRST_OVERLAY_PICTURE: i16 = 0x4000;
+const SITE_PLANE_COLUMNS: i16 = 3;
+const SITE_PLANE_BYTES: usize = 9;
+const SQUARE_SEAMS_START: usize = 2;
+const SEAM_BYTES: usize = 8;
+
+fn number_pictures(pictures: &mut [Sprite], first_number: i16) {
+    for (number, picture) in pictures.iter_mut().enumerate() {
+        *picture = Sprite::EMPTY;
+        picture.bounds.left = first_number + number as i16;
+    }
+}
+
+/// The map's pictures numbered, and the square being drawn placed by the case's numbers
+/// after the first, on the case's surface.
+fn set_up_drawn_map_square(case: &DrawnCase, game: &mut Game) {
+    let mut art = MapArt::EMPTY;
+    number_pictures(&mut art.terrain, FIRST_TERRAIN_PICTURE);
+    number_pictures(&mut art.edges, FIRST_EDGE_PICTURE);
+    number_pictures(&mut art.bases, FIRST_GROUND_PICTURE);
+    number_pictures(&mut art.overlays, FIRST_OVERLAY_PICTURE);
+    game.map_art = art;
+    let [_, shift_across, shift_down, square_across, square_down, _] = case.numbers;
+    game.map_drawing = MapDrawing {
+        port: Port {
+            window: WindowRef(case.surface),
+            ..Port::default()
+        },
+        picture_shift_across: shift_across as u8,
+        picture_shift_down: shift_down as u8,
+        square_across,
+        square_down,
+        overlay_position: SQUARE_SEAMS_START,
+    };
+}
+
+/// Shifts of nought and of a byte's most, places of nought, inside and below nought.
+const MAP_SQUARE_PLACES: [[i16; 4]; 4] = [
+    [0, 0, 0, 0],
+    [16, 8, 64, 32],
+    [255, 255, 600, 440],
+    [3, 200, -40, -100],
+];
+
+fn map_square_cases(pictures: &[i16], more: &[[i16; 10]]) -> Vec<DrawnCase> {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for picture in pictures {
+            for [shift_across, shift_down, across, down] in MAP_SQUARE_PLACES {
+                for more in more {
+                    cases.push(DrawnCase {
+                        numbers: [*picture, shift_across, shift_down, across, down, 0],
+                        more: *more,
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// The first, a middle and the last terrain picture, at each place.
+#[test]
+fn generate_terrain_sprite_matches_the_original() {
+    let cases = map_square_cases(&[0, 0x51, 0xbd], &[[0; 10]]);
+    assert_drawn_as_the_original("GenerateTerrainSprite", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let [kind, across, down, ..] = case.numbers;
+        generate_terrain_sprite(game, system, &case.port(), kind as u8, across, down);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+fn draw_terrain_sprite_matches_the_original() {
+    let cases = map_square_cases(&[0, 0x51, 0xbd], &[[0; 10]]);
+    assert_drawn_as_the_original("draw_terrain_sprite", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        draw_terrain_sprite(game, system, case.numbers[0] as u8);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "draw_terrain_sprite draws terrain picture 190 of 190")]
+fn a_terrain_picture_past_the_last_is_refused() {
+    let case = DrawnCase::PLAIN;
+    draw_terrain_sprite(&case.game(), &mut case.system(), 0xbe);
+}
+
+/// Every combination of seen and unseen sides, under a seen bit, under another bit, and
+/// when everything is shown.
+#[test]
+fn draw_neighbor_sprite_matches_the_original() {
+    let side_sites: Vec<[i16; 10]> = (0..16)
+        .map(|seen_sides: i16| {
+            let mut more = [0; 10];
+            for (side, site) in more.iter_mut().take(4).enumerate() {
+                *site = if seen_sides & (1 << side) != 0 {
+                    0x30
+                } else {
+                    0x0f
+                };
+            }
+            more
+        })
+        .collect();
+    let cases = map_square_cases(&[0, 0x10, 0x20], &side_sites);
+    assert_drawn_as_the_original("draw_neighbor_sprite", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let mut sites = vec![0; SITE_PLANE_BYTES];
+        let square = SITE_PLANE_BYTES / 2;
+        let columns = SITE_PLANE_COLUMNS as usize;
+        sites[square - columns] = case.more[0] as u8;
+        sites[square + columns] = case.more[1] as u8;
+        sites[square - 1] = case.more[2] as u8;
+        sites[square + 1] = case.more[3] as u8;
+        game.map_size.width = SITE_PLANE_COLUMNS;
+        game.map.sites = sites;
+        game.drawn_squares.region_site_position = square;
+        game.drawn_squares.region_seen_mask = case.numbers[0] as u8;
+        draw_neighbor_sprite(game, system);
+        NO_NUMBERS
+    });
+}
+
+/// The first, a middle and the last ground; squares with no overlays, with all four, with
+/// some, and with the first and the last overlay.
+#[test]
+fn draw_tile_with_overlays_matches_the_original() {
+    let overlays = [
+        [-1, -1, -1, -1],
+        [0, 1, 2, 3],
+        [-1, 7, -128, 0x2b],
+        [0x2b, -1, 0, -2],
+    ];
+    let more: Vec<[i16; 10]> = overlays
+        .iter()
+        .map(|square| {
+            let mut more = [0; 10];
+            more[..OVERLAYS_PER_SQUARE].copy_from_slice(square);
+            more
+        })
+        .collect();
+    let cases = map_square_cases(&[0, 0x11, 0x1a], &more);
+    assert_drawn_as_the_original("draw_tile_with_overlays", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let mut seams = vec![0; SEAM_BYTES];
+        for (overlay, number) in case.more.iter().take(OVERLAYS_PER_SQUARE).enumerate() {
+            seams[SQUARE_SEAMS_START + overlay] = *number as u8;
+        }
+        game.seam_block = Some(seams);
+        draw_tile_with_overlays(game, system, case.numbers[0] as u8);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "draw_tile_with_overlays draws overlay picture 44 of 44")]
+fn an_overlay_past_the_last_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut seams = vec![0xff; SEAM_BYTES];
+    seams[SQUARE_SEAMS_START] = 0x2c;
+    game.seam_block = Some(seams);
+    game.map_drawing.overlay_position = SQUARE_SEAMS_START;
+    draw_tile_with_overlays(&game, &mut case.system(), 0);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CONSTRUCTION_COLONIES: usize = 4;
+const FIRST_UNIT_NAME_TEXT: i16 = 40;
+const CONSTRUCTION_BUILDING_SALT: usize = 211;
+const CONSTRUCTION_UNIT_TYPE_SALT: usize = 223;
+const CONSTRUCTION_COLONY_SALT: usize = 227;
+const NO_PRODUCTION_TITLE: usize = 5;
+const MISC_NOTHING_WORD: usize = 32;
+const MISC_COMPLETE_WORD: usize = 127;
+const TOOLS_GOODS: usize = 14;
+const HAMMERS_GOODS: usize = 16;
+const CONSTRUCTION_ITEMS: usize = 4;
+const SMALL_FIRST_LETTER: u8 = b'q';
+
+/// Fills each record's bytes with the pattern the oracle gives the whole table.
+fn fill_records_with_pattern<const BYTES: usize>(records: &mut [[u8; BYTES]], salt: usize) {
+    for (index, record) in records.iter_mut().enumerate() {
+        for (byte, value) in record.iter_mut().enumerate() {
+            *value = pattern_byte(index * BYTES + byte, salt);
+        }
+    }
+}
+
+/// A colony screen showing `colony`, which has put in `hammers`, and adding `items` in turn.
+struct ConstructionCase {
+    colony: i16,
+    hammers: i16,
+    items: [i16; CONSTRUCTION_ITEMS],
+}
+
+impl ConstructionCase {
+    fn game(&self) -> Game {
+        use colonization_rules::colony::HAMMERS_OFFSET;
+
+        let mut game = DrawnCase::PLAIN.game();
+        let mut buildings: Vec<_> = game.buildings.iter().map(|building| building.0).collect();
+        fill_records_with_pattern(&mut buildings, CONSTRUCTION_BUILDING_SALT);
+        for (number, (building, bytes)) in game.buildings.iter_mut().zip(buildings).enumerate() {
+            building.0 = bytes;
+            building.0[0..2].copy_from_slice(&(number as i16).to_le_bytes());
+        }
+        let mut unit_types: Vec<_> = game.unit_types.iter().map(|kind| kind.0).collect();
+        fill_records_with_pattern(&mut unit_types, CONSTRUCTION_UNIT_TYPE_SALT);
+        for (number, (unit_type, bytes)) in game.unit_types.iter_mut().zip(unit_types).enumerate() {
+            unit_type.0 = bytes;
+            let name = FIRST_UNIT_NAME_TEXT + number as i16;
+            unit_type.0[0..2].copy_from_slice(&name.to_le_bytes());
+        }
+        let pool = game
+            .text_pool
+            .heap
+            .memory
+            .as_mut()
+            .expect("the texts are stored");
+        pool[0] = SMALL_FIRST_LETTER;
+        game.data_words.colony_titles[NO_PRODUCTION_TITLE] = 1;
+        game.misc_words[MISC_COMPLETE_WORD] = 2;
+        game.misc_words[MISC_NOTHING_WORD] = 3;
+        game.goods_name_words[TOOLS_GOODS] = 4;
+        game.goods_name_words[HAMMERS_GOODS] = 5;
+        let mut colonies: Vec<_> = game.colonies[..CONSTRUCTION_COLONIES]
+            .iter()
+            .map(|colony| colony.0)
+            .collect();
+        fill_records_with_pattern(&mut colonies, CONSTRUCTION_COLONY_SALT);
+        for (colony, bytes) in game.colonies.iter_mut().zip(colonies) {
+            colony.0 = bytes;
+        }
+        let shown = self.colony as usize;
+        game.colonies[shown].0[HAMMERS_OFFSET..HAMMERS_OFFSET + 2]
+            .copy_from_slice(&self.hammers.to_le_bytes());
+        game.current.colony_requested = self.colony;
+        game
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        extend_with_script(&mut bytes, &Script::of(&[]));
+        for number in [self.colony, self.hammers].iter().chain(&self.items) {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn stays_within_16_bits(&self) -> bool {
+        let game = self.game();
+        self.items.iter().all(|item| {
+            let cost = i32::from(get_production_cost(&game, *item).hammers);
+            i16::try_from(cost - i32::from(self.hammers)).is_ok()
+        })
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let script = Script::of(&[]);
+        let mut system = script_system(&script);
+        let mut popup = scripted_popup(&script);
+        let game = self.game();
+        let colony_window = ColonyWindow {
+            colony: self.colony,
+        };
+        for item in self.items {
+            colony_win_build_list_add(&game, &mut system, &colony_window, &mut popup, item);
+        }
+        scripted_popup_answer(&popup)
+    }
+}
+
+/// Every construction item and those on each side of them, in each colony, with no hammers
+/// put in, some, more than any item costs, and fewer than none.
+///
+/// Left out: cases where an item's cost less the hammers put in leaves 16 bits, which the
+/// oracle's 32-bit int works out differently from the original's.
+#[test]
+fn colony_win_build_list_add_matches_the_original() {
+    const ITEMS: std::ops::RangeInclusive<i16> = -2..=50;
+    const HAMMERS_PUT_IN: [i16; 4] = [0, 40, i16::MAX, -300];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let items: Vec<i16> = ITEMS.collect();
+    for colony in 0..CONSTRUCTION_COLONIES as i16 {
+        for hammers in HAMMERS_PUT_IN {
+            for chunk in items.chunks(CONSTRUCTION_ITEMS) {
+                let mut case_items = [-1; CONSTRUCTION_ITEMS];
+                case_items[..chunk.len()].copy_from_slice(chunk);
+                let case = ConstructionCase {
+                    colony,
+                    hammers,
+                    items: case_items,
+                };
+                if !case.stays_within_16_bits() {
+                    continue;
+                }
+                oracle_input.extend(case.oracle_input());
+                ported_results.extend(case.ported_answer());
+            }
+        }
+    }
+    assert_matches_original("ColonyWin_build_list_add", &oracle_input, &ported_results);
 }

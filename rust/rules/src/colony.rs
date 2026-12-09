@@ -27,6 +27,8 @@ pub const WORKPLACE_COUNT: usize = 20;
 pub const BUILDING_BITS_OFFSET: usize = 132;
 /// Two bytes of bits, one bit for each kind of goods the custom house sells.
 pub const CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
+/// The hammers put into what the colony is building.
+pub const HAMMERS_OFFSET: usize = 146;
 pub const CONSTRUCTION_ITEM_OFFSET: usize = 148;
 const WANTED_GOODS_OFFSET: usize = 141;
 const WAREHOUSE_LEVEL_OFFSET: usize = 149;

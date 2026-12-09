@@ -3085,16 +3085,46 @@ static void write_place(const void *pointer)
     write_exactly(&held, sizeof held);
 }
 
-/* answer: what each step gave (32-bit each); the places of the popup's title, chosen item,
- *         first item, last item, first line, first box and extra buttons' labels (32-bit
- *         each); its flags, counts of lines, boxes, items and extra buttons, the list's
- *         width, height and rows, and the widths of items, labels and boxes (16-bit
- *         each); how much of the block is handed out and left (16-bit each); the block */
+/* Writes the places of the popup's title, chosen item, first item, last item, first line,
+ * first box and extra buttons' labels (32-bit each); its flags, counts of lines, boxes,
+ * items and extra buttons, the list's width, height and rows, and the widths of items,
+ * labels and boxes (16-bit each); how much of the block is handed out and left (16-bit
+ * each); the block. */
+static void write_scripted_popup(void)
+{
+    int button;
+
+    write_place(popup.title);
+    write_place(popup.sel_item);
+    write_place(popup.items);
+    write_place(popup.last_item);
+    write_place(popup.lines);
+    write_place(popup.edit_items);
+    for (button = 0; button < EXTRA_BUTTON_LIMIT; button++)
+        write_place(popup.extra_labels[button]);
+    write_i16(popup.flags);
+    write_i16(popup.n_lines);
+    write_i16(popup.n_edits);
+    write_i16(popup.n_items);
+    write_i16(popup.n_extra);
+    write_i16(popup.list_w);
+    write_i16(popup.list_h);
+    write_i16(popup.list_rows);
+    write_i16(popup.item_w);
+    write_i16(popup.label_w);
+    write_i16(popup.edit_w);
+    write_i16(popup.arena.used);
+    write_i16(popup.arena.avail);
+    hold_places_in_the_block();
+    write_exactly(arena_block, sizeof arena_block);
+}
+
+/* answer: what each step gave (32-bit each), then the popup as write_scripted_popup writes
+ *         it */
 static void run_popup_script_cases(void)
 {
     struct popup_script script;
     int step;
-    int button;
 
     while (read_popup_script(&script)) {
         for (step = 0; step < SCRIPT_STEPS; step++) {
@@ -3102,29 +3132,7 @@ static void run_popup_script_cases(void)
 
             write_exactly(&given_by_step, sizeof given_by_step);
         }
-        write_place(popup.title);
-        write_place(popup.sel_item);
-        write_place(popup.items);
-        write_place(popup.last_item);
-        write_place(popup.lines);
-        write_place(popup.edit_items);
-        for (button = 0; button < EXTRA_BUTTON_LIMIT; button++)
-            write_place(popup.extra_labels[button]);
-        write_i16(popup.flags);
-        write_i16(popup.n_lines);
-        write_i16(popup.n_edits);
-        write_i16(popup.n_items);
-        write_i16(popup.n_extra);
-        write_i16(popup.list_w);
-        write_i16(popup.list_h);
-        write_i16(popup.list_rows);
-        write_i16(popup.item_w);
-        write_i16(popup.label_w);
-        write_i16(popup.edit_w);
-        write_i16(popup.arena.used);
-        write_i16(popup.arena.avail);
-        hold_places_in_the_block();
-        write_exactly(arena_block, sizeof arena_block);
+        write_scripted_popup();
         width_of_a_letter = 0;
     }
 }
@@ -3259,6 +3267,19 @@ static void store_two_letter_texts(void)
 #define DRAWN_NUMBERS 6
 #define MORE_DRAWN_NUMBERS 10
 #define ROW_PICTURES 0x84
+#define TERRAIN_PICTURES 0xbe
+#define EDGE_PICTURES 0x10
+#define GROUND_PICTURES 0x1b
+#define OVERLAY_PICTURES 0x2c
+#define FIRST_TERRAIN_PICTURE 0x1000
+#define FIRST_EDGE_PICTURE 0x2000
+#define FIRST_GROUND_PICTURE 0x3000
+#define FIRST_OVERLAY_PICTURE 0x4000
+#define SITE_PLANE_COLUMNS 3
+#define SITE_PLANE_BYTES 9
+#define SQUARE_OVERLAYS 4
+#define SQUARE_SEAMS_START 2
+#define SEAM_BYTES 8
 
 /* A window that is drawn on is SCREEN_OBJECT_BYTES bytes, more than any takes, holding
  * UNTOUCHED_BYTE wherever a case puts nothing. Row picture p is 6 and p's remainder by 7
@@ -3577,6 +3598,190 @@ static void draw_PieceIconDraw(void)
                   drawn.numbers[3]);
 }
 static void run_PieceIconDraw_cases(void) { run_drawn_cases(draw_PieceIconDraw); }
+
+/* The map's pictures and where the square being drawn goes, which the oracle's globals
+ * lack, and the plane of sites and the seam block the square's edges and overlays are read
+ * from. */
+__attribute__((weak)) Sprite g_terrain_sprites[TERRAIN_PICTURES];
+__attribute__((weak)) Sprite g_edge_sprites[EDGE_PICTURES];
+__attribute__((weak)) Sprite g_art_base[GROUND_PICTURES];
+__attribute__((weak)) Sprite g_overlay_sprites[OVERLAY_PICTURES];
+__attribute__((weak)) GRPort g_map_port;
+__attribute__((weak)) unsigned char g_icon_dx;
+__attribute__((weak)) unsigned char g_icon_dy;
+__attribute__((weak)) int g_draw_px;
+__attribute__((weak)) int g_draw_py;
+__attribute__((weak)) unsigned char *g_draw_pix;
+
+extern void GenerateTerrainSprite(GRPort *dst, unsigned char kind, int x, int y);
+extern void draw_terrain_sprite(unsigned char kind);
+extern void draw_neighbor_sprite(void);
+extern void draw_tile_with_overlays(unsigned char kind);
+
+static unsigned char sites_around_the_square[SITE_PLANE_BYTES];
+static unsigned char seams_of_the_square[SEAM_BYTES];
+
+/* Each picture of the map is numbered by the left edge of its bounds: the first of each
+ * table at its own base. */
+static void number_pictures(Sprite *pictures, int count, int first_number)
+{
+    int picture;
+
+    for (picture = 0; picture < count; picture++) {
+        __builtin_memset(&pictures[picture], 0, sizeof pictures[picture]);
+        pictures[picture].bounds.left = first_number + picture;
+    }
+}
+
+/* numbers: the picture; how far the square's pictures are moved across and down within it;
+ * where the square is, across and down. The map's port is the case's surface. */
+static void set_up_drawn_map_square(void)
+{
+    number_pictures(g_terrain_sprites, TERRAIN_PICTURES, FIRST_TERRAIN_PICTURE);
+    number_pictures(g_edge_sprites, EDGE_PICTURES, FIRST_EDGE_PICTURE);
+    number_pictures(g_art_base, GROUND_PICTURES, FIRST_GROUND_PICTURE);
+    number_pictures(g_overlay_sprites, OVERLAY_PICTURES, FIRST_OVERLAY_PICTURE);
+    __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+    g_map_port.win = (void *)drawn.surface;
+    g_icon_dx = (unsigned char)drawn.numbers[1];
+    g_icon_dy = (unsigned char)drawn.numbers[2];
+    g_draw_px = drawn.numbers[3];
+    g_draw_py = drawn.numbers[4];
+}
+
+/* numbers: the picture; where it is drawn, across and down. */
+static void draw_GenerateTerrainSprite(void)
+{
+    set_up_drawn_map_square();
+    GenerateTerrainSprite((GRPort *)drawn_window, (unsigned char)drawn.numbers[0],
+                          drawn.numbers[1], drawn.numbers[2]);
+}
+static void run_GenerateTerrainSprite_cases(void) { run_drawn_cases(draw_GenerateTerrainSprite); }
+
+static void draw_draw_terrain_sprite(void)
+{
+    set_up_drawn_map_square();
+    draw_terrain_sprite((unsigned char)drawn.numbers[0]);
+}
+static void run_draw_terrain_sprite_cases(void) { run_drawn_cases(draw_draw_terrain_sprite); }
+
+/* The square is in the middle of a map SITE_PLANE_COLUMNS wide.
+ * numbers: the seen bit; then as for the other squares drawn.
+ * more: the sites above, below, left and right of the square. */
+static void draw_draw_neighbor_sprite(void)
+{
+    unsigned char *square = &sites_around_the_square[SITE_PLANE_BYTES / 2];
+
+    set_up_drawn_map_square();
+    __builtin_memset(sites_around_the_square, 0, sizeof sites_around_the_square);
+    g_map_size.w = SITE_PLANE_COLUMNS;
+    square[-SITE_PLANE_COLUMNS] = (unsigned char)drawn.more[0];
+    square[SITE_PLANE_COLUMNS] = (unsigned char)drawn.more[1];
+    square[-1] = (unsigned char)drawn.more[2];
+    square[1] = (unsigned char)drawn.more[3];
+    g_draw_site_loc = square;
+    g_draw_mask = (unsigned char)drawn.numbers[0];
+    draw_neighbor_sprite();
+}
+static void run_draw_neighbor_sprite_cases(void) { run_drawn_cases(draw_draw_neighbor_sprite); }
+
+/* The square's overlays start SQUARE_SEAMS_START bytes into the seam block.
+ * numbers: as for the other squares drawn. more: the square's four overlays. */
+static void draw_draw_tile_with_overlays(void)
+{
+    int overlay;
+
+    set_up_drawn_map_square();
+    __builtin_memset(seams_of_the_square, 0, sizeof seams_of_the_square);
+    for (overlay = 0; overlay < SQUARE_OVERLAYS; overlay++)
+        seams_of_the_square[SQUARE_SEAMS_START + overlay] = (unsigned char)drawn.more[overlay];
+    g_draw_pix = seams_of_the_square + SQUARE_SEAMS_START;
+    draw_tile_with_overlays((unsigned char)drawn.numbers[0]);
+}
+static void run_draw_tile_with_overlays_cases(void)
+{
+    run_drawn_cases(draw_draw_tile_with_overlays);
+}
+
+/* ColonyWin_build_list_add
+ * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
+ * each building is named by the stored text of its number and each unit type by the one
+ * FIRST_UNIT_NAME_TEXT past its number. The first stored text starts with
+ * SMALL_FIRST_LETTER, so that one name starts with a small letter. The words of building
+ * nothing, of a building complete, of nothing, of tools and of hammers are the stored texts
+ * 1 to 5. The colony the screen shows is current and has put in the case's hammers.
+ * case: a popup script whose steps are not run, then the colony, its hammers and
+ *       CONSTRUCTION_ITEMS items to add in turn (16-bit each)
+ * answer: the popup as write_scripted_popup writes it */
+#define CONSTRUCTION_ITEMS 4
+#define CONSTRUCTION_COLONIES 4
+#define CONSTRUCTION_BUILDINGS 42
+#define CONSTRUCTION_UNIT_TYPES 24
+#define FIRST_UNIT_NAME_TEXT 40
+#define CONSTRUCTION_BUILDING_SALT 211
+#define CONSTRUCTION_UNIT_TYPE_SALT 223
+#define CONSTRUCTION_COLONY_SALT 227
+#define COLONY_SCREEN_BYTES 2580
+#define COLONY_SCREEN_COLONY_OFFSET 2578
+#define NO_PRODUCTION_TITLE 5
+#define MISC_NOTHING_WORD 32
+#define MISC_COMPLETE_WORD 127
+#define TOOLS_GOODS 14
+#define HAMMERS_GOODS 16
+#define SMALL_FIRST_LETTER 'q'
+
+extern void ColonyWin_build_list_add(void *colony_screen, Popup *popup, int item);
+
+struct construction_items {
+    i16 colony;
+    i16 hammers;
+    i16 items[CONSTRUCTION_ITEMS];
+};
+
+static char shown_colony_screen[COLONY_SCREEN_BYTES];
+
+static void set_up_construction(const struct construction_items *construction)
+{
+    int number;
+
+    fill_with_pattern(g_buildings, CONSTRUCTION_BUILDINGS * sizeof(BuildingRec),
+                      CONSTRUCTION_BUILDING_SALT);
+    for (number = 0; number < CONSTRUCTION_BUILDINGS; number++)
+        g_buildings[number].name = number;
+    fill_with_pattern(g_unit_types, CONSTRUCTION_UNIT_TYPES * sizeof(UnitType),
+                      CONSTRUCTION_UNIT_TYPE_SALT);
+    for (number = 0; number < CONSTRUCTION_UNIT_TYPES; number++)
+        g_unit_types[number].name = FIRST_UNIT_NAME_TEXT + number;
+    ((char *)g_text_pool.ptr)[0] = SMALL_FIRST_LETTER;
+    g_ctitle_word[NO_PRODUCTION_TITLE] = 1;
+    g_misc_words[MISC_COMPLETE_WORD] = 2;
+    g_misc_words[MISC_NOTHING_WORD] = 3;
+    g_goods_name_word[TOOLS_GOODS] = 4;
+    g_goods_name_word[HAMMERS_GOODS] = 5;
+    fill_with_pattern(g_colonies, CONSTRUCTION_COLONIES * sizeof(Colony),
+                      CONSTRUCTION_COLONY_SALT);
+    g_colonies[construction->colony].hammers = construction->hammers;
+    g_cur_colony_idx = construction->colony;
+    __builtin_memset(shown_colony_screen, 0, sizeof shown_colony_screen);
+    __builtin_memcpy(shown_colony_screen + COLONY_SCREEN_COLONY_OFFSET, &construction->colony,
+                     sizeof construction->colony);
+}
+
+static void run_ColonyWin_build_list_add_cases(void)
+{
+    struct popup_script script;
+    struct construction_items construction;
+    int item;
+
+    store_two_letter_texts();
+    while (read_popup_script(&script) && read_exactly(&construction, sizeof construction)) {
+        set_up_construction(&construction);
+        for (item = 0; item < CONSTRUCTION_ITEMS; item++)
+            ColonyWin_build_list_add(shown_colony_screen, &popup, construction.items[item]);
+        write_scripted_popup();
+        width_of_a_letter = 0;
+    }
+}
 
 /* The grid is in the case's inside.
  * numbers: where the grid's last picture went, across and down; the picture.
@@ -4211,6 +4416,21 @@ CONTROL_NUMBER_RUNNER(MSSetEBLimit)
 CONTROL_PAIR_RUNNER(ctl_get_scroll_range)
 EVENT_WINDOW_MENU_RUNNER(eventwin_set_menu)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
+
+/* The popup starts with no font and with ROW_HEIGHT_UNSET for its items' height.
+ * answer: the items' height afterwards, or FONT_NOT_SET when the popup does not write with
+ * the case's font. */
+#define ROW_HEIGHT_UNSET 0x5a5a
+#define FONT_NOT_SET (-0x5a5b)
+static void run_Popup_set_font_cases(void)
+{
+    while (read_system_case()) {
+        popup.font = 0;
+        popup.row_h = ROW_HEIGHT_UNSET;
+        Popup_set_font(&popup, &font);
+        write_system_answer(popup.font == &font ? popup.row_h : FONT_NOT_SET);
+    }
+}
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
 
 const struct oracle_runner window_system_runners[] = {
@@ -4469,6 +4689,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ctl_get_scroll_range", run_ctl_get_scroll_range_cases },
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
+    { "Popup_set_font", run_Popup_set_font_cases },
+    { "ColonyWin_build_list_add", run_ColonyWin_build_list_add_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },
     { "Popup_find_item", run_popup_script_cases },
@@ -4526,6 +4748,10 @@ const struct oracle_runner window_system_runners[] = {
     { "StartCheat", run_StartCheat_cases },
     { "draw_sprite_with_shadow", run_draw_sprite_with_shadow_cases },
     { "PieceIconDraw", run_PieceIconDraw_cases },
+    { "GenerateTerrainSprite", run_GenerateTerrainSprite_cases },
+    { "draw_terrain_sprite", run_draw_terrain_sprite_cases },
+    { "draw_neighbor_sprite", run_draw_neighbor_sprite_cases },
+    { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },
