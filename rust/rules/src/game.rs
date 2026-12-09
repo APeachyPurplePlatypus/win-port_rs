@@ -16,6 +16,7 @@ use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
 use crate::drawing::{Fonts, Sprite};
+use crate::drawn_icons::IconGrid;
 use crate::drawn_square::DrawnSquares;
 use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
@@ -343,6 +344,9 @@ pub struct Game {
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
     pub production_row: ProductionRow,
+    /// Not nought while rows of icons are drawn with their counts.
+    pub draw_labels: i16,
+    pub icon_grid: IconGrid,
     pub regions: RegionCensus,
     /// How many of the field steps a colony reaches, by the number `colony_map_status` gives
     /// for it less one.
@@ -501,6 +505,8 @@ impl Game {
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),
+            draw_labels: 0,
+            icon_grid: IconGrid { x: 0, y: 0 },
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],

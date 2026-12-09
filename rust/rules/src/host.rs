@@ -1,7 +1,7 @@
 //! What the rules ask of the program around them.
 
 use crate::control_chain::Controls;
-use crate::drawing::{Font, Port};
+use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
@@ -181,6 +181,12 @@ pub trait Drawing {
     /// Draws a line on a drawing port from one point to another, given as an area's
     /// left and top and its right and bottom.
     fn draw_line(&mut self, port: &Port, ends: &Rect);
+    /// Draws a picture on a drawing port at a place, and gives the area it drew on.
+    fn draw_sprite(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16) -> Rect;
+    /// Draws the shape of a picture on a drawing port at a place, all in one colour that
+    /// `mode` chooses, and gives the area it drew on.
+    fn draw_sprite_shape(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16, mode: u8)
+        -> Rect;
 }
 
 /// The player of the music on the game's disc.

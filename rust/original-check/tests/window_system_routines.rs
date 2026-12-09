@@ -8,7 +8,8 @@ use colonization_rules::control::{
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::dialog_buttons::CdControlWindow;
-use colonization_rules::drawing::{Font, Fonts, Port};
+use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
+use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
@@ -16,6 +17,7 @@ use colonization_rules::game::Game;
 use colonization_rules::game_window::game_win_redraw;
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{CdPlayer, Drawing, Handlers, TickClock, WindowSystem};
+use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -56,7 +58,7 @@ use original_check::assert_matches_original;
 
 /// Matches `oracle/groups/window_system.c`.
 const TITLE_BYTES: usize = 16;
-const NOTED_CALLS: usize = 36;
+const NOTED_CALLS: usize = 96;
 const LISTED_WINDOWS: [i16; 8] = [300, 301, 302, 303, 304, 305, 306, 307];
 
 #[derive(Clone, Copy)]
@@ -128,6 +130,8 @@ enum SystemCall {
     DrawText,
     FillArea,
     DrawLine,
+    DrawSprite,
+    DrawSpriteShape,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -203,6 +207,23 @@ impl NotingSystem {
         let noted = self.note(call, window);
         noted.title[..first_letters.len()].copy_from_slice(first_letters);
         noted
+    }
+}
+
+impl NotingSystem {
+    /// Matches the oracle's stand-ins: a picture is noted by the left edge of its bounds,
+    /// and the area drawn on is given as nothing.
+    fn note_picture(
+        &mut self,
+        call: SystemCall,
+        sprite: &Sprite,
+        port: &Port,
+        numbers: [i16; 3],
+    ) -> Rect {
+        let noted = self.note(call, port.window);
+        noted.numbers = numbers;
+        noted.long_number = sprite.bounds.left as u32;
+        Rect::default()
     }
 }
 
@@ -515,6 +536,26 @@ impl Drawing for NotingSystem {
 
     fn draw_line(&mut self, port: &Port, ends: &Rect) {
         self.note(SystemCall::DrawLine, port.window).area = Some(*ends);
+    }
+
+    fn draw_sprite(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16) -> Rect {
+        self.note_picture(SystemCall::DrawSprite, sprite, port, [x, y, 0])
+    }
+
+    fn draw_sprite_shape(
+        &mut self,
+        sprite: &Sprite,
+        port: &Port,
+        x: i16,
+        y: i16,
+        mode: u8,
+    ) -> Rect {
+        self.note_picture(
+            SystemCall::DrawSpriteShape,
+            sprite,
+            port,
+            [x, y, i16::from(mode)],
+        )
     }
 }
 
@@ -2657,7 +2698,7 @@ fn popup_set_heap_matches_the_original() {
 const STORED_TEXTS: i16 = 64;
 const NATION_CURRENT_BEFORE_DRAWING: i16 = 2;
 
-const NO_NUMBER: i16 = 0;
+const NO_NUMBERS: [i16; 2] = [0; 2];
 
 /// One case of something drawn on a window, as the oracle's runner reads it.
 #[derive(Clone, Copy)]
@@ -2667,6 +2708,7 @@ struct DrawnCase {
     port_width: i16,
     inside: [i16; 4],
     numbers: [i16; 6],
+    more: [i16; 10],
     font_handle: i16,
     font_height: i16,
     fill_color: i16,
@@ -2682,6 +2724,7 @@ impl DrawnCase {
         port_width: 640,
         inside: [13, 29, 601, 417],
         numbers: [0; 6],
+        more: [0; 10],
         font_handle: 0x71,
         font_height: 9,
         fill_color: 0xa3,
@@ -2708,7 +2751,8 @@ impl DrawnCase {
                 i16::from(self.music_time.is_some()),
                 minutes,
                 seconds,
-            ]);
+            ])
+            .chain(self.more);
         bytes.extend(numbers.flat_map(i16::to_le_bytes));
         bytes
     }
@@ -2735,6 +2779,11 @@ impl DrawnCase {
             info_large: font_with(self.font_handle + 4),
         };
         game.draw_color = self.fill_color as u8;
+        for (number, picture) in game.icon_sprites.iter_mut().enumerate() {
+            picture.bounds.left = number as i16;
+            picture.area.right = 6 + (number % 7) as i16;
+            picture.area.bottom = 10;
+        }
         game.current.nation = NATION_CURRENT_BEFORE_DRAWING;
         game
     }
@@ -2780,12 +2829,12 @@ impl DrawnCase {
     }
 }
 
-/// Compares what `draw` has the system do for each case, and the number it gives, with
-/// the original routine. A routine that gives no number gives `NO_NUMBER`.
+/// Compares what `draw` has the system do for each case, and the two numbers it gives,
+/// with the original routine. A routine that gives no numbers gives `NO_NUMBERS`.
 fn assert_drawn_as_the_original(
     routine: &str,
     cases: &[DrawnCase],
-    draw: impl Fn(&DrawnCase, &mut Game, &mut NotingSystem) -> i16,
+    draw: impl Fn(&DrawnCase, &mut Game, &mut NotingSystem) -> [i16; 2],
 ) {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
@@ -2794,9 +2843,14 @@ fn assert_drawn_as_the_original(
 
         let mut game = case.game();
         let mut system = case.system();
-        let result = draw(case, &mut game, &mut system);
+        let numbers = draw(case, &mut game, &mut system);
+        assert!(
+            system.calls.len() <= NOTED_CALLS,
+            "a case of {routine} makes {} calls, more than are compared",
+            system.calls.len()
+        );
         ported_results.extend(game.current.nation.to_le_bytes());
-        ported_results.extend(result.to_le_bytes());
+        ported_results.extend(numbers.into_iter().flat_map(i16::to_le_bytes));
         ported_results.push(system.calls.len() as u8);
         let mut noted_bytes = Vec::new();
         for noted in system.calls.iter().take(NOTED_CALLS) {
@@ -2866,7 +2920,7 @@ fn put_label_matches_the_original() {
             color,
             boxed,
         );
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -2895,7 +2949,7 @@ fn cdcontrol_win_draw_track_matches_the_original() {
             &case.frame(),
             &window,
         );
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -2925,7 +2979,7 @@ fn cdcontrol_win_draw_time_matches_the_original() {
     }
     assert_drawn_as_the_original("CDControlWin_DrawTime", &cases, |case, game, system| {
         cdcontrol_win_draw_time(game, system, &case.port(), &case.screen(), &case.frame());
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -2954,7 +3008,7 @@ fn report_win_colony_report_top_matches_the_original() {
     assert_drawn_as_the_original("ReportWin_ColonyReportTop", &cases, |case, game, system| {
         game.misc_words[51] = case.numbers[0];
         report_win_colony_report_top(game, system, &case.port(), &case.frame());
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -2985,7 +3039,7 @@ fn report_win_ship_report_top_matches_the_original() {
         game.misc_words[63] = location;
         game.misc_words[64] = destination;
         report_win_ship_report_top(game, system, &case.port(), &case.frame(), nation);
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -3009,7 +3063,7 @@ fn pedia_win_draw_title_matches_the_original() {
             kind: case.numbers[0],
         };
         pedia_win_draw_title(game, system, &case.port(), &case.frame(), &window);
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -3048,7 +3102,7 @@ fn popup_do_colors_matches_the_original() {
             ..Popup::default()
         };
         popup_do_colors(system, &popup, wants_alternate, wants_highlight);
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -3097,7 +3151,7 @@ fn info_terrain_matches_the_original() {
         game.feature_words[0] = forest_word;
         system.desktop = desktop_of_width(desktop_width);
         info_terrain(game, system, &case.port(), kind, x, &mut y);
-        y
+        [y, 0]
     });
 }
 
@@ -3125,7 +3179,7 @@ fn info_terrain2_matches_the_original() {
         game.feature_words[feature as usize] = name;
         system.desktop = desktop_of_width(desktop_width);
         info_terrain2(game, system, &case.port(), feature, x, &mut y);
-        y
+        [y, 0]
     });
 }
 
@@ -3179,7 +3233,7 @@ fn customize_draw_box_text_matches_the_original() {
             chosen_family,
             box_number,
         );
-        NO_NUMBER
+        NO_NUMBERS
     });
 }
 
@@ -3235,11 +3289,260 @@ fn start_cheat_matches_the_original() {
             handle: menu_handle,
         };
         start_cheat(game, system, &menu_owner, &main_event_window);
-        i16::from_le_bytes([
+        let flags_afterwards = i16::from_le_bytes([
             game.header.0[GAME_FLAGS_OFFSET],
             game.header.0[GAME_FLAGS_OFFSET + 1],
-        ])
+        ]);
+        [flags_afterwards, 0]
     });
+}
+
+/// Every combination of the parts, with bits beside them set and not.
+const PICTURE_PARTS: [i16; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, -1];
+const PICTURE_PLACES: [(i16, i16); 3] = [(0, 0), (41, 77), (-5, -9)];
+
+fn picture_cases() -> Vec<DrawnCase> {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for picture in [0i16, 0x38, 0x83] {
+            for (x, y) in PICTURE_PLACES {
+                for parts in PICTURE_PARTS {
+                    cases.push(DrawnCase {
+                        numbers: [picture, x, y, parts, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// The first, the last and another picture, at three places, with every combination of
+/// the parts, in windows that fill their boxes with different colours.
+#[test]
+fn draw_sprite_with_shadow_matches_the_original() {
+    assert_drawn_as_the_original(
+        "draw_sprite_with_shadow",
+        &picture_cases(),
+        |case, game, system| {
+            let [picture, x, y, parts, ..] = case.numbers;
+            let sprite = game.icon_sprites[picture as usize];
+            draw_sprite_with_shadow(game, system, &case.port(), &sprite, x, y, parts);
+            NO_NUMBERS
+        },
+    );
+}
+
+/// The cases of `draw_sprite_with_shadow`.
+///
+/// Left out: a picture past the row pictures, which the port refuses; the test after this
+/// one shows it.
+#[test]
+fn piece_icon_draw_matches_the_original() {
+    assert_drawn_as_the_original("PieceIconDraw", &picture_cases(), |case, game, system| {
+        let [picture, x, y, parts, ..] = case.numbers;
+        piece_icon_draw(game, system, &case.port(), picture, x, y, parts);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "PieceIconDraw draws picture 132 of the row pictures")]
+fn a_picture_past_the_row_pictures_is_refused() {
+    let case = DrawnCase::PLAIN;
+    piece_icon_draw(
+        &case.game(),
+        &mut case.system(),
+        &case.port(),
+        0x84,
+        0,
+        0,
+        3,
+    );
+}
+
+/// Places in a row, the last place of a row, places past it that inset the next row and
+/// that do not, the last row, and rows past the grid, where nothing is drawn.
+#[test]
+fn pop_guy_matches_the_original() {
+    const ACROSS: [i16; 8] = [0, 0x20, 0x228, 0x237, 0x238, 0x23c, 0x240, -40];
+    const DOWN: [i16; 6] = [0, 0x30, 0x100, 0x110, 0x120, -16];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for across in ACROSS {
+            for down in DOWN {
+                cases.push(DrawnCase {
+                    numbers: [across, down, 0x45, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("PopGuy", &cases, |case, game, system| {
+        let [across, down, picture, ..] = case.numbers;
+        game.icon_grid = IconGrid { x: across, y: down };
+        pop_guy(game, system, &case.port(), &case.frame().rect, picture);
+        [game.icon_grid.x, game.icon_grid.y]
+    });
+}
+
+/// Rows of nothing, of one and of several; as many drawn as laid out, fewer and more;
+/// none, some and all marked; spans that leave room, that fit exactly and that force the
+/// pictures a pixel apart and then halved; with a wider span and without; each style;
+/// with counts drawn and not.
+///
+/// Left out: spans narrower than a picture, where `ComputeIconRow` never ends (B65);
+/// rows whose halved count of pictures asked for is nought or less while their room is
+/// spread (B67, and what only 16-bit counts end), the first of which the test after this
+/// one shows the port refuses; and rows of more calls than a case compares.
+#[test]
+fn draw_icon_row_matches_the_original() {
+    const PICTURE: i16 = 0x17;
+    const COUNTS: [(i16, i16); 9] = [
+        (0, 3),
+        (3, 0),
+        (1, 1),
+        (2, 2),
+        (5, 5),
+        (5, 3),
+        (4, 7),
+        (9, 9),
+        (16, 16),
+    ];
+    const MARKED: [i16; 3] = [0, 1, 3];
+    const SPANS: [(i16, i16); 5] = [(200, 0), (40, 0), (12, 0), (15, 0), (40, 90)];
+    const STYLES: [i16; 4] = [0, 1, 2, 3];
+
+    let mut cases = Vec::new();
+    for (shown, counted) in COUNTS {
+        for marked in MARKED {
+            for (span, wider_span) in SPANS {
+                for style in STYLES {
+                    for draw_labels in [0i16, 1] {
+                        cases.push(DrawnCase {
+                            numbers: [PICTURE, shown, counted, 41, 77, span],
+                            more: [wider_span, marked, style, draw_labels, 0, 0, 0, 0, 0, 0],
+                            ..DrawnCase::PLAIN
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("DrawIconRow", &cases, |case, game, system| {
+        let [picture, shown, counted, x, y, span] = case.numbers;
+        let [wider_span, marked, style, draw_labels, ..] = case.more;
+        game.draw_labels = draw_labels;
+        let place = IconRowPlace {
+            span,
+            wider_span,
+            style,
+        };
+        draw_icon_row(
+            game,
+            system,
+            &case.port(),
+            picture,
+            shown,
+            counted,
+            (x, y),
+            place,
+            marked,
+        );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "DrawIconRow never ends: a count of 0 never gets below 0")]
+fn a_row_whose_room_is_handed_out_for_ever_is_refused() {
+    const PICTURE_SIX_WIDE: i16 = 0;
+    let case = DrawnCase::PLAIN;
+    let place = IconRowPlace {
+        span: 6,
+        wider_span: 0,
+        style: 1,
+    };
+    draw_icon_row(
+        &case.game(),
+        &mut case.system(),
+        &case.port(),
+        PICTURE_SIX_WIDE,
+        3,
+        4,
+        (0, 0),
+        place,
+        0,
+    );
+}
+
+const SHORTFALL: i16 = -0x8000;
+const REPLACED: i16 = 0x4000;
+
+/// Rows of no stack, one, two and three; stacks of one picture and of several, with none,
+/// some and all marked; a shortfall, a stack whose unmarked are replaced, and one that is
+/// both; a stack of twelve, which is always counted; room that fits, room that closes the
+/// gaps, room that narrows the pictures' places and room that thins the stacks; with
+/// counts drawn and not.
+///
+/// Left out: more stacks than a row holds and pictures past the row pictures, which the
+/// port refuses; and rows of more calls than a case compares.
+#[test]
+fn draw_multi_icon_row_matches_the_original() {
+    const ROWS: [&[[i16; 3]]; 10] = [
+        &[],
+        &[[3, 1, 0]],
+        &[[3, 4, 1]],
+        &[[3, 4, 4], [9, 2, 0]],
+        &[[3 | SHORTFALL, 3, 1]],
+        &[[3 | REPLACED, 4, 1]],
+        &[[3 | REPLACED | SHORTFALL, 3, 2], [5, 1, 1]],
+        &[[2, 12, 5]],
+        &[[1, 2, 1], [4, 3, 0], [6, 2, 2]],
+        &[[8, 0, 0], [8, 1, 3]],
+    ];
+    const ROOM_AND_GAP: [(i16, i16); 6] = [(300, 4), (40, 6), (16, 3), (9, 2), (0, 0), (-20, 1)];
+
+    let mut cases = Vec::new();
+    for row in ROWS {
+        for (available, gap) in ROOM_AND_GAP {
+            for draw_labels in [0i16, 1] {
+                let mut more = [0; 10];
+                more[0] = row.len() as i16;
+                for (stack, entry) in row.iter().enumerate() {
+                    more[1 + 3 * stack..4 + 3 * stack].copy_from_slice(entry);
+                }
+                cases.push(DrawnCase {
+                    numbers: [41, 77, available, gap, draw_labels, 0],
+                    more,
+                    ..DrawnCase::PLAIN
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("DrawMultiIconRow", &cases, |case, game, system| {
+        let [x, y, available, gap, draw_labels, _] = case.numbers;
+        game.draw_labels = draw_labels;
+        game.production_row.entry_count = case.more[0];
+        for stack in 0..3 {
+            game.production_row.kinds[stack] = case.more[1 + 3 * stack] as u16;
+            game.production_row.counts[stack] = case.more[2 + 3 * stack];
+            game.production_row.marked_counts[stack] = case.more[3 + 3 * stack];
+        }
+        draw_multi_icon_row(game, system, &case.port(), x, y, available, gap);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "DrawMultiIconRow reads 10 entries of a row that holds 9")]
+fn a_row_of_more_stacks_than_it_holds_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    game.production_row.entry_count = 10;
+    draw_multi_icon_row(&game, &mut case.system(), &case.port(), 0, 0, 100, 2);
 }
 
 const FOCUS_ROUTINES: [(&str, FocusRoutine); 32] = [

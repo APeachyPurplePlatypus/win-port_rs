@@ -271,6 +271,11 @@ InfoTerrain
 InfoTerrain2
 Customize_DrawBoxText
 StartCheat
+draw_sprite_with_shadow
+PieceIconDraw
+PopGuy
+DrawIconRow
+DrawMultiIconRow
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit
@@ -291,3 +296,7 @@ close_string
 space_string
 message_buf_set_1030_e978
 message_buf_1030_e99a
+ComputeIconRow
+sprite_width_1038_86f0
+min_int_1038_8680
+max_int_1038_86a6

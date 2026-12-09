@@ -15,7 +15,7 @@
 typedef unsigned int far_ref;
 
 #define TITLE_BYTES 16
-#define NOTED_CALLS 36
+#define NOTED_CALLS 96
 #define LISTED_WINDOWS 8
 #define FIRST_LISTED_WINDOW 300
 
@@ -87,6 +87,8 @@ enum system_call {
     DRAW_TEXT,
     FILL_AREA,
     DRAW_LINE,
+    DRAW_SPRITE,
+    DRAW_SPRITE_SHAPE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1837,19 +1839,22 @@ static void store_two_letter_texts(void)
 }
 
 #define DRAWN_NUMBERS 6
+#define MORE_DRAWN_NUMBERS 10
+#define ROW_PICTURES 0x84
 
 /* A window that is drawn on is SCREEN_OBJECT_BYTES bytes, more than any takes, holding
- * UNTOUCHED_BYTE wherever a case puts nothing. The small font has the case's handle, and
+ * UNTOUCHED_BYTE wherever a case puts nothing. Row picture p is 6 and p's remainder by 7
+ * wide, and is noted by its number. The small font has the case's handle, and
  * the heading font, the report font and the two fonts for lines about a square, the small
  * one first, the handles after it. Power 2 is current beforehand.
  * case:   the window object's window and the surface of its port (32-bit each); the port's
  *         width; the four edges of the window's inside; DRAWN_NUMBERS numbers for the
  *         routine, said at each runner; the font's handle and height; the colour boxes
  *         are filled with; what the system says a text's length is, and how much more for
- *         each letter; whether the music's time is known, and its minutes and seconds
- *         (16-bit unless said)
- * answer: the power that is current and a number said at each runner, nought where none
- *         is (16-bit each); how many calls were made on the system (one byte) and the
+ *         each letter; whether the music's time is known, and its minutes and seconds;
+ *         MORE_DRAWN_NUMBERS more numbers for the routine (16-bit unless said)
+ * answer: the power that is current and two numbers said at each runner, nought where
+ *         none is (16-bit each); how many calls were made on the system (one byte) and the
  *         calls */
 struct drawn_case {
     far_ref window;
@@ -1865,11 +1870,25 @@ struct drawn_case {
     i16 time_known;
     i16 minutes;
     i16 seconds;
+    i16 more[MORE_DRAWN_NUMBERS];
 } __attribute__((packed));
 
 static struct drawn_case drawn;
 static i16 drawn_result;
+static i16 second_drawn_result;
 static char drawn_window[SCREEN_OBJECT_BYTES];
+
+static void number_the_row_pictures(void)
+{
+    int picture;
+
+    for (picture = 0; picture < ROW_PICTURES; picture++) {
+        __builtin_memset(&g_icon_sprites[picture], 0, sizeof g_icon_sprites[picture]);
+        g_icon_sprites[picture].bounds.left = picture;
+        g_icon_sprites[picture].area.right = 6 + picture % 7;
+        g_icon_sprites[picture].area.bottom = 10;
+    }
+}
 
 static void run_drawn_cases(void (*draw)(void))
 {
@@ -1906,9 +1925,12 @@ static void run_drawn_cases(void (*draw)(void))
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         drawn_result = 0;
+        second_drawn_result = 0;
+        number_the_row_pictures();
         draw();
         write_i16(g_cur_nation);
         write_i16(drawn_result);
+        write_i16(second_drawn_result);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
@@ -2063,6 +2085,101 @@ static void draw_StartCheat(void)
     drawn_result = (i16)g_game.game_flags;
 }
 static void run_StartCheat_cases(void) { run_drawn_cases(draw_StartCheat); }
+
+/* A picture drawn is noted for the port's surface: where, and which picture, by the left
+ * edge of its bounds. Its shape drawn is noted the same way, with the mode. */
+static RECT *note_picture(int call, RECT *drawn_on, Sprite *picture, GRPort *port, int x, int y,
+                          int mode)
+{
+    struct noted_call *note = note_call(call, port->win);
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note->numbers[2] = mode;
+    note->long_number = (far_ref)picture->bounds.left;
+    __builtin_memset(drawn_on, 0, sizeof *drawn_on);
+    return drawn_on;
+}
+
+__attribute__((weak)) RECT *Sprite_Draw(RECT *out, Sprite *s, GRPort *port, int px, int py)
+{
+    return note_picture(DRAW_SPRITE, out, s, port, px, py, 0);
+}
+
+__attribute__((weak)) RECT *Sprite_DrawMono(RECT *out, Sprite *sprite, GRPort *port, int px,
+                                            int py, unsigned char mode)
+{
+    return note_picture(DRAW_SPRITE_SHAPE, out, sprite, port, px, py, mode);
+}
+
+/* Whether rows of icons are drawn with their counts. */
+__attribute__((weak)) int g_draw_labels;
+
+/* numbers: the picture; where it is drawn, across and down; the parts to draw. */
+static void draw_draw_sprite_with_shadow(void)
+{
+    draw_sprite_with_shadow(drawn_window, &g_icon_sprites[drawn.numbers[0]], drawn.numbers[1],
+                            drawn.numbers[2], drawn.numbers[3]);
+}
+static void run_draw_sprite_with_shadow_cases(void)
+{
+    run_drawn_cases(draw_draw_sprite_with_shadow);
+}
+
+static void draw_PieceIconDraw(void)
+{
+    PieceIconDraw((GRPort *)drawn_window, drawn.numbers[0], drawn.numbers[1], drawn.numbers[2],
+                  drawn.numbers[3]);
+}
+static void run_PieceIconDraw_cases(void) { run_drawn_cases(draw_PieceIconDraw); }
+
+/* The grid is in the case's inside.
+ * numbers: where the grid's last picture went, across and down; the picture.
+ * answer's numbers: where this picture went, across and down. */
+static void draw_PopGuy(void)
+{
+    g_report_rect = &((ColChild *)drawn_window)->rect;
+    g_layout_x = drawn.numbers[0];
+    g_layout_y = drawn.numbers[1];
+    PopGuy((GRPort *)drawn_window, drawn.numbers[2]);
+    drawn_result = (i16)g_layout_x;
+    second_drawn_result = (i16)g_layout_y;
+}
+static void run_PopGuy_cases(void) { run_drawn_cases(draw_PopGuy); }
+
+/* numbers:      the picture; how many are laid out and how many drawn; where the row
+ *               starts, across and down; the span.
+ * more numbers: the wider span; how many are marked; the style; whether counts are drawn. */
+static void draw_DrawIconRow(void)
+{
+    g_draw_labels = drawn.more[3];
+    DrawIconRow((GRPort *)drawn_window, drawn.numbers[0], drawn.numbers[1], drawn.numbers[2],
+                drawn.numbers[3], drawn.numbers[4], drawn.numbers[5], drawn.more[0],
+                drawn.more[1], drawn.more[2]);
+}
+static void run_DrawIconRow_cases(void) { run_drawn_cases(draw_DrawIconRow); }
+
+#define MOST_STACKS 3
+
+/* numbers:      where the row starts, across and down; the room for it; the gap between
+ *               its stacks; whether counts are drawn.
+ * more numbers: how many stacks the row has, then the kind, the count and the marked
+ *               count of each of MOST_STACKS. */
+static void draw_DrawMultiIconRow(void)
+{
+    int stack;
+
+    g_draw_labels = drawn.numbers[4];
+    g_row_count = drawn.more[0];
+    for (stack = 0; stack < MOST_STACKS; stack++) {
+        g_row.kind[stack] = drawn.more[1 + 3 * stack];
+        g_row.count[stack] = drawn.more[2 + 3 * stack];
+        g_row.part[stack] = drawn.more[3 + 3 * stack];
+    }
+    DrawMultiIconRow((GRPort *)drawn_window, drawn.numbers[0], drawn.numbers[1],
+                     drawn.numbers[2], drawn.numbers[3]);
+}
+static void run_DrawMultiIconRow_cases(void) { run_drawn_cases(draw_DrawMultiIconRow); }
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -2625,6 +2742,11 @@ const struct oracle_runner window_system_runners[] = {
     { "InfoTerrain2", run_InfoTerrain2_cases },
     { "Customize_DrawBoxText", run_Customize_DrawBoxText_cases },
     { "StartCheat", run_StartCheat_cases },
+    { "draw_sprite_with_shadow", run_draw_sprite_with_shadow_cases },
+    { "PieceIconDraw", run_PieceIconDraw_cases },
+    { "PopGuy", run_PopGuy_cases },
+    { "DrawIconRow", run_DrawIconRow_cases },
+    { "DrawMultiIconRow", run_DrawMultiIconRow_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
