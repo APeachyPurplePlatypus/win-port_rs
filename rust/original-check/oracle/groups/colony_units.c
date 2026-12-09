@@ -84,6 +84,37 @@ static void run_colony_unload_slot_cases(void)
     }
 }
 
+/* The first PATTERNED_UNIT_COUNT units and the first PATTERNED_COLONY_COUNT colonies hold
+ * their patterns apart from what the case gives.
+ * case: the unit, the goods, the most wanted, the current colony, the colony's stock of the
+ *       goods, the unit's orders, the byte the unit's slot count holds, the unit's type, the
+ *       slots a unit of that type has (16-bit each)
+ * answer: the amount the game noted (16-bit), every byte of the first PATTERNED_UNIT_COUNT
+ *         units, then every byte of the first PATTERNED_COLONY_COUNT colonies */
+static void run_cargo_to_ship_cases(void)
+{
+    i16 arguments[9];
+    Unit *unit;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        fill_patterned_units();
+        fill_with_pattern(g_colonies, PATTERNED_COLONY_COUNT * sizeof(Colony),
+                          COLONY_UNITS_COLONY_PATTERN_SALT);
+        g_cur_colony_rec = &g_colonies[arguments[3]];
+        g_cur_colony_rec->stock[arguments[1]] = arguments[4];
+        unit = &g_units[arguments[0]];
+        unit->orders = (unsigned char)arguments[5];
+        unit->cargo_count = (unsigned char)arguments[6];
+        unit->type = (unsigned char)arguments[7];
+        g_unit_types[unit->type].holds = (unsigned char)arguments[8];
+        g_cargo_amount = AMOUNT_NOT_NOTED;
+        cargo_to_ship(arguments[0], arguments[1], arguments[2]);
+        write_i16(g_cargo_amount);
+        write_patterned_units();
+        write_exactly(g_colonies, PATTERNED_COLONY_COUNT * sizeof(Colony));
+    }
+}
+
 /* stow_cargo returns a value it never set when nothing is left for a new slot: whatever the
  * stack held. Filling the stack with a mark first makes that value the mark. */
 static __attribute__((noinline)) void mark_stack(void)
@@ -554,6 +585,7 @@ static void run_base_defenders_cases(void)
 const struct oracle_runner colony_units_runners[] = {
     { "unload_cargo", run_unload_cargo_cases },
     { "colony_unload_slot", run_colony_unload_slot_cases },
+    { "cargo_to_ship", run_cargo_to_ship_cases },
     { "stow_cargo", run_stow_cargo_cases },
     { "building_level", run_building_level_cases },
     { "job_count", run_job_count_cases },

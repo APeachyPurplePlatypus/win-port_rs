@@ -2,7 +2,7 @@
 //! power's own records of its trade.
 
 use crate::arithmetic::{min_int_1048_db44, shift_left_in_sixteen_bits};
-use crate::cargo::stow_cargo;
+use crate::cargo::{stow_cargo, unload_cargo};
 use crate::game::Game;
 use crate::market::{
     cargo_diff_adjust, europe_ask_price, europe_bid_price, GoodsTrade, PRICE_EFFECT_SHIFT_OFFSET,
@@ -126,4 +126,29 @@ pub fn cargo_from_europe(game: &mut Game, unit_index: i16, goods: i16, wanted_am
 /// Every kind can.
 pub fn purchase_available(_kind: i16) -> bool {
     true
+}
+
+/// The original's `cargo_to_europe`: the current European power sells what one of a unit's
+/// cargo slots holds in Europe, no more than `most_sold`; the rest is loaded back aboard.
+/// Returns the price fetched, or `None` for an unused slot.
+///
+/// For an unused slot the original returns a value it never set: `None` here.
+pub fn cargo_to_europe(game: &mut Game, unit_index: i16, slot: i16, most_sold: i16) -> Option<i16> {
+    let goods = unload_cargo(game, unit_index, slot);
+    if goods < 0 {
+        return None;
+    }
+    let amount_unloaded = game.found_cargo_amount;
+    if amount_unloaded > most_sold {
+        stow_cargo(
+            game,
+            unit_index,
+            goods,
+            amount_unloaded.wrapping_sub(most_sold),
+        );
+        game.found_cargo_amount = most_sold;
+    }
+    let price = europe_bid_price(game, goods).wrapping_mul(game.found_cargo_amount);
+    traffic_to_europe(game, goods, game.found_cargo_amount);
+    Some(price)
 }
