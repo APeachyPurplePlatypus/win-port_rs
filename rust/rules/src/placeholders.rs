@@ -231,6 +231,10 @@ pub fn empty_1010_bf37(_first_unused: i16, _second_unused: i16) {}
 /// The original's `empty_1038_af7e`: does nothing with the two numbers it is given.
 pub fn empty_1038_af7e(_first_unused: i16, _second_unused: i16) {}
 
+/// The original's `empty_1040_7d3b`: does nothing with the area it is given. Its one
+/// caller takes nothing back from it.
+pub fn empty_1040_7d3b(_x: i16, _y: i16, _width: i16, _height: i16) {}
+
 /// The original's `bottom_box`: does nothing with the number it is given.
 pub fn bottom_box(_unused: i16) {}
 

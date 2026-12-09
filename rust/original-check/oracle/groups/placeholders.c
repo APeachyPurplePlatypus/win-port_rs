@@ -845,6 +845,16 @@ static void run_empty_1038_af7e_cases(void)
     }
 }
 
+static void run_empty_1040_7d3b_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        empty_1040_7d3b(numbers[0], numbers[1], numbers[1], numbers[0]);
+        write_truth(1);
+    }
+}
+
 static void run_europe_select_unit_cases(void)
 {
     i16 numbers[2];
@@ -1095,6 +1105,7 @@ const struct oracle_runner placeholders_runners[] = {
     { "empty_1040_a184", run_empty_1040_a184_cases },
     { "empty_1010_bf37", run_empty_1010_bf37_cases },
     { "empty_1038_af7e", run_empty_1038_af7e_cases },
+    { "empty_1040_7d3b", run_empty_1040_7d3b_cases },
     { "europe_select_unit", run_europe_select_unit_cases },
     { "scale_pair_by_4", run_scale_pair_by_4_cases },
     { "mode_dispatch", run_mode_dispatch_cases },

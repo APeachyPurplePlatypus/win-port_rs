@@ -299,6 +299,7 @@ checkbox_init
 edit_box_init_1060_a95b
 edit_box_init_1060_a9bc
 listbox_init
+SEditBox_Init
 win_hide_1050_6e73
 PediaWin_OnOKClick
 GRPort_Init_wh_1008_d6e7

@@ -6,7 +6,7 @@ use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
-    Button, CheckBox, Control, ImageButton, ImageButtonLook, ListBox, Region, ScrollBar,
+    Button, CheckBox, Control, EditBox, ImageButton, ImageButtonLook, ListBox, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::control_setups::*;
@@ -18,7 +18,9 @@ use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::Game;
-use colonization_rules::game_window::{game_win_redraw, game_win_resize_port, grport_resize_port};
+use colonization_rules::game_window::{
+    game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
+};
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{
     CdPlayer, Drawing, Handlers, SystemControls, TickClock, WindowSystem,
@@ -177,6 +179,7 @@ enum SystemCall {
     LoadPicture,
     DisposePort,
     InitImageButton,
+    SyncPortColors,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -623,6 +626,11 @@ impl Drawing for NotingSystem {
         (port.width, port.height) = self.pair;
         port.window = PICTURE_SURFACE;
         1
+    }
+
+    fn sync_port_colors(&mut self, port: &mut Port, colors: FarPointer) {
+        self.note(SystemCall::SyncPortColors, port.window)
+            .long_number = u32::from(colors == WINDOW_COLORS);
     }
 
     fn dispose_port(&mut self, port: &mut Port) {
@@ -2820,6 +2828,104 @@ fn each_game_window_is_released_as_in_the_original() {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`.
+const WINDOW_COLORS: FarPointer = FarPointer(0x1060_3500);
+/// Where the original keeps the window object that is resized; any address does.
+const RESIZED_WINDOW: WindowRef = WindowRef(0x1060_3600);
+
+/// Each game window with a port that is as wide and as high as asked, that differs in
+/// width alone, in height alone and in both, with and without a routine to lay itself
+/// out. The system's answers include 1, for which alone the inside of the window is
+/// resized. The port is left as it is, as the stand-in for the system leaves it.
+///
+/// Left out: a window object that is not a game window, which the original would resize
+/// as its own class does.
+#[test]
+fn game_win_resize_matches_the_original() {
+    const PORT_SIZE: (i16, i16) = (320, 200);
+    const SIZES_ASKED: [(i16, i16); 6] = [
+        (320, 200),
+        (321, 200),
+        (320, 199),
+        (640, 480),
+        (0, 0),
+        (-1, i16::MAX),
+    ];
+    /// The oracle's port is of untouched bytes beside what a case sets.
+    const BOUNDS_OF_UNTOUCHED_BYTES: Rect = Rect {
+        left: 0x5a5a,
+        top: 0x5a5a,
+        right: 0x5a5a,
+        bottom: 0x5a5a,
+    };
+    const HAS_NO_EVENT_WINDOW: i16 = 0;
+    const IS_THE_EVENT_WINDOW: i16 = 1;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (window, surface, answer) in game_window_cases() {
+        for (width, height) in SIZES_ASKED {
+            for has_relayout in [true, false] {
+                for number in [window, surface, answer] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                for number in [
+                    PORT_SIZE.0,
+                    PORT_SIZE.1,
+                    width,
+                    height,
+                    i16::from(has_relayout),
+                ] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                let mut game = Game::blank();
+                let mut system = noting_system(answer);
+                let screen = Screen {
+                    window: WindowRef(window),
+                    color_table: WINDOW_COLORS,
+                    disabled: 0,
+                };
+                let mut port = Port {
+                    width: PORT_SIZE.0,
+                    height: PORT_SIZE.1,
+                    bounds: BOUNDS_OF_UNTOUCHED_BYTES,
+                    window: WindowRef(surface),
+                };
+                let port_before = port;
+                let game_window = GameWindow {
+                    relayout: if has_relayout {
+                        RELAYOUT_HANDLER
+                    } else {
+                        Handler::NONE
+                    },
+                };
+                game_win_resize(
+                    &mut game,
+                    &mut system,
+                    RESIZED_WINDOW,
+                    &game_window,
+                    &mut port,
+                    &screen,
+                    width,
+                    height,
+                );
+                assert_eq!(port, port_before);
+                let event_window_fact = if game.event_window == RESIZED_WINDOW {
+                    IS_THE_EVENT_WINDOW
+                } else {
+                    assert_eq!(game.event_window, WindowRef::NONE);
+                    HAS_NO_EVENT_WINDOW
+                };
+                ported_results.extend(event_window_fact.to_le_bytes());
+                ported_results.extend(screen.window.0.to_le_bytes());
+                ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("GameWin_Resize", &oracle_input, &ported_results);
+}
+
 /// As for the routines that release a game window: the backdrop is hidden, its port is
 /// made anew, its inside resized only when the system answers 1 for the port, and it
 /// shows neither half afterwards.
@@ -3285,6 +3391,40 @@ fn checkbox_init_matches_the_original() {
             bytes.extend(check_box.enabled.to_le_bytes());
             bytes
         },
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EditBoxBefore(EditBox);
+
+impl Default for EditBoxBefore {
+    fn default() -> EditBoxBefore {
+        EditBoxBefore(EditBox {
+            on_change: Handler(0x5a5a_5a5a),
+        })
+    }
+}
+
+/// The area's left and bottom edges are given as the corner and its right edge as the
+/// width, so that some areas pass the end of 16 bits, as the original's area does.
+#[test]
+fn sedit_box_init_matches_the_original() {
+    assert_control_setup_matches(
+        "SEditBox_Init",
+        |controls, system, place, edit_box: &mut EditBoxBefore, case| {
+            sedit_box_init(
+                controls,
+                system,
+                place,
+                &mut edit_box.0,
+                case.id,
+                case.area.left,
+                case.area.bottom,
+                case.area.right,
+                case.text,
+            )
+        },
+        |edit_box| edit_box.0.on_change.0.to_le_bytes().to_vec(),
     );
 }
 

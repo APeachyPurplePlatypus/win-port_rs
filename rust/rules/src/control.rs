@@ -44,6 +44,11 @@ pub struct ListBox {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditBox {
+    pub on_change: Handler,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImageButton {
     pub on_click: Handler,
     pub on_right_click: Handler,

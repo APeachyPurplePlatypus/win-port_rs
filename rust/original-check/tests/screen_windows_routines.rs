@@ -165,6 +165,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here loads a picture");
     }
 
+    fn sync_port_colors(&mut self, _: &mut Port, _: FarPointer) {
+        panic!("no routine checked here has a drawing port take colours");
+    }
+
     fn dispose_port(&mut self, _: &mut Port) {
         panic!("no routine checked here lets go of a drawing port");
     }

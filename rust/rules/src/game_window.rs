@@ -1,10 +1,12 @@
 //! Drawing a game window afresh.
 
-use crate::drawing::Port;
+use crate::drawing::{port_height_1060_af15, port_width_1060_aef6, Port};
 use crate::game::Game;
 use crate::host::{Drawing, Handlers, WindowSystem};
 use crate::screen_area::{rect_height_1060_aeaf, rect_width_1060_ae90, Rect};
-use crate::window_object::{call_relayout_handler, win_set_client_size_1060_aecf, GameWindow};
+use crate::window_object::{
+    call_relayout_handler, get_ctable_1060_af34, win_set_client_size_1060_aecf, GameWindow,
+};
 use crate::window_ref::{Screen, WindowRef};
 use crate::window_system::copy_all_to_screen_1060_ae72;
 
@@ -52,4 +54,36 @@ pub fn game_win_resize_port(
         rect_height_1060_aeaf(area),
     );
     PORT_MADE
+}
+
+/// The original's `GameWin_Resize`: where a game window's drawing port is not already
+/// `width` wide and `height` high, makes the port anew at that size, has it take the
+/// window's colours, and draws the window afresh as [`game_win_redraw`] does, whether or
+/// not the system had a surface for the port. `window_object` is where the original
+/// keeps the window object.
+#[allow(clippy::too_many_arguments)]
+pub fn game_win_resize(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem),
+    window_object: WindowRef,
+    window: &GameWindow,
+    port: &mut Port,
+    screen: &Screen,
+    width: i16,
+    height: i16,
+) {
+    let is_that_size_already =
+        port_width_1060_aef6(port) == width && port_height_1060_af15(port) == height;
+    if is_that_size_already {
+        return;
+    }
+    let area = Rect {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
+    game_win_resize_port(host, port, screen, &area);
+    host.sync_port_colors(port, get_ctable_1060_af34(screen));
+    game_win_redraw(game, host, window_object, window, port, screen);
 }

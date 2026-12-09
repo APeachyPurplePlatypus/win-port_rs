@@ -1,6 +1,6 @@
 //! Setting up a window's regions, check boxes, edit boxes and list boxes.
 
-use crate::control::{CheckBox, ImageButton, ImageButtonLook, ListBox, Region};
+use crate::control::{CheckBox, EditBox, ImageButton, ImageButtonLook, ListBox, Region};
 use crate::control_chain::{
     dlg_control_init_1010_edf9, dlg_control_init_1040_b207, dlg_control_init_1048_e633,
     dlg_control_init_1050_9418, dlg_control_init_1058_c3f6, dlg_control_init_1060_6b92,
@@ -36,6 +36,8 @@ const SHOWN: i16 = 1;
 const ENABLED: i16 = 1;
 const NOT_CHECKED: i16 = 0;
 const EDIT_BOX_STYLE: u32 = 1;
+/// How high an edit box of one line is.
+const ONE_LINE_EDIT_BOX_HEIGHT: i16 = 30;
 
 /// Where a control is set up: the window it joins, and where the original keeps that
 /// window and the control.
@@ -236,6 +238,31 @@ pub fn edit_box_init_1060_a9bc(
     shown: i16,
 ) {
     set_up_edit_box(controls, host, place, id, area, text, shown);
+}
+
+/// The original's `SEditBox_Init`: sets an edit box of one line up, `width` wide from
+/// `x` and `y` on, without a routine to call when its text changes, as
+/// [`edit_box_init_1060_a95b`] does.
+#[allow(clippy::too_many_arguments)]
+pub fn sedit_box_init(
+    controls: &mut Controls,
+    host: &mut (impl SystemControls + WindowSystem),
+    place: ControlPlace,
+    edit_box: &mut EditBox,
+    id: i16,
+    x: i16,
+    y: i16,
+    width: i16,
+    text: &[u8],
+) {
+    edit_box.on_change = Handler::NONE;
+    let area = Rect {
+        left: x,
+        top: y,
+        right: x.wrapping_add(width),
+        bottom: y.wrapping_add(ONE_LINE_EDIT_BOX_HEIGHT),
+    };
+    edit_box_init_1060_a95b(controls, host, place, id, &area, text);
 }
 
 /// The original's `listbox_init`: sets a list box up as a control at the end of its

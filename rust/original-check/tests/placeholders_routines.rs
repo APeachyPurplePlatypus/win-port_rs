@@ -16,12 +16,12 @@ use colonization_rules::placeholders::{
     empty_1010_e180, empty_1010_e18e, empty_1010_e19c, empty_1010_e1aa, empty_1010_e1b8,
     empty_1018_410e, empty_1020_82b9, empty_1020_9a51, empty_1028_ccea, empty_1038_af70,
     empty_1038_af7e, empty_1038_afd4, empty_1038_b26f, empty_1040_7cf7, empty_1040_7d2d,
-    empty_1040_7d72, empty_1040_84e9, empty_1040_84f7, empty_1040_8505, empty_1040_a184,
-    empty_1048_3a13, empty_1048_3a21, empty_1048_4ee9, empty_1048_5705, empty_1048_5713,
-    empty_1048_5721, empty_1048_572f, empty_1048_5fd7, empty_1048_772d, empty_1048_773b,
-    empty_1048_7749, empty_1048_d47d, empty_1050_6f21, empty_1060_08c1, europe_select_unit,
-    main_screen_refresh, mini_win_change_scale, mode_dispatch, move_cursor, route_draw,
-    scale_pair_by_4,
+    empty_1040_7d3b, empty_1040_7d72, empty_1040_84e9, empty_1040_84f7, empty_1040_8505,
+    empty_1040_a184, empty_1048_3a13, empty_1048_3a21, empty_1048_4ee9, empty_1048_5705,
+    empty_1048_5713, empty_1048_5721, empty_1048_572f, empty_1048_5fd7, empty_1048_772d,
+    empty_1048_773b, empty_1048_7749, empty_1048_d47d, empty_1050_6f21, empty_1060_08c1,
+    europe_select_unit, main_screen_refresh, mini_win_change_scale, mode_dispatch, move_cursor,
+    route_draw, scale_pair_by_4,
 };
 use original_check::assert_matches_original;
 
@@ -250,6 +250,8 @@ fn routines_given_two_numbers_come_back() {
     assert_original_comes_back("empty_1010_bf37");
     empty_1038_af7e(FIRST_NUMBER, SECOND_NUMBER);
     assert_original_comes_back("empty_1038_af7e");
+    empty_1040_7d3b(FIRST_NUMBER, SECOND_NUMBER, SECOND_NUMBER, FIRST_NUMBER);
+    assert_original_comes_back("empty_1040_7d3b");
     colony_win_draw_buttons(FIRST_NUMBER, SECOND_NUMBER);
     assert_original_comes_back("ColonyWin_DrawButtons");
 }

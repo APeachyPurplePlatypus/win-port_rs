@@ -110,6 +110,7 @@ enum system_call {
     LOAD_PICTURE,
     DISPOSE_PORT,
     INIT_IMAGE_BUTTON,
+    SYNC_PORT_COLORS,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1895,6 +1896,52 @@ RELEASE_RUNNER(win_release_1050_9148)
 RELEASE_RUNNER(win_release_1058_bca9)
 RELEASE_RUNNER(win_release_1060_659e)
 
+#define WINDOW_COLORS ((void *)0x10603500)
+
+/* The system has a drawing port take colours: noted with the port's surface and whether
+ * the colours are the window's. The port is left as it is. */
+__attribute__((weak)) void GRPort_ColorSync(GRPort *port, CTable *colors)
+{
+    note_call(SYNC_PORT_COLORS, port->win)->long_number = (void *)colors == WINDOW_COLORS;
+}
+
+/* case:   as for a game window; then how wide and how high its port is, the width and
+ *         the height asked for, and whether it has a routine to lay itself out (16-bit
+ *         each)
+ * answer: 1 where the window is afterwards the one whose event is being handled, 0 where
+ *         none is, 2 otherwise (16-bit); then as for a game window */
+static void run_GameWin_Resize_cases(void)
+{
+    struct game_window_case window_given;
+    struct {
+        i16 port_width;
+        i16 port_height;
+        i16 width;
+        i16 height;
+        i16 has_relayout;
+    } __attribute__((packed)) resize_given;
+    GameWin *game_window = (GameWin *)game_window_object;
+    GRPort *port = (GRPort *)game_window_object;
+    DialogWin *dialog = (DialogWin *)(game_window_object + PORT_DIALOG_BASE);
+
+    while (read_game_window_case(&window_given)) {
+        if (!read_exactly(&resize_given, sizeof resize_given))
+            return;
+        port->vptr = GAME_WINDOW_CLASS_TAG;
+        port->w = resize_given.port_width;
+        port->h = resize_given.port_height;
+        dialog->ctable = WINDOW_COLORS;
+        game_window->relayout = resize_given.has_relayout ? (void *)lay_out_again : 0;
+        __builtin_memcpy(game_window_object_before, game_window_object,
+                         sizeof game_window_object);
+        g_current_window = 0;
+        GameWin_Resize(game_window, resize_given.width, resize_given.height);
+        write_i16(g_current_window == (void *)dialog ? 1 : g_current_window == 0 ? 0 : 2);
+        g_current_window = 0;
+        write_game_window_answer();
+    }
+}
+
 #define SHOWN_HALF_BEFORE 0x0102
 #define SHOWN_HALF_BYTES 2
 
@@ -2093,6 +2140,20 @@ static void run_edit_box_init_1060_a95b_cases(void)
     while (read_control_case(&control_given)) {
         edit_box_init_1060_a95b(&set_up.edit_box, &set_up_window, control_given.id,
                                 &control_given.area, control_given.text);
+        write_control_answer();
+    }
+}
+
+/* case:   the area's left and bottom are where the box starts, its right is its width
+ * answer of its own: the box's routine (32-bit) */
+static void run_SEditBox_Init_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        SEditBox_Init(&set_up.edit_box, &set_up_window, control_given.id, control_given.area.left,
+                      control_given.area.bottom, control_given.area.right, control_given.text);
+        write_routine(set_up.edit_box.on_change);
         write_control_answer();
     }
 }
@@ -4299,6 +4360,8 @@ const struct oracle_runner window_system_runners[] = {
     { "image_button_init_1048_d532", run_image_button_init_1048_d532_cases },
     { "image_button_init_1058_ba40", run_image_button_init_1058_ba40_cases },
     { "image_button_init_1060_645c", run_image_button_init_1060_645c_cases },
+    { "GameWin_Resize", run_GameWin_Resize_cases },
+    { "SEditBox_Init", run_SEditBox_Init_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },

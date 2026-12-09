@@ -228,6 +228,9 @@ pub trait Drawing {
         color_count: i16,
         colors: FarPointer,
     ) -> i16;
+    /// Has a drawing port's surface take the colours kept at `colors`, where they are
+    /// not the ones it took last.
+    fn sync_port_colors(&mut self, port: &mut Port, colors: FarPointer);
     /// Lets go of all a drawing port holds, as the original does when a port ceases to
     /// be.
     fn dispose_port(&mut self, port: &mut Port);
