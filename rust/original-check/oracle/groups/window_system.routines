@@ -209,6 +209,14 @@ ctl_move
 MSSetSBValue
 win_set_client_size_1060_aecf
 win_set_cursor_1038_e30a
+win_client_height_1048_e5aa
+win_client_width_1048_e585
+win_minimize_of
+win_move_to_1048_d7e4
+port_set_capture
+port_release_capture
+win_redraw_menu_bar
+win_redraw_menu_bar_1008_d7b3
 eventwin_set_menu
 Popup_item_y_size
 Popup_item
@@ -244,7 +252,12 @@ set_vpage
 MiniWin_LeftMouseClick
 MiniWin_RightMouseClick
 ShowMapRegion
+win_clamp_client_size
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit
 set_europe
+get_win_1048_e6d0
+get_win_1008_e4e5
+get_min_track_size_1060_af51
+get_max_track_size_1060_af79

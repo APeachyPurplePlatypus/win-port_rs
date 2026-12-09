@@ -38,8 +38,11 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, eventwin_set_menu,
-    set_hpage, set_vpage, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a, ChildWindow,
-    Cursor, DialogWindow, GameWindow, Menu,
+    port_release_capture, port_set_capture, set_hpage, set_vpage, win_clamp_client_size,
+    win_client_height_1048_e5aa, win_client_width_1048_e585, win_minimize_of,
+    win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
+    win_set_client_size_1060_aecf, win_set_cursor_1038_e30a, ChildWindow, Cursor, DialogWindow,
+    GameWindow, Menu,
 };
 use colonization_rules::window_ref::{EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
@@ -102,6 +105,13 @@ enum SystemCall {
     ShowMenuBar,
     SetClientSize,
     SetWindowCursor,
+    ClientHeight,
+    ClientWidth,
+    MinimizeWindow,
+    MoveWindow,
+    CaptureMouse,
+    ReleaseMouse,
+    DrawMenuBar,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -389,6 +399,36 @@ impl WindowSystem for NotingSystem {
 
     fn set_window_cursor(&mut self, window: WindowRef, cursor: i16) {
         self.note(SystemCall::SetWindowCursor, window).numbers[0] = cursor;
+    }
+
+    fn client_height(&mut self, window: WindowRef) -> i16 {
+        self.note(SystemCall::ClientHeight, window);
+        self.answer as i16
+    }
+
+    fn client_width(&mut self, window: WindowRef) -> i16 {
+        self.note(SystemCall::ClientWidth, window);
+        self.answer as i16
+    }
+
+    fn minimize_window(&mut self, window: WindowRef) {
+        self.note(SystemCall::MinimizeWindow, window);
+    }
+
+    fn move_window(&mut self, window: WindowRef, left: i16, top: i16) {
+        self.note(SystemCall::MoveWindow, window).numbers = [left, top, 0];
+    }
+
+    fn capture_mouse(&mut self, window: WindowRef) {
+        self.note(SystemCall::CaptureMouse, window);
+    }
+
+    fn release_mouse(&mut self) {
+        self.note(SystemCall::ReleaseMouse, WindowRef::NONE);
+    }
+
+    fn draw_menu_bar(&mut self, window: WindowRef) {
+        self.note(SystemCall::DrawMenuBar, window);
     }
 }
 
@@ -1565,6 +1605,64 @@ fn the_screens_asked_to_close_match_the_original() {
     }
 }
 
+/// Widths and heights below the least, between the two, above the greatest and at each
+/// bound; a least above the greatest, where the greatest wins; negative bounds and sizes.
+/// The width's bounds differ from the height's, so a bound taken from the wrong pair shows.
+#[test]
+fn win_clamp_client_size_matches_the_original() {
+    const BOUNDS: [([i16; 2], [i16; 2]); 4] = [
+        ([100, 60], [640, 480]),
+        ([0, 0], [0, 0]),
+        ([300, 200], [250, 150]),
+        ([-20, -10], [50, 40]),
+    ];
+    const SIZES: [i16; 9] = [-30, -20, 0, 60, 100, 250, 480, 640, 700];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for window in WINDOWS {
+        for (least, greatest) in BOUNDS {
+            for width in SIZES {
+                for height in SIZES {
+                    oracle_input.extend(window.to_le_bytes());
+                    for number in [least[0], least[1], greatest[0], greatest[1], width, height] {
+                        oracle_input.extend(number.to_le_bytes());
+                    }
+
+                    let mut system = NotingSystem {
+                        calls: Vec::new(),
+                        answer: 0,
+                        letter_width: 0,
+                        desktop: DESKTOPS[0],
+                        pair: (0, 0),
+                    };
+                    let screen = Screen {
+                        window: WindowRef(window),
+                        color_table: FarPointer::NONE,
+                        disabled: 0,
+                    };
+                    let event_window = EventWindow {
+                        min_track_width: least[0],
+                        min_track_height: least[1],
+                        max_track_width: greatest[0],
+                        max_track_height: greatest[1],
+                        ..EventWindow::default()
+                    };
+                    win_clamp_client_size(&mut system, &screen, &event_window, width, height);
+                    ported_results.push(system.calls.len() as u8);
+                    let mut noted_bytes = Vec::new();
+                    for noted in system.calls.iter().take(NOTED_CALLS) {
+                        extend_with_noted_call(&mut noted_bytes, noted);
+                    }
+                    noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                    ported_results.extend(noted_bytes);
+                }
+            }
+        }
+    }
+    assert_matches_original("win_clamp_client_size", &oracle_input, &ported_results);
+}
+
 /// Clicks a screen's OK button.
 type OkClickRoutine = fn(&mut Game, &mut NotingSystem, &mut EventWindow, i16);
 
@@ -2506,7 +2604,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 205] = [
+const THUNKS: [(&str, Thunk); 213] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -3357,6 +3455,44 @@ const THUNKS: [(&str, Thunk); 205] = [
             handle: given.numbers[0],
         };
         win_set_cursor_1038_e30a(system, &objects.screen, &cursor);
+        nothing()
+    }),
+    ("win_client_height_1048_e5aa", |system, objects, _| {
+        number(win_client_height_1048_e5aa(system, &objects.screen))
+    }),
+    ("win_client_width_1048_e585", |system, objects, _| {
+        number(win_client_width_1048_e585(system, &objects.screen))
+    }),
+    ("win_minimize_of", |system, objects, _| {
+        win_minimize_of(system, &objects.screen);
+        nothing()
+    }),
+    ("win_move_to_1048_d7e4", |system, objects, given| {
+        win_move_to_1048_d7e4(system, &objects.screen, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
+    ("port_set_capture", |system, objects, _| {
+        port_set_capture(system, &objects.screen);
+        nothing()
+    }),
+    ("port_release_capture", |system, objects, _| {
+        port_release_capture(system, &objects.screen);
+        nothing()
+    }),
+    ("win_redraw_menu_bar", |system, objects, given| {
+        let window = EventWindow {
+            menu: FarPointer(given.long_number),
+            ..EventWindow::default()
+        };
+        win_redraw_menu_bar(system, &objects.screen, &window);
+        nothing()
+    }),
+    ("win_redraw_menu_bar_1008_d7b3", |system, objects, given| {
+        let window = EventWindow {
+            menu: FarPointer(given.long_number),
+            ..EventWindow::default()
+        };
+        win_redraw_menu_bar_1008_d7b3(system, &objects.screen, &window);
         nothing()
     }),
     ("eventwin_set_menu", |system, objects, _| {

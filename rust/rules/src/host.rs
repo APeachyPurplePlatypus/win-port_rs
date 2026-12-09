@@ -128,6 +128,18 @@ pub trait WindowSystem {
     /// Keeps a pointer for the mouse to show over a window and shows it now, unless the
     /// pointer is none.
     fn set_window_cursor(&mut self, window: WindowRef, cursor: i16);
+    /// How high the inside of a window is.
+    fn client_height(&mut self, window: WindowRef) -> i16;
+    /// How wide the inside of a window is.
+    fn client_width(&mut self, window: WindowRef) -> i16;
+    fn minimize_window(&mut self, window: WindowRef);
+    /// Moves a window, keeping its size.
+    fn move_window(&mut self, window: WindowRef, left: i16, top: i16);
+    /// Sends every move and click of the mouse to a window, wherever the mouse is.
+    fn capture_mouse(&mut self, window: WindowRef);
+    /// Ends what `capture_mouse` began, whichever window it was for.
+    fn release_mouse(&mut self);
+    fn draw_menu_bar(&mut self, window: WindowRef);
 }
 
 /// The routines a window object names to be called back: for laying itself out, painting

@@ -5,7 +5,9 @@ use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::host::{Handlers, WindowSystem};
 use crate::screen_area::Rect;
-use crate::window_ref::{get_win_1060_ab6e, EventWindow, Screen};
+use crate::window_ref::{
+    get_win_1008_e4e5, get_win_1048_e6d0, get_win_1060_ab6e, EventWindow, Screen,
+};
 use crate::window_system::{scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d};
 
 /// The part of a window object that holds its controls.
@@ -317,4 +319,87 @@ pub fn win_set_client_size_1060_aecf(
 /// object's window.
 pub fn win_set_cursor_1038_e30a(system: &mut impl WindowSystem, screen: &Screen, cursor: &Cursor) {
     system.set_window_cursor(screen.window, cursor.handle);
+}
+
+/// The original's `win_client_height_1048_e5aa`: how high the inside of a window object's
+/// window is.
+pub fn win_client_height_1048_e5aa(system: &mut impl WindowSystem, screen: &Screen) -> i16 {
+    system.client_height(screen.window)
+}
+
+/// The original's `win_client_width_1048_e585`: how wide the inside of a window object's
+/// window is.
+pub fn win_client_width_1048_e585(system: &mut impl WindowSystem, screen: &Screen) -> i16 {
+    system.client_width(screen.window)
+}
+
+/// The original's `win_minimize_of`: makes a window object's window an icon.
+pub fn win_minimize_of(system: &mut impl WindowSystem, screen: &Screen) {
+    system.minimize_window(screen.window);
+}
+
+/// The original's `win_move_to_1048_d7e4`: moves a window object's window, keeping its
+/// size.
+pub fn win_move_to_1048_d7e4(system: &mut impl WindowSystem, screen: &Screen, left: i16, top: i16) {
+    system.move_window(screen.window, left, top);
+}
+
+/// The original's `port_set_capture`: sends every move and click of the mouse to a window
+/// object's window.
+pub fn port_set_capture(system: &mut impl WindowSystem, screen: &Screen) {
+    system.capture_mouse(get_win_1048_e6d0(screen));
+}
+
+/// The original's `port_release_capture`: lets the mouse go again. The system is handed
+/// the window object's window and reads nothing of it.
+pub fn port_release_capture(system: &mut impl WindowSystem, _screen: &Screen) {
+    system.release_mouse();
+}
+
+/// The original's `win_redraw_menu_bar`: draws the menu bar of a window that has a menu.
+pub fn win_redraw_menu_bar(system: &mut impl WindowSystem, screen: &Screen, window: &EventWindow) {
+    if window.menu != FarPointer::NONE {
+        system.draw_menu_bar(get_win_1048_e6d0(screen));
+    }
+}
+
+/// The original's `win_redraw_menu_bar_1008_d7b3`: draws the menu bar of a window that has
+/// a menu.
+pub fn win_redraw_menu_bar_1008_d7b3(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    window: &EventWindow,
+) {
+    if window.menu != FarPointer::NONE {
+        system.draw_menu_bar(get_win_1008_e4e5(screen));
+    }
+}
+
+/// A size kept within bounds. Where the least is above the greatest, the greatest wins.
+fn within_track_bounds(size: i16, least: i16, greatest: i16) -> i16 {
+    let at_least = if size < least { least } else { size };
+    if at_least > greatest {
+        greatest
+    } else {
+        at_least
+    }
+}
+
+/// The original's `win_clamp_client_size`: resizes a game window so that its inside is of
+/// the size asked for, kept within the sizes the window may be dragged to.
+pub fn win_clamp_client_size(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    window: &EventWindow,
+    width: i16,
+    height: i16,
+) {
+    let (least_width, least_height) = get_min_track_size_1060_af51(window);
+    let (greatest_width, greatest_height) = get_max_track_size_1060_af79(window);
+    win_set_client_size_1060_aecf(
+        system,
+        screen,
+        within_track_bounds(width, least_width, greatest_width),
+        within_track_bounds(height, least_height, greatest_height),
+    );
 }

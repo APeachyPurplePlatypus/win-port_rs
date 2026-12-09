@@ -69,6 +69,13 @@ enum system_call {
     SHOW_MENU_BAR,
     SET_CLIENT_SIZE,
     SET_WINDOW_CURSOR,
+    CLIENT_HEIGHT,
+    CLIENT_WIDTH,
+    MINIMIZE_WINDOW,
+    MOVE_WINDOW,
+    CAPTURE_MOUSE,
+    RELEASE_MOUSE,
+    DRAW_MENU_BAR,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -331,6 +338,35 @@ __attribute__((weak)) void win_set_cursor_1078_2986(MSWin *window, int cursor_ha
     note_call(SET_WINDOW_CURSOR, window)->numbers[0] = cursor_handle;
 }
 
+__attribute__((weak)) int win_client_height_1078_241a(MSWin *window)
+{
+    note_call(CLIENT_HEIGHT, window);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int win_client_width_1078_23db(MSWin *window)
+{
+    note_call(CLIENT_WIDTH, window);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) void win_minimize(MSWin *window) { note_call(MINIMIZE_WINDOW, window); }
+
+__attribute__((weak)) void win_move_to_1078_1ff8(MSWin *window, int left, int top)
+{
+    struct noted_call *note = note_call(MOVE_WINDOW, window);
+
+    note->numbers[0] = left;
+    note->numbers[1] = top;
+}
+
+__attribute__((weak)) void win_set_capture(MSWin *window) { note_call(CAPTURE_MOUSE, window); }
+
+/* The system's call reads nothing of what it is handed. */
+__attribute__((weak)) void win_release_capture(void *unused) { note_call(RELEASE_MOUSE, 0); }
+
+__attribute__((weak)) void MSDrawMenuBar(MSWin *window) { note_call(DRAW_MENU_BAR, window); }
+
 __attribute__((weak)) void *MSDisposeWindow(MSWin *window)
 {
     note_call(DISPOSE_WINDOW, window);
@@ -575,6 +611,21 @@ static void write_system_answer(long result)
 #define CONTROL_TWO_NUMBERS_RUNNER(routine) \
     GIVING_NOTHING_RUNNER(routine, &control, given.numbers[0], given.numbers[1])
 #define CONTROL_PLACE_RUNNER(routine) CONTROL_TWO_NUMBERS_RUNNER(routine)
+/* As a system case, for an event window whose window is the case's and whose menu is the
+ * case's 32-bit number. */
+#define EVENT_WINDOW_WITH_MENU_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static EventWin event_window; \
+\
+        while (read_system_case()) { \
+            fill_with_pattern(&event_window, sizeof event_window, 55); \
+            event_window.win = (void *)given.window; \
+            event_window.menu = (void *)given.long_number; \
+            routine(&event_window); \
+            write_system_answer(0); \
+        } \
+    }
 /* As a system case, for a pointer object whose handle is the case's first number. */
 #define WINDOW_CURSOR_RUNNER(routine) \
     static void run_##routine##_cases(void) \
@@ -991,6 +1042,37 @@ static void close_europe(void *screen) { EuropeWin_Done(screen); }
 static void close_colony(void *screen) { ColonyWin_Done(screen); }
 static void run_EuropeWin_Done_cases(void) { run_closing_cases(close_europe); }
 static void run_ColonyWin_Done_cases(void) { run_closing_cases(close_colony); }
+
+/* case:   the window object's window (32-bit); the least width and height and the greatest
+ *         width and height the window may be dragged to, and the width and height asked
+ *         for (16-bit each)
+ * answer: how many calls were made on the system (one byte) and the calls */
+static void run_win_clamp_client_size_cases(void)
+{
+    static char game_window_bytes[SCREEN_OBJECT_BYTES];
+    struct {
+        far_ref window;
+        i16 least[2];
+        i16 greatest[2];
+        i16 asked[2];
+    } __attribute__((packed)) clamp_given;
+    EventWin *event_window = (EventWin *)(game_window_bytes + PORT_DIALOG_BASE);
+
+    while (read_exactly(&clamp_given, sizeof clamp_given)) {
+        __builtin_memset(game_window_bytes, UNTOUCHED_BYTE, sizeof game_window_bytes);
+        event_window->win = (void *)clamp_given.window;
+        event_window->min_track_w = clamp_given.least[0];
+        event_window->min_track_h = clamp_given.least[1];
+        event_window->max_track_w = clamp_given.greatest[0];
+        event_window->max_track_h = clamp_given.greatest[1];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        win_clamp_client_size((void *)game_window_bytes, clamp_given.asked[0],
+                              clamp_given.asked[1]);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
 
 /* A screen is asked to close, being the window whose event is handled or not.
  * case:   as a closing case; then whether the screen is the window whose event is
@@ -1797,6 +1879,14 @@ CONTROL_PLACE_RUNNER(ctl_move)
 SCROLL_BAR_PLACE_RUNNER(MSSetSBValue)
 WINDOW_TWO_NUMBERS_RUNNER(win_set_client_size_1060_aecf)
 WINDOW_CURSOR_RUNNER(win_set_cursor_1038_e30a)
+WINDOW_ANSWERING_RUNNER(win_client_height_1048_e5aa)
+WINDOW_ANSWERING_RUNNER(win_client_width_1048_e585)
+WINDOW_RUNNER(win_minimize_of)
+WINDOW_TWO_NUMBERS_RUNNER(win_move_to_1048_d7e4)
+WINDOW_RUNNER(port_set_capture)
+WINDOW_RUNNER(port_release_capture)
+EVENT_WINDOW_WITH_MENU_RUNNER(win_redraw_menu_bar)
+EVENT_WINDOW_WITH_MENU_RUNNER(win_redraw_menu_bar_1008_d7b3)
 EVENT_WINDOW_MENU_RUNNER(eventwin_set_menu)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
@@ -2037,6 +2127,14 @@ const struct oracle_runner window_system_runners[] = {
     { "MSSetSBValue", run_MSSetSBValue_cases },
     { "win_set_client_size_1060_aecf", run_win_set_client_size_1060_aecf_cases },
     { "win_set_cursor_1038_e30a", run_win_set_cursor_1038_e30a_cases },
+    { "win_client_height_1048_e5aa", run_win_client_height_1048_e5aa_cases },
+    { "win_client_width_1048_e585", run_win_client_width_1048_e585_cases },
+    { "win_minimize_of", run_win_minimize_of_cases },
+    { "win_move_to_1048_d7e4", run_win_move_to_1048_d7e4_cases },
+    { "port_set_capture", run_port_set_capture_cases },
+    { "port_release_capture", run_port_release_capture_cases },
+    { "win_redraw_menu_bar", run_win_redraw_menu_bar_cases },
+    { "win_redraw_menu_bar_1008_d7b3", run_win_redraw_menu_bar_1008_d7b3_cases },
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
@@ -2082,6 +2180,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_EuropeShowBig", run_EuropeWin_EuropeShowBig_cases },
     { "EuropeWin_Close", run_EuropeWin_Close_cases },
     { "ColonyWin_Close", run_ColonyWin_Close_cases },
+    { "win_clamp_client_size", run_win_clamp_client_size_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
