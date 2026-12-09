@@ -41,3 +41,5 @@ ColChild_Center
 Customize_DrawIt
 SetDifficulty_DrawIt
 SetNations_DrawIt
+ColChild_MinButton
+ColChild_OnMove

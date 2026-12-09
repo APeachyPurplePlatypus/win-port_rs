@@ -32,6 +32,9 @@ use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::placement_handlers::{
+    col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
+};
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
 };
@@ -56,9 +59,12 @@ use colonization_rules::window_object::{
     win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
     win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu,
 };
+use colonization_rules::window_placement::{
+    game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
+};
 use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
-use original_check::assert_matches_original;
+use original_check::{assert_matches_original, pattern_byte};
 
 /// Matches `oracle/groups/window_system.c`.
 const TITLE_BYTES: usize = 16;
@@ -205,6 +211,10 @@ struct NotingSystem {
     pair: (i16, i16),
     /// How far into its track the music is, in minutes and seconds, where that is known.
     music_time: Option<(i16, i16)>,
+    /// What the system answers for a maximized window, where that is not `answer`.
+    maximized: Option<i16>,
+    /// What the system gives for a window's size, where that is not `desktop`.
+    window_size: Option<Rect>,
 }
 
 impl NotingSystem {
@@ -379,7 +389,7 @@ impl WindowSystem for NotingSystem {
 
     fn is_window_maximized(&mut self, window: WindowRef) -> i16 {
         self.note(SystemCall::IsWindowMaximized, window);
-        self.answer as i16
+        self.maximized.unwrap_or(self.answer as i16)
     }
 
     fn maximize_window(&mut self, window: WindowRef) {
@@ -401,7 +411,7 @@ impl WindowSystem for NotingSystem {
 
     fn window_size(&mut self, window: WindowRef) -> Rect {
         self.note(SystemCall::WindowSize, window);
-        self.desktop
+        self.window_size.unwrap_or(self.desktop)
     }
 
     fn set_cursor(&mut self, window: WindowRef, cursor: i16, now: i16) {
@@ -799,6 +809,8 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 desktop,
                 pair: system_pair,
                 music_time: None,
+                maximized: None,
+                window_size: None,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -942,6 +954,8 @@ fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
                     music_time: None,
+                    maximized: None,
+                    window_size: None,
                 };
                 ported_routine(&mut system, &controls, &screen, &dialog);
                 ported_results.extend(0i32.to_le_bytes());
@@ -1124,7 +1138,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     child: ChildWindow {
                         repaint: named(has_repaint, REPAINT_HANDLER),
                         resize: named(has_resize, RESIZE_HANDLER),
-                        rect: Rect::default(),
+                        ..ChildWindow::default()
                     },
                     map_window: MapWindow {
                         zoom,
@@ -1155,6 +1169,8 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
                     music_time: None,
+                    maximized: None,
+                    window_size: None,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -1245,6 +1261,8 @@ fn map_win_show_map_matches_the_original() {
                             desktop: DESKTOPS[0],
                             pair: (0, 0),
                             music_time: None,
+                            maximized: None,
+                            window_size: None,
                         };
                         map_win_show_map(
                             &mut system,
@@ -1363,6 +1381,8 @@ fn show_map_region_matches_the_original() {
                                 desktop: DESKTOPS[0],
                                 pair: (0, 0),
                                 music_time: None,
+                                maximized: None,
+                                window_size: None,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -1513,6 +1533,8 @@ fn the_mini_window_click_routines_match_the_original() {
                                 desktop: DESKTOPS[0],
                                 pair: (0, 0),
                                 music_time: None,
+                                maximized: None,
+                                window_size: None,
                             };
                             ported_routine(
                                 &mut game,
@@ -1587,6 +1609,8 @@ fn the_scroll_page_routines_match_the_original() {
                         desktop: DESKTOPS[0],
                         pair: range,
                         music_time: None,
+                        maximized: None,
+                        window_size: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1645,6 +1669,8 @@ fn set_bar_page_matches_the_original() {
                     desktop: DESKTOPS[0],
                     pair: range,
                     music_time: None,
+                    maximized: None,
+                    window_size: None,
                 };
                 let control = Control {
                     system_window: handle,
@@ -1726,6 +1752,8 @@ fn the_closing_screens_match_the_original() {
                         desktop: DESKTOPS[0],
                         pair: (0, 0),
                         music_time: None,
+                        maximized: None,
+                        window_size: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1805,6 +1833,8 @@ fn the_screens_asked_to_close_match_the_original() {
                             desktop: DESKTOPS[0],
                             pair: (0, 0),
                             music_time: None,
+                            maximized: None,
+                            window_size: None,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -1873,6 +1903,8 @@ fn win_clamp_client_size_matches_the_original() {
                         desktop: DESKTOPS[0],
                         pair: (0, 0),
                         music_time: None,
+                        maximized: None,
+                        window_size: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1944,6 +1976,8 @@ fn col_child_resize_cwin_matches_the_original() {
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
                     music_time: None,
+                    maximized: None,
+                    window_size: None,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -1985,6 +2019,341 @@ fn col_child_resize_cwin_matches_the_original() {
     assert_matches_original("ColChild_ResizeCWin", &oracle_input, &ported_results);
 }
 
+/// Matches `oracle/groups/window_system.c`.
+const PREFS_SALT: usize = 71;
+const PREFS_BYTES: usize = 0x19c;
+const PLACED_WINDOWS: usize = 3;
+const UNPLACED_WINDOW: i16 = 0x7000;
+
+fn number_at(bytes: &[u8], position: usize) -> i16 {
+    i16::from_le_bytes([bytes[position], bytes[position + 1]])
+}
+
+/// The preferences as the oracle fills them with its pattern.
+fn patterned_prefs() -> GamePrefs {
+    const PLACEMENTS_AT: usize = 12;
+    const PLACEMENT_BYTES: usize = 12;
+    const SLOTS_AT: usize = PLACEMENTS_AT + MOST_PLACEMENTS * PLACEMENT_BYTES;
+
+    let bytes: [u8; PREFS_BYTES] =
+        std::array::from_fn(|position| pattern_byte(position, PREFS_SALT));
+    GamePrefs {
+        leading_number: i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        desktop_width: number_at(&bytes, 4),
+        desktop_height: number_at(&bytes, 6),
+        count: number_at(&bytes, 8),
+        use_default_layout: number_at(&bytes, 10),
+        placements: std::array::from_fn(|entry| {
+            let at = PLACEMENTS_AT + entry * PLACEMENT_BYTES;
+            Placement {
+                window: number_at(&bytes, at),
+                area: Rect {
+                    left: number_at(&bytes, at + 2),
+                    top: number_at(&bytes, at + 4),
+                    right: number_at(&bytes, at + 6),
+                    bottom: number_at(&bytes, at + 8),
+                },
+                state: number_at(&bytes, at + 10),
+            }
+        }),
+        slots: std::array::from_fn(|slot| number_at(&bytes, SLOTS_AT + slot * 2)),
+    }
+}
+
+fn extend_with_prefs(bytes: &mut Vec<u8>, prefs: &GamePrefs) {
+    bytes.extend(prefs.leading_number.to_le_bytes());
+    for number in [
+        prefs.desktop_width,
+        prefs.desktop_height,
+        prefs.count,
+        prefs.use_default_layout,
+    ] {
+        bytes.extend(number.to_le_bytes());
+    }
+    for placement in &prefs.placements {
+        bytes.extend(placement.window.to_le_bytes());
+        extend_with_edges(bytes, placement.area);
+        bytes.extend(placement.state.to_le_bytes());
+    }
+    for slot in prefs.slots {
+        bytes.extend(slot.to_le_bytes());
+    }
+}
+
+fn extend_with_calls(bytes: &mut Vec<u8>, system: &NotingSystem) {
+    bytes.push(system.calls.len() as u8);
+    let mut noted_bytes = Vec::new();
+    for noted in system.calls.iter().take(NOTED_CALLS) {
+        extend_with_noted_call(&mut noted_bytes, noted);
+    }
+    noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+    bytes.extend(noted_bytes);
+}
+
+/// A window whose event is handled, as a placement case sets it up.
+struct PlacedWindow {
+    controls: Controls,
+    screen: Screen,
+    dialog: DialogWindow,
+    child: ChildWindow,
+}
+
+const WINDOW_OF_THE_EVENT: WindowRef = WindowRef(0x0100_0000);
+
+fn square(left: i16, top: i16, width: i16, height: i16) -> Rect {
+    Rect {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+/// No placement in use, one, two, three and all of them; the window sought first, second
+/// and third among those placed, placed twice and not placed; a child window that keeps
+/// its placement, with either byte that says so, and one that does not; the window an
+/// icon or not and maximized or not; a window narrower and lower than the desktop, as
+/// wide and as high, wider only, higher only, both, as wide but lower, and as high but
+/// narrower.
+///
+/// Left out: areas whose width or height passes 16 bits, which the oracle's wider `int`
+/// would not wrap as the original's does.
+fn assert_placement_handler_matches(
+    routine: &str,
+    handle_event: impl Fn(&mut Game, &mut NotingSystem, &PlacedWindow),
+) {
+    const COUNTS: [i16; 5] = [0, 1, 2, 3, MOST_PLACEMENTS as i16];
+    const PLACED: [[i16; PLACED_WINDOWS]; 3] = [[5, 1, 5], [1, 5, 1], [9, 9, 1]];
+    const KEPT_UNDER: [i16; 3] = [5, 1, 4];
+    const KEPT_BYTES: [i8; 3] = [0, 1, -1];
+    const DESKTOP: Rect = Rect {
+        left: 0,
+        top: 0,
+        right: 640,
+        bottom: 480,
+    };
+
+    let window_sizes = [
+        square(20, 30, 600, 400),
+        square(-4, -4, 640, 480),
+        square(7, 9, 700, 400),
+        square(7, 9, 600, 500),
+        square(-30, -10, 700, 500),
+        square(3, 5, 640, 400),
+        square(3, 5, 600, 480),
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for count in COUNTS {
+        for placed in PLACED {
+            for kept_under in KEPT_UNDER {
+                for is_kept in KEPT_BYTES {
+                    for answers in 0..4i16 {
+                        for window_size in window_sizes {
+                            variant += 1;
+                            let window = cycled(&WINDOWS, variant);
+                            let keyboard_nav = (variant % 2) as i8;
+                            let minimized = answers & 1;
+                            let maximized = answers >> 1;
+                            oracle_input.extend(window.to_le_bytes());
+                            oracle_input.extend(count.to_le_bytes());
+                            for number in placed {
+                                oracle_input.extend(number.to_le_bytes());
+                            }
+                            oracle_input.extend(kept_under.to_le_bytes());
+                            oracle_input.push(is_kept as u8);
+                            oracle_input.push(keyboard_nav as u8);
+                            oracle_input.extend(minimized.to_le_bytes());
+                            oracle_input.extend(maximized.to_le_bytes());
+                            extend_with_edges(&mut oracle_input, DESKTOP);
+                            extend_with_edges(&mut oracle_input, window_size);
+
+                            let mut game = Game::blank();
+                            game.event_window = WINDOW_OF_THE_EVENT;
+                            game.prefs = patterned_prefs();
+                            game.prefs.count = count;
+                            for (entry, placement) in game.prefs.placements.iter_mut().enumerate() {
+                                placement.window = placed
+                                    .get(entry)
+                                    .copied()
+                                    .unwrap_or(UNPLACED_WINDOW + entry as i16);
+                            }
+                            let mut controls = Controls::default();
+                            controls
+                                .keep_at(address_of_chained_control(Some(0)), Control::default());
+                            let placed_window = PlacedWindow {
+                                controls,
+                                screen: Screen {
+                                    window: WindowRef(window),
+                                    color_table: FarPointer::NONE,
+                                    disabled: 0,
+                                },
+                                dialog: DialogWindow {
+                                    first_control: address_of_chained_control(Some(0)),
+                                    keyboard_nav,
+                                },
+                                child: ChildWindow {
+                                    saves_placement: is_kept,
+                                    placement_window: kept_under,
+                                    ..ChildWindow::default()
+                                },
+                            };
+                            let mut system = NotingSystem {
+                                calls: Vec::new(),
+                                answer: minimized as u32,
+                                letter_width: 0,
+                                desktop: DESKTOP,
+                                pair: (0, 0),
+                                music_time: None,
+                                maximized: Some(maximized),
+                                window_size: Some(window_size),
+                            };
+                            handle_event(&mut game, &mut system, &placed_window);
+                            extend_with_prefs(&mut ported_results, &game.prefs);
+                            extend_with_calls(&mut ported_results, &system);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn col_child_min_button_matches_the_original() {
+    assert_placement_handler_matches("ColChild_MinButton", |game, system, placed| {
+        col_child_min_button(game, system, &placed.screen, &placed.child);
+    });
+}
+
+#[test]
+fn col_child_on_move_matches_the_original() {
+    assert_placement_handler_matches("ColChild_OnMove", |game, system, placed| {
+        col_child_on_move(
+            game,
+            system,
+            &placed.controls,
+            &placed.screen,
+            &placed.dialog,
+            &placed.child,
+        );
+    });
+}
+
+#[test]
+fn main_win_on_move_matches_the_original() {
+    assert_placement_handler_matches("MainWin_OnMove", |game, system, placed| {
+        main_win_on_move(game, system, &placed.screen);
+    });
+}
+
+#[test]
+fn main_win_on_size_matches_the_original() {
+    assert_placement_handler_matches("MainWin_OnSize", |game, system, placed| {
+        main_win_on_size(game, system, &placed.screen);
+    });
+}
+
+fn quiet_system() -> NotingSystem {
+    NotingSystem {
+        calls: Vec::new(),
+        answer: 0,
+        letter_width: 0,
+        desktop: DESKTOPS[0],
+        pair: (0, 0),
+        music_time: None,
+        maximized: None,
+        window_size: None,
+    }
+}
+
+#[test]
+#[should_panic(expected = "ColChild_MinButton reads the window whose event is handled")]
+fn col_child_min_button_refuses_to_run_with_no_event_handled() {
+    col_child_min_button(
+        &mut Game::blank(),
+        &mut quiet_system(),
+        &Screen::default(),
+        &ChildWindow::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_OnMove reads the window whose event is handled")]
+fn col_child_on_move_refuses_to_run_with_no_event_handled() {
+    col_child_on_move(
+        &mut Game::blank(),
+        &mut quiet_system(),
+        &Controls::default(),
+        &Screen::default(),
+        &DialogWindow::default(),
+        &ChildWindow::default(),
+    );
+}
+
+fn game_placing_the_main_window() -> Game {
+    let mut game = Game::blank();
+    game.prefs.count = 1;
+    game.prefs.placements[0].window = 1;
+    game
+}
+
+#[test]
+#[should_panic(expected = "MainWin_OnMove reads the window whose event is handled")]
+fn main_win_on_move_refuses_to_run_with_no_event_handled() {
+    main_win_on_move(
+        &mut game_placing_the_main_window(),
+        &mut quiet_system(),
+        &Screen::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "MainWin_OnSize reads the window whose event is handled")]
+fn main_win_on_size_refuses_to_run_with_no_event_handled() {
+    main_win_on_size(
+        &mut game_placing_the_main_window(),
+        &mut quiet_system(),
+        &Screen::default(),
+    );
+}
+
+/// Each desktop the system cases use, one that starts away from the corner and one whose
+/// right and bottom edges are before its left and top. Nothing is left out: the width and
+/// the height are kept in 16 bits in the original and in the oracle alike.
+#[test]
+fn game_prefs_default_matches_the_original() {
+    let mut desktops = DESKTOPS.to_vec();
+    desktops.push(square(-100, 50, 800, 600));
+    desktops.push(Rect {
+        left: 300,
+        top: 200,
+        right: 100,
+        bottom: 50,
+    });
+    desktops.push(Rect {
+        left: i16::MIN,
+        top: i16::MAX,
+        right: i16::MAX,
+        bottom: i16::MIN,
+    });
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for desktop in desktops {
+        extend_with_edges(&mut oracle_input, desktop);
+        let mut system = quiet_system();
+        system.desktop = desktop;
+        let mut prefs = patterned_prefs();
+        game_prefs_default(&mut system, &mut prefs);
+        extend_with_prefs(&mut ported_results, &prefs);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("GamePrefs_Default", &oracle_input, &ported_results);
+}
+
 /// Clicks a screen's OK button.
 type OkClickRoutine = fn(&mut Game, &mut NotingSystem, &mut EventWindow, i16);
 
@@ -2023,6 +2392,8 @@ fn the_ok_clicks_match_the_original() {
                             desktop: DESKTOPS[0],
                             pair: (0, 0),
                             music_time: None,
+                            maximized: None,
+                            window_size: None,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -2084,6 +2455,8 @@ fn europe_win_europe_show_big_matches_the_original() {
                     desktop: DESKTOPS[0],
                     pair: (0, 0),
                     music_time: None,
+                    maximized: None,
+                    window_size: None,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -2369,6 +2742,8 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
         desktop: DESKTOPS[0],
         pair: (0, 0),
         music_time: None,
+        maximized: None,
+        window_size: None,
     };
     let font = Font {
         handle: 0,
@@ -2987,6 +3362,8 @@ impl DrawnCase {
             desktop: DESKTOPS[0],
             pair: (0, 0),
             music_time: self.music_time,
+            maximized: None,
+            window_size: None,
         }
     }
 
@@ -5438,6 +5815,8 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         desktop: DESKTOPS[0],
         pair: (0, 0),
         music_time: None,
+        maximized: None,
+        window_size: None,
     };
     list_hide_items(&mut system, &list);
 }

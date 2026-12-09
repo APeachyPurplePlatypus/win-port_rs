@@ -29,6 +29,7 @@ fn prefs_with_windows(count: i16, window_of: impl Fn(usize) -> i16) -> GamePrefs
             area: NOWHERE,
             state: 0,
         }),
+        ..GamePrefs::EMPTY
     }
 }
 
@@ -102,6 +103,7 @@ fn patterned_prefs(count: i16) -> GamePrefs {
                 state: patterned_number(&bytes, 10),
             }
         }),
+        ..GamePrefs::EMPTY
     }
 }
 

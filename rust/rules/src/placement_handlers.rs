@@ -1,0 +1,131 @@
+//! What moving, resizing and minimising a window notes in the preferences.
+
+use crate::control_chain::Controls;
+use crate::game::Game;
+use crate::host::WindowSystem;
+use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b};
+use crate::window_object::{win_minimize_of, ChildWindow, DialogWindow};
+use crate::window_placement::game_prefs_get_window;
+use crate::window_ref::{Screen, WindowRef};
+use crate::window_system::{
+    msget_size_parent_of, msget_win_size_of_1048_e1d6, msis_window_maximized_of,
+    msis_window_minimized_of_1048_d8ad, win_show_and_focus_1048_d8f7,
+};
+
+/// The states the preferences keep a window in.
+pub const PLACED_AT_ITS_AREA: i16 = 0;
+pub const PLACED_MINIMIZED: i16 = 1;
+pub const PLACED_MAXIMIZED: i16 = 2;
+
+/// The number the preferences keep the main window's placement under.
+const MAIN_WINDOW: i16 = 1;
+
+fn assert_an_event_is_handled(game: &Game, routine: &str) {
+    assert!(
+        game.event_window != WindowRef::NONE,
+        "{routine} reads the window whose event is handled, and there is none"
+    );
+}
+
+fn placement_kept_for(game: &Game, child: &ChildWindow) -> Option<usize> {
+    let placement = game_prefs_get_window(&game.prefs, child.placement_window)?;
+    (child.saves_placement != 0).then_some(placement)
+}
+
+/// The original's `ColChild_MinButton`: a click on a child window's title button makes
+/// the window an icon, and notes that in the preferences where they keep the window's
+/// placement. The original finds the window as the one whose event is being handled.
+///
+/// Panics while no event is being handled, where the original reads through no window.
+pub fn col_child_min_button(
+    game: &mut Game,
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    child: &ChildWindow,
+) {
+    assert_an_event_is_handled(game, "ColChild_MinButton");
+    if let Some(placement) = placement_kept_for(game, child) {
+        game.prefs.placements[placement].state = PLACED_MINIMIZED;
+    }
+    win_minimize_of(system, screen);
+}
+
+/// The original's `ColChild_OnMove`: a child window that has moved takes the keyboard,
+/// and the preferences note its state and, unless it is an icon, where in its parent it
+/// is now. The original finds the window as the one whose event is being handled.
+///
+/// Panics while no event is being handled, where the original reads through no window.
+pub fn col_child_on_move(
+    game: &mut Game,
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    screen: &Screen,
+    dialog: &DialogWindow,
+    child: &ChildWindow,
+) {
+    assert_an_event_is_handled(game, "ColChild_OnMove");
+    win_show_and_focus_1048_d8f7(system, controls, screen, dialog);
+    let Some(placement) = placement_kept_for(game, child) else {
+        return;
+    };
+    if msis_window_minimized_of_1048_d8ad(system, screen) != 0 {
+        game.prefs.placements[placement].state = PLACED_MINIMIZED;
+        return;
+    }
+    let state = if msis_window_maximized_of(system, screen) != 0 {
+        PLACED_MAXIMIZED
+    } else {
+        PLACED_AT_ITS_AREA
+    };
+    let area = msget_size_parent_of(system, screen);
+    game.prefs.placements[placement].state = state;
+    game.prefs.placements[placement].area = area;
+}
+
+/// The original's `MainWin_OnMove`: the preferences note where the main window has moved
+/// to while it is narrower and lower than the desktop, or that it is an icon. The
+/// original finds the window as the one whose event is being handled.
+///
+/// Panics while no event is being handled and the preferences place the main window,
+/// where the original reads through no window.
+pub fn main_win_on_move(game: &mut Game, system: &mut impl WindowSystem, screen: &Screen) {
+    let Some(placement) = game_prefs_get_window(&game.prefs, MAIN_WINDOW) else {
+        return;
+    };
+    assert_an_event_is_handled(game, "MainWin_OnMove");
+    let area = msget_win_size_of_1048_e1d6(system, screen);
+    let desktop = system.desktop_size();
+    if msis_window_minimized_of_1048_d8ad(system, screen) != 0 {
+        game.prefs.placements[placement].state = PLACED_MINIMIZED;
+    } else if rect_width_1048_d69b(&desktop) > rect_width_1048_d69b(&area)
+        && rect_height_1048_d6ba(&desktop) > rect_height_1048_d6ba(&area)
+    {
+        game.prefs.placements[placement].area = area;
+        game.prefs.placements[placement].state = PLACED_AT_ITS_AREA;
+    }
+}
+
+/// The original's `MainWin_OnSize`: the preferences note that the main window fills the
+/// desktop, that it is an icon, or where it is now. The original finds the window as the
+/// one whose event is being handled.
+///
+/// Panics while no event is being handled and the preferences place the main window,
+/// where the original reads through no window.
+pub fn main_win_on_size(game: &mut Game, system: &mut impl WindowSystem, screen: &Screen) {
+    let Some(placement) = game_prefs_get_window(&game.prefs, MAIN_WINDOW) else {
+        return;
+    };
+    assert_an_event_is_handled(game, "MainWin_OnSize");
+    let area = msget_win_size_of_1048_e1d6(system, screen);
+    let desktop = system.desktop_size();
+    if rect_width_1048_d69b(&desktop) <= rect_width_1048_d69b(&area)
+        && rect_height_1048_d6ba(&desktop) <= rect_height_1048_d6ba(&area)
+    {
+        game.prefs.placements[placement].state = PLACED_MAXIMIZED;
+    } else if msis_window_minimized_of_1048_d8ad(system, screen) != 0 {
+        game.prefs.placements[placement].state = PLACED_MINIMIZED;
+    } else {
+        game.prefs.placements[placement].area = area;
+        game.prefs.placements[placement].state = PLACED_AT_ITS_AREA;
+    }
+}

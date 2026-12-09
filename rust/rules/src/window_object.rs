@@ -34,10 +34,14 @@ pub struct GameWindow {
 /// The frame of a child window: the map, a colony, Europe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChildWindow {
+    /// Not nought while the preferences keep where the window was left.
+    pub saves_placement: i8,
     pub repaint: Handler,
     /// The routine the window calls when its size has changed.
     pub resize: Handler,
     pub rect: Rect,
+    /// The number the preferences keep the window's placement under.
+    pub placement_window: i16,
 }
 
 /// A film being played.

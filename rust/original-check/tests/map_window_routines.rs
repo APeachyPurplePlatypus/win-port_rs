@@ -18,6 +18,7 @@ fn child_window_framed(frame: Rect) -> ChildWindow {
         repaint: Handler::NONE,
         resize: Handler::NONE,
         rect: frame,
+        ..ChildWindow::default()
     }
 }
 

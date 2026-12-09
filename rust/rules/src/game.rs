@@ -54,6 +54,7 @@ use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
+use crate::window_placement::GamePrefs;
 use crate::window_ref::{EventWindow, Screen, WindowRef};
 
 pub const GAME_HEADER_BYTES: usize = 142;
@@ -298,6 +299,8 @@ pub struct Game {
     /// Whether the player has sent the closing pictures away.
     pub is_closing_dismissed: bool,
     pub is_game_disc_in_drive: bool,
+    /// Where the player left each window.
+    pub prefs: GamePrefs,
     /// Whether a disc that is not the game's own was found in the drive and played from.
     pub is_other_disc_in_drive: bool,
     pub is_europe_screen_open: bool,
@@ -475,6 +478,7 @@ impl Game {
             is_about_done: false,
             is_closing_dismissed: false,
             is_game_disc_in_drive: false,
+            prefs: GamePrefs::EMPTY,
             is_other_disc_in_drive: false,
             is_europe_screen_open: false,
             map_load_error: 0,
