@@ -6,9 +6,12 @@ use crate::far_pointer::FarPointer;
 use crate::host::{Handlers, WindowSystem};
 use crate::screen_area::Rect;
 use crate::window_ref::{
-    get_win_1008_e4e5, get_win_1048_e6d0, get_win_1060_ab6e, EventWindow, Screen,
+    get_win_1008_e4e5, get_win_1038_e372, get_win_1048_e6d0, get_win_1060_ab6e, EventWindow, Screen,
 };
-use crate::window_system::{scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d};
+use crate::window_system::{
+    scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d, submenu_of_1038_e55f,
+    submenu_of_1048_e8c1,
+};
 
 /// The part of a window object that holds its controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub struct Menu {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cursor {
     pub handle: i16,
+    /// The number the pointer is kept under.
+    pub id: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -402,4 +407,70 @@ pub fn win_clamp_client_size(
         within_track_bounds(width, least_width, greatest_width),
         within_track_bounds(height, least_height, greatest_height),
     );
+}
+
+/// The menu a popup opens from where no place is asked for.
+const FIRST_SUBMENU: i16 = 0;
+
+/// The original's `menu_init`: loads the menu kept under a number into a menu object.
+pub fn menu_init(system: &mut impl WindowSystem, menu: &mut Menu, id: i16) {
+    menu.handle = system.init_menu(id);
+}
+
+/// The original's `cursor_load`: loads the pointer kept under a number into a pointer
+/// object, which keeps the number too.
+pub fn cursor_load(system: &mut impl WindowSystem, cursor: &mut Cursor, id: i16) {
+    cursor.handle = system.load_cursor(id);
+    cursor.id = id;
+}
+
+/// The original's `menu_insert_1048_e260`: puts an item with an id into a menu at a place.
+pub fn menu_insert_1048_e260(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    position: i16,
+    item: i16,
+    text: &[u8],
+    id: u16,
+) {
+    system.insert_menu_item(menu.handle, position, item, text, id);
+}
+
+/// The original's `menu_insert_auto`: puts an item into a menu at a place, with the next
+/// id the system keeps for such items.
+pub fn menu_insert_auto(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    position: i16,
+    item: i16,
+    text: &[u8],
+) {
+    system.insert_menu_item_with_next_id(menu.handle, position, item, text);
+}
+
+/// The original's `track_popup_submenu`: opens the first menu that opens from a menu, at a
+/// point of a window object's window.
+pub fn track_popup_submenu(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    menu: &Menu,
+    x: i16,
+    y: i16,
+) {
+    let submenu = submenu_of_1048_e8c1(system, menu, FIRST_SUBMENU);
+    system.track_popup_menu(submenu, get_win_1048_e6d0(screen), x, y);
+}
+
+/// The original's `track_popup_submenu_1038_e2b5`: opens the menu that opens from a place
+/// in a menu, at a point of a window object's window.
+pub fn track_popup_submenu_1038_e2b5(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    menu: &Menu,
+    submenu_position: i16,
+    x: i16,
+    y: i16,
+) {
+    let submenu = submenu_of_1038_e55f(system, menu, submenu_position);
+    system.track_popup_menu(submenu, get_win_1038_e372(screen), x, y);
 }
