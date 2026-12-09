@@ -48,3 +48,4 @@ MainWin_RightMouseClick
 ColonyWin_TimerProc
 GameWin_ResizePort
 GRPort_ResizePort
+PediaWin_Done

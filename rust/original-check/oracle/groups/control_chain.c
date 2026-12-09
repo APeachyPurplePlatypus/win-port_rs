@@ -163,7 +163,140 @@ SETUP_RUNNER(dlg_control_init_1060_6b92)
 SETUP_RUNNER(dlg_control_init_1060_aa64)
 SETUP_RUNNER(dlg_control_init_1068_e478)
 
+#define TITLE_SHOWN 16
+#define COLOUR_BEFORE 0x5a5a
+#define ENABLED_BEFORE 0x7777
+#define ACTION_BEFORE 0x11223344
+
+/* The button a case sets up stands in the chain in place of one of its controls, because
+ * a button is longer than a control. */
+static SButton button;
+static unsigned short handle_answer;
+static struct {
+    i16 calls;
+    RECT area;
+    i16 is_the_button;
+    i16 shown;
+    char title[TITLE_SHOWN];
+} __attribute__((packed)) button_made;
+
+/* The system makes a push button: noted, and answered with the case's handle. */
+__attribute__((weak)) unsigned MSInitButton(RECT *area, SButton *made_for, const char *title,
+                                            int shown)
+{
+    int position;
+
+    button_made.calls++;
+    button_made.area = *area;
+    button_made.is_the_button = made_for == &button;
+    button_made.shown = shown;
+    for (position = 0; position < TITLE_SHOWN - 1 && title[position] != 0; position++)
+        button_made.title[position] = title[position];
+    return handle_answer;
+}
+
+struct button_setup {
+    i16 control;
+    i16 id;
+    RECT area;
+    i16 colour;
+    unsigned short handle;
+    char title[TITLE_SHOWN];
+} __attribute__((packed));
+
+static void swap_in_chain(DlgControl *from, DlgControl *to)
+{
+    int number;
+
+    if (window.first_ctl == from)
+        window.first_ctl = to;
+    for (number = 0; number < CONTROL_COUNT; number++)
+        if (controls[number].next == from)
+            controls[number].next = to;
+    if (button.next == from)
+        button.next = to;
+}
+
+static int read_button_case(struct button_setup *setup)
+{
+    if (!read_chain() || !read_exactly(setup, sizeof *setup))
+        return 0;
+    __builtin_memcpy(&button, &controls[setup->control], sizeof(DlgControl));
+    button.colour = COLOUR_BEFORE;
+    button.enabled = ENABLED_BEFORE;
+    button.action = ACTION_BEFORE;
+    swap_in_chain(&controls[setup->control], (DlgControl *)&button);
+    __builtin_memset(&button_made, 0, sizeof button_made);
+    handle_answer = setup->handle;
+    return 1;
+}
+
+static void write_button_answer(const struct button_setup *setup)
+{
+    DlgControl *control = &controls[setup->control];
+    unsigned int action = (unsigned int)button.action;
+
+    swap_in_chain((DlgControl *)&button, control);
+    __builtin_memcpy(control, &button, sizeof(DlgControl));
+    write_chain();
+    write_i16(control->kind);
+    write_i16(control->win == (void *)&window);
+    write_exactly(&control->rect, sizeof control->rect);
+    write_i16(control->hwnd);
+    write_exactly(&control->initial_focus, 1);
+    write_i16(button.enabled);
+    write_exactly(&action, sizeof action);
+    write_i16(button.colour);
+    write_exactly(&button_made, sizeof button_made);
+}
+
+/* case:   a chain, then which control the button stands for, its id, the four edges of
+ *         its area, a colour, which only the routines that take one read, the handle the
+ *         system answers (16-bit each) and the title, ended by a zero byte, in TITLE_SHOWN
+ *         bytes
+ * answer: as for the routines that set a control up; then whether the button is enabled
+ *         (16-bit), its routine (32-bit) and its colour (16-bit); then how often the
+ *         system was asked for a button (16-bit) and of the last time: the area's edges,
+ *         whether it was for this button, whether to show it (16-bit each) and the title
+ *         in TITLE_SHOWN bytes */
+#define BUTTON_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct button_setup setup; \
+\
+        while (read_button_case(&setup)) { \
+            routine(&button, (void *)&window, setup.id, &setup.area, setup.title); \
+            write_button_answer(&setup); \
+        } \
+    }
+
+#define COLOURED_BUTTON_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct button_setup setup; \
+\
+        while (read_button_case(&setup)) { \
+            routine(&button, (void *)&window, setup.id, &setup.area, setup.colour, setup.title); \
+            write_button_answer(&setup); \
+        } \
+    }
+
+BUTTON_RUNNER(sbutton_init_1010_eeac)
+BUTTON_RUNNER(ctl_init_button_1030_e55b)
+BUTTON_RUNNER(ctl_init_button_1048_e831)
+BUTTON_RUNNER(ctl_init_button_1050_8ac8)
+BUTTON_RUNNER(sbutton_init_1058_c11b)
+COLOURED_BUTTON_RUNNER(sbutton_init_f20)
+COLOURED_BUTTON_RUNNER(ctl_init_button_1048_e04d)
+
 const struct oracle_runner control_chain_runners[] = {
+    { "sbutton_init_1010_eeac", run_sbutton_init_1010_eeac_cases },
+    { "ctl_init_button_1030_e55b", run_ctl_init_button_1030_e55b_cases },
+    { "ctl_init_button_1048_e831", run_ctl_init_button_1048_e831_cases },
+    { "ctl_init_button_1050_8ac8", run_ctl_init_button_1050_8ac8_cases },
+    { "sbutton_init_1058_c11b", run_sbutton_init_1058_c11b_cases },
+    { "sbutton_init_f20", run_sbutton_init_f20_cases },
+    { "ctl_init_button_1048_e04d", run_ctl_init_button_1048_e04d_cases },
     { "DialogWin_AddControl", run_DialogWin_AddControl_cases },
     { "DialogWin_RemoveControl", run_DialogWin_RemoveControl_cases },
     { "find_control", run_find_control_cases },

@@ -11,3 +11,10 @@ dlg_control_init_1060_aa64
 dlg_control_init_1068_e478
 find_control
 controls_unlink_all
+sbutton_init_1010_eeac
+ctl_init_button_1030_e55b
+ctl_init_button_1048_e831
+ctl_init_button_1050_8ac8
+sbutton_init_1058_c11b
+sbutton_init_f20
+ctl_init_button_1048_e04d

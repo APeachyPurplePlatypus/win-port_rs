@@ -27,6 +27,7 @@ pub struct Button {
     pub system_window: i16,
     pub action: Handler,
     pub enabled: i16,
+    pub color: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
