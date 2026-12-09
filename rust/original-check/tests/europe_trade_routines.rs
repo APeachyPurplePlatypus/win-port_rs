@@ -5,7 +5,9 @@
 use colonization_rules::colony::COLONY_RECORD_BYTES;
 use colonization_rules::custom_house::{custom_sell, custom_set};
 use colonization_rules::docks::get_unit_loc;
-use colonization_rules::europe_trade::{cargo_from_europe, traffic_from_europe, traffic_to_europe};
+use colonization_rules::europe_trade::{
+    cargo_from_europe, cargo_to_europe, traffic_from_europe, traffic_to_europe,
+};
 use colonization_rules::game::Game;
 use colonization_rules::nation::{NationControl, NATION_RECORD_BYTES};
 use colonization_rules::ranking::set_ranks;
@@ -280,6 +282,137 @@ fn cargo_from_europe_matches_the_original() {
         }
     }
     assert_matches_original("cargo_from_europe", &oracle_input, &ported_results);
+}
+
+/// How the selling unit's hold is set up for a sale: which slot is sold, how many are used,
+/// what every slot holds, and how many slots the unit's kind has.
+struct HoldForSale {
+    slot: i16,
+    slot_count: u8,
+    amount_held: u8,
+    slots_of_kind: u8,
+}
+
+/// An unused slot; a slot past the last one used; the only slot used; and a full hold
+/// with nowhere and with somewhere to put back what is not sold.
+const HOLDS_FOR_SALE: [HoldForSale; 5] = [
+    HoldForSale {
+        slot: 0,
+        slot_count: 0,
+        amount_held: 60,
+        slots_of_kind: 4,
+    },
+    HoldForSale {
+        slot: 2,
+        slot_count: 2,
+        amount_held: 60,
+        slots_of_kind: 4,
+    },
+    HoldForSale {
+        slot: 0,
+        slot_count: 1,
+        amount_held: 60,
+        slots_of_kind: 0,
+    },
+    HoldForSale {
+        slot: 1,
+        slot_count: 3,
+        amount_held: 255,
+        slots_of_kind: 3,
+    },
+    HoldForSale {
+        slot: 2,
+        slot_count: 3,
+        amount_held: 100,
+        slots_of_kind: 6,
+    },
+];
+
+const SELLING_UNIT: i16 = 2;
+const SELLING_UNIT_KIND: u8 = 14;
+
+/// Adds a sale of what a slot of the selling unit holds, offered at most `offer.amount`, to
+/// the oracle's input and the port's results, unless the sale is one that is left out.
+fn extend_with_sale(
+    oracle_input: &mut Vec<u8>,
+    ported_results: &mut Vec<u8>,
+    offer: &TradeCase,
+    hold: &HoldForSale,
+) {
+    const GOODS_BITS: u8 = 4;
+    const UNIT_KIND_OFFSET: usize = 2;
+    const UNIT_CARGO_COUNT_OFFSET: usize = 12;
+    const UNIT_CARGO_OFFSET: usize = 13;
+    const UNIT_CARGO_BYTES: usize = 3;
+    const UNIT_HOLD_OFFSET: usize = 16;
+    const UNIT_HOLD_BYTES: usize = 6;
+    const UNIT_TYPE_HOLDS_OFFSET: usize = 7;
+
+    let sale = TradeCase {
+        amount: offer.amount.min(i16::from(hold.amount_held)),
+        ..*offer
+    };
+    if !sale.sale_is_the_same_at_both_widths() {
+        return;
+    }
+    oracle_input.extend(offer.oracle_input());
+    extend_with_i16s(
+        oracle_input,
+        &[
+            hold.slot,
+            i16::from(hold.slot_count),
+            i16::from(hold.amount_held),
+            i16::from(hold.slots_of_kind),
+        ],
+    );
+
+    let mut game = offer.game();
+    let goods_in_both_halves = (offer.goods as u8) | (offer.goods as u8) << GOODS_BITS;
+    let unit = &mut game.units.records[SELLING_UNIT as usize].0;
+    unit[UNIT_KIND_OFFSET] = SELLING_UNIT_KIND;
+    unit[UNIT_CARGO_COUNT_OFFSET] = hold.slot_count;
+    unit[UNIT_CARGO_OFFSET..][..UNIT_CARGO_BYTES].fill(goods_in_both_halves);
+    unit[UNIT_HOLD_OFFSET..][..UNIT_HOLD_BYTES].fill(hold.amount_held);
+    game.unit_types[usize::from(SELLING_UNIT_KIND)].0[UNIT_TYPE_HOLDS_OFFSET] = hold.slots_of_kind;
+    game.found_cargo_amount = NOT_SET;
+    let price = cargo_to_europe(&mut game, SELLING_UNIT, hold.slot, offer.amount);
+    extend_with_i16s(
+        ported_results,
+        &[price.unwrap_or(NOT_SET), game.found_cargo_amount],
+    );
+    for nation in &game.nations {
+        ported_results.extend(nation.0);
+    }
+    ported_results.extend(game.units.records[SELLING_UNIT as usize].0);
+}
+
+/// One in every few trades of `trade_cases`, against each of `HOLDS_FOR_SALE`, the most sold
+/// being the trade's amount and being exactly what the slot holds.
+///
+/// Left out: what `traffic_to_europe` leaves out, judged by the amount really sold, and
+/// trades where the bid times that amount does not fit 16 bits, because the original keeps
+/// the price in 16 bits and the oracle does not.
+#[test]
+fn cargo_to_europe_matches_the_original() {
+    const TRADES_SKIPPED_BETWEEN_CASES: usize = 11;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for trade in trade_cases()
+        .into_iter()
+        .step_by(TRADES_SKIPPED_BETWEEN_CASES)
+    {
+        for hold in &HOLDS_FOR_SALE {
+            for most_sold in [trade.amount, i16::from(hold.amount_held)] {
+                let offer = TradeCase {
+                    amount: most_sold,
+                    ..trade
+                };
+                extend_with_sale(&mut oracle_input, &mut ported_results, &offer, hold);
+            }
+        }
+    }
+    assert_matches_original("cargo_to_europe", &oracle_input, &ported_results);
 }
 
 /// Every unit number from before the first to past the second row and the extremes, with

@@ -92,6 +92,41 @@ static void run_cargo_from_europe_cases(void)
     }
 }
 
+#define SELLING_UNIT_CARGO_BYTES 3
+#define SELLING_UNIT_HOLD_BYTES 6
+
+/* Before each case the nation table holds its pattern; the selling unit is cleared, then is
+ * of type BUYING_UNIT_TYPE with every cargo slot holding the case's goods and amount.
+ * case: a trade case as above whose amount is the most sold, then the slot, the slots in
+ *       use, the amount every slot holds, the slots a unit of the type has (16-bit each)
+ * answer: the routine's result, or NOT_SET for an unused slot, whose result is never set,
+ *         and the amount the game noted, or NOT_SET (16-bit each), the nation table's bytes,
+ *         then the unit's bytes */
+static void run_cargo_to_europe_cases(void)
+{
+    i16 arguments[TRADE_ARGUMENT_COUNT];
+    i16 hold[4];
+    Unit *unit = &g_units[BUYING_UNIT];
+    unsigned char goods_in_both_halves;
+    int price;
+
+    while (read_trade_case(arguments) && read_exactly(hold, sizeof hold)) {
+        __builtin_memset(unit, 0, sizeof *unit);
+        unit->type = BUYING_UNIT_TYPE;
+        unit->cargo_count = (unsigned char)hold[1];
+        goods_in_both_halves = (unsigned char)(arguments[0] | arguments[0] << 4);
+        __builtin_memset(unit->cargo, goods_in_both_halves, SELLING_UNIT_CARGO_BYTES);
+        __builtin_memset(unit->hold.amount, (unsigned char)hold[2], SELLING_UNIT_HOLD_BYTES);
+        g_unit_types[BUYING_UNIT_TYPE].holds = (unsigned char)hold[3];
+        g_cargo_amount = NOT_SET;
+        price = cargo_to_europe(BUYING_UNIT, hold[0], arguments[1]);
+        write_i16(g_cargo_amount == NOT_SET ? NOT_SET : price);
+        write_i16(g_cargo_amount);
+        write_exactly(g_nations, EUROPEAN_NATION_COUNT * sizeof(Nation));
+        write_exactly(unit, sizeof *unit);
+    }
+}
+
 #define UNIT_LOCATION_RESULT_COUNT 5
 
 /* Before each case every result holds NOT_SET.
@@ -213,6 +248,7 @@ const struct oracle_runner europe_trade_runners[] = {
     { "traffic_to_europe", run_traffic_to_europe_cases },
     { "traffic_from_europe", run_traffic_from_europe_cases },
     { "cargo_from_europe", run_cargo_from_europe_cases },
+    { "cargo_to_europe", run_cargo_to_europe_cases },
     { "get_unit_loc", run_get_unit_loc_cases },
     { "woodcut_get", run_woodcut_get_cases },
     { "woodcut_set", run_woodcut_set_cases },

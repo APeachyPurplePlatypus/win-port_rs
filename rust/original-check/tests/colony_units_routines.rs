@@ -3,7 +3,7 @@
 //! of a unit or of one of a colony's people, and answer a few questions about a colony, a
 //! settlement and the market give the same results as the original ones.
 
-use colonization_rules::cargo::{colony_unload_slot, stow_cargo, unload_cargo};
+use colonization_rules::cargo::{cargo_to_ship, colony_unload_slot, stow_cargo, unload_cargo};
 use colonization_rules::cash_flow::output_of_building;
 use colonization_rules::colonist::job_index;
 use colonization_rules::colony::COLONY_RECORD_BYTES;
@@ -56,6 +56,7 @@ const COLONY_POPULATION_OFFSET: usize = 31;
 const COLONY_JOBS_OFFSET: usize = 32;
 const COLONY_SPECIALTIES_OFFSET: usize = 64;
 const COLONY_BUILDING_BITS_OFFSET: usize = 132;
+const COLONY_STOCK_OFFSET: usize = 154;
 const COLONY_POPULATION_SEEN_OFFSET: usize = 186;
 const NATION_FATHER_BITS_OFFSET: usize = 7;
 const HEADER_TURN_NATION_OFFSET: usize = 20;
@@ -87,6 +88,25 @@ fn game_with_patterned_units() -> Game {
         }
     }
     game
+}
+
+fn game_with_patterned_units_and_colonies() -> Game {
+    let mut game = game_with_patterned_units();
+    for (colony, record) in game.colonies[..PATTERNED_COLONY_COUNT]
+        .iter_mut()
+        .enumerate()
+    {
+        for (offset, byte) in record.0.iter_mut().enumerate() {
+            *byte = pattern_byte(colony * COLONY_RECORD_BYTES + offset, COLONY_PATTERN_SALT);
+        }
+    }
+    game
+}
+
+fn extend_with_patterned_colonies(bytes: &mut Vec<u8>, game: &Game) {
+    for colony in &game.colonies[..PATTERNED_COLONY_COUNT] {
+        bytes.extend(colony.0);
+    }
 }
 
 fn extend_with_patterned_units(bytes: &mut Vec<u8>, game: &Game) {
@@ -143,15 +163,7 @@ fn colony_unload_slot_matches_the_original() {
     const SLOT_COUNTS: [u8; 5] = [0, 1, 2, 3, 6];
     const SLOTS: std::ops::RangeInclusive<i16> = -1..=6;
 
-    let mut patterned_game = game_with_patterned_units();
-    for (colony, record) in patterned_game.colonies[..PATTERNED_COLONY_COUNT]
-        .iter_mut()
-        .enumerate()
-    {
-        for (offset, byte) in record.0.iter_mut().enumerate() {
-            *byte = pattern_byte(colony * COLONY_RECORD_BYTES + offset, COLONY_PATTERN_SALT);
-        }
-    }
+    let patterned_game = game_with_patterned_units_and_colonies();
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     for unit_index in 0..PATTERNED_UNIT_COUNT as i16 {
@@ -170,13 +182,79 @@ fn colony_unload_slot_matches_the_original() {
                 colony_unload_slot(&mut game, unit_index, slot);
                 extend_with_i16s(&mut ported_results, &[game.found_cargo_amount]);
                 extend_with_patterned_units(&mut ported_results, &game);
-                for colony in &game.colonies[..PATTERNED_COLONY_COUNT] {
-                    ported_results.extend(colony.0);
-                }
+                extend_with_patterned_colonies(&mut ported_results, &game);
             }
         }
     }
     assert_matches_original("colony_unload_slot", &oracle_input, &ported_results);
+}
+
+/// Stocks below, at and above a full load and at the top of their range, against wanted
+/// amounts on each side of them, for goods at both ends and in the middle, a unit with an
+/// empty hold, one with room and one with none, and orders on each side of a trade route.
+///
+/// Nothing is left out for the sake of 16-bit arithmetic: the stock is kept in 16 bits by
+/// the original and by the oracle alike, and the amounts loaded stay small.
+#[test]
+fn cargo_to_ship_matches_the_original() {
+    const UNITS: [i16; 2] = [0, 15];
+    const GOODS: [i16; 3] = [0, 7, 15];
+    const MOST_WANTED: [i16; 5] = [-1, 0, 30, 100, 200];
+    const STOCKS: [i16; 6] = [-5, 0, 40, 100, 150, i16::MAX];
+    const ORDERS: [u8; 5] = [0, 1, 2, 3, 255];
+    const SLOT_COUNTS_AND_SLOTS_OF_KIND: [(u8, u8); 3] = [(0, 0), (1, 4), (3, 3)];
+    const KIND: u8 = 14;
+    const BYTES_OF_A_STOCK_ENTRY: usize = 2;
+
+    let patterned_game = game_with_patterned_units_and_colonies();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut orders = ORDERS.iter().copied().cycle();
+    for unit_index in UNITS {
+        for goods in GOODS {
+            for most_wanted in MOST_WANTED {
+                for stock in STOCKS {
+                    for (slot_count, slots_of_kind) in SLOT_COUNTS_AND_SLOTS_OF_KIND {
+                        let orders = orders.next().unwrap();
+                        let current_colony = (goods % PATTERNED_COLONY_COUNT as i16) as usize;
+                        extend_with_i16s(
+                            &mut oracle_input,
+                            &[
+                                unit_index,
+                                goods,
+                                most_wanted,
+                                current_colony as i16,
+                                stock,
+                                i16::from(orders),
+                                i16::from(slot_count),
+                                i16::from(KIND),
+                                i16::from(slots_of_kind),
+                            ],
+                        );
+
+                        let mut game = patterned_game.clone();
+                        game.current.colony_record = current_colony;
+                        let stock_offset =
+                            COLONY_STOCK_OFFSET + goods as usize * BYTES_OF_A_STOCK_ENTRY;
+                        game.colonies[current_colony].0[stock_offset..][..2]
+                            .copy_from_slice(&stock.to_le_bytes());
+                        let unit = &mut game.units.records[unit_index as usize].0;
+                        unit[UNIT_ORDERS_OFFSET] = orders;
+                        unit[UNIT_CARGO_COUNT_OFFSET] = slot_count;
+                        unit[UNIT_KIND_OFFSET] = KIND;
+                        game.unit_types[usize::from(KIND)].0[UNIT_TYPE_HOLDS_OFFSET] =
+                            slots_of_kind;
+                        game.found_cargo_amount = AMOUNT_NOT_NOTED;
+                        cargo_to_ship(&mut game, unit_index, goods, most_wanted);
+                        extend_with_i16s(&mut ported_results, &[game.found_cargo_amount]);
+                        extend_with_patterned_units(&mut ported_results, &game);
+                        extend_with_patterned_colonies(&mut ported_results, &game);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("cargo_to_ship", &oracle_input, &ported_results);
 }
 
 /// A unit's three cargo bytes and six amounts.

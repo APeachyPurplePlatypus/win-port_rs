@@ -13,3 +13,11 @@ cargo_from_europe
 min_int_1048_db44
 subtract_gold
 woodcut_set
+cargo_to_europe
+unload_cargo
+get_cargo
+get_cargo_amount
+set_cargo
+set_cargo_amount
+stow_cargo
+min_int_1018_b329
