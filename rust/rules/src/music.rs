@@ -294,3 +294,19 @@ pub fn new_mood(
         set_mood(game, mood);
     }
 }
+
+/// The original's `sound_init`: has the player tell the game when a track ends, and
+/// notes from the count of tracks what is in the drive: a disc of the game's 27 tracks
+/// leaves the notes as they are, no disc or a disc of one track is not the game's, and
+/// any other count is another disc.
+pub fn sound_init(game: &mut Game, cd: &mut impl CdPlayer) {
+    cd.call_load_tray_when_a_track_ends();
+    let track_count = cd.cd_track_count();
+    if track_count == GAME_DISC_TRACK_COUNT {
+        return;
+    }
+    game.is_game_disc_in_drive = false;
+    if track_count != NO_TRACK_COUNT && track_count != DISC_WITHOUT_MUSIC {
+        game.is_other_disc_in_drive = true;
+    }
+}

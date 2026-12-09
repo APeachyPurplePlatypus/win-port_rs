@@ -5,6 +5,7 @@
 
 pub mod arithmetic;
 pub mod army;
+pub mod backdrop_window;
 pub mod building;
 pub mod building_sites;
 pub mod button_setup;
@@ -135,5 +136,6 @@ pub mod window_marks;
 pub mod window_object;
 pub mod window_placement;
 pub mod window_ref;
+pub mod window_release;
 pub mod window_system;
 pub mod woodcut;

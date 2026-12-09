@@ -1823,16 +1823,102 @@ static void run_scrollbar_init_cases(void)
     }
 }
 
+/* A game window with its window and the surface of its drawing port.
+ * case:   the window and the surface (32-bit each); what the system answers (32-bit)
+ * answer: the window afterwards (32-bit); how many other bytes of the object changed
+ *         (16-bit); how many calls were made on the system (one byte) and the calls */
+struct game_window_case {
+    far_ref window;
+    far_ref surface;
+    far_ref answer;
+} __attribute__((packed));
+
+static char game_window_object[SCREEN_OBJECT_BYTES];
+static char game_window_object_before[SCREEN_OBJECT_BYTES];
+
+static int read_game_window_case(struct game_window_case *window_given)
+{
+    if (!read_exactly(window_given, sizeof *window_given))
+        return 0;
+    __builtin_memset(game_window_object, UNTOUCHED_BYTE, sizeof game_window_object);
+    ((GRPort *)game_window_object)->win = (void *)window_given->surface;
+    ((DialogWin *)(game_window_object + PORT_DIALOG_BASE))->win = (void *)window_given->window;
+    __builtin_memcpy(game_window_object_before, game_window_object, sizeof game_window_object);
+    given.system_answer = window_given->answer;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
+}
+
+static void write_game_window_answer(void)
+{
+    DialogWin *dialog = (DialogWin *)(game_window_object + PORT_DIALOG_BASE);
+    DialogWin *dialog_before = (DialogWin *)(game_window_object_before + PORT_DIALOG_BASE);
+    far_ref window = (far_ref)dialog->win;
+    int position;
+    int changed_bytes = 0;
+
+    dialog->win = dialog_before->win;
+    for (position = 0; position < (int)sizeof game_window_object; position++)
+        changed_bytes += game_window_object[position] != game_window_object_before[position];
+    write_exactly(&window, sizeof window);
+    write_i16(changed_bytes);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+#define RELEASE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct game_window_case window_given; \
+\
+        while (read_game_window_case(&window_given)) { \
+            routine((GameWin *)game_window_object); \
+            write_game_window_answer(); \
+        } \
+    }
+
+RELEASE_RUNNER(win_release_1010_eb42)
+RELEASE_RUNNER(win_release_1020_ac61)
+RELEASE_RUNNER(win_release_1040_acac)
+RELEASE_RUNNER(win_release_1048_e0a1)
+RELEASE_RUNNER(win_release_1050_9148)
+RELEASE_RUNNER(win_release_1058_bca9)
+RELEASE_RUNNER(win_release_1060_659e)
+
+#define SHOWN_HALF_BEFORE 0x0102
+#define SHOWN_HALF_BYTES 2
+
+/* case:   as for a game window
+ * answer: which half the backdrop shows afterwards (16-bit); then as for a game window,
+ *         the bytes of the half shown not counted */
+static void run_win_hide_1050_6e73_cases(void)
+{
+    struct game_window_case window_given;
+    BackdropWin *backdrop = (BackdropWin *)game_window_object;
+
+    while (read_game_window_case(&window_given)) {
+        backdrop->shown_half = SHOWN_HALF_BEFORE;
+        ((BackdropWin *)game_window_object_before)->shown_half = SHOWN_HALF_BEFORE;
+        win_hide_1050_6e73(backdrop);
+        write_i16(backdrop->shown_half);
+        backdrop->shown_half = SHOWN_HALF_BEFORE;
+        write_game_window_answer();
+    }
+}
+
 extern void PediaWin_Done(PediaWin *pedia);
 
 /* case:   the encyclopedia's window, the surfaces of its own drawing port and of its
  *         list's, the main window and the modal window beforehand (32-bit each); whether
- *         the encyclopedia is modal (one byte); what the system answers (16-bit)
+ *         the encyclopedia is modal (one byte); what the system answers (16-bit);
+ *         whether the encyclopedia is the window whose event is handled (one byte),
+ *         which only the click reads
  * answer: the group of entries shown (16-bit), whether the window is modal and set up
  *         (one byte each), whether its modal loop runs (16-bit), the modal window
  *         (32-bit), how many other bytes of the object changed (16-bit), how many calls
  *         were made on the system (one byte) and the calls */
-static void run_PediaWin_Done_cases(void)
+static void run_pedia_close_cases(int is_ok_click)
 {
     static PediaWin pedia;
     static PediaWin pedia_before;
@@ -1844,6 +1930,7 @@ static void run_PediaWin_Done_cases(void)
         far_ref modal_window;
         char modal;
         i16 answer;
+        char is_event_handled;
     } __attribute__((packed)) done_given;
     EventWin *event_window = (EventWin *)((char *)&pedia + PORT_DIALOG_BASE);
     EventWin *event_window_before = (EventWin *)((char *)&pedia_before + PORT_DIALOG_BASE);
@@ -1865,7 +1952,12 @@ static void run_PediaWin_Done_cases(void)
         given.system_answer = (unsigned short)done_given.answer;
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        PediaWin_Done(&pedia);
+        if (is_ok_click) {
+            g_current_window = done_given.is_event_handled ? event_window : 0;
+            PediaWin_OnOKClick();
+        } else {
+            PediaWin_Done(&pedia);
+        }
         modal_window = (far_ref)g_modal_win;
         write_i16(pedia.category);
         write_exactly(&pedia.modal, 1);
@@ -1883,6 +1975,9 @@ static void run_PediaWin_Done_cases(void)
         write_exactly(noted, sizeof noted);
     }
 }
+
+static void run_PediaWin_Done_cases(void) { run_pedia_close_cases(0); }
+static void run_PediaWin_OnOKClick_cases(void) { run_pedia_close_cases(1); }
 
 extern void ColChild_ResizeCWin(ColChild *child, int width, int height);
 
@@ -3885,6 +3980,15 @@ const struct oracle_runner window_system_runners[] = {
     { "screen_set_ctable", run_screen_set_ctable_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
+    { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
+    { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
+    { "win_release_1010_eb42", run_win_release_1010_eb42_cases },
+    { "win_release_1020_ac61", run_win_release_1020_ac61_cases },
+    { "win_release_1040_acac", run_win_release_1040_acac_cases },
+    { "win_release_1048_e0a1", run_win_release_1048_e0a1_cases },
+    { "win_release_1050_9148", run_win_release_1050_9148_cases },
+    { "win_release_1058_bca9", run_win_release_1058_bca9_cases },
+    { "win_release_1060_659e", run_win_release_1060_659e_cases },
     { "GRPort_Init_wh_1008_d6e7", run_GRPort_Init_wh_1008_d6e7_cases },
     { "GRPort_Init_wh_1010_ee8c", run_GRPort_Init_wh_1010_ee8c_cases },
     { "GRPort_Init_wh_1020_af30", run_GRPort_Init_wh_1020_af30_cases },

@@ -9,3 +9,5 @@ check_music
 force_mood
 force_music
 new_mood
+sound_init
+DoFireworks

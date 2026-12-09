@@ -15,6 +15,13 @@ enum Sound {
 
 /// The sound number that stops the disc.
 pub const STOP_MUSIC: u16 = 0x01;
+
+const FIREWORKS_SOUND: &str = "winflc.wav";
+
+/// The original's `DoFireworks`: plays the sound of the fireworks.
+pub fn do_fireworks(sounds: &mut impl SoundPlayer) {
+    sounds.play_sound(FIREWORKS_SOUND);
+}
 const SMOKY_TUNE: u16 = 0x21;
 
 fn sound_numbered(number: u16) -> Sound {

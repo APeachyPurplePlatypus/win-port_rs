@@ -2,6 +2,7 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
+use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
@@ -38,7 +39,7 @@ use colonization_rules::mini_window::{
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
-use colonization_rules::pedia_window::{pedia_win_done, PediaWindowParts};
+use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
@@ -74,6 +75,7 @@ use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
 };
 use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
+use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -693,6 +695,10 @@ impl CdPlayer for NotingSystem {
 
     fn close_cd(&mut self) {
         panic!("no routine compared here stops the disc")
+    }
+
+    fn call_load_tray_when_a_track_ends(&mut self) {
+        panic!("no routine compared here asks to be told when a track ends")
     }
 }
 
@@ -2524,8 +2530,11 @@ fn grport_resize_port_matches_the_original() {
 /// An encyclopedia that is modal, with flags of one and of more than one bit, and one
 /// that is not, with each answer of the system for a port made anew, and a modal window
 /// beforehand that is the encyclopedia's, another, and none.
-#[test]
-fn pedia_win_done_matches_the_original() {
+fn assert_pedia_close_matches(
+    routine: &str,
+    is_event_handled: bool,
+    close: impl Fn(&mut Game, &mut NotingSystem, PediaWindowParts),
+) {
     /// Matches `oracle/groups/window_system.c`.
     const UNTOUCHED_BYTE: i8 = 0x5a;
     const UNTOUCHED: i16 = 0x5a5a;
@@ -2547,9 +2556,13 @@ fn pedia_win_done_matches_the_original() {
                 }
                 oracle_input.extend(modal.to_le_bytes());
                 oracle_input.extend(answer.to_le_bytes());
+                oracle_input.push(u8::from(is_event_handled));
 
                 let mut system = noting_system(u32::from(answer as u16));
                 let mut game = Game::blank();
+                if is_event_handled {
+                    game.event_window = EVENT_WINDOW;
+                }
                 game.main_window.window = WindowRef(main_window);
                 game.modal_window = WindowRef(modal_window);
                 let screen = Screen {
@@ -2577,7 +2590,7 @@ fn pedia_win_done_matches_the_original() {
                     ..Port::default()
                 };
                 let ports_before = (window_port, list_port);
-                pedia_win_done(
+                close(
                     &mut game,
                     &mut system,
                     PediaWindowParts {
@@ -2607,7 +2620,131 @@ fn pedia_win_done_matches_the_original() {
             }
         }
     }
-    assert_matches_original("PediaWin_Done", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Where the original keeps the window whose event is handled; any address but nought
+/// does.
+const EVENT_WINDOW: WindowRef = WindowRef(0x1060_0026);
+
+#[test]
+fn pedia_win_done_matches_the_original() {
+    assert_pedia_close_matches("PediaWin_Done", false, pedia_win_done);
+}
+
+/// As for `PediaWin_Done`, with the encyclopedia the window whose event is handled, and
+/// with no such window, for which nothing happens.
+#[test]
+fn pedia_win_on_okclick_matches_the_original() {
+    for is_event_handled in [true, false] {
+        assert_pedia_close_matches("PediaWin_OnOKClick", is_event_handled, pedia_win_on_okclick);
+    }
+}
+
+/// What a case of a game window gives: its window, the surface of its drawing port and
+/// what the system answers.
+fn game_window_cases() -> Vec<(u32, u32, u32)> {
+    const ANSWERS: [u32; 4] = [0, 1, 0x1060_0c00, 0xffff_0002];
+
+    let mut cases = Vec::new();
+    for (variant, window) in WINDOWS.into_iter().enumerate() {
+        for answer in ANSWERS {
+            cases.push((window, cycled(&WINDOWS, variant + 1), answer));
+        }
+    }
+    cases
+}
+
+type WindowReleaser = fn(&mut NotingSystem, &mut Port, &mut Screen);
+
+const WINDOW_RELEASERS: [(&str, WindowReleaser); 7] = [
+    ("win_release_1010_eb42", win_release_1010_eb42),
+    ("win_release_1020_ac61", win_release_1020_ac61),
+    ("win_release_1040_acac", win_release_1040_acac),
+    ("win_release_1048_e0a1", win_release_1048_e0a1),
+    ("win_release_1050_9148", win_release_1050_9148),
+    ("win_release_1058_bca9", win_release_1058_bca9),
+    ("win_release_1060_659e", win_release_1060_659e),
+];
+
+const OTHER_BYTES_CHANGED: i16 = 0;
+
+/// Each window and surface with answers of the system that are nought, small, a window
+/// and a number of more than 16 bits: the window is what the system answers for
+/// disposing of it, and the port is left as it is.
+#[test]
+fn each_game_window_is_released_as_in_the_original() {
+    for (routine, release) in WINDOW_RELEASERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for (window, surface, answer) in game_window_cases() {
+            for number in [window, surface, answer] {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            let mut system = noting_system(answer);
+            let mut screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer::NONE,
+                disabled: 0,
+            };
+            let screen_before = screen;
+            let mut port = Port {
+                window: WindowRef(surface),
+                ..Port::default()
+            };
+            let port_before = port;
+            release(&mut system, &mut port, &mut screen);
+            assert_eq!(port, port_before);
+            assert_eq!(
+                screen,
+                Screen {
+                    window: screen.window,
+                    ..screen_before
+                }
+            );
+            ported_results.extend(screen.window.0.to_le_bytes());
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// As for the routines that release a game window: the backdrop is hidden, its port is
+/// made anew, its inside resized only when the system answers 1 for the port, and it
+/// shows neither half afterwards.
+#[test]
+fn win_hide_1050_6e73_matches_the_original() {
+    const SHOWN_HALF_BEFORE: i16 = 0x0102;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (window, surface, answer) in game_window_cases() {
+        for number in [window, surface, answer] {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        let mut system = noting_system(answer);
+        let screen = Screen {
+            window: WindowRef(window),
+            color_table: FarPointer::NONE,
+            disabled: 0,
+        };
+        let mut port = Port {
+            window: WindowRef(surface),
+            ..Port::default()
+        };
+        let port_before = port;
+        let mut backdrop = BackdropWindow {
+            shown_half: SHOWN_HALF_BEFORE,
+        };
+        win_hide_1050_6e73(&mut system, &mut backdrop, &mut port, &screen);
+        assert_eq!(port, port_before);
+        ported_results.extend(backdrop.shown_half.to_le_bytes());
+        ported_results.extend(screen.window.0.to_le_bytes());
+        ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("win_hide_1050_6e73", &oracle_input, &ported_results);
 }
 
 fn noting_system(answer: u32) -> NotingSystem {

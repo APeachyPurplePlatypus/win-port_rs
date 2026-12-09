@@ -249,6 +249,8 @@ pub trait CdPlayer {
     fn play_cd_track(&mut self, track: u8) -> i32;
     /// Stops the disc.
     fn close_cd(&mut self);
+    /// Has the player call the game's `LoadTray` each time a track it plays ends.
+    fn call_load_tray_when_a_track_ends(&mut self);
 }
 
 /// The player of the sounds the game keeps in files.
