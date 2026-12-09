@@ -15,6 +15,7 @@ use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::combat_strength::CombatSides;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
+use crate::data_words::{DataTables, DataWords};
 use crate::directions::StepTables;
 use crate::drawing::{Fonts, Port, Sprite};
 use crate::drawn_icons::IconGrid;
@@ -447,6 +448,8 @@ pub struct Game {
     pub indicators: [Indicator; INDICATOR_COUNT],
     /// Six bytes for each European power, saved with the game.
     pub nation_triples: NationTripleTable,
+    pub data_words: DataWords,
+    pub data_tables: DataTables,
 }
 
 /// How many pictures the original keeps for drawing in rows.
@@ -615,6 +618,8 @@ impl Game {
             message_buffer: MessageBuffer::BLANK,
             indicators: [Indicator::default(); INDICATOR_COUNT],
             nation_triples: [[0; NATION_TRIPLE_BYTES]; EUROPEAN_NATION_COUNT as usize],
+            data_words: DataWords::BLANK,
+            data_tables: DataTables::BLANK,
         }
     }
 }

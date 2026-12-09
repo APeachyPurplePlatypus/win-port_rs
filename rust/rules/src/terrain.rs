@@ -72,6 +72,9 @@ pub const MOVEMENT_OFFSET: usize = 2;
 pub const DEFENCE_OFFSET: usize = 3;
 pub const WORK_TURNS_OFFSET: usize = 4;
 pub const VALUE_OFFSET: usize = 5;
+/// The most any one of the terrain's yields is worth at the start of the game, worked out
+/// when the game's files are read.
+pub const BEST_GOODS_VALUE_OFFSET: usize = 6;
 /// One byte for each kind of goods a square of the terrain yields. The record has five and
 /// the lumber after them; the game reads on past those for the kinds that follow.
 pub const YIELDS_OFFSET: usize = 7;

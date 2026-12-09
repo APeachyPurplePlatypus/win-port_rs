@@ -7,6 +7,8 @@ pub struct LeaderTraits(pub [u8; LEADER_TRAITS_BYTES]);
 pub const LEADER_TRAITS_BYTES: usize = 4;
 const AGGRESSION_OFFSET: usize = 0;
 const EXPANSION_OFFSET: usize = 1;
+/// The three traits the game's files give, in the order the files list them.
+pub const LOADED_TRAIT_OFFSETS: [usize; 3] = [0, 1, 2];
 
 impl LeaderTraits {
     /// How readily the leader goes to war.

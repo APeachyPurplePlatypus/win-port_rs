@@ -52,6 +52,49 @@ static struct {
 
 static unsigned int system_answer;
 
+/* Texts served by name in place of the case: each a name and then its text, both ended by
+ * a zero byte, one after another, and an empty name after the last. */
+static const char *served_texts;
+
+/* The text served under `name`, or none; its number, counted from one, in `number`. */
+static const char *served_text_named(const unsigned char *name, unsigned int *number)
+{
+    const char *entry = served_texts;
+    unsigned int counted = 1;
+
+    while (*entry != 0) {
+        const char *text = entry + __builtin_strlen(entry) + 1;
+        if (__builtin_strcmp(entry, (const char *)name) == 0) {
+            *number = counted;
+            return text;
+        }
+        entry = text + __builtin_strlen(text) + 1;
+        counted++;
+    }
+    return 0;
+}
+
+/* The text served with the number `resource`. */
+static const char *served_text_numbered(void *resource)
+{
+    const char *entry = served_texts;
+    unsigned int counted;
+
+    for (counted = 1; counted < (unsigned int)resource; counted++) {
+        entry += __builtin_strlen(entry) + 1;
+        entry += __builtin_strlen(entry) + 1;
+    }
+    return entry + __builtin_strlen(entry) + 1;
+}
+
+/* For a runner of another group whose routine opens many texts: serves `texts`, laid out
+ * as above, until it is called with none. A text found is the resource of its number, held
+ * in place where its bytes are, as long as its letters, and copied from there. */
+void serve_named_texts(const char *texts)
+{
+    served_texts = texts;
+}
+
 __attribute__((weak)) void *MSGetResource(char *kind, int number)
 {
     noted.call = GET;
@@ -65,6 +108,11 @@ __attribute__((weak)) void *MSGetNamedResource(unsigned char *kind, unsigned cha
 {
     int position;
 
+    if (served_texts != 0) {
+        unsigned int number = 0;
+        served_text_named(name, &number);
+        return (void *)number;
+    }
     log_call(FIND, 0);
     __builtin_memcpy(call_log.kind, kind, KIND_BYTES);
     for (position = 0; position < LOGGED_NAME_BYTES - 1 && name[position]; position++)
@@ -93,6 +141,8 @@ static unsigned int lock_answer;
 
 __attribute__((weak)) void *MSLockResource(void *resource)
 {
+    if (served_texts != 0)
+        return (void *)served_text_numbered(resource);
     note_resource(LOCK, resource);
     return (void *)(lock_answer_differs ? lock_answer : system_answer);
 }
@@ -105,19 +155,34 @@ static unsigned long resource_bytes;
 
 __attribute__((weak)) unsigned long block_size(void *resource)
 {
+    if (served_texts != 0)
+        return __builtin_strlen(served_text_numbered(resource));
     log_call(ASK_SIZE, (unsigned int)resource);
     return resource_bytes;
 }
 
 __attribute__((weak)) void MSCopyMem_1068_9424(void *source, void *destination, long count)
 {
+    if (served_texts != 0) {
+        __builtin_memcpy(destination, source, count);
+        return;
+    }
     log_call(COPY_BYTES, (unsigned int)source);
     call_log.bytes_copied = count;
     __builtin_memcpy(destination, resource_text, count);
 }
 
-__attribute__((weak)) void MSUnlockResource(void *resource) { note_resource(UNLOCK, resource); }
-__attribute__((weak)) void MSReleaseResource(void *resource) { note_resource(RELEASE, resource); }
+__attribute__((weak)) void MSUnlockResource(void *resource)
+{
+    if (served_texts == 0)
+        note_resource(UNLOCK, resource);
+}
+
+__attribute__((weak)) void MSReleaseResource(void *resource)
+{
+    if (served_texts == 0)
+        note_resource(RELEASE, resource);
+}
 
 /* case:   the kind's four letters, a number (16-bit), a name of NAME_BYTES bytes, a
  *         resource and what the system answers (32-bit each)

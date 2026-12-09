@@ -8,9 +8,12 @@ use crate::record::{field_position, table_byte, Record};
 pub const FATHER_RECORD_BYTES: usize = 6;
 pub const FATHER_COUNT: usize = 25;
 
-const CATEGORY_OFFSET: usize = 2;
+pub const NAME_OFFSET: usize = 0;
+pub const CATEGORY_OFFSET: usize = 2;
 /// One byte for each century of the game: how likely the father is to be offered in it.
-const WEIGHTS_OFFSET: usize = 3;
+pub const WEIGHTS_OFFSET: usize = 3;
+/// How many centuries the game's weights are given for.
+pub const CENTURY_COUNT: usize = 3;
 
 /// What the game's files say of a founding father.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

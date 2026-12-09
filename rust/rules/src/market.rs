@@ -8,8 +8,14 @@ use crate::record::{field_position, table_byte, table_byte_mut, Record};
 pub const GOODS_TRADE_RECORD_BYTES: usize = 10;
 pub const GOODS_KIND_COUNT: usize = 16;
 
+/// A signed byte: the highest of the goods' prices at the start of the game.
+pub const STARTING_PRICE_HIGH_OFFSET: usize = 1;
 /// A signed byte: how much more Europe asks for the goods than their price.
 const SPREAD_OFFSET: usize = 4;
+/// The nine bytes the game's files give, in the order the files list them: the starting
+/// prices, the least and the most price, the spread, the rise and the fall, the drift and
+/// the shift.
+pub const LOADED_TRADE_OFFSETS: std::ops::Range<usize> = 0..9;
 /// An unsigned byte: how many times an amount traded is doubled for its effect on prices.
 pub const PRICE_EFFECT_SHIFT_OFFSET: usize = 8;
 

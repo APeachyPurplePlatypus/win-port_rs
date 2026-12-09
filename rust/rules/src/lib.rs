@@ -32,6 +32,7 @@ pub mod control_look;
 pub mod control_setups;
 pub mod current;
 pub mod custom_house;
+pub mod data_words;
 pub mod defeat;
 pub mod dialog_buttons;
 pub mod dialog_choices;
