@@ -30,6 +30,7 @@ use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map::{CoarseGrid, COARSE_GRID_COLUMNS, COARSE_GRID_ROWS};
 use crate::map_file::MAP_FILE_NAME_BYTES;
+use crate::map_pictures::{MapArt, MapDrawing};
 use crate::map_planes::MapPlanes;
 use crate::map_view::{MapCursor, MapView};
 use crate::map_window::MapWindowObject;
@@ -310,6 +311,8 @@ pub struct Game {
     pub drawn_squares: DrawnSquares,
     /// The block of memory the makers of map pictures share, once there is one.
     pub seam_block: Option<Vec<u8>>,
+    pub map_art: MapArt,
+    pub map_drawing: MapDrawing,
     pub brains: GameBrains,
     /// Whether the game was loaded from a file and has not yet had a turn played.
     pub is_loaded: bool,
@@ -544,6 +547,8 @@ impl Game {
             steps: StepTables::BLANK,
             drawn_squares: DrawnSquares::default(),
             seam_block: None,
+            map_art: MapArt::EMPTY,
+            map_drawing: MapDrawing::default(),
             brains: GameBrains::default(),
             is_loaded: false,
             is_super_window_open: false,

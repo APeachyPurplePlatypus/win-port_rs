@@ -339,3 +339,7 @@ ComputeIconRow
 sprite_width_1038_86f0
 min_int_1038_8680
 max_int_1038_86a6
+GenerateTerrainSprite
+draw_terrain_sprite
+draw_neighbor_sprite
+draw_tile_with_overlays

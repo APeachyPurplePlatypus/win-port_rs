@@ -30,6 +30,10 @@ use colonization_rules::host::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
+use colonization_rules::map_pictures::{
+    draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
+    MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
+};
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
@@ -7899,4 +7903,180 @@ fn popup_item_y_size_matches_the_original() {
     let thunk: Thunk =
         |system, objects, _| number(popup_item_y_size(system, &Popup::default(), &objects.font));
     assert_thunk_matches_answering("Popup_item_y_size", thunk, &LINE_HEIGHTS);
+}
+
+/// Matches `oracle/groups/window_system.c`: each table of the map's pictures numbered from
+/// its own base, the sites around a square in a map three columns wide, and where a
+/// square's overlays start in the seam block.
+const FIRST_TERRAIN_PICTURE: i16 = 0x1000;
+const FIRST_EDGE_PICTURE: i16 = 0x2000;
+const FIRST_GROUND_PICTURE: i16 = 0x3000;
+const FIRST_OVERLAY_PICTURE: i16 = 0x4000;
+const SITE_PLANE_COLUMNS: i16 = 3;
+const SITE_PLANE_BYTES: usize = 9;
+const SQUARE_SEAMS_START: usize = 2;
+const SEAM_BYTES: usize = 8;
+
+fn number_pictures(pictures: &mut [Sprite], first_number: i16) {
+    for (number, picture) in pictures.iter_mut().enumerate() {
+        *picture = Sprite::EMPTY;
+        picture.bounds.left = first_number + number as i16;
+    }
+}
+
+/// The map's pictures numbered, and the square being drawn placed by the case's numbers
+/// after the first, on the case's surface.
+fn set_up_drawn_map_square(case: &DrawnCase, game: &mut Game) {
+    let mut art = MapArt::EMPTY;
+    number_pictures(&mut art.terrain, FIRST_TERRAIN_PICTURE);
+    number_pictures(&mut art.edges, FIRST_EDGE_PICTURE);
+    number_pictures(&mut art.bases, FIRST_GROUND_PICTURE);
+    number_pictures(&mut art.overlays, FIRST_OVERLAY_PICTURE);
+    game.map_art = art;
+    let [_, shift_across, shift_down, square_across, square_down, _] = case.numbers;
+    game.map_drawing = MapDrawing {
+        port: Port {
+            window: WindowRef(case.surface),
+            ..Port::default()
+        },
+        picture_shift_across: shift_across as u8,
+        picture_shift_down: shift_down as u8,
+        square_across,
+        square_down,
+        overlay_position: SQUARE_SEAMS_START,
+    };
+}
+
+/// Shifts of nought and of a byte's most, places of nought, inside and below nought.
+const MAP_SQUARE_PLACES: [[i16; 4]; 4] = [
+    [0, 0, 0, 0],
+    [16, 8, 64, 32],
+    [255, 255, 600, 440],
+    [3, 200, -40, -100],
+];
+
+fn map_square_cases(pictures: &[i16], more: &[[i16; 10]]) -> Vec<DrawnCase> {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for picture in pictures {
+            for [shift_across, shift_down, across, down] in MAP_SQUARE_PLACES {
+                for more in more {
+                    cases.push(DrawnCase {
+                        numbers: [*picture, shift_across, shift_down, across, down, 0],
+                        more: *more,
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// The first, a middle and the last terrain picture, at each place.
+#[test]
+fn generate_terrain_sprite_matches_the_original() {
+    let cases = map_square_cases(&[0, 0x51, 0xbd], &[[0; 10]]);
+    assert_drawn_as_the_original("GenerateTerrainSprite", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let [kind, across, down, ..] = case.numbers;
+        generate_terrain_sprite(game, system, &case.port(), kind as u8, across, down);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+fn draw_terrain_sprite_matches_the_original() {
+    let cases = map_square_cases(&[0, 0x51, 0xbd], &[[0; 10]]);
+    assert_drawn_as_the_original("draw_terrain_sprite", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        draw_terrain_sprite(game, system, case.numbers[0] as u8);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "draw_terrain_sprite draws terrain picture 190 of 190")]
+fn a_terrain_picture_past_the_last_is_refused() {
+    let case = DrawnCase::PLAIN;
+    draw_terrain_sprite(&case.game(), &mut case.system(), 0xbe);
+}
+
+/// Every combination of seen and unseen sides, under a seen bit, under another bit, and
+/// when everything is shown.
+#[test]
+fn draw_neighbor_sprite_matches_the_original() {
+    let side_sites: Vec<[i16; 10]> = (0..16)
+        .map(|seen_sides: i16| {
+            let mut more = [0; 10];
+            for (side, site) in more.iter_mut().take(4).enumerate() {
+                *site = if seen_sides & (1 << side) != 0 {
+                    0x30
+                } else {
+                    0x0f
+                };
+            }
+            more
+        })
+        .collect();
+    let cases = map_square_cases(&[0, 0x10, 0x20], &side_sites);
+    assert_drawn_as_the_original("draw_neighbor_sprite", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let mut sites = vec![0; SITE_PLANE_BYTES];
+        let square = SITE_PLANE_BYTES / 2;
+        let columns = SITE_PLANE_COLUMNS as usize;
+        sites[square - columns] = case.more[0] as u8;
+        sites[square + columns] = case.more[1] as u8;
+        sites[square - 1] = case.more[2] as u8;
+        sites[square + 1] = case.more[3] as u8;
+        game.map_size.width = SITE_PLANE_COLUMNS;
+        game.map.sites = sites;
+        game.drawn_squares.region_site_position = square;
+        game.drawn_squares.region_seen_mask = case.numbers[0] as u8;
+        draw_neighbor_sprite(game, system);
+        NO_NUMBERS
+    });
+}
+
+/// The first, a middle and the last ground; squares with no overlays, with all four, with
+/// some, and with the first and the last overlay.
+#[test]
+fn draw_tile_with_overlays_matches_the_original() {
+    let overlays = [
+        [-1, -1, -1, -1],
+        [0, 1, 2, 3],
+        [-1, 7, -128, 0x2b],
+        [0x2b, -1, 0, -2],
+    ];
+    let more: Vec<[i16; 10]> = overlays
+        .iter()
+        .map(|square| {
+            let mut more = [0; 10];
+            more[..OVERLAYS_PER_SQUARE].copy_from_slice(square);
+            more
+        })
+        .collect();
+    let cases = map_square_cases(&[0, 0x11, 0x1a], &more);
+    assert_drawn_as_the_original("draw_tile_with_overlays", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let mut seams = vec![0; SEAM_BYTES];
+        for (overlay, number) in case.more.iter().take(OVERLAYS_PER_SQUARE).enumerate() {
+            seams[SQUARE_SEAMS_START + overlay] = *number as u8;
+        }
+        game.seam_block = Some(seams);
+        draw_tile_with_overlays(game, system, case.numbers[0] as u8);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "draw_tile_with_overlays draws overlay picture 44 of 44")]
+fn an_overlay_past_the_last_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut seams = vec![0xff; SEAM_BYTES];
+    seams[SQUARE_SEAMS_START] = 0x2c;
+    game.seam_block = Some(seams);
+    game.map_drawing.overlay_position = SQUARE_SEAMS_START;
+    draw_tile_with_overlays(&game, &mut case.system(), 0);
 }

@@ -75,6 +75,7 @@ pub mod make_list;
 pub mod map;
 pub mod map_file;
 pub mod map_making;
+pub mod map_pictures;
 pub mod map_planes;
 pub mod map_view;
 pub mod map_window;
