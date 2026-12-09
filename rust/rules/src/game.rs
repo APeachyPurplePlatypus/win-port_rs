@@ -347,6 +347,10 @@ pub struct Game {
     /// The options of the debug menu, one bit each.
     pub debug_options: i16,
     pub colony_mode: u8,
+    /// Which panel of the colony screen is chosen.
+    pub panel_mode: i16,
+    /// Flipped between nought and one each time the colony screen's cursor is updated.
+    pub panel_toggle: i16,
     /// A mark `flag_4bee_set` raises and nothing in the 1995 program reads.
     pub is_mark_4bee_raised: bool,
     pub control_look: ControlLook,
@@ -540,6 +544,8 @@ impl Game {
             goods_name_words: [0; GOODS_NAME_WORD_COUNT],
             debug_options: 0,
             colony_mode: 0,
+            panel_mode: 0,
+            panel_toggle: 0,
             is_mark_4bee_raised: false,
             control_look: ControlLook::UNSET,
             is_dialog_done: false,

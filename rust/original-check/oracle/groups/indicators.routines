@@ -3,3 +3,7 @@ empty_1010_e1aa
 empty_1010_be3e
 draw_market
 draw_colony_map
+colony_cursor_update
+draw_colonists
+draw_miscellaneous
+draw_colony_ships
