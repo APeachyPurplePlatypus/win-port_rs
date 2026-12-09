@@ -60,6 +60,7 @@ pub mod game_brains;
 pub mod game_data;
 pub mod game_window;
 pub mod heap;
+pub mod held_text_lines;
 pub mod host;
 pub mod icon;
 pub mod icon_row;

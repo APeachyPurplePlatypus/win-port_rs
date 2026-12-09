@@ -24,6 +24,7 @@ use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
 use crate::game_brains::GameBrains;
+use crate::held_text_lines::HeldTextLines;
 use crate::indicators::{Indicator, INDICATOR_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
@@ -453,6 +454,8 @@ pub struct Game {
     pub check_mask: i16,
     /// Where the game is in the text file it has loaded.
     pub text_reader: TextReader,
+    /// Which text held in memory the game is reading lines of, and how far it has read.
+    pub held_text_lines: HeldTextLines,
     /// The message being built for the screen.
     pub message_buffer: MessageBuffer,
     /// The three indicators of the screen redrawn when their status is cleared.
@@ -630,6 +633,7 @@ impl Game {
             debug_mode: 0,
             check_mask: 0,
             text_reader: TextReader::empty(),
+            held_text_lines: HeldTextLines::EMPTY,
             message_buffer: MessageBuffer::BLANK,
             indicators: [Indicator::default(); INDICATOR_COUNT],
             nation_triples: [[0; NATION_TRIPLE_BYTES]; EUROPEAN_NATION_COUNT as usize],
