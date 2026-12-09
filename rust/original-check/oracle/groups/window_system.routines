@@ -223,6 +223,9 @@ menu_insert_1048_e260
 menu_insert_auto
 track_popup_submenu
 track_popup_submenu_1038_e2b5
+win_set_cursor_1060_6275
+win_select_palette_1060_b07f
+MSSetEBLimit
 ctl_get_scroll_range
 eventwin_set_menu
 Popup_item_y_size
@@ -277,6 +280,9 @@ PopGuy
 DrawIconRow
 DrawMultiIconRow
 PediaWin_CargoLine
+set_bar_page
+UpdateTerrain
+ColChild_ResizeCWin
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit

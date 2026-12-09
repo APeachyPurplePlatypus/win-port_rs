@@ -93,6 +93,9 @@ enum system_call {
     COPY_ONTO_PORT,
     DRAW_RECT,
     FRAME_INFO_RECT,
+    KEEP_CURSOR,
+    SELECT_PALETTE,
+    SET_EDIT_LIMIT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -353,6 +356,27 @@ __attribute__((weak)) void win_set_client_size_1078_2059(MSWin *window, int widt
 __attribute__((weak)) void win_set_cursor_1078_2986(MSWin *window, int cursor_handle)
 {
     note_call(SET_WINDOW_CURSOR, window)->numbers[0] = cursor_handle;
+}
+
+__attribute__((weak)) void win_set_cursor_1078_28e4(MSWin *window, int cursor_handle, int now)
+{
+    struct noted_call *note = note_call(KEEP_CURSOR, window);
+
+    note->numbers[0] = cursor_handle;
+    note->numbers[1] = now;
+}
+
+__attribute__((weak)) void win_select_palette_1078_279f(MSWin *window, int palette)
+{
+    note_call(SELECT_PALETTE, window)->numbers[0] = palette;
+}
+
+__attribute__((weak)) void win_send_415(unsigned handle, unsigned limit)
+{
+    struct noted_call *note = note_call(SET_EDIT_LIMIT, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = limit;
 }
 
 __attribute__((weak)) int win_client_height_1078_241a(MSWin *window)
@@ -749,6 +773,35 @@ static void write_system_answer(long result)
             write_system_answer(0); \
         } \
     }
+/* As a system case, for a pointer object whose handle is the case's first number, shown
+ * at once or not as the case's second number says. */
+#define WINDOW_CURSOR_NOW_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static CursorClass cursor; \
+\
+        while (read_system_case()) { \
+            fill_with_pattern(&cursor, sizeof cursor, 62); \
+            cursor.hcursor = given.numbers[0]; \
+            routine(THE_WINDOW, (void *)&cursor, given.numbers[1]); \
+            write_system_answer(0); \
+        } \
+    }
+/* As a system case, for a set of colours whose palette is the case's first number. */
+#define WINDOW_PALETTE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static CTable colors; \
+\
+        while (read_system_case()) { \
+            fill_with_pattern(&colors, sizeof colors, 63); \
+            colors.hpal = (u16)given.numbers[0]; \
+            routine(THE_WINDOW, &colors); \
+            write_system_answer(0); \
+        } \
+    }
+#define CONTROL_NUMBER_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, (void *)&control, given.numbers[0])
 /* As a system case, for a scroll bar whose handle is the case's handle; what the routine
  * gives is the place the bar's thumb shows afterwards. */
 #define SCROLL_BAR_PLACE_RUNNER(routine) \
@@ -1095,6 +1148,40 @@ MINI_CLICK_RUNNER(MiniWin_RightMouseClick)
 PAGE_RUNNER(set_hpage)
 PAGE_RUNNER(set_vpage)
 
+extern void set_bar_page(SScrollBar *bar, int page);
+
+/* Before each case the bar's page holds PAGE_BEFORE.
+ * case:   the handle of the bar's own window; the least and the greatest place the system
+ *         gives for a scroll bar, and the page asked for (16-bit each)
+ * answer: the bar's page and the place of its thumb afterwards (16-bit each), how many
+ *         calls were made on the system (one byte) and the calls, as for a system case */
+#define BAR_PLACE_BEFORE 0x1234
+static void run_set_bar_page_cases(void)
+{
+    static SScrollBar bar;
+    struct {
+        i16 handle;
+        i16 range[2];
+        i16 page;
+    } __attribute__((packed)) bar_given;
+
+    while (read_exactly(&bar_given, sizeof bar_given)) {
+        fill_with_pattern(&bar, sizeof bar, 61);
+        bar.hwnd = bar_given.handle;
+        bar.page = PAGE_BEFORE;
+        bar.pos = BAR_PLACE_BEFORE;
+        given.pair[0] = bar_given.range[0];
+        given.pair[1] = bar_given.range[1];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        set_bar_page(&bar, bar_given.page);
+        write_i16(bar.page);
+        write_i16(bar.pos);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* A screen as it closes. The headers this file reads do not lay the two screens out, so
  * the screen is SCREEN_OBJECT_BYTES bytes, more than either takes, that hold
  * UNTOUCHED_BYTE wherever its window is not, and the answer says what the routine changed
@@ -1179,6 +1266,45 @@ static void run_win_clamp_client_size_cases(void)
         calls_made = 0;
         win_clamp_client_size((void *)game_window_bytes, clamp_given.asked[0],
                               clamp_given.asked[1]);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+extern void ColChild_ResizeCWin(ColChild *child, int width, int height);
+
+/* case:   as for win_clamp_client_size, then the handle of the title button's own window
+ *         (16-bit)
+ * answer: the edges of the child window's inside afterwards (16-bit each), how many calls
+ *         were made on the system (one byte) and the calls */
+static void run_ColChild_ResizeCWin_cases(void)
+{
+    static char child_bytes[SCREEN_OBJECT_BYTES];
+    struct {
+        far_ref window;
+        i16 least[2];
+        i16 greatest[2];
+        i16 asked[2];
+        i16 button_handle;
+    } __attribute__((packed)) resize_given;
+    EventWin *event_window = (EventWin *)(child_bytes + PORT_DIALOG_BASE);
+    ColChild *child = (ColChild *)child_bytes;
+
+    while (read_exactly(&resize_given, sizeof resize_given)) {
+        __builtin_memset(child_bytes, UNTOUCHED_BYTE, sizeof child_bytes);
+        event_window->win = (void *)resize_given.window;
+        event_window->min_track_w = resize_given.least[0];
+        event_window->min_track_h = resize_given.least[1];
+        event_window->max_track_w = resize_given.greatest[0];
+        event_window->max_track_h = resize_given.greatest[1];
+        ((DlgControl *)child->btn)->hwnd = resize_given.button_handle;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ColChild_ResizeCWin(child, resize_given.asked[0], resize_given.asked[1]);
+        write_i16(child->rect.left);
+        write_i16(child->rect.top);
+        write_i16(child->rect.right);
+        write_i16(child->rect.bottom);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
@@ -2264,6 +2390,17 @@ static void run_MapWin_UpdateTerrain_all_cases(void)
     run_drawn_cases(draw_MapWin_UpdateTerrain_all);
 }
 
+extern void UpdateTerrain(void);
+
+/* The game's map window is the case's window. */
+static void draw_UpdateTerrain(void)
+{
+    g_map_port.win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memcpy(&g_map_window, drawn_window, sizeof g_map_window);
+    UpdateTerrain();
+}
+static void run_UpdateTerrain_cases(void) { run_drawn_cases(draw_UpdateTerrain); }
+
 /* numbers: the square's column and row; the first column and row the map shows; how far
  *          the map is zoomed. */
 static void draw_MapWin_DrawCursor(void)
@@ -2724,6 +2861,9 @@ MENU_INSERT_RUNNER(menu_insert_1048_e260)
 MENU_INSERT_NEXT_ID_RUNNER(menu_insert_auto)
 TRACK_FIRST_SUBMENU_RUNNER(track_popup_submenu)
 TRACK_SUBMENU_RUNNER(track_popup_submenu_1038_e2b5)
+WINDOW_CURSOR_NOW_RUNNER(win_set_cursor_1060_6275)
+WINDOW_PALETTE_RUNNER(win_select_palette_1060_b07f)
+CONTROL_NUMBER_RUNNER(MSSetEBLimit)
 CONTROL_PAIR_RUNNER(ctl_get_scroll_range)
 EVENT_WINDOW_MENU_RUNNER(eventwin_set_menu)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
@@ -2979,6 +3119,9 @@ const struct oracle_runner window_system_runners[] = {
     { "menu_insert_auto", run_menu_insert_auto_cases },
     { "track_popup_submenu", run_track_popup_submenu_cases },
     { "track_popup_submenu_1038_e2b5", run_track_popup_submenu_1038_e2b5_cases },
+    { "win_set_cursor_1060_6275", run_win_set_cursor_1060_6275_cases },
+    { "win_select_palette_1060_b07f", run_win_select_palette_1060_b07f_cases },
+    { "MSSetEBLimit", run_MSSetEBLimit_cases },
     { "ctl_get_scroll_range", run_ctl_get_scroll_range_cases },
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
@@ -3052,6 +3195,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_Center", run_ColChild_Center_cases },
     { "SetDifficulty_DrawIt", run_SetDifficulty_DrawIt_cases },
     { "SetNations_DrawIt", run_SetNations_DrawIt_cases },
+    { "set_bar_page", run_set_bar_page_cases },
+    { "UpdateTerrain", run_UpdateTerrain_cases },
+    { "ColChild_ResizeCWin", run_ColChild_ResizeCWin_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

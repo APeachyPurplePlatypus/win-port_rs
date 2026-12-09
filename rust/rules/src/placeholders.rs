@@ -275,3 +275,24 @@ pub fn draw_market(_unused: i16) {}
 /// The original's `ColonyWin_DrawButtons`: does nothing with the two numbers it is given
 /// for the colony screen.
 pub fn colony_win_draw_buttons(_first_unused: i16, _second_unused: i16) {}
+
+/// The original's `draw_colonists`: does nothing with the number it is given.
+pub fn draw_colonists(_unused: i16) {}
+
+/// The original's `draw_colony_ships`: does nothing with the number it is given.
+pub fn draw_colony_ships(_unused: i16) {}
+
+/// The original's `draw_miscellaneous`: does nothing with the number it is given.
+pub fn draw_miscellaneous(_unused: i16) {}
+
+/// The original's `draw_colony_map`: does nothing with the number it is given.
+pub fn draw_colony_map(_unused: i16) {}
+
+/// The original's `colony_screen`: does nothing with the number it is given.
+pub fn colony_screen(_unused: i16) {}
+
+/// The original's `main_screen_refresh`: does nothing.
+pub fn main_screen_refresh() {}
+
+/// The original's `route_draw`: does nothing.
+pub fn route_draw() {}

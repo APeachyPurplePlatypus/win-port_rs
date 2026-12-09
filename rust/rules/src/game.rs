@@ -298,6 +298,8 @@ pub struct Game {
     /// Whether the player has sent the closing pictures away.
     pub is_closing_dismissed: bool,
     pub is_game_disc_in_drive: bool,
+    /// Whether a disc that is not the game's own was found in the drive and played from.
+    pub is_other_disc_in_drive: bool,
     pub is_europe_screen_open: bool,
     /// Which step of loading a map failed, nought for none.
     pub map_load_error: i16,
@@ -473,6 +475,7 @@ impl Game {
             is_about_done: false,
             is_closing_dismissed: false,
             is_game_disc_in_drive: false,
+            is_other_disc_in_drive: false,
             is_europe_screen_open: false,
             map_load_error: 0,
             display_name: [0; DISPLAY_NAME_BYTES],

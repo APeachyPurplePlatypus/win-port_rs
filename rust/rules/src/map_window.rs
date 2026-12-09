@@ -406,6 +406,12 @@ pub fn map_win_update_terrain_all(
     show_backdrop_area(game, drawing, window_port, frame, &all_shown);
 }
 
+/// The original's `UpdateTerrain`: copies as much of the map's picture as the game's map
+/// window holds onto that window's port.
+pub fn update_terrain(game: &Game, drawing: &mut impl Drawing) {
+    map_win_update_terrain_all(game, drawing, &game.map_window.port, &game.map_window.child);
+}
+
 /// The original's `MapWin_UpdateTerrain`: copies an area of the map's picture onto the map
 /// window's port, no further right or down than the window's frame holds.
 #[allow(clippy::too_many_arguments)]

@@ -43,6 +43,8 @@ pub struct ImageButton {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollBar {
     pub on_change: Handler,
+    /// How far a click beside the thumb moves it.
+    pub page: i16,
     /// The place the bar's thumb shows.
     pub place: i16,
 }
@@ -254,8 +256,31 @@ pub fn msset_sbvalue(
     system.set_scroll_bar_place(control.system_window, place);
 }
 
+/// The original's `MSSetEBLimit`: sets how many letters an edit box takes.
+pub fn msset_eblimit(system: &mut impl WindowSystem, edit_box: &Control, limit: i16) {
+    system.set_edit_limit(edit_box.system_window, limit);
+}
+
 /// The original's `ctl_get_scroll_range`: the least and the greatest place of a scroll
 /// bar's thumb.
 pub fn ctl_get_scroll_range(system: &mut impl WindowSystem, control: &Control) -> (i16, i16) {
     system.scroll_bar_range(control.system_window)
+}
+
+/// Whether a scroll bar's range is at least as long as a page.
+pub(crate) fn range_is_at_least((least, greatest): (i16, i16), page: i16) -> bool {
+    greatest.wrapping_sub(least) >= page
+}
+
+/// The original's `set_bar_page`: sets how far a click beside a scroll bar's thumb moves
+/// it, unless that is further than the bar's whole range.
+pub fn set_bar_page(
+    system: &mut impl WindowSystem,
+    control: &Control,
+    bar: &mut ScrollBar,
+    page: i16,
+) {
+    if range_is_at_least(ctl_get_scroll_range(system, control), page) {
+        bar.page = page;
+    }
 }

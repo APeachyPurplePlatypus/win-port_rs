@@ -61,7 +61,57 @@ static void run_game_disc_cases(void)
     }
 }
 
+__attribute__((weak)) int g_cd_wrong_disc;
+
+static i16 disc_tracks;
+static i16 tracks_played;
+static i16 last_track_played;
+
+__attribute__((weak)) int MSGetCDTracks(void)
+{
+    return disc_tracks;
+}
+
+__attribute__((weak)) long MSPlayCDTrack(unsigned char track)
+{
+    tracks_played++;
+    last_track_played = track;
+    return 1;
+}
+
+extern void PlayRandomTrack(void);
+
+/* case:   generator state (32-bit); the tracks the player counts, the note of the game's
+ *         disc and the note of another disc beforehand (16-bit each)
+ * answer: the two notes afterwards, how many tracks were played and the last of them
+ *         (16-bit each), generator state afterwards (32-bit) */
+static void run_PlayRandomTrack_cases(void)
+{
+    struct {
+        u32 state;
+        i16 tracks;
+        i16 game_disc;
+        i16 other_disc;
+    } __attribute__((packed)) track_given;
+
+    while (read_exactly(&track_given, sizeof track_given)) {
+        generator_state = track_given.state;
+        disc_tracks = track_given.tracks;
+        g_cd_is_game_disc = track_given.game_disc;
+        g_cd_wrong_disc = track_given.other_disc;
+        tracks_played = 0;
+        last_track_played = 0;
+        PlayRandomTrack();
+        write_i16(g_cd_is_game_disc);
+        write_i16(g_cd_wrong_disc);
+        write_i16(tracks_played);
+        write_i16(last_track_played);
+        write_generator_state();
+    }
+}
+
 const struct oracle_runner music_runners[] = {
+    { "PlayRandomTrack", run_PlayRandomTrack_cases },
     { "music_set_next_group", run_music_set_next_group_cases },
     { "music_by_number", run_music_by_number_cases },
     { "set_mood", run_set_mood_cases },
