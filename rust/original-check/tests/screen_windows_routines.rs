@@ -187,6 +187,10 @@ impl Drawing for NotedCopies {
     fn draw_sprite_shape(&mut self, _: &Sprite, _: &Port, _: i16, _: i16, _: u8) -> Rect {
         panic!("no routine checked here draws a picture's shape");
     }
+
+    fn set_sprite_scale(&mut self, _: i16, _: i16) {
+        panic!("no routine checked here changes the size pictures are drawn at");
+    }
 }
 
 /// Shows a part of a screen's picture.

@@ -9,6 +9,7 @@ use colonization_rules::control::{
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
+use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
@@ -21,9 +22,10 @@ use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
-    map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region,
-    MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
+    map_win_show_map_all, map_win_update_terrain, map_win_update_terrain_all, map_win_zoom_in,
+    map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region, MapWindowObject,
+    MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
@@ -40,7 +42,7 @@ use colonization_rules::popup_lists::{
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, europe_win_close, europe_win_done,
-    europe_win_europe_show_big, europe_win_on_okclick, ColonyWindow, EuropeWindow,
+    europe_win_europe_show_big, europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::text::TextPool;
 use colonization_rules::window_object::{
@@ -132,6 +134,8 @@ enum SystemCall {
     DrawLine,
     DrawSprite,
     DrawSpriteShape,
+    SetSpriteScale,
+    CopyOntoPort,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -509,8 +513,17 @@ impl Drawing for NotingSystem {
         self.note(SystemCall::CopyOntoScreen, screen.window).area = Some(*destination);
     }
 
-    fn copy_to_port(&mut self, _from: &Port, _onto: &Port, _source: &Rect, _destination: &Rect) {
-        panic!("no routine checked here copies from one port to another");
+    /// Matches the oracle's listener: noted as two calls, the surface copied from with the
+    /// area copied, then the surface copied onto with the area it is copied to.
+    fn copy_to_port(&mut self, from: &Port, onto: &Port, source: &Rect, destination: &Rect) {
+        self.note(SystemCall::CopyFromPort, from.window).area = Some(*source);
+        self.note(SystemCall::CopyOntoPort, onto.window).area = Some(*destination);
+    }
+
+    fn set_sprite_scale(&mut self, numerator: i16, denominator: i16) {
+        let noted = self.note(SystemCall::SetSpriteScale, WindowRef::NONE);
+        noted.numbers[0] = numerator;
+        noted.numbers[1] = denominator;
     }
 
     fn set_text_color(&mut self, color: u8) {
@@ -2777,6 +2790,7 @@ impl DrawnCase {
             report: font_with(self.font_handle + 2),
             info_small: font_with(self.font_handle + 3),
             info_large: font_with(self.font_handle + 4),
+            tiny: font_with(self.font_handle + 5),
         };
         game.draw_color = self.fill_color as u8;
         for (number, picture) in game.icon_sprites.iter_mut().enumerate() {
@@ -3543,6 +3557,280 @@ fn a_row_of_more_stacks_than_it_holds_is_refused() {
     let mut game = case.game();
     game.production_row.entry_count = 10;
     draw_multi_icon_row(&game, &mut case.system(), &case.port(), 0, 0, 100, 2);
+}
+
+/// Matches the oracle's `PICTURE_SURFACE_MARK`.
+const PICTURE_SURFACE_MARK: u32 = 0x1111_0000;
+
+fn picture_port_of(case: &DrawnCase) -> Port {
+    Port {
+        window: WindowRef(case.surface ^ PICTURE_SURFACE_MARK),
+        ..Port::default()
+    }
+}
+
+/// Each power's Europe, shown at once and not, with whether as one and as another number
+/// that is not nought; prices that rise from one, that begin below nought with spreads that
+/// bring what is asked below nought, that pass what a signed byte holds, and that are all
+/// nought; and boycotts of no goods, of some, of all, and of all but the first and last.
+///
+/// Left out: powers outside the European ones, whose prices lie outside the nation table,
+/// which the port refuses.
+#[test]
+fn europe_win_draw_market_matches_the_original() {
+    const NATION_PRICES_OFFSET: usize = 76;
+    const NATION_BOYCOTT_OFFSET: usize = 32;
+    const GOODS_SPREAD_OFFSET: usize = 4;
+    const MARKETS: [[i16; 4]; 4] = [
+        [1, 1, 0, 0],
+        [-3, 1, -2, 0x8421u16 as i16],
+        [100, 7, 1, -1],
+        [0, 0, -1, 0x7ffe],
+    ];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for nation in 0..4 {
+            for shown_at_once in [0, 1, -0x100] {
+                for [first_price, price_step, first_spread, boycotted] in MARKETS {
+                    let mut more = [0; 10];
+                    more[..4].copy_from_slice(&[first_price, price_step, first_spread, boycotted]);
+                    cases.push(DrawnCase {
+                        numbers: [nation, shown_at_once, 0, 0, 0, 0],
+                        more,
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("EuropeWin_DrawMarket", &cases, |case, game, system| {
+        let [nation, shown_at_once, ..] = case.numbers;
+        let [first_price, price_step, first_spread, boycotted, ..] = case.more;
+        let nation_bytes = &mut game.nations[nation as usize].0;
+        for goods in 0..16 {
+            nation_bytes[NATION_PRICES_OFFSET + goods] =
+                (first_price + goods as i16 * price_step) as u8;
+            game.goods_trade[goods].0[GOODS_SPREAD_OFFSET] = (first_spread + goods as i16) as u8;
+        }
+        nation_bytes[NATION_BOYCOTT_OFFSET..NATION_BOYCOTT_OFFSET + 2]
+            .copy_from_slice(&boycotted.to_le_bytes());
+        let port = case.port();
+        let picture = picture_port_of(case);
+        let frame = case.frame();
+        let europe_screen = ScreenPicture {
+            window_port: &port,
+            picture: &picture,
+            shown_at: &frame.rect,
+        };
+        let window = EuropeWindow { nation };
+        europe_win_draw_market(
+            game,
+            system,
+            &europe_screen,
+            &case.screen(),
+            &window,
+            shown_at_once != 0,
+        );
+        NO_NUMBERS
+    });
+}
+
+/// A frame that ends at the last place across that sixteen bits hold.
+const FRAME_AT_THE_FAR_RIGHT: [i16; 4] = [0x7000, 0, 0x7fff, 50];
+
+/// Areas inside the frame, past its right and bottom edges, beginning past them, with no
+/// width, with a height below nought, and beginning left of and above the frame; in two
+/// frames, and in one that ends at the last place across.
+///
+/// Left out: an area that lands past what sixteen bits hold. There the oracle's wider
+/// numbers find where it lands empty, while in sixteen bits it is as wide as the area, so
+/// that the routine's two tests for emptiness always agree.
+#[test]
+fn map_win_update_terrain_matches_the_original() {
+    const AREAS: [[i16; 4]; 8] = [
+        [0, 0, 10, 10],
+        [5, 7, 1000, 1000],
+        [600, 0, 10, 10],
+        [0, 400, 5, 5],
+        [3, 4, 0, 5],
+        [3, 4, 5, -2],
+        [-20, -30, 10, 10],
+        [0xf00, 1, 0x200, 9],
+    ];
+    let far_right = DrawnCase {
+        inside: FRAME_AT_THE_FAR_RIGHT,
+        ..DrawnCase::PLAIN
+    };
+
+    let mut cases = Vec::new();
+    for window in drawn_windows().into_iter().chain([far_right]) {
+        for [x, y, width, height] in AREAS {
+            cases.push(DrawnCase {
+                numbers: [x, y, width, height, 0, 0],
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("MapWin_UpdateTerrain", &cases, |case, game, system| {
+        let [x, y, width, height, ..] = case.numbers;
+        game.map_backdrop = picture_port_of(case);
+        map_win_update_terrain(
+            game,
+            system,
+            &case.port(),
+            &case.frame(),
+            x,
+            y,
+            width,
+            height,
+        );
+        NO_NUMBERS
+    });
+}
+
+/// Two frames with room, one with no width, one whose right edge is left of its left, one
+/// with no height, and one that ends at the last place across.
+#[test]
+fn map_win_update_terrain_all_matches_the_original() {
+    const FRAMES: [[i16; 4]; 4] = [
+        [5, 5, 5, 50],
+        [10, 10, 3, 50],
+        [10, 10, 30, 10],
+        FRAME_AT_THE_FAR_RIGHT,
+    ];
+
+    let mut cases = drawn_windows().to_vec();
+    for inside in FRAMES {
+        cases.push(DrawnCase {
+            inside,
+            ..DrawnCase::PLAIN
+        });
+    }
+    assert_drawn_as_the_original("MapWin_UpdateTerrain_all", &cases, |case, game, system| {
+        game.map_backdrop = picture_port_of(case);
+        map_win_update_terrain_all(game, system, &case.port(), &case.frame());
+        NO_NUMBERS
+    });
+}
+
+/// Each zoom the map window takes, the one at which a square has no size and one past the
+/// most zoomed in; squares at, right of and below, and left of and above the first one
+/// shown, and one far from it.
+///
+/// Left out: zooms whose square size passes sixteen bits before it is divided, where the
+/// oracle's wider numbers divide another number.
+#[test]
+fn map_win_draw_cursor_matches_the_original() {
+    const SQUARES: [[i16; 4]; 4] = [[0, 0, 0, 0], [5, 9, 2, 3], [2, 3, 5, 9], [300, 200, 0, 1]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [column, row, first_column, first_row] in SQUARES {
+            for zoom in (-4..=4).chain([-8, 9]) {
+                cases.push(DrawnCase {
+                    numbers: [column, row, first_column, first_row, zoom, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("MapWin_DrawCursor", &cases, |case, game, system| {
+        let [column, row, first_column, first_row, zoom, _] = case.numbers;
+        game.view.first_column = first_column;
+        game.view.first_row = first_row;
+        let map_window = MapWindow {
+            zoom,
+            ..MapWindow::default()
+        };
+        map_win_draw_cursor(
+            game,
+            system,
+            &case.port(),
+            &case.frame(),
+            &map_window,
+            column,
+            row,
+        );
+        NO_NUMBERS
+    });
+}
+
+const SPECIALTY_EXPERT_NAME_OFFSET: usize = 2;
+const MISC_FISH: usize = 177;
+const MISC_WITH: usize = 178;
+
+/// A game whose goods and experts are named as the oracle's runner names them.
+fn game_with_named_goods(case: &DrawnCase) -> Game {
+    let mut game = case.game();
+    for (number, name) in game.goods_name_words.iter_mut().enumerate() {
+        *name = number as i16;
+    }
+    let goods_names = game.goods_name_words.len() as i16;
+    for (number, specialty) in game.specialties.iter_mut().enumerate() {
+        let expert_name = goods_names + number as i16;
+        specialty.0[SPECIALTY_EXPERT_NAME_OFFSET..SPECIALTY_EXPERT_NAME_OFFSET + 2]
+            .copy_from_slice(&expert_name.to_le_bytes());
+    }
+    game
+}
+
+/// The line about fish, asked for by two numbers below nought; the first, a middle and the
+/// last kind of goods and the last that has a name; no expert, by two numbers below
+/// nought, and the first, a middle and the last speciality; lines at, below and above the
+/// frame's top; and two pairs of words for "fish" and "with".
+///
+/// Left out: goods past those that have names and specialities past the table's last,
+/// which the port refuses.
+#[test]
+fn pedia_win_cargo_line_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for goods in [-1i16, -5, 0, 1, 15, 19] {
+            for specialty in [-1i16, -7, 0, 8, 27] {
+                for down in [0i16, 40, -3] {
+                    for [fish, with] in [[60i16, 61], [3, 0]] {
+                        cases.push(DrawnCase {
+                            numbers: [goods, specialty, down, fish, with, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_CargoLine", &cases, |case, game, system| {
+        let [goods, specialty, down, fish, with, _] = case.numbers;
+        *game = game_with_named_goods(case);
+        game.misc_words[MISC_FISH] = fish;
+        game.misc_words[MISC_WITH] = with;
+        pedia_win_cargo_line(
+            game,
+            system,
+            &case.port(),
+            &case.frame(),
+            goods,
+            specialty,
+            down,
+        );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_CargoLine is asked for goods 20 of the 20 that have names")]
+fn a_cargo_line_about_goods_without_a_name_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let game = game_with_named_goods(&case);
+    pedia_win_cargo_line(
+        &game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        20,
+        -1,
+        0,
+    );
 }
 
 const FOCUS_ROUTINES: [(&str, FocusRoutine); 32] = [

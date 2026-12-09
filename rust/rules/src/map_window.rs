@@ -1,7 +1,10 @@
 //! What the map window does when the map is centred elsewhere, zoomed, or shown in a
 //! window of another size.
 
-use crate::child_window::{map_win_tile_size, map_win_win_pos2_map_pos, MapWindow};
+use crate::child_window::{
+    map_win_get_zoom, map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, EIGHTHS_AT_NO_ZOOM,
+    EIGHTHS_IN_A_WHOLE,
+};
 use crate::drawing::Port;
 use crate::game::Game;
 use crate::game_window::game_win_redraw;
@@ -364,4 +367,95 @@ pub fn mappos_to_winpos(
         y: start_along_frame(rows_from_center, square_size, rect_height_1038_dfdc(frame))
             .wrapping_add(frame.top),
     }
+}
+
+/// Copies an area of the map's picture onto the map window's port, where the window's
+/// frame puts it, unless the area or where it would go is empty.
+fn show_backdrop_area(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    window_port: &Port,
+    frame: &ChildWindow,
+    area: &Rect,
+) {
+    let in_window = Rect {
+        left: area.left.wrapping_add(frame.rect.left),
+        top: area.top.wrapping_add(frame.rect.top),
+        right: area.right.wrapping_add(frame.rect.left),
+        bottom: area.bottom.wrapping_add(frame.rect.top),
+    };
+    if !rect_is_empty(&in_window) && !rect_is_empty(area) {
+        drawing.copy_to_port(&game.map_backdrop, window_port, area, &in_window);
+    }
+}
+
+/// The original's `MapWin_UpdateTerrain_all`: copies as much of the map's picture as the
+/// map window's frame holds onto the window's port.
+pub fn map_win_update_terrain_all(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    window_port: &Port,
+    frame: &ChildWindow,
+) {
+    let all_shown = Rect {
+        left: 0,
+        top: 0,
+        right: rect_width_1038_dfbd(&frame.rect),
+        bottom: rect_height_1038_dfdc(&frame.rect),
+    };
+    show_backdrop_area(game, drawing, window_port, frame, &all_shown);
+}
+
+/// The original's `MapWin_UpdateTerrain`: copies an area of the map's picture onto the map
+/// window's port, no further right or down than the window's frame holds.
+#[allow(clippy::too_many_arguments)]
+pub fn map_win_update_terrain(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    window_port: &Port,
+    frame: &ChildWindow,
+    x: i16,
+    y: i16,
+    width: i16,
+    height: i16,
+) {
+    let mut area = Rect {
+        left: x,
+        top: y,
+        right: x.wrapping_add(width),
+        bottom: y.wrapping_add(height),
+    };
+    map_win_conform_to_view_window(frame, &mut area);
+    show_backdrop_area(game, drawing, window_port, frame, &area);
+}
+
+const ICON_CURSOR: usize = 19;
+
+/// The original's `MapWin_DrawCursor`: draws the cursor on a square of the map, at the
+/// size the map window's zoom draws squares.
+pub fn map_win_draw_cursor(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    window_port: &Port,
+    frame: &ChildWindow,
+    map_window: &MapWindow,
+    column: i16,
+    row: i16,
+) {
+    let square_size = map_win_tile_size(map_window);
+    let across = column
+        .wrapping_sub(game.view.first_column)
+        .wrapping_mul(square_size);
+    let down = row
+        .wrapping_sub(game.view.first_row)
+        .wrapping_mul(square_size);
+    let eighths = map_win_get_zoom(map_window).wrapping_add(EIGHTHS_AT_NO_ZOOM);
+    drawing.set_sprite_scale(eighths, EIGHTHS_IN_A_WHOLE);
+    drawing.draw_sprite(
+        &game.icon_sprites[ICON_CURSOR],
+        window_port,
+        frame.rect.left.wrapping_add(across),
+        frame.rect.top.wrapping_add(down),
+    );
+    drawing.set_sprite_scale(1, 1);
 }

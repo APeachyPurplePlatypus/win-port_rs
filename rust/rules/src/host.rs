@@ -187,6 +187,8 @@ pub trait Drawing {
     /// `mode` chooses, and gives the area it drew on.
     fn draw_sprite_shape(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16, mode: u8)
         -> Rect;
+    /// Draws pictures from now on at `numerator` parts in `denominator` of their size.
+    fn set_sprite_scale(&mut self, numerator: i16, denominator: i16);
 }
 
 /// The player of the music on the game's disc.

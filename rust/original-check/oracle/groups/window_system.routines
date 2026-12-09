@@ -276,6 +276,7 @@ PieceIconDraw
 PopGuy
 DrawIconRow
 DrawMultiIconRow
+PediaWin_CargoLine
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit

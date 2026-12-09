@@ -32,3 +32,7 @@ ColonyWin_OnOKClick
 EuropeWin_EuropeShowBig
 EuropeWin_Close
 ColonyWin_Close
+EuropeWin_DrawMarket
+MapWin_DrawCursor
+MapWin_UpdateTerrain
+MapWin_UpdateTerrain_all

@@ -128,9 +128,16 @@ static void note_area(i16 *noted, RECT *area)
     noted[3] = area->bottom;
 }
 
+/* Another group that wants to hear of each copy puts its own routine here. */
+void (*copy_to_port_listener)(GRPort *from, GRPort *onto, RECT *source, RECT *destination);
+
 __attribute__((weak)) void GRPort_CopyToPort(GRPort *from, GRPort *onto, RECT *source,
                                              RECT *destination)
 {
+    if (copy_to_port_listener != 0) {
+        copy_to_port_listener(from, onto, source, destination);
+        return;
+    }
     copy_noted.from = from;
     copy_noted.from_surface = (unsigned int)from->win;
     copy_noted.onto_surface = (unsigned int)onto->win;

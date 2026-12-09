@@ -89,6 +89,8 @@ enum system_call {
     DRAW_LINE,
     DRAW_SPRITE,
     DRAW_SPRITE_SHAPE,
+    SET_SPRITE_SCALE,
+    COPY_ONTO_PORT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1803,6 +1805,7 @@ __attribute__((weak)) Font g_heading_font;
 __attribute__((weak)) Font g_report_font;
 __attribute__((weak)) Font g_info_font_small;
 __attribute__((weak)) Font g_info_font_large;
+__attribute__((weak)) Font g_font_tiny;
 
 static i16 music_time_known;
 static i16 music_minutes;
@@ -1890,12 +1893,36 @@ static void number_the_row_pictures(void)
     }
 }
 
+/* Where the group that stands in for a copy between ports tells of each copy. */
+extern void (*copy_to_port_listener)(GRPort *from, GRPort *onto, RECT *source,
+                                     RECT *destination);
+
+/* Noted as two calls: the surface copied from with the area copied, then the surface
+ * copied onto with the area it is copied to. */
+static GRPort *last_copied_from;
+
+static void note_copy_to_port(GRPort *from, GRPort *onto, RECT *source, RECT *destination)
+{
+    last_copied_from = from;
+    note_area(note_call(COPY_FROM_PORT, from->win), source);
+    note_area(note_call(COPY_ONTO_PORT, onto->win), destination);
+}
+
+__attribute__((weak)) void SetGlobalSpriteScale(int numerator, int denominator)
+{
+    struct noted_call *note = note_call(SET_SPRITE_SCALE, 0);
+
+    note->numbers[0] = numerator;
+    note->numbers[1] = denominator;
+}
+
 static void run_drawn_cases(void (*draw)(void))
 {
     ColChild *child = (ColChild *)drawn_window;
     GRPort *port = (GRPort *)drawn_window;
 
     store_two_letter_texts();
+    copy_to_port_listener = note_copy_to_port;
     while (read_exactly(&drawn, sizeof drawn)) {
         __builtin_memset(drawn_window, UNTOUCHED_BYTE, sizeof drawn_window);
         child->rect.left = drawn.inside[0];
@@ -1915,6 +1942,8 @@ static void run_drawn_cases(void (*draw)(void))
         g_info_font_small.height = drawn.font_height;
         g_info_font_large.hfont = drawn.font_handle + 4;
         g_info_font_large.height = drawn.font_height;
+        g_font_tiny.hfont = drawn.font_handle + 5;
+        g_font_tiny.height = drawn.font_height;
         g_draw_color = (unsigned char)drawn.fill_color;
         given.system_answer = (far_ref)drawn.text_length;
         width_of_a_letter = drawn.letter_width;
@@ -1934,6 +1963,7 @@ static void run_drawn_cases(void (*draw)(void))
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
+    copy_to_port_listener = 0;
     width_of_a_letter = 0;
 }
 
@@ -2180,6 +2210,91 @@ static void draw_DrawMultiIconRow(void)
                      drawn.numbers[2], drawn.numbers[3]);
 }
 static void run_DrawMultiIconRow_cases(void) { run_drawn_cases(draw_DrawMultiIconRow); }
+
+/* The surface of a picture a window is drawn from, told from the window's own. */
+#define PICTURE_SURFACE_MARK 0x11110000u
+
+#define GOODS_KINDS 16
+
+/* Where the Europe screen keeps the port of its picture is found by having it show a part
+ * of the picture once; the power it shows follows what all the game's windows begin with.
+ * numbers: the power whose Europe the screen shows; whether the strip is shown at once.
+ * more: the price of the first kind of goods and how much dearer each next kind is; the
+ *       spread of the first kind, each next kind's being one more; the goods boycotted. */
+static void draw_EuropeWin_DrawMarket(void)
+{
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    Nation *nation = &g_nations[drawn.numbers[0]];
+    int goods;
+
+    EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *shown_nation = drawn.numbers[0];
+    for (goods = 0; goods < GOODS_KINDS; goods++) {
+        nation->price[goods] = (signed char)(drawn.more[0] + goods * drawn.more[1]);
+        g_goods[goods].spread = (signed char)(drawn.more[2] + goods);
+    }
+    nation->boycott = drawn.more[3];
+    EuropeWin_DrawMarket((void *)drawn_window, drawn.numbers[1]);
+}
+static void run_EuropeWin_DrawMarket_cases(void) { run_drawn_cases(draw_EuropeWin_DrawMarket); }
+
+__attribute__((weak)) GRPort g_map_port;
+
+/* numbers: the area asked for: across, down, width and height. */
+static void draw_MapWin_UpdateTerrain(void)
+{
+    g_map_port.win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    MapWin_UpdateTerrain((MapWin *)drawn_window, drawn.numbers[0], drawn.numbers[1],
+                         drawn.numbers[2], drawn.numbers[3]);
+}
+static void run_MapWin_UpdateTerrain_cases(void) { run_drawn_cases(draw_MapWin_UpdateTerrain); }
+
+static void draw_MapWin_UpdateTerrain_all(void)
+{
+    g_map_port.win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    MapWin_UpdateTerrain_all((MapWin *)drawn_window);
+}
+static void run_MapWin_UpdateTerrain_all_cases(void)
+{
+    run_drawn_cases(draw_MapWin_UpdateTerrain_all);
+}
+
+/* numbers: the square's column and row; the first column and row the map shows; how far
+ *          the map is zoomed. */
+static void draw_MapWin_DrawCursor(void)
+{
+    g_view_x0 = drawn.numbers[2];
+    g_view_y0 = drawn.numbers[3];
+    ((MapWin *)drawn_window)->zoom = drawn.numbers[4];
+    MapWin_DrawCursor((MapWin *)drawn_window, drawn.numbers[0], drawn.numbers[1]);
+}
+static void run_MapWin_DrawCursor_cases(void) { run_drawn_cases(draw_MapWin_DrawCursor); }
+
+#define GOODS_NAMES 20
+#define SPECIALTIES 28
+
+/* Each kind of goods is named by the stored text of its number, and each speciality's
+ * expert by the stored text of its number and twenty more.
+ * numbers: the goods; the speciality; how far down the line is; the stored texts that say
+ *          "fish" and "with". */
+static void draw_PediaWin_CargoLine(void)
+{
+    int number;
+
+    for (number = 0; number < GOODS_NAMES; number++)
+        g_goods_name_word[number] = (i16)number;
+    for (number = 0; number < SPECIALTIES; number++)
+        g_spec_recs[number].expert = (i16)(GOODS_NAMES + number);
+    g_misc_words[MISC_FISH] = drawn.numbers[3];
+    g_misc_words[MISC_WITH] = drawn.numbers[4];
+    PediaWin_CargoLine((PediaWin *)drawn_window, drawn.numbers[0], drawn.numbers[1],
+                       drawn.numbers[2]);
+}
+static void run_PediaWin_CargoLine_cases(void) { run_drawn_cases(draw_PediaWin_CargoLine); }
+
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -2747,6 +2862,11 @@ const struct oracle_runner window_system_runners[] = {
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },
+    { "EuropeWin_DrawMarket", run_EuropeWin_DrawMarket_cases },
+    { "MapWin_UpdateTerrain", run_MapWin_UpdateTerrain_cases },
+    { "MapWin_UpdateTerrain_all", run_MapWin_UpdateTerrain_all_cases },
+    { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
+    { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
