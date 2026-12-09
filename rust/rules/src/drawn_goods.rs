@@ -2,21 +2,28 @@
 //! encyclopedia about one kind of goods.
 
 use crate::colonist::{Specialty, EXPERT_NAME_OFFSET};
-use crate::current::{boycott, set_europe};
-use crate::drawing::{Port, Sprite};
+use crate::colony::{Colony, STOCK_OFFSET};
+use crate::colony_facts::{get_warehouse, has_building};
+use crate::current::{boycott, set_colony, set_europe};
+use crate::custom_house::custom_sell;
+use crate::drawing::{font_height_1010_e73d, Port, Sprite};
 use crate::game::{Game, GOODS_NAME_WORD_COUNT};
 use crate::host::{Drawing, WindowSystem};
 use crate::market::{europe_ask_price, europe_bid_price, GOODS_KIND_COUNT};
 use crate::record::{field_position, table_i16};
 use crate::screen_area::Rect;
-use crate::screen_windows::{europe_win_update_europe, EuropeWindow, ScreenPicture};
+use crate::screen_windows::{
+    colony_win_update_colony, europe_win_update_europe, ColonyWindow, EuropeWindow, ScreenPicture,
+};
 use crate::text::{
-    append_text, close_string, open_string, say_string, space_string, terminated_text,
-    write_decimal, LONGEST_NUMBER_BYTES, TERMINATOR,
+    append_number_padded, append_text, close_string, open_string, say_string, space_string,
+    terminated_text, write_decimal, LONGEST_NUMBER_BYTES, TERMINATOR,
 };
 use crate::window_object::ChildWindow;
 use crate::window_ref::Screen;
-use crate::window_system::copy_rect_to_screen;
+use crate::window_system::{
+    copy_rect_to_screen, copy_rect_to_screen_1010_e6a4, msget_text_length_1010_e2d2,
+};
 
 const ICON_GOODS: i16 = 23;
 const ICON_BOYCOTT: usize = 56;
@@ -251,4 +258,191 @@ pub fn pedia_win_cargo_line(
         CARGO_NAME_ALIGNMENT,
     );
     drawing.set_sprite_scale(1, 1);
+}
+
+const FOOD: i16 = 0;
+const CUSTOM_HOUSE: i16 = 18;
+const BYTES_OF_A_STOCK_ENTRY: i32 = 2;
+
+const STOCK_STRIP_TOP: i16 = 0x186;
+const STOCK_STRIP_BOTTOM: i16 = 0x1b8;
+const STOCK_PICTURE_HEIGHT: i16 = 0x32;
+const STOCK_GOODS_DOWN: i16 = 0x18b;
+const STOCK_AMOUNTS_DOWN: i16 = 0x1ad;
+const AMOUNT_ALIGNMENT_WITH_HUNDREDS: i16 = 5;
+const TENS_AND_UNITS_DIGITS: i16 = 2;
+const A_HUNDRED: i16 = 100;
+
+const HUNDREDS_COLOR: u8 = 0x67;
+const AMOUNT_COLOR: u8 = 0x84;
+const SOLD_BY_CUSTOM_HOUSE_COLOR: u8 = 0xfa;
+const OVERFULL_HUNDREDS_COLOR: u8 = 0x3d;
+const OVERFULL_AMOUNT_COLOR: u8 = 0x3c;
+
+/// The colours an amount of goods in a colony is written in: its hundreds, and the rest.
+struct AmountColors {
+    hundreds: u8,
+    rest: u8,
+}
+
+/// Goods the current colony's custom house sells are marked by the colour of the amount's
+/// last digits; goods other than food that the colony holds more of than it can store are
+/// marked by both colours.
+fn amount_colors(game: &Game, goods: i16, stock: i16) -> AmountColors {
+    if goods != FOOD && get_warehouse(game) < stock {
+        return AmountColors {
+            hundreds: OVERFULL_HUNDREDS_COLOR,
+            rest: OVERFULL_AMOUNT_COLOR,
+        };
+    }
+    let is_sold_by_custom_house =
+        has_building(game, CUSTOM_HOUSE) != 0 && custom_sell(game, goods) != 0;
+    AmountColors {
+        hundreds: HUNDREDS_COLOR,
+        rest: if is_sold_by_custom_house {
+            SOLD_BY_CUSTOM_HOUSE_COLOR
+        } else {
+            AMOUNT_COLOR
+        },
+    }
+}
+
+/// Writes an amount of a hundred or more with its middle at `across`: the hundreds in one
+/// colour and the two last digits after them in another.
+fn write_amount_with_hundreds(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    amount: (i16, i16),
+    across: i16,
+    down: i16,
+    colors: &AmountColors,
+) {
+    const ROUTINE: &str = "ColonyWin_DrawMarket";
+    let (hundreds, rest) = amount;
+    let font = &game.fonts.tiny;
+
+    let mut number_bytes = [0; LONGEST_NUMBER_BYTES];
+    let hundreds_text = write_decimal(i32::from(hundreds), &mut number_bytes);
+    let mut rest_digits = [TERMINATOR; PRICES_BYTES];
+    append_number_padded(&mut rest_digits, rest, TENS_AND_UNITS_DIGITS);
+    let rest_text = terminated_text(&rest_digits, 0, ROUTINE);
+    let mut whole = [TERMINATOR; PRICES_BYTES];
+    append_text(&mut whole, hundreds_text, ROUTINE);
+    append_text(&mut whole, rest_text, ROUTINE);
+
+    let whole_width = msget_text_length_1010_e2d2(host, font, terminated_text(&whole, 0, ROUTINE));
+    let hundreds_across = across.wrapping_sub(whole_width >> 1);
+    let raised = down.wrapping_sub(font_height_1010_e73d(font) >> 1);
+    host.set_text_color(colors.hundreds);
+    host.draw_text(
+        port,
+        font,
+        hundreds_text,
+        hundreds_across,
+        raised,
+        AMOUNT_ALIGNMENT_WITH_HUNDREDS,
+    );
+    let hundreds_width = msget_text_length_1010_e2d2(host, font, hundreds_text);
+    host.set_text_color(colors.rest);
+    host.draw_text(
+        port,
+        font,
+        rest_text,
+        hundreds_across.wrapping_add(hundreds_width),
+        raised,
+        AMOUNT_ALIGNMENT_WITH_HUNDREDS,
+    );
+    msget_text_length_1010_e2d2(host, font, rest_text);
+}
+
+/// The original's `ColonyWin_DrawMarket`: draws the strip of the colony screen that shows
+/// each kind of goods over how much of it the colony holds, and shows the strip at once
+/// where that is asked for. The screen's colony becomes the current one.
+///
+/// The amounts are read from the colony the screen names even where that is no colony
+/// that exists, though the current colony is then the first one.
+pub fn colony_win_draw_market(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    colony_screen: &ScreenPicture,
+    screen: &Screen,
+    window: &ColonyWindow,
+    is_shown_at_once: bool,
+) {
+    const ROUTINE: &str = "ColonyWin_DrawMarket";
+
+    set_colony(game, window.colony);
+    colony_win_update_colony(
+        host,
+        colony_screen,
+        0,
+        STOCK_STRIP_TOP,
+        MARKET_WIDTH,
+        STOCK_PICTURE_HEIGHT,
+    );
+    let port = colony_screen.window_port;
+    let frame = colony_screen.shown_at;
+    let pictures_down = frame.top.wrapping_add(STOCK_GOODS_DOWN);
+    let amounts_down = frame.top.wrapping_add(STOCK_AMOUNTS_DOWN);
+    let mut across = frame.left.wrapping_add(MARKET_FIRST_GOODS_ACROSS);
+    let first_stock = field_position::<Colony>(window.colony, STOCK_OFFSET);
+    host.set_sprite_scale(MARKET_SCALE.0, MARKET_SCALE.1);
+    for goods in 0..GOODS_KIND_COUNT as i16 {
+        let picture = icon(game, ICON_GOODS + goods, ROUTINE);
+        if goods == CIGARS || goods == MUSKETS {
+            host.set_sprite_scale(FULL_SIZE.0, FULL_SIZE.1);
+            host.draw_sprite(
+                picture,
+                port,
+                across,
+                pictures_down.wrapping_sub(UNSCALED_GOODS_RAISED),
+            );
+            host.set_sprite_scale(MARKET_SCALE.0, MARKET_SCALE.1);
+        } else {
+            host.draw_sprite(picture, port, across, pictures_down);
+        }
+        host.set_sprite_scale(MARKET_SCALE.0, MARKET_SCALE.1);
+
+        let stock_position = first_stock + i32::from(goods) * BYTES_OF_A_STOCK_ENTRY;
+        let stock = table_i16(&game.colonies, stock_position, ROUTINE);
+        let hundreds = stock / A_HUNDRED;
+        let rest = stock % A_HUNDRED;
+        let colors = amount_colors(game, goods, stock);
+        if hundreds > 0 {
+            write_amount_with_hundreds(
+                game,
+                host,
+                port,
+                (hundreds, rest),
+                across,
+                amounts_down,
+                &colors,
+            );
+        } else {
+            let mut number_bytes = [0; LONGEST_NUMBER_BYTES];
+            let rest_text = write_decimal(i32::from(rest), &mut number_bytes);
+            host.set_text_color(colors.rest);
+            host.draw_text(
+                port,
+                &game.fonts.tiny,
+                rest_text,
+                across.wrapping_add(1),
+                amounts_down,
+                LEFT_ALIGNED,
+            );
+            msget_text_length_1010_e2d2(host, &game.fonts.tiny, rest_text);
+        }
+        across = across.wrapping_add(MARKET_GOODS_APART);
+    }
+    if is_shown_at_once {
+        let strip = Rect {
+            left: frame.left,
+            top: frame.top.wrapping_add(STOCK_STRIP_TOP),
+            right: frame.left.wrapping_add(MARKET_WIDTH),
+            bottom: frame.top.wrapping_add(STOCK_STRIP_BOTTOM),
+        };
+        copy_rect_to_screen_1010_e6a4(host, port, screen, Some(&strip));
+    }
+    host.set_sprite_scale(FULL_SIZE.0, FULL_SIZE.1);
 }

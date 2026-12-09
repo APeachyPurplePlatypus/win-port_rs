@@ -36,3 +36,4 @@ EuropeWin_DrawMarket
 MapWin_DrawCursor
 MapWin_UpdateTerrain
 MapWin_UpdateTerrain_all
+ColonyWin_DrawMarket

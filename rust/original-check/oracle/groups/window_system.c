@@ -15,7 +15,7 @@
 typedef unsigned int far_ref;
 
 #define TITLE_BYTES 16
-#define NOTED_CALLS 96
+#define NOTED_CALLS 160
 #define LISTED_WINDOWS 8
 #define FIRST_LISTED_WINDOW 300
 
@@ -2295,6 +2295,59 @@ static void draw_PediaWin_CargoLine(void)
 }
 static void run_PediaWin_CargoLine_cases(void) { run_drawn_cases(draw_PediaWin_CargoLine); }
 
+
+#define BUILDINGS_WITH_THE_CUSTOM_HOUSE 2
+
+/* Where the colony screen keeps the port of its picture is found by having it show a part
+ * of the picture once, and where it keeps its colony's number by having it close once.
+ * The colony the screen names and the one that becomes current, where they differ, are
+ * given what the other is not: the named one the amounts and the buildings, the current
+ * one the warehouse and what its custom house sells.
+ * numbers: the colony the screen shows; whether the strip is shown at once.
+ * more: how many colonies there are; how much of the first kind of goods the colony holds
+ *       and how much more of each next kind; the level of its warehouse; the goods its
+ *       custom house sells; the byte of its buildings that holds the custom house.
+ * answer's numbers: the colony the game was last asked for, and the record that is current. */
+static void draw_ColonyWin_DrawMarket(void)
+{
+    static char window_before[SCREEN_OBJECT_BYTES];
+    Colony *shown = &g_colonies[drawn.numbers[0]];
+    Colony *current =
+        drawn.numbers[0] >= 0 && drawn.numbers[0] < drawn.more[0] ? shown : &g_colonies[0];
+    int number_place = 0;
+    int goods;
+
+    __builtin_memcpy(window_before, drawn_window, sizeof drawn_window);
+    ColonyWin_Done((void *)drawn_window);
+    while (number_place < SCREEN_OBJECT_BYTES - 2
+           && drawn_window[number_place] == window_before[number_place])
+        number_place++;
+    __builtin_memcpy(drawn_window, window_before, sizeof drawn_window);
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+
+    g_game.colony_count = drawn.more[0];
+    __builtin_memset(&g_colonies[0], 0, sizeof g_colonies[0]);
+    __builtin_memset(shown, 0, sizeof *shown);
+    if (current != shown) {
+        current->flags[BUILDINGS_WITH_THE_CUSTOM_HOUSE] = (signed char)~drawn.more[5];
+        shown->warehouses = (unsigned char)(drawn.more[3] + 1);
+        *(i16 *)shown->flags2 = (i16)~drawn.more[4];
+    }
+    for (goods = 0; goods < GOODS_KINDS; goods++)
+        shown->stock[goods] = (i16)(drawn.more[1] + goods * drawn.more[2]);
+    shown->flags[BUILDINGS_WITH_THE_CUSTOM_HOUSE] = (signed char)drawn.more[5];
+    current->warehouses = (unsigned char)drawn.more[3];
+    *(i16 *)current->flags2 = drawn.more[4];
+    ColonyWin_DrawMarket((void *)drawn_window, drawn.numbers[1]);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawMarket_cases(void) { run_drawn_cases(draw_ColonyWin_DrawMarket); }
+
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -2867,6 +2920,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_UpdateTerrain_all", run_MapWin_UpdateTerrain_all_cases },
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
+    { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
