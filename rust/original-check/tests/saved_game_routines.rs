@@ -9,7 +9,7 @@ use colonization_rules::files::DiskFile;
 use colonization_rules::game::Game;
 use colonization_rules::host::{FileSystem, TickClock};
 use colonization_rules::saved_game::{
-    perform_save, save_game, DECADE_AUTOSAVE_SLOT, TURN_AUTOSAVE_SLOT, WINNING_SLOT,
+    autosave, perform_save, save_game, DECADE_AUTOSAVE_SLOT, TURN_AUTOSAVE_SLOT, WINNING_SLOT,
 };
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -26,6 +26,8 @@ const NOTED_BYTES: usize = 16;
 const CLOSE_FILE_CALL: u8 = 3;
 
 const HEADER_YEAR_OFFSET: usize = 10;
+const HEADER_SEASON_OFFSET: usize = 12;
+const HEADER_TURN_COUNTER_OFFSET: usize = 14;
 const HEADER_PLAYER_NATION_OFFSET: usize = 24;
 const HEADER_SETTLEMENT_COUNT_OFFSET: usize = 26;
 const HEADER_UNIT_COUNT_OFFSET: usize = 28;
@@ -384,28 +386,75 @@ fn perform_save_matches_the_original() {
                 .flat_map(|word| word.to_le_bytes()),
         );
 
-        let mut game = Case {
-            colony_count: 0,
-            unit_count: 0,
-            settlement_count: 0,
-            map_width: 58,
-            map_height: 72,
-            map_bytes: 0,
-            ticks: 0,
-        }
-        .game();
-        for (offset, value) in [
+        let mut game = small_save_game(&[
             (HEADER_PLAYER_NATION_OFFSET, player_nation),
             (HEADER_YEAR_OFFSET, year),
-        ] {
-            game.header.0[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-        }
+        ]);
         let mut files = CollectingFiles::default();
         perform_save(&mut game, &mut files, slot);
-        ported_results.extend(files.noted_call());
-        ported_results.extend((files.written.len() as i32).to_le_bytes());
+        ported_results.extend(small_save_answer(&files));
     }
     assert_matches_original("perform_save", &oracle_input, &ported_results);
+}
+
+/// Years that end in nought and years that do not, below nought too; both seasons and one
+/// beyond them; and turn counts on either side of the two after which the decade is saved.
+#[test]
+fn autosave_matches_the_original() {
+    const YEARS: [i16; 6] = [1500, 1620, 1621, 1625, -10, -7];
+    const SEASONS: [i16; 3] = [0, 1, 2];
+    const TURN_COUNTS: [i16; 5] = [0, 2, 3, 200, -1];
+    const PLAYER_NATIONS: [i16; 2] = [0, 3];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for player_nation in PLAYER_NATIONS {
+        for year in YEARS {
+            for season in SEASONS {
+                for turn_count in TURN_COUNTS {
+                    let fields = [
+                        (HEADER_PLAYER_NATION_OFFSET, player_nation),
+                        (HEADER_YEAR_OFFSET, year),
+                        (HEADER_SEASON_OFFSET, season),
+                        (HEADER_TURN_COUNTER_OFFSET, turn_count),
+                    ];
+                    oracle_input.extend(fields.iter().flat_map(|(_, value)| value.to_le_bytes()));
+
+                    let mut game = small_save_game(&fields);
+                    let mut files = CollectingFiles::default();
+                    autosave(&mut game, &mut files);
+                    ported_results.extend(small_save_answer(&files));
+                }
+            }
+        }
+    }
+    assert_matches_original("autosave", &oracle_input, &ported_results);
+}
+
+/// The game as the oracle's `prepare_small_save` leaves it, with the given 16-bit fields of
+/// its header set.
+fn small_save_game(header_fields: &[(usize, i16)]) -> Game {
+    let mut game = Case {
+        colony_count: 0,
+        unit_count: 0,
+        settlement_count: 0,
+        map_width: 58,
+        map_height: 72,
+        map_bytes: 0,
+        ticks: 0,
+    }
+    .game();
+    for (offset, value) in header_fields {
+        game.header.0[*offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    game
+}
+
+/// The answer the oracle's `write_small_save` gives.
+fn small_save_answer(files: &CollectingFiles) -> Vec<u8> {
+    let mut answer = files.noted_call();
+    answer.extend((files.written.len() as i32).to_le_bytes());
+    answer
 }
 
 #[test]

@@ -99,6 +99,26 @@ pub fn perform_save(game: &mut Game, host: &mut (impl FileSystem + TickClock), s
     save_game(game, host, name);
 }
 
+/// The original's `autosave`: saves the game to the decade's autosave slot in the spring of
+/// a year that ends in nought, once more than two turns have been played, and to the
+/// turn's autosave slot otherwise.
+pub fn autosave(game: &mut Game, host: &mut (impl FileSystem + TickClock)) {
+    const YEARS_IN_A_DECADE: i16 = 10;
+    const SPRING: i16 = 0;
+    const TURNS_BEFORE_DECADE_SAVES: i16 = 2;
+
+    let header = &game.header;
+    let is_decade_spring = header.year() % YEARS_IN_A_DECADE == 0
+        && header.season() == SPRING
+        && header.turn_counter() > TURNS_BEFORE_DECADE_SAVES;
+    let slot = if is_decade_spring {
+        DECADE_AUTOSAVE_SLOT
+    } else {
+        TURN_AUTOSAVE_SLOT
+    };
+    perform_save(game, host, slot);
+}
+
 fn write_file_heading(host: &mut impl FileSystem, file: &DiskFile) {
     let version = swap_word_identity(SAVE_VERSION);
     save_write_field(host, file, &SAVE_MAGIC);

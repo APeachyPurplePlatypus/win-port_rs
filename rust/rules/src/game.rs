@@ -73,6 +73,7 @@ pub const COLONY_MESSAGE_WORD_COUNT: usize = 19;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
+const SEASON_OFFSET: usize = 12;
 const TURN_COUNTER_OFFSET: usize = 14;
 const GAME_IN_PROGRESS_OFFSET: usize = 66;
 const SELECTED_UNIT_OFFSET: usize = 18;
@@ -111,6 +112,11 @@ impl GameHeader {
     pub fn toggle_cheat_menu(&mut self) {
         let flags = read_i16(&self.0, GAME_FLAGS_OFFSET);
         write_i16(&mut self.0, GAME_FLAGS_OFFSET, flags ^ CHEAT_MENU_FLAG);
+    }
+
+    /// The season of the year, nought being spring.
+    pub fn season(&self) -> i16 {
+        read_i16(&self.0, SEASON_OFFSET)
     }
 
     pub fn year(&self) -> i16 {
