@@ -23,7 +23,7 @@ use colonization_rules::map_window::{
     map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region,
     MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
 };
-use colonization_rules::menu_items::freeze_menus;
+use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
@@ -199,8 +199,9 @@ impl NotingSystem {
     }
 
     fn note_text(&mut self, call: SystemCall, window: WindowRef, text: &[u8]) -> &mut NotedCall {
+        let first_letters = &text[..text.len().min(TITLE_BYTES - 1)];
         let noted = self.note(call, window);
-        noted.title[..text.len()].copy_from_slice(text);
+        noted.title[..first_letters.len()].copy_from_slice(first_letters);
         noted
     }
 }
@@ -495,14 +496,13 @@ impl Drawing for NotingSystem {
         self.note(SystemCall::SetTextColor, WindowRef::NONE).numbers[0] = i16::from(color);
     }
 
-    /// Matches the oracle's stand-in: the text's first letters, and with the font's handle
+    /// Matches the oracle's stand-in: noted with the font's handle is
     /// a sum over all the text's bytes, each times its place counted from one.
     fn draw_text(&mut self, port: &Port, font: &Font, text: &[u8], x: i16, y: i16, alignment: i16) {
         let sum = text.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
             sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
         });
-        let first_letters = &text[..text.len().min(TITLE_BYTES - 1)];
-        let noted = self.note_text(SystemCall::DrawText, port.window, first_letters);
+        let noted = self.note_text(SystemCall::DrawText, port.window, text);
         noted.numbers = [x, y, alignment];
         noted.long_number = u32::from(sum) << 16 | u32::from(font.handle as u16);
     }
@@ -2657,6 +2657,8 @@ fn popup_set_heap_matches_the_original() {
 const STORED_TEXTS: i16 = 64;
 const NATION_CURRENT_BEFORE_DRAWING: i16 = 2;
 
+const NO_NUMBER: i16 = 0;
+
 /// One case of something drawn on a window, as the oracle's runner reads it.
 #[derive(Clone, Copy)]
 struct DrawnCase {
@@ -2729,6 +2731,8 @@ impl DrawnCase {
             small: font_with(self.font_handle),
             heading: font_with(self.font_handle + 1),
             report: font_with(self.font_handle + 2),
+            info_small: font_with(self.font_handle + 3),
+            info_large: font_with(self.font_handle + 4),
         };
         game.draw_color = self.fill_color as u8;
         game.current.nation = NATION_CURRENT_BEFORE_DRAWING;
@@ -2776,11 +2780,12 @@ impl DrawnCase {
     }
 }
 
-/// Compares what `draw` has the system do for each case with the original routine.
+/// Compares what `draw` has the system do for each case, and the number it gives, with
+/// the original routine. A routine that gives no number gives `NO_NUMBER`.
 fn assert_drawn_as_the_original(
     routine: &str,
     cases: &[DrawnCase],
-    draw: impl Fn(&DrawnCase, &mut Game, &mut NotingSystem),
+    draw: impl Fn(&DrawnCase, &mut Game, &mut NotingSystem) -> i16,
 ) {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
@@ -2789,8 +2794,9 @@ fn assert_drawn_as_the_original(
 
         let mut game = case.game();
         let mut system = case.system();
-        draw(case, &mut game, &mut system);
+        let result = draw(case, &mut game, &mut system);
         ported_results.extend(game.current.nation.to_le_bytes());
+        ported_results.extend(result.to_le_bytes());
         ported_results.push(system.calls.len() as u8);
         let mut noted_bytes = Vec::new();
         for noted in system.calls.iter().take(NOTED_CALLS) {
@@ -2860,6 +2866,7 @@ fn put_label_matches_the_original() {
             color,
             boxed,
         );
+        NO_NUMBER
     });
 }
 
@@ -2888,6 +2895,7 @@ fn cdcontrol_win_draw_track_matches_the_original() {
             &case.frame(),
             &window,
         );
+        NO_NUMBER
     });
 }
 
@@ -2917,6 +2925,7 @@ fn cdcontrol_win_draw_time_matches_the_original() {
     }
     assert_drawn_as_the_original("CDControlWin_DrawTime", &cases, |case, game, system| {
         cdcontrol_win_draw_time(game, system, &case.port(), &case.screen(), &case.frame());
+        NO_NUMBER
     });
 }
 
@@ -2945,6 +2954,7 @@ fn report_win_colony_report_top_matches_the_original() {
     assert_drawn_as_the_original("ReportWin_ColonyReportTop", &cases, |case, game, system| {
         game.misc_words[51] = case.numbers[0];
         report_win_colony_report_top(game, system, &case.port(), &case.frame());
+        NO_NUMBER
     });
 }
 
@@ -2975,6 +2985,7 @@ fn report_win_ship_report_top_matches_the_original() {
         game.misc_words[63] = location;
         game.misc_words[64] = destination;
         report_win_ship_report_top(game, system, &case.port(), &case.frame(), nation);
+        NO_NUMBER
     });
 }
 
@@ -2998,6 +3009,7 @@ fn pedia_win_draw_title_matches_the_original() {
             kind: case.numbers[0],
         };
         pedia_win_draw_title(game, system, &case.port(), &case.frame(), &window);
+        NO_NUMBER
     });
 }
 
@@ -3036,6 +3048,197 @@ fn popup_do_colors_matches_the_original() {
             ..Popup::default()
         };
         popup_do_colors(system, &popup, wants_alternate, wants_highlight);
+        NO_NUMBER
+    });
+}
+
+/// A desktop of the width a case gives, as the oracle's runner makes it.
+fn desktop_of_width(width: i16) -> Rect {
+    Rect {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: 100,
+    }
+}
+
+/// Desktops narrower than the widest small one, as wide, and wider.
+const DESKTOP_WIDTHS: [i16; 4] = [640, 641, 320, 1024];
+const INFO_PLACES: [(i16, i16); 2] = [(41, 77), (-5, -30)];
+
+/// Every kind of terrain and a lake, on each width of desktop, at two places.
+///
+/// Left out: kinds past the table of terrain, which `say_terrain` refuses.
+#[test]
+fn info_terrain_matches_the_original() {
+    const TERRAIN_KINDS: i16 = 29;
+    const LAKE_WORD: i16 = 40;
+    const FOREST_WORD: i16 = 41;
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for kind in (0..TERRAIN_KINDS).chain([-1, -200]) {
+            for desktop_width in DESKTOP_WIDTHS {
+                for (x, y) in INFO_PLACES {
+                    cases.push(DrawnCase {
+                        numbers: [kind, x, y, LAKE_WORD, FOREST_WORD, desktop_width],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("InfoTerrain", &cases, |case, game, system| {
+        let [kind, x, mut y, lake_word, forest_word, desktop_width] = case.numbers;
+        for (terrain, facts) in game.terrain_facts.iter_mut().enumerate() {
+            facts.0[..2].copy_from_slice(&(terrain as i16).to_le_bytes());
+        }
+        game.misc_words[40] = lake_word;
+        game.feature_words[0] = forest_word;
+        system.desktop = desktop_of_width(desktop_width);
+        info_terrain(game, system, &case.port(), kind, x, &mut y);
+        y
+    });
+}
+
+/// Each feature that has a name, on each width of desktop, at two places.
+///
+/// Left out: features that have no name, which the port refuses; the test after this
+/// one shows it.
+#[test]
+fn info_terrain2_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for feature in 0..5i16 {
+            for desktop_width in DESKTOP_WIDTHS {
+                for (x, y) in INFO_PLACES {
+                    cases.push(DrawnCase {
+                        numbers: [feature, x, y, 7 + feature * 11, 0, desktop_width],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("InfoTerrain2", &cases, |case, game, system| {
+        let [feature, x, mut y, name, _, desktop_width] = case.numbers;
+        game.feature_words[feature as usize] = name;
+        system.desktop = desktop_of_width(desktop_width);
+        info_terrain2(game, system, &case.port(), feature, x, &mut y);
+        y
+    });
+}
+
+#[test]
+#[should_panic(expected = "InfoTerrain2 is asked for feature 5 of the 5 that have names")]
+fn a_feature_without_a_name_is_refused() {
+    let case = DrawnCase::PLAIN;
+    info_terrain2(&case.game(), &mut case.system(), &case.port(), 5, 0, &mut 0);
+}
+
+/// Every box, while the mouse chooses in each family and in none; boxes whose width and
+/// height divide evenly and not, and one with its edges the wrong way round, whose
+/// negative width and height the original halves and thirds towards nought.
+///
+/// Left out: a box the dialog does not have, which the port refuses; the test after this
+/// one shows it.
+#[test]
+fn customize_draw_box_text_matches_the_original() {
+    const BOXES: [[i16; 4]; 3] = [[13, 29, 601, 417], [0, 0, 101, 50], [90, 70, 33, 6]];
+    const UNTOUCHED: i16 = 0x5a5a;
+    const UNTOUCHED_BOX: Rect = Rect {
+        left: UNTOUCHED,
+        top: UNTOUCHED,
+        right: UNTOUCHED,
+        bottom: UNTOUCHED,
+    };
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for inside in BOXES {
+            for box_number in 0..12i16 {
+                for chosen_family in [0i16, 1, 2, 3, -1, 4] {
+                    cases.push(DrawnCase {
+                        inside,
+                        numbers: [box_number, chosen_family, 0, 0, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("Customize_DrawBoxText", &cases, |case, game, system| {
+        let [box_number, chosen_family, ..] = case.numbers;
+        let mut boxes = [UNTOUCHED_BOX; CUSTOMIZE_BOX_COUNT];
+        boxes[box_number as usize] = case.frame().rect;
+        customize_draw_box_text(
+            game,
+            system,
+            &case.port(),
+            &boxes,
+            chosen_family,
+            box_number,
+        );
+        NO_NUMBER
+    });
+}
+
+#[test]
+#[should_panic(expected = "Customize_DrawBoxText is asked for box 12 of the 12")]
+fn a_box_the_dialog_does_not_have_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let boxes = [case.frame().rect; CUSTOMIZE_BOX_COUNT];
+    customize_draw_box_text(
+        &mut case.game(),
+        &mut case.system(),
+        &case.port(),
+        &boxes,
+        0,
+        12,
+    );
+}
+
+/// Games with the cheat menu and without, with every other flag set and with none; a
+/// main window with a menu and one without; two handles of the menus.
+#[test]
+fn start_cheat_matches_the_original() {
+    const CHEAT_MENU_FLAG: i16 = 0x2000;
+    const GAME_FLAGS_OFFSET: usize = 2;
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for flags in [0, CHEAT_MENU_FLAG, !CHEAT_MENU_FLAG, -1] {
+            for menu_handle in [0x44i16, -2] {
+                for has_menu in [0i16, 1] {
+                    cases.push(DrawnCase {
+                        numbers: [flags, menu_handle, has_menu, 0, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("StartCheat", &cases, |case, game, system| {
+        let [flags, menu_handle, has_menu, ..] = case.numbers;
+        game.header.0[GAME_FLAGS_OFFSET..GAME_FLAGS_OFFSET + 2]
+            .copy_from_slice(&flags.to_le_bytes());
+        game.main_window = case.screen();
+        let main_event_window = EventWindow {
+            menu: if has_menu != 0 {
+                FarPointer(0x1108_0002)
+            } else {
+                FarPointer::NONE
+            },
+            ..EventWindow::NOT_RUNNING
+        };
+        let menu_owner = Menu {
+            handle: menu_handle,
+        };
+        start_cheat(game, system, &menu_owner, &main_event_window);
+        i16::from_le_bytes([
+            game.header.0[GAME_FLAGS_OFFSET],
+            game.header.0[GAME_FLAGS_OFFSET + 1],
+        ])
     });
 }
 

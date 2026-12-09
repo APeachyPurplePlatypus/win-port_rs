@@ -1799,6 +1799,8 @@ __attribute__((weak)) void GRPort_DrawLine(GRPort *port, short x1, short y1, sho
 __attribute__((weak)) Font g_font_small;
 __attribute__((weak)) Font g_heading_font;
 __attribute__((weak)) Font g_report_font;
+__attribute__((weak)) Font g_info_font_small;
+__attribute__((weak)) Font g_info_font_large;
 
 static i16 music_time_known;
 static i16 music_minutes;
@@ -1837,16 +1839,18 @@ static void store_two_letter_texts(void)
 #define DRAWN_NUMBERS 6
 
 /* A window that is drawn on is SCREEN_OBJECT_BYTES bytes, more than any takes, holding
- * UNTOUCHED_BYTE wherever a case puts nothing. The small font has the case's handle, the
- * heading font the next and the report font the one after. Power 2 is current beforehand.
+ * UNTOUCHED_BYTE wherever a case puts nothing. The small font has the case's handle, and
+ * the heading font, the report font and the two fonts for lines about a square, the small
+ * one first, the handles after it. Power 2 is current beforehand.
  * case:   the window object's window and the surface of its port (32-bit each); the port's
  *         width; the four edges of the window's inside; DRAWN_NUMBERS numbers for the
  *         routine, said at each runner; the font's handle and height; the colour boxes
  *         are filled with; what the system says a text's length is, and how much more for
  *         each letter; whether the music's time is known, and its minutes and seconds
  *         (16-bit unless said)
- * answer: the power that is current (16-bit); how many calls were made on the system (one
- *         byte) and the calls */
+ * answer: the power that is current and a number said at each runner, nought where none
+ *         is (16-bit each); how many calls were made on the system (one byte) and the
+ *         calls */
 struct drawn_case {
     far_ref window;
     far_ref surface;
@@ -1864,6 +1868,7 @@ struct drawn_case {
 } __attribute__((packed));
 
 static struct drawn_case drawn;
+static i16 drawn_result;
 static char drawn_window[SCREEN_OBJECT_BYTES];
 
 static void run_drawn_cases(void (*draw)(void))
@@ -1887,6 +1892,10 @@ static void run_drawn_cases(void (*draw)(void))
         g_heading_font.height = drawn.font_height;
         g_report_font.hfont = drawn.font_handle + 2;
         g_report_font.height = drawn.font_height;
+        g_info_font_small.hfont = drawn.font_handle + 3;
+        g_info_font_small.height = drawn.font_height;
+        g_info_font_large.hfont = drawn.font_handle + 4;
+        g_info_font_large.height = drawn.font_height;
         g_draw_color = (unsigned char)drawn.fill_color;
         given.system_answer = (far_ref)drawn.text_length;
         width_of_a_letter = drawn.letter_width;
@@ -1896,8 +1905,10 @@ static void run_drawn_cases(void (*draw)(void))
         set_europe(2);
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
+        drawn_result = 0;
         draw();
         write_i16(g_cur_nation);
+        write_i16(drawn_result);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
@@ -1967,6 +1978,91 @@ static void draw_Popup_do_colors(void)
     Popup_do_colors(&popup, drawn.numbers[3], drawn.numbers[4]);
 }
 static void run_Popup_do_colors_cases(void) { run_drawn_cases(draw_Popup_do_colors); }
+
+#define TERRAIN_KINDS 29
+
+/* A desktop as wide as a case says, for the routines that ask how wide it is. */
+static void give_desktop_of_width(int width)
+{
+    given.desktop[0] = 0;
+    given.desktop[1] = 0;
+    given.desktop[2] = width;
+    given.desktop[3] = 100;
+}
+
+/* Terrain kind k has text k for its name.
+ * numbers: the kind of terrain; where the line is written, across and down; the words for
+ *          a lake and for a forest; the desktop's width.
+ * answer's number: where the next line goes, down. */
+static void draw_InfoTerrain(void)
+{
+    int x = drawn.numbers[1];
+    int y = drawn.numbers[2];
+    int kind;
+
+    for (kind = 0; kind < TERRAIN_KINDS; kind++)
+        g_terrain_rows[kind].name = (unsigned short)kind;
+    g_misc_words[MISC_LAKE] = drawn.numbers[3];
+    g_feature_words[0] = drawn.numbers[4];
+    give_desktop_of_width(drawn.numbers[5]);
+    InfoTerrain((GRPort *)drawn_window, drawn.numbers[0], &x, &y);
+    drawn_result = (i16)y;
+}
+static void run_InfoTerrain_cases(void) { run_drawn_cases(draw_InfoTerrain); }
+
+/* numbers: the feature; where the line is written, across and down; the text that is the
+ *          feature's name; a number left unread; the desktop's width.
+ * answer's number: where the next line goes, down. */
+static void draw_InfoTerrain2(void)
+{
+    int x = drawn.numbers[1];
+    int y = drawn.numbers[2];
+
+    g_feature_words[drawn.numbers[0]] = drawn.numbers[3];
+    give_desktop_of_width(drawn.numbers[5]);
+    InfoTerrain2((GRPort *)drawn_window, drawn.numbers[0], &x, &y);
+    drawn_result = (i16)y;
+}
+static void run_InfoTerrain2_cases(void) { run_drawn_cases(draw_InfoTerrain2); }
+
+#define CUSTOMIZE_BOXES 12
+
+/* The dialog's boxes follow the part of it every game window has. The box asked for is
+ * the case's inside; the others are left untouched, as is all else but what says which
+ * family the mouse is choosing in, which follows the boxes, eight numbers, the two
+ * buttons, a drawing port and two more numbers.
+ * numbers: the box, and the family the mouse is choosing in. */
+static void draw_Customize_DrawBoxText(void)
+{
+    RECT *boxes = (RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN);
+    i16 *family = (i16 *)((char *)(boxes + CUSTOMIZE_BOXES) + 8 * sizeof(i16)
+                          + 2 * PORT_SIZEOF_SBUTTON + PORT_SIZEOF_GRPORT + 2 * sizeof(i16));
+    RECT *asked = &boxes[drawn.numbers[0]];
+
+    asked->left = drawn.inside[0];
+    asked->top = drawn.inside[1];
+    asked->right = drawn.inside[2];
+    asked->bottom = drawn.inside[3];
+    *family = drawn.numbers[1];
+    Customize_DrawBoxText((void *)drawn_window, drawn.numbers[0]);
+}
+static void run_Customize_DrawBoxText_cases(void) { run_drawn_cases(draw_Customize_DrawBoxText); }
+
+/* The case's window is the main window's.
+ * numbers: the game's flags; the handle of the menus; whether the main window has a menu.
+ * answer's number: the game's flags afterwards. */
+static void draw_StartCheat(void)
+{
+    EventWin *main_window = (EventWin *)&g_main_win;
+
+    g_game.game_flags = drawn.numbers[0];
+    g_menu_owner.hmenu = drawn.numbers[1];
+    main_window->win = (void *)drawn.window;
+    main_window->menu = drawn.numbers[2] ? (void *)&g_menu_owner : 0;
+    StartCheat();
+    drawn_result = (i16)g_game.game_flags;
+}
+static void run_StartCheat_cases(void) { run_drawn_cases(draw_StartCheat); }
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -2525,6 +2621,10 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_ShipReportTop", run_ReportWin_ShipReportTop_cases },
     { "PediaWin_DrawTitle", run_PediaWin_DrawTitle_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
+    { "InfoTerrain", run_InfoTerrain_cases },
+    { "InfoTerrain2", run_InfoTerrain2_cases },
+    { "Customize_DrawBoxText", run_Customize_DrawBoxText_cases },
+    { "StartCheat", run_StartCheat_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
