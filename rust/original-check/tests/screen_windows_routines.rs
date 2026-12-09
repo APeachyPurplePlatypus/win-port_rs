@@ -8,6 +8,7 @@
 use colonization_rules::child_window::{OwnMessage, OWN_MESSAGE_BYTES};
 use colonization_rules::current::{set_colony, set_europe};
 use colonization_rules::drawing::{Font, Port, Sprite};
+use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
 use colonization_rules::host::Drawing;
@@ -158,6 +159,14 @@ impl Drawing for NotedCopies {
 
     fn init_port_sized(&mut self, _: &mut Port, _: i16, _: i16) -> i16 {
         panic!("no routine checked here makes a drawing port anew");
+    }
+
+    fn load_picture(&mut self, _: &mut Port, _: i16, _: i16, _: i16, _: FarPointer) -> i16 {
+        panic!("no routine checked here loads a picture");
+    }
+
+    fn dispose_port(&mut self, _: &mut Port) {
+        panic!("no routine checked here lets go of a drawing port");
     }
 
     fn extract_sprite(&mut self, _: &mut Sprite, _: &Port, _: u8, _: i16, _: i16, _: i16, _: i16) {

@@ -49,6 +49,11 @@ ColonyWin_TimerProc
 GameWin_ResizePort
 GRPort_ResizePort
 PediaWin_Done
+image_button_init_1010_e976
+image_button_init_1040_ada4
+image_button_init_1048_d532
+image_button_init_1058_ba40
+image_button_init_1060_645c
 win_release_1010_eb42
 win_release_1020_ac61
 win_release_1040_acac

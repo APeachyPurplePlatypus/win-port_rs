@@ -46,6 +46,22 @@ pub struct ListBox {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImageButton {
     pub on_click: Handler,
+    pub on_right_click: Handler,
+    /// Where the colours its pictures are drawn with are kept.
+    pub colors: FarPointer,
+    pub remakes_faces: bool,
+}
+
+/// How a button that shows pictures looks: where its corner is, the pictures it shows
+/// pressed and released, and which of their colours it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageButtonLook {
+    pub x: i16,
+    pub y: i16,
+    pub pressed_picture: i16,
+    pub released_picture: i16,
+    pub first_color: i16,
+    pub color_count: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

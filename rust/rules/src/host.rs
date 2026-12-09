@@ -1,5 +1,6 @@
 //! What the rules ask of the program around them.
 
+use crate::control::ImageButtonLook;
 use crate::control_chain::Controls;
 use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
@@ -216,6 +217,20 @@ pub trait Drawing {
     /// As `init_port` does over an area of a width and a height that starts at the
     /// origin.
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16;
+    /// Loads one of the game's pictures into a drawing port, which gets a surface of the
+    /// picture's size, and puts `color_count` of the picture's colours from `first_color`
+    /// on into the colours kept at `colors`. Gives 0 when the picture cannot be loaded.
+    fn load_picture(
+        &mut self,
+        port: &mut Port,
+        picture: i16,
+        first_color: i16,
+        color_count: i16,
+        colors: FarPointer,
+    ) -> i16;
+    /// Lets go of all a drawing port holds, as the original does when a port ceases to
+    /// be.
+    fn dispose_port(&mut self, port: &mut Port);
     /// Cuts a picture out of a drawing port: what is at `x` and `y`, `width` wide and
     /// `height` high, with the colour `transparent` left out of it.
     #[allow(clippy::too_many_arguments)]
@@ -238,6 +253,10 @@ pub trait SystemControls {
     /// byte that ends it in the original, shown where `shown` is not nought. Gives the
     /// handle of the button's own window in the system.
     fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16;
+    /// Makes a button that shows pictures at a place of the window that is being set up,
+    /// for the button object the original keeps at `button`, shown where `shown` is not
+    /// nought. Gives the handle of the button's own window in the system.
+    fn init_image_button(&mut self, button: FarPointer, look: &ImageButtonLook, shown: i16) -> u16;
     /// Makes a scroll bar over an area of the window that is being set up, for the bar
     /// object the original keeps at `bar`, in a style of the system's, shown where
     /// `shown` is not nought. Gives the handle of the bar's own window in the system.

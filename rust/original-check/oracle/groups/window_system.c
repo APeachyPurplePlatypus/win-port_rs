@@ -107,6 +107,9 @@ enum system_call {
     INIT_LIST_BOX,
     SET_CONTROL_TEXT,
     TEXT_ROW_AREA,
+    LOAD_PICTURE,
+    DISPOSE_PORT,
+    INIT_IMAGE_BUTTON,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1920,6 +1923,7 @@ static union {
     SCheckBox check_box;
     SEditBox edit_box;
     SListBox list_box;
+    SImageButton image_button;
 } set_up;
 static DialogWin set_up_window;
 
@@ -2104,6 +2108,99 @@ static void run_edit_box_init_1060_a9bc_cases(void)
         write_control_answer();
     }
 }
+
+#define SET_UP_COLORS ((void *)0x10603300)
+#define PICTURE_SURFACE ((void *)0x10603400)
+
+/* How large the picture is that the system loads. */
+static struct {
+    i16 width;
+    i16 height;
+} picture_given;
+
+/* The system loads a picture into a drawing port: noted with the picture, the first colour
+ * and how many colours, and whether the colours go where the window's are kept. The port
+ * gets the size of the case's picture and the surface PICTURE_SURFACE. */
+__attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int first_color,
+                                             int color_count, struct logpal *colors)
+{
+    struct noted_call *note = note_call(LOAD_PICTURE, 0);
+
+    note->numbers[0] = picture;
+    note->numbers[1] = first_color;
+    note->numbers[2] = color_count;
+    note->long_number = (void *)colors == SET_UP_COLORS;
+    port->w = picture_given.width;
+    port->h = picture_given.height;
+    port->win = PICTURE_SURFACE;
+    return 1;
+}
+
+/* A drawing port of a routine's own comes to be, without size or surface, and ceases to
+ * be, which is noted with the surface it has then. */
+__attribute__((weak)) void port_made(GRPort *port) __asm__("_ZN6GRPortC1Ev");
+__attribute__((weak)) void port_made(GRPort *port)
+{
+    __builtin_memset(port, 0, sizeof *port);
+}
+
+__attribute__((weak)) void port_disposed(GRPort *port) __asm__("_ZN6GRPortD1Ev");
+__attribute__((weak)) void port_disposed(GRPort *port)
+{
+    note_call(DISPOSE_PORT, port->win);
+}
+
+/* The system makes a button that shows pictures: noted with the two pictures and whether
+ * to show it as the three numbers, with the corner as the left and top of the area and
+ * the first colour and how many colours as its right and bottom, and with whether it is
+ * for the control being set up. */
+__attribute__((weak)) unsigned MSInitImageButton(int x, int y, SImageButton *button,
+                                                 int pressed_picture, int released_picture,
+                                                 int first_color, int color_count, int shown)
+{
+    struct noted_call *note = note_call(INIT_IMAGE_BUTTON, 0);
+    RECT corner_and_colors = {x, y, first_color, color_count};
+
+    note_area(note, &corner_and_colors);
+    note->numbers[0] = pressed_picture;
+    note->numbers[1] = released_picture;
+    note->numbers[2] = shown;
+    note->long_number = (void *)button == (void *)&set_up;
+    return (unsigned short)given.system_answer;
+}
+
+/* case:   the area's left and top are the button's corner, its right and bottom the first
+ *         colour and how many colours; the one more number is the pressed picture and
+ *         the released picture is one more than it; then the width and the height of
+ *         the picture the system loads (16-bit each)
+ * answer of its own: the button's two routines (32-bit each), whether its colours are
+ *         the window's (16-bit) and whether it makes its faces anew (one byte) */
+#define IMAGE_BUTTON_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct control_case control_given; \
+\
+        while (read_control_case(&control_given)) { \
+            if (!read_exactly(&picture_given, sizeof picture_given)) \
+                return; \
+            set_up_window.ctable = SET_UP_COLORS; \
+            routine(&set_up.image_button, &set_up_window, control_given.id, \
+                    control_given.area.left, control_given.area.top, control_given.number, \
+                    control_given.number + 1, control_given.area.right, \
+                    control_given.area.bottom); \
+            write_routine(set_up.image_button.on_click); \
+            write_routine(set_up.image_button.on_rclick); \
+            write_i16(set_up.image_button.ctable == SET_UP_COLORS); \
+            write_exactly(&set_up.image_button.reinit_faces, 1); \
+            write_control_answer(); \
+        } \
+    }
+
+IMAGE_BUTTON_RUNNER(image_button_init_1010_e976)
+IMAGE_BUTTON_RUNNER(image_button_init_1040_ada4)
+IMAGE_BUTTON_RUNNER(image_button_init_1048_d532)
+IMAGE_BUTTON_RUNNER(image_button_init_1058_ba40)
+IMAGE_BUTTON_RUNNER(image_button_init_1060_645c)
 
 /* answer of its own: how many lines the list holds (16-bit) */
 static void run_listbox_init_cases(void)
@@ -4197,6 +4294,11 @@ const struct oracle_runner window_system_runners[] = {
     { "edit_box_init_1060_a95b", run_edit_box_init_1060_a95b_cases },
     { "edit_box_init_1060_a9bc", run_edit_box_init_1060_a9bc_cases },
     { "listbox_init", run_listbox_init_cases },
+    { "image_button_init_1010_e976", run_image_button_init_1010_e976_cases },
+    { "image_button_init_1040_ada4", run_image_button_init_1040_ada4_cases },
+    { "image_button_init_1048_d532", run_image_button_init_1048_d532_cases },
+    { "image_button_init_1058_ba40", run_image_button_init_1058_ba40_cases },
+    { "image_button_init_1060_645c", run_image_button_init_1060_645c_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },

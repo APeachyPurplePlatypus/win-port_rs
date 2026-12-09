@@ -6,7 +6,7 @@ use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
-    Button, CheckBox, Control, ListBox, Region, ScrollBar,
+    Button, CheckBox, Control, ImageButton, ImageButtonLook, ListBox, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::control_setups::*;
@@ -174,6 +174,9 @@ enum SystemCall {
     InitListBox,
     SetControlText,
     TextRowArea,
+    LoadPicture,
+    DisposePort,
+    InitImageButton,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -604,6 +607,28 @@ impl Drawing for NotingSystem {
         noted.long_number = u32::from(height as u16) | u32::from(transparent) << 16;
     }
 
+    /// Matches the oracle's stand-in: the picture is as large as `pair` says, and its
+    /// surface is `PICTURE_SURFACE`.
+    fn load_picture(
+        &mut self,
+        port: &mut Port,
+        picture: i16,
+        first_color: i16,
+        color_count: i16,
+        colors: FarPointer,
+    ) -> i16 {
+        let noted = self.note(SystemCall::LoadPicture, WindowRef::NONE);
+        noted.numbers = [picture, first_color, color_count];
+        noted.long_number = u32::from(colors == SET_UP_COLORS);
+        (port.width, port.height) = self.pair;
+        port.window = PICTURE_SURFACE;
+        1
+    }
+
+    fn dispose_port(&mut self, port: &mut Port) {
+        self.note(SystemCall::DisposePort, port.window);
+    }
+
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16 {
         self.note(SystemCall::InitPortSized, port.window).numbers = [width, height, 0];
         self.answer as i16
@@ -711,6 +736,20 @@ impl NotingSystem {
 impl SystemControls for NotingSystem {
     fn init_button(&mut self, _: &Rect, _: FarPointer, _: &[u8], _: i16) -> u16 {
         panic!("no routine checked here has the system make a button");
+    }
+
+    /// Matches the oracle's stand-in: the corner and the colours are noted as an area.
+    fn init_image_button(&mut self, button: FarPointer, look: &ImageButtonLook, shown: i16) -> u16 {
+        let noted = self.note(SystemCall::InitImageButton, WindowRef::NONE);
+        noted.area = Some(Rect {
+            left: look.x,
+            top: look.y,
+            right: look.first_color,
+            bottom: look.color_count,
+        });
+        noted.numbers = [look.pressed_picture, look.released_picture, shown];
+        noted.long_number = u32::from(button == BAR_ADDRESS);
+        self.answer as u16
     }
 
     fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16 {
@@ -3082,9 +3121,27 @@ fn assert_control_setup_matches<Own: Default>(
     set_up: impl Fn(&mut Controls, &mut NotingSystem, ControlPlace, &mut Own, &ControlCase),
     own_bytes: impl Fn(&Own) -> Vec<u8>,
 ) {
+    assert_control_setup_with_pictures_matches(routine, &[None], set_up, own_bytes);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const SET_UP_COLORS: FarPointer = FarPointer(0x1060_3300);
+const PICTURE_SURFACE: WindowRef = WindowRef(0x1060_3400);
+
+/// As `assert_control_setup_matches`, with each case run once for each size of the
+/// picture the system loads, where the routine has it load one.
+fn assert_control_setup_with_pictures_matches<Own: Default>(
+    routine: &str,
+    picture_sizes: &[Option<(i16, i16)>],
+    set_up: impl Fn(&mut Controls, &mut NotingSystem, ControlPlace, &mut Own, &ControlCase),
+    own_bytes: impl Fn(&Own) -> Vec<u8>,
+) {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
-    for case in control_cases() {
+    let cases_with_pictures = control_cases()
+        .into_iter()
+        .flat_map(|case| picture_sizes.iter().map(move |size| (case, *size)));
+    for (case, picture_size) in cases_with_pictures {
         let area = case.area;
         for number in [
             case.id,
@@ -3102,6 +3159,11 @@ fn assert_control_setup_matches<Own: Default>(
         oracle_input.extend(text_given);
 
         let mut system = noting_system(u32::from(case.handle as u16));
+        if let Some((width, height)) = picture_size {
+            oracle_input.extend(width.to_le_bytes());
+            oracle_input.extend(height.to_le_bytes());
+            system.pair = (width, height);
+        }
         let mut controls = Controls::default();
         let mut window = DialogWindow::default();
         let mut own = Own::default();
@@ -3254,6 +3316,87 @@ fn edit_box_init_1060_a9bc_matches_the_original() {
         },
         |_| Vec::new(),
     );
+}
+
+type ImageButtonSetter = fn(
+    &mut Controls,
+    &mut NotingSystem,
+    ControlPlace,
+    &Screen,
+    &mut ImageButton,
+    i16,
+    &ImageButtonLook,
+);
+
+#[derive(Clone, Copy)]
+struct ImageButtonBefore(ImageButton);
+
+impl Default for ImageButtonBefore {
+    fn default() -> ImageButtonBefore {
+        ImageButtonBefore(ImageButton {
+            on_click: Handler(0x5a5a_5a5a),
+            on_right_click: Handler(0x5a5a_5a5a),
+            colors: FarPointer(0x5a5a_5a5a),
+            remakes_faces: true,
+        })
+    }
+}
+
+/// Pictures without size, of a usual size, and of sizes that with the corner and the
+/// margin pass the end of 16 bits, which the original's area keeps the low 16 bits of.
+const PICTURE_SIZES: [Option<(i16, i16)>; 4] = [
+    Some((0, 0)),
+    Some((32, 17)),
+    Some((i16::MAX, i16::MAX - 11)),
+    Some((-3, i16::MIN)),
+];
+
+#[test]
+fn each_image_button_is_set_up_as_in_the_original() {
+    const IMAGE_BUTTON_SETTERS: [(&str, ImageButtonSetter); 5] = [
+        ("image_button_init_1010_e976", image_button_init_1010_e976),
+        ("image_button_init_1040_ada4", image_button_init_1040_ada4),
+        ("image_button_init_1048_d532", image_button_init_1048_d532),
+        ("image_button_init_1058_ba40", image_button_init_1058_ba40),
+        ("image_button_init_1060_645c", image_button_init_1060_645c),
+    ];
+    let screen = Screen {
+        color_table: SET_UP_COLORS,
+        ..Screen::default()
+    };
+    for (routine, set_image_button_up) in IMAGE_BUTTON_SETTERS {
+        assert_control_setup_with_pictures_matches(
+            routine,
+            &PICTURE_SIZES,
+            |controls, system, place, button: &mut ImageButtonBefore, case| {
+                let look = ImageButtonLook {
+                    x: case.area.left,
+                    y: case.area.top,
+                    pressed_picture: case.number,
+                    released_picture: case.number + 1,
+                    first_color: case.area.right,
+                    color_count: case.area.bottom,
+                };
+                set_image_button_up(
+                    controls,
+                    system,
+                    place,
+                    &screen,
+                    &mut button.0,
+                    case.id,
+                    &look,
+                )
+            },
+            |button| {
+                let button = button.0;
+                let mut bytes = button.on_click.0.to_le_bytes().to_vec();
+                bytes.extend(button.on_right_click.0.to_le_bytes());
+                bytes.extend(i16::from(button.colors == SET_UP_COLORS).to_le_bytes());
+                bytes.push(u8::from(button.remakes_faces));
+                bytes
+            },
+        );
+    }
 }
 
 #[derive(Clone, Copy)]

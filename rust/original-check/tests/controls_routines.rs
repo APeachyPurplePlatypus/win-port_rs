@@ -211,7 +211,10 @@ fn image_button_after(
     before: Handler,
     given: Handler,
 ) -> Handler {
-    let mut button = ImageButton { on_click: before };
+    let mut button = ImageButton {
+        on_click: before,
+        ..ImageButton::default()
+    };
     set_action(&mut button, given);
     button.on_click
 }
