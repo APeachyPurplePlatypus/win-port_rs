@@ -5,13 +5,14 @@ use crate::dialog_buttons::CdControlWindow;
 use crate::drawing::{
     font_height_1038_8739, port_width_1058_be8e, port_width_1060_6886, Font, Port,
 };
-use crate::game::Game;
+use crate::game::{Game, DIFFICULTY_LEVEL_COUNT};
 use crate::host::{CdPlayer, Drawing, WindowSystem};
 use crate::message_buffer::{
     message_buf_1030_e99a, message_buf_1060_686e, message_buf_cat_1060_684c,
     message_buf_set_1030_e978, message_buf_set_1060_682a,
 };
 use crate::named_lines::say_terrain;
+use crate::nation::EUROPEAN_NATION_COUNT;
 use crate::popup::Popup;
 use crate::screen_area::{rect_height_1030_e9b2, rect_width_1030_e4e5, rect_width_1058_bd2d, Rect};
 use crate::text::{
@@ -576,4 +577,152 @@ pub fn customize_draw_it(
         );
     }
     copy_all_to_screen_1030_e504(host, port, screen);
+}
+
+const CHOICE_DIALOG_HEADING_FRAME: Rect = Rect {
+    left: 0x20,
+    top: 0x32,
+    right: 0xc0,
+    bottom: 0xaa,
+};
+const HEADING_FRAME_DEPTH: i16 = -2;
+const HEADING_FRAME_LIGHT: i16 = 0xff;
+const HEADING_FRAME_DARK: i16 = 0;
+const CHOICE_DIALOG_HEADING_ACROSS: i16 = 0x70;
+const CHOICE_DIALOG_HEADING_DOWN: i16 = 0x3c;
+const CHOICE_DIALOG_HEADING_LINE_DROP: i16 = 0x19;
+const CHOICE_LINE_INSET: i16 = 0x12;
+const CENTRED: i16 = 0x10;
+
+/// What a dialog that asks for one choice of a few shows of the choice made.
+struct ChoiceShown<'a> {
+    heading: [&'a [u8]; 2],
+    chosen_box: &'a Rect,
+    outline_color: u8,
+    /// The stored text that names the choice, shown in capitals.
+    name: i16,
+    /// The stored text that says what the choice means.
+    description: i16,
+}
+
+/// Draws afresh a dialog that asks for one choice: its picture, its heading in a frame,
+/// and an outline around the chosen box with the choice's name at its top and what it
+/// means at its bottom; then shows it all.
+fn draw_choice_dialog(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    picture: &Port,
+    screen: &Screen,
+    shown: &ChoiceShown,
+    routine: &str,
+) {
+    host.copy_to_port(picture, port, &CUSTOMIZE_PICTURE, &CUSTOMIZE_PICTURE);
+    host.frame_info_rect(
+        port,
+        &CHOICE_DIALOG_HEADING_FRAME,
+        HEADING_FRAME_DEPTH,
+        HEADING_FRAME_LIGHT,
+        HEADING_FRAME_DARK,
+    );
+    host.set_text_color(UNCHOSEN_FAMILY_COLOR);
+    let mut heading_down = CHOICE_DIALOG_HEADING_DOWN;
+    for line in shown.heading {
+        host.draw_text(
+            port,
+            &game.fonts.small,
+            line,
+            CHOICE_DIALOG_HEADING_ACROSS,
+            heading_down,
+            CENTRED,
+        );
+        heading_down += CHOICE_DIALOG_HEADING_LINE_DROP;
+    }
+
+    host.set_text_color(shown.outline_color);
+    host.draw_rect(port, shown.chosen_box);
+    let middle = (rect_width_1030_e4e5(shown.chosen_box) >> 1).wrapping_add(shown.chosen_box.left);
+    let mut name = [TERMINATOR; HEADING_BYTES];
+    say_string(&mut name, &game.text_pool, shown.name);
+    name.make_ascii_uppercase();
+    host.draw_text(
+        port,
+        &game.fonts.heading,
+        terminated_text(&name, 0, routine),
+        middle,
+        shown.chosen_box.top.wrapping_add(CHOICE_LINE_INSET),
+        CENTRED,
+    );
+    let mut description = [TERMINATOR; HEADING_BYTES];
+    say_string(&mut description, &game.text_pool, shown.description);
+    host.draw_text(
+        port,
+        &game.fonts.heading,
+        terminated_text(&description, 0, routine),
+        middle,
+        shown.chosen_box.bottom.wrapping_sub(CHOICE_LINE_INSET),
+        CENTRED,
+    );
+    copy_all_to_screen_1030_e504(host, port, screen);
+}
+
+/// A choice numbered from one as a place in a list of `count`. The original reads past its
+/// lists for any other number; here that stops.
+fn choice_index(choice: i16, count: usize, routine: &str) -> usize {
+    usize::try_from(choice.wrapping_sub(1))
+        .ok()
+        .filter(|index| *index < count)
+        .unwrap_or_else(|| panic!("{routine} is asked for choice {choice} of the {count}"))
+}
+
+const DIFFICULTY_COLORS: [u8; DIFFICULTY_LEVEL_COUNT] = [0xfa, 0xfc, 0x0c, 0x0d, 0xf9];
+const MISC_EASIEST: usize = 165;
+const MISC_IMMIGRATION: usize = 173;
+
+/// The original's `SetDifficulty_DrawIt`: draws afresh the dialog that asks how hard the
+/// game is to be, with the level chosen, numbered from one, outlined in its own colour.
+pub fn set_difficulty_draw_it(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    picture: &Port,
+    screen: &Screen,
+    boxes: &[Rect; DIFFICULTY_LEVEL_COUNT],
+    choice: i16,
+) {
+    const ROUTINE: &str = "SetDifficulty_DrawIt";
+
+    let level = choice_index(choice, DIFFICULTY_LEVEL_COUNT, ROUTINE);
+    let shown = ChoiceShown {
+        heading: [b"Choose", b"Difficulty Level"],
+        chosen_box: &boxes[level],
+        outline_color: DIFFICULTY_COLORS[level],
+        name: game.difficulty_words[level],
+        description: game.misc_words[MISC_EASIEST + level],
+    };
+    draw_choice_dialog(game, host, port, picture, screen, &shown, ROUTINE);
+}
+
+/// The original's `SetNations_DrawIt`: draws afresh the dialog that asks which European
+/// power to play, with the power chosen, numbered from one, outlined in its own colour.
+pub fn set_nations_draw_it(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    picture: &Port,
+    screen: &Screen,
+    boxes: &[Rect; EUROPEAN_NATION_COUNT as usize],
+    choice: i16,
+) {
+    const ROUTINE: &str = "SetNations_DrawIt";
+
+    let nation = choice_index(choice, usize::from(EUROPEAN_NATION_COUNT), ROUTINE);
+    let shown = ChoiceShown {
+        heading: [b"Select", b"European Power"],
+        chosen_box: &boxes[nation],
+        outline_color: game.nation_colours[nation],
+        name: game.nation_names[nation],
+        description: game.misc_words[MISC_IMMIGRATION + nation],
+    };
+    draw_choice_dialog(game, host, port, picture, screen, &shown, ROUTINE);
 }

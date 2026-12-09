@@ -137,6 +137,7 @@ enum SystemCall {
     SetSpriteScale,
     CopyOntoPort,
     DrawRect,
+    FrameInfoRect,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -519,6 +520,12 @@ impl Drawing for NotingSystem {
     fn copy_to_port(&mut self, from: &Port, onto: &Port, source: &Rect, destination: &Rect) {
         self.note(SystemCall::CopyFromPort, from.window).area = Some(*source);
         self.note(SystemCall::CopyOntoPort, onto.window).area = Some(*destination);
+    }
+
+    fn frame_info_rect(&mut self, port: &Port, area: &Rect, depth: i16, light: i16, dark: i16) {
+        let noted = self.note(SystemCall::FrameInfoRect, port.window);
+        noted.area = Some(*area);
+        noted.numbers = [depth, light, dark];
     }
 
     fn draw_rect(&mut self, port: &Port, area: &Rect) {
@@ -4059,6 +4066,141 @@ fn col_child_center_matches_the_original() {
         col_child_center(system, &port, &case.screen(), &case.frame());
         NO_NUMBERS
     });
+}
+
+/// The boxes of a dialog that asks for one choice, as the oracle's runner places them.
+fn choice_boxes<const COUNT: usize>(case: &DrawnCase) -> [Rect; COUNT] {
+    let inside = case.frame().rect;
+    std::array::from_fn(|number| {
+        let across = 3 * number as i16;
+        let down = 5 * number as i16;
+        Rect {
+            left: inside.left + across,
+            top: inside.top + down,
+            right: inside.right + across,
+            bottom: inside.bottom + down,
+        }
+    })
+}
+
+/// The dialog's own port, with the bounds the oracle's runner gives it.
+fn choice_dialog_port(case: &DrawnCase) -> Port {
+    Port {
+        bounds: Rect {
+            left: 1,
+            top: 2,
+            right: case.port_width,
+            bottom: 99,
+        },
+        ..case.port()
+    }
+}
+
+const MISC_EASIEST: usize = 165;
+const MISC_IMMIGRATION: usize = 173;
+
+/// Each level of difficulty, with two sets of names, in small letters that are shown in
+/// capitals and in capitals.
+///
+/// Left out: levels before the first and past the last, for which the original reads a
+/// colour from beside its list; the port refuses them.
+#[test]
+fn set_difficulty_draw_it_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for level in 1..=5i16 {
+            for [first_name, first_description] in [[26i16, 40], [0, 7]] {
+                cases.push(DrawnCase {
+                    numbers: [level, first_name, first_description, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("SetDifficulty_DrawIt", &cases, |case, game, system| {
+        let [level, first_name, first_description, ..] = case.numbers;
+        for number in 0..5 {
+            game.difficulty_words[number] = first_name + number as i16;
+            game.misc_words[MISC_EASIEST + number] = first_description + number as i16;
+        }
+        set_difficulty_draw_it(
+            game,
+            system,
+            &choice_dialog_port(case),
+            &picture_port_of(case),
+            &case.screen(),
+            &choice_boxes(case),
+            level,
+        );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "SetDifficulty_DrawIt is asked for choice 6 of the 5")]
+fn a_level_of_difficulty_past_the_last_is_refused() {
+    let case = DrawnCase::PLAIN;
+    set_difficulty_draw_it(
+        &case.game(),
+        &mut case.system(),
+        &case.port(),
+        &picture_port_of(&case),
+        &case.screen(),
+        &choice_boxes(&case),
+        6,
+    );
+}
+
+/// Each European power, with two sets of names and colours.
+///
+/// Left out: powers before the first and past the last, for which the original reads a
+/// colour and a name from beside its lists; the port refuses them.
+#[test]
+fn set_nations_draw_it_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for power in 1..=4i16 {
+            for [first_name, first_description, first_color] in [[26i16, 40, 0x11], [0, 7, 0xfc]] {
+                cases.push(DrawnCase {
+                    numbers: [power, first_name, first_description, first_color, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("SetNations_DrawIt", &cases, |case, game, system| {
+        let [power, first_name, first_description, first_color, ..] = case.numbers;
+        for number in 0..4 {
+            game.nation_names[number] = first_name + number as i16;
+            game.misc_words[MISC_IMMIGRATION + number] = first_description + number as i16;
+            game.nation_colours[number] = (first_color + number as i16) as u8;
+        }
+        set_nations_draw_it(
+            game,
+            system,
+            &choice_dialog_port(case),
+            &picture_port_of(case),
+            &case.screen(),
+            &choice_boxes(case),
+            power,
+        );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "SetNations_DrawIt is asked for choice 0 of the 4")]
+fn a_power_before_the_first_is_refused() {
+    let case = DrawnCase::PLAIN;
+    set_nations_draw_it(
+        &case.game(),
+        &mut case.system(),
+        &case.port(),
+        &picture_port_of(&case),
+        &case.screen(),
+        &choice_boxes(&case),
+        0,
+    );
 }
 
 const FOCUS_ROUTINES: [(&str, FocusRoutine); 32] = [
