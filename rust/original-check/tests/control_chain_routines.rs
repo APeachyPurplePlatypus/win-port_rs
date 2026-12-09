@@ -324,6 +324,22 @@ impl SystemControls for NotingButtonMaker {
         panic!("no routine checked here has the system make a picture button");
     }
 
+    fn build_radio_buttons(
+        &mut self,
+        _: &mut i16,
+        _: &Rect,
+        _: i16,
+        _: FarPointer,
+        _: &[&[u8]],
+        _: i16,
+    ) -> i16 {
+        panic!("no routine checked here has the system make radio buttons");
+    }
+
+    fn lock_memory(&mut self, _: i16) -> FarPointer {
+        panic!("no routine checked here holds memory");
+    }
+
     fn init_region(&mut self, _: &Rect, _: FarPointer) -> u16 {
         panic!("no routine checked here has the system make a region");
     }

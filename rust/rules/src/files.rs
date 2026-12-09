@@ -84,6 +84,17 @@ pub fn msclose_file_1050_90e6(files: &mut impl FileSystem, file: &mut DiskFile) 
     files.close_file(file)
 }
 
+/// The original's `MSCloseFile_1068_95b5`: closes a file, and gives whether that worked.
+pub fn msclose_file_1068_95b5(files: &mut impl FileSystem, file: &mut DiskFile) -> i16 {
+    files.close_file(file)
+}
+
+/// The original's `DiskFile_dtor`: closes a file as it ceases to be, whether or not it
+/// was closed before.
+pub fn disk_file_dtor(files: &mut impl FileSystem, file: &mut DiskFile) {
+    msclose_file_1068_95b5(files, file);
+}
+
 /// The original's `read_file_1040_a84d`: fills a buffer from a file, and gives whether that
 /// worked. The original is handed the buffer and how many bytes of it to fill.
 pub fn read_file_1040_a84d(files: &mut impl FileSystem, file: &DiskFile, buffer: &mut [u8]) -> i16 {

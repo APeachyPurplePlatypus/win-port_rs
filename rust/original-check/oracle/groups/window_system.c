@@ -110,6 +110,10 @@ enum system_call {
     LOAD_PICTURE,
     DISPOSE_PORT,
     INIT_IMAGE_BUTTON,
+    SYNC_PORT_COLORS,
+    BUILD_RADIO_BUTTONS,
+    COPY_LIST_LINE,
+    ADD_LIST_LINE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1385,6 +1389,59 @@ static void run_MainWin_OnSize_cases(void) { run_placement_cases(MainWin_OnSize,
  * case:   the four edges of the desktop (16-bit each)
  * answer: the preferences' bytes afterwards, how many calls were made on the system (one
  *         byte) and the calls */
+extern void answer_file_calls_with(i32 answer);
+extern void write_file_calls_noted(void);
+
+/* Before each case the preferences hold their pattern. The calls on files are the files
+ * group's stand-ins, which fill what is read with bytes counting up from 0xa0.
+ * case:   what the system answers each call on files (32-bit); the four edges of the
+ *         desktop (16-bit each)
+ * answer: the preferences' bytes afterwards; the calls on files as the files group notes
+ *         them; how many other calls were made on the system (one byte) and the calls */
+static void run_GamePrefs_LoadPrefs_cases(void)
+{
+    static GamePrefs prefs;
+    struct {
+        i32 file_answer;
+        i16 desktop[4];
+    } __attribute__((packed)) load_given;
+
+    while (read_exactly(&load_given, sizeof load_given)) {
+        fill_with_pattern(&prefs, sizeof prefs, PREFS_SALT);
+        __builtin_memcpy(given.desktop, load_given.desktop, sizeof given.desktop);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        answer_file_calls_with(load_given.file_answer);
+        GamePrefs_LoadPrefs(&prefs);
+        write_exactly(&prefs, sizeof prefs);
+        write_file_calls_noted();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* As for GamePrefs_LoadPrefs; the desktop is not asked for. */
+static void run_GamePrefs_SavePrefs_cases(void)
+{
+    static GamePrefs prefs;
+    struct {
+        i32 file_answer;
+        i16 desktop[4];
+    } __attribute__((packed)) save_given;
+
+    while (read_exactly(&save_given, sizeof save_given)) {
+        fill_with_pattern(&prefs, sizeof prefs, PREFS_SALT);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        answer_file_calls_with(save_given.file_answer);
+        GamePrefs_SavePrefs(&prefs);
+        write_exactly(&prefs, sizeof prefs);
+        write_file_calls_noted();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 static void run_GamePrefs_Default_cases(void)
 {
     static GamePrefs prefs;
@@ -1665,6 +1722,73 @@ __attribute__((weak)) void get_window_text(int handle, char *text)
 
 #define TEXT_BUFFER_BYTES 16
 
+/* The system copies a line of a list box: noted with the handle and the line, and every
+ * line is the same text. */
+__attribute__((weak)) void listbox_get_text_1070_54b4(unsigned handle, int line, char *text)
+{
+    struct noted_call *note = note_call(COPY_LIST_LINE, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = line;
+    __builtin_memcpy(text, TEXT_OF_EVERY_CONTROL, sizeof TEXT_OF_EVERY_CONTROL);
+}
+
+/* The system adds a line to a list box: noted with the handle and the text. */
+__attribute__((weak)) void listbox_add_string(unsigned handle, const char *text)
+{
+    struct noted_call *note = note_call(ADD_LIST_LINE, 0);
+
+    note->numbers[0] = handle;
+    note_text(note, text);
+}
+
+/* case:   the handle of the list box's own window and the line (16-bit each)
+ * answer: as for ctl_get_text */
+static void run_listbox_get_text_1050_8d5d_cases(void)
+{
+    DlgControl control;
+    char text[TEXT_BUFFER_BYTES];
+    i16 handle_and_line[2];
+
+    while (read_exactly(handle_and_line, sizeof handle_and_line)) {
+        __builtin_memset(&control, UNTOUCHED_BYTE, sizeof control);
+        control.hwnd = handle_and_line[0];
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        listbox_get_text_1050_8d5d(&control, handle_and_line[1], text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* case:   the handle of the list box's own window and how many lines it holds (16-bit
+ *         each); the text, ended by a zero byte, in TITLE_BYTES bytes
+ * answer: how many lines it holds afterwards (16-bit); how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_obj_forward_and_count_cases(void)
+{
+    SListBox list_box;
+    struct {
+        i16 handle;
+        i16 count;
+        char text[TITLE_BYTES];
+    } __attribute__((packed)) line_given;
+
+    while (read_exactly(&line_given, sizeof line_given)) {
+        __builtin_memset(&list_box, UNTOUCHED_BYTE, sizeof list_box);
+        list_box.hwnd = line_given.handle;
+        list_box.count = line_given.count;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        obj_forward_and_count(&list_box, line_given.text);
+        write_i16(list_box.count);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* case:   the handle of the control's own window (16-bit)
  * answer: the TEXT_BUFFER_BYTES bytes the text is copied into, which hold UNTOUCHED_BYTE
  *         before; how many calls were made on the system (one byte) and the calls */
@@ -1895,6 +2019,52 @@ RELEASE_RUNNER(win_release_1050_9148)
 RELEASE_RUNNER(win_release_1058_bca9)
 RELEASE_RUNNER(win_release_1060_659e)
 
+#define WINDOW_COLORS ((void *)0x10603500)
+
+/* The system has a drawing port take colours: noted with the port's surface and whether
+ * the colours are the window's. The port is left as it is. */
+__attribute__((weak)) void GRPort_ColorSync(GRPort *port, CTable *colors)
+{
+    note_call(SYNC_PORT_COLORS, port->win)->long_number = (void *)colors == WINDOW_COLORS;
+}
+
+/* case:   as for a game window; then how wide and how high its port is, the width and
+ *         the height asked for, and whether it has a routine to lay itself out (16-bit
+ *         each)
+ * answer: 1 where the window is afterwards the one whose event is being handled, 0 where
+ *         none is, 2 otherwise (16-bit); then as for a game window */
+static void run_GameWin_Resize_cases(void)
+{
+    struct game_window_case window_given;
+    struct {
+        i16 port_width;
+        i16 port_height;
+        i16 width;
+        i16 height;
+        i16 has_relayout;
+    } __attribute__((packed)) resize_given;
+    GameWin *game_window = (GameWin *)game_window_object;
+    GRPort *port = (GRPort *)game_window_object;
+    DialogWin *dialog = (DialogWin *)(game_window_object + PORT_DIALOG_BASE);
+
+    while (read_game_window_case(&window_given)) {
+        if (!read_exactly(&resize_given, sizeof resize_given))
+            return;
+        port->vptr = GAME_WINDOW_CLASS_TAG;
+        port->w = resize_given.port_width;
+        port->h = resize_given.port_height;
+        dialog->ctable = WINDOW_COLORS;
+        game_window->relayout = resize_given.has_relayout ? (void *)lay_out_again : 0;
+        __builtin_memcpy(game_window_object_before, game_window_object,
+                         sizeof game_window_object);
+        g_current_window = 0;
+        GameWin_Resize(game_window, resize_given.width, resize_given.height);
+        write_i16(g_current_window == (void *)dialog ? 1 : g_current_window == 0 ? 0 : 2);
+        g_current_window = 0;
+        write_game_window_answer();
+    }
+}
+
 #define SHOWN_HALF_BEFORE 0x0102
 #define SHOWN_HALF_BYTES 2
 
@@ -1924,6 +2094,7 @@ static union {
     SEditBox edit_box;
     SListBox list_box;
     SImageButton image_button;
+    SRadioSet radio_set;
 } set_up;
 static DialogWin set_up_window;
 
@@ -2097,6 +2268,20 @@ static void run_edit_box_init_1060_a95b_cases(void)
     }
 }
 
+/* case:   the area's left and bottom are where the box starts, its right is its width
+ * answer of its own: the box's routine (32-bit) */
+static void run_SEditBox_Init_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        SEditBox_Init(&set_up.edit_box, &set_up_window, control_given.id, control_given.area.left,
+                      control_given.area.bottom, control_given.area.right, control_given.text);
+        write_routine(set_up.edit_box.on_change);
+        write_control_answer();
+    }
+}
+
 /* case:   the one more number is what the routine is given last */
 static void run_edit_box_init_1060_a9bc_cases(void)
 {
@@ -2201,6 +2386,63 @@ IMAGE_BUTTON_RUNNER(image_button_init_1040_ada4)
 IMAGE_BUTTON_RUNNER(image_button_init_1048_d532)
 IMAGE_BUTTON_RUNNER(image_button_init_1058_ba40)
 IMAGE_BUTTON_RUNNER(image_button_init_1060_645c)
+
+#define LOCKED_MEMORY_BASE 0x10600000u
+
+/* The system makes radio buttons: noted with the area, the columns, the count, whether to
+ * show them, whether they are for the control being set up and the first name where
+ * there is one. It writes back one more than the count it was given, and answers with
+ * the case's one answer kept to the handles the shared stand-in for holding memory
+ * knows. */
+__attribute__((weak)) short build_radio_buttons(i16 *count_out, RECT *area, int columns,
+                                                void *radio_set, int count, char **names,
+                                                int shown)
+{
+    struct noted_call *note = note_call(BUILD_RADIO_BUTTONS, 0);
+
+    note_area(note, area);
+    note->numbers[0] = columns;
+    note->numbers[1] = count;
+    note->numbers[2] = shown;
+    note->long_number = radio_set == (void *)&set_up;
+    if (count > 0)
+        note_text(note, names[0]);
+    *count_out = (i16)(count + 1);
+    return (short)(given.system_answer % MEMORY_HANDLE_COUNT);
+}
+
+/* case:   the area's top is the number of columns; the one more number is how many
+ *         names there are, all of them the case's text, and none where it is below nought
+ * answer of its own: the set's three routines (32-bit each), its count, columns, item
+ *         picked and memory handle (16-bit each), where its memory is (32-bit) and how
+ *         often memory was held (one byte) */
+static void run_radioset_init_cases(void)
+{
+    struct control_case control_given;
+    char *names[2];
+    int handle;
+
+    for (handle = 0; handle < MEMORY_HANDLE_COUNT; handle++)
+        memory_by_handle[handle] = (void *)(LOCKED_MEMORY_BASE | handle);
+    while (read_control_case(&control_given)) {
+        memory_locks_asked = 0;
+        names[0] = control_given.text;
+        names[1] = control_given.text;
+        radioset_init(&set_up.radio_set, &set_up_window, control_given.id, &control_given.area,
+                      control_given.area.top, control_given.number < 0 ? 0 : control_given.number,
+                      names);
+        write_routine(set_up.radio_set.on_change);
+        write_routine(set_up.radio_set.on_dblclk);
+        write_routine(set_up.radio_set.on_rbutton_down);
+        write_i16(set_up.radio_set.count);
+        write_i16(set_up.radio_set.cols);
+        write_i16(set_up.radio_set.cur_item);
+        write_i16(set_up.radio_set.hmem);
+        write_routine((intptr_t)set_up.radio_set.items);
+        write_exactly(&memory_locks_asked, 1);
+        write_control_answer();
+    }
+}
 
 /* answer of its own: how many lines the list holds (16-bit) */
 static void run_listbox_init_cases(void)
@@ -4299,6 +4541,13 @@ const struct oracle_runner window_system_runners[] = {
     { "image_button_init_1048_d532", run_image_button_init_1048_d532_cases },
     { "image_button_init_1058_ba40", run_image_button_init_1058_ba40_cases },
     { "image_button_init_1060_645c", run_image_button_init_1060_645c_cases },
+    { "GameWin_Resize", run_GameWin_Resize_cases },
+    { "SEditBox_Init", run_SEditBox_Init_cases },
+    { "radioset_init", run_radioset_init_cases },
+    { "listbox_get_text_1050_8d5d", run_listbox_get_text_1050_8d5d_cases },
+    { "obj_forward_and_count", run_obj_forward_and_count_cases },
+    { "GamePrefs_LoadPrefs", run_GamePrefs_LoadPrefs_cases },
+    { "GamePrefs_SavePrefs", run_GamePrefs_SavePrefs_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },

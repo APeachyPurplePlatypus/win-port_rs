@@ -5,8 +5,9 @@
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
-    ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
-    Button, CheckBox, Control, ImageButton, ImageButtonLook, ListBox, Region, ScrollBar,
+    ctl_get_scroll_range, ctl_get_text, ctl_move, listbox_get_text_1050_8d5d, msset_eblimit,
+    msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control, EditBox,
+    ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::control_setups::*;
@@ -17,11 +18,14 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::files::DiskFile;
 use colonization_rules::game::Game;
-use colonization_rules::game_window::{game_win_redraw, game_win_resize_port, grport_resize_port};
+use colonization_rules::game_window::{
+    game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
+};
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{
-    CdPlayer, Drawing, Handlers, SystemControls, TickClock, WindowSystem,
+    CdPlayer, Drawing, FileSystem, Handlers, SystemControls, TickClock, WindowSystem,
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
@@ -53,6 +57,7 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::port_setup::*;
+use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -177,6 +182,10 @@ enum SystemCall {
     LoadPicture,
     DisposePort,
     InitImageButton,
+    SyncPortColors,
+    BuildRadioButtons,
+    CopyListLine,
+    AddListLine,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -243,6 +252,110 @@ struct NotingSystem {
     maximized: Option<i16>,
     /// What the system gives for a window's size, where that is not `desktop`.
     window_size: Option<Rect>,
+    /// How often memory was held.
+    memory_locks: u8,
+    files: NotedFileCalls,
+}
+
+/// The calls on files as `oracle/groups/files.c` notes them: which was the last, how many
+/// were made, the bytes the last read or write was handed and the name the last opened
+/// file was given, and what the system answers each.
+#[derive(Default)]
+struct NotedFileCalls {
+    answer: i32,
+    last_call: u8,
+    calls_made: u8,
+    byte_count: i32,
+    name: [u8; FILE_NAME_BYTES],
+    bytes: [u8; FILE_BUFFER_BYTES],
+}
+
+/// Match `oracle/groups/files.c`.
+const FILE_NAME_BYTES: usize = 16;
+const FILE_BUFFER_BYTES: usize = 16;
+const FIRST_BYTE_READ: u8 = 0xa0;
+const OPEN_FILE_CALL: u8 = 1;
+const CREATE_FILE_CALL: u8 = 2;
+const CLOSE_FILE_CALL: u8 = 3;
+const READ_FILE_CALL: u8 = 4;
+const WRITE_FILE_CALL: u8 = 5;
+const FILE_SIZE_CALL: u8 = 7;
+
+impl NotedFileCalls {
+    fn note(&mut self, call: u8) {
+        self.last_call = call;
+        self.calls_made += 1;
+    }
+
+    fn note_name(&mut self, name: &[u8]) {
+        let first_letters = &name[..name.len().min(FILE_NAME_BYTES - 1)];
+        self.name[..first_letters.len()].copy_from_slice(first_letters);
+    }
+
+    fn extend_with_noted(&self, bytes: &mut Vec<u8>) {
+        const IS_THE_FILES_OWN_FILE: u8 = 0;
+        const UNUSED: u8 = 0;
+        const OFFSET: i32 = 0;
+        bytes.extend([
+            self.last_call,
+            IS_THE_FILES_OWN_FILE,
+            self.calls_made,
+            UNUSED,
+        ]);
+        bytes.extend(self.byte_count.to_le_bytes());
+        bytes.extend(OFFSET.to_le_bytes());
+        bytes.extend(self.name);
+        bytes.extend(self.bytes);
+    }
+}
+
+/// Matches the files group's stand-ins as `answer_file_calls_with` sets them.
+impl FileSystem for NotingSystem {
+    fn open_file(&mut self, name: &[u8], file: &mut DiskFile) -> i16 {
+        self.files.note(OPEN_FILE_CALL);
+        self.files.note_name(name);
+        *file = DiskFile::default();
+        self.files.answer as i16
+    }
+
+    fn create_file(&mut self, name: &[u8], file: &mut DiskFile) -> i16 {
+        self.files.note(CREATE_FILE_CALL);
+        self.files.note_name(name);
+        *file = DiskFile::default();
+        self.files.answer as i16
+    }
+
+    fn close_file(&mut self, file: &mut DiskFile) -> i16 {
+        self.files.note(CLOSE_FILE_CALL);
+        *file = DiskFile::default();
+        self.files.answer as i16
+    }
+
+    fn read_file(&mut self, _: &DiskFile, buffer: &mut [u8]) -> i16 {
+        self.files.note(READ_FILE_CALL);
+        self.files.byte_count = buffer.len() as i32;
+        for (position, byte) in buffer.iter_mut().enumerate() {
+            *byte = FIRST_BYTE_READ.wrapping_add(position as u8);
+        }
+        self.files.answer as i16
+    }
+
+    fn write_file(&mut self, _: &DiskFile, bytes: &[u8]) -> i16 {
+        self.files.note(WRITE_FILE_CALL);
+        self.files.byte_count = bytes.len() as i32;
+        let first_bytes = &bytes[..bytes.len().min(FILE_BUFFER_BYTES)];
+        self.files.bytes[..first_bytes.len()].copy_from_slice(first_bytes);
+        self.files.answer as i16
+    }
+
+    fn seek_file(&mut self, _: &DiskFile, _: i32) -> i16 {
+        panic!("no routine checked here moves in a file");
+    }
+
+    fn file_size(&mut self, _: &DiskFile) -> i32 {
+        self.files.note(FILE_SIZE_CALL);
+        self.files.answer
+    }
 }
 
 impl NotingSystem {
@@ -514,6 +627,17 @@ impl WindowSystem for NotingSystem {
         }
     }
 
+    /// Matches the oracle's stand-in: every line is the text of every control.
+    fn copy_list_line(&mut self, list_window: i16, line: i16, text: &mut [u8]) {
+        self.note(SystemCall::CopyListLine, WindowRef::NONE).numbers = [list_window, line, 0];
+        text[..TEXT_OF_EVERY_CONTROL.len()].copy_from_slice(TEXT_OF_EVERY_CONTROL);
+    }
+
+    fn add_list_line(&mut self, list_window: i16, text: &[u8]) {
+        self.note_text(SystemCall::AddListLine, WindowRef::NONE, text)
+            .numbers[0] = list_window;
+    }
+
     fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]) {
         self.note(SystemCall::CopyWindowText, WindowRef::NONE)
             .numbers[0] = control_window;
@@ -623,6 +747,11 @@ impl Drawing for NotingSystem {
         (port.width, port.height) = self.pair;
         port.window = PICTURE_SURFACE;
         1
+    }
+
+    fn sync_port_colors(&mut self, port: &mut Port, colors: FarPointer) {
+        self.note(SystemCall::SyncPortColors, port.window)
+            .long_number = u32::from(colors == WINDOW_COLORS);
     }
 
     fn dispose_port(&mut self, port: &mut Port) {
@@ -750,6 +879,35 @@ impl SystemControls for NotingSystem {
         noted.numbers = [look.pressed_picture, look.released_picture, shown];
         noted.long_number = u32::from(button == BAR_ADDRESS);
         self.answer as u16
+    }
+
+    /// Matches the oracle's stand-in: it writes back one more than the count given.
+    fn build_radio_buttons(
+        &mut self,
+        count: &mut i16,
+        area: &Rect,
+        columns: i16,
+        radio_set: FarPointer,
+        names: &[&[u8]],
+        shown: i16,
+    ) -> i16 {
+        let first_name: &[u8] = if *count > 0 { names[0] } else { b"" };
+        let noted = self.note_text(SystemCall::BuildRadioButtons, WindowRef::NONE, first_name);
+        noted.area = Some(*area);
+        noted.numbers = [columns, *count, shown];
+        noted.long_number = u32::from(radio_set == BAR_ADDRESS);
+        *count = count.wrapping_add(1);
+        (self.answer % MEMORY_HANDLE_COUNT) as i16
+    }
+
+    /// Matches the oracle's shared stand-in, set up as the radio set's runner sets it:
+    /// counted, and nowhere for no handle.
+    fn lock_memory(&mut self, handle: i16) -> FarPointer {
+        self.memory_locks += 1;
+        if handle == 0 {
+            return FarPointer::NONE;
+        }
+        FarPointer(LOCKED_MEMORY_BASE | u32::from(handle as u16))
     }
 
     fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16 {
@@ -998,6 +1156,8 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 music_time: None,
                 maximized: None,
                 window_size: None,
+                memory_locks: 0,
+                files: NotedFileCalls::default(),
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -1144,6 +1304,8 @@ fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 ported_routine(&mut system, &controls, &screen, &dialog);
                 ported_results.extend(0i32.to_le_bytes());
@@ -1359,6 +1521,8 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let result = ported_routine(
                     &mut game,
@@ -1451,6 +1615,8 @@ fn map_win_show_map_matches_the_original() {
                             music_time: None,
                             maximized: None,
                             window_size: None,
+                            memory_locks: 0,
+                            files: NotedFileCalls::default(),
                         };
                         map_win_show_map(
                             &mut system,
@@ -1571,6 +1737,8 @@ fn show_map_region_matches_the_original() {
                                 music_time: None,
                                 maximized: None,
                                 window_size: None,
+                                memory_locks: 0,
+                                files: NotedFileCalls::default(),
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -1723,6 +1891,8 @@ fn the_mini_window_click_routines_match_the_original() {
                                 music_time: None,
                                 maximized: None,
                                 window_size: None,
+                                memory_locks: 0,
+                                files: NotedFileCalls::default(),
                             };
                             ported_routine(
                                 &mut game,
@@ -1799,6 +1969,8 @@ fn the_scroll_page_routines_match_the_original() {
                         music_time: None,
                         maximized: None,
                         window_size: None,
+                        memory_locks: 0,
+                        files: NotedFileCalls::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1859,6 +2031,8 @@ fn set_bar_page_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let control = Control {
                     system_window: handle,
@@ -1942,6 +2116,8 @@ fn the_closing_screens_match_the_original() {
                         music_time: None,
                         maximized: None,
                         window_size: None,
+                        memory_locks: 0,
+                        files: NotedFileCalls::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -2023,6 +2199,8 @@ fn the_screens_asked_to_close_match_the_original() {
                             music_time: None,
                             maximized: None,
                             window_size: None,
+                            memory_locks: 0,
+                            files: NotedFileCalls::default(),
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -2093,6 +2271,8 @@ fn win_clamp_client_size_matches_the_original() {
                         music_time: None,
                         maximized: None,
                         window_size: None,
+                        memory_locks: 0,
+                        files: NotedFileCalls::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -2166,6 +2346,8 @@ fn col_child_resize_cwin_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -2396,6 +2578,8 @@ fn assert_placement_handler_matches(
                                 music_time: None,
                                 maximized: Some(maximized),
                                 window_size: Some(window_size),
+                                memory_locks: 0,
+                                files: NotedFileCalls::default(),
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -2454,6 +2638,8 @@ fn quiet_system() -> NotingSystem {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
+        files: NotedFileCalls::default(),
     }
 }
 
@@ -2540,6 +2726,72 @@ fn game_prefs_default_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("GamePrefs_Default", &oracle_input, &ported_results);
+}
+
+/// Answers for the calls on files: a file that does not open, files that open and are
+/// not as long as the preferences, one that is just that long once the answer is cut to
+/// the 16 bits the opening is answered with, and one that is just that long. Each with
+/// the desktop the bytes read were saved on, desktops that differ from it in width alone
+/// and in height alone, and a usual desktop.
+#[test]
+fn game_prefs_load_prefs_matches_the_original() {
+    const FILE_ANSWERS: [i32; 5] = [0, 1, -1, 0x0001_019c, PREFS_BYTES as i32];
+    let saved_width = i16::from_le_bytes([FIRST_BYTE_READ + 4, FIRST_BYTE_READ + 5]);
+    let saved_height = i16::from_le_bytes([FIRST_BYTE_READ + 6, FIRST_BYTE_READ + 7]);
+    let desktops = [
+        square(0, 0, saved_width, saved_height),
+        square(10, 0, saved_width, saved_height.wrapping_add(1)),
+        square(0, 10, saved_width.wrapping_add(1), saved_height),
+        DESKTOPS[0],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for file_answer in FILE_ANSWERS {
+        for desktop in desktops {
+            oracle_input.extend(file_answer.to_le_bytes());
+            extend_with_edges(&mut oracle_input, desktop);
+            let mut system = quiet_system();
+            system.desktop = desktop;
+            system.files.answer = file_answer;
+            let mut prefs = patterned_prefs();
+            game_prefs_load_prefs(&mut system, &mut prefs);
+            extend_with_prefs(&mut ported_results, &prefs);
+            system.files.extend_with_noted(&mut ported_results);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("GamePrefs_LoadPrefs", &oracle_input, &ported_results);
+}
+
+/// Answers for the calls on files: nought, one, all bits set and one that is not nought
+/// only past 16 bits. The file is written and closed whatever the system answers.
+#[test]
+fn game_prefs_save_prefs_matches_the_original() {
+    const FILE_ANSWERS: [i32; 4] = [0, 1, -1, 0x0001_0000];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for file_answer in FILE_ANSWERS {
+        oracle_input.extend(file_answer.to_le_bytes());
+        extend_with_edges(&mut oracle_input, DESKTOPS[0]);
+        let mut system = quiet_system();
+        system.files.answer = file_answer;
+        let mut prefs = patterned_prefs();
+        game_prefs_save_prefs(&mut system, &mut prefs);
+        extend_with_prefs(&mut ported_results, &prefs);
+        system.files.extend_with_noted(&mut ported_results);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("GamePrefs_SavePrefs", &oracle_input, &ported_results);
+}
+
+/// The oracle notes only the first bytes the preferences are saved in; the rest are those
+/// the loader reads back, whose layout its check compares with the original.
+#[test]
+fn saved_prefs_are_read_back_as_they_were() {
+    let prefs = patterned_prefs();
+    assert_eq!(GamePrefs::from_bytes(&prefs.to_bytes()), prefs);
 }
 
 const RESIZE_AREAS: [[i16; 4]; 6] = [
@@ -2820,6 +3072,104 @@ fn each_game_window_is_released_as_in_the_original() {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`.
+const WINDOW_COLORS: FarPointer = FarPointer(0x1060_3500);
+/// Where the original keeps the window object that is resized; any address does.
+const RESIZED_WINDOW: WindowRef = WindowRef(0x1060_3600);
+
+/// Each game window with a port that is as wide and as high as asked, that differs in
+/// width alone, in height alone and in both, with and without a routine to lay itself
+/// out. The system's answers include 1, for which alone the inside of the window is
+/// resized. The port is left as it is, as the stand-in for the system leaves it.
+///
+/// Left out: a window object that is not a game window, which the original would resize
+/// as its own class does.
+#[test]
+fn game_win_resize_matches_the_original() {
+    const PORT_SIZE: (i16, i16) = (320, 200);
+    const SIZES_ASKED: [(i16, i16); 6] = [
+        (320, 200),
+        (321, 200),
+        (320, 199),
+        (640, 480),
+        (0, 0),
+        (-1, i16::MAX),
+    ];
+    /// The oracle's port is of untouched bytes beside what a case sets.
+    const BOUNDS_OF_UNTOUCHED_BYTES: Rect = Rect {
+        left: 0x5a5a,
+        top: 0x5a5a,
+        right: 0x5a5a,
+        bottom: 0x5a5a,
+    };
+    const HAS_NO_EVENT_WINDOW: i16 = 0;
+    const IS_THE_EVENT_WINDOW: i16 = 1;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (window, surface, answer) in game_window_cases() {
+        for (width, height) in SIZES_ASKED {
+            for has_relayout in [true, false] {
+                for number in [window, surface, answer] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                for number in [
+                    PORT_SIZE.0,
+                    PORT_SIZE.1,
+                    width,
+                    height,
+                    i16::from(has_relayout),
+                ] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                let mut game = Game::blank();
+                let mut system = noting_system(answer);
+                let screen = Screen {
+                    window: WindowRef(window),
+                    color_table: WINDOW_COLORS,
+                    disabled: 0,
+                };
+                let mut port = Port {
+                    width: PORT_SIZE.0,
+                    height: PORT_SIZE.1,
+                    bounds: BOUNDS_OF_UNTOUCHED_BYTES,
+                    window: WindowRef(surface),
+                };
+                let port_before = port;
+                let game_window = GameWindow {
+                    relayout: if has_relayout {
+                        RELAYOUT_HANDLER
+                    } else {
+                        Handler::NONE
+                    },
+                };
+                game_win_resize(
+                    &mut game,
+                    &mut system,
+                    RESIZED_WINDOW,
+                    &game_window,
+                    &mut port,
+                    &screen,
+                    width,
+                    height,
+                );
+                assert_eq!(port, port_before);
+                let event_window_fact = if game.event_window == RESIZED_WINDOW {
+                    IS_THE_EVENT_WINDOW
+                } else {
+                    assert_eq!(game.event_window, WindowRef::NONE);
+                    HAS_NO_EVENT_WINDOW
+                };
+                ported_results.extend(event_window_fact.to_le_bytes());
+                ported_results.extend(screen.window.0.to_le_bytes());
+                ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("GameWin_Resize", &oracle_input, &ported_results);
+}
+
 /// As for the routines that release a game window: the backdrop is hidden, its port is
 /// made anew, its inside resized only when the system answers 1 for the port, and it
 /// shows neither half afterwards.
@@ -2867,6 +3217,8 @@ fn noting_system(answer: u32) -> NotingSystem {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
+        files: NotedFileCalls::default(),
     }
 }
 
@@ -2892,6 +3244,64 @@ fn ctl_get_text_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("ctl_get_text", &oracle_input, &ported_results);
+}
+
+/// Handles and lines at the ends of what 16 bits hold and between.
+#[test]
+fn listbox_get_text_1050_8d5d_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0, 1, 0x0432, -1, i16::MIN, i16::MAX] {
+        for line in [0i16, 3, -1, i16::MAX] {
+            oracle_input.extend(handle.to_le_bytes());
+            oracle_input.extend(line.to_le_bytes());
+            let mut system = noting_system(0);
+            let control = Control {
+                system_window: handle,
+                ..Control::default()
+            };
+            let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+            listbox_get_text_1050_8d5d(&mut system, &control, line, &mut text);
+            ported_results.extend(text);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("listbox_get_text_1050_8d5d", &oracle_input, &ported_results);
+}
+
+/// Handles, counts that include the greatest 16 bits hold, which the original's count
+/// passes into the least, and texts of no letters, of some and of as many as are
+/// compared.
+#[test]
+fn obj_forward_and_count_matches_the_original() {
+    const TEXTS: [&[u8]; 3] = [b"Boston", b"", b"Fifteen letters"];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0i16, 0x0432, -1] {
+        for count in [0i16, 1, -1, i16::MAX, i16::MIN] {
+            for text in TEXTS {
+                oracle_input.extend(handle.to_le_bytes());
+                oracle_input.extend(count.to_le_bytes());
+                let mut text_given = [0; TITLE_BYTES];
+                text_given[..text.len()].copy_from_slice(text);
+                oracle_input.extend(text_given);
+                let mut system = noting_system(0);
+                let control = Control {
+                    system_window: handle,
+                    ..Control::default()
+                };
+                let mut list_box = ListBox { count };
+                obj_forward_and_count(&mut system, &control, &mut list_box, text);
+                ported_results.extend(list_box.count.to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("obj_forward_and_count", &oracle_input, &ported_results);
 }
 
 /// Each window with palettes at the ends of what 16 bits hold and between.
@@ -3288,6 +3698,40 @@ fn checkbox_init_matches_the_original() {
     );
 }
 
+#[derive(Clone, Copy)]
+struct EditBoxBefore(EditBox);
+
+impl Default for EditBoxBefore {
+    fn default() -> EditBoxBefore {
+        EditBoxBefore(EditBox {
+            on_change: Handler(0x5a5a_5a5a),
+        })
+    }
+}
+
+/// The area's left and bottom edges are given as the corner and its right edge as the
+/// width, so that some areas pass the end of 16 bits, as the original's area does.
+#[test]
+fn sedit_box_init_matches_the_original() {
+    assert_control_setup_matches(
+        "SEditBox_Init",
+        |controls, system, place, edit_box: &mut EditBoxBefore, case| {
+            sedit_box_init(
+                controls,
+                system,
+                place,
+                &mut edit_box.0,
+                case.id,
+                case.area.left,
+                case.area.bottom,
+                case.area.right,
+                case.text,
+            )
+        },
+        |edit_box| edit_box.0.on_change.0.to_le_bytes().to_vec(),
+    );
+}
+
 #[test]
 fn edit_box_init_1060_a95b_matches_the_original() {
     assert_control_setup_matches(
@@ -3397,6 +3841,83 @@ fn each_image_button_is_set_up_as_in_the_original() {
             },
         );
     }
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const LOCKED_MEMORY_BASE: u32 = 0x1060_0000;
+/// Matches `oracle/oracle_support.h`.
+const MEMORY_HANDLE_COUNT: u32 = 16;
+
+/// A radio set, and how often memory was held while it was set up.
+#[derive(Clone, Copy)]
+struct RadioSetBefore(RadioSet, u8);
+
+impl Default for RadioSetBefore {
+    fn default() -> RadioSetBefore {
+        const ROUTINE_BEFORE: Handler = Handler(0x5a5a_5a5a);
+        RadioSetBefore(
+            RadioSet {
+                on_change: ROUTINE_BEFORE,
+                on_double_click: ROUTINE_BEFORE,
+                on_right_button_down: ROUTINE_BEFORE,
+                count: 0x5a5a,
+                columns: 0x5a5a,
+                current_item: 0x5a5a,
+                items_handle: 0x5a5a,
+                items: FarPointer(0x5a5a_5a5a),
+            },
+            0,
+        )
+    }
+}
+
+/// The area's top is given as the number of columns, and the case's last number as how
+/// many names there are, each the case's text: none, one and two.
+///
+/// Left out: fewer than no names, which a slice cannot hold; the original hands such a
+/// count to the system as it is.
+#[test]
+fn radioset_init_matches_the_original() {
+    assert_control_setup_matches(
+        "radioset_init",
+        |controls, system, place, radios: &mut RadioSetBefore, case| {
+            let names: &[&[u8]] = &[case.text, case.text];
+            let name_count = case.number.clamp(0, 2) as usize;
+            radioset_init(
+                controls,
+                system,
+                place,
+                &mut radios.0,
+                case.id,
+                &case.area,
+                case.area.top,
+                &names[..name_count],
+            );
+            radios.1 = system.memory_locks;
+        },
+        |radios| {
+            let RadioSetBefore(radios, memory_locks) = *radios;
+            let mut bytes = Vec::new();
+            for routine in [
+                radios.on_change,
+                radios.on_double_click,
+                radios.on_right_button_down,
+            ] {
+                bytes.extend(routine.0.to_le_bytes());
+            }
+            for number in [
+                radios.count,
+                radios.columns,
+                radios.current_item,
+                radios.items_handle,
+            ] {
+                bytes.extend(number.to_le_bytes());
+            }
+            bytes.extend(radios.items.0.to_le_bytes());
+            bytes.push(memory_locks);
+            bytes
+        },
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -3632,6 +4153,8 @@ fn the_ok_clicks_match_the_original() {
                             music_time: None,
                             maximized: None,
                             window_size: None,
+                            memory_locks: 0,
+                            files: NotedFileCalls::default(),
                         };
                         let mut screen = EventWindow {
                             running,
@@ -3695,6 +4218,8 @@ fn europe_win_europe_show_big_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -3982,6 +4507,8 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
+        files: NotedFileCalls::default(),
     };
     let font = Font {
         handle: 0,
@@ -4602,6 +5129,8 @@ impl DrawnCase {
             music_time: self.music_time,
             maximized: None,
             window_size: None,
+            memory_locks: 0,
+            files: NotedFileCalls::default(),
         }
     }
 
@@ -7322,6 +7851,8 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
+        files: NotedFileCalls::default(),
     };
     list_hide_items(&mut system, &list);
 }

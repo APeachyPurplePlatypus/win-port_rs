@@ -5,6 +5,11 @@ use crate::screen_area::{rect_height_1040_aa80, rect_width_1040_a903, Rect};
 
 pub const MOST_PLACEMENTS: usize = 0x20;
 pub const SLOT_COUNT: usize = 8;
+/// How many bytes the preferences take in the original, and in their file.
+pub const PREFS_BYTES: usize = 0x19c;
+const PLACEMENTS_AT: usize = 12;
+const PLACEMENT_BYTES: usize = 12;
+const SLOTS_AT: usize = PLACEMENTS_AT + MOST_PLACEMENTS * PLACEMENT_BYTES;
 
 /// Where one window was left and in what state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,8 +35,7 @@ impl Placement {
 /// The placements the preferences hold, the first `count` of them in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GamePrefs {
-    /// The number the preferences start with, which outlives a change of the desktop's
-    /// size.
+    /// The number the preferences start with.
     pub leading_number: i32,
     /// The size of the desktop the placements were made on.
     pub desktop_width: i16,
@@ -53,6 +57,58 @@ impl GamePrefs {
         placements: [Placement::NONE; MOST_PLACEMENTS],
         slots: [0; SLOT_COUNT],
     };
+
+    /// The bytes the original keeps the preferences in.
+    pub fn to_bytes(&self) -> [u8; PREFS_BYTES] {
+        let mut bytes = [0; PREFS_BYTES];
+        let mut put_number_at = |at: usize, number: i16| {
+            bytes[at..at + 2].copy_from_slice(&number.to_le_bytes());
+        };
+        put_number_at(4, self.desktop_width);
+        put_number_at(6, self.desktop_height);
+        put_number_at(8, self.count);
+        put_number_at(10, self.use_default_layout);
+        for (entry, placement) in self.placements.iter().enumerate() {
+            let at = PLACEMENTS_AT + entry * PLACEMENT_BYTES;
+            put_number_at(at, placement.window);
+            put_number_at(at + 2, placement.area.left);
+            put_number_at(at + 4, placement.area.top);
+            put_number_at(at + 6, placement.area.right);
+            put_number_at(at + 8, placement.area.bottom);
+            put_number_at(at + 10, placement.state);
+        }
+        for (slot, number) in self.slots.iter().enumerate() {
+            put_number_at(SLOTS_AT + slot * 2, *number);
+        }
+        bytes[..4].copy_from_slice(&self.leading_number.to_le_bytes());
+        bytes
+    }
+
+    /// The preferences as the original lays them out in its bytes.
+    pub fn from_bytes(bytes: &[u8; PREFS_BYTES]) -> GamePrefs {
+        let number_at = |at: usize| i16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        GamePrefs {
+            leading_number: i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+            desktop_width: number_at(4),
+            desktop_height: number_at(6),
+            count: number_at(8),
+            use_default_layout: number_at(10),
+            placements: std::array::from_fn(|entry| {
+                let at = PLACEMENTS_AT + entry * PLACEMENT_BYTES;
+                Placement {
+                    window: number_at(at),
+                    area: Rect {
+                        left: number_at(at + 2),
+                        top: number_at(at + 4),
+                        right: number_at(at + 6),
+                        bottom: number_at(at + 8),
+                    },
+                    state: number_at(at + 10),
+                }
+            }),
+            slots: std::array::from_fn(|slot| number_at(SLOTS_AT + slot * 2)),
+        }
+    }
 }
 
 const DEFAULT_LEADING_NUMBER: i32 = 7;

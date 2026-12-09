@@ -44,6 +44,11 @@ pub struct ListBox {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditBox {
+    pub on_change: Handler,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImageButton {
     pub on_click: Handler,
     pub on_right_click: Handler,
@@ -77,9 +82,14 @@ pub struct ScrollBar {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RadioSet {
+    pub on_change: Handler,
     pub on_double_click: Handler,
+    pub on_right_button_down: Handler,
     pub count: i16,
+    pub columns: i16,
     pub current_item: i16,
+    /// The system's handle of the memory the buttons are kept in.
+    pub items_handle: i16,
     pub items: FarPointer,
 }
 
@@ -295,6 +305,29 @@ pub fn msset_eblimit(system: &mut impl WindowSystem, edit_box: &Control, limit: 
 /// own into `text`, ended by a zero byte.
 pub fn ctl_get_text(system: &mut impl WindowSystem, control: &Control, text: &mut [u8]) {
     system.copy_window_text(control.system_window, text);
+}
+
+/// The original's `listbox_get_text_1050_8d5d`: copies a line of a list box into `text`,
+/// ended by a zero byte.
+pub fn listbox_get_text_1050_8d5d(
+    system: &mut impl WindowSystem,
+    control: &Control,
+    line: i16,
+    text: &mut [u8],
+) {
+    system.copy_list_line(control.system_window, line, text);
+}
+
+/// The original's `obj_forward_and_count`: adds a line to the end of a list box, and
+/// counts it.
+pub fn obj_forward_and_count(
+    system: &mut impl WindowSystem,
+    control: &Control,
+    list_box: &mut ListBox,
+    text: &[u8],
+) {
+    system.add_list_line(control.system_window, text);
+    list_box.count = list_box.count.wrapping_add(1);
 }
 
 /// The original's `ctl_get_scroll_range`: the least and the greatest place of a scroll

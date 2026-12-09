@@ -34,7 +34,7 @@ struct file_case {
 /* The one call on the system a routine makes: which, whether it was handed the case's
  * file, how many calls were made in all (one byte each, with a byte left unused), the
  * count and the offset it was handed (32-bit each; nought where it was handed none), the
- * name it was handed, and the bytes it was handed to write. */
+ * name it was handed, and the first BUFFER_BYTES of the bytes it was handed to write. */
 struct noted_file_call {
     unsigned char call;
     unsigned char on_the_file;
@@ -111,7 +111,8 @@ __attribute__((weak)) int MSWriteFile(MSFile *written, void *from, long byte_cou
 {
     note_file_call(WRITE_FILE, written);
     noted.byte_count = byte_count;
-    __builtin_memcpy(noted.bytes, from, (unsigned long)byte_count);
+    __builtin_memcpy(noted.bytes, from,
+                     (unsigned long)(byte_count < BUFFER_BYTES ? byte_count : BUFFER_BYTES));
     return (i16)given.system_answer;
 }
 
@@ -126,6 +127,21 @@ __attribute__((weak)) long MSFileSize(MSFile *sized)
 {
     note_file_call(FILE_SIZE, sized);
     return given.system_answer;
+}
+
+/* For a runner of another group whose routine calls on files: the system answers each
+ * call with `answer`, and leaves a file it opens or closes without a handle. */
+void answer_file_calls_with(i32 answer)
+{
+    __builtin_memset(&given, 0, sizeof given);
+    given.system_answer = answer;
+    __builtin_memset(&noted, 0, sizeof noted);
+}
+
+/* For such a runner: writes what the calls on files left noted. */
+void write_file_calls_noted(void)
+{
+    write_exactly(&noted, sizeof noted);
 }
 
 static int read_file_case(void)
@@ -170,6 +186,7 @@ FILE_RUNNER(MSCloseFile_1008_d85e, int MSCloseFile_1008_d85e(void *file), &file)
 FILE_RUNNER(MSCloseFile_1038_e4f7, int MSCloseFile_1038_e4f7(void *file), &file)
 FILE_RUNNER(MSCloseFile_1040_a956, int MSCloseFile_1040_a956(void *file), &file)
 FILE_RUNNER(MSCloseFile_1050_90e6, int MSCloseFile_1050_90e6(void *file), &file)
+FILE_RUNNER(MSCloseFile_1068_95b5, int MSCloseFile_1068_95b5(void *file), &file)
 FILE_RUNNER(read_file_1040_a84d, int read_file_1040_a84d(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
 FILE_RUNNER(read_file_1038_e4b8, int read_file_1038_e4b8(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
 FILE_RUNNER(read_file_1050_90bc, int read_file_1050_90bc(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
@@ -180,6 +197,18 @@ FILE_RUNNER(save_write_field, int save_write_field(void *file, void *bytes, long
 FILE_RUNNER(MSSeekFile_1040_a877, int MSSeekFile_1040_a877(void *file, long offset), &file, given.offset)
 FILE_RUNNER(MSFileSize_1040_aa60, long MSFileSize_1040_aa60(MSFile *file), &file)
 FILE_RUNNER(read_byte, char read_byte(void *file), &file)
+
+/* The file's destructor, which only the C++ compiler builds, under the name it gives it.
+ * It gives nothing, which is answered as nought. */
+extern void close_as_the_file_ceases(MSFile *file) __asm__("_ZN8DiskFileD1Ev");
+
+static void run_DiskFile_dtor_cases(void)
+{
+    while (read_file_case()) {
+        close_as_the_file_ceases(&file);
+        write_file_answer(0);
+    }
+}
 
 const struct oracle_runner files_runners[] = {
     { "read_byte", run_read_byte_cases },
@@ -192,6 +221,8 @@ const struct oracle_runner files_runners[] = {
     { "MSCloseFile_1038_e4f7", run_MSCloseFile_1038_e4f7_cases },
     { "MSCloseFile_1040_a956", run_MSCloseFile_1040_a956_cases },
     { "MSCloseFile_1050_90e6", run_MSCloseFile_1050_90e6_cases },
+    { "MSCloseFile_1068_95b5", run_MSCloseFile_1068_95b5_cases },
+    { "DiskFile_dtor", run_DiskFile_dtor_cases },
     { "read_file_1040_a84d", run_read_file_1040_a84d_cases },
     { "read_file_1038_e4b8", run_read_file_1038_e4b8_cases },
     { "read_file_1050_90bc", run_read_file_1050_90bc_cases },

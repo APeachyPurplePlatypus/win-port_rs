@@ -297,6 +297,7 @@ fn for_each_radio_case(mut visit: impl FnMut(RadioSet, Handler, i16)) -> Vec<u8>
                     count: !current_item,
                     current_item,
                     items: FarPointer(!on_double_click ^ 0x0101),
+                    ..RadioSet::default()
                 };
                 extend_with_radios(&mut oracle_input, &radios);
                 oracle_input.extend(given_action.to_le_bytes());
