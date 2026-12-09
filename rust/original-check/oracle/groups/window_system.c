@@ -114,6 +114,7 @@ enum system_call {
     BUILD_RADIO_BUTTONS,
     COPY_LIST_LINE,
     ADD_LIST_LINE,
+    COPY_PICKED_LIST_LINE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1731,6 +1732,35 @@ __attribute__((weak)) void listbox_get_text_1070_54b4(unsigned handle, int line,
     note->numbers[0] = handle;
     note->numbers[1] = line;
     __builtin_memcpy(text, TEXT_OF_EVERY_CONTROL, sizeof TEXT_OF_EVERY_CONTROL);
+}
+
+/* The system copies the line picked in a list box: noted with the handle, and every line
+ * is the same text. */
+__attribute__((weak)) void listbox_sel_text(int handle, char *text)
+{
+    note_call(COPY_PICKED_LIST_LINE, 0)->numbers[0] = handle;
+    __builtin_memcpy(text, TEXT_OF_EVERY_CONTROL, sizeof TEXT_OF_EVERY_CONTROL);
+}
+
+/* case:   the handle of the list box's own window (16-bit)
+ * answer: as for ctl_get_text */
+static void run_ctl_sel_text_cases(void)
+{
+    DlgControl control;
+    char text[TEXT_BUFFER_BYTES];
+    i16 handle;
+
+    while (read_exactly(&handle, sizeof handle)) {
+        __builtin_memset(&control, UNTOUCHED_BYTE, sizeof control);
+        control.hwnd = handle;
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ctl_sel_text(&control, text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
 }
 
 /* The system adds a line to a list box: noted with the handle and the text. */
@@ -4548,6 +4578,7 @@ const struct oracle_runner window_system_runners[] = {
     { "obj_forward_and_count", run_obj_forward_and_count_cases },
     { "GamePrefs_LoadPrefs", run_GamePrefs_LoadPrefs_cases },
     { "GamePrefs_SavePrefs", run_GamePrefs_SavePrefs_cases },
+    { "ctl_sel_text", run_ctl_sel_text_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },

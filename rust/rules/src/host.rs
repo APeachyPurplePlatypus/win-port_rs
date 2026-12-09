@@ -144,6 +144,9 @@ pub trait WindowSystem {
     fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]);
     /// Copies a line of a list box's own window into `text`, ended by a zero byte.
     fn copy_list_line(&mut self, list_window: i16, line: i16, text: &mut [u8]);
+    /// Copies the line picked in a list box's own window into `text`, ended by a zero
+    /// byte.
+    fn copy_picked_list_line(&mut self, list_window: i16, text: &mut [u8]);
     /// Adds a line to the end of a list box's own window.
     fn add_list_line(&mut self, list_window: i16, text: &[u8]);
     /// Sets how many letters an edit box that is a control takes.

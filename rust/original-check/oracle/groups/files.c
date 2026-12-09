@@ -177,6 +177,8 @@ static void write_file_answer(long result)
             write_file_answer(routine(__VA_ARGS__)); \
     }
 
+FILE_RUNNER(file_MSOpenFile_1008_d7e3, int file_MSOpenFile_1008_d7e3(void *file, void *name), &file, given.name)
+FILE_RUNNER(file_MSCreateFile_1008_d89e, int file_MSCreateFile_1008_d89e(void *file, void *name), &file, given.name)
 FILE_RUNNER(file_MSOpenFile_1038_e492, int file_MSOpenFile_1038_e492(MSFile *file, const char *name), &file, given.name)
 FILE_RUNNER(file_MSOpenFile_1040_a922, int file_MSOpenFile_1040_a922(MSFile *file, const char *name), &file, given.name)
 FILE_RUNNER(file_MSOpenFile_1050_9096, int file_MSOpenFile_1050_9096(MSFile *file, const char *name), &file, given.name)
@@ -212,6 +214,8 @@ static void run_DiskFile_dtor_cases(void)
 
 const struct oracle_runner files_runners[] = {
     { "read_byte", run_read_byte_cases },
+    { "file_MSOpenFile_1008_d7e3", run_file_MSOpenFile_1008_d7e3_cases },
+    { "file_MSCreateFile_1008_d89e", run_file_MSCreateFile_1008_d89e_cases },
     { "file_MSOpenFile_1038_e492", run_file_MSOpenFile_1038_e492_cases },
     { "file_MSOpenFile_1040_a922", run_file_MSOpenFile_1040_a922_cases },
     { "file_MSOpenFile_1050_9096", run_file_MSOpenFile_1050_9096_cases },

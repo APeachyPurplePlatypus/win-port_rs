@@ -14,6 +14,16 @@ pub struct DiskFile {
     pub handle: i16,
 }
 
+/// The original's `file_MSOpenFile_1008_d7e3`: opens a file that exists, and gives whether
+/// that worked.
+pub fn file_msopen_file_1008_d7e3(
+    files: &mut impl FileSystem,
+    file: &mut DiskFile,
+    name: &[u8],
+) -> i16 {
+    files.open_file(name, file)
+}
+
 /// The original's `file_MSOpenFile_1038_e492`: opens a file that exists, and gives whether
 /// that worked.
 pub fn file_msopen_file_1038_e492(
@@ -42,6 +52,16 @@ pub fn file_msopen_file_1050_9096(
     name: &[u8],
 ) -> i16 {
     files.open_file(name, file)
+}
+
+/// The original's `file_MSCreateFile_1008_d89e`: makes a new, empty file, and gives whether
+/// that worked.
+pub fn file_mscreate_file_1008_d89e(
+    files: &mut impl FileSystem,
+    file: &mut DiskFile,
+    name: &[u8],
+) -> i16 {
+    files.create_file(name, file)
 }
 
 /// The original's `MSCreateFile_1040_aa10`: makes a new, empty file, and gives whether that

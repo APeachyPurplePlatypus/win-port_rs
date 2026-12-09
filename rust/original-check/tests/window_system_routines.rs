@@ -5,9 +5,9 @@
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
-    ctl_get_scroll_range, ctl_get_text, ctl_move, listbox_get_text_1050_8d5d, msset_eblimit,
-    msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control, EditBox,
-    ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
+    ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
+    msset_eblimit, msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control,
+    EditBox, ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::control_setups::*;
@@ -186,6 +186,7 @@ enum SystemCall {
     BuildRadioButtons,
     CopyListLine,
     AddListLine,
+    CopyPickedListLine,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -630,6 +631,13 @@ impl WindowSystem for NotingSystem {
     /// Matches the oracle's stand-in: every line is the text of every control.
     fn copy_list_line(&mut self, list_window: i16, line: i16, text: &mut [u8]) {
         self.note(SystemCall::CopyListLine, WindowRef::NONE).numbers = [list_window, line, 0];
+        text[..TEXT_OF_EVERY_CONTROL.len()].copy_from_slice(TEXT_OF_EVERY_CONTROL);
+    }
+
+    /// Matches the oracle's stand-in: every line is the text of every control.
+    fn copy_picked_list_line(&mut self, list_window: i16, text: &mut [u8]) {
+        self.note(SystemCall::CopyPickedListLine, WindowRef::NONE)
+            .numbers[0] = list_window;
         text[..TEXT_OF_EVERY_CONTROL.len()].copy_from_slice(TEXT_OF_EVERY_CONTROL);
     }
 
@@ -3244,6 +3252,30 @@ fn ctl_get_text_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("ctl_get_text", &oracle_input, &ported_results);
+}
+
+/// Handles at the ends of what 16 bits hold and between. The text is the system's, the
+/// same for every line.
+#[test]
+fn ctl_sel_text_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0, 1, 0x0432, -1, i16::MIN, i16::MAX] {
+        oracle_input.extend(handle.to_le_bytes());
+        let mut system = noting_system(0);
+        let control = Control {
+            system_window: handle,
+            ..Control::default()
+        };
+        let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+        ctl_sel_text(&mut system, &control, &mut text);
+        ported_results.extend(text);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("ctl_sel_text", &oracle_input, &ported_results);
 }
 
 /// Handles and lines at the ends of what 16 bits hold and between.
