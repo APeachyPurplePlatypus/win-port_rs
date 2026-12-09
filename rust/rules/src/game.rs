@@ -217,6 +217,8 @@ pub struct Game {
     pub map_size: MapSize,
     pub map: MapPlanes,
     pub map_mode: i16,
+    /// How many squares the map has, its width times its height.
+    pub map_cells: i32,
     pub units: UnitTable,
     pub unit_types: UnitTypeTable,
     pub unit_type_jobs: UnitTypeJobTable,
@@ -439,6 +441,7 @@ impl Game {
             },
             map: MapPlanes::empty(),
             map_mode: 0,
+            map_cells: 0,
             units: UnitTable::empty(),
             unit_types: [UnitType::BLANK; UNIT_TYPE_COUNT],
             unit_type_jobs: [UnitTypeJob::BLANK; UNIT_TYPE_COUNT],

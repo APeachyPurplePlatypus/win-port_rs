@@ -117,6 +117,29 @@ static void prepare_planes(int width, int height, int are_locked)
     g_plane3 = are_locked ? planes[3] : 0;
 }
 
+#define MAP_CELLS_NOT_SET 0x5a5a5a5a
+
+/* The planes are locked and hold their patterns; the count of squares is MAP_CELLS_NOT_SET.
+ * case: the map's width and height (16-bit each)
+ * answer: the routine's result, the map's width and height (16-bit each), the count of
+ *         squares (32-bit), then every byte of the four planes */
+static void run_map_alloc_cases(void)
+{
+    i16 arguments[2];
+    i32 map_cells;
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_planes(0, 0, 1);
+        g_map_cells = MAP_CELLS_NOT_SET;
+        write_i16(map_alloc(arguments[0], arguments[1]));
+        write_i16(g_map_size.w);
+        write_i16(g_map_size.h);
+        map_cells = (i32)g_map_cells;
+        write_exactly(&map_cells, sizeof map_cells);
+        write_exactly(planes, sizeof planes);
+    }
+}
+
 /* case: the map's width and height, the column, the row, whether the planes are already
  *       locked (16-bit each)
  * answer: the routine's result (one byte) */
@@ -1935,6 +1958,7 @@ static void run_unfortify_cases(void)
 }
 
 const struct oracle_runner map_planes_runners[] = {
+    { "map_alloc", run_map_alloc_cases },
     { "map_get", run_map_get_cases },
     { "map_loc", run_map_loc_cases },
     { "feature_get", run_feature_get_cases },

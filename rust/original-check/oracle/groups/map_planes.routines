@@ -103,3 +103,5 @@ village_bribe
 buy_this
 unit_build_factor
 unit_build_another
+map_alloc
+map_check
