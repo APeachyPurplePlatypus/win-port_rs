@@ -65,8 +65,8 @@ impl PortraitRow {
             colony.0[SPECIALTIES_OFFSET + person] = Self::specialty_inside(person);
         }
         game.colony_square_first_unit = 0;
-        for unit_index in 0..UNITS_ON_SQUARE {
-            let unit = &mut game.units.records[unit_index];
+        let units_on_square = game.units.records.iter_mut().take(UNITS_ON_SQUARE);
+        for (unit_index, unit) in units_on_square.enumerate() {
             unit.set_unit_below(Self::unit_below(unit_index));
             unit.set_kind(UnitKind(0));
             unit.0[SPECIALTY_OFFSET] = Self::square_specialty(unit_index) as u8;
