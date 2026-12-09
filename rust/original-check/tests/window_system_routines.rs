@@ -21,6 +21,7 @@ use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{CdPlayer, Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
+use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
@@ -626,6 +627,10 @@ impl CdPlayer for NotingSystem {
 
     fn play_cd_track(&mut self, _track: u8) -> i32 {
         panic!("no routine compared here plays a track")
+    }
+
+    fn close_cd(&mut self) {
+        panic!("no routine compared here stops the disc")
     }
 }
 
@@ -4638,6 +4643,272 @@ fn colony_win_draw_market_matches_the_original() {
             game.current.colony_requested,
             game.current.colony_record as i16,
         ]
+    });
+}
+
+/// What a colony makes in a turn, as a case of the make list gives it.
+struct MadeInATurn {
+    made_goods: u16,
+    lumber_cut: i16,
+    short_goods: u16,
+    /// How much of the first kind of goods and how much more of each next kind: made,
+    /// out of the stock, and short.
+    made: [i16; 2],
+    from_stock: [i16; 2],
+    short: [i16; 2],
+    /// The kind the first kind of goods is made from, and how much higher each next is.
+    inputs: [i16; 2],
+    lumber_used: i16,
+    hammers: i16,
+}
+
+const NOTHING_MADE: MadeInATurn = MadeInATurn {
+    made_goods: 0,
+    lumber_cut: 0,
+    short_goods: 0,
+    made: [0, 0],
+    from_stock: [0, 0],
+    short: [0, 0],
+    inputs: [-1, 0],
+    lumber_used: 0,
+    hammers: 0,
+};
+/// Each made kind of goods is made from the kind eight before it.
+const MADE_FROM_RAW: [i16; 2] = [-8, 1];
+const GOODS_OFF_THE_LAND: u16 = 0x00ff;
+const GOODS_OF_BUILDINGS: u16 = 0xff00;
+const LUMBER_BIT: u16 = 1 << 5;
+
+/// Colonies that exist, one past them and one before the first, for which the first
+/// colony becomes current; counts written over stacks, not written, and asked for by a
+/// number above 127. Of the goods off the land: none, all with nothing from the stock,
+/// with the same amount from the stock, some with growing amounts, and every other kind. Of the
+/// goods of buildings: none, all with nothing short, made from nothing, made from kinds
+/// that are short by less, as much and more than is made, short while nothing is made,
+/// and made from the first kind of goods and from the kind before it, which is none. Of
+/// lumber: none, more cut than used with some and none used, as much, less, none cut with
+/// some from the stock, and a count below nought, which compares as a large one. Of
+/// hammers: none, some with none unmade, as many unmade as made, fewer, and more.
+///
+/// Left out: goods made from a kind past those tallied, which the port refuses; amounts
+/// whose sums pass 16 bits; and rows of more calls than a case compares.
+#[test]
+fn colony_win_draw_make_list_matches_the_original() {
+    const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+    const COLONIES: [[i16; 2]; 4] = [[0, 4], [3, 4], [4, 4], [-1, 4]];
+    const SHOWN_COUNTS: [i16; 3] = [0, 1, 0x80];
+    let turns = [
+        NOTHING_MADE,
+        MadeInATurn {
+            made_goods: GOODS_OFF_THE_LAND,
+            made: [1, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: GOODS_OFF_THE_LAND,
+            made: [2, 0],
+            from_stock: [1, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: 0x001e,
+            made: [1, 0],
+            from_stock: [0, 1],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: 0x0055,
+            made: [0, 1],
+            from_stock: [3, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: GOODS_OF_BUILDINGS,
+            made: [1, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: GOODS_OF_BUILDINGS,
+            made: [2, 0],
+            short_goods: 0x00ff,
+            short: [1, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: GOODS_OF_BUILDINGS,
+            made: [2, 0],
+            short_goods: 0x00ff,
+            short: [1, 0],
+            inputs: MADE_FROM_RAW,
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: GOODS_OF_BUILDINGS,
+            made: [2, 0],
+            short_goods: 0x00aa,
+            short: [0, 1],
+            inputs: MADE_FROM_RAW,
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: 0x5500,
+            made: [3, 0],
+            short_goods: 0x000f,
+            short: [3, 0],
+            inputs: MADE_FROM_RAW,
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            short_goods: 0x00c3,
+            short: [2, 0],
+            inputs: MADE_FROM_RAW,
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: 0x0300,
+            made: [1, 0],
+            short_goods: 0xffff,
+            short: [2, 0],
+            inputs: [-9, 1],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            short_goods: 0x000f,
+            short: [1, 0],
+            inputs: [11, -1],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            lumber_cut: 5,
+            lumber_used: 2,
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            lumber_cut: 3,
+            from_stock: [4, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            lumber_cut: 3,
+            lumber_used: 3,
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            lumber_cut: 1,
+            lumber_used: 4,
+            from_stock: [2, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            lumber_used: 2,
+            from_stock: [3, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            lumber_cut: -1,
+            lumber_used: 3,
+            from_stock: [2, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            lumber_cut: 2,
+            lumber_used: -1,
+            from_stock: [1, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            hammers: 4,
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            hammers: 4,
+            short_goods: LUMBER_BIT,
+            short: [4, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            hammers: 6,
+            short_goods: LUMBER_BIT,
+            short: [2, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            hammers: 1,
+            short_goods: LUMBER_BIT,
+            short: [3, 0],
+            ..NOTHING_MADE
+        },
+        MadeInATurn {
+            made_goods: 0x0347,
+            lumber_cut: 4,
+            short_goods: 0x0024,
+            made: [1, 0],
+            from_stock: [1, 0],
+            short: [1, 0],
+            inputs: MADE_FROM_RAW,
+            lumber_used: 1,
+            hammers: 3,
+        },
+    ];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [colony, colony_count] in COLONIES {
+            for shown_counts in SHOWN_COUNTS {
+                for turn in &turns {
+                    let mut more = [0; 10];
+                    more[0..2].copy_from_slice(&turn.made);
+                    more[2..4].copy_from_slice(&turn.from_stock);
+                    more[4..6].copy_from_slice(&turn.short);
+                    more[6..8].copy_from_slice(&turn.inputs);
+                    more[8] = turn.lumber_used;
+                    more[9] = turn.hammers;
+                    cases.push(DrawnCase {
+                        numbers: [
+                            colony,
+                            shown_counts,
+                            turn.made_goods as i16,
+                            turn.lumber_cut,
+                            turn.short_goods as i16,
+                            colony_count,
+                        ],
+                        more,
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColonyWin_DrawMakeList", &cases, |case, game, system| {
+        const LABELS_BEFORE_DRAWING: i16 = 7;
+        let [colony, shown_counts, made_goods, lumber_cut, short_goods, colony_count] =
+            case.numbers;
+        let [made, made_step, from_stock, from_stock_step, short, short_step, input, input_step, lumber_used, hammers] =
+            case.more;
+        game.header.0[HEADER_COLONY_COUNT_OFFSET..HEADER_COLONY_COUNT_OFFSET + 2]
+            .copy_from_slice(&colony_count.to_le_bytes());
+        game.show_icon_counts = shown_counts as u8;
+        game.draw_labels = LABELS_BEFORE_DRAWING;
+        for goods in 0..20 {
+            let step = goods as i16;
+            let is_made = goods < 16 && made_goods >> goods & 1 != 0;
+            let is_short = short_goods >> (goods & 15) & 1 != 0;
+            game.cash_flow.production[goods] = if is_made { made + step * made_step } else { 0 };
+            game.cash_flow.deficit[goods] = from_stock + step * from_stock_step;
+            game.cash_flow.shortfall[goods] = if is_short {
+                short + step * short_step
+            } else {
+                0
+            };
+            game.goods_input[goods] = (input + step * input_step) as i8;
+            game.cash_flow.consumption[goods] = 0;
+        }
+        game.cash_flow.production[5] = lumber_cut;
+        game.cash_flow.consumption[5] = lumber_used;
+        game.cash_flow.production[16] = hammers;
+        let window = ColonyWindow { colony };
+        colony_win_draw_make_list(game, system, &case.port(), &case.frame().rect, &window);
+        [game.current.colony_requested, game.draw_labels]
     });
 }
 

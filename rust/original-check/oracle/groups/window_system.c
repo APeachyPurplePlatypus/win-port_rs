@@ -2724,6 +2724,63 @@ static void draw_ColonyWin_DrawMarket(void)
 }
 static void run_ColonyWin_DrawMarket_cases(void) { run_drawn_cases(draw_ColonyWin_DrawMarket); }
 
+__attribute__((weak)) unsigned char g_show_icon_counts;
+
+#define TALLIED_GOODS 20
+#define LUMBER 5
+#define HAMMERS 16
+#define LABELS_BEFORE_DRAWING 7
+
+/* Where the colony screen keeps its colony's number is found by having it close once.
+ * numbers: the colony the screen shows; what the game holds for whether counts are
+ *          written over stacks; a bit for each of the sixteen kinds of goods that is
+ *          made; how much lumber is cut; a bit for each kind of goods that goes short,
+ *          the kinds past the sixteenth sharing the bits of the first; how many colonies
+ *          there are.
+ * more: how much of the first kind of goods is made and how much more of each next kind;
+ *       the same two for what comes out of the stock, and for what goes short; the kind
+ *       of goods the first kind is made from and how much higher each next kind's is; how
+ *       much lumber is used; how many hammers are made.
+ * answer's numbers: the colony the game was last asked for, and whether counts are
+ *                   written afterwards. */
+static void draw_ColonyWin_DrawMakeList(void)
+{
+    static char window_before[SCREEN_OBJECT_BYTES];
+    int number_place = 0;
+    int goods;
+
+    __builtin_memcpy(window_before, drawn_window, sizeof drawn_window);
+    ColonyWin_Done((void *)drawn_window);
+    while (number_place < SCREEN_OBJECT_BYTES - 2
+           && drawn_window[number_place] == window_before[number_place])
+        number_place++;
+    __builtin_memcpy(drawn_window, window_before, sizeof drawn_window);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+
+    g_game.colony_count = drawn.numbers[5];
+    __builtin_memset(g_colonies, 0, sizeof g_colonies[0] * 8);
+    g_show_icon_counts = (unsigned char)drawn.numbers[1];
+    g_draw_labels = LABELS_BEFORE_DRAWING;
+    for (goods = 0; goods < TALLIED_GOODS; goods++) {
+        g_prod[goods] = goods < 16 && (drawn.numbers[2] >> goods & 1)
+                            ? (i16)(drawn.more[0] + goods * drawn.more[1]) : 0;
+        g_deficit[goods] = (i16)(drawn.more[2] + goods * drawn.more[3]);
+        g_shortfall[goods] = drawn.numbers[4] >> (goods & 15) & 1
+                                 ? (i16)(drawn.more[4] + goods * drawn.more[5]) : 0;
+        g_goods_input[goods] = (signed char)(drawn.more[6] + goods * drawn.more[7]);
+        g_consumption[goods] = 0;
+    }
+    g_prod[LUMBER] = drawn.numbers[3];
+    g_consumption[LUMBER] = drawn.more[8];
+    g_prod[HAMMERS] = drawn.more[9];
+    ColonyWin_DrawMakeList((void *)drawn_window);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)g_draw_labels;
+}
+static void run_ColonyWin_DrawMakeList_cases(void) { run_drawn_cases(draw_ColonyWin_DrawMakeList); }
+
 
 /* Noted for the port's surface, with the area outlined. */
 __attribute__((weak)) void GRPort_DrawRect(GRPort *port, RECT *area)
@@ -3428,6 +3485,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
+    { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
     { "SetDifficulty_DrawIt", run_SetDifficulty_DrawIt_cases },

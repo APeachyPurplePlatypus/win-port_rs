@@ -212,6 +212,14 @@ pub trait CdPlayer {
     fn cd_track_count(&mut self) -> i16;
     /// Plays a track of the disc in the drive; 1 when it started and 0 when it did not.
     fn play_cd_track(&mut self, track: u8) -> i32;
+    /// Stops the disc.
+    fn close_cd(&mut self);
+}
+
+/// The player of the sounds the game keeps in files.
+pub trait SoundPlayer {
+    /// Plays the sound a file of the game holds.
+    fn play_sound(&mut self, file_name: &str);
 }
 
 /// The files the game reads and writes, as the original's own file calls reach them.
@@ -247,4 +255,8 @@ pub trait Resources {
     fn lock_resource(&mut self, resource: ResourceRef) -> FarPointer;
     fn unlock_resource(&mut self, resource: ResourceRef);
     fn release_resource(&mut self, resource: ResourceRef);
+    /// How many bytes a loaded resource has.
+    fn resource_size(&mut self, resource: ResourceRef) -> u32;
+    /// Copies the bytes that start at a place the system gave into the game's own.
+    fn copy_resource_bytes(&mut self, place: FarPointer, into: &mut [u8]);
 }
