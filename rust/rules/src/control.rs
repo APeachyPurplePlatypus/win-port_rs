@@ -253,3 +253,9 @@ pub fn msset_sbvalue(
     bar.place = place;
     system.set_scroll_bar_place(control.system_window, place);
 }
+
+/// The original's `ctl_get_scroll_range`: the least and the greatest place of a scroll
+/// bar's thumb.
+pub fn ctl_get_scroll_range(system: &mut impl WindowSystem, control: &Control) -> (i16, i16) {
+    system.scroll_bar_range(control.system_window)
+}

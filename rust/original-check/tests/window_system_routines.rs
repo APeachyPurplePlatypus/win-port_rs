@@ -3,7 +3,9 @@
 //! window, with the same values.
 
 use colonization_rules::child_window::MapWindow;
-use colonization_rules::control::{ctl_move, msset_sbvalue, Button, Control, ScrollBar};
+use colonization_rules::control::{
+    ctl_get_scroll_range, ctl_move, msset_sbvalue, Button, Control, ScrollBar,
+};
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::drawing::{Font, Port};
 use colonization_rules::event_table::Handler;
@@ -37,10 +39,11 @@ use colonization_rules::screen_windows::{
     europe_win_europe_show_big, europe_win_on_okclick, ColonyWindow, EuropeWindow,
 };
 use colonization_rules::window_object::{
-    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, eventwin_set_menu,
-    port_release_capture, port_set_capture, set_hpage, set_vpage, win_clamp_client_size,
-    win_client_height_1048_e5aa, win_client_width_1048_e585, win_minimize_of,
-    win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
+    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, cursor_load,
+    eventwin_set_menu, menu_init, menu_insert_1048_e260, menu_insert_auto, port_release_capture,
+    port_set_capture, set_hpage, set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5,
+    win_clamp_client_size, win_client_height_1048_e5aa, win_client_width_1048_e585,
+    win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
     win_set_client_size_1060_aecf, win_set_cursor_1038_e30a, ChildWindow, Cursor, DialogWindow,
     GameWindow, Menu,
 };
@@ -112,6 +115,12 @@ enum SystemCall {
     CaptureMouse,
     ReleaseMouse,
     DrawMenuBar,
+    InitMenu,
+    LoadCursor,
+    InsertMenuItem,
+    InsertMenuItemNextId,
+    TrackPopupMenu,
+    ScrollBarRange,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -429,6 +438,37 @@ impl WindowSystem for NotingSystem {
 
     fn draw_menu_bar(&mut self, window: WindowRef) {
         self.note(SystemCall::DrawMenuBar, window);
+    }
+
+    fn init_menu(&mut self, id: i16) -> i16 {
+        self.note(SystemCall::InitMenu, WindowRef::NONE).numbers[0] = id;
+        self.answer as i16
+    }
+
+    fn load_cursor(&mut self, id: i16) -> i16 {
+        self.note(SystemCall::LoadCursor, WindowRef::NONE).numbers[0] = id;
+        self.answer as i16
+    }
+
+    fn insert_menu_item(&mut self, menu: i16, position: i16, item: i16, text: &[u8], id: u16) {
+        let noted = self.note_text(SystemCall::InsertMenuItem, WindowRef::NONE, text);
+        noted.numbers = [menu, position, item];
+        noted.long_number = u32::from(id);
+    }
+
+    fn insert_menu_item_with_next_id(&mut self, menu: i16, position: i16, item: i16, text: &[u8]) {
+        self.note_text(SystemCall::InsertMenuItemNextId, WindowRef::NONE, text)
+            .numbers = [menu, position, item];
+    }
+
+    fn track_popup_menu(&mut self, menu: u16, window: WindowRef, x: i16, y: i16) {
+        self.note(SystemCall::TrackPopupMenu, window).numbers = [menu as i16, x, y];
+    }
+
+    fn scroll_bar_range(&mut self, control_window: i16) -> (i16, i16) {
+        self.note(SystemCall::ScrollBarRange, WindowRef::NONE)
+            .numbers[0] = control_window;
+        self.pair
     }
 }
 
@@ -2604,7 +2644,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 213] = [
+const THUNKS: [(&str, Thunk); 220] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -3453,6 +3493,7 @@ const THUNKS: [(&str, Thunk); 213] = [
     ("win_set_cursor_1038_e30a", |system, objects, given| {
         let cursor = Cursor {
             handle: given.numbers[0],
+            ..Cursor::default()
         };
         win_set_cursor_1038_e30a(system, &objects.screen, &cursor);
         nothing()
@@ -3494,6 +3535,60 @@ const THUNKS: [(&str, Thunk); 213] = [
         };
         win_redraw_menu_bar_1008_d7b3(system, &objects.screen, &window);
         nothing()
+    }),
+    ("menu_init", |system, objects, given| {
+        menu_init(system, &mut objects.menu, given.numbers[0]);
+        number(objects.menu.handle)
+    }),
+    ("cursor_load", |system, _, given| {
+        let mut cursor = Cursor::default();
+        cursor_load(system, &mut cursor, given.numbers[0]);
+        pair((cursor.handle, cursor.id))
+    }),
+    ("menu_insert_1048_e260", |system, objects, given| {
+        menu_insert_1048_e260(
+            system,
+            &objects.menu,
+            given.numbers[0],
+            given.numbers[1],
+            given.title,
+            given.long_number as u16,
+        );
+        nothing()
+    }),
+    ("menu_insert_auto", |system, objects, given| {
+        menu_insert_auto(
+            system,
+            &objects.menu,
+            given.numbers[0],
+            given.numbers[1],
+            given.title,
+        );
+        nothing()
+    }),
+    ("track_popup_submenu", |system, objects, given| {
+        track_popup_submenu(
+            system,
+            &objects.screen,
+            &objects.menu,
+            given.numbers[0],
+            given.numbers[1],
+        );
+        nothing()
+    }),
+    ("track_popup_submenu_1038_e2b5", |system, objects, given| {
+        track_popup_submenu_1038_e2b5(
+            system,
+            &objects.screen,
+            &objects.menu,
+            given.numbers[0],
+            given.numbers[1],
+            given.numbers[2],
+        );
+        nothing()
+    }),
+    ("ctl_get_scroll_range", |system, objects, _| {
+        pair(ctl_get_scroll_range(system, &objects.control))
     }),
     ("eventwin_set_menu", |system, objects, _| {
         let mut window = EventWindow::default();

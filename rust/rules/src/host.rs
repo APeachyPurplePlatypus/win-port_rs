@@ -140,6 +140,19 @@ pub trait WindowSystem {
     /// Ends what `capture_mouse` began, whichever window it was for.
     fn release_mouse(&mut self);
     fn draw_menu_bar(&mut self, window: WindowRef);
+    /// Loads the menu kept under a number and gives its handle.
+    fn init_menu(&mut self, id: i16) -> i16;
+    /// Loads the pointer kept under a number and gives its handle.
+    fn load_cursor(&mut self, id: i16) -> i16;
+    /// Puts an item with an id into a menu at a place.
+    fn insert_menu_item(&mut self, menu: i16, position: i16, item: i16, text: &[u8], id: u16);
+    /// Puts an item into a menu at a place, with the next id the system keeps for such
+    /// items.
+    fn insert_menu_item_with_next_id(&mut self, menu: i16, position: i16, item: i16, text: &[u8]);
+    /// Opens a menu at a point of a window and waits for a choice.
+    fn track_popup_menu(&mut self, menu: u16, window: WindowRef, x: i16, y: i16);
+    /// The least and the greatest place of a scroll bar's thumb.
+    fn scroll_bar_range(&mut self, control_window: i16) -> (i16, i16);
 }
 
 /// The routines a window object names to be called back: for laying itself out, painting

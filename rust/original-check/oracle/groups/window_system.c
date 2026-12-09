@@ -76,6 +76,12 @@ enum system_call {
     CAPTURE_MOUSE,
     RELEASE_MOUSE,
     DRAW_MENU_BAR,
+    INIT_MENU,
+    LOAD_CURSOR,
+    INSERT_MENU_ITEM,
+    INSERT_MENU_ITEM_NEXT_ID,
+    TRACK_POPUP_MENU,
+    SCROLL_BAR_RANGE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -367,6 +373,59 @@ __attribute__((weak)) void win_release_capture(void *unused) { note_call(RELEASE
 
 __attribute__((weak)) void MSDrawMenuBar(MSWin *window) { note_call(DRAW_MENU_BAR, window); }
 
+__attribute__((weak)) unsigned MSInitMenu(unsigned id)
+{
+    note_call(INIT_MENU, 0)->numbers[0] = id;
+    return (u16)given.system_answer;
+}
+
+__attribute__((weak)) unsigned MSLoadCursor(unsigned id)
+{
+    note_call(LOAD_CURSOR, 0)->numbers[0] = id;
+    return (u16)given.system_answer;
+}
+
+static struct noted_call *note_menu_item(int call, unsigned handle, int position, int item,
+                                         const char *text)
+{
+    struct noted_call *note = note_call(call, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = position;
+    note->numbers[2] = item;
+    note_text(note, text);
+    return note;
+}
+
+/* The item's id is 16 bits in the 1995 program. */
+__attribute__((weak)) void menu_insert_1070_d855(unsigned handle, int position, int item,
+                                                 const char *text, unsigned id)
+{
+    note_menu_item(INSERT_MENU_ITEM, handle, position, item, text)->long_number = (u16)id;
+}
+
+__attribute__((weak)) void menu_insert_auto_id(unsigned handle, int position, int item,
+                                               const char *text)
+{
+    note_menu_item(INSERT_MENU_ITEM_NEXT_ID, handle, position, item, text);
+}
+
+__attribute__((weak)) void MSTrackPopupMenu(unsigned handle, MSWin *window, int x, int y)
+{
+    struct noted_call *note = note_call(TRACK_POPUP_MENU, window);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = x;
+    note->numbers[2] = y;
+}
+
+__attribute__((weak)) void scroll_get_range(int handle, int *least, int *greatest)
+{
+    note_call(SCROLL_BAR_RANGE, 0)->numbers[0] = handle;
+    *least = given.pair[0];
+    *greatest = given.pair[1];
+}
+
 __attribute__((weak)) void *MSDisposeWindow(MSWin *window)
 {
     note_call(DISPOSE_WINDOW, window);
@@ -611,6 +670,46 @@ static void write_system_answer(long result)
 #define CONTROL_TWO_NUMBERS_RUNNER(routine) \
     GIVING_NOTHING_RUNNER(routine, &control, given.numbers[0], given.numbers[1])
 #define CONTROL_PLACE_RUNNER(routine) CONTROL_TWO_NUMBERS_RUNNER(routine)
+/* What the routine gives is the menu's handle afterwards. */
+#define MENU_INIT_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            routine(&menu, given.numbers[0]); \
+            write_system_answer(menu.hmenu); \
+        } \
+    }
+/* The pair the routine gives is the pointer object's handle and number afterwards. */
+#define CURSOR_LOAD_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static CursorClass cursor; \
+\
+        while (read_system_case()) { \
+            fill_with_pattern(&cursor, sizeof cursor, 56); \
+            routine(&cursor, given.numbers[0]); \
+            write_system_answer_with_pair(0, (i16)cursor.hcursor, cursor.id); \
+        } \
+    }
+#define MENU_INSERT_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, &menu, given.numbers[0], given.numbers[1], given.title, \
+                          given.long_number)
+#define MENU_INSERT_NEXT_ID_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, &menu, given.numbers[0], given.numbers[1], given.title)
+#define TRACK_FIRST_SUBMENU_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, THE_WINDOW, &menu, given.numbers[0], given.numbers[1])
+#define TRACK_SUBMENU_RUNNER(routine) \
+    GIVING_NOTHING_RUNNER(routine, THE_WINDOW, &menu, given.numbers[0], given.numbers[1], \
+                          given.numbers[2])
+#define CONTROL_PAIR_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            int first = 0, second = 0; \
+            routine(&control, &first, &second); \
+            write_system_answer_with_pair(0, first, second); \
+        } \
+    }
 /* As a system case, for an event window whose window is the case's and whose menu is the
  * case's 32-bit number. */
 #define EVENT_WINDOW_WITH_MENU_RUNNER(routine) \
@@ -1887,6 +1986,13 @@ WINDOW_RUNNER(port_set_capture)
 WINDOW_RUNNER(port_release_capture)
 EVENT_WINDOW_WITH_MENU_RUNNER(win_redraw_menu_bar)
 EVENT_WINDOW_WITH_MENU_RUNNER(win_redraw_menu_bar_1008_d7b3)
+MENU_INIT_RUNNER(menu_init)
+CURSOR_LOAD_RUNNER(cursor_load)
+MENU_INSERT_RUNNER(menu_insert_1048_e260)
+MENU_INSERT_NEXT_ID_RUNNER(menu_insert_auto)
+TRACK_FIRST_SUBMENU_RUNNER(track_popup_submenu)
+TRACK_SUBMENU_RUNNER(track_popup_submenu_1038_e2b5)
+CONTROL_PAIR_RUNNER(ctl_get_scroll_range)
 EVENT_WINDOW_MENU_RUNNER(eventwin_set_menu)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
@@ -2135,6 +2241,13 @@ const struct oracle_runner window_system_runners[] = {
     { "port_release_capture", run_port_release_capture_cases },
     { "win_redraw_menu_bar", run_win_redraw_menu_bar_cases },
     { "win_redraw_menu_bar_1008_d7b3", run_win_redraw_menu_bar_1008_d7b3_cases },
+    { "menu_init", run_menu_init_cases },
+    { "cursor_load", run_cursor_load_cases },
+    { "menu_insert_1048_e260", run_menu_insert_1048_e260_cases },
+    { "menu_insert_auto", run_menu_insert_auto_cases },
+    { "track_popup_submenu", run_track_popup_submenu_cases },
+    { "track_popup_submenu_1038_e2b5", run_track_popup_submenu_1038_e2b5_cases },
+    { "ctl_get_scroll_range", run_ctl_get_scroll_range_cases },
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
