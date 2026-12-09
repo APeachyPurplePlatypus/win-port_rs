@@ -7,7 +7,7 @@
 
 use colonization_rules::child_window::{OwnMessage, OWN_MESSAGE_BYTES};
 use colonization_rules::current::{set_colony, set_europe};
-use colonization_rules::drawing::{Font, Port};
+use colonization_rules::drawing::{Font, Port, Sprite};
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
 use colonization_rules::host::Drawing;
@@ -178,6 +178,14 @@ impl Drawing for NotedCopies {
 
     fn draw_line(&mut self, _: &Port, _: &Rect) {
         panic!("no routine checked here draws a line");
+    }
+
+    fn draw_sprite(&mut self, _: &Sprite, _: &Port, _: i16, _: i16) -> Rect {
+        panic!("no routine checked here draws a picture");
+    }
+
+    fn draw_sprite_shape(&mut self, _: &Sprite, _: &Port, _: i16, _: i16, _: u8) -> Rect {
+        panic!("no routine checked here draws a picture's shape");
     }
 }
 
