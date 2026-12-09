@@ -28,6 +28,7 @@ pub mod control_look;
 pub mod current;
 pub mod custom_house;
 pub mod defeat;
+pub mod dialog_buttons;
 pub mod diplomacy;
 pub mod directions;
 pub mod docks;
