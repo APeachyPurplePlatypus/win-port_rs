@@ -128,6 +128,21 @@ __attribute__((weak)) long MSFileSize(MSFile *sized)
     return given.system_answer;
 }
 
+/* For a runner of another group whose routine calls on files: the system answers each
+ * call with `answer`, and leaves a file it opens or closes without a handle. */
+void answer_file_calls_with(i32 answer)
+{
+    __builtin_memset(&given, 0, sizeof given);
+    given.system_answer = answer;
+    __builtin_memset(&noted, 0, sizeof noted);
+}
+
+/* For such a runner: writes what the calls on files left noted. */
+void write_file_calls_noted(void)
+{
+    write_exactly(&noted, sizeof noted);
+}
+
 static int read_file_case(void)
 {
     if (!read_exactly(&given, sizeof given))

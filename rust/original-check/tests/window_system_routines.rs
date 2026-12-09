@@ -18,13 +18,14 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::files::DiskFile;
 use colonization_rules::game::Game;
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{
-    CdPlayer, Drawing, Handlers, SystemControls, TickClock, WindowSystem,
+    CdPlayer, Drawing, FileSystem, Handlers, SystemControls, TickClock, WindowSystem,
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
@@ -56,6 +57,7 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::port_setup::*;
+use colonization_rules::prefs_file::game_prefs_load_prefs;
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -252,6 +254,94 @@ struct NotingSystem {
     window_size: Option<Rect>,
     /// How often memory was held.
     memory_locks: u8,
+    files: NotedFileCalls,
+}
+
+/// The calls on files as `oracle/groups/files.c` notes them: which was the last, how many
+/// were made, the bytes the last read or write was handed and the name the last opened
+/// file was given, and what the system answers each.
+#[derive(Default)]
+struct NotedFileCalls {
+    answer: i32,
+    last_call: u8,
+    calls_made: u8,
+    byte_count: i32,
+    name: [u8; FILE_NAME_BYTES],
+}
+
+/// Match `oracle/groups/files.c`.
+const FILE_NAME_BYTES: usize = 16;
+const FILE_BUFFER_BYTES: usize = 16;
+const FIRST_BYTE_READ: u8 = 0xa0;
+const OPEN_FILE_CALL: u8 = 1;
+const CLOSE_FILE_CALL: u8 = 3;
+const READ_FILE_CALL: u8 = 4;
+const FILE_SIZE_CALL: u8 = 7;
+
+impl NotedFileCalls {
+    fn note(&mut self, call: u8) {
+        self.last_call = call;
+        self.calls_made += 1;
+    }
+
+    fn extend_with_noted(&self, bytes: &mut Vec<u8>) {
+        const IS_THE_FILES_OWN_FILE: u8 = 0;
+        const UNUSED: u8 = 0;
+        const OFFSET: i32 = 0;
+        bytes.extend([
+            self.last_call,
+            IS_THE_FILES_OWN_FILE,
+            self.calls_made,
+            UNUSED,
+        ]);
+        bytes.extend(self.byte_count.to_le_bytes());
+        bytes.extend(OFFSET.to_le_bytes());
+        bytes.extend(self.name);
+        bytes.extend([0; FILE_BUFFER_BYTES]);
+    }
+}
+
+/// Matches the files group's stand-ins as `answer_file_calls_with` sets them.
+impl FileSystem for NotingSystem {
+    fn open_file(&mut self, name: &[u8], file: &mut DiskFile) -> i16 {
+        self.files.note(OPEN_FILE_CALL);
+        let first_letters = &name[..name.len().min(FILE_NAME_BYTES - 1)];
+        self.files.name[..first_letters.len()].copy_from_slice(first_letters);
+        *file = DiskFile::default();
+        self.files.answer as i16
+    }
+
+    fn create_file(&mut self, _: &[u8], _: &mut DiskFile) -> i16 {
+        panic!("no routine checked here makes a file");
+    }
+
+    fn close_file(&mut self, file: &mut DiskFile) -> i16 {
+        self.files.note(CLOSE_FILE_CALL);
+        *file = DiskFile::default();
+        self.files.answer as i16
+    }
+
+    fn read_file(&mut self, _: &DiskFile, buffer: &mut [u8]) -> i16 {
+        self.files.note(READ_FILE_CALL);
+        self.files.byte_count = buffer.len() as i32;
+        for (position, byte) in buffer.iter_mut().enumerate() {
+            *byte = FIRST_BYTE_READ.wrapping_add(position as u8);
+        }
+        self.files.answer as i16
+    }
+
+    fn write_file(&mut self, _: &DiskFile, _: &[u8]) -> i16 {
+        panic!("no routine checked here writes a file");
+    }
+
+    fn seek_file(&mut self, _: &DiskFile, _: i32) -> i16 {
+        panic!("no routine checked here moves in a file");
+    }
+
+    fn file_size(&mut self, _: &DiskFile) -> i32 {
+        self.files.note(FILE_SIZE_CALL);
+        self.files.answer
+    }
 }
 
 impl NotingSystem {
@@ -1053,6 +1143,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 maximized: None,
                 window_size: None,
                 memory_locks: 0,
+                files: NotedFileCalls::default(),
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -1200,6 +1291,7 @@ fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
                     maximized: None,
                     window_size: None,
                     memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 ported_routine(&mut system, &controls, &screen, &dialog);
                 ported_results.extend(0i32.to_le_bytes());
@@ -1416,6 +1508,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     maximized: None,
                     window_size: None,
                     memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let result = ported_routine(
                     &mut game,
@@ -1509,6 +1602,7 @@ fn map_win_show_map_matches_the_original() {
                             maximized: None,
                             window_size: None,
                             memory_locks: 0,
+                            files: NotedFileCalls::default(),
                         };
                         map_win_show_map(
                             &mut system,
@@ -1630,6 +1724,7 @@ fn show_map_region_matches_the_original() {
                                 maximized: None,
                                 window_size: None,
                                 memory_locks: 0,
+                                files: NotedFileCalls::default(),
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -1783,6 +1878,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 maximized: None,
                                 window_size: None,
                                 memory_locks: 0,
+                                files: NotedFileCalls::default(),
                             };
                             ported_routine(
                                 &mut game,
@@ -1860,6 +1956,7 @@ fn the_scroll_page_routines_match_the_original() {
                         maximized: None,
                         window_size: None,
                         memory_locks: 0,
+                        files: NotedFileCalls::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1921,6 +2018,7 @@ fn set_bar_page_matches_the_original() {
                     maximized: None,
                     window_size: None,
                     memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let control = Control {
                     system_window: handle,
@@ -2005,6 +2103,7 @@ fn the_closing_screens_match_the_original() {
                         maximized: None,
                         window_size: None,
                         memory_locks: 0,
+                        files: NotedFileCalls::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -2087,6 +2186,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             maximized: None,
                             window_size: None,
                             memory_locks: 0,
+                            files: NotedFileCalls::default(),
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -2158,6 +2258,7 @@ fn win_clamp_client_size_matches_the_original() {
                         maximized: None,
                         window_size: None,
                         memory_locks: 0,
+                        files: NotedFileCalls::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -2232,6 +2333,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     maximized: None,
                     window_size: None,
                     memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -2463,6 +2565,7 @@ fn assert_placement_handler_matches(
                                 maximized: Some(maximized),
                                 window_size: Some(window_size),
                                 memory_locks: 0,
+                                files: NotedFileCalls::default(),
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -2522,6 +2625,7 @@ fn quiet_system() -> NotingSystem {
         maximized: None,
         window_size: None,
         memory_locks: 0,
+        files: NotedFileCalls::default(),
     }
 }
 
@@ -2608,6 +2712,42 @@ fn game_prefs_default_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("GamePrefs_Default", &oracle_input, &ported_results);
+}
+
+/// Answers for the calls on files: a file that does not open, files that open and are
+/// not as long as the preferences, one that is just that long once the answer is cut to
+/// the 16 bits the opening is answered with, and one that is just that long. Each with
+/// the desktop the bytes read were saved on, desktops that differ from it in width alone
+/// and in height alone, and a usual desktop.
+#[test]
+fn game_prefs_load_prefs_matches_the_original() {
+    const FILE_ANSWERS: [i32; 5] = [0, 1, -1, 0x0001_019c, PREFS_BYTES as i32];
+    let saved_width = i16::from_le_bytes([FIRST_BYTE_READ + 4, FIRST_BYTE_READ + 5]);
+    let saved_height = i16::from_le_bytes([FIRST_BYTE_READ + 6, FIRST_BYTE_READ + 7]);
+    let desktops = [
+        square(0, 0, saved_width, saved_height),
+        square(10, 0, saved_width, saved_height.wrapping_add(1)),
+        square(0, 10, saved_width.wrapping_add(1), saved_height),
+        DESKTOPS[0],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for file_answer in FILE_ANSWERS {
+        for desktop in desktops {
+            oracle_input.extend(file_answer.to_le_bytes());
+            extend_with_edges(&mut oracle_input, desktop);
+            let mut system = quiet_system();
+            system.desktop = desktop;
+            system.files.answer = file_answer;
+            let mut prefs = patterned_prefs();
+            game_prefs_load_prefs(&mut system, &mut prefs);
+            extend_with_prefs(&mut ported_results, &prefs);
+            system.files.extend_with_noted(&mut ported_results);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("GamePrefs_LoadPrefs", &oracle_input, &ported_results);
 }
 
 const RESIZE_AREAS: [[i16; 4]; 6] = [
@@ -3034,6 +3174,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         maximized: None,
         window_size: None,
         memory_locks: 0,
+        files: NotedFileCalls::default(),
     }
 }
 
@@ -3969,6 +4110,7 @@ fn the_ok_clicks_match_the_original() {
                             maximized: None,
                             window_size: None,
                             memory_locks: 0,
+                            files: NotedFileCalls::default(),
                         };
                         let mut screen = EventWindow {
                             running,
@@ -4033,6 +4175,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     maximized: None,
                     window_size: None,
                     memory_locks: 0,
+                    files: NotedFileCalls::default(),
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -4321,6 +4464,7 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
         maximized: None,
         window_size: None,
         memory_locks: 0,
+        files: NotedFileCalls::default(),
     };
     let font = Font {
         handle: 0,
@@ -4942,6 +5086,7 @@ impl DrawnCase {
             maximized: None,
             window_size: None,
             memory_locks: 0,
+            files: NotedFileCalls::default(),
         }
     }
 
@@ -7663,6 +7808,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         maximized: None,
         window_size: None,
         memory_locks: 0,
+        files: NotedFileCalls::default(),
     };
     list_hide_items(&mut system, &list);
 }

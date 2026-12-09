@@ -1389,6 +1389,37 @@ static void run_MainWin_OnSize_cases(void) { run_placement_cases(MainWin_OnSize,
  * case:   the four edges of the desktop (16-bit each)
  * answer: the preferences' bytes afterwards, how many calls were made on the system (one
  *         byte) and the calls */
+extern void answer_file_calls_with(i32 answer);
+extern void write_file_calls_noted(void);
+
+/* Before each case the preferences hold their pattern. The calls on files are the files
+ * group's stand-ins, which fill what is read with bytes counting up from 0xa0.
+ * case:   what the system answers each call on files (32-bit); the four edges of the
+ *         desktop (16-bit each)
+ * answer: the preferences' bytes afterwards; the calls on files as the files group notes
+ *         them; how many other calls were made on the system (one byte) and the calls */
+static void run_GamePrefs_LoadPrefs_cases(void)
+{
+    static GamePrefs prefs;
+    struct {
+        i32 file_answer;
+        i16 desktop[4];
+    } __attribute__((packed)) load_given;
+
+    while (read_exactly(&load_given, sizeof load_given)) {
+        fill_with_pattern(&prefs, sizeof prefs, PREFS_SALT);
+        __builtin_memcpy(given.desktop, load_given.desktop, sizeof given.desktop);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        answer_file_calls_with(load_given.file_answer);
+        GamePrefs_LoadPrefs(&prefs);
+        write_exactly(&prefs, sizeof prefs);
+        write_file_calls_noted();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 static void run_GamePrefs_Default_cases(void)
 {
     static GamePrefs prefs;
@@ -4493,6 +4524,7 @@ const struct oracle_runner window_system_runners[] = {
     { "radioset_init", run_radioset_init_cases },
     { "listbox_get_text_1050_8d5d", run_listbox_get_text_1050_8d5d_cases },
     { "obj_forward_and_count", run_obj_forward_and_count_cases },
+    { "GamePrefs_LoadPrefs", run_GamePrefs_LoadPrefs_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },
