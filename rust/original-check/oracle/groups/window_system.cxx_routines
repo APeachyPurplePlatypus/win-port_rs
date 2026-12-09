@@ -37,3 +37,5 @@ MapWin_DrawCursor
 MapWin_UpdateTerrain
 MapWin_UpdateTerrain_all
 ColonyWin_DrawMarket
+ColChild_Center
+Customize_DrawIt

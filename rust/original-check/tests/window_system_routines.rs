@@ -46,13 +46,13 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::text::TextPool;
 use colonization_rules::window_object::{
-    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, cursor_load,
-    eventwin_set_menu, menu_init, menu_insert_1048_e260, menu_insert_auto, port_release_capture,
-    port_set_capture, set_hpage, set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5,
-    win_clamp_client_size, win_client_height_1048_e5aa, win_client_width_1048_e585,
-    win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
-    win_set_client_size_1060_aecf, win_set_cursor_1038_e30a, ChildWindow, Cursor, DialogWindow,
-    GameWindow, Menu,
+    call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
+    cursor_load, eventwin_set_menu, menu_init, menu_insert_1048_e260, menu_insert_auto,
+    port_release_capture, port_set_capture, set_hpage, set_vpage, track_popup_submenu,
+    track_popup_submenu_1038_e2b5, win_clamp_client_size, win_client_height_1048_e5aa,
+    win_client_width_1048_e585, win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar,
+    win_redraw_menu_bar_1008_d7b3, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
+    ChildWindow, Cursor, DialogWindow, GameWindow, Menu,
 };
 use colonization_rules::window_ref::{EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
@@ -136,6 +136,7 @@ enum SystemCall {
     DrawSpriteShape,
     SetSpriteScale,
     CopyOntoPort,
+    DrawRect,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -518,6 +519,10 @@ impl Drawing for NotingSystem {
     fn copy_to_port(&mut self, from: &Port, onto: &Port, source: &Rect, destination: &Rect) {
         self.note(SystemCall::CopyFromPort, from.window).area = Some(*source);
         self.note(SystemCall::CopyOntoPort, onto.window).area = Some(*destination);
+    }
+
+    fn draw_rect(&mut self, port: &Port, area: &Rect) {
+        self.note(SystemCall::DrawRect, port.window).area = Some(*area);
     }
 
     fn set_sprite_scale(&mut self, numerator: i16, denominator: i16) {
@@ -3930,6 +3935,129 @@ fn colony_win_draw_market_matches_the_original() {
             game.current.colony_requested,
             game.current.colony_record as i16,
         ]
+    });
+}
+
+/// Each choice of boxes that the dialog shows, the first and the last of each family and
+/// ones from the same family twice; the mouse choosing in each family, in none, and in one
+/// the dialog does not have.
+///
+/// Left out: chosen boxes the dialog does not have, which the port refuses.
+#[test]
+fn customize_draw_it_matches_the_original() {
+    const CHOSEN: [[i16; 4]; 4] = [[0, 3, 6, 9], [2, 5, 8, 11], [1, 4, 7, 10], [0, 1, 11, 11]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [first, second, third, fourth] in CHOSEN {
+            for chosen_family in [0i16, 1, 2, 3, -1, 4] {
+                cases.push(DrawnCase {
+                    numbers: [first, second, third, fourth, chosen_family, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("Customize_DrawIt", &cases, |case, game, system| {
+        let [first, second, third, fourth, chosen_family, _] = case.numbers;
+        let inside = case.frame().rect;
+        let boxes: [Rect; CUSTOMIZE_BOX_COUNT] = std::array::from_fn(|number| {
+            let across = 3 * number as i16;
+            let down = 5 * number as i16;
+            Rect {
+                left: inside.left + across,
+                top: inside.top + down,
+                right: inside.right + across,
+                bottom: inside.bottom + down,
+            }
+        });
+        let port = Port {
+            bounds: Rect {
+                left: 1,
+                top: 2,
+                right: case.port_width,
+                bottom: 99,
+            },
+            ..case.port()
+        };
+        let choices = CustomizeChoices {
+            boxes: &boxes,
+            chosen_boxes: &[first, second, third, fourth],
+            chosen_family,
+        };
+        customize_draw_it(
+            game,
+            system,
+            &port,
+            &picture_port_of(case),
+            &case.screen(),
+            &choices,
+        );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "Customize_DrawIt outlines box 12 of the 12")]
+fn a_chosen_box_the_dialog_does_not_have_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let boxes = [case.frame().rect; CUSTOMIZE_BOX_COUNT];
+    let choices = CustomizeChoices {
+        boxes: &boxes,
+        chosen_boxes: &[0, 3, 6, 12],
+        chosen_family: 0,
+    };
+    customize_draw_it(
+        &mut case.game(),
+        &mut case.system(),
+        &case.port(),
+        &picture_port_of(&case),
+        &case.screen(),
+        &choices,
+    );
+}
+
+/// Desktops of the small width and others; ports no larger than the small desktop, wider,
+/// taller and both, on either side of each limit; frames taller than fits, nearly too tall
+/// and shorter, on either side of each limit, at places left of and above nought and not.
+#[test]
+fn col_child_center_matches_the_original() {
+    const FRAME_HEIGHTS: [i16; 6] = [0x1cb, 0x1ca, 0x1c1, 0x1c0, 10, -5];
+    const FRAME_PLACES: [[i16; 2]; 2] = [[13, 29], [-7, -19]];
+    const PORT_SIZES: [[i16; 2]; 5] = [
+        [0x280, 0x1e0],
+        [0x281, 0x1e0],
+        [0x280, 0x1e1],
+        [0x300, 0x200],
+        [0, 0],
+    ];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for desktop_width in [0x280i16, 0x281, 0x27f, 1024] {
+            for [port_width, port_height] in PORT_SIZES {
+                for frame_height in FRAME_HEIGHTS {
+                    for [left, top] in FRAME_PLACES {
+                        cases.push(DrawnCase {
+                            port_width,
+                            inside: [left, top, left + 300, top + frame_height],
+                            numbers: [port_height, desktop_width, 0, 0, 0, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColChild_Center", &cases, |case, _game, system| {
+        let [port_height, desktop_width, ..] = case.numbers;
+        system.desktop = desktop_of_width(desktop_width);
+        let port = Port {
+            height: port_height,
+            ..case.port()
+        };
+        col_child_center(system, &port, &case.screen(), &case.frame());
+        NO_NUMBERS
     });
 }
 
