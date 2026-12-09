@@ -95,11 +95,31 @@ __attribute__((weak)) int MSCloseFile(MSFile *closed)
     return (i16)given.system_answer;
 }
 
+/* Reads served from a script in place of the case: the bytes handed out in turn, and the
+ * number of the read, counted from nought, that fails. */
+static const unsigned char *scripted_bytes;
+static int scripted_failing_read;
+static int scripted_reads;
+static long scripted_position;
+
+static int read_from_script(unsigned char *bytes, long byte_count)
+{
+    int read_number = scripted_reads++;
+
+    if (read_number == scripted_failing_read)
+        return 0;
+    __builtin_memcpy(bytes, scripted_bytes + scripted_position, (unsigned long)byte_count);
+    scripted_position += byte_count;
+    return 1;
+}
+
 __attribute__((weak)) int MSReadFile(MSFile *read, void *into, long byte_count)
 {
     unsigned char *bytes = into;
     long position;
 
+    if (scripted_bytes != 0)
+        return read_from_script(bytes, byte_count);
     note_file_call(READ_FILE, read);
     noted.byte_count = byte_count;
     for (position = 0; position < byte_count; position++)
@@ -136,6 +156,23 @@ void answer_file_calls_with(i32 answer)
     __builtin_memset(&given, 0, sizeof given);
     given.system_answer = answer;
     __builtin_memset(&noted, 0, sizeof noted);
+}
+
+/* For a runner of another group whose routine reads a file in small pieces: serves reads
+ * from `bytes` in turn, the read numbered `failing_read` failing, until it is called with no
+ * bytes. */
+void serve_reads_from(const unsigned char *bytes, int failing_read)
+{
+    scripted_bytes = bytes;
+    scripted_failing_read = failing_read;
+    scripted_reads = 0;
+    scripted_position = 0;
+}
+
+/* For such a runner: how many reads were asked of the script. */
+int scripted_reads_asked(void)
+{
+    return scripted_reads;
 }
 
 /* For such a runner: writes what the calls on files left noted. */
