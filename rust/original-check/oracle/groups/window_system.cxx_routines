@@ -56,6 +56,7 @@ image_button_init_1058_ba40
 image_button_init_1060_645c
 GameWin_Resize
 GamePrefs_LoadPrefs
+GamePrefs_SavePrefs
 DiskFile_ctor
 win_release_1010_eb42
 win_release_1020_ac61

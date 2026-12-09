@@ -57,7 +57,7 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
 use colonization_rules::port_setup::*;
-use colonization_rules::prefs_file::game_prefs_load_prefs;
+use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -267,6 +267,7 @@ struct NotedFileCalls {
     calls_made: u8,
     byte_count: i32,
     name: [u8; FILE_NAME_BYTES],
+    bytes: [u8; FILE_BUFFER_BYTES],
 }
 
 /// Match `oracle/groups/files.c`.
@@ -274,14 +275,21 @@ const FILE_NAME_BYTES: usize = 16;
 const FILE_BUFFER_BYTES: usize = 16;
 const FIRST_BYTE_READ: u8 = 0xa0;
 const OPEN_FILE_CALL: u8 = 1;
+const CREATE_FILE_CALL: u8 = 2;
 const CLOSE_FILE_CALL: u8 = 3;
 const READ_FILE_CALL: u8 = 4;
+const WRITE_FILE_CALL: u8 = 5;
 const FILE_SIZE_CALL: u8 = 7;
 
 impl NotedFileCalls {
     fn note(&mut self, call: u8) {
         self.last_call = call;
         self.calls_made += 1;
+    }
+
+    fn note_name(&mut self, name: &[u8]) {
+        let first_letters = &name[..name.len().min(FILE_NAME_BYTES - 1)];
+        self.name[..first_letters.len()].copy_from_slice(first_letters);
     }
 
     fn extend_with_noted(&self, bytes: &mut Vec<u8>) {
@@ -297,7 +305,7 @@ impl NotedFileCalls {
         bytes.extend(self.byte_count.to_le_bytes());
         bytes.extend(OFFSET.to_le_bytes());
         bytes.extend(self.name);
-        bytes.extend([0; FILE_BUFFER_BYTES]);
+        bytes.extend(self.bytes);
     }
 }
 
@@ -305,14 +313,16 @@ impl NotedFileCalls {
 impl FileSystem for NotingSystem {
     fn open_file(&mut self, name: &[u8], file: &mut DiskFile) -> i16 {
         self.files.note(OPEN_FILE_CALL);
-        let first_letters = &name[..name.len().min(FILE_NAME_BYTES - 1)];
-        self.files.name[..first_letters.len()].copy_from_slice(first_letters);
+        self.files.note_name(name);
         *file = DiskFile::default();
         self.files.answer as i16
     }
 
-    fn create_file(&mut self, _: &[u8], _: &mut DiskFile) -> i16 {
-        panic!("no routine checked here makes a file");
+    fn create_file(&mut self, name: &[u8], file: &mut DiskFile) -> i16 {
+        self.files.note(CREATE_FILE_CALL);
+        self.files.note_name(name);
+        *file = DiskFile::default();
+        self.files.answer as i16
     }
 
     fn close_file(&mut self, file: &mut DiskFile) -> i16 {
@@ -330,8 +340,12 @@ impl FileSystem for NotingSystem {
         self.files.answer as i16
     }
 
-    fn write_file(&mut self, _: &DiskFile, _: &[u8]) -> i16 {
-        panic!("no routine checked here writes a file");
+    fn write_file(&mut self, _: &DiskFile, bytes: &[u8]) -> i16 {
+        self.files.note(WRITE_FILE_CALL);
+        self.files.byte_count = bytes.len() as i32;
+        let first_bytes = &bytes[..bytes.len().min(FILE_BUFFER_BYTES)];
+        self.files.bytes[..first_bytes.len()].copy_from_slice(first_bytes);
+        self.files.answer as i16
     }
 
     fn seek_file(&mut self, _: &DiskFile, _: i32) -> i16 {
@@ -2748,6 +2762,36 @@ fn game_prefs_load_prefs_matches_the_original() {
         }
     }
     assert_matches_original("GamePrefs_LoadPrefs", &oracle_input, &ported_results);
+}
+
+/// Answers for the calls on files: nought, one, all bits set and one that is not nought
+/// only past 16 bits. The file is written and closed whatever the system answers.
+#[test]
+fn game_prefs_save_prefs_matches_the_original() {
+    const FILE_ANSWERS: [i32; 4] = [0, 1, -1, 0x0001_0000];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for file_answer in FILE_ANSWERS {
+        oracle_input.extend(file_answer.to_le_bytes());
+        extend_with_edges(&mut oracle_input, DESKTOPS[0]);
+        let mut system = quiet_system();
+        system.files.answer = file_answer;
+        let mut prefs = patterned_prefs();
+        game_prefs_save_prefs(&mut system, &mut prefs);
+        extend_with_prefs(&mut ported_results, &prefs);
+        system.files.extend_with_noted(&mut ported_results);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("GamePrefs_SavePrefs", &oracle_input, &ported_results);
+}
+
+/// The oracle notes only the first bytes the preferences are saved in; the rest are those
+/// the loader reads back, whose layout its check compares with the original.
+#[test]
+fn saved_prefs_are_read_back_as_they_were() {
+    let prefs = patterned_prefs();
+    assert_eq!(GamePrefs::from_bytes(&prefs.to_bytes()), prefs);
 }
 
 const RESIZE_AREAS: [[i16; 4]; 6] = [

@@ -1,8 +1,8 @@
-//! Reading the preferences from the file they are saved in.
+//! Reading the preferences from the file they are saved in, and saving them there.
 
 use crate::files::{
-    disk_file_dtor, file_msopen_file_1040_a922, msclose_file_1040_a956, msfile_size_1040_aa60,
-    read_file_1040_a84d, DiskFile,
+    disk_file_dtor, file_msopen_file_1040_a922, msclose_file_1040_a956, mscreate_file_1040_aa10,
+    msfile_size_1040_aa60, read_file_1040_a84d, write_file_1040_aa36, DiskFile,
 };
 use crate::host::{FileSystem, WindowSystem};
 use crate::screen_area::{rect_height_1040_aa80, rect_width_1040_a903};
@@ -39,4 +39,15 @@ pub fn game_prefs_load_prefs(host: &mut (impl FileSystem + WindowSystem), prefs:
     // BUG(1995) B68: the preferences are reset again, and the number put back is lost.
     game_prefs_default(host, prefs);
     disk_file_dtor(host, &mut file);
+}
+
+/// The original's `GamePrefs_SavePrefs`: notes that the windows are not laid out as the
+/// game lays them out, and saves the preferences in a new file of their own, whether or
+/// not that file could be made.
+pub fn game_prefs_save_prefs(files: &mut impl FileSystem, prefs: &mut GamePrefs) {
+    let mut file = DiskFile::default();
+    prefs.use_default_layout = 0;
+    mscreate_file_1040_aa10(files, &mut file, PREFS_FILE_NAME);
+    write_file_1040_aa36(files, &file, &prefs.to_bytes());
+    disk_file_dtor(files, &mut file);
 }

@@ -58,6 +58,32 @@ impl GamePrefs {
         slots: [0; SLOT_COUNT],
     };
 
+    /// The bytes the original keeps the preferences in.
+    pub fn to_bytes(&self) -> [u8; PREFS_BYTES] {
+        let mut bytes = [0; PREFS_BYTES];
+        let mut put_number_at = |at: usize, number: i16| {
+            bytes[at..at + 2].copy_from_slice(&number.to_le_bytes());
+        };
+        put_number_at(4, self.desktop_width);
+        put_number_at(6, self.desktop_height);
+        put_number_at(8, self.count);
+        put_number_at(10, self.use_default_layout);
+        for (entry, placement) in self.placements.iter().enumerate() {
+            let at = PLACEMENTS_AT + entry * PLACEMENT_BYTES;
+            put_number_at(at, placement.window);
+            put_number_at(at + 2, placement.area.left);
+            put_number_at(at + 4, placement.area.top);
+            put_number_at(at + 6, placement.area.right);
+            put_number_at(at + 8, placement.area.bottom);
+            put_number_at(at + 10, placement.state);
+        }
+        for (slot, number) in self.slots.iter().enumerate() {
+            put_number_at(SLOTS_AT + slot * 2, *number);
+        }
+        bytes[..4].copy_from_slice(&self.leading_number.to_le_bytes());
+        bytes
+    }
+
     /// The preferences as the original lays them out in its bytes.
     pub fn from_bytes(bytes: &[u8; PREFS_BYTES]) -> GamePrefs {
         let number_at = |at: usize| i16::from_le_bytes([bytes[at], bytes[at + 1]]);

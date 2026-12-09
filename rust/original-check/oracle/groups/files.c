@@ -34,7 +34,7 @@ struct file_case {
 /* The one call on the system a routine makes: which, whether it was handed the case's
  * file, how many calls were made in all (one byte each, with a byte left unused), the
  * count and the offset it was handed (32-bit each; nought where it was handed none), the
- * name it was handed, and the bytes it was handed to write. */
+ * name it was handed, and the first BUFFER_BYTES of the bytes it was handed to write. */
 struct noted_file_call {
     unsigned char call;
     unsigned char on_the_file;
@@ -111,7 +111,8 @@ __attribute__((weak)) int MSWriteFile(MSFile *written, void *from, long byte_cou
 {
     note_file_call(WRITE_FILE, written);
     noted.byte_count = byte_count;
-    __builtin_memcpy(noted.bytes, from, (unsigned long)byte_count);
+    __builtin_memcpy(noted.bytes, from,
+                     (unsigned long)(byte_count < BUFFER_BYTES ? byte_count : BUFFER_BYTES));
     return (i16)given.system_answer;
 }
 
