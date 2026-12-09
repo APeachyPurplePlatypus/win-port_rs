@@ -21,6 +21,9 @@ const BIG_PICTURE_HEIGHT: i16 = 250;
 const BIG_PICTURE_TOP_IN_PICTURE: i16 = -2;
 const BIG_PICTURE_TOP_IN_WINDOW: i16 = 8;
 
+/// What a screen answers when it is asked to close.
+const ANSWER_TO_CLOSING: i16 = 0;
+
 /// What a screen shows while it is closed.
 const NOTHING_SHOWN: i16 = -1;
 
@@ -227,4 +230,34 @@ pub fn europe_win_europe_show_big(
             .wrapping_add(shown_at.top),
     };
     copy_rect_to_screen(host, window_port, screen, Some(&band));
+}
+
+/// The original's `EuropeWin_Close`: shows the menu bar and closes the Europe screen. The
+/// original finds the screen as the window whose event is being handled, and closes
+/// nothing while there is none.
+pub fn europe_win_close(
+    game: &mut Game,
+    system: &mut impl WindowSystem,
+    europe_window: &mut EuropeWindow,
+) -> i16 {
+    system.show_menu_bar();
+    if game.event_window != WindowRef::NONE {
+        europe_win_done(game, system, europe_window);
+    }
+    ANSWER_TO_CLOSING
+}
+
+/// The original's `ColonyWin_Close`: closes the colony screen. The original finds the
+/// screen as the window whose event is being handled, and closes nothing while there is
+/// none.
+pub fn colony_win_close(
+    game: &Game,
+    system: &mut impl WindowSystem,
+    colony_window: &mut ColonyWindow,
+    colony_screen: &Screen,
+) -> i16 {
+    if game.event_window != WindowRef::NONE {
+        colony_win_done(game, system, colony_window, colony_screen);
+    }
+    ANSWER_TO_CLOSING
 }

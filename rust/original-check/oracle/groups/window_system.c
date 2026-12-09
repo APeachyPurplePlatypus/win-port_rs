@@ -67,6 +67,8 @@ enum system_call {
     MOVE_CONTROL,
     SET_WINDOW_MENU,
     SHOW_MENU_BAR,
+    SET_CLIENT_SIZE,
+    SET_WINDOW_CURSOR,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -316,6 +318,19 @@ __attribute__((weak)) void win_set_menu(MSWin *window, unsigned menu_handle)
     note_call(SET_WINDOW_MENU, window)->numbers[0] = menu_handle;
 }
 
+__attribute__((weak)) void win_set_client_size_1078_2059(MSWin *window, int width, int height)
+{
+    struct noted_call *note = note_call(SET_CLIENT_SIZE, window);
+
+    note->numbers[0] = width;
+    note->numbers[1] = height;
+}
+
+__attribute__((weak)) void win_set_cursor_1078_2986(MSWin *window, int cursor_handle)
+{
+    note_call(SET_WINDOW_CURSOR, window)->numbers[0] = cursor_handle;
+}
+
 __attribute__((weak)) void *MSDisposeWindow(MSWin *window)
 {
     note_call(DISPOSE_WINDOW, window);
@@ -560,6 +575,19 @@ static void write_system_answer(long result)
 #define CONTROL_TWO_NUMBERS_RUNNER(routine) \
     GIVING_NOTHING_RUNNER(routine, &control, given.numbers[0], given.numbers[1])
 #define CONTROL_PLACE_RUNNER(routine) CONTROL_TWO_NUMBERS_RUNNER(routine)
+/* As a system case, for a pointer object whose handle is the case's first number. */
+#define WINDOW_CURSOR_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        static CursorClass cursor; \
+\
+        while (read_system_case()) { \
+            fill_with_pattern(&cursor, sizeof cursor, 54); \
+            cursor.hcursor = given.numbers[0]; \
+            routine(THE_WINDOW, &cursor); \
+            write_system_answer(0); \
+        } \
+    }
 /* As a system case, for a scroll bar whose handle is the case's handle; what the routine
  * gives is the place the bar's thumb shows afterwards. */
 #define SCROLL_BAR_PLACE_RUNNER(routine) \
@@ -963,6 +991,56 @@ static void close_europe(void *screen) { EuropeWin_Done(screen); }
 static void close_colony(void *screen) { ColonyWin_Done(screen); }
 static void run_EuropeWin_Done_cases(void) { run_closing_cases(close_europe); }
 static void run_ColonyWin_Done_cases(void) { run_closing_cases(close_colony); }
+
+/* A screen is asked to close, being the window whose event is handled or not.
+ * case:   as a closing case; then whether the screen is the window whose event is
+ *         handled (16-bit)
+ * answer: what the routine gives (16-bit); then as a closing case's answer */
+static void run_close_cases(int (*ask_to_close)(void))
+{
+    static char screen[SCREEN_OBJECT_BYTES];
+    static char screen_before[SCREEN_OBJECT_BYTES];
+    struct {
+        struct closing_case closing;
+        i16 is_event_handled;
+    } __attribute__((packed)) close_given;
+    i16 changed_number;
+    int changed_bytes;
+    int position;
+    int answer;
+
+    while (read_exactly(&close_given, sizeof close_given)) {
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)close_given.closing.main_window;
+        g_europe_screen_open = close_given.closing.europe_open;
+        __builtin_memset(screen, UNTOUCHED_BYTE, sizeof screen);
+        ((DialogWin *)(screen + PORT_DIALOG_BASE))->win = (void *)close_given.closing.window;
+        __builtin_memcpy(screen_before, screen, sizeof screen);
+        g_current_window = close_given.is_event_handled ? screen + PORT_DIALOG_BASE : 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        answer = ask_to_close();
+        changed_bytes = 0;
+        changed_number = 0;
+        for (position = sizeof screen - 1; position >= 0; position--) {
+            if (screen[position] == screen_before[position])
+                continue;
+            changed_bytes++;
+            __builtin_memcpy(&changed_number, screen + position, sizeof changed_number);
+        }
+        write_i16(answer);
+        write_i16(changed_bytes);
+        write_i16(changed_number);
+        write_i16(g_europe_screen_open);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+static int ask_europe_to_close(void) { return EuropeWin_Close(); }
+static int ask_colony_to_close(void) { return ColonyWin_Close(); }
+static void run_EuropeWin_Close_cases(void) { run_close_cases(ask_europe_to_close); }
+static void run_ColonyWin_Close_cases(void) { run_close_cases(ask_colony_to_close); }
 
 __attribute__((weak)) void MSShowMenuBar(void) { note_call(SHOW_MENU_BAR, 0); }
 
@@ -1717,6 +1795,8 @@ POPUP_ANSWERING_RUNNER(Popup_button_y_size)
 POPUP_TEXT_ANSWERING_RUNNER(Popup_button_x_size)
 CONTROL_PLACE_RUNNER(ctl_move)
 SCROLL_BAR_PLACE_RUNNER(MSSetSBValue)
+WINDOW_TWO_NUMBERS_RUNNER(win_set_client_size_1060_aecf)
+WINDOW_CURSOR_RUNNER(win_set_cursor_1038_e30a)
 EVENT_WINDOW_MENU_RUNNER(eventwin_set_menu)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
@@ -1955,6 +2035,8 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_button_x_size", run_Popup_button_x_size_cases },
     { "ctl_move", run_ctl_move_cases },
     { "MSSetSBValue", run_MSSetSBValue_cases },
+    { "win_set_client_size_1060_aecf", run_win_set_client_size_1060_aecf_cases },
+    { "win_set_cursor_1038_e30a", run_win_set_cursor_1038_e30a_cases },
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
@@ -1998,6 +2080,8 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_OnOKClick", run_EuropeWin_OnOKClick_cases },
     { "ColonyWin_OnOKClick", run_ColonyWin_OnOKClick_cases },
     { "EuropeWin_EuropeShowBig", run_EuropeWin_EuropeShowBig_cases },
+    { "EuropeWin_Close", run_EuropeWin_Close_cases },
+    { "ColonyWin_Close", run_ColonyWin_Close_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

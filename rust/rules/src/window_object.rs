@@ -44,6 +44,12 @@ pub struct Menu {
     pub handle: i16,
 }
 
+/// A pointer the mouse can show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cursor {
+    pub handle: i16,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReportWindow {
     pub kind: i16,
@@ -294,4 +300,21 @@ pub fn set_vpage(
     if range_is_at_least(scroll_get_range_ex_1060_ae1d(system, screen), page) {
         window.vertical_page = page;
     }
+}
+
+/// The original's `win_set_client_size_1060_aecf`: resizes a window object's window so
+/// that its inside is of a size.
+pub fn win_set_client_size_1060_aecf(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    width: i16,
+    height: i16,
+) {
+    system.set_client_size(screen.window, width, height);
+}
+
+/// The original's `win_set_cursor_1038_e30a`: has the mouse show a pointer over a window
+/// object's window.
+pub fn win_set_cursor_1038_e30a(system: &mut impl WindowSystem, screen: &Screen, cursor: &Cursor) {
+    system.set_window_cursor(screen.window, cursor.handle);
 }
