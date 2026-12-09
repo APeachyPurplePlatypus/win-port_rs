@@ -60,7 +60,7 @@ use original_check::assert_matches_original;
 
 /// Matches `oracle/groups/window_system.c`.
 const TITLE_BYTES: usize = 16;
-const NOTED_CALLS: usize = 96;
+const NOTED_CALLS: usize = 160;
 const LISTED_WINDOWS: [i16; 8] = [300, 301, 302, 303, 304, 305, 306, 307];
 
 #[derive(Clone, Copy)]
@@ -3831,6 +3831,106 @@ fn a_cargo_line_about_goods_without_a_name_is_refused() {
         -1,
         0,
     );
+}
+
+/// Colonies that exist, the first, a middle and the last; one past those that exist, whose
+/// amounts are drawn while the first colony is current; and no colonies at all. Amounts
+/// that pass a hundred along the strip, that are all above it, below nought, far above the
+/// warehouse, and exact hundreds; warehouses of each level; a custom house that is there
+/// and not, selling none, all and some of the goods; shown at once and not.
+///
+/// Left out: colonies before the first, whose amounts lie outside the colony table, which
+/// the port refuses.
+#[test]
+fn colony_win_draw_market_matches_the_original() {
+    const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+    const COLONY_CUSTOM_HOUSE_BUILDINGS_OFFSET: usize = 134;
+    const COLONY_CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
+    const COLONY_WAREHOUSE_LEVEL_OFFSET: usize = 149;
+    const COLONY_STOCK_OFFSET: usize = 154;
+    const COLONIES: [[i16; 2]; 5] = [[0, 4], [1, 4], [3, 4], [5, 4], [0, 0]];
+    const STOCKS: [[i16; 2]; 5] = [[0, 7], [95, 50], [-30, 3], [100, 100], [32000, 40]];
+    const HOUSES: [[i16; 3]; 5] = [
+        [0, 0, 0],
+        [1, -1, 4],
+        [2, 0xa5a5u16 as i16, 0xfb],
+        [0, -1, 0xfb],
+        [9, 0x5a5a, 0xff],
+    ];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [colony, colony_count] in COLONIES {
+            for shown_at_once in [0, 3] {
+                for [first_stock, stock_step] in STOCKS {
+                    for [warehouse_level, custom_goods, buildings] in HOUSES {
+                        let mut more = [0; 10];
+                        more[..6].copy_from_slice(&[
+                            colony_count,
+                            first_stock,
+                            stock_step,
+                            warehouse_level,
+                            custom_goods,
+                            buildings,
+                        ]);
+                        cases.push(DrawnCase {
+                            numbers: [colony, shown_at_once, 0, 0, 0, 0],
+                            more,
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColonyWin_DrawMarket", &cases, |case, game, system| {
+        let [colony, shown_at_once, ..] = case.numbers;
+        let [colony_count, first_stock, stock_step, warehouse_level, custom_goods, buildings, ..] =
+            case.more;
+        game.header.0[HEADER_COLONY_COUNT_OFFSET..HEADER_COLONY_COUNT_OFFSET + 2]
+            .copy_from_slice(&colony_count.to_le_bytes());
+        let shown = colony as usize;
+        let current = if colony < colony_count { shown } else { 0 };
+        if current != shown {
+            game.colonies[current].0[COLONY_CUSTOM_HOUSE_BUILDINGS_OFFSET] = !buildings as u8;
+            game.colonies[shown].0[COLONY_WAREHOUSE_LEVEL_OFFSET] = (warehouse_level + 1) as u8;
+            game.colonies[shown].0
+                [COLONY_CUSTOM_HOUSE_GOODS_OFFSET..COLONY_CUSTOM_HOUSE_GOODS_OFFSET + 2]
+                .copy_from_slice(&(!custom_goods).to_le_bytes());
+        }
+        for goods in 0..16 {
+            let stock = first_stock + goods as i16 * stock_step;
+            let place = COLONY_STOCK_OFFSET + 2 * goods;
+            game.colonies[shown].0[place..place + 2].copy_from_slice(&stock.to_le_bytes());
+        }
+        game.colonies[shown].0[COLONY_CUSTOM_HOUSE_BUILDINGS_OFFSET] = buildings as u8;
+        game.colonies[current].0[COLONY_WAREHOUSE_LEVEL_OFFSET] = warehouse_level as u8;
+        game.colonies[current].0
+            [COLONY_CUSTOM_HOUSE_GOODS_OFFSET..COLONY_CUSTOM_HOUSE_GOODS_OFFSET + 2]
+            .copy_from_slice(&custom_goods.to_le_bytes());
+
+        let port = case.port();
+        let picture = picture_port_of(case);
+        let frame = case.frame();
+        let colony_screen = ScreenPicture {
+            window_port: &port,
+            picture: &picture,
+            shown_at: &frame.rect,
+        };
+        let window = ColonyWindow { colony };
+        colony_win_draw_market(
+            game,
+            system,
+            &colony_screen,
+            &case.screen(),
+            &window,
+            shown_at_once != 0,
+        );
+        [
+            game.current.colony_requested,
+            game.current.colony_record as i16,
+        ]
+    });
 }
 
 const FOCUS_ROUTINES: [(&str, FocusRoutine); 32] = [
