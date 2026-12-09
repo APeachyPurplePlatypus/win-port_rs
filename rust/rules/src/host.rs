@@ -201,6 +201,10 @@ pub trait Drawing {
     fn draw_rect(&mut self, port: &Port, area: &Rect);
     /// Draws pictures from now on at `numerator` parts in `denominator` of their size.
     fn set_sprite_scale(&mut self, numerator: i16, denominator: i16);
+    /// Lets go of the surface a drawing port has and makes the port anew over an area;
+    /// with no area, or one without width or height, the port is left without a surface.
+    /// Gives 1, or 0 when the system has no surface for the area.
+    fn init_port(&mut self, port: &mut Port, area: Option<&Rect>) -> i16;
 }
 
 /// The player of the music on the game's disc.

@@ -359,7 +359,33 @@ static void run_meek_cases(void)
     }
 }
 
+extern void get_colony_name(int nation, char *out);
+
+#define EUROPEAN_POWERS 4
+
+/* case:   as for text_search: the slot is the nation and the line is how many of its names
+ *         are used
+ * answer: the READER_BUFFER_BYTES bytes the name is given in, which hold a pattern before;
+ *         as for text_search; the field buffer; every byte of the powers' names */
+static void run_get_colony_name_cases(void)
+{
+    char name[READER_BUFFER_BYTES];
+
+    while (read_lines_case()) {
+        fill_with_pattern(g_nation_text, EUROPEAN_POWERS * sizeof(NationText), 17);
+        g_nation_text[lines_given.slot].colony_names_used = lines_given.line;
+        fill_with_pattern(name, sizeof name, 29);
+        __builtin_memset(g_field, 0, READER_BUFFER_BYTES);
+        get_colony_name(lines_given.slot, name);
+        write_exactly(name, sizeof name);
+        write_lines_answer();
+        write_exactly(g_field, READER_BUFFER_BYTES);
+        write_exactly(g_nation_text, EUROPEAN_POWERS * sizeof(NationText));
+    }
+}
+
 const struct oracle_runner system_resources_runners[] = {
+    { "get_colony_name", run_get_colony_name_cases },
     { "meek", run_meek_cases },
     { "text_search", run_text_search_cases },
     { "great", run_great_cases },

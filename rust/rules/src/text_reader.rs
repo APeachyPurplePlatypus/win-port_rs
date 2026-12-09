@@ -84,7 +84,8 @@ impl TextReader {
 
 const TEXT_KIND: ResourceKind = ResourceKind(*b"TEXT");
 const RESOURCE_NAME_BYTES: usize = 0x20;
-const TEXT_OPENED: i16 = 0;
+/// What [`text_open`] gives when it did not fail.
+pub const TEXT_OPENED: i16 = 0;
 
 fn end_of_loaded_text(resource_size: u32) -> usize {
     assert!(

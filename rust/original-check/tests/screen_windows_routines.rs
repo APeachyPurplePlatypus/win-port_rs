@@ -152,6 +152,10 @@ fn area_bytes(area: &Rect) -> impl Iterator<Item = u8> {
 }
 
 impl Drawing for NotedCopies {
+    fn init_port(&mut self, _: &mut Port, _: Option<&Rect>) -> i16 {
+        panic!("no routine checked here makes a drawing port anew");
+    }
+
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
         panic!("no routine checked here copies onto a window");
     }

@@ -4,7 +4,7 @@ use colonization_rules::game::Game;
 use colonization_rules::host::{CdPlayer, SoundPlayer, TickClock};
 use colonization_rules::music::{
     check_music, force_mood, force_music, load_tray, music_by_number, music_set_next_group,
-    play_random_track, set_mood, sound_queue,
+    new_mood, play_random_track, set_mood, sound_queue,
 };
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::sound::sound_play;
@@ -555,6 +555,13 @@ fn check_music_matches_the_original() {
 fn force_mood_matches_the_original() {
     assert_music_routine_matches("force_mood", |game, players, clock, mood| {
         force_mood(game, players, clock, mood)
+    });
+}
+
+#[test]
+fn new_mood_matches_the_original() {
+    assert_music_routine_matches("new_mood", |game, players, clock, mood| {
+        new_mood(game, players, clock, mood)
     });
 }
 

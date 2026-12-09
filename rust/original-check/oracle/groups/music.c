@@ -281,11 +281,14 @@ extern void force_music(int track);
 static void check_music_without_a_number(int unused) { check_music(); }
 
 static void run_check_music_cases(void) { run_music_cases(check_music_without_a_number); }
+extern void new_mood(int mood);
+static void run_new_mood_cases(void) { run_music_cases(new_mood); }
 static void run_force_mood_cases(void) { run_music_cases(force_mood); }
 static void run_force_music_cases(void) { run_music_cases(force_music); }
 
 const struct oracle_runner music_runners[] = {
     { "force_mood", run_force_mood_cases },
+    { "new_mood", run_new_mood_cases },
     { "force_music", run_force_music_cases },
     { "check_music", run_check_music_cases },
     { "sound_play", run_sound_play_cases },

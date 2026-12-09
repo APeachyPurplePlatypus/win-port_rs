@@ -1,11 +1,16 @@
 //! The game's own ways to the system's resources hand over what the original ones do.
 
+use colonization_rules::colony_name::get_colony_name;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::host::Resources;
 use colonization_rules::message_arguments::MessageArguments;
+use colonization_rules::nation::{
+    NationText, NationTextTable, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
+};
 use colonization_rules::system_resources::*;
 use colonization_rules::text_reader::{
     great, meek, text_get, text_item_get, text_open, text_search, TextReader, LOADED_TEXT_BYTES,
+    READER_BUFFER_BYTES,
 };
 use original_check::assert_matches_original;
 use original_check::pattern_byte;
@@ -614,4 +619,107 @@ fn meek_matches_the_original() {
         extend_with_lines_answer(&mut ported_results, &resources, &reader, &arguments);
     }
     assert_matches_original("meek", &oracle_input, &ported_results);
+}
+
+const COLONY_NAMES: &[u8] = b"Jamestown\n Fort_R , x\nEnd@\nA_Name_Longer_Than_23_Letters\n\n@x\n";
+const COLONY_NAMES_WITHOUT_AN_END: &[u8] = b"Quebec\nMontreal";
+const NAME_PATTERN_SALT: usize = 29;
+const NATION_TEXTS_PATTERN_SALT: usize = 17;
+
+fn patterned_nation_texts() -> NationTextTable {
+    let mut nation_texts = [NationText::BLANK; EUROPEAN_NATION_COUNT as usize];
+    for (nation, nation_text) in nation_texts.iter_mut().enumerate() {
+        for (position, byte) in nation_text.0.iter_mut().enumerate() {
+            *byte = pattern_byte(
+                nation * NATION_TEXT_RECORD_BYTES + position,
+                NATION_TEXTS_PATTERN_SALT,
+            );
+        }
+    }
+    nation_texts
+}
+
+/// Each European power with every count of names used from below nought to past the end
+/// of a list: the first name, names with blanks, fields and underscores, a name longer
+/// than 23 letters, a name that ends with the sign that ends the list, an empty line,
+/// and the line that starts with that sign, at which the first name is given whole and
+/// nothing is counted; a list of no bytes; and a list without an
+/// end read up to its last line.
+///
+/// Left out: counts so high that reading the lines leaves the loaded text, which the
+/// port refuses, and counts within one of the greatest 16 bits hold, whose line number
+/// wraps in the original and not in the oracle's wider `int`.
+#[test]
+fn get_colony_name_matches_the_original() {
+    let mut cases = Vec::new();
+    for nation in 0..i16::from(EUROPEAN_NATION_COUNT) {
+        for names_used in -2..=7 {
+            for (size, text) in [(COLONY_NAMES.len() as u32, COLONY_NAMES), (0, b"")] {
+                cases.push(LinesCase {
+                    name: None,
+                    slot: nation,
+                    line: names_used,
+                    size,
+                    text,
+                });
+            }
+        }
+        for names_used in -1..=1 {
+            cases.push(LinesCase {
+                name: None,
+                slot: nation,
+                line: names_used,
+                size: COLONY_NAMES_WITHOUT_AN_END.len() as u32,
+                text: COLONY_NAMES_WITHOUT_AN_END,
+            });
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in cases {
+        oracle_input.extend(case.bytes());
+        let mut resources = case.resources();
+        let mut reader = reader_before_a_case();
+        let arguments = patterned_arguments();
+        let mut nation_texts = patterned_nation_texts();
+        nation_texts[case.slot as usize].set_colony_names_used(case.line);
+        let mut name = [0; READER_BUFFER_BYTES];
+        for (position, byte) in name.iter_mut().enumerate() {
+            *byte = pattern_byte(position, NAME_PATTERN_SALT);
+        }
+        get_colony_name(
+            &mut reader,
+            &mut resources,
+            &mut nation_texts,
+            case.slot,
+            &mut name,
+        );
+        ported_results.extend(name);
+        extend_with_lines_answer(&mut ported_results, &resources, &reader, &arguments);
+        ported_results.extend(reader.field);
+        for nation_text in nation_texts {
+            ported_results.extend(nation_text.0);
+        }
+    }
+    assert_matches_original("get_colony_name", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "get_colony_name would read the colony names of nation 4")]
+fn get_colony_name_refuses_a_nation_without_names() {
+    let case = LinesCase {
+        name: None,
+        slot: 4,
+        line: 0,
+        size: 0,
+        text: b"",
+    };
+    get_colony_name(
+        &mut reader_before_a_case(),
+        &mut case.resources(),
+        &mut patterned_nation_texts(),
+        case.slot,
+        &mut [0; READER_BUFFER_BYTES],
+    );
 }

@@ -41,6 +41,7 @@ pub const TRADE_AMOUNT_OFFSET: usize = 188;
 /// A second count kept in step with the first.
 pub const SOLD_AMOUNT_OFFSET: usize = 252;
 const CONTROL_OFFSET: usize = 49;
+const COLONY_NAMES_USED_OFFSET: usize = 50;
 const COUNTRY_OFFSET: usize = 24;
 const COUNTRY_BYTES: usize = 24;
 
@@ -96,6 +97,19 @@ impl NationText {
 
     pub fn set_control(&mut self, control: NationControl) {
         self.0[CONTROL_OFFSET] = control.0 as u8;
+    }
+
+    /// How many of the names the game suggests for the power's colonies have been used.
+    pub fn colony_names_used(&self) -> i16 {
+        i16::from_le_bytes([
+            self.0[COLONY_NAMES_USED_OFFSET],
+            self.0[COLONY_NAMES_USED_OFFSET + 1],
+        ])
+    }
+
+    pub fn set_colony_names_used(&mut self, names_used: i16) {
+        self.0[COLONY_NAMES_USED_OFFSET..COLONY_NAMES_USED_OFFSET + 2]
+            .copy_from_slice(&names_used.to_le_bytes());
     }
 }
 

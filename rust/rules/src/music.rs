@@ -279,3 +279,18 @@ pub fn force_music(
     }
     check_music(game, host, clock);
 }
+
+/// The original's `new_mood`: changes the group of tunes, and where only the music for
+/// events is on checks the music at once, as [`force_mood`] does.
+pub fn new_mood(
+    game: &mut Game,
+    host: &mut (impl CdPlayer + SoundPlayer),
+    clock: &mut dyn TickClock,
+    mood: i16,
+) {
+    if game.event_music_on != 0 && game.background_music_on == 0 {
+        force_mood(game, host, clock, mood);
+    } else {
+        set_mood(game, mood);
+    }
+}
