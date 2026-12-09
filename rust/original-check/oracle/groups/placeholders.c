@@ -903,6 +903,90 @@ static void run_ColonyWin_DrawButtons_cases(void)
     }
 }
 
+extern void draw_colonists(int unused);
+
+static void run_draw_colonists_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        draw_colonists(numbers[0]);
+        write_truth(1);
+    }
+}
+
+extern void draw_colony_ships(int unused);
+
+static void run_draw_colony_ships_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        draw_colony_ships(numbers[0]);
+        write_truth(1);
+    }
+}
+
+extern void draw_miscellaneous(int unused);
+
+static void run_draw_miscellaneous_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        draw_miscellaneous(numbers[0]);
+        write_truth(1);
+    }
+}
+
+extern void draw_colony_map(int unused);
+
+static void run_draw_colony_map_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        draw_colony_map(numbers[0]);
+        write_truth(1);
+    }
+}
+
+extern void colony_screen(int unused);
+
+static void run_colony_screen_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        colony_screen(numbers[0]);
+        write_truth(1);
+    }
+}
+
+extern void main_screen_refresh(void);
+
+static void run_main_screen_refresh_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        main_screen_refresh();
+        write_truth(1);
+    }
+}
+
+extern void route_draw(void);
+
+static void run_route_draw_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        route_draw();
+        write_truth(1);
+    }
+}
+
 static void run_bottom_box_cases(void)
 {
     i16 numbers[2];
@@ -1019,6 +1103,13 @@ const struct oracle_runner placeholders_runners[] = {
     { "draw_market", run_draw_market_cases },
     { "ColonyWin_DrawButtons", run_ColonyWin_DrawButtons_cases },
     { "MiniWin_ChangeScale", run_MiniWin_ChangeScale_cases },
+    { "draw_colonists", run_draw_colonists_cases },
+    { "draw_colony_ships", run_draw_colony_ships_cases },
+    { "draw_miscellaneous", run_draw_miscellaneous_cases },
+    { "draw_colony_map", run_draw_colony_map_cases },
+    { "colony_screen", run_colony_screen_cases },
+    { "main_screen_refresh", run_main_screen_refresh_cases },
+    { "route_draw", run_route_draw_cases },
 };
 const unsigned placeholders_runner_count =
     sizeof placeholders_runners / sizeof placeholders_runners[0];

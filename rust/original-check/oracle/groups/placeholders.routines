@@ -82,3 +82,10 @@ mode_dispatch
 bottom_box
 draw_market
 ColonyWin_DrawButtons
+draw_colonists
+draw_colony_ships
+draw_miscellaneous
+draw_colony_map
+colony_screen
+main_screen_refresh
+route_draw

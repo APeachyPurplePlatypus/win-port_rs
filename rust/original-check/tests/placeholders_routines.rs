@@ -3,7 +3,8 @@
 
 use colonization_rules::game::Game;
 use colonization_rules::placeholders::{
-    bottom_box, colony_win_draw_buttons, draw_market, empty_1008_1572, empty_1008_4bec,
+    bottom_box, colony_screen, colony_win_draw_buttons, draw_colonists, draw_colony_map,
+    draw_colony_ships, draw_market, draw_miscellaneous, empty_1008_1572, empty_1008_4bec,
     empty_1008_b346, empty_1008_b354, empty_1010_a7b9, empty_1010_bdc0, empty_1010_bdce,
     empty_1010_bddc, empty_1010_bdf8, empty_1010_be06, empty_1010_be14, empty_1010_be22,
     empty_1010_be30, empty_1010_be3e, empty_1010_be5a, empty_1010_be68, empty_1010_be76,
@@ -19,7 +20,8 @@ use colonization_rules::placeholders::{
     empty_1048_3a13, empty_1048_3a21, empty_1048_4ee9, empty_1048_5705, empty_1048_5713,
     empty_1048_5721, empty_1048_572f, empty_1048_5fd7, empty_1048_772d, empty_1048_773b,
     empty_1048_7749, empty_1048_d47d, empty_1050_6f21, empty_1060_08c1, europe_select_unit,
-    mini_win_change_scale, mode_dispatch, move_cursor, scale_pair_by_4,
+    main_screen_refresh, mini_win_change_scale, mode_dispatch, move_cursor, route_draw,
+    scale_pair_by_4,
 };
 use original_check::assert_matches_original;
 
@@ -205,9 +207,13 @@ fn scale_pair_by_4_comes_back() {
 }
 
 #[test]
-fn europe_select_unit_comes_back() {
+fn named_routines_given_nothing_come_back() {
     europe_select_unit();
     assert_original_comes_back("europe_select_unit");
+    main_screen_refresh();
+    assert_original_comes_back("main_screen_refresh");
+    route_draw();
+    assert_original_comes_back("route_draw");
 }
 
 #[test]
@@ -226,6 +232,16 @@ fn routines_given_one_number_come_back() {
     assert_original_comes_back("move_cursor");
     mini_win_change_scale(FIRST_NUMBER);
     assert_original_comes_back("MiniWin_ChangeScale");
+    draw_colonists(FIRST_NUMBER);
+    assert_original_comes_back("draw_colonists");
+    draw_colony_ships(FIRST_NUMBER);
+    assert_original_comes_back("draw_colony_ships");
+    draw_miscellaneous(FIRST_NUMBER);
+    assert_original_comes_back("draw_miscellaneous");
+    draw_colony_map(FIRST_NUMBER);
+    assert_original_comes_back("draw_colony_map");
+    colony_screen(FIRST_NUMBER);
+    assert_original_comes_back("colony_screen");
 }
 
 #[test]
