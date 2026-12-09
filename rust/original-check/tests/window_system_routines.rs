@@ -36,6 +36,7 @@ use colonization_rules::mini_window::{
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
+use colonization_rules::pedia_window::{pedia_win_done, PediaWindowParts};
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
@@ -47,6 +48,7 @@ use colonization_rules::popup_lists::{
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
 };
+use colonization_rules::port_setup::*;
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -155,6 +157,7 @@ enum SystemCall {
     SelectPalette,
     SetEditLimit,
     InitPort,
+    InitPortSized,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -548,6 +551,11 @@ impl Drawing for NotingSystem {
         self.answer as i16
     }
 
+    fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16 {
+        self.note(SystemCall::InitPortSized, port.window).numbers = [width, height, 0];
+        self.answer as i16
+    }
+
     fn copy_to_screen(&mut self, port: &Port, screen: &Screen, source: &Rect, destination: &Rect) {
         self.note(SystemCall::CopyFromPort, port.window).area = Some(*source);
         self.note(SystemCall::CopyOntoScreen, screen.window).area = Some(*destination);
@@ -846,6 +854,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                     system_window: handle,
                     action: Handler::NONE,
                     enabled,
+                    color: 0,
                 },
                 menu: Menu { handle },
                 font: Font { handle, height: 0 },
@@ -2479,6 +2488,167 @@ fn grport_resize_port_matches_the_original() {
     });
 }
 
+/// An encyclopedia that is modal, with flags of one and of more than one bit, and one
+/// that is not, with each answer of the system for a port made anew, and a modal window
+/// beforehand that is the encyclopedia's, another, and none.
+#[test]
+fn pedia_win_done_matches_the_original() {
+    /// Matches `oracle/groups/window_system.c`.
+    const UNTOUCHED_BYTE: i8 = 0x5a;
+    const UNTOUCHED: i16 = 0x5a5a;
+    const OTHER_BYTES_CHANGED: i16 = 0;
+    const MODAL_FLAGS: [i8; 4] = [0, 1, -128, 0x40];
+    const MAIN_WINDOW: u32 = 0x1050_05ca;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, modal) in MODAL_FLAGS.into_iter().enumerate() {
+        for answer in INIT_ANSWERS {
+            for modal_window in [0, 0x1060_4444, WINDOWS[0]] {
+                let window = cycled(&WINDOWS, variant);
+                let surface = cycled(&WINDOWS, variant + 1);
+                let list_surface = cycled(&WINDOWS, variant + 2);
+                let main_window = MAIN_WINDOW;
+                for reference in [window, surface, list_surface, main_window, modal_window] {
+                    oracle_input.extend(reference.to_le_bytes());
+                }
+                oracle_input.extend(modal.to_le_bytes());
+                oracle_input.extend(answer.to_le_bytes());
+
+                let mut system = NotingSystem {
+                    calls: Vec::new(),
+                    answer: u32::from(answer as u16),
+                    letter_width: 0,
+                    desktop: DESKTOPS[0],
+                    pair: (0, 0),
+                    music_time: None,
+                    maximized: None,
+                    window_size: None,
+                };
+                let mut game = Game::blank();
+                game.main_window.window = WindowRef(main_window);
+                game.modal_window = WindowRef(modal_window);
+                let screen = Screen {
+                    window: WindowRef(window),
+                    color_table: FarPointer::NONE,
+                    disabled: 0,
+                };
+                let mut pedia = PediaWindow {
+                    kind: UNTOUCHED,
+                    category: UNTOUCHED,
+                    modal,
+                    initialised: UNTOUCHED_BYTE,
+                };
+                let mut event_window = EventWindow {
+                    running: UNTOUCHED,
+                    ..EventWindow::default()
+                };
+                let event_window_before = event_window;
+                let mut window_port = Port {
+                    window: WindowRef(surface),
+                    ..Port::default()
+                };
+                let mut list_port = Port {
+                    window: WindowRef(list_surface),
+                    ..Port::default()
+                };
+                let ports_before = (window_port, list_port);
+                pedia_win_done(
+                    &mut game,
+                    &mut system,
+                    PediaWindowParts {
+                        window: &mut pedia,
+                        screen: &screen,
+                        event_window: &mut event_window,
+                        window_port: &mut window_port,
+                        list_port: &mut list_port,
+                    },
+                );
+                assert_eq!(pedia.kind, UNTOUCHED);
+                assert_eq!((window_port, list_port), ports_before);
+                assert_eq!(
+                    event_window,
+                    EventWindow {
+                        running: event_window.running,
+                        ..event_window_before
+                    }
+                );
+                ported_results.extend(pedia.category.to_le_bytes());
+                ported_results.extend(pedia.modal.to_le_bytes());
+                ported_results.extend(pedia.initialised.to_le_bytes());
+                ported_results.extend(event_window.running.to_le_bytes());
+                ported_results.extend(game.modal_window.0.to_le_bytes());
+                ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+                ported_results.push(system.calls.len() as u8);
+                let mut noted_bytes = Vec::new();
+                for noted in system.calls.iter().take(NOTED_CALLS) {
+                    extend_with_noted_call(&mut noted_bytes, noted);
+                }
+                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                ported_results.extend(noted_bytes);
+            }
+        }
+    }
+    assert_matches_original("PediaWin_Done", &oracle_input, &ported_results);
+}
+
+type PortSetter = fn(&mut NotingSystem, &mut Port);
+
+const PORT_SETTERS: [(&str, PortSetter); 9] = [
+    ("GRPort_Init_wh_1008_d6e7", grport_init_wh_1008_d6e7),
+    ("GRPort_Init_wh_1010_ee8c", grport_init_wh_1010_ee8c),
+    ("GRPort_Init_wh_1020_af30", grport_init_wh_1020_af30),
+    ("GRPort_Init_wh_1040_b0c8", grport_init_wh_1040_b0c8),
+    ("GRPort_Init_wh_1048_e613", grport_init_wh_1048_e613),
+    ("GRPort_Init_wh_1050_91ea", grport_init_wh_1050_91ea),
+    ("GRPort_Init_wh_1058_c064", grport_init_wh_1058_c064),
+    ("GRPort_Init_wh_1060_65fc", grport_init_wh_1060_65fc),
+    ("GRPort_Init_wh_1060_88c7", grport_init_wh_1060_88c7),
+];
+
+/// Each surface a port may have and each answer of the system, which the routines do not
+/// read: the system is asked for a port of no width and no height, and nothing else
+/// happens.
+#[test]
+fn each_port_is_left_without_a_surface_as_in_the_original() {
+    for (routine, set_port_up) in PORT_SETTERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for surface in WINDOWS {
+            for answer in INIT_ANSWERS {
+                oracle_input.extend(surface.to_le_bytes());
+                oracle_input.extend(answer.to_le_bytes());
+
+                let mut system = NotingSystem {
+                    calls: Vec::new(),
+                    answer: u32::from(answer as u16),
+                    letter_width: 0,
+                    desktop: DESKTOPS[0],
+                    pair: (0, 0),
+                    music_time: None,
+                    maximized: None,
+                    window_size: None,
+                };
+                let mut port = Port {
+                    window: WindowRef(surface),
+                    ..Port::default()
+                };
+                let port_before = port;
+                set_port_up(&mut system, &mut port);
+                ported_results.extend(i16::from(port != port_before).to_le_bytes());
+                ported_results.push(system.calls.len() as u8);
+                let mut noted_bytes = Vec::new();
+                for noted in system.calls.iter().take(NOTED_CALLS) {
+                    extend_with_noted_call(&mut noted_bytes, noted);
+                }
+                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                ported_results.extend(noted_bytes);
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
 /// The routine reads nothing, so one case is all there is. The four bytes that change are
 /// the two numbers the answer gives.
 #[test]
@@ -3878,6 +4048,7 @@ fn pedia_win_draw_title_matches_the_original() {
     assert_drawn_as_the_original("PediaWin_DrawTitle", &cases, |case, game, system| {
         let window = PediaWindow {
             kind: case.numbers[0],
+            ..PediaWindow::default()
         };
         pedia_win_draw_title(game, system, &case.port(), &case.frame(), &window);
         NO_NUMBERS

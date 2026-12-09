@@ -4,9 +4,12 @@
 //! Left out: chains that come back to a control already passed without the id sought
 //! on the way, which neither the original nor the port ever gets to the end of.
 
-use colonization_rules::control::Control;
+use colonization_rules::button_setup::*;
+use colonization_rules::control::{Button, Control};
 use colonization_rules::control_chain::*;
+use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::host::SystemControls;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_object::DialogWindow;
 use colonization_rules::window_ref::WindowRef;
@@ -292,6 +295,187 @@ fn each_control_is_set_up_as_in_the_original() {
                     ported_results.extend(fact.to_le_bytes());
                 }
                 ported_results.extend(control.initial_focus.to_le_bytes());
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// Matches `oracle/groups/control_chain.c`.
+const TITLE_SHOWN: usize = 16;
+const COLOR_BEFORE: i16 = 0x5a5a;
+const ENABLED_BEFORE: i16 = 0x7777;
+const ACTION_BEFORE: Handler = Handler(0x1122_3344);
+
+/// Notes each button the system is asked to make, and answers the handle it was given.
+struct NotingButtonMaker {
+    handle: u16,
+    button_address: FarPointer,
+    calls: i16,
+    last_call: Vec<u8>,
+}
+
+impl SystemControls for NotingButtonMaker {
+    fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16 {
+        self.calls += 1;
+        self.last_call.clear();
+        for number in [
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            i16::from(button == self.button_address),
+            shown,
+        ] {
+            self.last_call.extend(number.to_le_bytes());
+        }
+        let mut title_shown = [0; TITLE_SHOWN];
+        let letters_shown = title.len().min(TITLE_SHOWN - 1);
+        title_shown[..letters_shown].copy_from_slice(&title[..letters_shown]);
+        self.last_call.extend(title_shown);
+        self.handle
+    }
+}
+
+type ButtonSetter =
+    fn(&mut Controls, &mut NotingButtonMaker, ButtonPlace, &mut DialogWindow, &ButtonSetup, i16);
+
+const BUTTON_SETTERS: [(&str, ButtonSetter); 7] = [
+    (
+        "sbutton_init_1010_eeac",
+        |controls, maker, place, window, setup, _| {
+            sbutton_init_1010_eeac(controls, maker, place, window, setup)
+        },
+    ),
+    (
+        "ctl_init_button_1030_e55b",
+        |controls, maker, place, window, setup, _| {
+            ctl_init_button_1030_e55b(controls, maker, place, window, setup)
+        },
+    ),
+    (
+        "ctl_init_button_1048_e831",
+        |controls, maker, place, window, setup, _| {
+            ctl_init_button_1048_e831(controls, maker, place, window, setup)
+        },
+    ),
+    (
+        "ctl_init_button_1050_8ac8",
+        |controls, maker, place, window, setup, _| {
+            ctl_init_button_1050_8ac8(controls, maker, place, window, setup)
+        },
+    ),
+    (
+        "sbutton_init_1058_c11b",
+        |controls, maker, place, window, setup, _| {
+            sbutton_init_1058_c11b(controls, maker, place, window, setup)
+        },
+    ),
+    ("sbutton_init_f20", sbutton_init_f20),
+    ("ctl_init_button_1048_e04d", ctl_init_button_1048_e04d),
+];
+
+/// Every chain with each of its controls set up as a button; ids and areas as for the
+/// controls; colours, handles and titles that differ from case to case: handles with and
+/// without the top bit of 16, and titles of no letters, of one, and longer than the
+/// letters compared.
+#[test]
+fn each_button_is_set_up_as_in_the_original() {
+    const IDS: [i16; 4] = [0, 21, i16::MIN, -1];
+    const AREAS: [Rect; 2] = [
+        Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        Rect {
+            left: -7,
+            top: 12,
+            right: 640,
+            bottom: i16::MAX,
+        },
+    ];
+    const COLORS: [i16; 3] = [0, 0x21, -2];
+    const HANDLES: [u16; 3] = [0x0432, 0, 0x8123];
+    const TITLES: [&[u8]; 4] = [b"~Recruit", b"", b"X", b"A title of many letters"];
+
+    for (routine, set_up) in BUTTON_SETTERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for (variant, chain) in every_chain().into_iter().enumerate() {
+            for number in 0..CONTROL_COUNT as i8 {
+                let mixed = variant + number as usize;
+                let id = IDS[mixed % IDS.len()];
+                let area = AREAS[variant % AREAS.len()];
+                let color = COLORS[mixed % COLORS.len()];
+                let handle = HANDLES[mixed % HANDLES.len()];
+                let title = TITLES[mixed % TITLES.len()];
+                extend_with_chain(&mut oracle_input, &chain);
+                for given in [
+                    i16::from(number),
+                    id,
+                    area.left,
+                    area.top,
+                    area.right,
+                    area.bottom,
+                    color,
+                    handle as i16,
+                ] {
+                    oracle_input.extend(given.to_le_bytes());
+                }
+                let mut title_given = [0; TITLE_SHOWN];
+                let letters_given = title.len().min(TITLE_SHOWN - 1);
+                title_given[..letters_given].copy_from_slice(&title[..letters_given]);
+                oracle_input.extend(title_given);
+
+                let (mut window, mut controls) = window_and_controls(&chain);
+                let mut maker = NotingButtonMaker {
+                    handle,
+                    button_address: address_of(number),
+                    calls: 0,
+                    last_call: Vec::new(),
+                };
+                let mut button = Button {
+                    system_window: 77,
+                    action: ACTION_BEFORE,
+                    enabled: ENABLED_BEFORE,
+                    color: COLOR_BEFORE,
+                };
+                let setup = ButtonSetup {
+                    window: WINDOW_ADDRESS,
+                    id,
+                    area,
+                    title: &title[..letters_given],
+                };
+                let place = ButtonPlace {
+                    address: address_of(number),
+                    button: &mut button,
+                };
+                set_up(&mut controls, &mut maker, place, &mut window, &setup, color);
+
+                extend_with_chain(&mut ported_results, &chain_of(&window, &controls));
+                let control = controls
+                    .get(address_of(number))
+                    .expect("the control set up is kept");
+                assert_eq!(control.system_window, button.system_window);
+                for fact in [
+                    control.kind,
+                    i16::from(control.window == WINDOW_ADDRESS),
+                    control.area.left,
+                    control.area.top,
+                    control.area.right,
+                    control.area.bottom,
+                    control.system_window,
+                ] {
+                    ported_results.extend(fact.to_le_bytes());
+                }
+                ported_results.extend(control.initial_focus.to_le_bytes());
+                ported_results.extend(button.enabled.to_le_bytes());
+                ported_results.extend(button.action.0.to_le_bytes());
+                ported_results.extend(button.color.to_le_bytes());
+                ported_results.extend(maker.calls.to_le_bytes());
+                ported_results.extend(&maker.last_call);
             }
         }
         assert_matches_original(routine, &oracle_input, &ported_results);

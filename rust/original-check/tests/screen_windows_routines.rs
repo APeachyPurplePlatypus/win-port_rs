@@ -156,6 +156,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here makes a drawing port anew");
     }
 
+    fn init_port_sized(&mut self, _: &mut Port, _: i16, _: i16) -> i16 {
+        panic!("no routine checked here makes a drawing port anew");
+    }
+
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
         panic!("no routine checked here copies onto a window");
     }

@@ -205,6 +205,18 @@ pub trait Drawing {
     /// with no area, or one without width or height, the port is left without a surface.
     /// Gives 1, or 0 when the system has no surface for the area.
     fn init_port(&mut self, port: &mut Port, area: Option<&Rect>) -> i16;
+    /// As `init_port` does over an area of a width and a height that starts at the
+    /// origin.
+    fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16;
+}
+
+/// The maker of the controls that the system draws and runs itself.
+pub trait SystemControls {
+    /// Makes a push button over an area of the window that is being set up, for the
+    /// button object the original keeps at `button`, with a title given without the zero
+    /// byte that ends it in the original, shown where `shown` is not nought. Gives the
+    /// handle of the button's own window in the system.
+    fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16;
 }
 
 /// The player of the music on the game's disc.

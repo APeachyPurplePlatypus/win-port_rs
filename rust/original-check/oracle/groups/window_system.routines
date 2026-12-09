@@ -288,6 +288,15 @@ MainWin_OnSize
 GamePrefs_Default
 ColChild_ExtractSprite
 MainWin_MenuReleaseOrders
+GRPort_Init_wh_1008_d6e7
+GRPort_Init_wh_1010_ee8c
+GRPort_Init_wh_1020_af30
+GRPort_Init_wh_1040_b0c8
+GRPort_Init_wh_1048_e613
+GRPort_Init_wh_1050_91ea
+GRPort_Init_wh_1058_c064
+GRPort_Init_wh_1060_65fc
+GRPort_Init_wh_1060_88c7
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit

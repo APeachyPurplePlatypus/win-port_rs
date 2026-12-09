@@ -97,6 +97,7 @@ enum system_call {
     SELECT_PALETTE,
     SET_EDIT_LIMIT,
     INIT_PORT,
+    INIT_PORT_SIZED,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1517,6 +1518,61 @@ __attribute__((weak)) int GRPort_Init(GRPort *port, void *area)
     return (i16)given.system_answer;
 }
 
+/* The system makes a drawing port anew over a width and a height: noted with the surface
+ * the port has, and answered with the case's one answer. The port is left as it is. */
+__attribute__((weak)) int GRPort_Init_wh(void *port, int width, int height)
+{
+    struct noted_call *note = note_call(INIT_PORT_SIZED, ((GRPort *)port)->win);
+
+    note->numbers[0] = width;
+    note->numbers[1] = height;
+    return (i16)given.system_answer;
+}
+
+/* case:   the surface of the drawing port (32-bit) and what the system answers (16-bit)
+ * answer: how many bytes of the port changed (16-bit); how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_port_setup_cases(void (*set_port_up)(void *))
+{
+    struct {
+        far_ref surface;
+        i16 answer;
+    } __attribute__((packed)) setup_given;
+    GRPort port;
+    GRPort port_before;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&setup_given, sizeof setup_given)) {
+        __builtin_memset(&port, UNTOUCHED_BYTE, sizeof port);
+        port.win = (void *)setup_given.surface;
+        port_before = port;
+        given.system_answer = (unsigned short)setup_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        set_port_up(&port);
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof port; position++)
+            changed_bytes += ((char *)&port)[position] != ((char *)&port_before)[position];
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+#define PORT_SETUP_RUNNER(routine) \
+    static void run_##routine##_cases(void) { run_port_setup_cases(routine); }
+
+PORT_SETUP_RUNNER(GRPort_Init_wh_1008_d6e7)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1010_ee8c)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1020_af30)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1040_b0c8)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1048_e613)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1050_91ea)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1058_c064)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1060_65fc)
+PORT_SETUP_RUNNER(GRPort_Init_wh_1060_88c7)
+
 /* The two classes' own ResizePort, which only the C++ compiler builds, under the names it
  * gives them. */
 extern int resize_port_of_game_window(void *game_window, RECT *area)
@@ -1566,6 +1622,85 @@ static void run_resize_port_cases(int (*resize_port)(void *, RECT *))
 
 static void run_GameWin_ResizePort_cases(void) { run_resize_port_cases(resize_port_of_game_window); }
 static void run_GRPort_ResizePort_cases(void) { run_resize_port_cases(resize_port_alone); }
+
+#define GAME_WINDOW_CLASS_TAG 1
+
+/* The one routine the original looks up in a drawing port, which the C port picks by the
+ * tag at the port's start. */
+int resize_port_by_class(GRPort *port, RECT *area) __asm__("_ZN6GRPort10ResizePortEP4RECT");
+__attribute__((weak)) int resize_port_by_class(GRPort *port, RECT *area)
+{
+    if (port->vptr == GAME_WINDOW_CLASS_TAG)
+        return resize_port_of_game_window(port, area);
+    return resize_port_alone(port, area);
+}
+
+/* The C entry to the game window's own ResizePort, which the C port keeps in its glue. */
+__attribute__((weak)) void GameWin_ResizePort(GameWin *game_window, void *area)
+{
+    resize_port_of_game_window(game_window, area);
+}
+
+extern void PediaWin_Done(PediaWin *pedia);
+
+/* case:   the encyclopedia's window, the surfaces of its own drawing port and of its
+ *         list's, the main window and the modal window beforehand (32-bit each); whether
+ *         the encyclopedia is modal (one byte); what the system answers (16-bit)
+ * answer: the group of entries shown (16-bit), whether the window is modal and set up
+ *         (one byte each), whether its modal loop runs (16-bit), the modal window
+ *         (32-bit), how many other bytes of the object changed (16-bit), how many calls
+ *         were made on the system (one byte) and the calls */
+static void run_PediaWin_Done_cases(void)
+{
+    static PediaWin pedia;
+    static PediaWin pedia_before;
+    struct {
+        far_ref window;
+        far_ref surface;
+        far_ref list_surface;
+        far_ref main_window;
+        far_ref modal_window;
+        char modal;
+        i16 answer;
+    } __attribute__((packed)) done_given;
+    EventWin *event_window = (EventWin *)((char *)&pedia + PORT_DIALOG_BASE);
+    EventWin *event_window_before = (EventWin *)((char *)&pedia_before + PORT_DIALOG_BASE);
+    far_ref modal_window;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&done_given, sizeof done_given)) {
+        __builtin_memset(&pedia, UNTOUCHED_BYTE, sizeof pedia);
+        ((GRPort *)&pedia)->win = (void *)done_given.surface;
+        ((GRPort *)pedia.port)->win = (void *)done_given.list_surface;
+        ((GRPort *)pedia.port)->vptr = 0;
+        event_window->win = (void *)done_given.window;
+        pedia.modal = done_given.modal;
+        pedia_before = pedia;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)done_given.main_window;
+        g_modal_win = (EventWin *)done_given.modal_window;
+        given.system_answer = (unsigned short)done_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        PediaWin_Done(&pedia);
+        modal_window = (far_ref)g_modal_win;
+        write_i16(pedia.category);
+        write_exactly(&pedia.modal, 1);
+        write_exactly(&pedia.initialised, 1);
+        write_i16(event_window->running);
+        write_exactly(&modal_window, sizeof modal_window);
+        pedia.category = pedia_before.category;
+        pedia.initialised = pedia_before.initialised;
+        event_window->running = event_window_before->running;
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof pedia; position++)
+            changed_bytes += ((char *)&pedia)[position] != ((char *)&pedia_before)[position];
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
 
 extern void ColChild_ResizeCWin(ColChild *child, int width, int height);
 
@@ -3563,6 +3698,16 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_TimerProc", run_ColonyWin_TimerProc_cases },
     { "GameWin_ResizePort", run_GameWin_ResizePort_cases },
     { "GRPort_ResizePort", run_GRPort_ResizePort_cases },
+    { "PediaWin_Done", run_PediaWin_Done_cases },
+    { "GRPort_Init_wh_1008_d6e7", run_GRPort_Init_wh_1008_d6e7_cases },
+    { "GRPort_Init_wh_1010_ee8c", run_GRPort_Init_wh_1010_ee8c_cases },
+    { "GRPort_Init_wh_1020_af30", run_GRPort_Init_wh_1020_af30_cases },
+    { "GRPort_Init_wh_1040_b0c8", run_GRPort_Init_wh_1040_b0c8_cases },
+    { "GRPort_Init_wh_1048_e613", run_GRPort_Init_wh_1048_e613_cases },
+    { "GRPort_Init_wh_1050_91ea", run_GRPort_Init_wh_1050_91ea_cases },
+    { "GRPort_Init_wh_1058_c064", run_GRPort_Init_wh_1058_c064_cases },
+    { "GRPort_Init_wh_1060_65fc", run_GRPort_Init_wh_1060_65fc_cases },
+    { "GRPort_Init_wh_1060_88c7", run_GRPort_Init_wh_1060_88c7_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

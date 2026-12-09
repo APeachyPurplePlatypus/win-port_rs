@@ -312,6 +312,11 @@ pub fn report_win_ship_report_top(
 pub struct PediaWindow {
     /// Which kind of entry the window lists.
     pub kind: i16,
+    /// Which group of entries the window shows, -1 once it is closed.
+    pub category: i16,
+    /// Not nought where the window was opened to be answered before anything else.
+    pub modal: i8,
+    pub initialised: i8,
 }
 
 /// What each kind of entry is called in the window's title, in the order of the kinds.

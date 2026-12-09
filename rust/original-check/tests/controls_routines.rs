@@ -107,6 +107,7 @@ fn for_each_button_case(mut visit: impl FnMut(Button, Handler)) -> Vec<u8> {
                     system_window: 0,
                     action: Handler(action),
                     enabled,
+                    color: 0,
                 };
                 extend_with_button(&mut oracle_input, &button);
                 oracle_input.extend(given.to_le_bytes());
