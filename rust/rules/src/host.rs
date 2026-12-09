@@ -6,6 +6,7 @@ use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
 use crate::screen_area::Rect;
+use crate::system_resources::{ResourceKind, ResourceRef};
 use crate::window_ref::{Screen, WindowRef};
 
 /// Shows the player one of the game's messages and returns the player's answer.
@@ -165,4 +166,19 @@ pub trait FileSystem {
     fn seek_file(&mut self, file: &DiskFile, offset: i32) -> i16;
     /// How many bytes the file has; 0 for a file that is not open.
     fn file_size(&mut self, file: &DiskFile) -> i32;
+}
+
+/// The resources the system keeps for the game: pictures, texts and tables, each of a
+/// kind and found by a number or a name.
+pub trait Resources {
+    /// Finds and loads the resource of a kind with a number; none where there is no such
+    /// resource.
+    fn resource(&mut self, kind: &ResourceKind, number: i16) -> ResourceRef;
+    /// Finds and loads the resource of a kind with a name; none where there is no such
+    /// resource. The system writes the name as it looks it up into the caller's own bytes.
+    fn named_resource(&mut self, kind: &ResourceKind, name: &mut [u8]) -> ResourceRef;
+    /// Holds a loaded resource in place and says where its bytes are.
+    fn lock_resource(&mut self, resource: ResourceRef) -> FarPointer;
+    fn unlock_resource(&mut self, resource: ResourceRef);
+    fn release_resource(&mut self, resource: ResourceRef);
 }

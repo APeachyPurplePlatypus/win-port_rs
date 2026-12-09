@@ -96,6 +96,7 @@ pub mod settlement;
 pub mod sighting;
 pub mod stack;
 pub mod strategy;
+pub mod system_resources;
 pub mod teaching;
 pub mod terrain;
 pub mod text;
