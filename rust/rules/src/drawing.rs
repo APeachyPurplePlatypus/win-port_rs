@@ -27,6 +27,7 @@ pub struct Fonts {
     /// The fonts of the lines that describe a square: for a small desktop and a large one.
     pub info_small: Font,
     pub info_large: Font,
+    pub tiny: Font,
 }
 
 impl Fonts {
@@ -37,6 +38,7 @@ impl Fonts {
         report: Font::UNLOADED,
         info_small: Font::UNLOADED,
         info_large: Font::UNLOADED,
+        tiny: Font::UNLOADED,
     };
 }
 

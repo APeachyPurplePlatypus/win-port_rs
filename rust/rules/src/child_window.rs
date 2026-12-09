@@ -93,8 +93,8 @@ pub fn map_win_get_zoom(window: &MapWindow) -> i16 {
     window.zoom
 }
 
-const EIGHTHS_AT_NO_ZOOM: i16 = 8;
-const EIGHTHS_IN_A_WHOLE: i16 = 8;
+pub(crate) const EIGHTHS_AT_NO_ZOOM: i16 = 8;
+pub(crate) const EIGHTHS_IN_A_WHOLE: i16 = 8;
 const SQUARE_SIZE_SHIFT: u32 = 5;
 
 /// The original's `MapWin_TileSize`: how many screen dots a map square is across at the

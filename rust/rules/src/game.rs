@@ -15,7 +15,7 @@ use crate::combat_strength::CombatSides;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
 use crate::directions::StepTables;
-use crate::drawing::{Fonts, Sprite};
+use crate::drawing::{Fonts, Port, Sprite};
 use crate::drawn_icons::IconGrid;
 use crate::drawn_square::DrawnSquares;
 use crate::far_pointer::FarPointer;
@@ -347,6 +347,8 @@ pub struct Game {
     /// Not nought while rows of icons are drawn with their counts.
     pub draw_labels: i16,
     pub icon_grid: IconGrid,
+    /// The picture of the map the map window is drawn from.
+    pub map_backdrop: Port,
     pub regions: RegionCensus,
     /// How many of the field steps a colony reaches, by the number `colony_map_status` gives
     /// for it less one.
@@ -507,6 +509,7 @@ impl Game {
             production_row: ProductionRow::default(),
             draw_labels: 0,
             icon_grid: IconGrid { x: 0, y: 0 },
+            map_backdrop: Port::default(),
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],

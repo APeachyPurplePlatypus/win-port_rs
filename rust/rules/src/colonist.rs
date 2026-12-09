@@ -7,7 +7,7 @@ pub const SPECIALTY_RECORD_BYTES: usize = 8;
 pub const SPECIALTY_COUNT: usize = 28;
 
 pub const NAME_OFFSET: usize = 0;
-const EXPERT_NAME_OFFSET: usize = 2;
+pub const EXPERT_NAME_OFFSET: usize = 2;
 pub const SCHOOL_OFFSET: usize = 4;
 
 /// What the game's files say of a speciality: its name, and the school that teaches it.
