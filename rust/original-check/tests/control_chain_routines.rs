@@ -320,6 +320,22 @@ impl SystemControls for NotingButtonMaker {
         panic!("no routine checked here has the system make a scroll bar");
     }
 
+    fn init_region(&mut self, _: &Rect, _: FarPointer) -> u16 {
+        panic!("no routine checked here has the system make a region");
+    }
+
+    fn init_check_box(&mut self, _: &Rect, _: FarPointer, _: &[u8], _: i16) -> u16 {
+        panic!("no routine checked here has the system make a check box");
+    }
+
+    fn init_edit_box(&mut self, _: &Rect, _: FarPointer, _: u32, _: i16) -> u16 {
+        panic!("no routine checked here has the system make an edit box");
+    }
+
+    fn init_list_box(&mut self, _: &Rect, _: FarPointer, _: i16) -> u16 {
+        panic!("no routine checked here has the system make a list box");
+    }
+
     fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16 {
         self.calls += 1;
         self.last_call.clear();

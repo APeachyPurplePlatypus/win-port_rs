@@ -32,8 +32,15 @@ pub struct Button {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CheckBox {
+    pub on_change: Handler,
     pub checked: i16,
     pub enabled: i16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListBox {
+    /// How many lines the list holds.
+    pub count: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,7 +69,11 @@ pub struct RadioSet {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Region {
+    pub on_enter: Handler,
+    pub on_leave: Handler,
     pub on_click: Handler,
+    pub on_press: Handler,
+    pub on_double_click: Handler,
 }
 
 /// The original's `ctl_next_1060_abe3`: the control after this one in its window.

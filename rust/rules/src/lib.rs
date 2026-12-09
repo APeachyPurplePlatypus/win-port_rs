@@ -28,6 +28,7 @@ pub mod construction;
 pub mod control;
 pub mod control_chain;
 pub mod control_look;
+pub mod control_setups;
 pub mod current;
 pub mod custom_house;
 pub mod defeat;

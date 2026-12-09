@@ -133,6 +133,12 @@ pub trait WindowSystem {
     fn keep_cursor(&mut self, window: WindowRef, cursor: i16, now: i16);
     /// Has a window draw with a palette, where the screen draws through one.
     fn select_palette(&mut self, window: WindowRef, palette: u16);
+    /// Sets the text of a control's own window, given without the zero byte that ends
+    /// it in the original.
+    fn set_control_text(&mut self, control_window: i16, text: &[u8]);
+    /// The area a line of text takes in the font of the system's controls, from a place
+    /// on.
+    fn text_row_area(&mut self, text: &[u8], x: i16, y: i16) -> Rect;
     /// Copies the text of a control's own window into `text`, ended by a zero byte.
     fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]);
     /// Sets how many letters an edit box that is a control takes.
@@ -236,6 +242,22 @@ pub trait SystemControls {
     /// object the original keeps at `bar`, in a style of the system's, shown where
     /// `shown` is not nought. Gives the handle of the bar's own window in the system.
     fn init_scroll_bar(&mut self, area: &Rect, bar: FarPointer, style: u32, shown: i16) -> u16;
+    /// Makes a region that takes clicks over an area of the window that is being set up,
+    /// for the region object the original keeps at `region`, and gives its handle.
+    fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16;
+    /// Makes a check box with a text beside it, as `init_button` makes a button.
+    fn init_check_box(
+        &mut self,
+        area: &Rect,
+        check_box: FarPointer,
+        text: &[u8],
+        shown: i16,
+    ) -> u16;
+    /// Makes a box to type in, as `init_scroll_bar` makes a scroll bar.
+    fn init_edit_box(&mut self, area: &Rect, edit_box: FarPointer, style: u32, shown: i16) -> u16;
+    /// Makes a list of lines to pick from, for the list object the original keeps at
+    /// `list_box`, shown where `shown` is not nought, and gives its handle.
+    fn init_list_box(&mut self, area: &Rect, list_box: FarPointer, shown: i16) -> u16;
 }
 
 /// The player of the music on the game's disc.

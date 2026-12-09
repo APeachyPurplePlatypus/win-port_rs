@@ -1,0 +1,246 @@
+//! Setting up a window's regions, check boxes, edit boxes and list boxes.
+
+use crate::control::{CheckBox, ListBox, Region};
+use crate::control_chain::{
+    dlg_control_init_1010_edf9, dlg_control_init_1048_e633, dlg_control_init_1050_9418,
+    dlg_control_init_1060_aa64, ControlSetup, Controls,
+};
+use crate::event_table::Handler;
+use crate::far_pointer::FarPointer;
+use crate::host::{SystemControls, WindowSystem};
+use crate::screen_area::Rect;
+use crate::window_object::DialogWindow;
+use crate::window_ref::WindowRef;
+
+pub const REGION_KIND: i16 = 1;
+pub const CHECK_BOX_KIND: i16 = 2;
+pub const EDIT_BOX_KIND: i16 = 4;
+pub const LIST_BOX_KIND: i16 = 7;
+const SHOWN: i16 = 1;
+const ENABLED: i16 = 1;
+const NOT_CHECKED: i16 = 0;
+const EDIT_BOX_STYLE: u32 = 1;
+
+/// Where a control is set up: the window it joins, and where the original keeps that
+/// window and the control.
+pub struct ControlPlace<'a> {
+    pub window: &'a mut DialogWindow,
+    pub window_address: WindowRef,
+    pub address: FarPointer,
+}
+
+type ControlSetter = fn(&mut Controls, FarPointer, &mut DialogWindow, &ControlSetup);
+
+fn set_up_as(
+    set_up_control: ControlSetter,
+    controls: &mut Controls,
+    place: &mut ControlPlace,
+    kind: i16,
+    id: i16,
+    area: &Rect,
+) {
+    let setup = ControlSetup {
+        window: place.window_address,
+        kind,
+        id,
+        area: *area,
+    };
+    set_up_control(controls, place.address, place.window, &setup);
+}
+
+fn keep_handle(controls: &mut Controls, address: FarPointer, handle: u16) {
+    let mut control = *controls
+        .get(address)
+        .expect("the control was set up just now");
+    control.system_window = handle as i16;
+    controls.keep_at(address, control);
+}
+
+fn set_up_region(
+    set_up_control: ControlSetter,
+    controls: &mut Controls,
+    host: &mut impl SystemControls,
+    mut place: ControlPlace,
+    region: &mut Region,
+    id: i16,
+    area: &Rect,
+) {
+    set_up_as(set_up_control, controls, &mut place, REGION_KIND, id, area);
+    *region = Region {
+        on_enter: Handler::NONE,
+        on_leave: Handler::NONE,
+        on_click: Handler::NONE,
+        on_press: Handler::NONE,
+        on_double_click: Handler::NONE,
+    };
+    let handle = host.init_region(area, place.address);
+    keep_handle(controls, place.address, handle);
+}
+
+/// The original's `sregion_init_1010_e8bc`: sets a region that takes clicks up as a control at the
+/// end of its window's chain, without routines to call, and has the system make it.
+pub fn sregion_init_1010_e8bc(
+    controls: &mut Controls,
+    host: &mut impl SystemControls,
+    place: ControlPlace,
+    region: &mut Region,
+    id: i16,
+    area: &Rect,
+) {
+    set_up_region(
+        dlg_control_init_1010_edf9,
+        controls,
+        host,
+        place,
+        region,
+        id,
+        area,
+    );
+}
+
+/// The original's `sregion_init_1048_dfb0`: sets a region that takes clicks up as a control at the
+/// end of its window's chain, without routines to call, and has the system make it.
+pub fn sregion_init_1048_dfb0(
+    controls: &mut Controls,
+    host: &mut impl SystemControls,
+    place: ControlPlace,
+    region: &mut Region,
+    id: i16,
+    area: &Rect,
+) {
+    set_up_region(
+        dlg_control_init_1048_e633,
+        controls,
+        host,
+        place,
+        region,
+        id,
+        area,
+    );
+}
+
+/// The original's `sregion_init_1050_894a`: sets a region that takes clicks up as a control at the
+/// end of its window's chain, without routines to call, and has the system make it.
+pub fn sregion_init_1050_894a(
+    controls: &mut Controls,
+    host: &mut impl SystemControls,
+    place: ControlPlace,
+    region: &mut Region,
+    id: i16,
+    area: &Rect,
+) {
+    set_up_region(
+        dlg_control_init_1050_9418,
+        controls,
+        host,
+        place,
+        region,
+        id,
+        area,
+    );
+}
+
+/// The original's `checkbox_init`: sets a check box up as a control at the end of its
+/// window's chain, over the area its text takes from `x` and `y` on, without a routine
+/// to call, enabled and not checked, and has the system make it.
+#[allow(clippy::too_many_arguments)]
+pub fn checkbox_init(
+    controls: &mut Controls,
+    host: &mut (impl SystemControls + WindowSystem),
+    mut place: ControlPlace,
+    check_box: &mut CheckBox,
+    id: i16,
+    x: i16,
+    y: i16,
+    text: &[u8],
+) {
+    let area = host.text_row_area(text, x, y);
+    set_up_as(
+        dlg_control_init_1050_9418,
+        controls,
+        &mut place,
+        CHECK_BOX_KIND,
+        id,
+        &area,
+    );
+    check_box.on_change = Handler::NONE;
+    check_box.enabled = ENABLED;
+    check_box.checked = NOT_CHECKED;
+    let handle = host.init_check_box(&area, place.address, text, SHOWN);
+    keep_handle(controls, place.address, handle);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_up_edit_box(
+    controls: &mut Controls,
+    host: &mut (impl SystemControls + WindowSystem),
+    mut place: ControlPlace,
+    id: i16,
+    area: &Rect,
+    text: &[u8],
+    shown: i16,
+) {
+    set_up_as(
+        dlg_control_init_1060_aa64,
+        controls,
+        &mut place,
+        EDIT_BOX_KIND,
+        id,
+        area,
+    );
+    let handle = host.init_edit_box(area, place.address, EDIT_BOX_STYLE, shown);
+    keep_handle(controls, place.address, handle);
+    host.set_control_text(handle as i16, text);
+}
+
+/// The original's `edit_box_init_1060_a95b`: sets an edit box up as a control at the end
+/// of its window's chain, has the system make it, and gives it its text.
+pub fn edit_box_init_1060_a95b(
+    controls: &mut Controls,
+    host: &mut (impl SystemControls + WindowSystem),
+    place: ControlPlace,
+    id: i16,
+    area: &Rect,
+    text: &[u8],
+) {
+    set_up_edit_box(controls, host, place, id, area, text, SHOWN);
+}
+
+/// The original's `edit_box_init_1060_a9bc`: as [`edit_box_init_1060_a95b`], with the
+/// number the system is given for whether to show the box passed in. The original calls
+/// that number a style.
+#[allow(clippy::too_many_arguments)]
+pub fn edit_box_init_1060_a9bc(
+    controls: &mut Controls,
+    host: &mut (impl SystemControls + WindowSystem),
+    place: ControlPlace,
+    id: i16,
+    area: &Rect,
+    text: &[u8],
+    shown: i16,
+) {
+    set_up_edit_box(controls, host, place, id, area, text, shown);
+}
+
+/// The original's `listbox_init`: sets a list box up as a control at the end of its
+/// window's chain, has the system make it, and notes that it holds no lines.
+pub fn listbox_init(
+    controls: &mut Controls,
+    host: &mut impl SystemControls,
+    mut place: ControlPlace,
+    list_box: &mut ListBox,
+    id: i16,
+    area: &Rect,
+) {
+    set_up_as(
+        dlg_control_init_1050_9418,
+        controls,
+        &mut place,
+        LIST_BOX_KIND,
+        id,
+        area,
+    );
+    let handle = host.init_list_box(area, place.address, SHOWN);
+    keep_handle(controls, place.address, handle);
+    list_box.count = 0;
+}

@@ -101,6 +101,12 @@ enum system_call {
     COPY_WINDOW_TEXT,
     INIT_SCROLL_BAR,
     EXTRACT_SPRITE,
+    INIT_REGION,
+    INIT_CHECK_BOX,
+    INIT_EDIT_BOX,
+    INIT_LIST_BOX,
+    SET_CONTROL_TEXT,
+    TEXT_ROW_AREA,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1904,6 +1910,210 @@ static void run_win_hide_1050_6e73_cases(void)
         write_i16(backdrop->shown_half);
         backdrop->shown_half = SHOWN_HALF_BEFORE;
         write_game_window_answer();
+    }
+}
+
+/* The control a case sets up, of whichever kind. */
+static union {
+    DlgControl control;
+    SRegion region;
+    SCheckBox check_box;
+    SEditBox edit_box;
+    SListBox list_box;
+} set_up;
+static DialogWin set_up_window;
+
+static struct noted_call *note_control_made(enum system_call call, RECT *area, void *made_for,
+                                            int shown)
+{
+    struct noted_call *note = note_call(call, 0);
+
+    note_area(note, area);
+    note->numbers[0] = shown;
+    note->numbers[1] = made_for == (void *)&set_up;
+    return note;
+}
+
+/* The system makes a control: noted with the area, whether to show it and whether it is
+ * for the control being set up, and answered with the case's one answer. */
+__attribute__((weak)) unsigned MSInitRegion(RECT *area, void *region)
+{
+    note_control_made(INIT_REGION, area, region, 0);
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) unsigned MSInitCheck(RECT *area, void *check_box, const char *text, int shown)
+{
+    note_text(note_control_made(INIT_CHECK_BOX, area, check_box, shown), text);
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) unsigned create_MSEditBoxClass_window(RECT *area, SEditBox *edit_box,
+                                                            unsigned long style, int shown)
+{
+    note_control_made(INIT_EDIT_BOX, area, edit_box, shown)->long_number = style;
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) unsigned create_MSListBoxClass_window(RECT *area, void *list_box, int shown)
+{
+    note_control_made(INIT_LIST_BOX, area, list_box, shown);
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) void win_send_settext(unsigned handle, void *text)
+{
+    struct noted_call *note = note_call(SET_CONTROL_TEXT, 0);
+
+    note->numbers[0] = handle;
+    note_text(note, text);
+}
+
+#define TEXT_ROW_LETTER_WIDTH 8
+#define TEXT_ROW_HEIGHT 13
+
+/* The area a line of text takes: noted, and each letter is TEXT_ROW_LETTER_WIDTH wide and
+ * the line TEXT_ROW_HEIGHT high. */
+__attribute__((weak)) void text_row_rect(char *text, int x, int y, RECT *area)
+{
+    struct noted_call *note = note_call(TEXT_ROW_AREA, 0);
+    int length = 0;
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note_text(note, text);
+    while (text[length] != 0)
+        length++;
+    area->left = x;
+    area->top = y;
+    area->right = x + TEXT_ROW_LETTER_WIDTH * length;
+    area->bottom = y + TEXT_ROW_HEIGHT;
+}
+
+/* A control set up as the first of a window.
+ * case:   the control's id and the four edges of its area (16-bit each); the handle the
+ *         system answers and one more number (16-bit each); a text, ended by a zero byte,
+ *         in TITLE_BYTES bytes
+ * answer: what the kind of control keeps of its own, written by its runner; whether the
+ *         control is the first of its window and has none after it, its kind, its id,
+ *         whether its window is the one given, its area's four edges, its handle in the
+ *         system (16-bit each), whether it takes the keyboard first (one byte); how many
+ *         calls were made on the system (one byte) and the calls */
+struct control_case {
+    i16 id;
+    RECT area;
+    i16 handle;
+    i16 number;
+    char text[TITLE_BYTES];
+} __attribute__((packed));
+
+static int read_control_case(struct control_case *control_given)
+{
+    if (!read_exactly(control_given, sizeof *control_given))
+        return 0;
+    __builtin_memset(&set_up_window, UNTOUCHED_BYTE, sizeof set_up_window);
+    set_up_window.first_ctl = 0;
+    __builtin_memset(&set_up, UNTOUCHED_BYTE, sizeof set_up);
+    given.system_answer = (unsigned short)control_given->handle;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
+}
+
+static void write_control_answer(void)
+{
+    DlgControl *control = &set_up.control;
+
+    write_i16(set_up_window.first_ctl == control && control->next == 0);
+    write_i16(control->kind);
+    write_i16(control->id);
+    write_i16(control->win == (void *)&set_up_window);
+    write_exactly(&control->rect, sizeof control->rect);
+    write_i16(control->hwnd);
+    write_exactly(&control->initial_focus, 1);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+static void write_routine(intptr_t routine)
+{
+    unsigned int routine_number = (unsigned int)routine;
+
+    write_exactly(&routine_number, sizeof routine_number);
+}
+
+/* answer of its own: the region's five routines (32-bit each) */
+#define REGION_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct control_case control_given; \
+\
+        while (read_control_case(&control_given)) { \
+            routine((void *)&set_up, (void *)&set_up_window, control_given.id, \
+                    &control_given.area); \
+            write_routine(set_up.region.on_enter); \
+            write_routine(set_up.region.on_leave); \
+            write_routine(set_up.region.on_click); \
+            write_routine(set_up.region.on_press); \
+            write_routine(set_up.region.on_dblclk); \
+            write_control_answer(); \
+        } \
+    }
+
+REGION_RUNNER(sregion_init_1010_e8bc)
+REGION_RUNNER(sregion_init_1048_dfb0)
+REGION_RUNNER(sregion_init_1050_894a)
+
+/* case:   the area's left and top are where the text starts
+ * answer of its own: the check box's routine (32-bit), whether it is checked and whether
+ *         it is enabled (16-bit each) */
+static void run_checkbox_init_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        checkbox_init(&set_up.check_box, &set_up_window, control_given.id,
+                      control_given.area.left, control_given.area.top, control_given.text);
+        write_routine(set_up.check_box.on_change);
+        write_i16(set_up.check_box.checked);
+        write_i16(set_up.check_box.enabled);
+        write_control_answer();
+    }
+}
+
+/* answer of its own: nothing */
+static void run_edit_box_init_1060_a95b_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        edit_box_init_1060_a95b(&set_up.edit_box, &set_up_window, control_given.id,
+                                &control_given.area, control_given.text);
+        write_control_answer();
+    }
+}
+
+/* case:   the one more number is what the routine is given last */
+static void run_edit_box_init_1060_a9bc_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        edit_box_init_1060_a9bc(&set_up.edit_box, &set_up_window, control_given.id,
+                                &control_given.area, control_given.text, control_given.number);
+        write_control_answer();
+    }
+}
+
+/* answer of its own: how many lines the list holds (16-bit) */
+static void run_listbox_init_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        listbox_init(&set_up.list_box, &set_up_window, control_given.id, &control_given.area);
+        write_i16(set_up.list_box.count);
+        write_control_answer();
     }
 }
 
@@ -3980,6 +4190,13 @@ const struct oracle_runner window_system_runners[] = {
     { "screen_set_ctable", run_screen_set_ctable_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
+    { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },
+    { "sregion_init_1048_dfb0", run_sregion_init_1048_dfb0_cases },
+    { "sregion_init_1050_894a", run_sregion_init_1050_894a_cases },
+    { "checkbox_init", run_checkbox_init_cases },
+    { "edit_box_init_1060_a95b", run_edit_box_init_1060_a95b_cases },
+    { "edit_box_init_1060_a9bc", run_edit_box_init_1060_a9bc_cases },
+    { "listbox_init", run_listbox_init_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },

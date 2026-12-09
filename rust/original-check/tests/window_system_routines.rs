@@ -6,9 +6,10 @@ use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
-    Button, Control, ScrollBar,
+    Button, CheckBox, Control, ListBox, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
+use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
@@ -167,6 +168,12 @@ enum SystemCall {
     CopyWindowText,
     InitScrollBar,
     ExtractSprite,
+    InitRegion,
+    InitCheckBox,
+    InitEditBox,
+    InitListBox,
+    SetControlText,
+    TextRowArea,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -488,6 +495,22 @@ impl WindowSystem for NotingSystem {
         self.note(SystemCall::SelectPalette, window).numbers[0] = palette as i16;
     }
 
+    fn set_control_text(&mut self, control_window: i16, text: &[u8]) {
+        self.note_text(SystemCall::SetControlText, WindowRef::NONE, text)
+            .numbers[0] = control_window;
+    }
+
+    fn text_row_area(&mut self, text: &[u8], x: i16, y: i16) -> Rect {
+        self.note_text(SystemCall::TextRowArea, WindowRef::NONE, text)
+            .numbers = [x, y, 0];
+        Rect {
+            left: x,
+            top: y,
+            right: x + TEXT_ROW_LETTER_WIDTH * text.len() as i16,
+            bottom: y + TEXT_ROW_HEIGHT,
+        }
+    }
+
     fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]) {
         self.note(SystemCall::CopyWindowText, WindowRef::NONE)
             .numbers[0] = control_window;
@@ -666,9 +689,57 @@ const TEXT_OF_EVERY_CONTROL: &[u8] = b"Typed in\0";
 /// Where the original keeps the scroll bar that is set up; any address does.
 const BAR_ADDRESS: FarPointer = FarPointer(0x1060_3000);
 
+/// Matches `oracle/groups/window_system.c`.
+const TEXT_ROW_LETTER_WIDTH: i16 = 8;
+const TEXT_ROW_HEIGHT: i16 = 13;
+
+impl NotingSystem {
+    fn note_control_made(
+        &mut self,
+        call: SystemCall,
+        area: &Rect,
+        made_for: FarPointer,
+        shown: i16,
+    ) -> &mut NotedCall {
+        let noted = self.note(call, WindowRef::NONE);
+        noted.area = Some(*area);
+        noted.numbers = [shown, i16::from(made_for == BAR_ADDRESS), 0];
+        noted
+    }
+}
+
 impl SystemControls for NotingSystem {
     fn init_button(&mut self, _: &Rect, _: FarPointer, _: &[u8], _: i16) -> u16 {
         panic!("no routine checked here has the system make a button");
+    }
+
+    fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16 {
+        self.note_control_made(SystemCall::InitRegion, area, region, 0);
+        self.answer as u16
+    }
+
+    fn init_check_box(
+        &mut self,
+        area: &Rect,
+        check_box: FarPointer,
+        text: &[u8],
+        shown: i16,
+    ) -> u16 {
+        let first_letters = &text[..text.len().min(TITLE_BYTES - 1)];
+        let noted = self.note_control_made(SystemCall::InitCheckBox, area, check_box, shown);
+        noted.title[..first_letters.len()].copy_from_slice(first_letters);
+        self.answer as u16
+    }
+
+    fn init_edit_box(&mut self, area: &Rect, edit_box: FarPointer, style: u32, shown: i16) -> u16 {
+        self.note_control_made(SystemCall::InitEditBox, area, edit_box, shown)
+            .long_number = style;
+        self.answer as u16
+    }
+
+    fn init_list_box(&mut self, area: &Rect, list_box: FarPointer, shown: i16) -> u16 {
+        self.note_control_made(SystemCall::InitListBox, area, list_box, shown);
+        self.answer as u16
     }
 
     fn init_scroll_bar(&mut self, area: &Rect, bar: FarPointer, style: u32, shown: i16) -> u16 {
@@ -2953,6 +3024,263 @@ fn scrollbar_init_matches_the_original() {
         }
     }
     assert_matches_original("scrollbar_init", &oracle_input, &ported_results);
+}
+
+/// What a case of setting a control up gives.
+#[derive(Clone, Copy)]
+struct ControlCase {
+    id: i16,
+    area: Rect,
+    handle: i16,
+    number: i16,
+    text: &'static [u8],
+}
+
+/// Ids and areas at the ends of what 16 bits hold and between, handles with and without
+/// the top bit, a last number that is nought, one and more, and texts of no letters, of
+/// some, and of as many as are compared.
+///
+/// Left out: areas and texts for which the area of a line of text, which the stand-in
+/// for the system works out from the place and the letters, does not fit 16 bits.
+fn control_cases() -> Vec<ControlCase> {
+    const IDS: [i16; 4] = [0, 21, i16::MIN, -1];
+    const AREAS: [[i16; 4]; 3] = [[0, 0, 0, 0], [-7, 12, 640, i16::MAX], [300, 20, 316, 200]];
+    const HANDLES: [i16; 3] = [0x0432, 0, -0x7edd];
+    const NUMBERS: [i16; 4] = [1, 0, 2, -1];
+    const TEXTS: [&[u8]; 3] = [b"~Autosave", b"", b"Fifteen letters"];
+
+    let mut cases = Vec::new();
+    for (variant, id) in IDS.into_iter().enumerate() {
+        for (shift, [left, top, right, bottom]) in AREAS.into_iter().enumerate() {
+            for number in NUMBERS {
+                let mixed = variant + shift + number as usize % 5;
+                cases.push(ControlCase {
+                    id,
+                    area: Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                    handle: cycled(&HANDLES, mixed),
+                    number,
+                    text: cycled(&TEXTS, mixed),
+                });
+            }
+        }
+    }
+    cases
+}
+
+/// Where the original keeps the window of the control set up; any address does.
+const SET_UP_WINDOW: WindowRef = WindowRef(0x1060_1000);
+
+/// Runs `set_up` for each case on a window without controls, and compares what
+/// `own_bytes` gives of the control's own, the control and the calls with the original's.
+fn assert_control_setup_matches<Own: Default>(
+    routine: &str,
+    set_up: impl Fn(&mut Controls, &mut NotingSystem, ControlPlace, &mut Own, &ControlCase),
+    own_bytes: impl Fn(&Own) -> Vec<u8>,
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in control_cases() {
+        let area = case.area;
+        for number in [
+            case.id,
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            case.handle,
+            case.number,
+        ] {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        let mut text_given = [0; TITLE_BYTES];
+        text_given[..case.text.len()].copy_from_slice(case.text);
+        oracle_input.extend(text_given);
+
+        let mut system = noting_system(u32::from(case.handle as u16));
+        let mut controls = Controls::default();
+        let mut window = DialogWindow::default();
+        let mut own = Own::default();
+        let place = ControlPlace {
+            window: &mut window,
+            window_address: SET_UP_WINDOW,
+            address: BAR_ADDRESS,
+        };
+        set_up(&mut controls, &mut system, place, &mut own, &case);
+
+        ported_results.extend(own_bytes(&own));
+        let control = controls
+            .get(BAR_ADDRESS)
+            .expect("the control set up is kept");
+        let is_alone_in_the_chain =
+            window.first_control == BAR_ADDRESS && control.next == FarPointer::NONE;
+        for fact in [
+            i16::from(is_alone_in_the_chain),
+            control.kind,
+            control.id,
+            i16::from(control.window == SET_UP_WINDOW),
+            control.area.left,
+            control.area.top,
+            control.area.right,
+            control.area.bottom,
+            control.system_window,
+        ] {
+            ported_results.extend(fact.to_le_bytes());
+        }
+        ported_results.extend(control.initial_focus.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+type RegionSetter = fn(&mut Controls, &mut NotingSystem, ControlPlace, &mut Region, i16, &Rect);
+
+/// Every routine of the region starts as a routine that is not nought, so that clearing
+/// each shows.
+#[derive(Clone, Copy)]
+struct RegionBefore(Region);
+
+impl Default for RegionBefore {
+    fn default() -> RegionBefore {
+        const ROUTINE_BEFORE: Handler = Handler(0x5a5a_5a5a);
+        RegionBefore(Region {
+            on_enter: ROUTINE_BEFORE,
+            on_leave: ROUTINE_BEFORE,
+            on_click: ROUTINE_BEFORE,
+            on_press: ROUTINE_BEFORE,
+            on_double_click: ROUTINE_BEFORE,
+        })
+    }
+}
+
+#[test]
+fn each_region_is_set_up_as_in_the_original() {
+    const REGION_SETTERS: [(&str, RegionSetter); 3] = [
+        ("sregion_init_1010_e8bc", sregion_init_1010_e8bc),
+        ("sregion_init_1048_dfb0", sregion_init_1048_dfb0),
+        ("sregion_init_1050_894a", sregion_init_1050_894a),
+    ];
+    for (routine, set_region_up) in REGION_SETTERS {
+        assert_control_setup_matches(
+            routine,
+            |controls, system, place, region: &mut RegionBefore, case| {
+                set_region_up(controls, system, place, &mut region.0, case.id, &case.area)
+            },
+            |region| {
+                let region = region.0;
+                [
+                    region.on_enter,
+                    region.on_leave,
+                    region.on_click,
+                    region.on_press,
+                    region.on_double_click,
+                ]
+                .into_iter()
+                .flat_map(|routine| routine.0.to_le_bytes())
+                .collect()
+            },
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CheckBoxBefore(CheckBox);
+
+impl Default for CheckBoxBefore {
+    fn default() -> CheckBoxBefore {
+        CheckBoxBefore(CheckBox {
+            on_change: Handler(0x5a5a_5a5a),
+            checked: 0x5a5a,
+            enabled: 0x5a5a,
+        })
+    }
+}
+
+#[test]
+fn checkbox_init_matches_the_original() {
+    assert_control_setup_matches(
+        "checkbox_init",
+        |controls, system, place, check_box: &mut CheckBoxBefore, case| {
+            checkbox_init(
+                controls,
+                system,
+                place,
+                &mut check_box.0,
+                case.id,
+                case.area.left,
+                case.area.top,
+                case.text,
+            )
+        },
+        |check_box| {
+            let check_box = check_box.0;
+            let mut bytes = check_box.on_change.0.to_le_bytes().to_vec();
+            bytes.extend(check_box.checked.to_le_bytes());
+            bytes.extend(check_box.enabled.to_le_bytes());
+            bytes
+        },
+    );
+}
+
+#[test]
+fn edit_box_init_1060_a95b_matches_the_original() {
+    assert_control_setup_matches(
+        "edit_box_init_1060_a95b",
+        |controls, system, place, _: &mut (), case| {
+            edit_box_init_1060_a95b(controls, system, place, case.id, &case.area, case.text)
+        },
+        |_| Vec::new(),
+    );
+}
+
+#[test]
+fn edit_box_init_1060_a9bc_matches_the_original() {
+    assert_control_setup_matches(
+        "edit_box_init_1060_a9bc",
+        |controls, system, place, _: &mut (), case| {
+            edit_box_init_1060_a9bc(
+                controls,
+                system,
+                place,
+                case.id,
+                &case.area,
+                case.text,
+                case.number,
+            )
+        },
+        |_| Vec::new(),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct ListBoxBefore(ListBox);
+
+impl Default for ListBoxBefore {
+    fn default() -> ListBoxBefore {
+        ListBoxBefore(ListBox { count: 0x5a5a })
+    }
+}
+
+#[test]
+fn listbox_init_matches_the_original() {
+    assert_control_setup_matches(
+        "listbox_init",
+        |controls, system, place, list_box: &mut ListBoxBefore, case| {
+            listbox_init(
+                controls,
+                system,
+                place,
+                &mut list_box.0,
+                case.id,
+                &case.area,
+            )
+        },
+        |list_box| list_box.0.count.to_le_bytes().to_vec(),
+    );
 }
 
 type PortSetter = fn(&mut NotingSystem, &mut Port);

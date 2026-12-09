@@ -163,7 +163,11 @@ fn for_each_check_box_case(mut visit: impl FnMut(CheckBox, i16)) -> Vec<u8> {
     for checked in NUMBERS {
         for enabled in NUMBERS {
             for given in NUMBERS {
-                let check = CheckBox { checked, enabled };
+                let check = CheckBox {
+                    checked,
+                    enabled,
+                    ..CheckBox::default()
+                };
                 extend_with_check_box(&mut oracle_input, &check);
                 oracle_input.extend(given.to_le_bytes());
                 visit(check, given);
@@ -213,7 +217,10 @@ fn image_button_after(
 }
 
 fn region_after(set_action: fn(&mut Region, Handler), before: Handler, given: Handler) -> Handler {
-    let mut region = Region { on_click: before };
+    let mut region = Region {
+        on_click: before,
+        ..Region::default()
+    };
     set_action(&mut region, given);
     region.on_click
 }
