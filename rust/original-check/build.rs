@@ -38,7 +38,6 @@ fn main() {
         .unwrap_or_else(|error| panic!("could not write {}: {error}", group_table.display()));
 
     let mut sources: Vec<PathBuf> = SHARED_ORACLE_SOURCES.iter().map(PathBuf::from).collect();
-    sources.push(group_table);
     sources.push(repository_root.join(GLOBALS_SOURCE));
     for group_name in &group_names {
         sources.push(Path::new(GROUPS_DIRECTORY).join(format!("{group_name}.c")));
@@ -49,6 +48,8 @@ fn main() {
     for source in &sources {
         println!("cargo:rerun-if-changed={}", source.display());
     }
+    // Written by this script on every run, so it is not among the files that start one.
+    sources.push(group_table);
     for routine in routines_listed_by(&group_names) {
         let original = find_original_routine(&repository_root, &routine);
         println!("cargo:rerun-if-changed={}", original.display());

@@ -13,7 +13,31 @@
 #define NAME_BYTES 12
 #define KIND_BYTES 4
 
-enum resource_call { NO_CALL, GET, FIND, LOCK, UNLOCK, RELEASE };
+enum resource_call { NO_CALL, GET, FIND, LOCK, UNLOCK, RELEASE, ASK_SIZE, COPY_BYTES };
+
+#define MOST_LOGGED_CALLS 8
+#define LOGGED_NAME_BYTES 32
+
+/* Every call on the system in order: which, and the resource or the place it was given;
+ * then the name and the kind a resource was last looked up under, and how many bytes
+ * were last copied. */
+static struct {
+    unsigned char calls_made;
+    unsigned char calls[MOST_LOGGED_CALLS];
+    unsigned int given[MOST_LOGGED_CALLS];
+    char name[LOGGED_NAME_BYTES];
+    char kind[KIND_BYTES];
+    unsigned int bytes_copied;
+} __attribute__((packed)) call_log;
+
+static void log_call(int call, unsigned int given)
+{
+    if (call_log.calls_made < MOST_LOGGED_CALLS) {
+        call_log.calls[call_log.calls_made] = call;
+        call_log.given[call_log.calls_made] = given;
+    }
+    call_log.calls_made++;
+}
 
 /* One call on the system: which, the kind and the number or name it was given, and the
  * resource it was given; what a call is not given is nought. */
@@ -41,6 +65,10 @@ __attribute__((weak)) void *MSGetNamedResource(unsigned char *kind, unsigned cha
 {
     int position;
 
+    log_call(FIND, 0);
+    __builtin_memcpy(call_log.kind, kind, KIND_BYTES);
+    for (position = 0; position < LOGGED_NAME_BYTES - 1 && name[position]; position++)
+        call_log.name[position] = name[position];
     noted.call = FIND;
     __builtin_memcpy(noted.kind, kind, KIND_BYTES);
     __builtin_memcpy(noted.name, name, NAME_BYTES);
@@ -53,15 +81,39 @@ __attribute__((weak)) void *MSGetNamedResource(unsigned char *kind, unsigned cha
 
 static void note_resource(int call, void *resource)
 {
+    log_call(call, (unsigned int)resource);
     noted.call = call;
     noted.resource = (unsigned int)resource;
     noted.calls_made++;
 }
 
+/* Where a case says so, holding a resource in place answers this. */
+static int lock_answer_differs;
+static unsigned int lock_answer;
+
 __attribute__((weak)) void *MSLockResource(void *resource)
 {
     note_resource(LOCK, resource);
-    return (void *)system_answer;
+    return (void *)(lock_answer_differs ? lock_answer : system_answer);
+}
+
+#define RESOURCE_TEXT_BYTES 64
+
+/* The bytes the resource holds and how many of them it says it has. */
+static char resource_text[RESOURCE_TEXT_BYTES];
+static unsigned long resource_bytes;
+
+__attribute__((weak)) unsigned long block_size(void *resource)
+{
+    log_call(ASK_SIZE, (unsigned int)resource);
+    return resource_bytes;
+}
+
+__attribute__((weak)) void MSCopyMem_1068_9424(void *source, void *destination, long count)
+{
+    log_call(COPY_BYTES, (unsigned int)source);
+    call_log.bytes_copied = count;
+    __builtin_memcpy(destination, resource_text, count);
 }
 
 __attribute__((weak)) void MSUnlockResource(void *resource) { note_resource(UNLOCK, resource); }
@@ -139,7 +191,90 @@ SILENT_RUNNER(MSReleaseResource_1010_2d8e)
 SILENT_RUNNER(MSReleaseResource_1040_a9d8)
 SILENT_RUNNER(MSReleaseResource_1050_8e1e)
 
+#define READER_BUFFER_BYTES 80
+#define LOADED_TEXT_SHOWN 96
+#define READ_PLACE_BEFORE 3
+#define FIELD_PLACE_BEFORE 2
+
+extern int text_open(void *unused, char *name);
+
+static void write_field_cursor(void)
+{
+    int is_in_loaded_text = g_text_cursor >= g_text && g_text_cursor < g_text + LOADED_TEXT_SHOWN;
+
+    write_i16(is_in_loaded_text);
+    write_i16((int)(g_text_cursor - (is_in_loaded_text ? g_text : g_text_buf)));
+}
+
+/* Before each case the loaded text holds the letters of the alphabet over and over, ended
+ * at the last byte shown; the line buffer holds "ab,cd"; the next line is read from the
+ * fourth byte of the loaded text and the next field from the third byte of the line.
+ * The kind texts are looked up under holds the letters the program's data gives it.
+ * After the routine fields are read, then a line, then a field.
+ * case:   whether there is a name (one byte) and the name, ended by a zero byte, in
+ *         LOGGED_NAME_BYTES bytes; the resource the system finds, where it says the bytes
+ *         are held, how many bytes the resource says it has (32-bit each); the resource's
+ *         RESOURCE_TEXT_BYTES bytes; how many fields are read first (one byte)
+ * answer: what the routine gives (16-bit); the calls on the system; the first
+ *         LOADED_TEXT_SHOWN bytes of the loaded text; where the next line is read from
+ *         (16-bit) and whether the next field is read from the loaded text and where
+ *         (16-bit each); the field buffer after each of two fields, the second repeated
+ *         where only one is read; the line buffer after a line; where the next line is
+ *         read from and the next field; the field buffer after one more field */
+static void run_text_open_cases(void)
+{
+    struct {
+        unsigned char has_name;
+        char name[LOGGED_NAME_BYTES];
+        unsigned int found;
+        unsigned int held_at;
+        unsigned int bytes;
+        char text[RESOURCE_TEXT_BYTES];
+        unsigned char fields_first;
+    } __attribute__((packed)) open_given;
+    int position;
+    int field;
+
+    while (read_exactly(&open_given, sizeof open_given)) {
+        __builtin_memset(&call_log, 0, sizeof call_log);
+        __builtin_memset(&noted, 0, sizeof noted);
+        system_answer = open_given.found;
+        lock_answer_differs = 1;
+        lock_answer = open_given.held_at;
+        resource_bytes = open_given.bytes;
+        __builtin_memcpy(resource_text, open_given.text, sizeof resource_text);
+        for (position = 0; position < LOADED_TEXT_SHOWN; position++)
+            g_text[position] = 'a' + position % 26;
+        g_text[LOADED_TEXT_SHOWN - 1] = 0;
+        __builtin_memset(g_text_buf, 0, READER_BUFFER_BYTES);
+        __builtin_memcpy(g_text_buf, "ab,cd", 5);
+        __builtin_memset(g_field, 0, READER_BUFFER_BYTES);
+        __builtin_memcpy(g_restype_text_open, "TEXT", sizeof g_restype_text_open);
+        g_text_read_ptr = g_text + READ_PLACE_BEFORE;
+        g_text_cursor = g_text_buf + FIELD_PLACE_BEFORE;
+
+        write_i16(text_open((void *)0x1234, open_given.has_name ? open_given.name : 0));
+        lock_answer_differs = 0;
+        write_exactly(&call_log, sizeof call_log);
+        write_exactly(g_text, LOADED_TEXT_SHOWN);
+        write_i16((int)(g_text_read_ptr - g_text));
+        write_field_cursor();
+        for (field = 0; field < 2; field++) {
+            if (field < open_given.fields_first)
+                text_item_get();
+            write_exactly(g_field, READER_BUFFER_BYTES);
+        }
+        text_get();
+        write_exactly(g_text_buf, READER_BUFFER_BYTES);
+        write_i16((int)(g_text_read_ptr - g_text));
+        write_field_cursor();
+        text_item_get();
+        write_exactly(g_field, READER_BUFFER_BYTES);
+    }
+}
+
 const struct oracle_runner system_resources_runners[] = {
+    { "text_open", run_text_open_cases },
     { "MSGetResource_1010_2d16", run_MSGetResource_1010_2d16_cases },
     { "MSGetResource_1060_8884", run_MSGetResource_1060_8884_cases },
     { "resource_find_1040_a976", run_resource_find_1040_a976_cases },

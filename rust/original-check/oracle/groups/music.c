@@ -67,8 +67,35 @@ static i16 disc_tracks;
 static i16 tracks_played;
 static i16 last_track_played;
 
+#define MOST_PLAYER_CALLS 6
+#define SOUND_NAME_BYTES 16
+
+enum player_call { NO_CALL, CLOSE_CD, COUNT_TRACKS, PLAY_TRACK, PLAY_SOUND };
+
+/* What the game asked of the players of the disc and of sounds, in order. */
+static struct player_call_note {
+    unsigned char call;
+    i16 track;
+    char sound_name[SOUND_NAME_BYTES];
+} __attribute__((packed)) player_calls[MOST_PLAYER_CALLS];
+static i16 player_calls_made;
+
+static struct player_call_note *note_player_call(enum player_call call)
+{
+    static struct player_call_note unkept;
+    struct player_call_note *note =
+        player_calls_made < MOST_PLAYER_CALLS ? &player_calls[player_calls_made] : &unkept;
+
+    player_calls_made++;
+    note->call = call;
+    return note;
+}
+
+static long play_track_answer = 1;
+
 __attribute__((weak)) int MSGetCDTracks(void)
 {
+    note_player_call(COUNT_TRACKS);
     return disc_tracks;
 }
 
@@ -76,7 +103,23 @@ __attribute__((weak)) long MSPlayCDTrack(unsigned char track)
 {
     tracks_played++;
     last_track_played = track;
-    return 1;
+    note_player_call(PLAY_TRACK)->track = track;
+    return play_track_answer;
+}
+
+__attribute__((weak)) void MSCloseCD(void)
+{
+    note_player_call(CLOSE_CD);
+}
+
+__attribute__((weak)) void PlaySnd(void *name)
+{
+    struct player_call_note *note = note_player_call(PLAY_SOUND);
+    const char *letters = name;
+    int position;
+
+    for (position = 0; position < SOUND_NAME_BYTES - 1 && letters[position]; position++)
+        note->sound_name[position] = letters[position];
 }
 
 extern void PlayRandomTrack(void);
@@ -99,6 +142,7 @@ static void run_PlayRandomTrack_cases(void)
         disc_tracks = track_given.tracks;
         g_cd_is_game_disc = track_given.game_disc;
         g_cd_wrong_disc = track_given.other_disc;
+        play_track_answer = 1;
         tracks_played = 0;
         last_track_played = 0;
         PlayRandomTrack();
@@ -110,7 +154,55 @@ static void run_PlayRandomTrack_cases(void)
     }
 }
 
+__attribute__((weak)) int g_sound_music;
+__attribute__((weak)) int g_sound_event_music;
+__attribute__((weak)) int g_sound_effects;
+
+extern void sound_play(unsigned id);
+
+/* case:   generator state (32-bit); what the player answers when asked to play a track
+ *         (32-bit); the sound's number, whether tunes, the music of events and sounds are
+ *         played, the note of the game's disc and of another disc beforehand, and the
+ *         tracks the player counts (16-bit each)
+ * answer: the two notes afterwards and how many calls the players were given (16-bit
+ *         each), the first MOST_PLAYER_CALLS of the calls, generator state afterwards
+ *         (32-bit) */
+static void run_sound_play_cases(void)
+{
+    struct {
+        u32 state;
+        i32 play_answer;
+        u16 number;
+        i16 music;
+        i16 event_music;
+        i16 effects;
+        i16 game_disc;
+        i16 other_disc;
+        i16 tracks;
+    } __attribute__((packed)) sound_given;
+
+    while (read_exactly(&sound_given, sizeof sound_given)) {
+        generator_state = sound_given.state;
+        play_track_answer = sound_given.play_answer;
+        g_sound_music = sound_given.music;
+        g_sound_event_music = sound_given.event_music;
+        g_sound_effects = sound_given.effects;
+        g_cd_is_game_disc = sound_given.game_disc;
+        g_cd_wrong_disc = sound_given.other_disc;
+        disc_tracks = sound_given.tracks;
+        __builtin_memset(player_calls, 0, sizeof player_calls);
+        player_calls_made = 0;
+        sound_play(sound_given.number);
+        write_i16(g_cd_is_game_disc);
+        write_i16(g_cd_wrong_disc);
+        write_i16(player_calls_made);
+        write_exactly(player_calls, sizeof player_calls);
+        write_generator_state();
+    }
+}
+
 const struct oracle_runner music_runners[] = {
+    { "sound_play", run_sound_play_cases },
     { "PlayRandomTrack", run_PlayRandomTrack_cases },
     { "music_set_next_group", run_music_set_next_group_cases },
     { "music_by_number", run_music_by_number_cases },

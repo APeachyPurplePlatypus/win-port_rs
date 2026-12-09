@@ -4,8 +4,17 @@
 //! copied into one shared buffer and tidied there; its fields, separated by commas, are
 //! copied one by one into a second shared buffer.
 
+use crate::far_pointer::FarPointer;
+use crate::host::Resources;
+use crate::system_resources::{
+    mslock_resource_1040_a99c, msrelease_resource_1040_a9d8, msunlock_resource_1040_a9bc,
+    resource_find_1040_a976, ResourceKind, ResourceRef,
+};
 use crate::text::{strings_store, terminated_text, TextPool, TERMINATOR};
 use crate::text_edit::{fileio_purge_all_spaces, stoi};
+
+/// How many bytes the game keeps for the text it has loaded.
+pub const LOADED_TEXT_BYTES: usize = 4096;
 
 /// How many bytes each of the two shared buffers holds.
 pub const READER_BUFFER_BYTES: usize = 80;
@@ -25,8 +34,10 @@ pub struct TextReader {
     pub read_position: usize,
     /// The line last read, ended by a zero byte.
     pub line: [u8; READER_BUFFER_BYTES],
-    /// The place in `line` the next field starts at.
+    /// The place the next field starts at: in `line`, or in `loaded_text` from when a
+    /// text is loaded until its first line is read.
     pub line_cursor: usize,
+    pub reads_fields_from_loaded_text: bool,
     /// The field last read, ended by a zero byte.
     pub field: [u8; READER_BUFFER_BYTES],
 }
@@ -39,6 +50,7 @@ impl TextReader {
             read_position: 0,
             line: [TERMINATOR; READER_BUFFER_BYTES],
             line_cursor: 0,
+            reads_fields_from_loaded_text: false,
             field: [TERMINATOR; READER_BUFFER_BYTES],
         }
     }
@@ -53,14 +65,79 @@ impl TextReader {
         })
     }
 
-    fn line_character(&self, routine: &str) -> u8 {
-        *self.line.get(self.line_cursor).unwrap_or_else(|| {
+    fn field_character(&self, routine: &str) -> u8 {
+        let (source, source_name) = if self.reads_fields_from_loaded_text {
+            (&self.loaded_text[..], "loaded text")
+        } else {
+            (&self.line[..], "line buffer")
+        };
+        *source.get(self.line_cursor).unwrap_or_else(|| {
             panic!(
-                "{routine} would read byte {} of the line buffer of {READER_BUFFER_BYTES} bytes",
-                self.line_cursor
+                "{routine} would read byte {} of the {source_name} of {} bytes",
+                self.line_cursor,
+                source.len()
             )
         })
     }
+}
+
+const TEXT_KIND: ResourceKind = ResourceKind(*b"TEXT");
+const RESOURCE_NAME_BYTES: usize = 0x20;
+const TEXT_OPENED: i16 = 0;
+
+fn end_of_loaded_text(resource_size: u32) -> usize {
+    assert!(
+        (resource_size as usize) < LOADED_TEXT_BYTES,
+        "text_open would end a text of {resource_size} bytes past the {LOADED_TEXT_BYTES} bytes the game keeps for it"
+    );
+    resource_size as usize
+}
+
+/// The original's `text_open`: loads the text the game's resources hold under a name over
+/// the text loaded before, ends it with a zero byte, and has lines and fields read from
+/// its start. What the text loaded before held past the new text's end stays. The answer
+/// is 0 whether the text was loaded or not: with no name, with no such resource, or with
+/// one the system cannot hold in place, nothing is loaded.
+///
+/// The original takes a second value that it does not read, and notes the resource and
+/// the place of its bytes in two globals no routine reads; the port has neither.
+///
+/// Panics for a name that does not fit the 32 bytes the original copies it into, and for
+/// a text that does not fit the bytes the game keeps for the loaded text with its ending.
+pub fn text_open(
+    reader: &mut TextReader,
+    resources: &mut impl Resources,
+    name: Option<&[u8]>,
+) -> i16 {
+    let Some(name) = name else {
+        return TEXT_OPENED;
+    };
+    assert!(
+        name.len() < RESOURCE_NAME_BYTES,
+        "text_open would copy a name of {} letters into {RESOURCE_NAME_BYTES} bytes",
+        name.len()
+    );
+    let mut name_as_looked_up = [TERMINATOR; RESOURCE_NAME_BYTES];
+    name_as_looked_up[..name.len()].copy_from_slice(name);
+    let resource = resource_find_1040_a976(resources, &TEXT_KIND, &mut name_as_looked_up);
+    if resource == ResourceRef::NONE {
+        return TEXT_OPENED;
+    }
+    let place = mslock_resource_1040_a99c(resources, resource);
+    if place == FarPointer::NONE {
+        return TEXT_OPENED;
+    }
+    reader.loaded_text.resize(LOADED_TEXT_BYTES, TERMINATOR);
+    let copied = end_of_loaded_text(resources.resource_size(resource));
+    resources.copy_resource_bytes(place, &mut reader.loaded_text[..copied]);
+    let end = end_of_loaded_text(resources.resource_size(resource));
+    reader.loaded_text[end] = TERMINATOR;
+    reader.read_position = 0;
+    reader.line_cursor = 0;
+    reader.reads_fields_from_loaded_text = true;
+    msunlock_resource_1040_a9bc(resources, resource);
+    msrelease_resource_1040_a9d8(resources, resource);
+    TEXT_OPENED
 }
 
 /// The original's `text_get`: reads the next line of the loaded text into the line buffer,
@@ -87,6 +164,7 @@ pub fn text_get(reader: &mut TextReader) -> &[u8] {
     }
     reader.line[length] = TERMINATOR;
     reader.read_position += 1;
+    reader.reads_fields_from_loaded_text = false;
 
     fileio_purge_all_spaces(&mut reader.line);
     let tidied_length = terminated_text(&reader.line, 0, ROUTINE).len();
@@ -109,7 +187,7 @@ pub fn text_item_get(reader: &mut TextReader) -> &[u8] {
 
     let mut length = 0;
     loop {
-        let character = reader.line_character(ROUTINE);
+        let character = reader.field_character(ROUTINE);
         if character == TERMINATOR {
             break;
         }
@@ -163,5 +241,6 @@ pub fn text_item_string(reader: &mut TextReader, pool: &mut TextPool) -> i16 {
 
 /// The original's `text_buf_seek_end`: leaves no field of the line to be read.
 pub fn text_buf_seek_end(reader: &mut TextReader) {
+    reader.reads_fields_from_loaded_text = false;
     reader.line_cursor = terminated_text(&reader.line, 0, "text_buf_seek_end").len();
 }

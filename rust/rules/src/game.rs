@@ -300,6 +300,14 @@ pub struct Game {
     /// Whether the player has sent the closing pictures away.
     pub is_closing_dismissed: bool,
     pub is_game_disc_in_drive: bool,
+    /// Not nought while the colony screen writes counts over its stacks of pictures.
+    pub show_icon_counts: u8,
+    /// Not nought while tunes are played from the disc.
+    pub background_music_on: i16,
+    /// Not nought while the music of the game's events is played.
+    pub event_music_on: i16,
+    /// Not nought while sounds are played.
+    pub sound_effects_on: i16,
     /// Not nought while the button that blinks on the colony screen is shown.
     pub colony_control_visible: i16,
     /// For each order on the orders menu, not nought while the order may be given.
@@ -483,6 +491,10 @@ impl Game {
             is_about_done: false,
             is_closing_dismissed: false,
             is_game_disc_in_drive: false,
+            show_icon_counts: 0,
+            background_music_on: 0,
+            event_music_on: 0,
+            sound_effects_on: 0,
             colony_control_visible: 0,
             order_flags: [0; ORDER_COUNT],
             prefs: GamePrefs::EMPTY,
