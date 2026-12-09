@@ -14,9 +14,11 @@ use colonization_rules::control::{
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
+use colonization_rules::directions::StepTables;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
+use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
@@ -32,10 +34,13 @@ use colonization_rules::host::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
+use colonization_rules::map::MapSize;
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
 };
+use colonization_rules::map_planes::MapPlanes;
+use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
@@ -5221,14 +5226,44 @@ fn assert_drawn_as_the_original(
     cases: &[DrawnCase],
     draw: impl Fn(&DrawnCase, &mut Game, &mut NotingSystem) -> [i16; 2],
 ) {
+    assert_drawn_with_more_as_the_original(routine, cases, draw, |_| Vec::new());
+}
+
+/// A case of a routine whose runner reads more after the drawn case.
+trait DrawnCaseWithMore {
+    fn drawn(&self) -> &DrawnCase;
+    fn more_input(&self) -> Vec<u8>;
+}
+
+impl DrawnCaseWithMore for DrawnCase {
+    fn drawn(&self) -> &DrawnCase {
+        self
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        Vec::new()
+    }
+}
+
+/// As [`assert_drawn_as_the_original`], for a runner that reads more after each case and
+/// writes more of the game's state before what was drawn.
+fn assert_drawn_with_more_as_the_original<Case: DrawnCaseWithMore>(
+    routine: &str,
+    cases: &[Case],
+    draw: impl Fn(&Case, &mut Game, &mut NotingSystem) -> [i16; 2],
+    more_answer: impl Fn(&Game) -> Vec<u8>,
+) {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     for case in cases {
-        oracle_input.extend(case.bytes());
+        let drawn = case.drawn();
+        oracle_input.extend(drawn.bytes());
+        oracle_input.extend(case.more_input());
 
-        let mut game = case.game();
-        let mut system = case.system();
+        let mut game = drawn.game();
+        let mut system = drawn.system();
         let numbers = draw(case, &mut game, &mut system);
+        ported_results.extend(more_answer(&game));
         assert!(
             system.calls.len() <= NOTED_CALLS,
             "a case of {routine} makes {} calls, more than are compared",
@@ -7980,6 +8015,7 @@ fn set_up_drawn_map_square(case: &DrawnCase, game: &mut Game) {
         square_across,
         square_down,
         overlay_position: SQUARE_SEAMS_START,
+        ..MapDrawing::default()
     };
 }
 
@@ -8115,6 +8151,225 @@ fn an_overlay_past_the_last_is_refused() {
     game.seam_block = Some(seams);
     game.map_drawing.overlay_position = SQUARE_SEAMS_START;
     draw_tile_with_overlays(&game, &mut case.system(), 0);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const DRAWN_MAP_COLUMNS: i16 = 6;
+const DRAWN_MAP_ROWS: i16 = 6;
+const DRAWN_MAP_SQUARES: usize = (DRAWN_MAP_COLUMNS * DRAWN_MAP_ROWS) as usize;
+const RESOURCE_KINDS: i16 = 14;
+const COMPASS_COLUMN_STEPS: [i8; 9] = [0, 1, 1, 1, 0, -1, -1, -1, 0];
+const COMPASS_ROW_STEPS: [i8; 9] = [-1, -1, 0, 1, 1, 1, 0, -1, 0];
+const SIDE_COLUMN_STEPS: [i8; 5] = [0, 0, -1, 1, 0];
+const SIDE_ROW_STEPS: [i8; 5] = [-1, 1, 0, 0, 0];
+
+/// A square of a small map drawn, with the map's planes of terrain, features, continents and
+/// sites.
+struct MapSquareCase {
+    drawn: DrawnCase,
+    planes: [[u8; DRAWN_MAP_SQUARES]; 4],
+}
+
+impl DrawnCaseWithMore for MapSquareCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        self.planes.concat()
+    }
+}
+
+struct MapDice(u32);
+
+impl MapDice {
+    fn roll(&mut self, sides: u32) -> u32 {
+        self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (self.0 >> 16) % sides
+    }
+
+    fn one_in(&mut self, sides: u32) -> bool {
+        self.roll(sides) == 0
+    }
+
+    /// Water as many times in ten as asked; the kinds stop at sea lane, as the ground
+    /// pictures do.
+    fn terrain(&mut self, water_in_ten: u32) -> u8 {
+        const OCEAN: u8 = 25;
+        const SEA_LANE: u8 = 26;
+        const HIGH_GROUND: u8 = 0x20;
+        const RIVER: u8 = 0x40;
+        const MOUNTAINS_OR_MAJOR_RIVER: u8 = 0x80;
+
+        let kind = if self.roll(10) < water_in_ten {
+            self.pick(&[OCEAN, SEA_LANE])
+        } else {
+            self.roll(25) as u8
+        };
+        let mut terrain = kind;
+        for (flag, sides) in [(HIGH_GROUND, 4), (RIVER, 3), (MOUNTAINS_OR_MAJOR_RIVER, 2)] {
+            if self.one_in(sides) {
+                terrain |= flag;
+            }
+        }
+        terrain
+    }
+
+    fn pick<T: Copy>(&mut self, choices: &[T]) -> T {
+        choices[self.roll(choices.len() as u32) as usize]
+    }
+}
+
+/// Most maps are two fifths water, so that coasts of every shape are found; the rest are
+/// open sea. Most have roads everywhere; the rest have few, so that a road can stand alone.
+fn map_square_case(dice: &mut MapDice, number: usize) -> MapSquareCase {
+    const ROAD_OR_SETTLEMENT: u8 = 0x0a;
+
+    let water_in_ten = dice.pick(&[4, 4, 9]);
+    let has_few_roads = dice.one_in(3);
+    let terrain = std::array::from_fn(|_| dice.terrain(water_in_ten));
+    let features = std::array::from_fn(|_| {
+        let feature = dice.roll(256) as u8;
+        if has_few_roads && !dice.one_in(8) {
+            feature & !ROAD_OR_SETTLEMENT
+        } else {
+            feature
+        }
+    });
+    let continents = std::array::from_fn(|_| {
+        let nation = dice.pick(&[0x0f, 0x0f, 0x00, 0x03, 0x0a]);
+        (nation << 4) | dice.roll(16) as u8
+    });
+    let sites = std::array::from_fn(|_| dice.roll(256) as u8);
+    let [shift_across, shift_down, across, down] = MAP_SQUARE_PLACES[number % 4];
+    let window = drawn_windows()[number / 4 % 2];
+    let is_on_border = i16::from(dice.one_in(10));
+    let map_mode = dice.pick(&[0, 0, 0, 1, 2, 3]);
+    let seen_mask = dice.pick(&[0, 0, 0x01, 0x10, 0x80]);
+    let scenery_seed = dice.pick(&[0, 1, 0x1234, -7, i16::MAX]);
+    let column = 1 + dice.roll(4) as i16;
+    let row = 1 + dice.roll(4) as i16;
+    let overlays: [i16; 4] = std::array::from_fn(|_| {
+        if dice.one_in(3) {
+            dice.roll(0x2c) as i16
+        } else {
+            -1
+        }
+    });
+    let square_size = dice.pick(&[16, 15, 32, 600, -9]);
+    let mut more = [0; 10];
+    more[..4].copy_from_slice(&[seen_mask, scenery_seed, column, row]);
+    more[4..8].copy_from_slice(&overlays);
+    more[8] = square_size;
+    more[9] = dice.pick(&[16, 15, 33, 600, -9]);
+    MapSquareCase {
+        drawn: DrawnCase {
+            numbers: [
+                is_on_border,
+                shift_across,
+                shift_down,
+                across,
+                down,
+                map_mode,
+            ],
+            more,
+            ..window
+        },
+        planes: [terrain, features, continents, sites],
+    }
+}
+
+fn set_up_drawn_map(case: &MapSquareCase, game: &mut Game) {
+    let drawn = &case.drawn;
+    set_up_drawn_map_square(drawn, game);
+    let [plane_of_terrain, features, continents, sites] = case.planes.map(|plane| plane.to_vec());
+    game.map_size = MapSize {
+        width: DRAWN_MAP_COLUMNS,
+        height: DRAWN_MAP_ROWS,
+    };
+    game.map = MapPlanes {
+        terrain: plane_of_terrain,
+        features,
+        continents,
+        sites,
+    };
+    game.terrain_bonuses = std::array::from_fn(|terrain| terrain as i16 % RESOURCE_KINDS);
+    game.steps = StepTables {
+        column_steps: COMPASS_COLUMN_STEPS,
+        row_steps: COMPASS_ROW_STEPS,
+        side_column_steps: SIDE_COLUMN_STEPS,
+        side_row_steps: SIDE_ROW_STEPS,
+        ..StepTables::BLANK
+    };
+    game.map_mode = drawn.numbers[5];
+    let [seen_mask, scenery_seed, column, row, ..] = drawn.more;
+    game.scenery_seed = scenery_seed;
+    let position = (row * DRAWN_MAP_COLUMNS + column) as usize;
+    game.drawn_squares = DrawnSquares {
+        region_terrain_position: position,
+        region_feature_position: position,
+        region_site_position: position,
+        region_seen_mask: seen_mask as u8,
+        ..DrawnSquares::default()
+    };
+    game.map_drawing.square_column = column;
+    game.map_drawing.square_row = row;
+    game.view.square_width = drawn.more[8];
+    game.view.square_height = drawn.more[9];
+    let mut seams = vec![0; SEAM_BYTES];
+    for (overlay, number) in drawn.more[4..8].iter().enumerate() {
+        seams[SQUARE_SEAMS_START + overlay] = *number as u8;
+    }
+    game.seam_block = Some(seams);
+}
+
+fn drawn_square_state(game: &Game) -> Vec<u8> {
+    let squares = &game.drawn_squares;
+    let around = &squares.region_surroundings;
+    let mut state = vec![
+        squares.region_feature,
+        squares.region_site,
+        around.terrain,
+        around.terrain_class,
+        around.land_neighbours,
+        around.land_mask,
+    ];
+    state.extend(around.corner_bits);
+    state.push(game.map_drawing.picture_shift_across);
+    state.push(game.map_drawing.picture_shift_down);
+    state
+}
+
+/// Squares of small maps of every kind of terrain, with and without high ground, rivers,
+/// plowing, roads, settlements, resources and rumours, seen and unseen, in each map mode.
+#[test]
+fn map_draw_square_matches_the_original() {
+    const CASES: usize = 1500;
+
+    let mut dice = MapDice(0x5eed);
+    let cases: Vec<MapSquareCase> = (0..CASES)
+        .map(|number| map_square_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original(
+        "map_draw_square",
+        &cases,
+        |case, game, system| {
+            set_up_drawn_map(case, game);
+            map_draw_square(game, system, case.drawn.numbers[0] != 0);
+            NO_NUMBERS
+        },
+        drawn_square_state,
+    );
+}
+
+#[test]
+#[should_panic(expected = "map_draw_square reads byte 36 of a map plane that holds 36")]
+fn a_square_past_the_map_is_refused() {
+    let case = map_square_case(&mut MapDice(1), 0);
+    let mut game = case.drawn.game();
+    set_up_drawn_map(&case, &mut game);
+    game.drawn_squares.region_feature_position = DRAWN_MAP_SQUARES;
+    map_draw_square(&mut game, &mut case.drawn.system(), false);
 }
 
 /// Matches `oracle/groups/window_system.c`.

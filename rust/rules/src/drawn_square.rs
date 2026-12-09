@@ -45,6 +45,9 @@ pub struct DrawnSquares {
     pub region_terrain_position: usize,
     pub region_feature_position: usize,
     pub region_site_position: usize,
+    /// The feature and site bytes of the square the region maker is on.
+    pub region_feature: u8,
+    pub region_site: u8,
     /// The bit of the site plane that marks a square the viewing nation has seen, or zero
     /// when everything is shown.
     pub region_seen_mask: u8,
@@ -247,12 +250,27 @@ const SIDE_AFTER_CORNER: u8 = 1;
 
 /// A step's row decides whether the neighbour is a row up or down; how far the step's
 /// table says it goes is not used.
-fn offset_of_step(game: &Game, direction: usize) -> i32 {
+fn offset_of_step(game: &Game, column_step: i8, row_step: i8) -> i32 {
     let row = game.map_size.width;
-    let row_step = game.steps.row_steps[direction];
     let rows_up = if row_step < 0 { row.wrapping_neg() } else { 0 };
     let rows_down = if row_step > 0 { row } else { 0 };
-    i32::from(game.steps.column_steps[direction]) + i32::from(rows_up) + i32::from(rows_down)
+    i32::from(column_step) + i32::from(rows_up) + i32::from(rows_down)
+}
+
+/// The terrain byte of the square one step from the one the region maker is on, read as
+/// the scans of the coast read their neighbours.
+pub(crate) fn terrain_a_step_from_region_square(
+    game: &Game,
+    column_step: i8,
+    row_step: i8,
+    routine: &str,
+) -> u8 {
+    byte_beside(
+        &game.map.terrain,
+        game.drawn_squares.region_terrain_position,
+        offset_of_step(game, column_step, row_step),
+        routine,
+    )
 }
 
 /// Forests and open land count as the open land of their band.
@@ -295,7 +313,11 @@ fn surroundings_of(
         ..Surroundings::default()
     };
     for direction in 0..DIRECTION_COUNT {
-        let offset = offset_of_step(game, direction);
+        let offset = offset_of_step(
+            game,
+            game.steps.column_steps[direction],
+            game.steps.row_steps[direction],
+        );
         let neighbour = byte_beside(&game.map.terrain, position, offset, routine);
         let terrain = terrain_within_band(neighbour);
         let class = class_of_terrain(game, terrain);

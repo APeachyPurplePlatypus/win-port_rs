@@ -43,6 +43,9 @@ pub struct MapDrawing {
     /// Where the square is on the port.
     pub square_across: i16,
     pub square_down: i16,
+    /// Which square of the map it is.
+    pub square_column: i16,
+    pub square_row: i16,
     /// Where the square's overlay numbers are in the seam block.
     pub overlay_position: usize,
 }
@@ -79,6 +82,23 @@ fn draw_on_square(game: &Game, host: &mut impl Drawing, picture: &Sprite) {
         &drawing.port,
         drawing.picture_across(),
         drawing.picture_down(),
+    );
+}
+
+/// Draws a picture of terrain where the map square being drawn goes, not moved within it.
+pub(crate) fn draw_terrain_picture_unmoved(
+    game: &Game,
+    host: &mut impl Drawing,
+    kind: usize,
+    routine: &str,
+) {
+    let picture = picture_in(&game.map_art.terrain, kind, routine, "terrain");
+    let drawing = &game.map_drawing;
+    host.draw_sprite(
+        picture,
+        &drawing.port,
+        drawing.square_across,
+        drawing.square_down,
     );
 }
 

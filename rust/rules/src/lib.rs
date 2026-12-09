@@ -78,6 +78,7 @@ pub mod map_file;
 pub mod map_making;
 pub mod map_pictures;
 pub mod map_planes;
+pub mod map_square;
 pub mod map_view;
 pub mod map_window;
 pub mod market;

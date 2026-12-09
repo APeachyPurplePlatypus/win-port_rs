@@ -3703,6 +3703,90 @@ static void run_draw_tile_with_overlays_cases(void)
     run_drawn_cases(draw_draw_tile_with_overlays);
 }
 
+/* map_draw_square
+ * Each case is followed by a map DRAWN_MAP_COLUMNS squares wide and DRAWN_MAP_ROWS high: its
+ * planes of terrain, features, continents and sites, a byte for each square. Every kind of
+ * terrain has the bonus resource of its number modulo RESOURCE_KINDS. The eight directions go
+ * round from north, and the four sides are north, south, west and east.
+ * numbers: whether the square is on the map's border; then as for the other squares drawn;
+ *          the map mode.
+ * more: the seen bit; the scenery seed; the square's column and row; its four overlays; the
+ *       width and height of a square on the map.
+ * Written before what is drawn: the square's feature, site, terrain and class bytes, the land
+ * around it as the scan of its coast leaves it, and how far pictures are moved across and
+ * down. */
+#define DRAWN_MAP_COLUMNS 6
+#define DRAWN_MAP_ROWS 6
+#define DRAWN_MAP_SQUARES (DRAWN_MAP_COLUMNS * DRAWN_MAP_ROWS)
+#define DRAWN_MAP_PLANES 4
+#define TERRAIN_KINDS 32
+#define RESOURCE_KINDS 14
+#define COMPASS_STEPS 9
+#define SIDE_STEPS 5
+
+static unsigned char drawn_map[DRAWN_MAP_PLANES][DRAWN_MAP_SQUARES];
+static const signed char compass_columns[COMPASS_STEPS] = {0, 1, 1, 1, 0, -1, -1, -1, 0};
+static const signed char compass_rows[COMPASS_STEPS] = {-1, -1, 0, 1, 1, 1, 0, -1, 0};
+static const signed char side_columns[SIDE_STEPS] = {0, 0, -1, 1, 0};
+static const signed char side_rows[SIDE_STEPS] = {-1, 1, 0, 0, 0};
+
+static void set_up_drawn_map(void)
+{
+    int terrain;
+    int position;
+
+    read_exactly(drawn_map, sizeof drawn_map);
+    g_map_size.w = DRAWN_MAP_COLUMNS;
+    g_map_size.h = DRAWN_MAP_ROWS;
+    g_plane0 = drawn_map[0];
+    g_plane1 = drawn_map[1];
+    g_plane2 = drawn_map[2];
+    g_plane3 = drawn_map[3];
+    for (terrain = 0; terrain < TERRAIN_KINDS; terrain++)
+        g_terrain_bonus[terrain] = terrain % RESOURCE_KINDS;
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    __builtin_memcpy(g_ortho_dx, side_columns, SIDE_STEPS);
+    __builtin_memcpy(g_ortho_dy, side_rows, SIDE_STEPS);
+    g_map_mode = drawn.numbers[5];
+    g_draw_mask = (unsigned char)drawn.more[0];
+    g_scenery_seed = drawn.more[1];
+    g_draw_x = drawn.more[2];
+    g_draw_y = drawn.more[3];
+    position = g_draw_y * DRAWN_MAP_COLUMNS + g_draw_x;
+    g_draw_map_loc = drawn_map[0] + position;
+    g_draw_feature_loc = drawn_map[1] + position;
+    g_draw_site_loc = drawn_map[3] + position;
+    g_tile_w = drawn.more[8];
+    g_tile_h = drawn.more[9];
+    g_sq_feature = g_sq_site = g_sq_terrain = g_sq_class = 0;
+    g_sq_land_neighbours = g_sq_land_mask = 0;
+    __builtin_memset(g_sq_corner_bits, 0, 4);
+}
+
+static void draw_map_draw_square(void)
+{
+    int overlay;
+
+    set_up_drawn_map_square();
+    set_up_drawn_map();
+    __builtin_memset(seams_of_the_square, 0, sizeof seams_of_the_square);
+    for (overlay = 0; overlay < SQUARE_OVERLAYS; overlay++)
+        seams_of_the_square[SQUARE_SEAMS_START + overlay] = (unsigned char)drawn.more[4 + overlay];
+    g_draw_pix = seams_of_the_square + SQUARE_SEAMS_START;
+    map_draw_square(drawn.numbers[0]);
+    write_exactly(&g_sq_feature, 1);
+    write_exactly(&g_sq_site, 1);
+    write_exactly(&g_sq_terrain, 1);
+    write_exactly(&g_sq_class, 1);
+    write_exactly(&g_sq_land_neighbours, 1);
+    write_exactly(&g_sq_land_mask, 1);
+    write_exactly(g_sq_corner_bits, 4);
+    write_exactly(&g_icon_dx, 1);
+    write_exactly(&g_icon_dy, 1);
+}
+static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
+
 /* ColonyWin_build_list_add
  * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
  * each building is named by the stored text of its number and each unit type by the one
@@ -4752,6 +4836,7 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_terrain_sprite", run_draw_terrain_sprite_cases },
     { "draw_neighbor_sprite", run_draw_neighbor_sprite_cases },
     { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
+    { "map_draw_square", run_map_draw_square_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

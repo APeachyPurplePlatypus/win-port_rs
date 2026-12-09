@@ -1931,12 +1931,14 @@ fn step_tables() -> [StepTables; 2] {
             row_steps: NEIGHBOUR_ROWS,
             field_column_steps: RING_COLUMNS,
             field_row_steps: RING_ROWS,
+            ..StepTables::BLANK
         },
         StepTables {
             column_steps: [1, 1, 0, -1, 0, 2, -1, 0, 1],
             row_steps: [0, 0, 0, 1, -3, 0, 1, 1, 1],
             field_column_steps: std::array::from_fn(|field| (field % 3) as i8 - 1),
             field_row_steps: std::array::from_fn(|field| (field % 5) as i8 - 2),
+            ..StepTables::BLANK
         },
     ]
 }
