@@ -30,3 +30,5 @@ ColonyWin_Done
 EuropeWin_OnOKClick
 ColonyWin_OnOKClick
 EuropeWin_EuropeShowBig
+EuropeWin_Close
+ColonyWin_Close

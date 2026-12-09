@@ -207,6 +207,8 @@ Popup_button_y_size
 Popup_button_x_size
 ctl_move
 MSSetSBValue
+win_set_client_size_1060_aecf
+win_set_cursor_1038_e30a
 eventwin_set_menu
 Popup_item_y_size
 Popup_item

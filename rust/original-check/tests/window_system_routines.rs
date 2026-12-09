@@ -33,12 +33,13 @@ use colonization_rules::popup_lists::{
 };
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
-    colony_win_done, colony_win_on_okclick, europe_win_done, europe_win_europe_show_big,
-    europe_win_on_okclick, ColonyWindow, EuropeWindow,
+    colony_win_close, colony_win_done, colony_win_on_okclick, europe_win_close, europe_win_done,
+    europe_win_europe_show_big, europe_win_on_okclick, ColonyWindow, EuropeWindow,
 };
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, eventwin_set_menu,
-    set_hpage, set_vpage, ChildWindow, DialogWindow, GameWindow, Menu,
+    set_hpage, set_vpage, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a, ChildWindow,
+    Cursor, DialogWindow, GameWindow, Menu,
 };
 use colonization_rules::window_ref::{EventWindow, Screen, WindowRef};
 use colonization_rules::window_system::*;
@@ -99,6 +100,8 @@ enum SystemCall {
     MoveControl,
     SetWindowMenu,
     ShowMenuBar,
+    SetClientSize,
+    SetWindowCursor,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -378,6 +381,14 @@ impl WindowSystem for NotingSystem {
 
     fn show_menu_bar(&mut self) {
         self.note(SystemCall::ShowMenuBar, WindowRef::NONE);
+    }
+
+    fn set_client_size(&mut self, window: WindowRef, width: i16, height: i16) {
+        self.note(SystemCall::SetClientSize, window).numbers = [width, height, 0];
+    }
+
+    fn set_window_cursor(&mut self, window: WindowRef, cursor: i16) {
+        self.note(SystemCall::SetWindowCursor, window).numbers[0] = cursor;
     }
 }
 
@@ -1463,6 +1474,97 @@ fn the_closing_screens_match_the_original() {
     }
 }
 
+/// Asks a screen to close; gives the routine's answer and what the screen shows afterwards.
+type CloseRoutine = fn(&mut Game, &mut NotingSystem, &Screen) -> (i16, i16);
+
+fn ask_europe_to_close(game: &mut Game, system: &mut NotingSystem, _: &Screen) -> (i16, i16) {
+    let mut europe_window = EuropeWindow {
+        nation: SHOWN_BEFORE,
+    };
+    let answer = europe_win_close(game, system, &mut europe_window);
+    (answer, europe_window.nation)
+}
+
+fn ask_colony_to_close(game: &mut Game, system: &mut NotingSystem, screen: &Screen) -> (i16, i16) {
+    let mut colony_window = ColonyWindow {
+        colony: SHOWN_BEFORE,
+    };
+    let answer = colony_win_close(game, system, &mut colony_window, screen);
+    (answer, colony_window.colony)
+}
+
+/// Each pair of windows for the main window and the screen, with Europe's screen open and
+/// not, the screen being the window whose event is handled and not.
+#[test]
+fn the_screens_asked_to_close_match_the_original() {
+    const ROUTINES: [(&str, CloseRoutine); 2] = [
+        ("EuropeWin_Close", ask_europe_to_close),
+        ("ColonyWin_Close", ask_colony_to_close),
+    ];
+    const THE_SCREEN: WindowRef = WindowRef(0x1048_0200);
+    const NO_NUMBER: i16 = 0;
+
+    for (routine, ported_routine) in ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for main_window in WINDOWS {
+            for window in WINDOWS {
+                for is_europe_open in [false, true] {
+                    for is_event_handled in [false, true] {
+                        oracle_input.extend(main_window.to_le_bytes());
+                        oracle_input.extend(window.to_le_bytes());
+                        oracle_input.extend(i16::from(is_europe_open).to_le_bytes());
+                        oracle_input.extend(i16::from(is_event_handled).to_le_bytes());
+
+                        let mut game = Game::blank();
+                        game.main_window.window = WindowRef(main_window);
+                        game.is_europe_screen_open = is_europe_open;
+                        if is_event_handled {
+                            game.event_window = THE_SCREEN;
+                        }
+                        let mut system = NotingSystem {
+                            calls: Vec::new(),
+                            answer: 0,
+                            letter_width: 0,
+                            desktop: DESKTOPS[0],
+                            pair: (0, 0),
+                        };
+                        let screen = Screen {
+                            window: WindowRef(window),
+                            color_table: FarPointer::NONE,
+                            disabled: 0,
+                        };
+                        let (answer, shown_afterwards) =
+                            ported_routine(&mut game, &mut system, &screen);
+                        let is_changed = shown_afterwards != SHOWN_BEFORE;
+                        ported_results.extend(answer.to_le_bytes());
+                        ported_results.extend(
+                            if is_changed { CHANGED_SCREEN_BYTES } else { 0 }.to_le_bytes(),
+                        );
+                        ported_results.extend(
+                            if is_changed {
+                                shown_afterwards
+                            } else {
+                                NO_NUMBER
+                            }
+                            .to_le_bytes(),
+                        );
+                        ported_results.extend(i16::from(game.is_europe_screen_open).to_le_bytes());
+                        ported_results.push(system.calls.len() as u8);
+                        let mut noted_bytes = Vec::new();
+                        for noted in system.calls.iter().take(NOTED_CALLS) {
+                            extend_with_noted_call(&mut noted_bytes, noted);
+                        }
+                        noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+                        ported_results.extend(noted_bytes);
+                    }
+                }
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
 /// Clicks a screen's OK button.
 type OkClickRoutine = fn(&mut Game, &mut NotingSystem, &mut EventWindow, i16);
 
@@ -2404,7 +2506,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 203] = [
+const THUNKS: [(&str, Thunk); 205] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -3245,6 +3347,17 @@ const THUNKS: [(&str, Thunk); 203] = [
         let mut bar = ScrollBar::default();
         msset_sbvalue(system, &objects.control, &mut bar, given.numbers[0]);
         number(bar.place)
+    }),
+    ("win_set_client_size_1060_aecf", |system, objects, given| {
+        win_set_client_size_1060_aecf(system, &objects.screen, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
+    ("win_set_cursor_1038_e30a", |system, objects, given| {
+        let cursor = Cursor {
+            handle: given.numbers[0],
+        };
+        win_set_cursor_1038_e30a(system, &objects.screen, &cursor);
+        nothing()
     }),
     ("eventwin_set_menu", |system, objects, _| {
         let mut window = EventWindow::default();
