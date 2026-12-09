@@ -63,6 +63,7 @@ pub mod icon;
 pub mod icon_row;
 pub mod immigration;
 pub mod independence;
+pub mod indicators;
 pub mod job_choice;
 pub mod leader;
 pub mod list_window;

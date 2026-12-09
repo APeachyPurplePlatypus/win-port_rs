@@ -22,6 +22,7 @@ use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
 use crate::game_brains::GameBrains;
+use crate::indicators::{Indicator, INDICATOR_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
@@ -420,6 +421,8 @@ pub struct Game {
     pub text_reader: TextReader,
     /// The message being built for the screen.
     pub message_buffer: MessageBuffer,
+    /// The three indicators of the screen redrawn when their status is cleared.
+    pub indicators: [Indicator; INDICATOR_COUNT],
 }
 
 /// How many pictures the original keeps for drawing in rows.
@@ -579,6 +582,7 @@ impl Game {
             check_mask: 0,
             text_reader: TextReader::empty(),
             message_buffer: MessageBuffer::BLANK,
+            indicators: [Indicator::default(); INDICATOR_COUNT],
         }
     }
 }
