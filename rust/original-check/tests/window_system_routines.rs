@@ -5,8 +5,9 @@
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
-    ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
-    Button, CheckBox, Control, EditBox, ImageButton, ImageButtonLook, ListBox, Region, ScrollBar,
+    ctl_get_scroll_range, ctl_get_text, ctl_move, listbox_get_text_1050_8d5d, msset_eblimit,
+    msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control, EditBox,
+    ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::control_setups::*;
@@ -180,6 +181,9 @@ enum SystemCall {
     DisposePort,
     InitImageButton,
     SyncPortColors,
+    BuildRadioButtons,
+    CopyListLine,
+    AddListLine,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -246,6 +250,8 @@ struct NotingSystem {
     maximized: Option<i16>,
     /// What the system gives for a window's size, where that is not `desktop`.
     window_size: Option<Rect>,
+    /// How often memory was held.
+    memory_locks: u8,
 }
 
 impl NotingSystem {
@@ -517,6 +523,17 @@ impl WindowSystem for NotingSystem {
         }
     }
 
+    /// Matches the oracle's stand-in: every line is the text of every control.
+    fn copy_list_line(&mut self, list_window: i16, line: i16, text: &mut [u8]) {
+        self.note(SystemCall::CopyListLine, WindowRef::NONE).numbers = [list_window, line, 0];
+        text[..TEXT_OF_EVERY_CONTROL.len()].copy_from_slice(TEXT_OF_EVERY_CONTROL);
+    }
+
+    fn add_list_line(&mut self, list_window: i16, text: &[u8]) {
+        self.note_text(SystemCall::AddListLine, WindowRef::NONE, text)
+            .numbers[0] = list_window;
+    }
+
     fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]) {
         self.note(SystemCall::CopyWindowText, WindowRef::NONE)
             .numbers[0] = control_window;
@@ -758,6 +775,35 @@ impl SystemControls for NotingSystem {
         noted.numbers = [look.pressed_picture, look.released_picture, shown];
         noted.long_number = u32::from(button == BAR_ADDRESS);
         self.answer as u16
+    }
+
+    /// Matches the oracle's stand-in: it writes back one more than the count given.
+    fn build_radio_buttons(
+        &mut self,
+        count: &mut i16,
+        area: &Rect,
+        columns: i16,
+        radio_set: FarPointer,
+        names: &[&[u8]],
+        shown: i16,
+    ) -> i16 {
+        let first_name: &[u8] = if *count > 0 { names[0] } else { b"" };
+        let noted = self.note_text(SystemCall::BuildRadioButtons, WindowRef::NONE, first_name);
+        noted.area = Some(*area);
+        noted.numbers = [columns, *count, shown];
+        noted.long_number = u32::from(radio_set == BAR_ADDRESS);
+        *count = count.wrapping_add(1);
+        (self.answer % MEMORY_HANDLE_COUNT) as i16
+    }
+
+    /// Matches the oracle's shared stand-in, set up as the radio set's runner sets it:
+    /// counted, and nowhere for no handle.
+    fn lock_memory(&mut self, handle: i16) -> FarPointer {
+        self.memory_locks += 1;
+        if handle == 0 {
+            return FarPointer::NONE;
+        }
+        FarPointer(LOCKED_MEMORY_BASE | u32::from(handle as u16))
     }
 
     fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16 {
@@ -1006,6 +1052,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 music_time: None,
                 maximized: None,
                 window_size: None,
+                memory_locks: 0,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -1152,6 +1199,7 @@ fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
                 };
                 ported_routine(&mut system, &controls, &screen, &dialog);
                 ported_results.extend(0i32.to_le_bytes());
@@ -1367,6 +1415,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -1459,6 +1508,7 @@ fn map_win_show_map_matches_the_original() {
                             music_time: None,
                             maximized: None,
                             window_size: None,
+                            memory_locks: 0,
                         };
                         map_win_show_map(
                             &mut system,
@@ -1579,6 +1629,7 @@ fn show_map_region_matches_the_original() {
                                 music_time: None,
                                 maximized: None,
                                 window_size: None,
+                                memory_locks: 0,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -1731,6 +1782,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 music_time: None,
                                 maximized: None,
                                 window_size: None,
+                                memory_locks: 0,
                             };
                             ported_routine(
                                 &mut game,
@@ -1807,6 +1859,7 @@ fn the_scroll_page_routines_match_the_original() {
                         music_time: None,
                         maximized: None,
                         window_size: None,
+                        memory_locks: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -1867,6 +1920,7 @@ fn set_bar_page_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
                 };
                 let control = Control {
                     system_window: handle,
@@ -1950,6 +2004,7 @@ fn the_closing_screens_match_the_original() {
                         music_time: None,
                         maximized: None,
                         window_size: None,
+                        memory_locks: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -2031,6 +2086,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             music_time: None,
                             maximized: None,
                             window_size: None,
+                            memory_locks: 0,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -2101,6 +2157,7 @@ fn win_clamp_client_size_matches_the_original() {
                         music_time: None,
                         maximized: None,
                         window_size: None,
+                        memory_locks: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -2174,6 +2231,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -2404,6 +2462,7 @@ fn assert_placement_handler_matches(
                                 music_time: None,
                                 maximized: Some(maximized),
                                 window_size: Some(window_size),
+                                memory_locks: 0,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -2462,6 +2521,7 @@ fn quiet_system() -> NotingSystem {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
     }
 }
 
@@ -2973,6 +3033,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
     }
 }
 
@@ -2998,6 +3059,64 @@ fn ctl_get_text_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("ctl_get_text", &oracle_input, &ported_results);
+}
+
+/// Handles and lines at the ends of what 16 bits hold and between.
+#[test]
+fn listbox_get_text_1050_8d5d_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0, 1, 0x0432, -1, i16::MIN, i16::MAX] {
+        for line in [0i16, 3, -1, i16::MAX] {
+            oracle_input.extend(handle.to_le_bytes());
+            oracle_input.extend(line.to_le_bytes());
+            let mut system = noting_system(0);
+            let control = Control {
+                system_window: handle,
+                ..Control::default()
+            };
+            let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+            listbox_get_text_1050_8d5d(&mut system, &control, line, &mut text);
+            ported_results.extend(text);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("listbox_get_text_1050_8d5d", &oracle_input, &ported_results);
+}
+
+/// Handles, counts that include the greatest 16 bits hold, which the original's count
+/// passes into the least, and texts of no letters, of some and of as many as are
+/// compared.
+#[test]
+fn obj_forward_and_count_matches_the_original() {
+    const TEXTS: [&[u8]; 3] = [b"Boston", b"", b"Fifteen letters"];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0i16, 0x0432, -1] {
+        for count in [0i16, 1, -1, i16::MAX, i16::MIN] {
+            for text in TEXTS {
+                oracle_input.extend(handle.to_le_bytes());
+                oracle_input.extend(count.to_le_bytes());
+                let mut text_given = [0; TITLE_BYTES];
+                text_given[..text.len()].copy_from_slice(text);
+                oracle_input.extend(text_given);
+                let mut system = noting_system(0);
+                let control = Control {
+                    system_window: handle,
+                    ..Control::default()
+                };
+                let mut list_box = ListBox { count };
+                obj_forward_and_count(&mut system, &control, &mut list_box, text);
+                ported_results.extend(list_box.count.to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("obj_forward_and_count", &oracle_input, &ported_results);
 }
 
 /// Each window with palettes at the ends of what 16 bits hold and between.
@@ -3539,6 +3658,83 @@ fn each_image_button_is_set_up_as_in_the_original() {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`.
+const LOCKED_MEMORY_BASE: u32 = 0x1060_0000;
+/// Matches `oracle/oracle_support.h`.
+const MEMORY_HANDLE_COUNT: u32 = 16;
+
+/// A radio set, and how often memory was held while it was set up.
+#[derive(Clone, Copy)]
+struct RadioSetBefore(RadioSet, u8);
+
+impl Default for RadioSetBefore {
+    fn default() -> RadioSetBefore {
+        const ROUTINE_BEFORE: Handler = Handler(0x5a5a_5a5a);
+        RadioSetBefore(
+            RadioSet {
+                on_change: ROUTINE_BEFORE,
+                on_double_click: ROUTINE_BEFORE,
+                on_right_button_down: ROUTINE_BEFORE,
+                count: 0x5a5a,
+                columns: 0x5a5a,
+                current_item: 0x5a5a,
+                items_handle: 0x5a5a,
+                items: FarPointer(0x5a5a_5a5a),
+            },
+            0,
+        )
+    }
+}
+
+/// The area's top is given as the number of columns, and the case's last number as how
+/// many names there are, each the case's text: none, one and two.
+///
+/// Left out: fewer than no names, which a slice cannot hold; the original hands such a
+/// count to the system as it is.
+#[test]
+fn radioset_init_matches_the_original() {
+    assert_control_setup_matches(
+        "radioset_init",
+        |controls, system, place, radios: &mut RadioSetBefore, case| {
+            let names: &[&[u8]] = &[case.text, case.text];
+            let name_count = case.number.clamp(0, 2) as usize;
+            radioset_init(
+                controls,
+                system,
+                place,
+                &mut radios.0,
+                case.id,
+                &case.area,
+                case.area.top,
+                &names[..name_count],
+            );
+            radios.1 = system.memory_locks;
+        },
+        |radios| {
+            let RadioSetBefore(radios, memory_locks) = *radios;
+            let mut bytes = Vec::new();
+            for routine in [
+                radios.on_change,
+                radios.on_double_click,
+                radios.on_right_button_down,
+            ] {
+                bytes.extend(routine.0.to_le_bytes());
+            }
+            for number in [
+                radios.count,
+                radios.columns,
+                radios.current_item,
+                radios.items_handle,
+            ] {
+                bytes.extend(number.to_le_bytes());
+            }
+            bytes.extend(radios.items.0.to_le_bytes());
+            bytes.push(memory_locks);
+            bytes
+        },
+    );
+}
+
 #[derive(Clone, Copy)]
 struct ListBoxBefore(ListBox);
 
@@ -3772,6 +3968,7 @@ fn the_ok_clicks_match_the_original() {
                             music_time: None,
                             maximized: None,
                             window_size: None,
+                            memory_locks: 0,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -3835,6 +4032,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     music_time: None,
                     maximized: None,
                     window_size: None,
+                    memory_locks: 0,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -4122,6 +4320,7 @@ fn run_script_noting(script: &Script) -> (Popup, Vec<u8>) {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
     };
     let font = Font {
         handle: 0,
@@ -4742,6 +4941,7 @@ impl DrawnCase {
             music_time: self.music_time,
             maximized: None,
             window_size: None,
+            memory_locks: 0,
         }
     }
 
@@ -7462,6 +7662,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         music_time: None,
         maximized: None,
         window_size: None,
+        memory_locks: 0,
     };
     list_hide_items(&mut system, &list);
 }

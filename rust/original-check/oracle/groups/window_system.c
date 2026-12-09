@@ -111,6 +111,9 @@ enum system_call {
     DISPOSE_PORT,
     INIT_IMAGE_BUTTON,
     SYNC_PORT_COLORS,
+    BUILD_RADIO_BUTTONS,
+    COPY_LIST_LINE,
+    ADD_LIST_LINE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1666,6 +1669,73 @@ __attribute__((weak)) void get_window_text(int handle, char *text)
 
 #define TEXT_BUFFER_BYTES 16
 
+/* The system copies a line of a list box: noted with the handle and the line, and every
+ * line is the same text. */
+__attribute__((weak)) void listbox_get_text_1070_54b4(unsigned handle, int line, char *text)
+{
+    struct noted_call *note = note_call(COPY_LIST_LINE, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = line;
+    __builtin_memcpy(text, TEXT_OF_EVERY_CONTROL, sizeof TEXT_OF_EVERY_CONTROL);
+}
+
+/* The system adds a line to a list box: noted with the handle and the text. */
+__attribute__((weak)) void listbox_add_string(unsigned handle, const char *text)
+{
+    struct noted_call *note = note_call(ADD_LIST_LINE, 0);
+
+    note->numbers[0] = handle;
+    note_text(note, text);
+}
+
+/* case:   the handle of the list box's own window and the line (16-bit each)
+ * answer: as for ctl_get_text */
+static void run_listbox_get_text_1050_8d5d_cases(void)
+{
+    DlgControl control;
+    char text[TEXT_BUFFER_BYTES];
+    i16 handle_and_line[2];
+
+    while (read_exactly(handle_and_line, sizeof handle_and_line)) {
+        __builtin_memset(&control, UNTOUCHED_BYTE, sizeof control);
+        control.hwnd = handle_and_line[0];
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        listbox_get_text_1050_8d5d(&control, handle_and_line[1], text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* case:   the handle of the list box's own window and how many lines it holds (16-bit
+ *         each); the text, ended by a zero byte, in TITLE_BYTES bytes
+ * answer: how many lines it holds afterwards (16-bit); how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_obj_forward_and_count_cases(void)
+{
+    SListBox list_box;
+    struct {
+        i16 handle;
+        i16 count;
+        char text[TITLE_BYTES];
+    } __attribute__((packed)) line_given;
+
+    while (read_exactly(&line_given, sizeof line_given)) {
+        __builtin_memset(&list_box, UNTOUCHED_BYTE, sizeof list_box);
+        list_box.hwnd = line_given.handle;
+        list_box.count = line_given.count;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        obj_forward_and_count(&list_box, line_given.text);
+        write_i16(list_box.count);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* case:   the handle of the control's own window (16-bit)
  * answer: the TEXT_BUFFER_BYTES bytes the text is copied into, which hold UNTOUCHED_BYTE
  *         before; how many calls were made on the system (one byte) and the calls */
@@ -1971,6 +2041,7 @@ static union {
     SEditBox edit_box;
     SListBox list_box;
     SImageButton image_button;
+    SRadioSet radio_set;
 } set_up;
 static DialogWin set_up_window;
 
@@ -2262,6 +2333,63 @@ IMAGE_BUTTON_RUNNER(image_button_init_1040_ada4)
 IMAGE_BUTTON_RUNNER(image_button_init_1048_d532)
 IMAGE_BUTTON_RUNNER(image_button_init_1058_ba40)
 IMAGE_BUTTON_RUNNER(image_button_init_1060_645c)
+
+#define LOCKED_MEMORY_BASE 0x10600000u
+
+/* The system makes radio buttons: noted with the area, the columns, the count, whether to
+ * show them, whether they are for the control being set up and the first name where
+ * there is one. It writes back one more than the count it was given, and answers with
+ * the case's one answer kept to the handles the shared stand-in for holding memory
+ * knows. */
+__attribute__((weak)) short build_radio_buttons(i16 *count_out, RECT *area, int columns,
+                                                void *radio_set, int count, char **names,
+                                                int shown)
+{
+    struct noted_call *note = note_call(BUILD_RADIO_BUTTONS, 0);
+
+    note_area(note, area);
+    note->numbers[0] = columns;
+    note->numbers[1] = count;
+    note->numbers[2] = shown;
+    note->long_number = radio_set == (void *)&set_up;
+    if (count > 0)
+        note_text(note, names[0]);
+    *count_out = (i16)(count + 1);
+    return (short)(given.system_answer % MEMORY_HANDLE_COUNT);
+}
+
+/* case:   the area's top is the number of columns; the one more number is how many
+ *         names there are, all of them the case's text, and none where it is below nought
+ * answer of its own: the set's three routines (32-bit each), its count, columns, item
+ *         picked and memory handle (16-bit each), where its memory is (32-bit) and how
+ *         often memory was held (one byte) */
+static void run_radioset_init_cases(void)
+{
+    struct control_case control_given;
+    char *names[2];
+    int handle;
+
+    for (handle = 0; handle < MEMORY_HANDLE_COUNT; handle++)
+        memory_by_handle[handle] = (void *)(LOCKED_MEMORY_BASE | handle);
+    while (read_control_case(&control_given)) {
+        memory_locks_asked = 0;
+        names[0] = control_given.text;
+        names[1] = control_given.text;
+        radioset_init(&set_up.radio_set, &set_up_window, control_given.id, &control_given.area,
+                      control_given.area.top, control_given.number < 0 ? 0 : control_given.number,
+                      names);
+        write_routine(set_up.radio_set.on_change);
+        write_routine(set_up.radio_set.on_dblclk);
+        write_routine(set_up.radio_set.on_rbutton_down);
+        write_i16(set_up.radio_set.count);
+        write_i16(set_up.radio_set.cols);
+        write_i16(set_up.radio_set.cur_item);
+        write_i16(set_up.radio_set.hmem);
+        write_routine((intptr_t)set_up.radio_set.items);
+        write_exactly(&memory_locks_asked, 1);
+        write_control_answer();
+    }
+}
 
 /* answer of its own: how many lines the list holds (16-bit) */
 static void run_listbox_init_cases(void)
@@ -4362,6 +4490,9 @@ const struct oracle_runner window_system_runners[] = {
     { "image_button_init_1060_645c", run_image_button_init_1060_645c_cases },
     { "GameWin_Resize", run_GameWin_Resize_cases },
     { "SEditBox_Init", run_SEditBox_Init_cases },
+    { "radioset_init", run_radioset_init_cases },
+    { "listbox_get_text_1050_8d5d", run_listbox_get_text_1050_8d5d_cases },
+    { "obj_forward_and_count", run_obj_forward_and_count_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },

@@ -29,6 +29,7 @@ fn radio_count_matches_the_original() {
             count,
             current_item: !count,
             items: FarPointer::NONE,
+            ..RadioSet::default()
         };
         oracle_input.extend(radios.count.to_le_bytes());
         oracle_input.extend(radios.current_item.to_le_bytes());

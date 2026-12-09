@@ -142,6 +142,10 @@ pub trait WindowSystem {
     fn text_row_area(&mut self, text: &[u8], x: i16, y: i16) -> Rect;
     /// Copies the text of a control's own window into `text`, ended by a zero byte.
     fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]);
+    /// Copies a line of a list box's own window into `text`, ended by a zero byte.
+    fn copy_list_line(&mut self, list_window: i16, line: i16, text: &mut [u8]);
+    /// Adds a line to the end of a list box's own window.
+    fn add_list_line(&mut self, list_window: i16, text: &[u8]);
     /// Sets how many letters an edit box that is a control takes.
     fn set_edit_limit(&mut self, control_window: i16, limit: i16);
     /// How high the inside of a window is.
@@ -280,6 +284,24 @@ pub trait SystemControls {
     /// Makes a list of lines to pick from, for the list object the original keeps at
     /// `list_box`, shown where `shown` is not nought, and gives its handle.
     fn init_list_box(&mut self, area: &Rect, list_box: FarPointer, shown: i16) -> u16;
+    /// Makes a button for each of `names` in `columns` columns over an area of the window
+    /// that is being set up, for the set of buttons the original keeps at `radio_set`,
+    /// shown where `shown` is not nought. `count` holds how many names there are, and the
+    /// system writes back how many buttons it made. Gives the handle of the memory the
+    /// buttons are kept in.
+    #[allow(clippy::too_many_arguments)]
+    fn build_radio_buttons(
+        &mut self,
+        count: &mut i16,
+        area: &Rect,
+        columns: i16,
+        radio_set: FarPointer,
+        names: &[&[u8]],
+        shown: i16,
+    ) -> i16;
+    /// Where the memory of a handle of the system is, while it is held there; nowhere for
+    /// no handle.
+    fn lock_memory(&mut self, handle: i16) -> FarPointer;
 }
 
 /// The player of the music on the game's disc.

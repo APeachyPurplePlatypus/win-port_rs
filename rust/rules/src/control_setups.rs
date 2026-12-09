@@ -1,6 +1,6 @@
 //! Setting up a window's regions, check boxes, edit boxes and list boxes.
 
-use crate::control::{CheckBox, EditBox, ImageButton, ImageButtonLook, ListBox, Region};
+use crate::control::{CheckBox, EditBox, ImageButton, ImageButtonLook, ListBox, RadioSet, Region};
 use crate::control_chain::{
     dlg_control_init_1010_edf9, dlg_control_init_1040_b207, dlg_control_init_1048_e633,
     dlg_control_init_1050_9418, dlg_control_init_1058_c3f6, dlg_control_init_1060_6b92,
@@ -27,6 +27,7 @@ use crate::window_ref::{Screen, WindowRef};
 
 pub const REGION_KIND: i16 = 1;
 pub const CHECK_BOX_KIND: i16 = 2;
+pub const RADIO_SET_KIND: i16 = 3;
 pub const EDIT_BOX_KIND: i16 = 4;
 pub const IMAGE_BUTTON_KIND: i16 = 6;
 pub const LIST_BOX_KIND: i16 = 7;
@@ -35,6 +36,7 @@ const IMAGE_BUTTON_MARGIN: i16 = 2;
 const SHOWN: i16 = 1;
 const ENABLED: i16 = 1;
 const NOT_CHECKED: i16 = 0;
+const FIRST_ITEM: i16 = 0;
 const EDIT_BOX_STYLE: u32 = 1;
 /// How high an edit box of one line is.
 const ONE_LINE_EDIT_BOX_HEIGHT: i16 = 30;
@@ -263,6 +265,45 @@ pub fn sedit_box_init(
         bottom: y.wrapping_add(ONE_LINE_EDIT_BOX_HEIGHT),
     };
     edit_box_init_1060_a95b(controls, host, place, id, &area, text);
+}
+
+/// The original's `radioset_init`: sets a set of buttons of which one is picked up as a
+/// control at the end of its window's chain, without routines to call and with the first
+/// picked, and has the system make a button for each of `names` in `columns` columns.
+#[allow(clippy::too_many_arguments)]
+pub fn radioset_init(
+    controls: &mut Controls,
+    host: &mut impl SystemControls,
+    mut place: ControlPlace,
+    radios: &mut RadioSet,
+    id: i16,
+    area: &Rect,
+    columns: i16,
+    names: &[&[u8]],
+) {
+    set_up_as(
+        dlg_control_init_1050_9418,
+        controls,
+        &mut place,
+        RADIO_SET_KIND,
+        id,
+        area,
+    );
+    radios.on_change = Handler::NONE;
+    radios.on_double_click = Handler::NONE;
+    radios.on_right_button_down = Handler::NONE;
+    radios.count = names.len() as i16;
+    radios.columns = columns;
+    radios.current_item = FIRST_ITEM;
+    radios.items_handle = host.build_radio_buttons(
+        &mut radios.count,
+        area,
+        columns,
+        place.address,
+        names,
+        SHOWN,
+    );
+    radios.items = host.lock_memory(radios.items_handle);
 }
 
 /// The original's `listbox_init`: sets a list box up as a control at the end of its
