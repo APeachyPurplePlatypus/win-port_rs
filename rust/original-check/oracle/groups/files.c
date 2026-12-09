@@ -170,6 +170,7 @@ FILE_RUNNER(MSCloseFile_1008_d85e, int MSCloseFile_1008_d85e(void *file), &file)
 FILE_RUNNER(MSCloseFile_1038_e4f7, int MSCloseFile_1038_e4f7(void *file), &file)
 FILE_RUNNER(MSCloseFile_1040_a956, int MSCloseFile_1040_a956(void *file), &file)
 FILE_RUNNER(MSCloseFile_1050_90e6, int MSCloseFile_1050_90e6(void *file), &file)
+FILE_RUNNER(MSCloseFile_1068_95b5, int MSCloseFile_1068_95b5(void *file), &file)
 FILE_RUNNER(read_file_1040_a84d, int read_file_1040_a84d(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
 FILE_RUNNER(read_file_1038_e4b8, int read_file_1038_e4b8(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
 FILE_RUNNER(read_file_1050_90bc, int read_file_1050_90bc(MSFile *file, void *buffer, long byte_count), &file, buffer, given.byte_count)
@@ -180,6 +181,18 @@ FILE_RUNNER(save_write_field, int save_write_field(void *file, void *bytes, long
 FILE_RUNNER(MSSeekFile_1040_a877, int MSSeekFile_1040_a877(void *file, long offset), &file, given.offset)
 FILE_RUNNER(MSFileSize_1040_aa60, long MSFileSize_1040_aa60(MSFile *file), &file)
 FILE_RUNNER(read_byte, char read_byte(void *file), &file)
+
+/* The file's destructor, which only the C++ compiler builds, under the name it gives it.
+ * It gives nothing, which is answered as nought. */
+extern void close_as_the_file_ceases(MSFile *file) __asm__("_ZN8DiskFileD1Ev");
+
+static void run_DiskFile_dtor_cases(void)
+{
+    while (read_file_case()) {
+        close_as_the_file_ceases(&file);
+        write_file_answer(0);
+    }
+}
 
 const struct oracle_runner files_runners[] = {
     { "read_byte", run_read_byte_cases },
@@ -192,6 +205,8 @@ const struct oracle_runner files_runners[] = {
     { "MSCloseFile_1038_e4f7", run_MSCloseFile_1038_e4f7_cases },
     { "MSCloseFile_1040_a956", run_MSCloseFile_1040_a956_cases },
     { "MSCloseFile_1050_90e6", run_MSCloseFile_1050_90e6_cases },
+    { "MSCloseFile_1068_95b5", run_MSCloseFile_1068_95b5_cases },
+    { "DiskFile_dtor", run_DiskFile_dtor_cases },
     { "read_file_1040_a84d", run_read_file_1040_a84d_cases },
     { "read_file_1038_e4b8", run_read_file_1038_e4b8_cases },
     { "read_file_1050_90bc", run_read_file_1050_90bc_cases },
