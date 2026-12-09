@@ -78,6 +78,7 @@ pub mod nation;
 pub mod nation_words;
 pub mod native_trade;
 pub mod nearest;
+pub mod orders_menu;
 pub mod ownership;
 pub mod pickup;
 pub mod pioneer;

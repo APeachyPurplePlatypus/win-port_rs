@@ -34,6 +34,9 @@ pub struct GameWindow {
 /// The frame of a child window: the map, a colony, Europe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChildWindow {
+    /// The size of the pictures the window cuts out of its sheet.
+    pub tile_width: i16,
+    pub tile_height: i16,
     /// Not nought while the preferences keep where the window was left.
     pub saves_placement: i8,
     pub repaint: Handler,
@@ -431,6 +434,16 @@ pub fn win_select_palette_1060_b07f(
     colors: &ColorTable,
 ) {
     system.select_palette(screen.window, colors.palette);
+}
+
+const CHILD_TILE_WIDTH: i16 = 0x3e;
+const CHILD_TILE_HEIGHT: i16 = 0x2f;
+
+/// The original's `ColChild_ExtractSprite`: sets the size of the pictures a child window
+/// cuts out of its sheet.
+pub fn col_child_extract_sprite(child: &mut ChildWindow) {
+    child.tile_width = CHILD_TILE_WIDTH;
+    child.tile_height = CHILD_TILE_HEIGHT;
 }
 
 /// How much wider and higher than its inside a child window is.

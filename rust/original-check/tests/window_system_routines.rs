@@ -32,6 +32,9 @@ use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::orders_menu::{
+    main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
+};
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
@@ -45,15 +48,16 @@ use colonization_rules::popup_lists::{
 };
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
-    colony_win_close, colony_win_done, colony_win_on_okclick, europe_win_close, europe_win_done,
-    europe_win_europe_show_big, europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
+    colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
+    europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
+    ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::text::TextPool;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
-    col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init, menu_insert_1048_e260,
-    menu_insert_auto, port_release_capture, port_set_capture, set_hpage, set_vpage,
-    track_popup_submenu, track_popup_submenu_1038_e2b5, win_clamp_client_size,
+    col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
+    menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture, set_hpage,
+    set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5, win_clamp_client_size,
     win_client_height_1048_e5aa, win_client_width_1048_e585, win_minimize_of,
     win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
     win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
@@ -2352,6 +2356,130 @@ fn game_prefs_default_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("GamePrefs_Default", &oracle_input, &ported_results);
+}
+
+/// The routine reads nothing, so one case is all there is. The four bytes that change are
+/// the two numbers the answer gives.
+#[test]
+fn col_child_extract_sprite_matches_the_original() {
+    const CHANGED_BYTES: i16 = 4;
+
+    let mut child = ChildWindow {
+        tile_width: -1,
+        tile_height: -1,
+        ..ChildWindow::default()
+    };
+    let unchanged = child;
+    col_child_extract_sprite(&mut child);
+    assert_eq!(
+        child,
+        ChildWindow {
+            tile_width: child.tile_width,
+            tile_height: child.tile_height,
+            ..unchanged
+        }
+    );
+    let mut ported_results = Vec::new();
+    for number in [child.tile_width, child.tile_height, CHANGED_BYTES] {
+        ported_results.extend(number.to_le_bytes());
+    }
+    assert_matches_original("ColChild_ExtractSprite", &[0], &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const ORDER_FLAGS_SALT: usize = 74;
+
+/// Three handles for the menu. The orders' flags hold a pattern beforehand, so a flag left
+/// as it was shows.
+#[test]
+fn main_win_menu_release_orders_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0i16, 0x0456, -2] {
+        oracle_input.extend(handle.to_le_bytes());
+        let mut game = Game::blank();
+        game.order_flags = std::array::from_fn(|order| pattern_byte(order, ORDER_FLAGS_SALT));
+        let mut system = quiet_system();
+        main_win_menu_release_orders(&mut game, &mut system, &Menu { handle });
+        ported_results.extend(game.order_flags);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_eq!(ORDER_COUNT, 17);
+    assert_matches_original("MainWin_MenuReleaseOrders", &oracle_input, &ported_results);
+}
+
+/// Each window, with menus, the menus that open from them and clicks that differ in every
+/// number, so that one taken for another shows.
+#[test]
+fn main_win_right_mouse_click_matches_the_original() {
+    const CLICKS: [[i16; 4]; 4] = [
+        [0x0456, 0x0789, 10, 20],
+        [-2, 0, -5, 300],
+        [0, -1, 0, 0],
+        [7, 0x7fff, i16::MAX, i16::MIN],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for window in WINDOWS {
+        for [handle, submenu, x, y] in CLICKS {
+            oracle_input.extend(window.to_le_bytes());
+            for number in [handle, submenu, x, y] {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            let mut game = Game::blank();
+            game.event_window = WINDOW_OF_THE_EVENT;
+            let mut system = quiet_system();
+            system.answer = u32::from(submenu as u16);
+            let screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer::NONE,
+                disabled: 0,
+            };
+            main_win_right_mouse_click(&game, &mut system, &screen, &Menu { handle }, x, y);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("MainWin_RightMouseClick", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "MainWin_RightMouseClick reads the window whose event is handled")]
+fn main_win_right_mouse_click_refuses_to_run_with_no_event_handled() {
+    main_win_right_mouse_click(
+        &Game::blank(),
+        &mut quiet_system(),
+        &Screen::default(),
+        &Menu::default(),
+        0,
+        0,
+    );
+}
+
+/// The button shown and hidden beforehand, and noted as shown with numbers other than
+/// one; a button with a window of its own and one without, which the system is not asked
+/// to hide or show.
+#[test]
+fn colony_win_timer_proc_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for visible_beforehand in [0i16, 1, -1, 2, 0x100] {
+        for handle in [0i16, 0x0321, -7] {
+            oracle_input.extend(visible_beforehand.to_le_bytes());
+            oracle_input.extend(handle.to_le_bytes());
+            let mut game = Game::blank();
+            game.colony_control_visible = visible_beforehand;
+            let mut system = quiet_system();
+            let blinking_button = Control {
+                system_window: handle,
+                ..Control::default()
+            };
+            colony_win_timer_proc(&mut game, &mut system, &blinking_button);
+            ported_results.extend(game.colony_control_visible.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("ColonyWin_TimerProc", &oracle_input, &ported_results);
 }
 
 /// Clicks a screen's OK button.

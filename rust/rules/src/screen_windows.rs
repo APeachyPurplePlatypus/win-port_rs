@@ -2,6 +2,7 @@
 //! written on them, and what closing them leaves behind.
 
 use crate::child_window::{col_child_add_to_message, text_number_of_word, OwnMessage};
+use crate::control::Control;
 use crate::current::{set_colony, set_europe};
 use crate::drawing::Port;
 use crate::fixed_answers::colony_win_do_exit;
@@ -13,6 +14,7 @@ use crate::window_system::{
     copy_rect_to_screen, mshide_window_of_1010_eb6e, msset_focus_of_1010_eb8f,
     msset_focus_of_1048_e0cd,
 };
+use crate::window_system::{mshide_control_1010_e54d, msshow_control_1010_e574};
 
 /// The band of the Europe screen that holds its big picture, as the screen's picture
 /// keeps it and as the window shows it.
@@ -152,6 +154,21 @@ pub fn colony_win_update_colony(
     height: i16,
 ) {
     show_part_of_picture(drawing, colony_screen, x, y, width, height);
+}
+
+/// The original's `ColonyWin_TimerProc`: each tick of the colony screen's timer hides the
+/// button that blinks, or shows it again.
+pub fn colony_win_timer_proc(
+    game: &mut Game,
+    system: &mut impl WindowSystem,
+    blinking_button: &Control,
+) {
+    game.colony_control_visible = i16::from(game.colony_control_visible == 0);
+    if game.colony_control_visible == 0 {
+        mshide_control_1010_e54d(system, blinking_button);
+    } else {
+        msshow_control_1010_e574(system, blinking_button);
+    }
 }
 
 /// The original's `EuropeWin_OnOKClick`: a click on the Europe screen's OK button shows
