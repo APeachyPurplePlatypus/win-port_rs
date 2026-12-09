@@ -318,6 +318,12 @@ pub fn listbox_get_text_1050_8d5d(
     system.copy_list_line(control.system_window, line, text);
 }
 
+/// The original's `ctl_sel_text`: copies the line picked in a list box into `text`,
+/// ended by a zero byte.
+pub fn ctl_sel_text(system: &mut impl WindowSystem, control: &Control, text: &mut [u8]) {
+    system.copy_picked_list_line(control.system_window, text);
+}
+
 /// The original's `obj_forward_and_count`: adds a line to the end of a list box, and
 /// counts it.
 pub fn obj_forward_and_count(

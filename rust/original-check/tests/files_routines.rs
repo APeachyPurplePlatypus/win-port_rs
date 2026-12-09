@@ -203,7 +203,13 @@ fn assert_call_matches(routine: &str, call: Call) {
     assert_matches_original(routine, &oracle_input, &ported_results);
 }
 
-const CALLS: [(&str, Call); 20] = [
+const CALLS: [(&str, Call); 22] = [
+    ("file_MSOpenFile_1008_d7e3", |files, file, _, given| {
+        i32::from(file_msopen_file_1008_d7e3(files, file, given.name))
+    }),
+    ("file_MSCreateFile_1008_d89e", |files, file, _, given| {
+        i32::from(file_mscreate_file_1008_d89e(files, file, given.name))
+    }),
     ("file_MSOpenFile_1038_e492", |files, file, _, given| {
         i32::from(file_msopen_file_1038_e492(files, file, given.name))
     }),
