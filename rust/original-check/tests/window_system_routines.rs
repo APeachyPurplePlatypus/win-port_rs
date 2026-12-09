@@ -4,8 +4,8 @@
 
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
-    ctl_get_scroll_range, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page, Button, Control,
-    ScrollBar,
+    ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
+    Button, Control, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
 use colonization_rules::dialog_buttons::CdControlWindow;
@@ -18,7 +18,9 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::Game;
 use colonization_rules::game_window::{game_win_redraw, game_win_resize_port, grport_resize_port};
 use colonization_rules::heap::{held_place_bytes, Heap};
-use colonization_rules::host::{CdPlayer, Drawing, Handlers, TickClock, WindowSystem};
+use colonization_rules::host::{
+    CdPlayer, Drawing, Handlers, SystemControls, TickClock, WindowSystem,
+};
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
@@ -55,14 +57,16 @@ use colonization_rules::screen_windows::{
     europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
     ColonyWindow, EuropeWindow, ScreenPicture,
 };
+use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
+use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::text::TextPool;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
-    menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture, set_hpage,
-    set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5, win_clamp_client_size,
-    win_client_height_1048_e5aa, win_client_width_1048_e585, win_minimize_of,
-    win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
+    menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture,
+    screen_set_ctable, set_hpage, set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5,
+    win_clamp_client_size, win_client_height_1048_e5aa, win_client_width_1048_e585,
+    win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
     win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
     win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu,
 };
@@ -158,6 +162,9 @@ enum SystemCall {
     SetEditLimit,
     InitPort,
     InitPortSized,
+    CopyWindowText,
+    InitScrollBar,
+    ExtractSprite,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -479,6 +486,12 @@ impl WindowSystem for NotingSystem {
         self.note(SystemCall::SelectPalette, window).numbers[0] = palette as i16;
     }
 
+    fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]) {
+        self.note(SystemCall::CopyWindowText, WindowRef::NONE)
+            .numbers[0] = control_window;
+        text[..TEXT_OF_EVERY_CONTROL.len()].copy_from_slice(TEXT_OF_EVERY_CONTROL);
+    }
+
     fn set_edit_limit(&mut self, control_window: i16, limit: i16) {
         self.note(SystemCall::SetEditLimit, WindowRef::NONE).numbers = [control_window, limit, 0];
     }
@@ -549,6 +562,21 @@ impl Drawing for NotingSystem {
     fn init_port(&mut self, port: &mut Port, area: Option<&Rect>) -> i16 {
         self.note(SystemCall::InitPort, port.window).area = area.copied();
         self.answer as i16
+    }
+
+    fn extract_sprite(
+        &mut self,
+        _: &mut Sprite,
+        from: &Port,
+        transparent: u8,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
+    ) {
+        let noted = self.note(SystemCall::ExtractSprite, from.window);
+        noted.numbers = [x, y, width];
+        noted.long_number = u32::from(height as u16) | u32::from(transparent) << 16;
     }
 
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16 {
@@ -627,6 +655,26 @@ impl Drawing for NotingSystem {
             port,
             [x, y, i16::from(mode)],
         )
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the text every control has, with the zero
+/// byte that ends it.
+const TEXT_OF_EVERY_CONTROL: &[u8] = b"Typed in\0";
+/// Where the original keeps the scroll bar that is set up; any address does.
+const BAR_ADDRESS: FarPointer = FarPointer(0x1060_3000);
+
+impl SystemControls for NotingSystem {
+    fn init_button(&mut self, _: &Rect, _: FarPointer, _: &[u8], _: i16) -> u16 {
+        panic!("no routine checked here has the system make a button");
+    }
+
+    fn init_scroll_bar(&mut self, area: &Rect, bar: FarPointer, style: u32, shown: i16) -> u16 {
+        let noted = self.note(SystemCall::InitScrollBar, WindowRef::NONE);
+        noted.area = Some(*area);
+        noted.long_number = style;
+        noted.numbers = [shown, i16::from(bar == BAR_ADDRESS), 0];
+        self.answer as u16
     }
 }
 
@@ -2411,16 +2459,7 @@ fn assert_resize_port_matches(
                 oracle_input.extend(number.to_le_bytes());
             }
 
-            let mut system = NotingSystem {
-                calls: Vec::new(),
-                answer: u32::from(answer as u16),
-                letter_width: 0,
-                desktop: DESKTOPS[0],
-                pair: (0, 0),
-                music_time: None,
-                maximized: None,
-                window_size: None,
-            };
+            let mut system = noting_system(u32::from(answer as u16));
             let screen = Screen {
                 window: WindowRef(window),
                 color_table: FarPointer::NONE,
@@ -2435,13 +2474,7 @@ fn assert_resize_port_matches(
             let changed_bytes = i16::from(port != port_before);
             ported_results.extend(given.to_le_bytes());
             ported_results.extend(changed_bytes.to_le_bytes());
-            ported_results.push(system.calls.len() as u8);
-            let mut noted_bytes = Vec::new();
-            for noted in system.calls.iter().take(NOTED_CALLS) {
-                extend_with_noted_call(&mut noted_bytes, noted);
-            }
-            noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-            ported_results.extend(noted_bytes);
+            extend_with_calls(&mut ported_results, &system);
         }
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
@@ -2515,16 +2548,7 @@ fn pedia_win_done_matches_the_original() {
                 oracle_input.extend(modal.to_le_bytes());
                 oracle_input.extend(answer.to_le_bytes());
 
-                let mut system = NotingSystem {
-                    calls: Vec::new(),
-                    answer: u32::from(answer as u16),
-                    letter_width: 0,
-                    desktop: DESKTOPS[0],
-                    pair: (0, 0),
-                    music_time: None,
-                    maximized: None,
-                    window_size: None,
-                };
+                let mut system = noting_system(u32::from(answer as u16));
                 let mut game = Game::blank();
                 game.main_window.window = WindowRef(main_window);
                 game.modal_window = WindowRef(modal_window);
@@ -2579,17 +2603,219 @@ fn pedia_win_done_matches_the_original() {
                 ported_results.extend(event_window.running.to_le_bytes());
                 ported_results.extend(game.modal_window.0.to_le_bytes());
                 ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
-                ported_results.push(system.calls.len() as u8);
-                let mut noted_bytes = Vec::new();
-                for noted in system.calls.iter().take(NOTED_CALLS) {
-                    extend_with_noted_call(&mut noted_bytes, noted);
-                }
-                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-                ported_results.extend(noted_bytes);
+                extend_with_calls(&mut ported_results, &system);
             }
         }
     }
     assert_matches_original("PediaWin_Done", &oracle_input, &ported_results);
+}
+
+fn noting_system(answer: u32) -> NotingSystem {
+    NotingSystem {
+        calls: Vec::new(),
+        answer,
+        letter_width: 0,
+        desktop: DESKTOPS[0],
+        pair: (0, 0),
+        music_time: None,
+        maximized: None,
+        window_size: None,
+    }
+}
+
+/// Handles at the ends of what 16 bits hold and between. The text is the system's, the
+/// same for every control.
+#[test]
+fn ctl_get_text_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0, 1, 0x0432, -1, i16::MIN, i16::MAX] {
+        oracle_input.extend(handle.to_le_bytes());
+        let mut system = noting_system(0);
+        let control = Control {
+            system_window: handle,
+            ..Control::default()
+        };
+        let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+        ctl_get_text(&mut system, &control, &mut text);
+        ported_results.extend(text);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("ctl_get_text", &oracle_input, &ported_results);
+}
+
+/// Each window with palettes at the ends of what 16 bits hold and between.
+#[test]
+fn screen_set_ctable_matches_the_original() {
+    const COLORS_AT: FarPointer = FarPointer(0x1060_5000);
+    const OTHER_BYTES_CHANGED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for window in WINDOWS {
+        for palette in [0u16, 1, 0x0b21, 0x8000, 0xffff] {
+            oracle_input.extend(window.to_le_bytes());
+            oracle_input.extend(palette.to_le_bytes());
+            let mut system = noting_system(0);
+            let mut screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer(0x5a5a_5a5a),
+                disabled: 0x5a,
+            };
+            let screen_before = screen;
+            screen_set_ctable(&mut system, &mut screen, COLORS_AT, &ColorTable { palette });
+            assert_eq!(
+                screen,
+                Screen {
+                    color_table: screen.color_table,
+                    ..screen_before
+                }
+            );
+            let table_kept = if screen.color_table == COLORS_AT {
+                0
+            } else {
+                screen.color_table.0
+            };
+            ported_results.extend(table_kept.to_le_bytes());
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("screen_set_ctable", &oracle_input, &ported_results);
+}
+
+/// Each surface the sheet may have; colours left out of one byte and of more, of which
+/// the low eight bits count; places, widths and heights that differ from each other, at
+/// nought, below it and at the ends of what 16 bits hold.
+#[test]
+fn sprite_extract_from_sheet_matches_the_original() {
+    const NUMBERS: [[i16; 5]; 6] = [
+        [0, 0, 0, 0, 0],
+        [0xfd, 17, 33, 16, 24],
+        [0x1fd, 640, 480, 1, 2],
+        [-1, -5, -9, -16, -24],
+        [0x80, i16::MAX, i16::MIN, i16::MAX, i16::MIN],
+        [0x7f00, 3, 4, 5, 6],
+    ];
+    const SPRITE_BYTES_CHANGED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, numbers) in NUMBERS.into_iter().enumerate() {
+        let surface = cycled(&WINDOWS, variant);
+        oracle_input.extend(surface.to_le_bytes());
+        for number in numbers {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        let mut system = noting_system(0);
+        let mut game = Game::blank();
+        game.sprite_sheet.window = WindowRef(surface);
+        let mut sprite = Sprite::EMPTY;
+        let [transparent, x, y, width, height] = numbers;
+        sprite_extract_from_sheet(
+            &game,
+            &mut system,
+            &mut sprite,
+            transparent,
+            SheetPlace {
+                x,
+                y,
+                width,
+                height,
+            },
+        );
+        assert_eq!(sprite, Sprite::EMPTY);
+        ported_results.extend(SPRITE_BYTES_CHANGED.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("sprite_extract_from_sheet", &oracle_input, &ported_results);
+}
+
+/// A bar set up as the first control of a window: ids and areas at the ends of what 16
+/// bits hold and between, styles of 16 bits and of more, and handles with and without
+/// the top bit. The chains a control joins are compared with the routines that set a
+/// control up.
+#[test]
+fn scrollbar_init_matches_the_original() {
+    const FLAG_BEFORE: i16 = 0x7b7b;
+    const WINDOW_ADDRESS: WindowRef = WindowRef(0x1060_1000);
+    const IDS: [i16; 4] = [0, 21, i16::MIN, -1];
+    const AREAS: [[i16; 4]; 3] = [[0, 0, 0, 0], [-7, 12, 640, i16::MAX], [300, 20, 316, 200]];
+    const STYLES: [i32; 4] = [0, 1, 0x5000_0001, -2];
+    const HANDLES: [i16; 3] = [0x0432, 0, -0x7edd];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, id) in IDS.into_iter().enumerate() {
+        for [left, top, right, bottom] in AREAS {
+            for style in STYLES {
+                let handle = cycled(&HANDLES, variant + style as usize % 3);
+                let area = Rect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                for number in [id, left, top, right, bottom] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                oracle_input.extend(style.to_le_bytes());
+                oracle_input.extend(handle.to_le_bytes());
+
+                let mut system = noting_system(u32::from(handle as u16));
+                let mut controls = Controls::default();
+                let mut window = DialogWindow::default();
+                let mut bar = ScrollBar {
+                    unread_flag: FLAG_BEFORE,
+                    ..ScrollBar::default()
+                };
+                let bar_before = bar;
+                scrollbar_init(
+                    &mut controls,
+                    &mut system,
+                    BAR_ADDRESS,
+                    &mut bar,
+                    &mut window,
+                    &ScrollBarSetup {
+                        window: WINDOW_ADDRESS,
+                        id,
+                        area,
+                        style,
+                    },
+                );
+                assert_eq!(
+                    bar,
+                    ScrollBar {
+                        unread_flag: bar.unread_flag,
+                        ..bar_before
+                    }
+                );
+                let control = controls.get(BAR_ADDRESS).expect("the bar set up is kept");
+                let is_alone_in_the_chain =
+                    window.first_control == BAR_ADDRESS && control.next == FarPointer::NONE;
+                for fact in [
+                    i16::from(is_alone_in_the_chain),
+                    control.kind,
+                    control.id,
+                    i16::from(control.window == WINDOW_ADDRESS),
+                    control.area.left,
+                    control.area.top,
+                    control.area.right,
+                    control.area.bottom,
+                    control.system_window,
+                ] {
+                    ported_results.extend(fact.to_le_bytes());
+                }
+                ported_results.extend(control.initial_focus.to_le_bytes());
+                ported_results.extend(bar.unread_flag.to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("scrollbar_init", &oracle_input, &ported_results);
 }
 
 type PortSetter = fn(&mut NotingSystem, &mut Port);
@@ -2619,16 +2845,7 @@ fn each_port_is_left_without_a_surface_as_in_the_original() {
                 oracle_input.extend(surface.to_le_bytes());
                 oracle_input.extend(answer.to_le_bytes());
 
-                let mut system = NotingSystem {
-                    calls: Vec::new(),
-                    answer: u32::from(answer as u16),
-                    letter_width: 0,
-                    desktop: DESKTOPS[0],
-                    pair: (0, 0),
-                    music_time: None,
-                    maximized: None,
-                    window_size: None,
-                };
+                let mut system = noting_system(u32::from(answer as u16));
                 let mut port = Port {
                     window: WindowRef(surface),
                     ..Port::default()
@@ -2636,13 +2853,7 @@ fn each_port_is_left_without_a_surface_as_in_the_original() {
                 let port_before = port;
                 set_port_up(&mut system, &mut port);
                 ported_results.extend(i16::from(port != port_before).to_le_bytes());
-                ported_results.push(system.calls.len() as u8);
-                let mut noted_bytes = Vec::new();
-                for noted in system.calls.iter().take(NOTED_CALLS) {
-                    extend_with_noted_call(&mut noted_bytes, noted);
-                }
-                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-                ported_results.extend(noted_bytes);
+                extend_with_calls(&mut ported_results, &system);
             }
         }
         assert_matches_original(routine, &oracle_input, &ported_results);

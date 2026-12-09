@@ -316,6 +316,10 @@ struct NotingButtonMaker {
 }
 
 impl SystemControls for NotingButtonMaker {
+    fn init_scroll_bar(&mut self, _: &Rect, _: FarPointer, _: u32, _: i16) -> u16 {
+        panic!("no routine checked here has the system make a scroll bar");
+    }
+
     fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16 {
         self.calls += 1;
         self.last_call.clear();

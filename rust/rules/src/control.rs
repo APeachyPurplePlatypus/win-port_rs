@@ -48,6 +48,8 @@ pub struct ScrollBar {
     pub page: i16,
     /// The place the bar's thumb shows.
     pub place: i16,
+    /// A number the original sets to 1 when the bar is set up and never reads.
+    pub unread_flag: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -260,6 +262,12 @@ pub fn msset_sbvalue(
 /// The original's `MSSetEBLimit`: sets how many letters an edit box takes.
 pub fn msset_eblimit(system: &mut impl WindowSystem, edit_box: &Control, limit: i16) {
     system.set_edit_limit(edit_box.system_window, limit);
+}
+
+/// The original's `ctl_get_text`: copies the text of a control that has a window of its
+/// own into `text`, ended by a zero byte.
+pub fn ctl_get_text(system: &mut impl WindowSystem, control: &Control, text: &mut [u8]) {
+    system.copy_window_text(control.system_window, text);
 }
 
 /// The original's `ctl_get_scroll_range`: the least and the greatest place of a scroll

@@ -133,6 +133,8 @@ pub trait WindowSystem {
     fn keep_cursor(&mut self, window: WindowRef, cursor: i16, now: i16);
     /// Has a window draw with a palette, where the screen draws through one.
     fn select_palette(&mut self, window: WindowRef, palette: u16);
+    /// Copies the text of a control's own window into `text`, ended by a zero byte.
+    fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]);
     /// Sets how many letters an edit box that is a control takes.
     fn set_edit_limit(&mut self, control_window: i16, limit: i16);
     /// How high the inside of a window is.
@@ -208,6 +210,19 @@ pub trait Drawing {
     /// As `init_port` does over an area of a width and a height that starts at the
     /// origin.
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16;
+    /// Cuts a picture out of a drawing port: what is at `x` and `y`, `width` wide and
+    /// `height` high, with the colour `transparent` left out of it.
+    #[allow(clippy::too_many_arguments)]
+    fn extract_sprite(
+        &mut self,
+        sprite: &mut Sprite,
+        from: &Port,
+        transparent: u8,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
+    );
 }
 
 /// The maker of the controls that the system draws and runs itself.
@@ -217,6 +232,10 @@ pub trait SystemControls {
     /// byte that ends it in the original, shown where `shown` is not nought. Gives the
     /// handle of the button's own window in the system.
     fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16;
+    /// Makes a scroll bar over an area of the window that is being set up, for the bar
+    /// object the original keeps at `bar`, in a style of the system's, shown where
+    /// `shown` is not nought. Gives the handle of the bar's own window in the system.
+    fn init_scroll_bar(&mut self, area: &Rect, bar: FarPointer, style: u32, shown: i16) -> u16;
 }
 
 /// The player of the music on the game's disc.

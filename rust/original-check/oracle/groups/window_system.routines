@@ -288,6 +288,10 @@ MainWin_OnSize
 GamePrefs_Default
 ColChild_ExtractSprite
 MainWin_MenuReleaseOrders
+ctl_get_text
+screen_set_ctable
+sprite_extract_from_sheet
+scrollbar_init
 GRPort_Init_wh_1008_d6e7
 GRPort_Init_wh_1010_ee8c
 GRPort_Init_wh_1020_af30

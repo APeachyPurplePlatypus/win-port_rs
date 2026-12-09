@@ -98,6 +98,9 @@ enum system_call {
     SET_EDIT_LIMIT,
     INIT_PORT,
     INIT_PORT_SIZED,
+    COPY_WINDOW_TEXT,
+    INIT_SCROLL_BAR,
+    EXTRACT_SPRITE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1639,6 +1642,185 @@ __attribute__((weak)) int resize_port_by_class(GRPort *port, RECT *area)
 __attribute__((weak)) void GameWin_ResizePort(GameWin *game_window, void *area)
 {
     resize_port_of_game_window(game_window, area);
+}
+
+#define TEXT_OF_EVERY_CONTROL "Typed in"
+
+/* The system copies the text of a control's window: noted, and every control has the
+ * same text. */
+__attribute__((weak)) void get_window_text(int handle, char *text)
+{
+    note_call(COPY_WINDOW_TEXT, 0)->numbers[0] = handle;
+    __builtin_memcpy(text, TEXT_OF_EVERY_CONTROL, sizeof TEXT_OF_EVERY_CONTROL);
+}
+
+#define TEXT_BUFFER_BYTES 16
+
+/* case:   the handle of the control's own window (16-bit)
+ * answer: the TEXT_BUFFER_BYTES bytes the text is copied into, which hold UNTOUCHED_BYTE
+ *         before; how many calls were made on the system (one byte) and the calls */
+static void run_ctl_get_text_cases(void)
+{
+    DlgControl control;
+    char text[TEXT_BUFFER_BYTES];
+    i16 handle;
+
+    while (read_exactly(&handle, sizeof handle)) {
+        __builtin_memset(&control, UNTOUCHED_BYTE, sizeof control);
+        control.hwnd = handle;
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ctl_get_text(&control, text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* case:   the window object's window and where its table of colours is afterwards
+ *         (32-bit each); the handle of the palette of those colours (16-bit)
+ * answer: where the window object's table of colours is (32-bit, nought when it is the
+ *         table given); how many other bytes of the object changed (16-bit); how many
+ *         calls were made on the system (one byte) and the calls */
+static void run_screen_set_ctable_cases(void)
+{
+    static CTable colors;
+    struct {
+        far_ref window;
+        u16 palette;
+    } __attribute__((packed)) table_given;
+    Screen screen;
+    Screen screen_before;
+    far_ref table_kept;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&table_given, sizeof table_given)) {
+        __builtin_memset(&screen, UNTOUCHED_BYTE, sizeof screen);
+        screen.win = (void *)table_given.window;
+        screen_before = screen;
+        fill_with_pattern(&colors, sizeof colors, 53);
+        colors.hpal = table_given.palette;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        screen_set_ctable(&screen, &colors);
+        table_kept = screen.ctable == (void *)&colors ? 0 : (far_ref)screen.ctable;
+        screen.ctable = screen_before.ctable;
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof screen; position++)
+            changed_bytes += ((char *)&screen)[position] != ((char *)&screen_before)[position];
+        write_exactly(&table_kept, sizeof table_kept);
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+__attribute__((weak)) GRPort g_sprite_sheet;
+
+/* The system cuts a picture out of a drawing port: noted with the port's surface, the
+ * place, and the height and the colour left out as one long number. */
+__attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsigned char transparent,
+                                               int x, int y, int width, int height)
+{
+    struct noted_call *note = note_call(EXTRACT_SPRITE, ((GRPort *)from)->win);
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note->numbers[2] = width;
+    note->long_number = (unsigned short)height | (far_ref)transparent << 16;
+}
+
+/* case:   the surface of the sheet (32-bit); the colour left out, the place on the sheet
+ *         and the width and height (16-bit each)
+ * answer: how many bytes of the sprite changed (16-bit); how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_sprite_extract_from_sheet_cases(void)
+{
+    struct {
+        far_ref surface;
+        i16 numbers[5];
+    } __attribute__((packed)) sheet_given;
+    Sprite sprite;
+    Sprite sprite_before;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&sheet_given, sizeof sheet_given)) {
+        fill_with_pattern(&g_sprite_sheet, sizeof g_sprite_sheet, 59);
+        g_sprite_sheet.win = (void *)sheet_given.surface;
+        __builtin_memset(&sprite, UNTOUCHED_BYTE, sizeof sprite);
+        sprite_before = sprite;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        sprite_extract_from_sheet(&sprite, sheet_given.numbers[0], sheet_given.numbers[1],
+                                  sheet_given.numbers[2], sheet_given.numbers[3],
+                                  sheet_given.numbers[4]);
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof sprite; position++)
+            changed_bytes += ((char *)&sprite)[position] != ((char *)&sprite_before)[position];
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+static SScrollBar bar_set_up;
+
+/* The system makes a scroll bar: noted with the area, the style, whether to show it and
+ * whether it is for the bar being set up, and answered with the case's one answer. */
+__attribute__((weak)) unsigned create_MSScrollBarClass_window(RECT *area, void *bar,
+                                                              unsigned long style, int shown)
+{
+    struct noted_call *note = note_call(INIT_SCROLL_BAR, 0);
+
+    note_area(note, area);
+    note->long_number = style;
+    note->numbers[0] = shown;
+    note->numbers[1] = bar == (void *)&bar_set_up;
+    return (unsigned short)given.system_answer;
+}
+
+#define FLAG_BEFORE 0x7b7b
+
+/* case:   the bar's id and the four edges of its area (16-bit each); the style (32-bit);
+ *         the handle the system answers (16-bit)
+ * answer: whether the bar is the first control of its window and has none after it, its
+ *         kind, its id, whether its window is the one given, its area's four edges, its
+ *         handle in the system (16-bit each), whether it takes the keyboard first (one
+ *         byte), the flag set up with it (16-bit); how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_scrollbar_init_cases(void)
+{
+    static DialogWin window;
+    struct {
+        i16 id;
+        RECT area;
+        int style;
+        i16 handle;
+    } __attribute__((packed)) bar_given;
+
+    while (read_exactly(&bar_given, sizeof bar_given)) {
+        __builtin_memset(&window, UNTOUCHED_BYTE, sizeof window);
+        window.first_ctl = 0;
+        __builtin_memset(&bar_set_up, UNTOUCHED_BYTE, sizeof bar_set_up);
+        bar_set_up.f24 = FLAG_BEFORE;
+        given.system_answer = (unsigned short)bar_given.handle;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        scrollbar_init(&bar_set_up, &window, bar_given.id, &bar_given.area, bar_given.style);
+        write_i16(window.first_ctl == (DlgControl *)&bar_set_up && bar_set_up.next == 0);
+        write_i16(bar_set_up.kind);
+        write_i16(bar_set_up.id);
+        write_i16(bar_set_up.win == (void *)&window);
+        write_exactly(&bar_set_up.rect, sizeof bar_set_up.rect);
+        write_i16(bar_set_up.hwnd);
+        write_exactly(&bar_set_up.initial_focus, 1);
+        write_i16(bar_set_up.f24);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
 }
 
 extern void PediaWin_Done(PediaWin *pedia);
@@ -3699,6 +3881,10 @@ const struct oracle_runner window_system_runners[] = {
     { "GameWin_ResizePort", run_GameWin_ResizePort_cases },
     { "GRPort_ResizePort", run_GRPort_ResizePort_cases },
     { "PediaWin_Done", run_PediaWin_Done_cases },
+    { "ctl_get_text", run_ctl_get_text_cases },
+    { "screen_set_ctable", run_screen_set_ctable_cases },
+    { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
+    { "scrollbar_init", run_scrollbar_init_cases },
     { "GRPort_Init_wh_1008_d6e7", run_GRPort_Init_wh_1008_d6e7_cases },
     { "GRPort_Init_wh_1010_ee8c", run_GRPort_Init_wh_1010_ee8c_cases },
     { "GRPort_Init_wh_1020_af30", run_GRPort_Init_wh_1020_af30_cases },

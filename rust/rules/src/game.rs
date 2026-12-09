@@ -370,6 +370,8 @@ pub struct Game {
     pub icon_grid: IconGrid,
     /// The picture of the map the map window is drawn from.
     pub map_backdrop: Port,
+    /// The picture the game cuts its sprites from.
+    pub sprite_sheet: Port,
     pub regions: RegionCensus,
     /// How many of the field steps a colony reaches, by the number `colony_map_status` gives
     /// for it less one.
@@ -550,6 +552,7 @@ impl Game {
             draw_labels: 0,
             icon_grid: IconGrid { x: 0, y: 0 },
             map_backdrop: Port::default(),
+            sprite_sheet: Port::default(),
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],

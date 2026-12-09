@@ -160,6 +160,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here makes a drawing port anew");
     }
 
+    fn extract_sprite(&mut self, _: &mut Sprite, _: &Port, _: u8, _: i16, _: i16, _: i16, _: i16) {
+        panic!("no routine checked here cuts a picture out of a drawing port");
+    }
+
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
         panic!("no routine checked here copies onto a window");
     }

@@ -436,6 +436,18 @@ pub fn win_select_palette_1060_b07f(
     system.select_palette(screen.window, colors.palette);
 }
 
+/// The original's `screen_set_ctable`: has a window object keep where its table of
+/// colours is, and has its window draw with the palette of those colours.
+pub fn screen_set_ctable(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+) {
+    screen.color_table = colors_at;
+    win_select_palette_1060_b07f(system, screen, colors);
+}
+
 const CHILD_TILE_WIDTH: i16 = 0x3e;
 const CHILD_TILE_HEIGHT: i16 = 0x2f;
 
