@@ -39,6 +39,21 @@ pub fn return_one_1038_cf4b() -> i16 {
     1
 }
 
+/// What [`save_read_blocks`] and [`save_write_blocks`] report: the blocks were not moved.
+pub const BLOCKS_NOT_MOVED: i16 = 1;
+
+/// The original's `save_read_blocks`: meant to read three blocks of the map's regions from
+/// a file it never opens, so it reads nothing and always reports failure.
+pub fn save_read_blocks() -> i16 {
+    BLOCKS_NOT_MOVED
+}
+
+/// The original's `save_write_blocks`: meant to write three blocks of the map's regions to
+/// a file it never opens, so it writes nothing and always reports failure.
+pub fn save_write_blocks() -> i16 {
+    BLOCKS_NOT_MOVED
+}
+
 /// The original's `ColonyWin_DoExit`: always one: the colony screen may always be left.
 pub fn colony_win_do_exit() -> i16 {
     1

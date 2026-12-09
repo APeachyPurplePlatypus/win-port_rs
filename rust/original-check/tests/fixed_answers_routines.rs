@@ -8,7 +8,8 @@ use colonization_rules::fixed_answers::{
     center_and_draw, center_and_draw2, return_arg2_1040_a4df, return_arg2_1040_a509,
     return_arg2_1040_a572, return_arg2_1040_a587, return_arg2_1040_a59c, return_one_1038_cf4b,
     return_zero_1008_b239, return_zero_1040_74b9, return_zero_1040_7d05, return_zero_1040_7d19,
-    return_zero_1040_a4b7, return_zero_1040_a4cb, write_in_color,
+    return_zero_1040_a4b7, return_zero_1040_a4cb, save_read_blocks, save_write_blocks,
+    write_in_color,
 };
 use original_check::assert_matches_original;
 
@@ -78,6 +79,32 @@ fn return_zero_1040_a4b7_matches_the_original() {
 #[test]
 fn return_zero_1040_a4cb_matches_the_original() {
     assert_fixed_answer_matches("return_zero_1040_a4cb", return_zero_1040_a4cb);
+}
+
+/// Whatever numbers lie where arguments would be, the answer is the same and no file is
+/// read or written.
+fn assert_blocks_are_not_moved(routine: &str, ported_routine: fn() -> i16) {
+    const FILE_CALLS: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for first in NUMBERS {
+        for second in NUMBERS {
+            extend_with_i16s(&mut oracle_input, &[first, second, first]);
+            extend_with_i16s(&mut ported_results, &[ported_routine(), FILE_CALLS]);
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn save_read_blocks_matches_the_original() {
+    assert_blocks_are_not_moved("save_read_blocks", save_read_blocks);
+}
+
+#[test]
+fn save_write_blocks_matches_the_original() {
+    assert_blocks_are_not_moved("save_write_blocks", save_write_blocks);
 }
 
 #[test]
