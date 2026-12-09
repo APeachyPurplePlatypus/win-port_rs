@@ -53,7 +53,8 @@ use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
-    popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, Popup,
+    popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, popup_set_font,
+    Popup,
 };
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
@@ -7903,6 +7904,28 @@ fn popup_item_y_size_matches_the_original() {
     let thunk: Thunk =
         |system, objects, _| number(popup_item_y_size(system, &Popup::default(), &objects.font));
     assert_thunk_matches_answering("Popup_item_y_size", thunk, &LINE_HEIGHTS);
+}
+
+/// The cases of `popup_item_y_size`, with what the popup holds afterwards.
+#[test]
+fn popup_set_font_matches_the_original() {
+    /// Matches `oracle/groups/window_system.c`.
+    const ROW_HEIGHT_UNSET: i16 = 0x5a5a;
+    const FONT_NOT_SET: i32 = -0x5a5b;
+    const LINE_HEIGHTS: [u32; 12] = [0, 1, 12, 25, 26, 27, 32, 33, 100, 6553, 0xffff, 0xe667];
+    let thunk: Thunk = |system, objects, _| {
+        let mut popup = Popup {
+            row_height: ROW_HEIGHT_UNSET,
+            ..Popup::default()
+        };
+        popup_set_font(system, &mut popup, objects.font);
+        if popup.font == objects.font {
+            number(popup.row_height)
+        } else {
+            number(FONT_NOT_SET)
+        }
+    };
+    assert_thunk_matches_answering("Popup_set_font", thunk, &LINE_HEIGHTS);
 }
 
 /// Matches `oracle/groups/window_system.c`: each table of the map's pictures numbered from

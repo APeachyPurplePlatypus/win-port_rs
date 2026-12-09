@@ -4328,6 +4328,21 @@ CONTROL_NUMBER_RUNNER(MSSetEBLimit)
 CONTROL_PAIR_RUNNER(ctl_get_scroll_range)
 EVENT_WINDOW_MENU_RUNNER(eventwin_set_menu)
 POPUP_ANSWERING_RUNNER(Popup_item_y_size)
+
+/* The popup starts with no font and with ROW_HEIGHT_UNSET for its items' height.
+ * answer: the items' height afterwards, or FONT_NOT_SET when the popup does not write with
+ * the case's font. */
+#define ROW_HEIGHT_UNSET 0x5a5a
+#define FONT_NOT_SET (-0x5a5b)
+static void run_Popup_set_font_cases(void)
+{
+    while (read_system_case()) {
+        popup.font = 0;
+        popup.row_h = ROW_HEIGHT_UNSET;
+        Popup_set_font(&popup, &font);
+        write_system_answer(popup.font == &font ? popup.row_h : FONT_NOT_SET);
+    }
+}
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
 
 const struct oracle_runner window_system_runners[] = {
@@ -4586,6 +4601,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ctl_get_scroll_range", run_ctl_get_scroll_range_cases },
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
+    { "Popup_set_font", run_Popup_set_font_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },
     { "Popup_find_item", run_popup_script_cases },

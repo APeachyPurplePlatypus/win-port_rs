@@ -229,6 +229,7 @@ MSSetEBLimit
 ctl_get_scroll_range
 eventwin_set_menu
 Popup_item_y_size
+Popup_set_font
 Popup_item
 Popup_find_item
 Popup_string
