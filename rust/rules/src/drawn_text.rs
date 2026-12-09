@@ -20,7 +20,9 @@ use crate::text::{
 };
 use crate::window_object::ChildWindow;
 use crate::window_ref::Screen;
-use crate::window_system::{copy_rect_to_screen_1040_af03, msget_text_length_1038_8713};
+use crate::window_system::{
+    copy_all_to_screen_1030_e504, copy_rect_to_screen_1040_af03, msget_text_length_1038_8713,
+};
 
 const LEFT_ALIGNED: i16 = 0;
 const LABEL_ALIGNMENT: i16 = 1;
@@ -520,4 +522,58 @@ pub fn customize_draw_box_text(
             LEFT_ALIGNED,
         );
     }
+}
+
+pub const CUSTOMIZE_CHOICE_COUNT: usize = 4;
+const CUSTOMIZE_PICTURE: Rect = Rect {
+    left: 0,
+    top: 0,
+    right: 0x280,
+    bottom: 0x1e0,
+};
+
+/// What the dialog for customizing a game shows: its boxes, the box chosen in each
+/// family, and the family the mouse is choosing in.
+pub struct CustomizeChoices<'a> {
+    pub boxes: &'a [Rect; CUSTOMIZE_BOX_COUNT],
+    pub chosen_boxes: &'a [i16; CUSTOMIZE_CHOICE_COUNT],
+    pub chosen_family: i16,
+}
+
+/// The original's `Customize_DrawIt`: draws the dialog afresh: its picture, then an outline
+/// around each chosen box with what the box chooses written in it, and shows it all. The
+/// boxes of the family the mouse is choosing in are outlined in the panel's colour.
+pub fn customize_draw_it(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    picture: &Port,
+    screen: &Screen,
+    choices: &CustomizeChoices,
+) {
+    host.copy_to_port(picture, port, &CUSTOMIZE_PICTURE, &CUSTOMIZE_PICTURE);
+    for &chosen_box in choices.chosen_boxes {
+        let outline = usize::try_from(chosen_box)
+            .ok()
+            .and_then(|index| choices.boxes.get(index))
+            .unwrap_or_else(|| {
+                panic!("Customize_DrawIt outlines box {chosen_box} of the {CUSTOMIZE_BOX_COUNT}")
+            });
+        let color = if choices.chosen_family == chosen_box / CHOICES_IN_A_FAMILY {
+            PANEL_TEXT_COLOR
+        } else {
+            UNCHOSEN_FAMILY_COLOR
+        };
+        host.set_text_color(color);
+        host.draw_rect(port, outline);
+        customize_draw_box_text(
+            game,
+            host,
+            port,
+            choices.boxes,
+            choices.chosen_family,
+            chosen_box,
+        );
+    }
+    copy_all_to_screen_1030_e504(host, port, screen);
 }

@@ -80,3 +80,5 @@ europe_select_unit
 scale_pair_by_4
 mode_dispatch
 bottom_box
+draw_market
+ColonyWin_DrawButtons

@@ -1,16 +1,17 @@
 //! What the game's window objects keep besides which window they are: the colours they
 //! draw with, the sizes they may be dragged to, and the routines they call.
 
+use crate::drawing::{port_height_1048_d7c5, port_width_1048_d4f6, Port};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::host::{Handlers, WindowSystem};
-use crate::screen_area::Rect;
+use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b, Rect};
 use crate::window_ref::{
     get_win_1008_e4e5, get_win_1038_e372, get_win_1048_e6d0, get_win_1060_ab6e, EventWindow, Screen,
 };
 use crate::window_system::{
     scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d, submenu_of_1038_e55f,
-    submenu_of_1048_e8c1,
+    submenu_of_1048_e8c1, win_center_1048_d80b,
 };
 
 /// The part of a window object that holds its controls.
@@ -473,4 +474,40 @@ pub fn track_popup_submenu_1038_e2b5(
 ) {
     let submenu = submenu_of_1038_e55f(system, menu, submenu_position);
     system.track_popup_menu(submenu, get_win_1038_e372(screen), x, y);
+}
+
+const SMALL_DESKTOP_WIDTH: i16 = 0x280;
+const SMALL_DESKTOP_HEIGHT: i16 = 0x1e0;
+const TALLEST_FRAME_KEPT_ON_SCREEN: i16 = 0x1ca;
+const TALLEST_FRAME_NOT_RAISED: i16 = 0x1c0;
+const RAISED_TOP: i16 = -10;
+
+/// The original's `ColChild_Center`: puts a child window in the middle of the screen. On
+/// the small desktop a window larger than the desktop is instead moved so that its frame
+/// begins at the screen's left edge, and at the top edge where the frame is taller than
+/// fits; a frame that fits is put at the top, or a little above it if it is nearly too
+/// tall.
+pub fn col_child_center(
+    system: &mut impl WindowSystem,
+    port: &Port,
+    screen: &Screen,
+    frame: &ChildWindow,
+) {
+    let desktop = system.desktop_size();
+    let is_larger_than_small_desktop = rect_width_1048_d69b(&desktop) == SMALL_DESKTOP_WIDTH
+        && (port_width_1048_d4f6(port) > SMALL_DESKTOP_WIDTH
+            || port_height_1048_d7c5(port) > SMALL_DESKTOP_HEIGHT);
+    if !is_larger_than_small_desktop {
+        win_center_1048_d80b(system, screen);
+        return;
+    }
+    let frame_height = rect_height_1048_d6ba(&frame.rect);
+    let top = if frame_height > TALLEST_FRAME_KEPT_ON_SCREEN {
+        frame.rect.top.wrapping_neg()
+    } else if frame_height > TALLEST_FRAME_NOT_RAISED {
+        RAISED_TOP
+    } else {
+        0
+    };
+    win_move_to_1048_d7e4(system, screen, frame.rect.left.wrapping_neg(), top);
 }

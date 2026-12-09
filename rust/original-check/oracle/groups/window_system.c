@@ -91,6 +91,7 @@ enum system_call {
     DRAW_SPRITE_SHAPE,
     SET_SPRITE_SCALE,
     COPY_ONTO_PORT,
+    DRAW_RECT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -2348,6 +2349,57 @@ static void draw_ColonyWin_DrawMarket(void)
 }
 static void run_ColonyWin_DrawMarket_cases(void) { run_drawn_cases(draw_ColonyWin_DrawMarket); }
 
+
+/* Noted for the port's surface, with the area outlined. */
+__attribute__((weak)) void GRPort_DrawRect(GRPort *port, RECT *area)
+{
+    note_area(note_call(DRAW_RECT, port->win), area);
+}
+
+#define CUSTOMIZE_CHOICES 4
+
+/* The dialog's boxes follow the part of it every game window has, then four numbers, the
+ * box chosen in each family, two buttons, the port of its picture, two numbers and the
+ * family the mouse is choosing in. Box b is the case's inside moved 3 b across and 5 b
+ * down. The dialog's own port has bounds from 1, 2 to its width, 99.
+ * numbers: the box chosen in each of the four families; the family the mouse is choosing
+ *          in. */
+static void draw_Customize_DrawIt(void)
+{
+    GRPort *port = (GRPort *)drawn_window;
+    RECT *boxes = (RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN);
+    i16 *chosen = (i16 *)(boxes + CUSTOMIZE_BOXES) + 4;
+    GRPort *picture = (GRPort *)((char *)(chosen + CUSTOMIZE_CHOICES) + 2 * PORT_SIZEOF_SBUTTON);
+    i16 *family = (i16 *)((char *)picture + PORT_SIZEOF_GRPORT) + 2;
+    int number;
+
+    for (number = 0; number < CUSTOMIZE_BOXES; number++) {
+        boxes[number].left = drawn.inside[0] + 3 * number;
+        boxes[number].top = drawn.inside[1] + 5 * number;
+        boxes[number].right = drawn.inside[2] + 3 * number;
+        boxes[number].bottom = drawn.inside[3] + 5 * number;
+    }
+    for (number = 0; number < CUSTOMIZE_CHOICES; number++)
+        chosen[number] = drawn.numbers[number];
+    *family = drawn.numbers[4];
+    picture->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    port->bounds.left = 1;
+    port->bounds.top = 2;
+    port->bounds.right = drawn.port_width;
+    port->bounds.bottom = 99;
+    Customize_DrawIt((void *)drawn_window);
+}
+static void run_Customize_DrawIt_cases(void) { run_drawn_cases(draw_Customize_DrawIt); }
+
+/* numbers: how tall the window's port is; how wide the desktop is. */
+static void draw_ColChild_Center(void)
+{
+    ((GRPort *)drawn_window)->h = drawn.numbers[0];
+    give_desktop_of_width(drawn.numbers[1]);
+    ColChild_Center((void *)drawn_window);
+}
+static void run_ColChild_Center_cases(void) { run_drawn_cases(draw_ColChild_Center); }
+
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -2921,6 +2973,8 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
+    { "Customize_DrawIt", run_Customize_DrawIt_cases },
+    { "ColChild_Center", run_ColChild_Center_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

@@ -268,3 +268,10 @@ pub fn report_error_1028_e4db(_message: &[u8], _number: i32) {}
 
 /// The original's `ReportWin_OnLaborMouseMove`: does nothing.
 pub fn report_win_on_labor_mouse_move() {}
+
+/// The original's `draw_market`: does nothing with the number it is given.
+pub fn draw_market(_unused: i16) {}
+
+/// The original's `ColonyWin_DrawButtons`: does nothing with the two numbers it is given
+/// for the colony screen.
+pub fn colony_win_draw_buttons(_first_unused: i16, _second_unused: i16) {}

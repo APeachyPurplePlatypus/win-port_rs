@@ -880,6 +880,29 @@ static void run_scale_pair_by_4_cases(void)
     }
 }
 
+extern void draw_market(int unused);
+extern void ColonyWin_DrawButtons(void *colony_screen, int first_unused, int second_unused);
+
+static void run_draw_market_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        draw_market(numbers[0]);
+        write_truth(1);
+    }
+}
+
+static void run_ColonyWin_DrawButtons_cases(void)
+{
+    i16 numbers[2];
+
+    while (read_exactly(numbers, sizeof numbers)) {
+        ColonyWin_DrawButtons(0, numbers[0], numbers[1]);
+        write_truth(1);
+    }
+}
+
 static void run_bottom_box_cases(void)
 {
     i16 numbers[2];
@@ -993,6 +1016,8 @@ const struct oracle_runner placeholders_runners[] = {
     { "mode_dispatch", run_mode_dispatch_cases },
     { "move_cursor", run_move_cursor_cases },
     { "bottom_box", run_bottom_box_cases },
+    { "draw_market", run_draw_market_cases },
+    { "ColonyWin_DrawButtons", run_ColonyWin_DrawButtons_cases },
     { "MiniWin_ChangeScale", run_MiniWin_ChangeScale_cases },
 };
 const unsigned placeholders_runner_count =
