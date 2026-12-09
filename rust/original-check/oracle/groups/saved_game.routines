@@ -1,0 +1,17 @@
+file_MSCreateFile_1008_d89e
+MSCloseFile_1008_d85e
+save_write_field
+swap_word_identity
+identity_ptr_1008_d74e
+globals_swap_words
+nation52_swap_word_at_32
+rec6_swap_words
+colonies_swap_words
+units_swap_words
+nations_swap_words
+records18_swap_words
+records_swap_words
+random_activate
+randmize
+MSGetTicks_1040_aaa0
+MSCloseFile_1068_95b5

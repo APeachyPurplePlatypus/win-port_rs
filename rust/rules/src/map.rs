@@ -2,6 +2,13 @@
 
 use crate::arithmetic::xy_dist;
 
+pub const COARSE_GRID_COLUMNS: usize = 15;
+pub const COARSE_GRID_ROWS: usize = 18;
+
+/// One byte for each block of squares of the map, column by column: fifteen columns of
+/// eighteen blocks.
+pub type CoarseGrid = [[u8; COARSE_GRID_ROWS]; COARSE_GRID_COLUMNS];
+
 /// The map's size in squares, border squares included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapSize {
