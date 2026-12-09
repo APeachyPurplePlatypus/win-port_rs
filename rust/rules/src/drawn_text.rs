@@ -8,13 +8,15 @@ use crate::drawing::{
 use crate::game::Game;
 use crate::host::{CdPlayer, Drawing, WindowSystem};
 use crate::message_buffer::{
-    message_buf_1060_686e, message_buf_cat_1060_684c, message_buf_set_1060_682a,
+    message_buf_1030_e99a, message_buf_1060_686e, message_buf_cat_1060_684c,
+    message_buf_set_1030_e978, message_buf_set_1060_682a,
 };
+use crate::named_lines::say_terrain;
 use crate::popup::Popup;
-use crate::screen_area::Rect;
+use crate::screen_area::{rect_height_1030_e9b2, rect_width_1030_e4e5, rect_width_1058_bd2d, Rect};
 use crate::text::{
-    append_text, say_string, strings, terminated_text, write_decimal, LONGEST_NUMBER_BYTES,
-    TERMINATOR,
+    append_text, close_string, open_string, say_string, strings, terminated_text, write_decimal,
+    LONGEST_NUMBER_BYTES, TERMINATOR,
 };
 use crate::window_object::ChildWindow;
 use crate::window_ref::Screen;
@@ -367,4 +369,155 @@ pub fn popup_do_colors(
         popup.text_color
     };
     drawing.set_text_color(color as u8);
+}
+
+const INFO_COLOR: u8 = 0xfa;
+const INFO_ALIGNMENT: i16 = 5;
+const INFO_LINE_BYTES: usize = 0x50;
+const INFO_LINE_HEIGHT: i16 = 17;
+const WIDEST_SMALL_DESKTOP: i16 = 640;
+
+/// Writes in parentheses what `say` adds to a line, in the font that suits the desktop's
+/// width, and moves `y` down to where the next line goes.
+fn write_info_line(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    x: i16,
+    y: &mut i16,
+    routine: &str,
+    say: impl FnOnce(&mut [u8]),
+) {
+    let mut line = [TERMINATOR; INFO_LINE_BYTES];
+    host.set_text_color(INFO_COLOR);
+    open_string(&mut line);
+    say(&mut line);
+    close_string(&mut line);
+    let desktop = host.desktop_size();
+    let font = if rect_width_1058_bd2d(&desktop) <= WIDEST_SMALL_DESKTOP {
+        &game.fonts.info_small
+    } else {
+        &game.fonts.info_large
+    };
+    host.draw_text(
+        port,
+        font,
+        terminated_text(&line, 0, routine),
+        x,
+        *y,
+        INFO_ALIGNMENT,
+    );
+    *y = y.wrapping_add(INFO_LINE_HEIGHT);
+}
+
+/// The original's `InfoTerrain`: writes the name of a kind of terrain in parentheses as a
+/// line of what is said about a square, and moves `y` down a line.
+pub fn info_terrain(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    terrain_kind: i16,
+    x: i16,
+    y: &mut i16,
+) {
+    write_info_line(game, host, port, x, y, "InfoTerrain", |line| {
+        say_terrain(line, game, terrain_kind)
+    });
+}
+
+/// The original's `InfoTerrain2`: writes the name of a feature of the land in parentheses
+/// as a line of what is said about a square, and moves `y` down a line.
+pub fn info_terrain2(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    feature: i16,
+    x: i16,
+    y: &mut i16,
+) {
+    let name = usize::try_from(feature)
+        .ok()
+        .and_then(|feature| game.feature_words.get(feature))
+        .unwrap_or_else(|| {
+            panic!(
+                "InfoTerrain2 is asked for feature {feature} of the {} that have names",
+                game.feature_words.len()
+            )
+        });
+    write_info_line(game, host, port, x, y, "InfoTerrain2", |line| {
+        say_string(line, &game.text_pool, *name)
+    });
+}
+
+/// How many boxes the dialog for customising a new world has: three for each of the four
+/// things chosen.
+pub const CUSTOMIZE_BOX_COUNT: usize = 12;
+const CHOICES_IN_A_FAMILY: i16 = 3;
+const CUSTOMIZE_FAMILIES: [&[u8]; 4] = [b"Land Mass:", b"Land Form:", b"Temperature:", b"Climate:"];
+const CUSTOMIZE_CHOICES: [&[u8]; CUSTOMIZE_BOX_COUNT] = [
+    b"Small",
+    b"Moderate",
+    b"Large",
+    b"Archipelago",
+    b"Normal",
+    b"Continents",
+    b"Cool",
+    b"Temperate",
+    b"Warm",
+    b"Arid",
+    b"Normal",
+    b"Wet",
+];
+const UNCHOSEN_FAMILY_COLOR: u8 = 0xfa;
+const CHOICE_NAME_DROP: i16 = 0x14;
+
+/// The original's `Customize_DrawBoxText`: writes in one of the dialog's boxes what the
+/// box chooses, under the name of the thing chosen, starting at the box's middle a third
+/// of the way down. The boxes of the family the mouse is choosing in are written in the
+/// panel's colour.
+pub fn customize_draw_box_text(
+    game: &mut Game,
+    drawing: &mut impl Drawing,
+    port: &Port,
+    boxes: &[Rect; CUSTOMIZE_BOX_COUNT],
+    chosen_family: i16,
+    box_number: i16,
+) {
+    const ROUTINE: &str = "Customize_DrawBoxText";
+
+    let box_index = usize::try_from(box_number)
+        .ok()
+        .filter(|index| *index < CUSTOMIZE_BOX_COUNT)
+        .unwrap_or_else(|| {
+            panic!("{ROUTINE} is asked for box {box_number} of the {CUSTOMIZE_BOX_COUNT}")
+        });
+    let family = box_number / CHOICES_IN_A_FAMILY;
+    let color = if chosen_family == family {
+        PANEL_TEXT_COLOR
+    } else {
+        UNCHOSEN_FAMILY_COLOR
+    };
+    drawing.set_text_color(color);
+    let text_box = &boxes[box_index];
+    let x = (rect_width_1030_e4e5(text_box) / 2).wrapping_add(text_box.left);
+    let y = (rect_height_1030_e9b2(text_box) / 3).wrapping_add(text_box.top);
+    let lines = [
+        (CUSTOMIZE_FAMILIES[family as usize], y),
+        (
+            CUSTOMIZE_CHOICES[box_index],
+            y.wrapping_add(CHOICE_NAME_DROP),
+        ),
+    ];
+    for (text, line_y) in lines {
+        message_buf_set_1030_e978(&mut game.message_buffer, text);
+        let written = *message_buf_1030_e99a(&mut game.message_buffer);
+        drawing.draw_text(
+            port,
+            &game.fonts.small,
+            terminated_text(&written, 0, ROUTINE),
+            x,
+            line_y,
+            LEFT_ALIGNED,
+        );
+    }
 }

@@ -83,6 +83,7 @@ const MOTHER_COUNTRY_OFFSET: usize = 82;
 pub const WOODCUTS_SEEN_OFFSET: usize = 138;
 
 const INDEPENDENCE_DECLARED_FLAG: i16 = 0x0001;
+const CHEAT_MENU_FLAG: i16 = 0x2000;
 
 /// The game's own record of itself: the turn, the options, and how many of each thing exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +94,16 @@ impl GameHeader {
 
     pub fn is_independence_declared(&self) -> bool {
         read_i16(&self.0, GAME_FLAGS_OFFSET) & INDEPENDENCE_DECLARED_FLAG != 0
+    }
+
+    pub fn is_cheat_menu_shown(&self) -> bool {
+        read_i16(&self.0, GAME_FLAGS_OFFSET) & CHEAT_MENU_FLAG != 0
+    }
+
+    /// Marks the cheat menu as shown when it was not, and as not shown when it was.
+    pub fn toggle_cheat_menu(&mut self) {
+        let flags = read_i16(&self.0, GAME_FLAGS_OFFSET);
+        write_i16(&mut self.0, GAME_FLAGS_OFFSET, flags ^ CHEAT_MENU_FLAG);
     }
 
     pub fn year(&self) -> i16 {

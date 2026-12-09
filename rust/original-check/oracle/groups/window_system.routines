@@ -267,6 +267,10 @@ ReportWin_ColonyReportTop
 ReportWin_ShipReportTop
 PediaWin_DrawTitle
 Popup_do_colors
+InfoTerrain
+InfoTerrain2
+Customize_DrawBoxText
+StartCheat
 GetEventWindow
 EventWin_EndModal
 ColonyWin_DoExit
@@ -281,3 +285,9 @@ say_string
 message_buf_set_1060_682a
 message_buf_cat_1060_684c
 message_buf_1060_686e
+say_terrain
+open_string
+close_string
+space_string
+message_buf_set_1030_e978
+message_buf_1030_e99a
