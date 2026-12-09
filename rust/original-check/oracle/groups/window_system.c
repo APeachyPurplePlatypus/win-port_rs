@@ -98,6 +98,18 @@ enum system_call {
     SET_EDIT_LIMIT,
     INIT_PORT,
     INIT_PORT_SIZED,
+    COPY_WINDOW_TEXT,
+    INIT_SCROLL_BAR,
+    EXTRACT_SPRITE,
+    INIT_REGION,
+    INIT_CHECK_BOX,
+    INIT_EDIT_BOX,
+    INIT_LIST_BOX,
+    SET_CONTROL_TEXT,
+    TEXT_ROW_AREA,
+    LOAD_PICTURE,
+    DISPOSE_PORT,
+    INIT_IMAGE_BUTTON,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1641,16 +1653,579 @@ __attribute__((weak)) void GameWin_ResizePort(GameWin *game_window, void *area)
     resize_port_of_game_window(game_window, area);
 }
 
+#define TEXT_OF_EVERY_CONTROL "Typed in"
+
+/* The system copies the text of a control's window: noted, and every control has the
+ * same text. */
+__attribute__((weak)) void get_window_text(int handle, char *text)
+{
+    note_call(COPY_WINDOW_TEXT, 0)->numbers[0] = handle;
+    __builtin_memcpy(text, TEXT_OF_EVERY_CONTROL, sizeof TEXT_OF_EVERY_CONTROL);
+}
+
+#define TEXT_BUFFER_BYTES 16
+
+/* case:   the handle of the control's own window (16-bit)
+ * answer: the TEXT_BUFFER_BYTES bytes the text is copied into, which hold UNTOUCHED_BYTE
+ *         before; how many calls were made on the system (one byte) and the calls */
+static void run_ctl_get_text_cases(void)
+{
+    DlgControl control;
+    char text[TEXT_BUFFER_BYTES];
+    i16 handle;
+
+    while (read_exactly(&handle, sizeof handle)) {
+        __builtin_memset(&control, UNTOUCHED_BYTE, sizeof control);
+        control.hwnd = handle;
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ctl_get_text(&control, text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* case:   the window object's window and where its table of colours is afterwards
+ *         (32-bit each); the handle of the palette of those colours (16-bit)
+ * answer: where the window object's table of colours is (32-bit, nought when it is the
+ *         table given); how many other bytes of the object changed (16-bit); how many
+ *         calls were made on the system (one byte) and the calls */
+static void run_screen_set_ctable_cases(void)
+{
+    static CTable colors;
+    struct {
+        far_ref window;
+        u16 palette;
+    } __attribute__((packed)) table_given;
+    Screen screen;
+    Screen screen_before;
+    far_ref table_kept;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&table_given, sizeof table_given)) {
+        __builtin_memset(&screen, UNTOUCHED_BYTE, sizeof screen);
+        screen.win = (void *)table_given.window;
+        screen_before = screen;
+        fill_with_pattern(&colors, sizeof colors, 53);
+        colors.hpal = table_given.palette;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        screen_set_ctable(&screen, &colors);
+        table_kept = screen.ctable == (void *)&colors ? 0 : (far_ref)screen.ctable;
+        screen.ctable = screen_before.ctable;
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof screen; position++)
+            changed_bytes += ((char *)&screen)[position] != ((char *)&screen_before)[position];
+        write_exactly(&table_kept, sizeof table_kept);
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+__attribute__((weak)) GRPort g_sprite_sheet;
+
+/* The system cuts a picture out of a drawing port: noted with the port's surface, the
+ * place, and the height and the colour left out as one long number. */
+__attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsigned char transparent,
+                                               int x, int y, int width, int height)
+{
+    struct noted_call *note = note_call(EXTRACT_SPRITE, ((GRPort *)from)->win);
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note->numbers[2] = width;
+    note->long_number = (unsigned short)height | (far_ref)transparent << 16;
+}
+
+/* case:   the surface of the sheet (32-bit); the colour left out, the place on the sheet
+ *         and the width and height (16-bit each)
+ * answer: how many bytes of the sprite changed (16-bit); how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_sprite_extract_from_sheet_cases(void)
+{
+    struct {
+        far_ref surface;
+        i16 numbers[5];
+    } __attribute__((packed)) sheet_given;
+    Sprite sprite;
+    Sprite sprite_before;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&sheet_given, sizeof sheet_given)) {
+        fill_with_pattern(&g_sprite_sheet, sizeof g_sprite_sheet, 59);
+        g_sprite_sheet.win = (void *)sheet_given.surface;
+        __builtin_memset(&sprite, UNTOUCHED_BYTE, sizeof sprite);
+        sprite_before = sprite;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        sprite_extract_from_sheet(&sprite, sheet_given.numbers[0], sheet_given.numbers[1],
+                                  sheet_given.numbers[2], sheet_given.numbers[3],
+                                  sheet_given.numbers[4]);
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof sprite; position++)
+            changed_bytes += ((char *)&sprite)[position] != ((char *)&sprite_before)[position];
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+static SScrollBar bar_set_up;
+
+/* The system makes a scroll bar: noted with the area, the style, whether to show it and
+ * whether it is for the bar being set up, and answered with the case's one answer. */
+__attribute__((weak)) unsigned create_MSScrollBarClass_window(RECT *area, void *bar,
+                                                              unsigned long style, int shown)
+{
+    struct noted_call *note = note_call(INIT_SCROLL_BAR, 0);
+
+    note_area(note, area);
+    note->long_number = style;
+    note->numbers[0] = shown;
+    note->numbers[1] = bar == (void *)&bar_set_up;
+    return (unsigned short)given.system_answer;
+}
+
+#define FLAG_BEFORE 0x7b7b
+
+/* case:   the bar's id and the four edges of its area (16-bit each); the style (32-bit);
+ *         the handle the system answers (16-bit)
+ * answer: whether the bar is the first control of its window and has none after it, its
+ *         kind, its id, whether its window is the one given, its area's four edges, its
+ *         handle in the system (16-bit each), whether it takes the keyboard first (one
+ *         byte), the flag set up with it (16-bit); how many calls were made on the
+ *         system (one byte) and the calls */
+static void run_scrollbar_init_cases(void)
+{
+    static DialogWin window;
+    struct {
+        i16 id;
+        RECT area;
+        int style;
+        i16 handle;
+    } __attribute__((packed)) bar_given;
+
+    while (read_exactly(&bar_given, sizeof bar_given)) {
+        __builtin_memset(&window, UNTOUCHED_BYTE, sizeof window);
+        window.first_ctl = 0;
+        __builtin_memset(&bar_set_up, UNTOUCHED_BYTE, sizeof bar_set_up);
+        bar_set_up.f24 = FLAG_BEFORE;
+        given.system_answer = (unsigned short)bar_given.handle;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        scrollbar_init(&bar_set_up, &window, bar_given.id, &bar_given.area, bar_given.style);
+        write_i16(window.first_ctl == (DlgControl *)&bar_set_up && bar_set_up.next == 0);
+        write_i16(bar_set_up.kind);
+        write_i16(bar_set_up.id);
+        write_i16(bar_set_up.win == (void *)&window);
+        write_exactly(&bar_set_up.rect, sizeof bar_set_up.rect);
+        write_i16(bar_set_up.hwnd);
+        write_exactly(&bar_set_up.initial_focus, 1);
+        write_i16(bar_set_up.f24);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* A game window with its window and the surface of its drawing port.
+ * case:   the window and the surface (32-bit each); what the system answers (32-bit)
+ * answer: the window afterwards (32-bit); how many other bytes of the object changed
+ *         (16-bit); how many calls were made on the system (one byte) and the calls */
+struct game_window_case {
+    far_ref window;
+    far_ref surface;
+    far_ref answer;
+} __attribute__((packed));
+
+static char game_window_object[SCREEN_OBJECT_BYTES];
+static char game_window_object_before[SCREEN_OBJECT_BYTES];
+
+static int read_game_window_case(struct game_window_case *window_given)
+{
+    if (!read_exactly(window_given, sizeof *window_given))
+        return 0;
+    __builtin_memset(game_window_object, UNTOUCHED_BYTE, sizeof game_window_object);
+    ((GRPort *)game_window_object)->win = (void *)window_given->surface;
+    ((DialogWin *)(game_window_object + PORT_DIALOG_BASE))->win = (void *)window_given->window;
+    __builtin_memcpy(game_window_object_before, game_window_object, sizeof game_window_object);
+    given.system_answer = window_given->answer;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
+}
+
+static void write_game_window_answer(void)
+{
+    DialogWin *dialog = (DialogWin *)(game_window_object + PORT_DIALOG_BASE);
+    DialogWin *dialog_before = (DialogWin *)(game_window_object_before + PORT_DIALOG_BASE);
+    far_ref window = (far_ref)dialog->win;
+    int position;
+    int changed_bytes = 0;
+
+    dialog->win = dialog_before->win;
+    for (position = 0; position < (int)sizeof game_window_object; position++)
+        changed_bytes += game_window_object[position] != game_window_object_before[position];
+    write_exactly(&window, sizeof window);
+    write_i16(changed_bytes);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+#define RELEASE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct game_window_case window_given; \
+\
+        while (read_game_window_case(&window_given)) { \
+            routine((GameWin *)game_window_object); \
+            write_game_window_answer(); \
+        } \
+    }
+
+RELEASE_RUNNER(win_release_1010_eb42)
+RELEASE_RUNNER(win_release_1020_ac61)
+RELEASE_RUNNER(win_release_1040_acac)
+RELEASE_RUNNER(win_release_1048_e0a1)
+RELEASE_RUNNER(win_release_1050_9148)
+RELEASE_RUNNER(win_release_1058_bca9)
+RELEASE_RUNNER(win_release_1060_659e)
+
+#define SHOWN_HALF_BEFORE 0x0102
+#define SHOWN_HALF_BYTES 2
+
+/* case:   as for a game window
+ * answer: which half the backdrop shows afterwards (16-bit); then as for a game window,
+ *         the bytes of the half shown not counted */
+static void run_win_hide_1050_6e73_cases(void)
+{
+    struct game_window_case window_given;
+    BackdropWin *backdrop = (BackdropWin *)game_window_object;
+
+    while (read_game_window_case(&window_given)) {
+        backdrop->shown_half = SHOWN_HALF_BEFORE;
+        ((BackdropWin *)game_window_object_before)->shown_half = SHOWN_HALF_BEFORE;
+        win_hide_1050_6e73(backdrop);
+        write_i16(backdrop->shown_half);
+        backdrop->shown_half = SHOWN_HALF_BEFORE;
+        write_game_window_answer();
+    }
+}
+
+/* The control a case sets up, of whichever kind. */
+static union {
+    DlgControl control;
+    SRegion region;
+    SCheckBox check_box;
+    SEditBox edit_box;
+    SListBox list_box;
+    SImageButton image_button;
+} set_up;
+static DialogWin set_up_window;
+
+static struct noted_call *note_control_made(enum system_call call, RECT *area, void *made_for,
+                                            int shown)
+{
+    struct noted_call *note = note_call(call, 0);
+
+    note_area(note, area);
+    note->numbers[0] = shown;
+    note->numbers[1] = made_for == (void *)&set_up;
+    return note;
+}
+
+/* The system makes a control: noted with the area, whether to show it and whether it is
+ * for the control being set up, and answered with the case's one answer. */
+__attribute__((weak)) unsigned MSInitRegion(RECT *area, void *region)
+{
+    note_control_made(INIT_REGION, area, region, 0);
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) unsigned MSInitCheck(RECT *area, void *check_box, const char *text, int shown)
+{
+    note_text(note_control_made(INIT_CHECK_BOX, area, check_box, shown), text);
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) unsigned create_MSEditBoxClass_window(RECT *area, SEditBox *edit_box,
+                                                            unsigned long style, int shown)
+{
+    note_control_made(INIT_EDIT_BOX, area, edit_box, shown)->long_number = style;
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) unsigned create_MSListBoxClass_window(RECT *area, void *list_box, int shown)
+{
+    note_control_made(INIT_LIST_BOX, area, list_box, shown);
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) void win_send_settext(unsigned handle, void *text)
+{
+    struct noted_call *note = note_call(SET_CONTROL_TEXT, 0);
+
+    note->numbers[0] = handle;
+    note_text(note, text);
+}
+
+#define TEXT_ROW_LETTER_WIDTH 8
+#define TEXT_ROW_HEIGHT 13
+
+/* The area a line of text takes: noted, and each letter is TEXT_ROW_LETTER_WIDTH wide and
+ * the line TEXT_ROW_HEIGHT high. */
+__attribute__((weak)) void text_row_rect(char *text, int x, int y, RECT *area)
+{
+    struct noted_call *note = note_call(TEXT_ROW_AREA, 0);
+    int length = 0;
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note_text(note, text);
+    while (text[length] != 0)
+        length++;
+    area->left = x;
+    area->top = y;
+    area->right = x + TEXT_ROW_LETTER_WIDTH * length;
+    area->bottom = y + TEXT_ROW_HEIGHT;
+}
+
+/* A control set up as the first of a window.
+ * case:   the control's id and the four edges of its area (16-bit each); the handle the
+ *         system answers and one more number (16-bit each); a text, ended by a zero byte,
+ *         in TITLE_BYTES bytes
+ * answer: what the kind of control keeps of its own, written by its runner; whether the
+ *         control is the first of its window and has none after it, its kind, its id,
+ *         whether its window is the one given, its area's four edges, its handle in the
+ *         system (16-bit each), whether it takes the keyboard first (one byte); how many
+ *         calls were made on the system (one byte) and the calls */
+struct control_case {
+    i16 id;
+    RECT area;
+    i16 handle;
+    i16 number;
+    char text[TITLE_BYTES];
+} __attribute__((packed));
+
+static int read_control_case(struct control_case *control_given)
+{
+    if (!read_exactly(control_given, sizeof *control_given))
+        return 0;
+    __builtin_memset(&set_up_window, UNTOUCHED_BYTE, sizeof set_up_window);
+    set_up_window.first_ctl = 0;
+    __builtin_memset(&set_up, UNTOUCHED_BYTE, sizeof set_up);
+    given.system_answer = (unsigned short)control_given->handle;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
+}
+
+static void write_control_answer(void)
+{
+    DlgControl *control = &set_up.control;
+
+    write_i16(set_up_window.first_ctl == control && control->next == 0);
+    write_i16(control->kind);
+    write_i16(control->id);
+    write_i16(control->win == (void *)&set_up_window);
+    write_exactly(&control->rect, sizeof control->rect);
+    write_i16(control->hwnd);
+    write_exactly(&control->initial_focus, 1);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+static void write_routine(intptr_t routine)
+{
+    unsigned int routine_number = (unsigned int)routine;
+
+    write_exactly(&routine_number, sizeof routine_number);
+}
+
+/* answer of its own: the region's five routines (32-bit each) */
+#define REGION_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct control_case control_given; \
+\
+        while (read_control_case(&control_given)) { \
+            routine((void *)&set_up, (void *)&set_up_window, control_given.id, \
+                    &control_given.area); \
+            write_routine(set_up.region.on_enter); \
+            write_routine(set_up.region.on_leave); \
+            write_routine(set_up.region.on_click); \
+            write_routine(set_up.region.on_press); \
+            write_routine(set_up.region.on_dblclk); \
+            write_control_answer(); \
+        } \
+    }
+
+REGION_RUNNER(sregion_init_1010_e8bc)
+REGION_RUNNER(sregion_init_1048_dfb0)
+REGION_RUNNER(sregion_init_1050_894a)
+
+/* case:   the area's left and top are where the text starts
+ * answer of its own: the check box's routine (32-bit), whether it is checked and whether
+ *         it is enabled (16-bit each) */
+static void run_checkbox_init_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        checkbox_init(&set_up.check_box, &set_up_window, control_given.id,
+                      control_given.area.left, control_given.area.top, control_given.text);
+        write_routine(set_up.check_box.on_change);
+        write_i16(set_up.check_box.checked);
+        write_i16(set_up.check_box.enabled);
+        write_control_answer();
+    }
+}
+
+/* answer of its own: nothing */
+static void run_edit_box_init_1060_a95b_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        edit_box_init_1060_a95b(&set_up.edit_box, &set_up_window, control_given.id,
+                                &control_given.area, control_given.text);
+        write_control_answer();
+    }
+}
+
+/* case:   the one more number is what the routine is given last */
+static void run_edit_box_init_1060_a9bc_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        edit_box_init_1060_a9bc(&set_up.edit_box, &set_up_window, control_given.id,
+                                &control_given.area, control_given.text, control_given.number);
+        write_control_answer();
+    }
+}
+
+#define SET_UP_COLORS ((void *)0x10603300)
+#define PICTURE_SURFACE ((void *)0x10603400)
+
+/* How large the picture is that the system loads. */
+static struct {
+    i16 width;
+    i16 height;
+} picture_given;
+
+/* The system loads a picture into a drawing port: noted with the picture, the first colour
+ * and how many colours, and whether the colours go where the window's are kept. The port
+ * gets the size of the case's picture and the surface PICTURE_SURFACE. */
+__attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int first_color,
+                                             int color_count, struct logpal *colors)
+{
+    struct noted_call *note = note_call(LOAD_PICTURE, 0);
+
+    note->numbers[0] = picture;
+    note->numbers[1] = first_color;
+    note->numbers[2] = color_count;
+    note->long_number = (void *)colors == SET_UP_COLORS;
+    port->w = picture_given.width;
+    port->h = picture_given.height;
+    port->win = PICTURE_SURFACE;
+    return 1;
+}
+
+/* A drawing port of a routine's own comes to be, without size or surface, and ceases to
+ * be, which is noted with the surface it has then. */
+__attribute__((weak)) void port_made(GRPort *port) __asm__("_ZN6GRPortC1Ev");
+__attribute__((weak)) void port_made(GRPort *port)
+{
+    __builtin_memset(port, 0, sizeof *port);
+}
+
+__attribute__((weak)) void port_disposed(GRPort *port) __asm__("_ZN6GRPortD1Ev");
+__attribute__((weak)) void port_disposed(GRPort *port)
+{
+    note_call(DISPOSE_PORT, port->win);
+}
+
+/* The system makes a button that shows pictures: noted with the two pictures and whether
+ * to show it as the three numbers, with the corner as the left and top of the area and
+ * the first colour and how many colours as its right and bottom, and with whether it is
+ * for the control being set up. */
+__attribute__((weak)) unsigned MSInitImageButton(int x, int y, SImageButton *button,
+                                                 int pressed_picture, int released_picture,
+                                                 int first_color, int color_count, int shown)
+{
+    struct noted_call *note = note_call(INIT_IMAGE_BUTTON, 0);
+    RECT corner_and_colors = {x, y, first_color, color_count};
+
+    note_area(note, &corner_and_colors);
+    note->numbers[0] = pressed_picture;
+    note->numbers[1] = released_picture;
+    note->numbers[2] = shown;
+    note->long_number = (void *)button == (void *)&set_up;
+    return (unsigned short)given.system_answer;
+}
+
+/* case:   the area's left and top are the button's corner, its right and bottom the first
+ *         colour and how many colours; the one more number is the pressed picture and
+ *         the released picture is one more than it; then the width and the height of
+ *         the picture the system loads (16-bit each)
+ * answer of its own: the button's two routines (32-bit each), whether its colours are
+ *         the window's (16-bit) and whether it makes its faces anew (one byte) */
+#define IMAGE_BUTTON_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct control_case control_given; \
+\
+        while (read_control_case(&control_given)) { \
+            if (!read_exactly(&picture_given, sizeof picture_given)) \
+                return; \
+            set_up_window.ctable = SET_UP_COLORS; \
+            routine(&set_up.image_button, &set_up_window, control_given.id, \
+                    control_given.area.left, control_given.area.top, control_given.number, \
+                    control_given.number + 1, control_given.area.right, \
+                    control_given.area.bottom); \
+            write_routine(set_up.image_button.on_click); \
+            write_routine(set_up.image_button.on_rclick); \
+            write_i16(set_up.image_button.ctable == SET_UP_COLORS); \
+            write_exactly(&set_up.image_button.reinit_faces, 1); \
+            write_control_answer(); \
+        } \
+    }
+
+IMAGE_BUTTON_RUNNER(image_button_init_1010_e976)
+IMAGE_BUTTON_RUNNER(image_button_init_1040_ada4)
+IMAGE_BUTTON_RUNNER(image_button_init_1048_d532)
+IMAGE_BUTTON_RUNNER(image_button_init_1058_ba40)
+IMAGE_BUTTON_RUNNER(image_button_init_1060_645c)
+
+/* answer of its own: how many lines the list holds (16-bit) */
+static void run_listbox_init_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        listbox_init(&set_up.list_box, &set_up_window, control_given.id, &control_given.area);
+        write_i16(set_up.list_box.count);
+        write_control_answer();
+    }
+}
+
 extern void PediaWin_Done(PediaWin *pedia);
 
 /* case:   the encyclopedia's window, the surfaces of its own drawing port and of its
  *         list's, the main window and the modal window beforehand (32-bit each); whether
- *         the encyclopedia is modal (one byte); what the system answers (16-bit)
+ *         the encyclopedia is modal (one byte); what the system answers (16-bit);
+ *         whether the encyclopedia is the window whose event is handled (one byte),
+ *         which only the click reads
  * answer: the group of entries shown (16-bit), whether the window is modal and set up
  *         (one byte each), whether its modal loop runs (16-bit), the modal window
  *         (32-bit), how many other bytes of the object changed (16-bit), how many calls
  *         were made on the system (one byte) and the calls */
-static void run_PediaWin_Done_cases(void)
+static void run_pedia_close_cases(int is_ok_click)
 {
     static PediaWin pedia;
     static PediaWin pedia_before;
@@ -1662,6 +2237,7 @@ static void run_PediaWin_Done_cases(void)
         far_ref modal_window;
         char modal;
         i16 answer;
+        char is_event_handled;
     } __attribute__((packed)) done_given;
     EventWin *event_window = (EventWin *)((char *)&pedia + PORT_DIALOG_BASE);
     EventWin *event_window_before = (EventWin *)((char *)&pedia_before + PORT_DIALOG_BASE);
@@ -1683,7 +2259,12 @@ static void run_PediaWin_Done_cases(void)
         given.system_answer = (unsigned short)done_given.answer;
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        PediaWin_Done(&pedia);
+        if (is_ok_click) {
+            g_current_window = done_given.is_event_handled ? event_window : 0;
+            PediaWin_OnOKClick();
+        } else {
+            PediaWin_Done(&pedia);
+        }
         modal_window = (far_ref)g_modal_win;
         write_i16(pedia.category);
         write_exactly(&pedia.modal, 1);
@@ -1701,6 +2282,9 @@ static void run_PediaWin_Done_cases(void)
         write_exactly(noted, sizeof noted);
     }
 }
+
+static void run_PediaWin_Done_cases(void) { run_pedia_close_cases(0); }
+static void run_PediaWin_OnOKClick_cases(void) { run_pedia_close_cases(1); }
 
 extern void ColChild_ResizeCWin(ColChild *child, int width, int height);
 
@@ -3699,6 +4283,31 @@ const struct oracle_runner window_system_runners[] = {
     { "GameWin_ResizePort", run_GameWin_ResizePort_cases },
     { "GRPort_ResizePort", run_GRPort_ResizePort_cases },
     { "PediaWin_Done", run_PediaWin_Done_cases },
+    { "ctl_get_text", run_ctl_get_text_cases },
+    { "screen_set_ctable", run_screen_set_ctable_cases },
+    { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
+    { "scrollbar_init", run_scrollbar_init_cases },
+    { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },
+    { "sregion_init_1048_dfb0", run_sregion_init_1048_dfb0_cases },
+    { "sregion_init_1050_894a", run_sregion_init_1050_894a_cases },
+    { "checkbox_init", run_checkbox_init_cases },
+    { "edit_box_init_1060_a95b", run_edit_box_init_1060_a95b_cases },
+    { "edit_box_init_1060_a9bc", run_edit_box_init_1060_a9bc_cases },
+    { "listbox_init", run_listbox_init_cases },
+    { "image_button_init_1010_e976", run_image_button_init_1010_e976_cases },
+    { "image_button_init_1040_ada4", run_image_button_init_1040_ada4_cases },
+    { "image_button_init_1048_d532", run_image_button_init_1048_d532_cases },
+    { "image_button_init_1058_ba40", run_image_button_init_1058_ba40_cases },
+    { "image_button_init_1060_645c", run_image_button_init_1060_645c_cases },
+    { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
+    { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
+    { "win_release_1010_eb42", run_win_release_1010_eb42_cases },
+    { "win_release_1020_ac61", run_win_release_1020_ac61_cases },
+    { "win_release_1040_acac", run_win_release_1040_acac_cases },
+    { "win_release_1048_e0a1", run_win_release_1048_e0a1_cases },
+    { "win_release_1050_9148", run_win_release_1050_9148_cases },
+    { "win_release_1058_bca9", run_win_release_1058_bca9_cases },
+    { "win_release_1060_659e", run_win_release_1060_659e_cases },
     { "GRPort_Init_wh_1008_d6e7", run_GRPort_Init_wh_1008_d6e7_cases },
     { "GRPort_Init_wh_1010_ee8c", run_GRPort_Init_wh_1010_ee8c_cases },
     { "GRPort_Init_wh_1020_af30", run_GRPort_Init_wh_1020_af30_cases },

@@ -2,12 +2,14 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
+use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::control::{
-    ctl_get_scroll_range, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page, Button, Control,
-    ScrollBar,
+    ctl_get_scroll_range, ctl_get_text, ctl_move, msset_eblimit, msset_sbvalue, set_bar_page,
+    Button, CheckBox, Control, ImageButton, ImageButtonLook, ListBox, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
+use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
@@ -18,7 +20,9 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::Game;
 use colonization_rules::game_window::{game_win_redraw, game_win_resize_port, grport_resize_port};
 use colonization_rules::heap::{held_place_bytes, Heap};
-use colonization_rules::host::{CdPlayer, Drawing, Handlers, TickClock, WindowSystem};
+use colonization_rules::host::{
+    CdPlayer, Drawing, Handlers, SystemControls, TickClock, WindowSystem,
+};
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
@@ -36,7 +40,7 @@ use colonization_rules::mini_window::{
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
-use colonization_rules::pedia_window::{pedia_win_done, PediaWindowParts};
+use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
@@ -55,14 +59,16 @@ use colonization_rules::screen_windows::{
     europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
     ColonyWindow, EuropeWindow, ScreenPicture,
 };
+use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
+use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::text::TextPool;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
-    menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture, set_hpage,
-    set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5, win_clamp_client_size,
-    win_client_height_1048_e5aa, win_client_width_1048_e585, win_minimize_of,
-    win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
+    menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture,
+    screen_set_ctable, set_hpage, set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5,
+    win_clamp_client_size, win_client_height_1048_e5aa, win_client_width_1048_e585,
+    win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
     win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
     win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu,
 };
@@ -70,6 +76,7 @@ use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
 };
 use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
+use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -158,6 +165,18 @@ enum SystemCall {
     SetEditLimit,
     InitPort,
     InitPortSized,
+    CopyWindowText,
+    InitScrollBar,
+    ExtractSprite,
+    InitRegion,
+    InitCheckBox,
+    InitEditBox,
+    InitListBox,
+    SetControlText,
+    TextRowArea,
+    LoadPicture,
+    DisposePort,
+    InitImageButton,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -479,6 +498,28 @@ impl WindowSystem for NotingSystem {
         self.note(SystemCall::SelectPalette, window).numbers[0] = palette as i16;
     }
 
+    fn set_control_text(&mut self, control_window: i16, text: &[u8]) {
+        self.note_text(SystemCall::SetControlText, WindowRef::NONE, text)
+            .numbers[0] = control_window;
+    }
+
+    fn text_row_area(&mut self, text: &[u8], x: i16, y: i16) -> Rect {
+        self.note_text(SystemCall::TextRowArea, WindowRef::NONE, text)
+            .numbers = [x, y, 0];
+        Rect {
+            left: x,
+            top: y,
+            right: x + TEXT_ROW_LETTER_WIDTH * text.len() as i16,
+            bottom: y + TEXT_ROW_HEIGHT,
+        }
+    }
+
+    fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]) {
+        self.note(SystemCall::CopyWindowText, WindowRef::NONE)
+            .numbers[0] = control_window;
+        text[..TEXT_OF_EVERY_CONTROL.len()].copy_from_slice(TEXT_OF_EVERY_CONTROL);
+    }
+
     fn set_edit_limit(&mut self, control_window: i16, limit: i16) {
         self.note(SystemCall::SetEditLimit, WindowRef::NONE).numbers = [control_window, limit, 0];
     }
@@ -549,6 +590,43 @@ impl Drawing for NotingSystem {
     fn init_port(&mut self, port: &mut Port, area: Option<&Rect>) -> i16 {
         self.note(SystemCall::InitPort, port.window).area = area.copied();
         self.answer as i16
+    }
+
+    fn extract_sprite(
+        &mut self,
+        _: &mut Sprite,
+        from: &Port,
+        transparent: u8,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
+    ) {
+        let noted = self.note(SystemCall::ExtractSprite, from.window);
+        noted.numbers = [x, y, width];
+        noted.long_number = u32::from(height as u16) | u32::from(transparent) << 16;
+    }
+
+    /// Matches the oracle's stand-in: the picture is as large as `pair` says, and its
+    /// surface is `PICTURE_SURFACE`.
+    fn load_picture(
+        &mut self,
+        port: &mut Port,
+        picture: i16,
+        first_color: i16,
+        color_count: i16,
+        colors: FarPointer,
+    ) -> i16 {
+        let noted = self.note(SystemCall::LoadPicture, WindowRef::NONE);
+        noted.numbers = [picture, first_color, color_count];
+        noted.long_number = u32::from(colors == SET_UP_COLORS);
+        (port.width, port.height) = self.pair;
+        port.window = PICTURE_SURFACE;
+        1
+    }
+
+    fn dispose_port(&mut self, port: &mut Port) {
+        self.note(SystemCall::DisposePort, port.window);
     }
 
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16 {
@@ -630,6 +708,88 @@ impl Drawing for NotingSystem {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the text every control has, with the zero
+/// byte that ends it.
+const TEXT_OF_EVERY_CONTROL: &[u8] = b"Typed in\0";
+/// Where the original keeps the scroll bar that is set up; any address does.
+const BAR_ADDRESS: FarPointer = FarPointer(0x1060_3000);
+
+/// Matches `oracle/groups/window_system.c`.
+const TEXT_ROW_LETTER_WIDTH: i16 = 8;
+const TEXT_ROW_HEIGHT: i16 = 13;
+
+impl NotingSystem {
+    fn note_control_made(
+        &mut self,
+        call: SystemCall,
+        area: &Rect,
+        made_for: FarPointer,
+        shown: i16,
+    ) -> &mut NotedCall {
+        let noted = self.note(call, WindowRef::NONE);
+        noted.area = Some(*area);
+        noted.numbers = [shown, i16::from(made_for == BAR_ADDRESS), 0];
+        noted
+    }
+}
+
+impl SystemControls for NotingSystem {
+    fn init_button(&mut self, _: &Rect, _: FarPointer, _: &[u8], _: i16) -> u16 {
+        panic!("no routine checked here has the system make a button");
+    }
+
+    /// Matches the oracle's stand-in: the corner and the colours are noted as an area.
+    fn init_image_button(&mut self, button: FarPointer, look: &ImageButtonLook, shown: i16) -> u16 {
+        let noted = self.note(SystemCall::InitImageButton, WindowRef::NONE);
+        noted.area = Some(Rect {
+            left: look.x,
+            top: look.y,
+            right: look.first_color,
+            bottom: look.color_count,
+        });
+        noted.numbers = [look.pressed_picture, look.released_picture, shown];
+        noted.long_number = u32::from(button == BAR_ADDRESS);
+        self.answer as u16
+    }
+
+    fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16 {
+        self.note_control_made(SystemCall::InitRegion, area, region, 0);
+        self.answer as u16
+    }
+
+    fn init_check_box(
+        &mut self,
+        area: &Rect,
+        check_box: FarPointer,
+        text: &[u8],
+        shown: i16,
+    ) -> u16 {
+        let first_letters = &text[..text.len().min(TITLE_BYTES - 1)];
+        let noted = self.note_control_made(SystemCall::InitCheckBox, area, check_box, shown);
+        noted.title[..first_letters.len()].copy_from_slice(first_letters);
+        self.answer as u16
+    }
+
+    fn init_edit_box(&mut self, area: &Rect, edit_box: FarPointer, style: u32, shown: i16) -> u16 {
+        self.note_control_made(SystemCall::InitEditBox, area, edit_box, shown)
+            .long_number = style;
+        self.answer as u16
+    }
+
+    fn init_list_box(&mut self, area: &Rect, list_box: FarPointer, shown: i16) -> u16 {
+        self.note_control_made(SystemCall::InitListBox, area, list_box, shown);
+        self.answer as u16
+    }
+
+    fn init_scroll_bar(&mut self, area: &Rect, bar: FarPointer, style: u32, shown: i16) -> u16 {
+        let noted = self.note(SystemCall::InitScrollBar, WindowRef::NONE);
+        noted.area = Some(*area);
+        noted.long_number = style;
+        noted.numbers = [shown, i16::from(bar == BAR_ADDRESS), 0];
+        self.answer as u16
+    }
+}
+
 impl CdPlayer for NotingSystem {
     fn cd_time(&mut self) -> Option<(i16, i16)> {
         self.music_time
@@ -645,6 +805,10 @@ impl CdPlayer for NotingSystem {
 
     fn close_cd(&mut self) {
         panic!("no routine compared here stops the disc")
+    }
+
+    fn call_load_tray_when_a_track_ends(&mut self) {
+        panic!("no routine compared here asks to be told when a track ends")
     }
 }
 
@@ -2411,16 +2575,7 @@ fn assert_resize_port_matches(
                 oracle_input.extend(number.to_le_bytes());
             }
 
-            let mut system = NotingSystem {
-                calls: Vec::new(),
-                answer: u32::from(answer as u16),
-                letter_width: 0,
-                desktop: DESKTOPS[0],
-                pair: (0, 0),
-                music_time: None,
-                maximized: None,
-                window_size: None,
-            };
+            let mut system = noting_system(u32::from(answer as u16));
             let screen = Screen {
                 window: WindowRef(window),
                 color_table: FarPointer::NONE,
@@ -2435,13 +2590,7 @@ fn assert_resize_port_matches(
             let changed_bytes = i16::from(port != port_before);
             ported_results.extend(given.to_le_bytes());
             ported_results.extend(changed_bytes.to_le_bytes());
-            ported_results.push(system.calls.len() as u8);
-            let mut noted_bytes = Vec::new();
-            for noted in system.calls.iter().take(NOTED_CALLS) {
-                extend_with_noted_call(&mut noted_bytes, noted);
-            }
-            noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-            ported_results.extend(noted_bytes);
+            extend_with_calls(&mut ported_results, &system);
         }
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
@@ -2491,8 +2640,11 @@ fn grport_resize_port_matches_the_original() {
 /// An encyclopedia that is modal, with flags of one and of more than one bit, and one
 /// that is not, with each answer of the system for a port made anew, and a modal window
 /// beforehand that is the encyclopedia's, another, and none.
-#[test]
-fn pedia_win_done_matches_the_original() {
+fn assert_pedia_close_matches(
+    routine: &str,
+    is_event_handled: bool,
+    close: impl Fn(&mut Game, &mut NotingSystem, PediaWindowParts),
+) {
     /// Matches `oracle/groups/window_system.c`.
     const UNTOUCHED_BYTE: i8 = 0x5a;
     const UNTOUCHED: i16 = 0x5a5a;
@@ -2514,18 +2666,13 @@ fn pedia_win_done_matches_the_original() {
                 }
                 oracle_input.extend(modal.to_le_bytes());
                 oracle_input.extend(answer.to_le_bytes());
+                oracle_input.push(u8::from(is_event_handled));
 
-                let mut system = NotingSystem {
-                    calls: Vec::new(),
-                    answer: u32::from(answer as u16),
-                    letter_width: 0,
-                    desktop: DESKTOPS[0],
-                    pair: (0, 0),
-                    music_time: None,
-                    maximized: None,
-                    window_size: None,
-                };
+                let mut system = noting_system(u32::from(answer as u16));
                 let mut game = Game::blank();
+                if is_event_handled {
+                    game.event_window = EVENT_WINDOW;
+                }
                 game.main_window.window = WindowRef(main_window);
                 game.modal_window = WindowRef(modal_window);
                 let screen = Screen {
@@ -2553,7 +2700,7 @@ fn pedia_win_done_matches_the_original() {
                     ..Port::default()
                 };
                 let ports_before = (window_port, list_port);
-                pedia_win_done(
+                close(
                     &mut game,
                     &mut system,
                     PediaWindowParts {
@@ -2579,17 +2726,704 @@ fn pedia_win_done_matches_the_original() {
                 ported_results.extend(event_window.running.to_le_bytes());
                 ported_results.extend(game.modal_window.0.to_le_bytes());
                 ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
-                ported_results.push(system.calls.len() as u8);
-                let mut noted_bytes = Vec::new();
-                for noted in system.calls.iter().take(NOTED_CALLS) {
-                    extend_with_noted_call(&mut noted_bytes, noted);
-                }
-                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-                ported_results.extend(noted_bytes);
+                extend_with_calls(&mut ported_results, &system);
             }
         }
     }
-    assert_matches_original("PediaWin_Done", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+/// Where the original keeps the window whose event is handled; any address but nought
+/// does.
+const EVENT_WINDOW: WindowRef = WindowRef(0x1060_0026);
+
+#[test]
+fn pedia_win_done_matches_the_original() {
+    assert_pedia_close_matches("PediaWin_Done", false, pedia_win_done);
+}
+
+/// As for `PediaWin_Done`, with the encyclopedia the window whose event is handled, and
+/// with no such window, for which nothing happens.
+#[test]
+fn pedia_win_on_okclick_matches_the_original() {
+    for is_event_handled in [true, false] {
+        assert_pedia_close_matches("PediaWin_OnOKClick", is_event_handled, pedia_win_on_okclick);
+    }
+}
+
+/// What a case of a game window gives: its window, the surface of its drawing port and
+/// what the system answers.
+fn game_window_cases() -> Vec<(u32, u32, u32)> {
+    const ANSWERS: [u32; 4] = [0, 1, 0x1060_0c00, 0xffff_0002];
+
+    let mut cases = Vec::new();
+    for (variant, window) in WINDOWS.into_iter().enumerate() {
+        for answer in ANSWERS {
+            cases.push((window, cycled(&WINDOWS, variant + 1), answer));
+        }
+    }
+    cases
+}
+
+type WindowReleaser = fn(&mut NotingSystem, &mut Port, &mut Screen);
+
+const WINDOW_RELEASERS: [(&str, WindowReleaser); 7] = [
+    ("win_release_1010_eb42", win_release_1010_eb42),
+    ("win_release_1020_ac61", win_release_1020_ac61),
+    ("win_release_1040_acac", win_release_1040_acac),
+    ("win_release_1048_e0a1", win_release_1048_e0a1),
+    ("win_release_1050_9148", win_release_1050_9148),
+    ("win_release_1058_bca9", win_release_1058_bca9),
+    ("win_release_1060_659e", win_release_1060_659e),
+];
+
+const OTHER_BYTES_CHANGED: i16 = 0;
+
+/// Each window and surface with answers of the system that are nought, small, a window
+/// and a number of more than 16 bits: the window is what the system answers for
+/// disposing of it, and the port is left as it is.
+#[test]
+fn each_game_window_is_released_as_in_the_original() {
+    for (routine, release) in WINDOW_RELEASERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for (window, surface, answer) in game_window_cases() {
+            for number in [window, surface, answer] {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            let mut system = noting_system(answer);
+            let mut screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer::NONE,
+                disabled: 0,
+            };
+            let screen_before = screen;
+            let mut port = Port {
+                window: WindowRef(surface),
+                ..Port::default()
+            };
+            let port_before = port;
+            release(&mut system, &mut port, &mut screen);
+            assert_eq!(port, port_before);
+            assert_eq!(
+                screen,
+                Screen {
+                    window: screen.window,
+                    ..screen_before
+                }
+            );
+            ported_results.extend(screen.window.0.to_le_bytes());
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// As for the routines that release a game window: the backdrop is hidden, its port is
+/// made anew, its inside resized only when the system answers 1 for the port, and it
+/// shows neither half afterwards.
+#[test]
+fn win_hide_1050_6e73_matches_the_original() {
+    const SHOWN_HALF_BEFORE: i16 = 0x0102;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (window, surface, answer) in game_window_cases() {
+        for number in [window, surface, answer] {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        let mut system = noting_system(answer);
+        let screen = Screen {
+            window: WindowRef(window),
+            color_table: FarPointer::NONE,
+            disabled: 0,
+        };
+        let mut port = Port {
+            window: WindowRef(surface),
+            ..Port::default()
+        };
+        let port_before = port;
+        let mut backdrop = BackdropWindow {
+            shown_half: SHOWN_HALF_BEFORE,
+        };
+        win_hide_1050_6e73(&mut system, &mut backdrop, &mut port, &screen);
+        assert_eq!(port, port_before);
+        ported_results.extend(backdrop.shown_half.to_le_bytes());
+        ported_results.extend(screen.window.0.to_le_bytes());
+        ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("win_hide_1050_6e73", &oracle_input, &ported_results);
+}
+
+fn noting_system(answer: u32) -> NotingSystem {
+    NotingSystem {
+        calls: Vec::new(),
+        answer,
+        letter_width: 0,
+        desktop: DESKTOPS[0],
+        pair: (0, 0),
+        music_time: None,
+        maximized: None,
+        window_size: None,
+    }
+}
+
+/// Handles at the ends of what 16 bits hold and between. The text is the system's, the
+/// same for every control.
+#[test]
+fn ctl_get_text_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handle in [0, 1, 0x0432, -1, i16::MIN, i16::MAX] {
+        oracle_input.extend(handle.to_le_bytes());
+        let mut system = noting_system(0);
+        let control = Control {
+            system_window: handle,
+            ..Control::default()
+        };
+        let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+        ctl_get_text(&mut system, &control, &mut text);
+        ported_results.extend(text);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("ctl_get_text", &oracle_input, &ported_results);
+}
+
+/// Each window with palettes at the ends of what 16 bits hold and between.
+#[test]
+fn screen_set_ctable_matches_the_original() {
+    const COLORS_AT: FarPointer = FarPointer(0x1060_5000);
+    const OTHER_BYTES_CHANGED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for window in WINDOWS {
+        for palette in [0u16, 1, 0x0b21, 0x8000, 0xffff] {
+            oracle_input.extend(window.to_le_bytes());
+            oracle_input.extend(palette.to_le_bytes());
+            let mut system = noting_system(0);
+            let mut screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer(0x5a5a_5a5a),
+                disabled: 0x5a,
+            };
+            let screen_before = screen;
+            screen_set_ctable(&mut system, &mut screen, COLORS_AT, &ColorTable { palette });
+            assert_eq!(
+                screen,
+                Screen {
+                    color_table: screen.color_table,
+                    ..screen_before
+                }
+            );
+            let table_kept = if screen.color_table == COLORS_AT {
+                0
+            } else {
+                screen.color_table.0
+            };
+            ported_results.extend(table_kept.to_le_bytes());
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("screen_set_ctable", &oracle_input, &ported_results);
+}
+
+/// Each surface the sheet may have; colours left out of one byte and of more, of which
+/// the low eight bits count; places, widths and heights that differ from each other, at
+/// nought, below it and at the ends of what 16 bits hold.
+#[test]
+fn sprite_extract_from_sheet_matches_the_original() {
+    const NUMBERS: [[i16; 5]; 6] = [
+        [0, 0, 0, 0, 0],
+        [0xfd, 17, 33, 16, 24],
+        [0x1fd, 640, 480, 1, 2],
+        [-1, -5, -9, -16, -24],
+        [0x80, i16::MAX, i16::MIN, i16::MAX, i16::MIN],
+        [0x7f00, 3, 4, 5, 6],
+    ];
+    const SPRITE_BYTES_CHANGED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, numbers) in NUMBERS.into_iter().enumerate() {
+        let surface = cycled(&WINDOWS, variant);
+        oracle_input.extend(surface.to_le_bytes());
+        for number in numbers {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        let mut system = noting_system(0);
+        let mut game = Game::blank();
+        game.sprite_sheet.window = WindowRef(surface);
+        let mut sprite = Sprite::EMPTY;
+        let [transparent, x, y, width, height] = numbers;
+        sprite_extract_from_sheet(
+            &game,
+            &mut system,
+            &mut sprite,
+            transparent,
+            SheetPlace {
+                x,
+                y,
+                width,
+                height,
+            },
+        );
+        assert_eq!(sprite, Sprite::EMPTY);
+        ported_results.extend(SPRITE_BYTES_CHANGED.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("sprite_extract_from_sheet", &oracle_input, &ported_results);
+}
+
+/// A bar set up as the first control of a window: ids and areas at the ends of what 16
+/// bits hold and between, styles of 16 bits and of more, and handles with and without
+/// the top bit. The chains a control joins are compared with the routines that set a
+/// control up.
+#[test]
+fn scrollbar_init_matches_the_original() {
+    const FLAG_BEFORE: i16 = 0x7b7b;
+    const WINDOW_ADDRESS: WindowRef = WindowRef(0x1060_1000);
+    const IDS: [i16; 4] = [0, 21, i16::MIN, -1];
+    const AREAS: [[i16; 4]; 3] = [[0, 0, 0, 0], [-7, 12, 640, i16::MAX], [300, 20, 316, 200]];
+    const STYLES: [i32; 4] = [0, 1, 0x5000_0001, -2];
+    const HANDLES: [i16; 3] = [0x0432, 0, -0x7edd];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, id) in IDS.into_iter().enumerate() {
+        for [left, top, right, bottom] in AREAS {
+            for style in STYLES {
+                let handle = cycled(&HANDLES, variant + style as usize % 3);
+                let area = Rect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                for number in [id, left, top, right, bottom] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                oracle_input.extend(style.to_le_bytes());
+                oracle_input.extend(handle.to_le_bytes());
+
+                let mut system = noting_system(u32::from(handle as u16));
+                let mut controls = Controls::default();
+                let mut window = DialogWindow::default();
+                let mut bar = ScrollBar {
+                    unread_flag: FLAG_BEFORE,
+                    ..ScrollBar::default()
+                };
+                let bar_before = bar;
+                scrollbar_init(
+                    &mut controls,
+                    &mut system,
+                    BAR_ADDRESS,
+                    &mut bar,
+                    &mut window,
+                    &ScrollBarSetup {
+                        window: WINDOW_ADDRESS,
+                        id,
+                        area,
+                        style,
+                    },
+                );
+                assert_eq!(
+                    bar,
+                    ScrollBar {
+                        unread_flag: bar.unread_flag,
+                        ..bar_before
+                    }
+                );
+                let control = controls.get(BAR_ADDRESS).expect("the bar set up is kept");
+                let is_alone_in_the_chain =
+                    window.first_control == BAR_ADDRESS && control.next == FarPointer::NONE;
+                for fact in [
+                    i16::from(is_alone_in_the_chain),
+                    control.kind,
+                    control.id,
+                    i16::from(control.window == WINDOW_ADDRESS),
+                    control.area.left,
+                    control.area.top,
+                    control.area.right,
+                    control.area.bottom,
+                    control.system_window,
+                ] {
+                    ported_results.extend(fact.to_le_bytes());
+                }
+                ported_results.extend(control.initial_focus.to_le_bytes());
+                ported_results.extend(bar.unread_flag.to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("scrollbar_init", &oracle_input, &ported_results);
+}
+
+/// What a case of setting a control up gives.
+#[derive(Clone, Copy)]
+struct ControlCase {
+    id: i16,
+    area: Rect,
+    handle: i16,
+    number: i16,
+    text: &'static [u8],
+}
+
+/// Ids and areas at the ends of what 16 bits hold and between, handles with and without
+/// the top bit, a last number that is nought, one and more, and texts of no letters, of
+/// some, and of as many as are compared.
+///
+/// Left out: areas and texts for which the area of a line of text, which the stand-in
+/// for the system works out from the place and the letters, does not fit 16 bits.
+fn control_cases() -> Vec<ControlCase> {
+    const IDS: [i16; 4] = [0, 21, i16::MIN, -1];
+    const AREAS: [[i16; 4]; 3] = [[0, 0, 0, 0], [-7, 12, 640, i16::MAX], [300, 20, 316, 200]];
+    const HANDLES: [i16; 3] = [0x0432, 0, -0x7edd];
+    const NUMBERS: [i16; 4] = [1, 0, 2, -1];
+    const TEXTS: [&[u8]; 3] = [b"~Autosave", b"", b"Fifteen letters"];
+
+    let mut cases = Vec::new();
+    for (variant, id) in IDS.into_iter().enumerate() {
+        for (shift, [left, top, right, bottom]) in AREAS.into_iter().enumerate() {
+            for number in NUMBERS {
+                let mixed = variant + shift + number as usize % 5;
+                cases.push(ControlCase {
+                    id,
+                    area: Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                    handle: cycled(&HANDLES, mixed),
+                    number,
+                    text: cycled(&TEXTS, mixed),
+                });
+            }
+        }
+    }
+    cases
+}
+
+/// Where the original keeps the window of the control set up; any address does.
+const SET_UP_WINDOW: WindowRef = WindowRef(0x1060_1000);
+
+/// Runs `set_up` for each case on a window without controls, and compares what
+/// `own_bytes` gives of the control's own, the control and the calls with the original's.
+fn assert_control_setup_matches<Own: Default>(
+    routine: &str,
+    set_up: impl Fn(&mut Controls, &mut NotingSystem, ControlPlace, &mut Own, &ControlCase),
+    own_bytes: impl Fn(&Own) -> Vec<u8>,
+) {
+    assert_control_setup_with_pictures_matches(routine, &[None], set_up, own_bytes);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const SET_UP_COLORS: FarPointer = FarPointer(0x1060_3300);
+const PICTURE_SURFACE: WindowRef = WindowRef(0x1060_3400);
+
+/// As `assert_control_setup_matches`, with each case run once for each size of the
+/// picture the system loads, where the routine has it load one.
+fn assert_control_setup_with_pictures_matches<Own: Default>(
+    routine: &str,
+    picture_sizes: &[Option<(i16, i16)>],
+    set_up: impl Fn(&mut Controls, &mut NotingSystem, ControlPlace, &mut Own, &ControlCase),
+    own_bytes: impl Fn(&Own) -> Vec<u8>,
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let cases_with_pictures = control_cases()
+        .into_iter()
+        .flat_map(|case| picture_sizes.iter().map(move |size| (case, *size)));
+    for (case, picture_size) in cases_with_pictures {
+        let area = case.area;
+        for number in [
+            case.id,
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            case.handle,
+            case.number,
+        ] {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        let mut text_given = [0; TITLE_BYTES];
+        text_given[..case.text.len()].copy_from_slice(case.text);
+        oracle_input.extend(text_given);
+
+        let mut system = noting_system(u32::from(case.handle as u16));
+        if let Some((width, height)) = picture_size {
+            oracle_input.extend(width.to_le_bytes());
+            oracle_input.extend(height.to_le_bytes());
+            system.pair = (width, height);
+        }
+        let mut controls = Controls::default();
+        let mut window = DialogWindow::default();
+        let mut own = Own::default();
+        let place = ControlPlace {
+            window: &mut window,
+            window_address: SET_UP_WINDOW,
+            address: BAR_ADDRESS,
+        };
+        set_up(&mut controls, &mut system, place, &mut own, &case);
+
+        ported_results.extend(own_bytes(&own));
+        let control = controls
+            .get(BAR_ADDRESS)
+            .expect("the control set up is kept");
+        let is_alone_in_the_chain =
+            window.first_control == BAR_ADDRESS && control.next == FarPointer::NONE;
+        for fact in [
+            i16::from(is_alone_in_the_chain),
+            control.kind,
+            control.id,
+            i16::from(control.window == SET_UP_WINDOW),
+            control.area.left,
+            control.area.top,
+            control.area.right,
+            control.area.bottom,
+            control.system_window,
+        ] {
+            ported_results.extend(fact.to_le_bytes());
+        }
+        ported_results.extend(control.initial_focus.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+type RegionSetter = fn(&mut Controls, &mut NotingSystem, ControlPlace, &mut Region, i16, &Rect);
+
+/// Every routine of the region starts as a routine that is not nought, so that clearing
+/// each shows.
+#[derive(Clone, Copy)]
+struct RegionBefore(Region);
+
+impl Default for RegionBefore {
+    fn default() -> RegionBefore {
+        const ROUTINE_BEFORE: Handler = Handler(0x5a5a_5a5a);
+        RegionBefore(Region {
+            on_enter: ROUTINE_BEFORE,
+            on_leave: ROUTINE_BEFORE,
+            on_click: ROUTINE_BEFORE,
+            on_press: ROUTINE_BEFORE,
+            on_double_click: ROUTINE_BEFORE,
+        })
+    }
+}
+
+#[test]
+fn each_region_is_set_up_as_in_the_original() {
+    const REGION_SETTERS: [(&str, RegionSetter); 3] = [
+        ("sregion_init_1010_e8bc", sregion_init_1010_e8bc),
+        ("sregion_init_1048_dfb0", sregion_init_1048_dfb0),
+        ("sregion_init_1050_894a", sregion_init_1050_894a),
+    ];
+    for (routine, set_region_up) in REGION_SETTERS {
+        assert_control_setup_matches(
+            routine,
+            |controls, system, place, region: &mut RegionBefore, case| {
+                set_region_up(controls, system, place, &mut region.0, case.id, &case.area)
+            },
+            |region| {
+                let region = region.0;
+                [
+                    region.on_enter,
+                    region.on_leave,
+                    region.on_click,
+                    region.on_press,
+                    region.on_double_click,
+                ]
+                .into_iter()
+                .flat_map(|routine| routine.0.to_le_bytes())
+                .collect()
+            },
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CheckBoxBefore(CheckBox);
+
+impl Default for CheckBoxBefore {
+    fn default() -> CheckBoxBefore {
+        CheckBoxBefore(CheckBox {
+            on_change: Handler(0x5a5a_5a5a),
+            checked: 0x5a5a,
+            enabled: 0x5a5a,
+        })
+    }
+}
+
+#[test]
+fn checkbox_init_matches_the_original() {
+    assert_control_setup_matches(
+        "checkbox_init",
+        |controls, system, place, check_box: &mut CheckBoxBefore, case| {
+            checkbox_init(
+                controls,
+                system,
+                place,
+                &mut check_box.0,
+                case.id,
+                case.area.left,
+                case.area.top,
+                case.text,
+            )
+        },
+        |check_box| {
+            let check_box = check_box.0;
+            let mut bytes = check_box.on_change.0.to_le_bytes().to_vec();
+            bytes.extend(check_box.checked.to_le_bytes());
+            bytes.extend(check_box.enabled.to_le_bytes());
+            bytes
+        },
+    );
+}
+
+#[test]
+fn edit_box_init_1060_a95b_matches_the_original() {
+    assert_control_setup_matches(
+        "edit_box_init_1060_a95b",
+        |controls, system, place, _: &mut (), case| {
+            edit_box_init_1060_a95b(controls, system, place, case.id, &case.area, case.text)
+        },
+        |_| Vec::new(),
+    );
+}
+
+#[test]
+fn edit_box_init_1060_a9bc_matches_the_original() {
+    assert_control_setup_matches(
+        "edit_box_init_1060_a9bc",
+        |controls, system, place, _: &mut (), case| {
+            edit_box_init_1060_a9bc(
+                controls,
+                system,
+                place,
+                case.id,
+                &case.area,
+                case.text,
+                case.number,
+            )
+        },
+        |_| Vec::new(),
+    );
+}
+
+type ImageButtonSetter = fn(
+    &mut Controls,
+    &mut NotingSystem,
+    ControlPlace,
+    &Screen,
+    &mut ImageButton,
+    i16,
+    &ImageButtonLook,
+);
+
+#[derive(Clone, Copy)]
+struct ImageButtonBefore(ImageButton);
+
+impl Default for ImageButtonBefore {
+    fn default() -> ImageButtonBefore {
+        ImageButtonBefore(ImageButton {
+            on_click: Handler(0x5a5a_5a5a),
+            on_right_click: Handler(0x5a5a_5a5a),
+            colors: FarPointer(0x5a5a_5a5a),
+            remakes_faces: true,
+        })
+    }
+}
+
+/// Pictures without size, of a usual size, and of sizes that with the corner and the
+/// margin pass the end of 16 bits, which the original's area keeps the low 16 bits of.
+const PICTURE_SIZES: [Option<(i16, i16)>; 4] = [
+    Some((0, 0)),
+    Some((32, 17)),
+    Some((i16::MAX, i16::MAX - 11)),
+    Some((-3, i16::MIN)),
+];
+
+#[test]
+fn each_image_button_is_set_up_as_in_the_original() {
+    const IMAGE_BUTTON_SETTERS: [(&str, ImageButtonSetter); 5] = [
+        ("image_button_init_1010_e976", image_button_init_1010_e976),
+        ("image_button_init_1040_ada4", image_button_init_1040_ada4),
+        ("image_button_init_1048_d532", image_button_init_1048_d532),
+        ("image_button_init_1058_ba40", image_button_init_1058_ba40),
+        ("image_button_init_1060_645c", image_button_init_1060_645c),
+    ];
+    let screen = Screen {
+        color_table: SET_UP_COLORS,
+        ..Screen::default()
+    };
+    for (routine, set_image_button_up) in IMAGE_BUTTON_SETTERS {
+        assert_control_setup_with_pictures_matches(
+            routine,
+            &PICTURE_SIZES,
+            |controls, system, place, button: &mut ImageButtonBefore, case| {
+                let look = ImageButtonLook {
+                    x: case.area.left,
+                    y: case.area.top,
+                    pressed_picture: case.number,
+                    released_picture: case.number + 1,
+                    first_color: case.area.right,
+                    color_count: case.area.bottom,
+                };
+                set_image_button_up(
+                    controls,
+                    system,
+                    place,
+                    &screen,
+                    &mut button.0,
+                    case.id,
+                    &look,
+                )
+            },
+            |button| {
+                let button = button.0;
+                let mut bytes = button.on_click.0.to_le_bytes().to_vec();
+                bytes.extend(button.on_right_click.0.to_le_bytes());
+                bytes.extend(i16::from(button.colors == SET_UP_COLORS).to_le_bytes());
+                bytes.push(u8::from(button.remakes_faces));
+                bytes
+            },
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ListBoxBefore(ListBox);
+
+impl Default for ListBoxBefore {
+    fn default() -> ListBoxBefore {
+        ListBoxBefore(ListBox { count: 0x5a5a })
+    }
+}
+
+#[test]
+fn listbox_init_matches_the_original() {
+    assert_control_setup_matches(
+        "listbox_init",
+        |controls, system, place, list_box: &mut ListBoxBefore, case| {
+            listbox_init(
+                controls,
+                system,
+                place,
+                &mut list_box.0,
+                case.id,
+                &case.area,
+            )
+        },
+        |list_box| list_box.0.count.to_le_bytes().to_vec(),
+    );
 }
 
 type PortSetter = fn(&mut NotingSystem, &mut Port);
@@ -2619,16 +3453,7 @@ fn each_port_is_left_without_a_surface_as_in_the_original() {
                 oracle_input.extend(surface.to_le_bytes());
                 oracle_input.extend(answer.to_le_bytes());
 
-                let mut system = NotingSystem {
-                    calls: Vec::new(),
-                    answer: u32::from(answer as u16),
-                    letter_width: 0,
-                    desktop: DESKTOPS[0],
-                    pair: (0, 0),
-                    music_time: None,
-                    maximized: None,
-                    window_size: None,
-                };
+                let mut system = noting_system(u32::from(answer as u16));
                 let mut port = Port {
                     window: WindowRef(surface),
                     ..Port::default()
@@ -2636,13 +3461,7 @@ fn each_port_is_left_without_a_surface_as_in_the_original() {
                 let port_before = port;
                 set_port_up(&mut system, &mut port);
                 ported_results.extend(i16::from(port != port_before).to_le_bytes());
-                ported_results.push(system.calls.len() as u8);
-                let mut noted_bytes = Vec::new();
-                for noted in system.calls.iter().take(NOTED_CALLS) {
-                    extend_with_noted_call(&mut noted_bytes, noted);
-                }
-                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-                ported_results.extend(noted_bytes);
+                extend_with_calls(&mut ported_results, &system);
             }
         }
         assert_matches_original(routine, &oracle_input, &ported_results);

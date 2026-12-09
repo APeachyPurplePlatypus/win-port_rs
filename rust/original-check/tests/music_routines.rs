@@ -4,10 +4,10 @@ use colonization_rules::game::Game;
 use colonization_rules::host::{CdPlayer, SoundPlayer, TickClock};
 use colonization_rules::music::{
     check_music, force_mood, force_music, load_tray, music_by_number, music_set_next_group,
-    new_mood, play_random_track, set_mood, sound_queue,
+    new_mood, play_random_track, set_mood, sound_init, sound_queue,
 };
 use colonization_rules::random::RandomGenerator;
-use colonization_rules::sound::sound_play;
+use colonization_rules::sound::{do_fireworks, sound_play};
 use original_check::assert_matches_original;
 
 /// Every 16-bit mood, set over a mood that differs from it. Nothing is left out: the
@@ -110,6 +110,10 @@ impl CdPlayer for NotingPlayer {
     fn close_cd(&mut self) {
         panic!("PlayRandomTrack does not stop the disc")
     }
+
+    fn call_load_tray_when_a_track_ends(&mut self) {
+        panic!("PlayRandomTrack does not ask to be told when a track ends")
+    }
 }
 
 /// Every count of tracks from below none to past the game's own 27, some longer discs and
@@ -169,6 +173,7 @@ enum PlayerCall {
     CountTracks,
     PlayTrack(u8),
     PlaySound(String),
+    WatchTrackEnd,
 }
 
 impl PlayerCall {
@@ -178,6 +183,7 @@ impl PlayerCall {
             PlayerCall::CountTracks => (2, 0, ""),
             PlayerCall::PlayTrack(track) => (3, i16::from(*track), ""),
             PlayerCall::PlaySound(name) => (4, 0, name.as_str()),
+            PlayerCall::WatchTrackEnd => (5, 1, ""),
         };
         assert!(
             name.len() < SOUND_NAME_BYTES,
@@ -216,12 +222,81 @@ impl CdPlayer for NotingPlayers {
     fn close_cd(&mut self) {
         self.calls.push(PlayerCall::CloseCd);
     }
+
+    fn call_load_tray_when_a_track_ends(&mut self) {
+        self.calls.push(PlayerCall::WatchTrackEnd);
+    }
 }
 
 impl SoundPlayer for NotingPlayers {
     fn play_sound(&mut self, file_name: &str) {
         self.calls.push(PlayerCall::PlaySound(file_name.to_owned()));
     }
+}
+
+fn player_call_bytes(routine: &str, players: &NotingPlayers) -> Vec<u8> {
+    assert!(
+        players.calls.len() <= MOST_PLAYER_CALLS,
+        "a case of {routine} makes more calls than are compared"
+    );
+    let mut bytes = (players.calls.len() as i16).to_le_bytes().to_vec();
+    for call in &players.calls {
+        bytes.extend(call.bytes());
+    }
+    bytes.resize(2 + MOST_PLAYER_CALLS * (1 + 2 + SOUND_NAME_BYTES), 0);
+    bytes
+}
+
+/// Every count of tracks from below none to past the game's 27, and the ends of what 16
+/// bits hold, with each note of the two discs down and up beforehand.
+///
+/// Left out: notes of the discs other than 0 and 1, all the game stores in them.
+#[test]
+fn sound_init_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for track_count in (-3..=30).chain([i16::MIN, i16::MAX, 0x11b, 0x101]) {
+        for is_game_disc in [false, true] {
+            for is_other_disc in [false, true] {
+                for number in [
+                    track_count,
+                    i16::from(is_game_disc),
+                    i16::from(is_other_disc),
+                ] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                let mut game = Game::blank();
+                game.is_game_disc_in_drive = is_game_disc;
+                game.is_other_disc_in_drive = is_other_disc;
+                let mut players = NotingPlayers {
+                    track_count,
+                    play_answer: 1,
+                    calls: Vec::new(),
+                };
+                sound_init(&mut game, &mut players);
+                ported_results.extend(i16::from(game.is_game_disc_in_drive).to_le_bytes());
+                ported_results.extend(i16::from(game.is_other_disc_in_drive).to_le_bytes());
+                ported_results.extend(player_call_bytes("sound_init", &players));
+            }
+        }
+    }
+    assert_matches_original("sound_init", &oracle_input, &ported_results);
+}
+
+/// The routine reads nothing, so one case is all there is.
+#[test]
+fn do_fireworks_matches_the_original() {
+    let mut players = NotingPlayers {
+        track_count: 0,
+        play_answer: 0,
+        calls: Vec::new(),
+    };
+    do_fireworks(&mut players);
+    assert_matches_original(
+        "DoFireworks",
+        &[0],
+        &player_call_bytes("DoFireworks", &players),
+    );
 }
 
 #[derive(Clone, Copy)]

@@ -1,5 +1,6 @@
 //! What the rules ask of the program around them.
 
+use crate::control::ImageButtonLook;
 use crate::control_chain::Controls;
 use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
@@ -133,6 +134,14 @@ pub trait WindowSystem {
     fn keep_cursor(&mut self, window: WindowRef, cursor: i16, now: i16);
     /// Has a window draw with a palette, where the screen draws through one.
     fn select_palette(&mut self, window: WindowRef, palette: u16);
+    /// Sets the text of a control's own window, given without the zero byte that ends
+    /// it in the original.
+    fn set_control_text(&mut self, control_window: i16, text: &[u8]);
+    /// The area a line of text takes in the font of the system's controls, from a place
+    /// on.
+    fn text_row_area(&mut self, text: &[u8], x: i16, y: i16) -> Rect;
+    /// Copies the text of a control's own window into `text`, ended by a zero byte.
+    fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]);
     /// Sets how many letters an edit box that is a control takes.
     fn set_edit_limit(&mut self, control_window: i16, limit: i16);
     /// How high the inside of a window is.
@@ -208,6 +217,33 @@ pub trait Drawing {
     /// As `init_port` does over an area of a width and a height that starts at the
     /// origin.
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16;
+    /// Loads one of the game's pictures into a drawing port, which gets a surface of the
+    /// picture's size, and puts `color_count` of the picture's colours from `first_color`
+    /// on into the colours kept at `colors`. Gives 0 when the picture cannot be loaded.
+    fn load_picture(
+        &mut self,
+        port: &mut Port,
+        picture: i16,
+        first_color: i16,
+        color_count: i16,
+        colors: FarPointer,
+    ) -> i16;
+    /// Lets go of all a drawing port holds, as the original does when a port ceases to
+    /// be.
+    fn dispose_port(&mut self, port: &mut Port);
+    /// Cuts a picture out of a drawing port: what is at `x` and `y`, `width` wide and
+    /// `height` high, with the colour `transparent` left out of it.
+    #[allow(clippy::too_many_arguments)]
+    fn extract_sprite(
+        &mut self,
+        sprite: &mut Sprite,
+        from: &Port,
+        transparent: u8,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
+    );
 }
 
 /// The maker of the controls that the system draws and runs itself.
@@ -217,6 +253,30 @@ pub trait SystemControls {
     /// byte that ends it in the original, shown where `shown` is not nought. Gives the
     /// handle of the button's own window in the system.
     fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16;
+    /// Makes a button that shows pictures at a place of the window that is being set up,
+    /// for the button object the original keeps at `button`, shown where `shown` is not
+    /// nought. Gives the handle of the button's own window in the system.
+    fn init_image_button(&mut self, button: FarPointer, look: &ImageButtonLook, shown: i16) -> u16;
+    /// Makes a scroll bar over an area of the window that is being set up, for the bar
+    /// object the original keeps at `bar`, in a style of the system's, shown where
+    /// `shown` is not nought. Gives the handle of the bar's own window in the system.
+    fn init_scroll_bar(&mut self, area: &Rect, bar: FarPointer, style: u32, shown: i16) -> u16;
+    /// Makes a region that takes clicks over an area of the window that is being set up,
+    /// for the region object the original keeps at `region`, and gives its handle.
+    fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16;
+    /// Makes a check box with a text beside it, as `init_button` makes a button.
+    fn init_check_box(
+        &mut self,
+        area: &Rect,
+        check_box: FarPointer,
+        text: &[u8],
+        shown: i16,
+    ) -> u16;
+    /// Makes a box to type in, as `init_scroll_bar` makes a scroll bar.
+    fn init_edit_box(&mut self, area: &Rect, edit_box: FarPointer, style: u32, shown: i16) -> u16;
+    /// Makes a list of lines to pick from, for the list object the original keeps at
+    /// `list_box`, shown where `shown` is not nought, and gives its handle.
+    fn init_list_box(&mut self, area: &Rect, list_box: FarPointer, shown: i16) -> u16;
 }
 
 /// The player of the music on the game's disc.
@@ -230,6 +290,8 @@ pub trait CdPlayer {
     fn play_cd_track(&mut self, track: u8) -> i32;
     /// Stops the disc.
     fn close_cd(&mut self);
+    /// Has the player call the game's `LoadTray` each time a track it plays ends.
+    fn call_load_tray_when_a_track_ends(&mut self);
 }
 
 /// The player of the sounds the game keeps in files.

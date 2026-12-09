@@ -6,7 +6,7 @@ use crate::game::Game;
 use crate::game_window::{game_win_resize_port, grport_resize_port};
 use crate::host::{Drawing, WindowSystem};
 use crate::screen_area::Rect;
-use crate::window_ref::{event_win_end_modal, EventWindow, Screen};
+use crate::window_ref::{event_win_end_modal, EventWindow, Screen, WindowRef};
 use crate::window_system::{mshide_window_of_1060_691b, win_set_focus};
 
 /// The encyclopedia's window as a routine that closes it takes it.
@@ -55,4 +55,18 @@ pub fn pedia_win_done(
         let main_window = game.main_window;
         win_set_focus(host, &main_window);
     }
+}
+
+/// The original's `PediaWin_OnOKClick`: a click on the encyclopedia's OK button closes
+/// it. The original finds the encyclopedia as the window whose event is being handled,
+/// and does nothing while there is none.
+pub fn pedia_win_on_okclick(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    pedia: PediaWindowParts,
+) {
+    if game.event_window == WindowRef::NONE {
+        return;
+    }
+    pedia_win_done(game, host, pedia);
 }

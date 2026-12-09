@@ -5,7 +5,7 @@
 //! on the way, which neither the original nor the port ever gets to the end of.
 
 use colonization_rules::button_setup::*;
-use colonization_rules::control::{Button, Control};
+use colonization_rules::control::{Button, Control, ImageButtonLook};
 use colonization_rules::control_chain::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
@@ -316,6 +316,30 @@ struct NotingButtonMaker {
 }
 
 impl SystemControls for NotingButtonMaker {
+    fn init_scroll_bar(&mut self, _: &Rect, _: FarPointer, _: u32, _: i16) -> u16 {
+        panic!("no routine checked here has the system make a scroll bar");
+    }
+
+    fn init_image_button(&mut self, _: FarPointer, _: &ImageButtonLook, _: i16) -> u16 {
+        panic!("no routine checked here has the system make a picture button");
+    }
+
+    fn init_region(&mut self, _: &Rect, _: FarPointer) -> u16 {
+        panic!("no routine checked here has the system make a region");
+    }
+
+    fn init_check_box(&mut self, _: &Rect, _: FarPointer, _: &[u8], _: i16) -> u16 {
+        panic!("no routine checked here has the system make a check box");
+    }
+
+    fn init_edit_box(&mut self, _: &Rect, _: FarPointer, _: u32, _: i16) -> u16 {
+        panic!("no routine checked here has the system make an edit box");
+    }
+
+    fn init_list_box(&mut self, _: &Rect, _: FarPointer, _: i16) -> u16 {
+        panic!("no routine checked here has the system make a list box");
+    }
+
     fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16 {
         self.calls += 1;
         self.last_call.clear();

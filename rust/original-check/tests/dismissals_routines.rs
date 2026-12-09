@@ -43,7 +43,11 @@ fn checkbox_disable_matches_the_original() {
     let mut ported_results = Vec::new();
     for checked in NUMBERS {
         for enabled in NUMBERS {
-            let mut check = CheckBox { checked, enabled };
+            let mut check = CheckBox {
+                checked,
+                enabled,
+                ..CheckBox::default()
+            };
             oracle_input.extend(checked.to_le_bytes());
             oracle_input.extend(enabled.to_le_bytes());
             checkbox_disable(&mut check);

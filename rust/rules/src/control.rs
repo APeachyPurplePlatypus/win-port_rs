@@ -32,13 +32,36 @@ pub struct Button {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CheckBox {
+    pub on_change: Handler,
     pub checked: i16,
     pub enabled: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListBox {
+    /// How many lines the list holds.
+    pub count: i16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImageButton {
     pub on_click: Handler,
+    pub on_right_click: Handler,
+    /// Where the colours its pictures are drawn with are kept.
+    pub colors: FarPointer,
+    pub remakes_faces: bool,
+}
+
+/// How a button that shows pictures looks: where its corner is, the pictures it shows
+/// pressed and released, and which of their colours it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageButtonLook {
+    pub x: i16,
+    pub y: i16,
+    pub pressed_picture: i16,
+    pub released_picture: i16,
+    pub first_color: i16,
+    pub color_count: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +71,8 @@ pub struct ScrollBar {
     pub page: i16,
     /// The place the bar's thumb shows.
     pub place: i16,
+    /// A number the original sets to 1 when the bar is set up and never reads.
+    pub unread_flag: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,7 +85,11 @@ pub struct RadioSet {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Region {
+    pub on_enter: Handler,
+    pub on_leave: Handler,
     pub on_click: Handler,
+    pub on_press: Handler,
+    pub on_double_click: Handler,
 }
 
 /// The original's `ctl_next_1060_abe3`: the control after this one in its window.
@@ -260,6 +289,12 @@ pub fn msset_sbvalue(
 /// The original's `MSSetEBLimit`: sets how many letters an edit box takes.
 pub fn msset_eblimit(system: &mut impl WindowSystem, edit_box: &Control, limit: i16) {
     system.set_edit_limit(edit_box.system_window, limit);
+}
+
+/// The original's `ctl_get_text`: copies the text of a control that has a window of its
+/// own into `text`, ended by a zero byte.
+pub fn ctl_get_text(system: &mut impl WindowSystem, control: &Control, text: &mut [u8]) {
+    system.copy_window_text(control.system_window, text);
 }
 
 /// The original's `ctl_get_scroll_range`: the least and the greatest place of a scroll

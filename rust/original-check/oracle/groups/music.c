@@ -70,7 +70,7 @@ static i16 last_track_played;
 #define MOST_PLAYER_CALLS 6
 #define SOUND_NAME_BYTES 16
 
-enum player_call { NO_CALL, CLOSE_CD, COUNT_TRACKS, PLAY_TRACK, PLAY_SOUND };
+enum player_call { NO_CALL, CLOSE_CD, COUNT_TRACKS, PLAY_TRACK, PLAY_SOUND, WATCH_TRACK_END };
 
 /* What the game asked of the players of the disc and of sounds, in order. */
 static struct player_call_note {
@@ -120,6 +120,56 @@ __attribute__((weak)) void PlaySnd(void *name)
 
     for (position = 0; position < SOUND_NAME_BYTES - 1 && letters[position]; position++)
         note->sound_name[position] = letters[position];
+}
+
+extern void LoadTray(void);
+
+/* The player is given a routine to call when a track ends: noted, with whether the routine
+ * is LoadTray as the track of the note. */
+__attribute__((weak)) void SetCDCallback(void *routine)
+{
+    note_player_call(WATCH_TRACK_END)->track = routine == (void *)LoadTray;
+}
+
+/* case:   the tracks the player counts, the note of the game's disc and the note of
+ *         another disc beforehand (16-bit each)
+ * answer: the two notes afterwards and how many calls were made on the players (16-bit
+ *         each); the calls */
+static void run_sound_init_cases(void)
+{
+    struct {
+        i16 tracks;
+        i16 game_disc;
+        i16 other_disc;
+    } __attribute__((packed)) init_given;
+
+    while (read_exactly(&init_given, sizeof init_given)) {
+        disc_tracks = init_given.tracks;
+        g_cd_is_game_disc = init_given.game_disc;
+        g_cd_wrong_disc = init_given.other_disc;
+        __builtin_memset(player_calls, 0, sizeof player_calls);
+        player_calls_made = 0;
+        sound_init();
+        write_i16(g_cd_is_game_disc);
+        write_i16(g_cd_wrong_disc);
+        write_i16(player_calls_made);
+        write_exactly(player_calls, sizeof player_calls);
+    }
+}
+
+/* case:   one byte that is not read
+ * answer: how many calls were made on the players (16-bit); the calls */
+static void run_DoFireworks_cases(void)
+{
+    char unread;
+
+    while (read_exactly(&unread, 1)) {
+        __builtin_memset(player_calls, 0, sizeof player_calls);
+        player_calls_made = 0;
+        DoFireworks();
+        write_i16(player_calls_made);
+        write_exactly(player_calls, sizeof player_calls);
+    }
 }
 
 extern void PlayRandomTrack(void);
@@ -288,6 +338,8 @@ static void run_force_music_cases(void) { run_music_cases(force_music); }
 
 const struct oracle_runner music_runners[] = {
     { "force_mood", run_force_mood_cases },
+    { "sound_init", run_sound_init_cases },
+    { "DoFireworks", run_DoFireworks_cases },
     { "new_mood", run_new_mood_cases },
     { "force_music", run_force_music_cases },
     { "check_music", run_check_music_cases },
