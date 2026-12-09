@@ -89,6 +89,63 @@ fn game_with_patterned_planes(map_size: MapSize) -> Game {
     game
 }
 
+/// Sizes from none to the whole plane, one row or column long, with negative sides, and with
+/// one side at an extreme and the other nought.
+///
+/// Left out: sizes of more squares than the plane holds or of a negative count, which the
+/// oracle would clear as a 32-bit count past its planes where the 1995 program counts in 16
+/// bits; `map_alloc_refuses_to_clear_past_a_plane` covers them.
+#[test]
+fn map_alloc_matches_the_original() {
+    const SIZES: [(i16, i16); 13] = [
+        (0, 0),
+        (1, 1),
+        (6, 5),
+        (58, 72),
+        (57, 72),
+        (58, 71),
+        (1, 4176),
+        (4176, 1),
+        (-6, -5),
+        (-58, -72),
+        (0, i16::MAX),
+        (i16::MAX, 0),
+        (i16::MIN, 0),
+    ];
+    const MAP_CELLS_NOT_SET: i32 = 0x5a5a_5a5a;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (width, height) in SIZES {
+        extend_with_i16s(&mut oracle_input, &[width, height]);
+
+        let mut game = game_with_patterned_planes(NO_MAP);
+        game.map_cells = MAP_CELLS_NOT_SET;
+        let result = planes::map_alloc(&mut game, width, height);
+        extend_with_i16s(
+            &mut ported_results,
+            &[result, game.map_size.width, game.map_size.height],
+        );
+        ported_results.extend(game.map_cells.to_le_bytes());
+        for plane in [
+            &game.map.terrain,
+            &game.map.features,
+            &game.map.continents,
+            &game.map.sites,
+        ] {
+            ported_results.extend(plane);
+        }
+    }
+    assert_matches_original("map_alloc", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "map_alloc clears 4177 bytes of a map plane that holds 4176")]
+fn map_alloc_refuses_to_clear_past_a_plane() {
+    let mut game = game_with_patterned_planes(NO_MAP);
+    planes::map_alloc(&mut game, 4177, 1);
+}
+
 #[derive(Clone, Copy)]
 struct Square {
     map_size: MapSize,

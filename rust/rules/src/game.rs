@@ -22,6 +22,7 @@ use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
 use crate::game_brains::GameBrains;
+use crate::indicators::{Indicator, INDICATOR_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map_planes::MapPlanes;
@@ -216,6 +217,8 @@ pub struct Game {
     pub map_size: MapSize,
     pub map: MapPlanes,
     pub map_mode: i16,
+    /// How many squares the map has, its width times its height.
+    pub map_cells: i32,
     pub units: UnitTable,
     pub unit_types: UnitTypeTable,
     pub unit_type_jobs: UnitTypeJobTable,
@@ -420,6 +423,8 @@ pub struct Game {
     pub text_reader: TextReader,
     /// The message being built for the screen.
     pub message_buffer: MessageBuffer,
+    /// The three indicators of the screen redrawn when their status is cleared.
+    pub indicators: [Indicator; INDICATOR_COUNT],
 }
 
 /// How many pictures the original keeps for drawing in rows.
@@ -436,6 +441,7 @@ impl Game {
             },
             map: MapPlanes::empty(),
             map_mode: 0,
+            map_cells: 0,
             units: UnitTable::empty(),
             unit_types: [UnitType::BLANK; UNIT_TYPE_COUNT],
             unit_type_jobs: [UnitTypeJob::BLANK; UNIT_TYPE_COUNT],
@@ -579,6 +585,7 @@ impl Game {
             check_mask: 0,
             text_reader: TextReader::empty(),
             message_buffer: MessageBuffer::BLANK,
+            indicators: [Indicator::default(); INDICATOR_COUNT],
         }
     }
 }

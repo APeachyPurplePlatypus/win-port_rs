@@ -12,3 +12,5 @@ return_arg2_1040_a587
 return_arg2_1040_a59c
 write_in_color
 center_and_draw
+save_read_blocks
+save_write_blocks

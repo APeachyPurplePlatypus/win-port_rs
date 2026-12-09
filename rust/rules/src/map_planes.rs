@@ -5,7 +5,7 @@
 
 use crate::colony::{self, Colony};
 use crate::game::Game;
-use crate::map::{map_index_in_range, on_map, MapSize};
+use crate::map::{map_check, map_index_in_range, on_map, MapSize};
 use crate::nation::{Nation, EUROPEAN_NATION_COUNT, TREATIES_OFFSET};
 use crate::record::{field_position, table_byte};
 use crate::terrain::terrain_type;
@@ -477,4 +477,36 @@ pub fn map_init(game: &mut Game) {
             owner_set(game, x, y, i16::from(NOBODY));
         }
     }
+}
+
+/// What [`map_alloc`] returns when the map is ready.
+pub const MAP_READY: i16 = 0;
+/// What [`map_alloc`] returns when the map's memory could not be had.
+pub const MAP_NOT_READY: i16 = 1;
+
+/// The original's `map_alloc`: sets the map's size and its count of squares, then makes
+/// the map all ocean, with nothing found or built and no body of land or water. The sites
+/// plane is left as it was. Returns [`MAP_READY`], or [`MAP_NOT_READY`] when the memory
+/// check fails.
+pub fn map_alloc(game: &mut Game, width: i16, height: i16) -> i16 {
+    game.map_size = MapSize { width, height };
+    game.map_cells = i32::from(width) * i32::from(height);
+    if map_check() != 0 {
+        return MAP_NOT_READY;
+    }
+    // The original clears as many bytes as the count's low sixteen bits say.
+    let cleared_byte_count = usize::from(game.map_cells as u16);
+    clear_start_of_plane(&mut game.map.terrain, OCEAN, cleared_byte_count);
+    clear_start_of_plane(&mut game.map.features, 0, cleared_byte_count);
+    clear_start_of_plane(&mut game.map.continents, 0, cleared_byte_count);
+    MAP_READY
+}
+
+fn clear_start_of_plane(plane: &mut [u8], byte: u8, byte_count: usize) {
+    assert!(
+        byte_count <= plane.len(),
+        "map_alloc clears {byte_count} bytes of a map plane that holds {}",
+        plane.len()
+    );
+    plane[..byte_count].fill(byte);
 }
