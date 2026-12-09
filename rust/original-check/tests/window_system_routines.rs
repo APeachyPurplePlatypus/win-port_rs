@@ -16,7 +16,7 @@ use colonization_rules::drawn_text::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::Game;
-use colonization_rules::game_window::game_win_redraw;
+use colonization_rules::game_window::{game_win_redraw, game_win_resize_port, grport_resize_port};
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{CdPlayer, Drawing, Handlers, TickClock, WindowSystem};
 use colonization_rules::icon_row::IconRowPlace;
@@ -154,6 +154,7 @@ enum SystemCall {
     KeepCursor,
     SelectPalette,
     SetEditLimit,
+    InitPort,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -542,6 +543,11 @@ impl WindowSystem for NotingSystem {
 }
 
 impl Drawing for NotingSystem {
+    fn init_port(&mut self, port: &mut Port, area: Option<&Rect>) -> i16 {
+        self.note(SystemCall::InitPort, port.window).area = area.copied();
+        self.answer as i16
+    }
+
     fn copy_to_screen(&mut self, port: &Port, screen: &Screen, source: &Rect, destination: &Rect) {
         self.note(SystemCall::CopyFromPort, port.window).area = Some(*source);
         self.note(SystemCall::CopyOntoScreen, screen.window).area = Some(*destination);
@@ -2361,6 +2367,116 @@ fn game_prefs_default_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("GamePrefs_Default", &oracle_input, &ported_results);
+}
+
+const RESIZE_AREAS: [[i16; 4]; 6] = [
+    [0, 0, 640, 480],
+    [10, 20, 310, 220],
+    [5, 5, 5, 5],
+    [300, 200, 100, 50],
+    [-0x3000, -0x2000, 0x4000, 0x5000],
+    [7, 0, 7, 90],
+];
+/// What the system may answer for a port made anew: 1 that it was made, 0 that it was
+/// not, and numbers the original tells from 1 although no system gives them.
+const INIT_ANSWERS: [i16; 5] = [1, 0, 2, -1, 0x101];
+
+fn assert_resize_port_matches(
+    routine: &str,
+    areas: &[Option<Rect>],
+    ported_routine: impl Fn(&mut NotingSystem, &mut Port, &Screen, Option<&Rect>) -> i16,
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, area) in areas.iter().enumerate() {
+        for answer in INIT_ANSWERS {
+            let window = cycled(&WINDOWS, variant);
+            let surface = cycled(&WINDOWS, variant + 1);
+            let edges = area.map_or([0; 4], |area| {
+                [area.left, area.top, area.right, area.bottom]
+            });
+            oracle_input.extend(window.to_le_bytes());
+            oracle_input.extend(surface.to_le_bytes());
+            oracle_input.extend(i16::from(area.is_some()).to_le_bytes());
+            for number in edges.into_iter().chain([answer]) {
+                oracle_input.extend(number.to_le_bytes());
+            }
+
+            let mut system = NotingSystem {
+                calls: Vec::new(),
+                answer: u32::from(answer as u16),
+                letter_width: 0,
+                desktop: DESKTOPS[0],
+                pair: (0, 0),
+                music_time: None,
+                maximized: None,
+                window_size: None,
+            };
+            let screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer::NONE,
+                disabled: 0,
+            };
+            let mut port = Port {
+                window: WindowRef(surface),
+                ..Port::default()
+            };
+            let port_before = port;
+            let given = ported_routine(&mut system, &mut port, &screen, area.as_ref());
+            let changed_bytes = i16::from(port != port_before);
+            ported_results.extend(given.to_le_bytes());
+            ported_results.extend(changed_bytes.to_le_bytes());
+            ported_results.push(system.calls.len() as u8);
+            let mut noted_bytes = Vec::new();
+            for noted in system.calls.iter().take(NOTED_CALLS) {
+                extend_with_noted_call(&mut noted_bytes, noted);
+            }
+            noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+            ported_results.extend(noted_bytes);
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+fn resize_areas() -> Vec<Option<Rect>> {
+    RESIZE_AREAS
+        .into_iter()
+        .map(|[left, top, right, bottom]| {
+            Some(Rect {
+                left,
+                top,
+                right,
+                bottom,
+            })
+        })
+        .collect()
+}
+
+/// Areas with and without width and height, and one turned inside out, with each answer
+/// of the system: the inside of the window is resized only when the answer is 1.
+///
+/// Left out: no area, which the original reads the width and height of all the same, and
+/// areas whose width or height does not fit 16 bits.
+#[test]
+fn game_win_resize_port_matches_the_original() {
+    assert_resize_port_matches(
+        "GameWin_ResizePort",
+        &resize_areas(),
+        |system, port, screen, area| {
+            game_win_resize_port(system, port, screen, area.expect("every case has an area"))
+        },
+    );
+}
+
+/// As for `GameWin_ResizePort`, and with no area. The answer is the system's, whatever
+/// it is.
+#[test]
+fn grport_resize_port_matches_the_original() {
+    let mut areas = resize_areas();
+    areas.push(None);
+    assert_resize_port_matches("GRPort_ResizePort", &areas, |system, port, _, area| {
+        grport_resize_port(system, port, area)
+    });
 }
 
 /// The routine reads nothing, so one case is all there is. The four bytes that change are

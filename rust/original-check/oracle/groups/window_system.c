@@ -96,6 +96,7 @@ enum system_call {
     KEEP_CURSOR,
     SELECT_PALETTE,
     SET_EDIT_LIMIT,
+    INIT_PORT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -1507,6 +1508,64 @@ static void run_ColonyWin_TimerProc_cases(void)
         write_exactly(noted, sizeof noted);
     }
 }
+
+/* The system makes a drawing port anew: noted with the surface the port has and the area,
+ * and answered with the case's one answer. The port is left as it is. */
+__attribute__((weak)) int GRPort_Init(GRPort *port, void *area)
+{
+    note_area(note_call(INIT_PORT, port->win), area);
+    return (i16)given.system_answer;
+}
+
+/* The two classes' own ResizePort, which only the C++ compiler builds, under the names it
+ * gives them. */
+extern int resize_port_of_game_window(void *game_window, RECT *area)
+    __asm__("_ZN7GameWin14ResizePort_ownEP4RECT");
+extern int resize_port_alone(void *port, RECT *area) __asm__("_ZN6GRPort14ResizePort_ownEP4RECT");
+
+/* case:   the window and the surface of its drawing port (32-bit each); whether there is
+ *         an area (16-bit) and its edges (16-bit each); what the system answers (16-bit)
+ * answer: what the routine gives (16-bit); how many bytes of the window object changed
+ *         (16-bit); how many calls were made on the system (one byte) and the calls */
+static void run_resize_port_cases(int (*resize_port)(void *, RECT *))
+{
+    static char object[SCREEN_OBJECT_BYTES];
+    static char object_before[SCREEN_OBJECT_BYTES];
+    struct {
+        far_ref window;
+        far_ref surface;
+        i16 has_area;
+        i16 edges[4];
+        i16 answer;
+    } __attribute__((packed)) resize_given;
+    RECT area;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&resize_given, sizeof resize_given)) {
+        __builtin_memset(object, UNTOUCHED_BYTE, sizeof object);
+        ((GRPort *)object)->win = (void *)resize_given.surface;
+        ((DialogWin *)(object + PORT_DIALOG_BASE))->win = (void *)resize_given.window;
+        __builtin_memcpy(object_before, object, sizeof object);
+        area.left = resize_given.edges[0];
+        area.top = resize_given.edges[1];
+        area.right = resize_given.edges[2];
+        area.bottom = resize_given.edges[3];
+        given.system_answer = (unsigned short)resize_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        write_i16(resize_port(object, resize_given.has_area ? &area : 0));
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof object; position++)
+            changed_bytes += object[position] != object_before[position];
+        write_i16(changed_bytes);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+static void run_GameWin_ResizePort_cases(void) { run_resize_port_cases(resize_port_of_game_window); }
+static void run_GRPort_ResizePort_cases(void) { run_resize_port_cases(resize_port_alone); }
 
 extern void ColChild_ResizeCWin(ColChild *child, int width, int height);
 
@@ -3502,6 +3561,8 @@ const struct oracle_runner window_system_runners[] = {
     { "MainWin_MenuReleaseOrders", run_MainWin_MenuReleaseOrders_cases },
     { "MainWin_RightMouseClick", run_MainWin_RightMouseClick_cases },
     { "ColonyWin_TimerProc", run_ColonyWin_TimerProc_cases },
+    { "GameWin_ResizePort", run_GameWin_ResizePort_cases },
+    { "GRPort_ResizePort", run_GRPort_ResizePort_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

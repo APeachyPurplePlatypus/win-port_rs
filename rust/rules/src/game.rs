@@ -402,6 +402,16 @@ pub struct Game {
     pub mood: i16,
     /// The group of tunes to play from once the tune that is playing ends.
     pub next_mood: i16,
+    /// The group the tune that is playing was picked from.
+    pub previous_mood: i16,
+    /// The tune that is playing.
+    pub current_tune: i16,
+    /// The tune the player asked for, below nought for none.
+    pub pending_tune: i16,
+    /// Not nought when the next check of the music is to start a tune whatever else holds.
+    pub music_change: i16,
+    /// Not nought while the game is run to be tried out.
+    pub debug_mode: i8,
     /// Sixteen numbered marks a list of choices keeps, one bit each.
     pub check_mask: i16,
     /// Where the game is in the text file it has loaded.
@@ -558,6 +568,11 @@ impl Game {
             message_arguments: MessageArguments::BLANK,
             mood: 0,
             next_mood: 0,
+            previous_mood: 0,
+            current_tune: 0,
+            pending_tune: 0,
+            music_change: 0,
+            debug_mode: 0,
             check_mask: 0,
             text_reader: TextReader::empty(),
             message_buffer: MessageBuffer::BLANK,
