@@ -100,6 +100,7 @@ pub mod popup;
 pub mod popup_lists;
 pub mod port;
 pub mod port_setup;
+pub mod portrait_row;
 pub mod prefs_file;
 pub mod production_row;
 pub mod purchase;

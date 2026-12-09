@@ -429,6 +429,11 @@ pub struct Game {
     pub selected_colonist: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
     pub job_popup_active: i16,
+    /// How many colonists stand on the current colony's square, shown after its people.
+    pub colony_square_colonists: i16,
+    /// The space after each portrait in the colony screen's row of people; it can be below
+    /// nought.
+    pub portrait_gap: i8,
     pub message_arguments: MessageArguments,
     /// The group of tunes the music is playing from.
     pub mood: i16,
@@ -613,6 +618,8 @@ impl Game {
             foreign_owner: 0,
             scenery_seed: 0,
             selected_colonist: 0,
+            colony_square_colonists: 0,
+            portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
             next_mood: 0,
