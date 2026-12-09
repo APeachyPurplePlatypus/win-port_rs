@@ -28,6 +28,7 @@ use crate::indicators::{Indicator, INDICATOR_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map::{CoarseGrid, COARSE_GRID_COLUMNS, COARSE_GRID_ROWS};
+use crate::map_file::MAP_FILE_NAME_BYTES;
 use crate::map_planes::MapPlanes;
 use crate::map_view::{MapCursor, MapView};
 use crate::map_window::MapWindowObject;
@@ -339,6 +340,11 @@ pub struct Game {
     pub is_europe_screen_open: bool,
     /// Which step of loading a map failed, nought for none.
     pub map_load_error: i16,
+    /// The name of the map file to read, ended by a zero byte.
+    pub map_file_name: [u8; MAP_FILE_NAME_BYTES],
+    /// The version of the map file read last; while it is below nought, any version is
+    /// taken.
+    pub map_version: i16,
     /// The name the encyclopedia shows for an entry, ended by a zero byte.
     pub display_name: [u8; DISPLAY_NAME_BYTES],
     pub main_window: Screen,
@@ -548,6 +554,8 @@ impl Game {
             is_other_disc_in_drive: false,
             is_europe_screen_open: false,
             map_load_error: 0,
+            map_file_name: [0; MAP_FILE_NAME_BYTES],
+            map_version: 0,
             display_name: [0; DISPLAY_NAME_BYTES],
             main_window: Screen {
                 window: WindowRef::NONE,
