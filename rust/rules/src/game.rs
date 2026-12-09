@@ -62,6 +62,7 @@ pub const FOUNDING_WORD_COUNT: usize = 6;
 pub const FEATURE_WORD_COUNT: usize = 5;
 pub const SITE_KIND_COUNT: usize = 16;
 pub const SITE_COUNT: usize = 15;
+pub const DIFFICULTY_LEVEL_COUNT: usize = 5;
 pub const GOODS_NAME_WORD_COUNT: usize = 20;
 pub const COLONY_MESSAGE_WORD_COUNT: usize = 19;
 
@@ -273,6 +274,8 @@ pub struct Game {
     pub specialty_tally: [u8; SPECIALTY_TALLY_COUNT],
     /// The colour each European power's units and colonies are drawn in.
     pub nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
+    /// The stored texts that name the levels of difficulty.
+    pub difficulty_words: [i16; DIFFICULTY_LEVEL_COUNT],
     pub leader_traits: [LeaderTraits; EUROPEAN_NATION_COUNT as usize],
     pub view: MapView,
     pub cursor: MapCursor,
@@ -447,6 +450,7 @@ impl Game {
             seed_base: 0,
             specialty_tally: [0; SPECIALTY_TALLY_COUNT],
             nation_colours: [0; EUROPEAN_NATION_COUNT as usize],
+            difficulty_words: [0; DIFFICULTY_LEVEL_COUNT],
             leader_traits: [LeaderTraits([0; LEADER_TRAITS_BYTES]); EUROPEAN_NATION_COUNT as usize],
             view: MapView::BLANK,
             cursor: MapCursor::default(),

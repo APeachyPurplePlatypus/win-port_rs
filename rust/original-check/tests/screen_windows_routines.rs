@@ -188,6 +188,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here draws a picture's shape");
     }
 
+    fn frame_info_rect(&mut self, _: &Port, _: &Rect, _: i16, _: i16, _: i16) {
+        panic!("no routine checked here draws a raised edge");
+    }
+
     fn draw_rect(&mut self, _: &Port, _: &Rect) {
         panic!("no routine checked here draws an outline");
     }

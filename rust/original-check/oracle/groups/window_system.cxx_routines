@@ -39,3 +39,5 @@ MapWin_UpdateTerrain_all
 ColonyWin_DrawMarket
 ColChild_Center
 Customize_DrawIt
+SetDifficulty_DrawIt
+SetNations_DrawIt

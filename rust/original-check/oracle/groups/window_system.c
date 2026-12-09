@@ -92,6 +92,7 @@ enum system_call {
     SET_SPRITE_SCALE,
     COPY_ONTO_PORT,
     DRAW_RECT,
+    FRAME_INFO_RECT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -2400,6 +2401,80 @@ static void draw_ColChild_Center(void)
 }
 static void run_ColChild_Center_cases(void) { run_drawn_cases(draw_ColChild_Center); }
 
+
+/* Noted for the port's surface, with the area and the depth and the two colours. */
+__attribute__((weak)) void FrameInfoRect(GRPort *port, RECT *area, int depth, int light,
+                                         int dark)
+{
+    struct noted_call *note = note_call(FRAME_INFO_RECT, port->win);
+
+    note_area(note, area);
+    note->numbers[0] = depth;
+    note->numbers[1] = light;
+    note->numbers[2] = dark;
+}
+
+/* A dialog that asks for one choice keeps, after the part of it every game window has, its
+ * boxes, a number, the choice, two buttons and the port of its picture. Box b is the
+ * case's inside moved 3 b across and 5 b down. The dialog's own port has bounds from 1, 2
+ * to its width, 99. */
+static void set_up_choice_dialog(int box_count, int choice)
+{
+    GRPort *port = (GRPort *)drawn_window;
+    RECT *boxes = (RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN);
+    i16 *chosen = (i16 *)(boxes + box_count) + 1;
+    GRPort *picture = (GRPort *)((char *)(chosen + 1) + 2 * PORT_SIZEOF_SBUTTON);
+    int number;
+
+    for (number = 0; number < box_count; number++) {
+        boxes[number].left = drawn.inside[0] + 3 * number;
+        boxes[number].top = drawn.inside[1] + 5 * number;
+        boxes[number].right = drawn.inside[2] + 3 * number;
+        boxes[number].bottom = drawn.inside[3] + 5 * number;
+    }
+    *chosen = choice;
+    picture->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    port->bounds.left = 1;
+    port->bounds.top = 2;
+    port->bounds.right = drawn.port_width;
+    port->bounds.bottom = 99;
+}
+
+#define DIFFICULTY_LEVELS 5
+
+/* Level l is named by stored text l + numbers[1], and what it means is said by stored
+ * text l + numbers[2].
+ * numbers: the level chosen, from one; the two stored texts of the first level. */
+static void draw_SetDifficulty_DrawIt(void)
+{
+    int level;
+
+    set_up_choice_dialog(DIFFICULTY_LEVELS, drawn.numbers[0]);
+    for (level = 0; level < DIFFICULTY_LEVELS; level++) {
+        g_difficulty_words[level] = (i16)(drawn.numbers[1] + level);
+        g_misc_words[MISC_EASIEST + level] = (i16)(drawn.numbers[2] + level);
+    }
+    SetDifficulty_DrawIt((void *)drawn_window);
+}
+static void run_SetDifficulty_DrawIt_cases(void) { run_drawn_cases(draw_SetDifficulty_DrawIt); }
+
+/* Power p is named by stored text p + numbers[1], what choosing it means is said by stored
+ * text p + numbers[2], and its colour is p + numbers[3].
+ * numbers: the power chosen, from one; the two stored texts and the colour of the first. */
+static void draw_SetNations_DrawIt(void)
+{
+    int power;
+
+    set_up_choice_dialog(EUROPEAN_NATION_COUNT, drawn.numbers[0]);
+    for (power = 0; power < EUROPEAN_NATION_COUNT; power++) {
+        g_nation_name[power] = (i16)(drawn.numbers[1] + power);
+        g_misc_words[MISC_IMMIGRATION + power] = (i16)(drawn.numbers[2] + power);
+        g_nation_colour[power] = (unsigned char)(drawn.numbers[3] + power);
+    }
+    SetNations_DrawIt((void *)drawn_window);
+}
+static void run_SetNations_DrawIt_cases(void) { run_drawn_cases(draw_SetNations_DrawIt); }
+
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -2975,6 +3050,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
+    { "SetDifficulty_DrawIt", run_SetDifficulty_DrawIt_cases },
+    { "SetNations_DrawIt", run_SetNations_DrawIt_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
