@@ -205,6 +205,18 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here puts one picture over another");
     }
 
+    fn copy_sprite_onto_at(&mut self, _: &Sprite, _: &mut Sprite, _: i16, _: i16) {
+        panic!("no routine checked here puts one picture over another");
+    }
+
+    fn init_sprite_sized(&mut self, _: &mut Sprite, _: i16, _: i16, _: u8) {
+        panic!("no routine checked here makes a picture of its own");
+    }
+
+    fn dispose_sprite(&mut self, _: &mut Sprite) {
+        panic!("no routine checked here makes a picture of its own");
+    }
+
     fn change_sprite_color(&mut self, _: &mut Sprite, _: u8, _: u8) {
         panic!("no routine checked here changes a picture's colours");
     }

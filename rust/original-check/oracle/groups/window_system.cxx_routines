@@ -80,3 +80,4 @@ ColonyWin_DrawProduction
 ColonyWin_DrawColonists
 ColChild_DrawTitleBar
 ColChild_DrawNonClient
+FortDraw

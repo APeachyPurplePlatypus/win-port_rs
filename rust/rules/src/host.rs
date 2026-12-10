@@ -265,6 +265,14 @@ pub trait Drawing {
     /// Puts one picture over another at its origin: the other keeps its pixels where the
     /// picture is see-through, and its area grows to hold both.
     fn copy_sprite_onto(&mut self, from: &Sprite, onto: &mut Sprite);
+    /// Puts one picture over another with its origin at `x` and `y` of the other, as
+    /// `copy_sprite_onto` does at the other's origin.
+    fn copy_sprite_onto_at(&mut self, from: &Sprite, onto: &mut Sprite, x: i16, y: i16);
+    /// Makes a picture `width` wide and `height` high, all of one colour.
+    fn init_sprite_sized(&mut self, sprite: &mut Sprite, width: i16, height: i16, color: u8);
+    /// Lets go of all a picture holds, as the original does when a picture of a routine's
+    /// own ceases to be.
+    fn dispose_sprite(&mut self, sprite: &mut Sprite);
     /// Changes every pixel of one colour in a picture into another colour.
     fn change_sprite_color(&mut self, sprite: &mut Sprite, from: u8, to: u8);
     /// Sets the point of a picture that lands on the place it is drawn at.

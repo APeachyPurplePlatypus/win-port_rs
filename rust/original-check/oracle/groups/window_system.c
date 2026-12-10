@@ -126,6 +126,8 @@ enum system_call {
     CHANGE_SPRITE_COLOR,
     SET_HOT_SPOT,
     GET_CLIP,
+    COPY_SPRITE_ONTO_AT,
+    INIT_SPRITE_SIZED,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -5474,6 +5476,79 @@ static void run_ColChild_DrawNonClient_cases(void)
     run_drawn_cases(draw_ColChild_DrawNonClient);
 }
 
+/* A picture is made of a size and a colour, and put over another at a place, noted as
+ * Sprite_CopyTo is. The picture made is given no memory, so the original's own destructor
+ * lets go of none. */
+__attribute__((weak)) void Sprite_Init_wh(Sprite *sprite, int width, int height,
+                                          unsigned char colour)
+{
+    struct noted_call *note = note_call(INIT_SPRITE_SIZED, 0);
+
+    note->numbers[0] = width;
+    note->numbers[1] = height;
+    note->numbers[2] = colour;
+    note->long_number = (far_ref)sprite->bounds.left;
+}
+
+__attribute__((weak)) void Sprite_CopyOnto(Sprite *from, Sprite *onto, int x, int y)
+{
+    struct noted_call *note = note_call(COPY_SPRITE_ONTO_AT, 0);
+
+    note->numbers[0] = onto->bounds.left;
+    note->numbers[1] = x;
+    note->numbers[2] = y;
+    note->long_number = (far_ref)from->bounds.left;
+}
+
+/* FortDraw
+ * The colony drawn is FORT_COLONY, named by one of FORT_NAMES, at the case's inside. The
+ * map's port has its own surface.
+ * numbers: the zoom; whether the population is shown | whether the name is<<8; the owner |
+ *          the status<<8; the population | the fortification bits<<8; the population seen
+ *          by the first two powers, a byte each; by the last two
+ * more:    the view nation; whether the whole map is shown; the game flags; the player's
+ *          nation; the mother country; the map's zoom; the width and height of a square;
+ *          the text colour; which name
+ * answer:  the population seen by each power, as it was given */
+#define FORT_COLONY 1
+#define MAP_PORT_SURFACE 0x6060
+#define LAST_SEEN_LEVELS 0x05040302
+static const char *const FORT_NAMES[] = { "", "Jamestown", "Saint Augustine de Flor" };
+
+extern void FortDraw(GRPort *port, int colony, int x, int y, int zoom, int show_pop,
+                     int show_name);
+
+static void draw_FortDraw(void)
+{
+    Colony *colony = &g_colonies[FORT_COLONY];
+
+    __builtin_memset(colony, 0, sizeof *colony);
+    __builtin_strcpy(colony->name, FORT_NAMES[drawn.more[9]]);
+    colony->nation = (unsigned char)low_byte(drawn.numbers[2]);
+    colony->status = (unsigned char)high_byte(drawn.numbers[2]);
+    colony->pop = (signed char)low_byte(drawn.numbers[3]);
+    colony->flags[0] = (signed char)high_byte(drawn.numbers[3]);
+    __builtin_memcpy(colony->hist_pop, &drawn.numbers[4], 2);
+    __builtin_memcpy(colony->hist_pop + 2, &drawn.numbers[5], 2);
+    *(long *)colony->hist_bld = LAST_SEEN_LEVELS;
+    g_game.view_nation = drawn.more[0];
+    g_game.reveal_all = drawn.more[1];
+    g_game.game_flags = drawn.more[2];
+    g_game.player_nation = drawn.more[3];
+    g_game.mother_country_idx = drawn.more[4];
+    g_zoom = drawn.more[5];
+    g_tile_w = drawn.more[6];
+    g_tile_h = drawn.more[7];
+    g_text_colour = (unsigned char)drawn.more[8];
+    __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+    g_map_port.win = (void *)MAP_PORT_SURFACE;
+    FortDraw((GRPort *)drawn_window, FORT_COLONY, drawn.inside[0], drawn.inside[1],
+             drawn.numbers[0], low_byte(drawn.numbers[1]), high_byte(drawn.numbers[1]));
+    __builtin_memcpy(&drawn_result, colony->hist_pop, 2);
+    __builtin_memcpy(&second_drawn_result, colony->hist_pop + 2, 2);
+}
+static void run_FortDraw_cases(void) { run_drawn_cases(draw_FortDraw); }
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -6293,6 +6368,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PieceDraw_noport", run_PieceDraw_noport_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
+    { "FortDraw", run_FortDraw_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
