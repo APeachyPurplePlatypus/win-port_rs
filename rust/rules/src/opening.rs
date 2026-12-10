@@ -35,12 +35,25 @@ pub struct Opening {
     pub monster4: [Sprite; MONSTER4_FRAMES],
     pub monster5: [Sprite; MONSTER5_FRAMES],
     pub monster6: [Sprite; MONSTER6_FRAMES],
+    /// Which part of the opening is playing: [`NOT_STARTED`] while the window is made,
+    /// then the ship's voyage, up to [`LAST_SCENE`].
+    pub state: i16,
+    /// Set when the player asks to skip the opening.
+    pub skip: i8,
+    /// Set when the opening has ended.
+    pub sequence_done: i8,
     /// The ship's picture last drawn, where there is one.
     pub ship_sprite: Option<Sprite>,
     pub ship_x: i16,
     pub ship_y: i16,
     pub sound_played: bool,
 }
+
+/// The opening's state while its window is still being made.
+pub const NOT_STARTED: i16 = -1;
+/// The opening's state once the ship has arrived.
+pub const LAST_SCENE: i16 = 4;
+const SET: i8 = 1;
 
 /// The scroll at which the title band has come fully into view.
 const SCROLL_IN_VIEW: i16 = 0x500;
@@ -104,4 +117,41 @@ pub fn opening_refresh_update_port(
     if !opening.sound_played {
         sound_play(game, host, OPENING_TUNE);
     }
+}
+
+/// A key or a click during the opening: ends it in its last scene, and otherwise skips to
+/// that scene, redrawing the window at once.
+fn skip_or_end_opening(
+    game: &mut Game,
+    opening: &mut Opening,
+    host: &mut (impl Drawing + CdPlayer + SoundPlayer),
+) {
+    match opening.state {
+        NOT_STARTED => {}
+        LAST_SCENE => opening.sequence_done = SET,
+        _ => {
+            opening.skip = SET;
+            opening_refresh_update_port(game, opening, host);
+        }
+    }
+}
+
+/// The original's `Opening_OpeningKeys`: a key pressed during the opening skips it, or
+/// ends it in its last scene.
+pub fn opening_opening_keys(
+    game: &mut Game,
+    opening: &mut Opening,
+    host: &mut (impl Drawing + CdPlayer + SoundPlayer),
+) {
+    skip_or_end_opening(game, opening, host);
+}
+
+/// The original's `Opening_OpeningMouse`: a click during the opening skips it, or ends it
+/// in its last scene.
+pub fn opening_opening_mouse(
+    game: &mut Game,
+    opening: &mut Opening,
+    host: &mut (impl Drawing + CdPlayer + SoundPlayer),
+) {
+    skip_or_end_opening(game, opening, host);
 }

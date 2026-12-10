@@ -8656,6 +8656,9 @@ fn blank_opening() -> Opening {
         monster4: [Sprite::EMPTY; MONSTER4_FRAMES],
         monster5: [Sprite::EMPTY; MONSTER5_FRAMES],
         monster6: [Sprite::EMPTY; MONSTER6_FRAMES],
+        state: 0,
+        skip: 0,
+        sequence_done: 0,
         ship_sprite: None,
         ship_x: 0,
         ship_y: 0,
@@ -8960,17 +8963,68 @@ fn opening_refresh_update_port_matches_the_original() {
         "Opening_RefreshUpdatePort",
         &cases,
         |case, game, system| {
-            game.background_music_on = case.numbers[5];
-            game.is_game_disc_in_drive = true;
-            game.is_other_disc_in_drive = false;
+            set_up_the_disc(game, case);
             opening_refresh_update_port(game, &opening_to_refresh(case), system);
-            let (tracks_played, last_track) = take_tracks_played(system);
-            (
-                [last_track, i16::from(game.is_game_disc_in_drive)],
-                tracks_played.to_le_bytes().to_vec(),
-            )
+            answer_with_tracks_played(game, system)
         },
     );
+}
+
+/// The game's disc is in the drive and no other is; tunes are played as the case says.
+fn set_up_the_disc(game: &mut Game, case: &DrawnCase) {
+    game.background_music_on = case.numbers[5];
+    game.is_game_disc_in_drive = true;
+    game.is_other_disc_in_drive = false;
+}
+
+fn answer_with_tracks_played(game: &Game, system: &mut NotingSystem) -> ([i16; 2], Vec<u8>) {
+    let (tracks_played, last_track) = take_tracks_played(system);
+    (
+        [last_track, i16::from(game.is_game_disc_in_drive)],
+        tracks_played.to_le_bytes().to_vec(),
+    )
+}
+
+type OpeningAnswer = fn(&mut Game, &mut Opening, &mut NotingSystem);
+
+const OPENING_STATES: [i16; 7] = [NOT_STARTED, 0, 1, 2, 3, LAST_SCENE, 5];
+
+fn assert_opening_answered_as_the_original(routine: &str, answer: OpeningAnswer) {
+    const CASES: usize = 700;
+
+    let mut dice = Dice(routine.len() as u32);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|number| {
+            let mut case = refresh_case(&mut dice, number);
+            case.more[0] = OPENING_STATES[number % OPENING_STATES.len()];
+            case
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+        set_up_the_disc(game, case);
+        let mut opening = Opening {
+            state: case.more[0],
+            ..opening_to_refresh(case)
+        };
+        answer(game, &mut opening, system);
+        let (numbers, mut more) = answer_with_tracks_played(game, system);
+        more.extend([opening.skip as u8, opening.sequence_done as u8]);
+        (numbers, more)
+    });
+}
+
+#[test]
+fn opening_opening_keys_matches_the_original() {
+    assert_opening_answered_as_the_original("Opening_OpeningKeys", |game, opening, system| {
+        opening_opening_keys(game, opening, system)
+    });
+}
+
+#[test]
+fn opening_opening_mouse_matches_the_original() {
+    assert_opening_answered_as_the_original("Opening_OpeningMouse", |game, opening, system| {
+        opening_opening_mouse(game, opening, system)
+    });
 }
 
 const HIGHLIGHT_REGIONS: usize = 8;

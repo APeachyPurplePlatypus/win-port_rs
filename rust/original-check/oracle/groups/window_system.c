@@ -3986,7 +3986,11 @@ static struct {
     GRPort port1;
     char before_monster_events[0x54a - 0xea];
     AnimEvent *monster_events;
-    char before_monster1[0x7cc - 0x54e];
+    i16 frame;
+    i16 state;
+    char before_skip[0x56a - 0x552];
+    char skip;
+    char before_monster1[0x7cc - 0x56b];
     Sprite monster1[0xd];
     char before_monster2[0x102c - 0x96c];
     Sprite monster2[0x10];
@@ -3998,7 +4002,8 @@ static struct {
     Sprite monster6[0xd];
     char before_monster_slots[0x1e4c - 0x1bac];
     MonsterSlot monster_slots[MONSTER_SLOTS];
-    char before_scroll[0x1e78 - 0x1e76];
+    char sequence_done;
+    char before_scroll;
     i16 scroll;
     char before_ship_sprite[0x1e7e - 0x1e7a];
     Sprite *ship_sprite;
@@ -4013,6 +4018,8 @@ _Static_assert(__builtin_offsetof(__typeof__(opening), monster_slots) == 0x1e4c,
                "the opening's monster slots are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
                "the opening's note of its tune is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), skip) == 0x56a,
+               "the opening's note of a skip is not where the game has it");
 
 extern void Opening_DoMonsters(void *opening);
 extern void Opening_UnDoMonsters(void *opening);
@@ -4075,7 +4082,7 @@ extern i16 last_track_played;
 
 static Sprite ship;
 
-static void draw_Opening_RefreshUpdatePort(void)
+static void set_up_refreshed_opening(void)
 {
     __builtin_memset(&opening, 0, sizeof opening);
     ((GRPort *)&opening)->win = (void *)drawn.window;
@@ -4091,15 +4098,51 @@ static void draw_Opening_RefreshUpdatePort(void)
     g_cd_wrong_disc = 0;
     tracks_played = 0;
     last_track_played = 0;
-    Opening_RefreshUpdatePort(&opening);
+}
+
+static void write_tracks_played(void)
+{
     write_i16(tracks_played);
     drawn_result = last_track_played;
     second_drawn_result = g_cd_is_game_disc;
+}
+
+static void draw_Opening_RefreshUpdatePort(void)
+{
+    set_up_refreshed_opening();
+    Opening_RefreshUpdatePort(&opening);
+    write_tracks_played();
 }
 static void run_Opening_RefreshUpdatePort_cases(void)
 {
     run_drawn_cases(draw_Opening_RefreshUpdatePort);
 }
+
+/* Opening_OpeningKeys, Opening_OpeningMouse
+ * As for Opening_RefreshUpdatePort, the opening being the game's.
+ * more: the opening's state
+ * answer: as for Opening_RefreshUpdatePort, with whether the opening is skipped and
+ *         whether it has ended written after how many tracks were played */
+extern void Opening_OpeningKeys(void);
+extern void Opening_OpeningMouse(void);
+__attribute__((weak)) void *g_opening;
+
+static void answer_the_opening(void (*answer)(void))
+{
+    set_up_refreshed_opening();
+    opening.state = drawn.more[0];
+    g_opening = &opening;
+    answer();
+    write_tracks_played();
+    write_exactly(&opening.skip, 1);
+    write_exactly(&opening.sequence_done, 1);
+}
+
+static void draw_Opening_OpeningKeys(void) { answer_the_opening(Opening_OpeningKeys); }
+static void run_Opening_OpeningKeys_cases(void) { run_drawn_cases(draw_Opening_OpeningKeys); }
+
+static void draw_Opening_OpeningMouse(void) { answer_the_opening(Opening_OpeningMouse); }
+static void run_Opening_OpeningMouse_cases(void) { run_drawn_cases(draw_Opening_OpeningMouse); }
 
 /* DrawSpriteSquare, RedrawSpriteSquare
  * The popup is current. It was drawn on the case's surface and its window is on the case's
@@ -5279,6 +5322,8 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
+    { "Opening_OpeningKeys", run_Opening_OpeningKeys_cases },
+    { "Opening_OpeningMouse", run_Opening_OpeningMouse_cases },
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
