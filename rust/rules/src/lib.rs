@@ -114,6 +114,7 @@ pub mod port_setup;
 pub mod portrait_row;
 pub mod poured_text;
 pub mod prefs_file;
+pub mod production_panel;
 pub mod production_row;
 pub mod purchase;
 pub mod random;
