@@ -82,6 +82,12 @@ pub struct Popup {
     pub box_left: i16,
     pub box_top: i16,
     pub box_width: i16,
+    pub box_height: i16,
+    /// Not nought for a popup drawn as a box over a tiled window, rather than filling its
+    /// window.
+    pub framed: i16,
+    /// The picture a framed popup's window is tiled with.
+    pub tile: Sprite,
     /// The picture of whoever the popup speaks for.
     pub portrait: Sprite,
     /// Where the popup keeps parts of its window, such as what lies under the highlight.

@@ -67,6 +67,7 @@ use colonization_rules::popup::{
     popup_set_font, Popup, PopupWindow, PouredLine, PouredLines, ANSWERED_FLAG, BUTTON_SLOTS,
     POURED_LINE_SLOTS,
 };
+use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
@@ -213,6 +214,8 @@ enum SystemCall {
     /// Noted only here: the oracle's stand-in for the disc player is the music group's, so
     /// a test that compares a track played takes these notes out and compares them itself.
     PlayCdTrack,
+    SetClip,
+    ResetClip,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -817,6 +820,14 @@ impl Drawing for NotingSystem {
 
     fn draw_rect(&mut self, port: &Port, area: &Rect) {
         self.note(SystemCall::DrawRect, port.window).area = Some(*area);
+    }
+
+    fn set_clip(&mut self, port: &Port, area: &Rect) {
+        self.note(SystemCall::SetClip, port.window).area = Some(*area);
+    }
+
+    fn reset_clip(&mut self, port: &Port) {
+        self.note(SystemCall::ResetClip, port.window);
     }
 
     fn set_sprite_scale(&mut self, numerator: i16, denominator: i16) {
@@ -9586,6 +9597,52 @@ fn popup_draw_dude_matches_the_original() {
         [game.popup_figure, game.popup_nation, game.popup_tribe] =
             [case.numbers[0], case.numbers[1], case.numbers[2]];
         popup_draw_dude(game, &popup_with_portrait(case), system);
+        NO_NUMBERS
+    });
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const WINDOW_TILE_PICTURE: i16 = 0x910;
+const BACKGROUND_TILE_PICTURE: i16 = 0x920;
+/// The tribe whose portrait is drawn as a framed popup fills its window.
+const FILLED_PORTRAIT_TRIBE: i16 = 5;
+
+/// Ports stay small enough that every call they make is among those noted.
+#[test]
+fn popup_fill_area_matches_the_original() {
+    const CASES: usize = 2000;
+    const PORT_WIDTHS: [i16; 11] = [-5, 0, 3, 4, 6, 7, 40, 64, 65, 130, 200];
+    const PORT_HEIGHTS: [i16; 9] = [-1, 0, 3, 6, 7, 47, 50, 100, 150];
+
+    let mut dice = Dice(0xf111);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|_| {
+            let mut case = portrait_case(&mut dice);
+            if dice.one_in(2) {
+                case.numbers[2] = FILLED_PORTRAIT_TRIBE;
+            }
+            case.more[1] = dice.pick(&[0, 0x40, -3, 0x7fff]);
+            case.more[2] = dice.pick(&[0, 1, -1, 0x100]);
+            case.more[3] = dice.pick(&PORT_WIDTHS);
+            case.more[4] = dice.pick(&PORT_HEIGHTS);
+            case
+        })
+        .collect();
+    assert_drawn_as_the_original("Popup_fill_area", &cases, |case, game, system| {
+        [game.popup_figure, game.popup_nation, game.popup_tribe] =
+            [case.numbers[0], case.numbers[1], case.numbers[2]];
+        let mut background_tile = [Sprite::EMPTY];
+        number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
+        game.background_tile = background_tile[0];
+        let mut window_tile = [Sprite::EMPTY];
+        number_pictures(&mut window_tile, WINDOW_TILE_PICTURE);
+        let mut popup = popup_with_portrait(case);
+        popup.box_height = case.more[1];
+        popup.framed = case.more[2];
+        popup.window.port.width = case.more[3];
+        popup.window.port.height = case.more[4];
+        popup.tile = window_tile[0];
+        popup_fill_area(game, &popup, system);
         NO_NUMBERS
     });
 }

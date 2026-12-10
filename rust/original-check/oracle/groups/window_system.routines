@@ -351,6 +351,7 @@ Popup_sprite
 RedrawSpriteSquare
 DrawSpriteSquare
 Popup_DrawDude
+Popup_fill_area
 popup_done
 key_click
 radio_double_click

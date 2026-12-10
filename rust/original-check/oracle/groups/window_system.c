@@ -115,6 +115,11 @@ enum system_call {
     COPY_LIST_LINE,
     ADD_LIST_LINE,
     COPY_PICKED_LIST_LINE,
+    /* Noted only by the port: this group's stand-in for the disc player is the music
+     * group's. */
+    PLAY_CD_TRACK,
+    SET_CLIP,
+    RESET_CLIP,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -4580,6 +4585,42 @@ static void draw_Popup_DrawDude(void)
 }
 static void run_Popup_DrawDude_cases(void) { run_drawn_cases(draw_Popup_DrawDude); }
 
+/* Popup_fill_area
+ * As for Popup_DrawDude; the popup's tile is WINDOW_TILE_PICTURE and the game's background
+ * tile BACKGROUND_TILE_PICTURE.
+ * more: how wide the window is, how tall the box is, whether the popup is framed, and how
+ *       wide and tall its port is */
+#define WINDOW_TILE_PICTURE 0x910
+#define BACKGROUND_TILE_PICTURE 0x920
+
+extern void Popup_fill_area(Popup *popup, int unused1, int unused2, int unused3, int unused4);
+/* The picture popups tile their boxes with. */
+__attribute__((weak)) Sprite g_background_tile;
+
+static void draw_Popup_fill_area(void)
+{
+    __builtin_memset(&popup, 0, sizeof popup);
+    __builtin_memset(&highlighted_window, 0, sizeof highlighted_window);
+    highlighted_window.win = (void *)drawn.window;
+    highlighted_window.w = drawn.more[3];
+    highlighted_window.h = drawn.more[4];
+    popup.win = &highlighted_window;
+    number_pictures(&popup.portrait, 1, PORTRAIT_PICTURE);
+    number_pictures((Sprite *)&popup.tile, 1, WINDOW_TILE_PICTURE);
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    g_popup_dude = drawn.numbers[0];
+    g_popup_nation = drawn.numbers[1];
+    g_popup_tribe = drawn.numbers[2];
+    popup.box_x = drawn.numbers[3];
+    popup.box_y = drawn.numbers[4];
+    popup.box_w = drawn.numbers[5];
+    popup.win_w = drawn.more[0];
+    popup.box_h = drawn.more[1];
+    popup.framed = drawn.more[2];
+    Popup_fill_area(&popup, 0, 0, 0, 0);
+}
+static void run_Popup_fill_area_cases(void) { run_drawn_cases(draw_Popup_fill_area); }
+
 /* popup_done
  * The popup is current, and its window is the window drawn on.
  * numbers: the popup's flags; whether its window's modal loop runs; the modal window
@@ -4951,6 +4992,16 @@ static void run_ColonyWin_DrawMakeList_cases(void) { run_drawn_cases(draw_Colony
 __attribute__((weak)) void GRPort_DrawRect(GRPort *port, RECT *area)
 {
     note_area(note_call(DRAW_RECT, port->win), area);
+}
+
+__attribute__((weak)) void GRPort_SetClip(GRPort *port, RECT *area)
+{
+    note_area(note_call(SET_CLIP, port->win), area);
+}
+
+__attribute__((weak)) void GRPort_ResetClip(GRPort *port)
+{
+    note_call(RESET_CLIP, port->win);
 }
 
 #define CUSTOMIZE_CHOICES 4
@@ -5677,6 +5728,7 @@ const struct oracle_runner window_system_runners[] = {
     { "radio_double_click", run_radio_double_click_cases },
     { "button_click", run_button_click_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
+    { "Popup_fill_area", run_Popup_fill_area_cases },
     { "popup_done", run_popup_done_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },

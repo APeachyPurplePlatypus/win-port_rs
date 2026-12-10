@@ -215,6 +215,10 @@ pub trait Drawing {
     fn frame_info_rect(&mut self, port: &Port, area: &Rect, depth: i16, light: i16, dark: i16);
     /// Draws the outline of an area on a drawing port.
     fn draw_rect(&mut self, port: &Port, area: &Rect);
+    /// Keeps what is drawn on a drawing port inside an area, until the clip is reset.
+    fn set_clip(&mut self, port: &Port, area: &Rect);
+    /// Lets what is drawn on a drawing port reach all of it again.
+    fn reset_clip(&mut self, port: &Port);
     /// Draws pictures from now on at `numerator` parts in `denominator` of their size.
     fn set_sprite_scale(&mut self, numerator: i16, denominator: i16);
     /// Lets go of the surface a drawing port has and makes the port anew over an area;
