@@ -44,6 +44,7 @@ use colonization_rules::host::{
     CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
 use colonization_rules::icon_row::IconRowPlace;
+use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
@@ -257,6 +258,9 @@ enum SystemCall {
     ReleaseFont,
     DestroyCursor,
     DestroyMenu,
+    AppendMenuItem,
+    AppendSubMenuItem,
+    DeleteMenuItemById,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -802,6 +806,21 @@ impl WindowSystem for NotingSystem {
     fn insert_menu_item_with_next_id(&mut self, menu: i16, position: i16, item: i16, text: &[u8]) {
         self.note_text(SystemCall::InsertMenuItemNextId, WindowRef::NONE, text)
             .numbers = [menu, position, item];
+    }
+
+    fn append_menu_item(&mut self, menu: i16, text: &[u8], id: u16) {
+        self.note_text(SystemCall::AppendMenuItem, WindowRef::NONE, text)
+            .numbers = [menu, id as i16, 0];
+    }
+
+    fn append_sub_menu_item(&mut self, menu: i16, position: i16, text: &[u8], id: u16) {
+        self.note_text(SystemCall::AppendSubMenuItem, WindowRef::NONE, text)
+            .numbers = [menu, position, id as i16];
+    }
+
+    fn delete_menu_item_by_id(&mut self, menu: i16, id: u16) {
+        self.note(SystemCall::DeleteMenuItemById, WindowRef::NONE)
+            .numbers = [menu, id as i16, 0];
     }
 
     fn track_popup_menu(&mut self, menu: u16, window: WindowRef, x: i16, y: i16) {
@@ -6392,6 +6411,118 @@ fn report_win_econ_report3_matches_the_original() {
     });
 }
 
+/// Matches `draw_ReportWin_ReportsIndian` in `oracle/groups/window_system.c`: the tribes,
+/// settlements and units an Indian report case gives, from its seed.
+mod indian_report_case {
+    use super::*;
+    use colonization_rules::data_words::SETTLEMENT_LEVEL_COUNT;
+    use colonization_rules::nation::TREATIES_OFFSET;
+    use colonization_rules::settlement::{MISSION_OFFSET, OWNER_OFFSET};
+    use colonization_rules::tribe::{FLAGS_OFFSET, LEVEL_OFFSET, TRIBE_COUNT};
+
+    const MUSKETS: [i8; 6] = [0, 1, -3, 100, 127, -128];
+    const HORSE_HERDS: [i8; 5] = [0, 1, 2, -1, 99];
+    const ANGERS: [i16; 9] = [0, 24, 25, 49, 50, 74, 75, 200, -5];
+    const MISSIONS: [i8; 6] = [0, 1, 2, 3, -1, 0x13];
+    const UNIT_KINDS: [u8; 4] = [20, 22, 21, 0];
+    const MUSKETS_OFFSET: usize = 7;
+    const HORSE_HERDS_OFFSET: usize = 8;
+    const ANGER_OFFSET: usize = 70;
+    const DESTROYED: u8 = 0x80;
+    const MET: u8 = 0x20;
+    const FIRST_TRIBE_NATION: usize = 4;
+    const GOODS_MUSKETS: usize = 15;
+    const MUSKETS_NAME: i16 = 33;
+
+    fn put_i16(bytes: &mut [u8], offset: usize, number: i16) {
+        bytes[offset..][..2].copy_from_slice(&number.to_le_bytes());
+    }
+
+    pub fn set_up(game: &mut Game, numbers: [i16; 6]) {
+        let [nation, known, seed, settlement_count, unit_count, other_treaty_bits] = numbers;
+        let (nation, known, seed) = (nation as usize, known as u16, seed as usize);
+        for tribe in 0..TRIBE_COUNT {
+            let record = &mut game.tribes[tribe].0;
+            record[LEVEL_OFFSET] = ((tribe + seed) % SETTLEMENT_LEVEL_COUNT) as u8;
+            let is_destroyed = (known >> (tribe + 8)) & 1 != 0;
+            record[FLAGS_OFFSET] = tribe as u8 | if is_destroyed { DESTROYED } else { 0 };
+            record[MUSKETS_OFFSET] = MUSKETS[(tribe + seed) % 6] as u8;
+            record[HORSE_HERDS_OFFSET] = HORSE_HERDS[(tribe * 3 + seed) % 5] as u8;
+            put_i16(
+                record,
+                ANGER_OFFSET + 2 * nation,
+                ANGERS[(tribe + seed) % 9],
+            );
+            put_i16(
+                &mut game.tribe_words[tribe].0,
+                0,
+                ((tribe * 5 + 7) % STORED_TEXTS as usize) as i16,
+            );
+            game.data_tables.tribe_colours[tribe] = 0x40 + tribe as u8;
+            let is_met = (known >> tribe) & 1 != 0;
+            game.nations[nation].0[TREATIES_OFFSET + FIRST_TRIBE_NATION + tribe] =
+                if is_met { MET } else { 0 } | (other_treaty_bits as u8 & !MET);
+        }
+        for (level, record) in game.data_tables.settlement_levels.iter_mut().enumerate() {
+            for (word, offset) in [0, 2, 4].into_iter().enumerate() {
+                put_i16(&mut record.0, offset, (level * 3 + word) as i16);
+            }
+        }
+        game.goods_name_words[GOODS_MUSKETS] = MUSKETS_NAME;
+        game.header.set_settlement_count(settlement_count);
+        for settlement in 0..settlement_count as usize {
+            let record = &mut game.settlements[settlement].0;
+            record[OWNER_OFFSET] = (FIRST_TRIBE_NATION + (settlement * 5 + seed) % 9) as u8;
+            record[MISSION_OFFSET] = MISSIONS[(settlement + seed) % 6] as u8;
+        }
+        game.header.set_unit_count(unit_count);
+        for unit in 0..unit_count as usize {
+            let record = &mut game.units.records[unit].0;
+            record[OWNER_AND_FLAGS_OFFSET] =
+                (FIRST_TRIBE_NATION + (unit * 3 + seed) % 9) as u8 | ((unit as u8 & 1) << 4);
+            record[2] = UNIT_KINDS[(unit + seed) % 4];
+        }
+        number_the_misc_words(game);
+    }
+}
+
+/// Each power; no tribe, every tribe, and some, met and wiped out, alone and together;
+/// moods, levels, muskets and herds of each kind, negative ones among them; no
+/// settlements or units, and many, some with the power's missions and some armed men; a
+/// treaty's other bits clear and set. The names and levels drawn are as wide as the
+/// system says, so the level is placed from each width.
+///
+/// Left out: power 4 and past, whose anger the case would write past the tribe's record.
+#[test]
+fn report_win_reports_indian_matches_the_original() {
+    const KNOWN: [i16; 7] = [0, 0x00ff, -0x100, -1, 0x5a3c, 0x0081, 0x0f0f];
+    const COUNTS: [(i16, i16); 3] = [(0, 0), (12, 30), (40, 60)];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for nation in 0..4 {
+            for known in KNOWN {
+                for seed in 0..6 {
+                    let (settlements, units) = COUNTS[seed as usize % 3];
+                    let other_treaty_bits = if seed % 2 == 0 { 0 } else { 0xdf };
+                    cases.push(DrawnCase {
+                        numbers: [nation, known, seed, settlements, units, other_treaty_bits],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ReportWin_ReportsIndian", &cases, |case, game, system| {
+        indian_report_case::set_up(game, case.numbers);
+        report_win_reports_indian(game, system, &case.port(), &case.frame(), case.numbers[0]);
+        [
+            game.current.settlement_requested,
+            game.current.tribe_requested,
+        ]
+    });
+}
+
 /// Matches `oracle/groups/window_system.c`: the colonies an economy report case gives.
 const ECON_COLONIES: usize = 48;
 const STOCKED_GOODS: usize = 16;
@@ -6687,6 +6818,12 @@ fn each_font_object_is_made_and_let_go_of_as_in_the_original() {
         font_of,
         font_bytes,
         |system, font, _| font_dtor_1008_d4b5(system, font),
+    );
+    assert_object_matches(
+        "game_font_set_1008_cfe5",
+        font_of,
+        font_bytes,
+        |system, font, case| game_font_set_1008_cfe5(system, font, case.kind, case.height),
     );
 }
 
@@ -8939,7 +9076,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 223] = [
+const THUNKS: [(&str, Thunk); 226] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9484,6 +9621,30 @@ const THUNKS: [(&str, Thunk); 223] = [
     }),
     ("MSDeleteMenuItem_1048_e2bb", |system, objects, given| {
         msdelete_menu_item_1048_e2bb(system, &objects.menu, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
+    ("MSDeleteMenu_1060_8ff9", |system, objects, given| {
+        msdelete_menu_1060_8ff9(system, objects.menu.handle, given.numbers[2] as u16);
+        nothing()
+    }),
+    ("menu_append_item", |system, objects, given| {
+        menu_append_item(
+            system,
+            objects.menu.handle,
+            given.numbers[0] as u16,
+            given.title,
+        );
+        nothing()
+    }),
+    ("submenu_append_item", |system, objects, given| {
+        submenu_append_item(
+            system,
+            &objects.menu,
+            given.numbers[0],
+            given.numbers[1],
+            given.title,
+            given.numbers[2] as u16,
+        );
         nothing()
     }),
     ("MSEnableItem_1008_cec2", |system, objects, given| {

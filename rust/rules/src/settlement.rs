@@ -64,6 +64,11 @@ impl Settlement {
         self.0[FLAGS_OFFSET] & CAPITAL_FLAG != 0
     }
 
+    /// Low four bits: the European power whose missionary lives there, if one does.
+    pub fn mission(&self) -> i8 {
+        self.0[MISSION_OFFSET] as i8
+    }
+
     /// The nation number of the tribe that owns the settlement.
     pub fn owner(&self) -> u8 {
         self.0[OWNER_OFFSET]

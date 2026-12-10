@@ -372,3 +372,8 @@ ReportWin_ReportsReligious
 ReportWin_TradeRoute1
 ReportWin_EconReport2
 ReportWin_EconReport3
+MSDeleteMenu_1060_8ff9
+menu_append_item
+submenu_append_item
+game_font_set_1008_cfe5
+ReportWin_ReportsIndian

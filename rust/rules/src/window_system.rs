@@ -1001,6 +1001,30 @@ pub fn submenu_of_1060_a938(system: &mut impl WindowSystem, menu: &Menu, positio
     system.sub_menu(menu.handle, position)
 }
 
+/// The original's `submenu_append_item`: puts an item with an id at the end of a menu that
+/// opens from the menu that opens from a place in a menu.
+pub fn submenu_append_item(
+    system: &mut impl WindowSystem,
+    menu: &Menu,
+    sub_menu_position: i16,
+    position: i16,
+    text: &[u8],
+    id: u16,
+) {
+    let sub_menu = submenu_of_1060_a938(system, menu, sub_menu_position);
+    system.append_sub_menu_item(sub_menu as i16, position, text, id);
+}
+
+/// The original's `menu_append_item`: puts an item with an id at the end of a menu.
+pub fn menu_append_item(system: &mut impl WindowSystem, menu: i16, id: u16, text: &[u8]) {
+    system.append_menu_item(menu, text, id);
+}
+
+/// The original's `MSDeleteMenu_1060_8ff9`: takes the item with an id out of a menu.
+pub fn msdelete_menu_1060_8ff9(system: &mut impl WindowSystem, menu: i16, id: u16) {
+    system.delete_menu_item_by_id(menu, id);
+}
+
 /// The original's `win_set_drag_height_1048_d714`: sets how much of the top of a window
 /// object's window the mouse drags it by.
 pub fn win_set_drag_height_1048_d714(

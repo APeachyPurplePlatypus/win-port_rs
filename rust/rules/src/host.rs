@@ -182,6 +182,13 @@ pub trait WindowSystem {
     /// Puts an item into a menu at a place, with the next id the system keeps for such
     /// items.
     fn insert_menu_item_with_next_id(&mut self, menu: i16, position: i16, item: i16, text: &[u8]);
+    /// Puts an item with an id at the end of a menu.
+    fn append_menu_item(&mut self, menu: i16, text: &[u8], id: u16);
+    /// Puts an item with an id at the end of the menu that opens from a place in a menu,
+    /// the places counted from one.
+    fn append_sub_menu_item(&mut self, menu: i16, position: i16, text: &[u8], id: u16);
+    /// Takes the item with an id out of a menu.
+    fn delete_menu_item_by_id(&mut self, menu: i16, id: u16);
     /// Opens a menu at a point of a window and waits for a choice.
     fn track_popup_menu(&mut self, menu: u16, window: WindowRef, x: i16, y: i16);
     /// The least and the greatest place of a scroll bar's thumb.
@@ -403,4 +410,8 @@ pub trait Resources {
     fn resource_size(&mut self, resource: ResourceRef) -> u32;
     /// Copies the bytes that start at a place the system gave into the game's own.
     fn copy_resource_bytes(&mut self, place: FarPointer, into: &mut [u8]);
+    /// Opens a file of resources by its name, and gives its handle.
+    fn open_resource_file(&mut self, name: &[u8]) -> i16;
+    /// Closes a file of resources the system opened.
+    fn close_resource_file(&mut self, file: i16);
 }

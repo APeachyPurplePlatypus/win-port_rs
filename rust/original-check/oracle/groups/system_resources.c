@@ -13,7 +13,9 @@
 #define NAME_BYTES 12
 #define KIND_BYTES 4
 
-enum resource_call { NO_CALL, GET, FIND, LOCK, UNLOCK, RELEASE, ASK_SIZE, COPY_BYTES };
+enum resource_call {
+    NO_CALL, GET, FIND, LOCK, UNLOCK, RELEASE, ASK_SIZE, COPY_BYTES, OPEN_FILE, CLOSE_FILE
+};
 
 #define MOST_LOGGED_CALLS 8
 #define LOGGED_NAME_BYTES 32
@@ -256,6 +258,54 @@ SILENT_RUNNER(MSReleaseResource_1010_2d8e)
 SILENT_RUNNER(MSReleaseResource_1040_a9d8)
 SILENT_RUNNER(MSReleaseResource_1050_8e1e)
 
+/* Opening a file of resources notes the name's NAME_BYTES bytes; closing one notes its
+ * handle as the 16 bits the original's `unsigned` has. */
+__attribute__((weak)) unsigned MSOpenResFile(const char *name)
+{
+    noted.call = OPEN_FILE;
+    __builtin_memcpy(noted.name, name, NAME_BYTES);
+    noted.calls_made++;
+    return system_answer;
+}
+
+__attribute__((weak)) void close_resource_dll(unsigned file)
+{
+    note_resource(CLOSE_FILE, (void *)(unsigned int)(unsigned short)file);
+}
+
+/* The original's object: the file's handle. */
+struct resource_file {
+    i16 handle;
+};
+
+extern void make_resource_file(struct resource_file *file, char *name)
+    __asm__("_ZN12ResourceFileC1EPc");
+extern void unmake_resource_file(struct resource_file *file) __asm__("_ZN12ResourceFileD1Ev");
+
+/* answer: as for the others, what the routine gives being the file's handle afterwards
+ *         (16-bit, widened); a file let go of has the case's resource for its handle */
+static void run_ResourceFile_ctor_1008_cf5a_cases(void)
+{
+    struct resource_file file;
+
+    while (read_resource_case()) {
+        file.handle = 0x5a5a;
+        make_resource_file(&file, given.name);
+        write_resource_answer((void *)(unsigned int)(unsigned short)file.handle);
+    }
+}
+
+static void run_ResourceFile_dtor_1008_cfa3_cases(void)
+{
+    struct resource_file file;
+
+    while (read_resource_case()) {
+        file.handle = (i16)given.resource;
+        unmake_resource_file(&file);
+        write_resource_answer((void *)(unsigned int)(unsigned short)file.handle);
+    }
+}
+
 #define READER_BUFFER_BYTES 80
 #define LOADED_TEXT_SHOWN 96
 #define READ_PLACE_BEFORE 3
@@ -455,6 +505,8 @@ const struct oracle_runner system_resources_runners[] = {
     { "text_search", run_text_search_cases },
     { "great", run_great_cases },
     { "text_open", run_text_open_cases },
+    { "ResourceFile_ctor_1008_cf5a", run_ResourceFile_ctor_1008_cf5a_cases },
+    { "ResourceFile_dtor_1008_cfa3", run_ResourceFile_dtor_1008_cfa3_cases },
     { "MSGetResource_1010_2d16", run_MSGetResource_1010_2d16_cases },
     { "MSGetResource_1060_8884", run_MSGetResource_1060_8884_cases },
     { "resource_find_1040_a976", run_resource_find_1040_a976_cases },

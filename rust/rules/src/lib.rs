@@ -73,6 +73,7 @@ pub mod icon;
 pub mod icon_row;
 pub mod immigration;
 pub mod independence;
+pub mod indian_advisor_report;
 pub mod indicators;
 pub mod job_choice;
 pub mod leader;

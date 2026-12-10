@@ -134,6 +134,9 @@ enum system_call {
     RELEASE_FONT,
     DESTROY_CURSOR,
     DESTROY_MENU,
+    APPEND_MENU_ITEM,
+    APPEND_SUB_MENU_ITEM,
+    DELETE_MENU_ITEM_BY_ID,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -505,6 +508,29 @@ __attribute__((weak)) void menu_insert_auto_id(unsigned handle, int position, in
                                                const char *text)
 {
     note_menu_item(INSERT_MENU_ITEM_NEXT_ID, handle, position, item, text);
+}
+
+/* An item's id is 16 bits in the 1995 program. */
+__attribute__((weak)) void MSAppendMenu(unsigned handle, char *text, unsigned id)
+{
+    struct noted_call *note = note_call(APPEND_MENU_ITEM, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = id;
+    note_text(note, text);
+}
+
+__attribute__((weak)) void MSAppendMenuItem(unsigned handle, int position, char *text, unsigned id)
+{
+    note_menu_item(APPEND_SUB_MENU_ITEM, handle, position, id, text);
+}
+
+__attribute__((weak)) void MSDeleteMenu(unsigned handle, unsigned id)
+{
+    struct noted_call *note = note_call(DELETE_MENU_ITEM_BY_ID, 0);
+
+    note->numbers[0] = handle;
+    note->numbers[1] = id;
 }
 
 __attribute__((weak)) void MSTrackPopupMenu(unsigned handle, MSWin *window, int x, int y)
@@ -3975,6 +4001,77 @@ static void draw_ReportWin_EconReport3(void)
 }
 static void run_ReportWin_EconReport3_cases(void) { run_drawn_cases(draw_ReportWin_EconReport3); }
 
+#define REPORT_TRIBES 8
+#define REPORT_LEVELS 5
+#define NATION_TREATIES 52
+#define FIRST_TRIBE_NATION 4
+#define TRIBE_DESTROYED 0x80
+#define TREATY_MET 0x20
+#define REPORT_MUSKETS 15
+
+static const signed char report_muskets[] = { 0, 1, -3, 100, 127, -128 };
+static const signed char report_horse_herds[] = { 0, 1, 2, -1, 99 };
+static const i16 report_angers[] = { 0, 24, 25, 49, 50, 74, 75, 200, -5 };
+static const signed char report_missions[] = { 0, 1, 2, 3, -1, 0x13 };
+static const unsigned char report_unit_kinds[] = { 20, 22, 21, 0 };
+
+/* With the seed s: tribe t is at level (t + s) % 5, with muskets, horse herds and anger
+ * at the power from the tables above at (t + s) % 6, (3t + s) % 5 and (t + s) % 9; its
+ * name is text (5t + 7) % STORED_TEXTS and its colour 0x40 + t. Settlement k belongs to
+ * nation 4 + (5k + s) % 9 and holds mission (k + s) % 6 of the table above. Unit k
+ * belongs to nation 4 + (3k + s) % 9, with the flag 0x10 for an odd k, and is of kind
+ * (k + s) % 4 of the table above. Level l's words are texts 3l, 3l + 1 and 3l + 2,
+ * the muskets' name text 33. Misc words are numbered as number_the_misc_words does. No
+ * settlement is current before.
+ * numbers: the power; the tribes it has met (low byte) and that are wiped out (high
+ *          byte), tribe t at bit t; the seed; how many settlements and units there are;
+ *          the treaty's other bits.
+ * answer's numbers: the settlement and the tribe current afterwards. */
+static void draw_ReportWin_ReportsIndian(void)
+{
+    int nation = drawn.numbers[0];
+    int known = drawn.numbers[1];
+    int seed = drawn.numbers[2];
+    unsigned char *treaties = (unsigned char *)&g_nations[nation] + NATION_TREATIES;
+    int item;
+
+    for (item = 0; item < REPORT_TRIBES; item++) {
+        Tribe *tribe = &g_tribes[item];
+
+        tribe->level = (item + seed) % REPORT_LEVELS;
+        tribe->flags = item | ((known >> (item + 8)) & 1 ? TRIBE_DESTROYED : 0);
+        tribe->muskets = report_muskets[(item + seed) % 6];
+        tribe->horse_herds = report_horse_herds[(item * 3 + seed) % 5];
+        tribe->anger[nation] = report_angers[(item + seed) % 9];
+        g_tribe[item].name = (item * 5 + 7) % STORED_TEXTS;
+        g_tribe_colour[item] = 0x40 + item;
+        treaties[FIRST_TRIBE_NATION + item] =
+            ((known >> item) & 1 ? TREATY_MET : 0) | (drawn.numbers[5] & ~TREATY_MET);
+    }
+    for (item = 0; item < REPORT_LEVELS; item++) {
+        g_level[item].name = item * 3;
+        g_level[item].settlement = item * 3 + 1;
+        g_level[item].settlements = item * 3 + 2;
+    }
+    g_goods_name_word[REPORT_MUSKETS] = 33;
+    g_game.settlement_count = drawn.numbers[3];
+    for (item = 0; item < drawn.numbers[3]; item++) {
+        g_settlements[item].owner = FIRST_TRIBE_NATION + (item * 5 + seed) % 9;
+        g_settlements[item].mission = report_missions[(item + seed) % 6];
+    }
+    g_game.unit_count = drawn.numbers[4];
+    for (item = 0; item < drawn.numbers[4]; item++) {
+        g_units[item].flags = (FIRST_TRIBE_NATION + (item * 3 + seed) % 9) | (item & 1) << 4;
+        g_units[item].type = report_unit_kinds[(item + seed) % 4];
+    }
+    g_cur_settlement = 0;
+    number_the_misc_words();
+    ReportWin_ReportsIndian((ReportWin *)drawn_window, nation);
+    drawn_result = g_cur_settlement;
+    second_drawn_result = g_cur_tribe;
+}
+static void run_ReportWin_ReportsIndian_cases(void) { run_drawn_cases(draw_ReportWin_ReportsIndian); }
+
 #define ECON_COLONIES 48
 #define STOCKED_GOODS 16
 
@@ -6447,6 +6544,13 @@ WINDOW_PAIR_RUNNER(get_mouse_pos_for)
 WINDOW_NUMBER_RUNNER(win_set_icon_1058_b9ab)
 MENU_TWO_NUMBERS_RUNNER(MSDeleteMenuItem_1008_d791)
 MENU_TWO_NUMBERS_RUNNER(MSDeleteMenuItem_1048_e2bb)
+/* The first two words are never read. */
+GIVING_NOTHING_RUNNER(MSDeleteMenu_1060_8ff9, given.numbers[0], given.numbers[1], menu.hmenu,
+                      given.numbers[2])
+/* The first argument is never read. */
+GIVING_NOTHING_RUNNER(menu_append_item, 0, menu.hmenu, given.numbers[0], given.title)
+GIVING_NOTHING_RUNNER(submenu_append_item, &menu, given.numbers[0], given.numbers[1],
+                      given.title, given.numbers[2])
 MENU_ITEM_RUNNER(MSEnableItem_1008_cec2)
 FONT_TEXT_RUNNER(MSGetTextLength_1038_8713)
 FONT_TEXT_RUNNER(MSGetTextLength_1040_44a9)
@@ -6649,6 +6753,8 @@ OBJECT_RUNNER(Font_ctor_1008_d478, make_font((Font *)object))
 OBJECT_RUNNER(Font_ctor_1008_d9c4,
               make_font_of_kind((Font *)object, object_given.kind, object_given.height))
 OBJECT_RUNNER(Font_dtor_1008_d4b5, unmake_font((Font *)object))
+OBJECT_RUNNER(game_font_set_1008_cfe5,
+              game_font_set_1008_cfe5((Font *)object, object_given.kind, object_given.height))
 OBJECT_RUNNER(CursorClass_ctor, make_cursor((CursorClass *)object))
 OBJECT_RUNNER(CursorClass_dtor, unmake_cursor((CursorClass *)object))
 OBJECT_RUNNER(MenuClass_ctor, make_menu((MenuClass *)object))
@@ -6658,6 +6764,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Font_ctor_1008_d478", run_Font_ctor_1008_d478_cases },
     { "Font_ctor_1008_d9c4", run_Font_ctor_1008_d9c4_cases },
     { "Font_dtor_1008_d4b5", run_Font_dtor_1008_d4b5_cases },
+    { "game_font_set_1008_cfe5", run_game_font_set_1008_cfe5_cases },
     { "CursorClass_ctor", run_CursorClass_ctor_cases },
     { "CursorClass_dtor", run_CursorClass_dtor_cases },
     { "MenuClass_ctor", run_MenuClass_ctor_cases },
@@ -6797,6 +6904,9 @@ const struct oracle_runner window_system_runners[] = {
     { "win_set_icon_1058_b9ab", run_win_set_icon_1058_b9ab_cases },
     { "MSDeleteMenuItem_1008_d791", run_MSDeleteMenuItem_1008_d791_cases },
     { "MSDeleteMenuItem_1048_e2bb", run_MSDeleteMenuItem_1048_e2bb_cases },
+    { "MSDeleteMenu_1060_8ff9", run_MSDeleteMenu_1060_8ff9_cases },
+    { "menu_append_item", run_menu_append_item_cases },
+    { "submenu_append_item", run_submenu_append_item_cases },
     { "MSEnableItem_1008_cec2", run_MSEnableItem_1008_cec2_cases },
     { "MSGetTextLength_1038_8713", run_MSGetTextLength_1038_8713_cases },
     { "MSGetTextLength_1040_44a9", run_MSGetTextLength_1040_44a9_cases },
@@ -6975,6 +7085,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_DrawTitle", run_PediaWin_DrawTitle_cases },
     { "PediaWin_FillListArea", run_PediaWin_FillListArea_cases },
     { "ReportWin_ReportsReligious", run_ReportWin_ReportsReligious_cases },
+    { "ReportWin_ReportsIndian", run_ReportWin_ReportsIndian_cases },
     { "ReportWin_EconReport2", run_ReportWin_EconReport2_cases },
     { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
     { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },

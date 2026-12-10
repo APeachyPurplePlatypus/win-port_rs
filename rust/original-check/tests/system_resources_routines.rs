@@ -7,6 +7,9 @@ use colonization_rules::message_arguments::MessageArguments;
 use colonization_rules::nation::{
     NationText, NationTextTable, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
 };
+use colonization_rules::system_objects::{
+    resource_file_ctor_1008_cf5a, resource_file_dtor_1008_cfa3, ResourceFile,
+};
 use colonization_rules::system_resources::*;
 use colonization_rules::text_reader::{
     great, meek, text_get, text_item_get, text_open, text_search, TextReader, LOADED_TEXT_BYTES,
@@ -25,6 +28,8 @@ enum ResourceCall {
     Lock,
     Unlock,
     Release,
+    OpenFile = 8,
+    CloseFile,
 }
 
 /// Notes the one call made on it, as the oracle's stand-ins do, and answers what it was
@@ -99,6 +104,19 @@ impl Resources for NotingResources {
     fn copy_resource_bytes(&mut self, _place: FarPointer, _into: &mut [u8]) {
         panic!("none of these routines copies a resource's bytes")
     }
+
+    /// Matches the oracle's stand-in: the name's bytes are noted.
+    fn open_resource_file(&mut self, name: &[u8]) -> i16 {
+        self.note(ResourceCall::OpenFile);
+        self.name.copy_from_slice(name);
+        self.answer as i16
+    }
+
+    /// Matches the oracle's stand-in: the handle is noted as 16 bits.
+    fn close_resource_file(&mut self, file: i16) {
+        self.note(ResourceCall::CloseFile);
+        self.resource = u32::from(file as u16);
+    }
 }
 
 /// What a routine is given: the case hands every routine all of it.
@@ -109,10 +127,28 @@ struct Given {
     resource: ResourceRef,
 }
 
-/// Runs a routine and gives its answer, nought where it gives nothing.
+/// Matches the oracle's runner: what a file of resources holds before it is opened.
+const FILE_HANDLE_BEFORE: i16 = 0x5a5a;
+
+/// Runs a routine and gives its answer, nought where it gives nothing. A file of resources
+/// gives its handle afterwards; one let go of has the case's resource for its handle.
 type ResourceRoutine = fn(&mut NotingResources, &mut Given) -> u32;
 
-const ROUTINES: [(&str, ResourceRoutine); 14] = [
+const ROUTINES: [(&str, ResourceRoutine); 16] = [
+    ("ResourceFile_ctor_1008_cf5a", |resources, given| {
+        let mut file = ResourceFile {
+            handle: FILE_HANDLE_BEFORE,
+        };
+        resource_file_ctor_1008_cf5a(resources, &mut file, &given.name);
+        u32::from(file.handle as u16)
+    }),
+    ("ResourceFile_dtor_1008_cfa3", |resources, given| {
+        let file = ResourceFile {
+            handle: given.resource.0 as i16,
+        };
+        resource_file_dtor_1008_cfa3(resources, &file);
+        u32::from(file.handle as u16)
+    }),
     ("MSGetResource_1010_2d16", |resources, given| {
         msget_resource_1010_2d16(resources, &given.kind, given.number).0
     }),
@@ -291,6 +327,14 @@ impl Resources for LoggingResources {
         self.calls.push((COPY_CALL, place.0));
         self.bytes_copied = into.len() as u32;
         into.copy_from_slice(&self.text[..into.len()]);
+    }
+
+    fn open_resource_file(&mut self, _name: &[u8]) -> i16 {
+        panic!("no routine checked here opens a file of resources")
+    }
+
+    fn close_resource_file(&mut self, _file: i16) {
+        panic!("no routine checked here closes a file of resources")
     }
 }
 

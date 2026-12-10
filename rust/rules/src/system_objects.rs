@@ -1,8 +1,8 @@
 //! Making and letting go of the objects that hold something the system made for the game:
-//! fonts, mouse pointers and menus.
+//! fonts, mouse pointers, menus and files of resources.
 
 use crate::drawing::Font;
-use crate::host::WindowSystem;
+use crate::host::{Resources, WindowSystem};
 use crate::window_object::{Cursor, Menu};
 
 const NO_HANDLE: i16 = 0;
@@ -24,6 +24,18 @@ pub fn font_ctor_1008_d9c4(
 ) {
     font.handle = system.type_font(kind, height);
     font.height = system.text_height(font.handle);
+}
+
+/// The original's `game_font_set_1008_cfe5`: lets go of the font the object holds, if it
+/// holds one, and makes it hold a font of a kind and height instead.
+pub fn game_font_set_1008_cfe5(
+    system: &mut impl WindowSystem,
+    font: &mut Font,
+    kind: i16,
+    height: i16,
+) {
+    font_dtor_1008_d4b5(system, font);
+    font_ctor_1008_d9c4(system, font, kind, height);
 }
 
 /// The original's `Font_dtor_1008_d4b5`: lets go of the font the object holds, if it holds
@@ -55,4 +67,26 @@ pub fn menu_class_ctor(menu: &mut Menu) {
 /// one or not.
 pub fn menu_class_dtor(system: &mut impl WindowSystem, menu: &Menu) {
     system.destroy_menu(menu.handle);
+}
+
+/// A file of resources the game opens for a while.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceFile {
+    /// The file's handle in the system.
+    pub handle: i16,
+}
+
+/// The original's `ResourceFile_ctor_1008_cf5a`: opens the file of resources of a name.
+pub fn resource_file_ctor_1008_cf5a(
+    resources: &mut impl Resources,
+    file: &mut ResourceFile,
+    name: &[u8],
+) {
+    file.handle = resources.open_resource_file(name);
+}
+
+/// The original's `ResourceFile_dtor_1008_cfa3`: closes the file of resources, whether it
+/// opened or not.
+pub fn resource_file_dtor_1008_cfa3(resources: &mut impl Resources, file: &ResourceFile) {
+    resources.close_resource_file(file.handle);
 }
