@@ -50,6 +50,12 @@ pub struct Popup {
     pub last_item: Option<usize>,
     pub first_line: Option<usize>,
     pub first_edit: Option<usize>,
+    /// The first of the popup's pictures, whose previous is the last, and the chosen one.
+    pub first_picture: Option<usize>,
+    pub chosen_picture: Option<usize>,
+    pub picture_count: i16,
+    /// How wide the widest picture is, with its text.
+    pub picture_width: i16,
     pub on_click: Handler,
     pub draw_sprite: Handler,
     /// The block the popup keeps its texts and lists in.

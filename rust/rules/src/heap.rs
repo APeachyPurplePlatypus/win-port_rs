@@ -4,6 +4,8 @@
 //! holds the block's bytes itself: asking for one always succeeds, and it starts as zeros,
 //! which is how the original asks Windows to hand it over.
 
+use crate::far_pointer::FarPointer;
+
 /// What the heap routines answer when nothing went wrong.
 const NO_ERROR: i16 = 0;
 
@@ -14,6 +16,7 @@ pub const HELD_PLACE_BYTES: usize = 4;
 const IN_THE_BLOCK: u16 = 1;
 /// What stands for the segment where no place is held, as in the original's null pointer.
 const NOWHERE: u16 = 0;
+const FAR_POINTER_BYTES: usize = 4;
 
 /// A place in a block, or none, as the bytes a block holds it in.
 ///
@@ -137,6 +140,12 @@ impl Heap {
     pub(crate) fn set_place_at(&mut self, place: usize, held: Option<usize>, writer: &str) {
         self.bytes_at_mut(place, HELD_PLACE_BYTES, writer)
             .copy_from_slice(&held_place_bytes(held));
+    }
+
+    /// Puts a far pointer in the block at `place`.
+    pub(crate) fn set_far_pointer_at(&mut self, place: usize, pointer: FarPointer, writer: &str) {
+        self.bytes_at_mut(place, FAR_POINTER_BYTES, writer)
+            .copy_from_slice(&pointer.0.to_le_bytes());
     }
 
     /// Puts `text` and the zero byte that ends it in the block at `place`.

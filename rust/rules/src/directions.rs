@@ -10,6 +10,8 @@ use crate::map_planes::{
 pub const DIRECTION_COUNT: usize = 8;
 /// What [`which_move`] answers for a step in no direction.
 pub const NO_DIRECTION: i16 = 8;
+/// The four sides of a square: north, south, west and east, in the map drawing's order.
+pub const SIDE_COUNT: usize = 4;
 const FIELD_COUNT: usize = 20;
 const NO_FIELD: i16 = -1;
 const NOBODY: i16 = -1;
@@ -23,6 +25,8 @@ pub struct StepTables {
     pub row_steps: [i8; DIRECTION_COUNT + 1],
     pub field_column_steps: [i8; FIELD_COUNT + 1],
     pub field_row_steps: [i8; FIELD_COUNT + 1],
+    pub side_column_steps: [i8; SIDE_COUNT + 1],
+    pub side_row_steps: [i8; SIDE_COUNT + 1],
 }
 
 impl StepTables {
@@ -31,6 +35,8 @@ impl StepTables {
         row_steps: [0; DIRECTION_COUNT + 1],
         field_column_steps: [0; FIELD_COUNT + 1],
         field_row_steps: [0; FIELD_COUNT + 1],
+        side_column_steps: [0; SIDE_COUNT + 1],
+        side_row_steps: [0; SIDE_COUNT + 1],
     };
 
     /// The square one step from a square in a direction.

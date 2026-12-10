@@ -3137,6 +3137,186 @@ static void run_popup_script_cases(void)
     }
 }
 
+/* Popup_sprite
+ * The block holds UNWRITTEN_BLOCK_BYTE where nothing has been put. The oracle's int is 32
+ * bits, so the picture records it lays out are longer than the game's GAME_PICTURE_BYTES. The answer gives the block as the game lays it out: every
+ * record in the game's layout, and every place moved down by what the records before it
+ * took more.
+ * case:   what the system answers (32-bit), how much longer a text is for each letter, how
+ *         much of the block is handed out and left, the popup's gap, its pictures' width and
+ *         count (16-bit each), how many pictures to add (16-bit), then PICTURE_STEPS
+ *         pictures: the sprite (32-bit), the id (16-bit), whether there is a text (16-bit)
+ *         and the text
+ * answer: the place of each picture added (32-bit each), the places of the first and the
+ *         chosen picture (32-bit each), the pictures' width and count, how much of the
+ *         block is handed out and left (16-bit each), the block */
+#define PICTURE_STEPS 4
+#define GAME_PICTURE_BYTES 0x1c
+/* What the block holds where nothing has been put. */
+#define UNWRITTEN_BLOCK_BYTE 0x5a
+
+struct oracle_picture {
+    int id;
+    int flags;
+    char *text;
+    RECT area;
+    Sprite *sprite;
+    struct oracle_picture *next;
+    struct oracle_picture *previous;
+};
+
+#define LONGER_RECORD_BYTES ((int)sizeof(struct oracle_picture) - GAME_PICTURE_BYTES)
+
+extern struct oracle_picture *Popup_sprite(Popup *popup, Sprite *sprite, int id, char *text);
+
+struct picture_step {
+    far_ref sprite;
+    i16 id;
+    i16 has_text;
+    char text[STEP_TEXT_BYTES];
+} __attribute__((packed));
+
+struct picture_case {
+    far_ref system_answer;
+    i16 letter_width;
+    u16 arena_used;
+    u16 arena_avail;
+    i16 gap;
+    i16 picture_width;
+    i16 picture_count;
+    i16 pictures_added;
+    struct picture_step steps[PICTURE_STEPS];
+} __attribute__((packed));
+
+static struct oracle_picture *pictures_added[PICTURE_STEPS];
+static int picture_records;
+static char game_arena_block[ARENA_BYTES];
+
+static int game_offset(const char *pointer)
+{
+    int offset = (int)(pointer - arena_block);
+    int record;
+
+    for (record = 0; record < picture_records; record++)
+        if ((const char *)pictures_added[record] < pointer)
+            offset -= LONGER_RECORD_BYTES;
+    return offset;
+}
+
+static far_ref game_place(const void *pointer)
+{
+    if (pointer == 0)
+        return 0;
+    return (far_ref)game_offset(pointer) | HELD_IN_THE_BLOCK;
+}
+
+static int is_in_a_picture_record(const char *byte)
+{
+    int record;
+
+    for (record = 0; record < picture_records; record++) {
+        const char *start = (const char *)pictures_added[record];
+
+        if (byte >= start && byte < start + sizeof(struct oracle_picture))
+            return 1;
+    }
+    return 0;
+}
+
+static void put_game_bytes(int offset, const void *bytes, int count)
+{
+    __builtin_memcpy(game_arena_block + offset, bytes, count);
+}
+
+static void put_game_place(int offset, const void *pointer)
+{
+    far_ref place = game_place(pointer);
+
+    put_game_bytes(offset, &place, sizeof place);
+}
+
+static void lay_out_as_the_game(void)
+{
+    int byte;
+    int record;
+
+    __builtin_memset(game_arena_block, UNWRITTEN_BLOCK_BYTE, sizeof game_arena_block);
+    for (byte = 0; byte < ARENA_BYTES; byte++)
+        if (!is_in_a_picture_record(arena_block + byte))
+            game_arena_block[game_offset(arena_block + byte)] = arena_block[byte];
+    for (record = 0; record < picture_records; record++) {
+        struct oracle_picture *picture = pictures_added[record];
+        int start = game_offset((const char *)picture);
+        i16 id = (i16)picture->id;
+        i16 flags = (i16)picture->flags;
+
+        put_game_bytes(start, &id, sizeof id);
+        put_game_bytes(start + 2, &flags, sizeof flags);
+        put_game_place(start + 4, picture->text);
+        put_game_bytes(start + 8, &picture->area, sizeof picture->area);
+        put_game_bytes(start + 0x10, &picture->sprite, sizeof picture->sprite);
+        put_game_place(start + 0x14, picture->next);
+        put_game_place(start + 0x18, picture->previous);
+    }
+}
+
+static void run_Popup_sprite_cases(void)
+{
+    struct picture_case picture_case;
+    int step;
+
+    while (read_exactly(&picture_case, sizeof picture_case)) {
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = picture_case.system_answer;
+        width_of_a_letter = picture_case.letter_width;
+        __builtin_memset(arena_block, UNWRITTEN_BLOCK_BYTE, sizeof arena_block);
+        __builtin_memset(&popup, 0, sizeof popup);
+        popup.font = &font;
+        popup.arena.kind = POPUP_HEAP_KIND;
+        popup.arena.owns_handle = 1;
+        popup.arena.handle = POPUP_HEAP_HANDLE;
+        popup.arena.ptr = arena_block;
+        popup.arena.used = picture_case.arena_used;
+        popup.arena.size = picture_case.arena_avail;
+        popup.arena.avail = picture_case.arena_avail;
+        popup.gap_x = picture_case.gap;
+        popup.sprite_w = picture_case.picture_width;
+        popup.n_sprites = picture_case.picture_count;
+        picture_records = 0;
+        for (step = 0; step < picture_case.pictures_added; step++) {
+            struct picture_step *added = &picture_case.steps[step];
+
+            pictures_added[picture_records++] =
+                Popup_sprite(&popup, (Sprite *)added->sprite, added->id,
+                             added->has_text ? added->text : 0);
+        }
+        for (step = 0; step < picture_records; step++) {
+            far_ref place = game_place(pictures_added[step]);
+
+            write_exactly(&place, sizeof place);
+        }
+        for (; step < PICTURE_STEPS; step++) {
+            far_ref nothing = 0;
+
+            write_exactly(&nothing, sizeof nothing);
+        }
+        lay_out_as_the_game();
+        {
+            far_ref first = game_place(popup.sprites);
+            far_ref chosen = game_place(popup.first_sprite);
+
+            write_exactly(&first, sizeof first);
+            write_exactly(&chosen, sizeof chosen);
+        }
+        write_i16(popup.sprite_w);
+        write_i16(popup.n_sprites);
+        write_i16((i16)(popup.arena.used - picture_records * LONGER_RECORD_BYTES));
+        write_i16((i16)(popup.arena.avail + picture_records * LONGER_RECORD_BYTES));
+        write_exactly(game_arena_block, sizeof game_arena_block);
+        width_of_a_letter = 0;
+    }
+}
+
 /* Popup_set_heap
  * case:   how much of the popup's block is handed out, how large it is, how much is left
  *         and the size asked for (16-bit each); whether the popup owns its block, has one
@@ -3702,6 +3882,90 @@ static void run_draw_tile_with_overlays_cases(void)
 {
     run_drawn_cases(draw_draw_tile_with_overlays);
 }
+
+/* map_draw_square
+ * Each case is followed by a map DRAWN_MAP_COLUMNS squares wide and DRAWN_MAP_ROWS high: its
+ * planes of terrain, features, continents and sites, a byte for each square. Every kind of
+ * terrain has the bonus resource of its number modulo RESOURCE_KINDS. The eight directions go
+ * round from north, and the four sides are north, south, west and east.
+ * numbers: whether the square is on the map's border; then as for the other squares drawn;
+ *          the map mode.
+ * more: the seen bit; the scenery seed; the square's column and row; its four overlays; the
+ *       width and height of a square on the map.
+ * Written before what is drawn: the square's feature, site, terrain and class bytes, the land
+ * around it as the scan of its coast leaves it, and how far pictures are moved across and
+ * down. */
+#define DRAWN_MAP_COLUMNS 6
+#define DRAWN_MAP_ROWS 6
+#define DRAWN_MAP_SQUARES (DRAWN_MAP_COLUMNS * DRAWN_MAP_ROWS)
+#define DRAWN_MAP_PLANES 4
+#define TERRAIN_KINDS 32
+#define RESOURCE_KINDS 14
+#define COMPASS_STEPS 9
+#define SIDE_STEPS 5
+
+static unsigned char drawn_map[DRAWN_MAP_PLANES][DRAWN_MAP_SQUARES];
+static const signed char compass_columns[COMPASS_STEPS] = {0, 1, 1, 1, 0, -1, -1, -1, 0};
+static const signed char compass_rows[COMPASS_STEPS] = {-1, -1, 0, 1, 1, 1, 0, -1, 0};
+static const signed char side_columns[SIDE_STEPS] = {0, 0, -1, 1, 0};
+static const signed char side_rows[SIDE_STEPS] = {-1, 1, 0, 0, 0};
+
+static void set_up_drawn_map(void)
+{
+    int terrain;
+    int position;
+
+    read_exactly(drawn_map, sizeof drawn_map);
+    g_map_size.w = DRAWN_MAP_COLUMNS;
+    g_map_size.h = DRAWN_MAP_ROWS;
+    g_plane0 = drawn_map[0];
+    g_plane1 = drawn_map[1];
+    g_plane2 = drawn_map[2];
+    g_plane3 = drawn_map[3];
+    for (terrain = 0; terrain < TERRAIN_KINDS; terrain++)
+        g_terrain_bonus[terrain] = terrain % RESOURCE_KINDS;
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    __builtin_memcpy(g_ortho_dx, side_columns, SIDE_STEPS);
+    __builtin_memcpy(g_ortho_dy, side_rows, SIDE_STEPS);
+    g_map_mode = drawn.numbers[5];
+    g_draw_mask = (unsigned char)drawn.more[0];
+    g_scenery_seed = drawn.more[1];
+    g_draw_x = drawn.more[2];
+    g_draw_y = drawn.more[3];
+    position = g_draw_y * DRAWN_MAP_COLUMNS + g_draw_x;
+    g_draw_map_loc = drawn_map[0] + position;
+    g_draw_feature_loc = drawn_map[1] + position;
+    g_draw_site_loc = drawn_map[3] + position;
+    g_tile_w = drawn.more[8];
+    g_tile_h = drawn.more[9];
+    g_sq_feature = g_sq_site = g_sq_terrain = g_sq_class = 0;
+    g_sq_land_neighbours = g_sq_land_mask = 0;
+    __builtin_memset(g_sq_corner_bits, 0, 4);
+}
+
+static void draw_map_draw_square(void)
+{
+    int overlay;
+
+    set_up_drawn_map_square();
+    set_up_drawn_map();
+    __builtin_memset(seams_of_the_square, 0, sizeof seams_of_the_square);
+    for (overlay = 0; overlay < SQUARE_OVERLAYS; overlay++)
+        seams_of_the_square[SQUARE_SEAMS_START + overlay] = (unsigned char)drawn.more[4 + overlay];
+    g_draw_pix = seams_of_the_square + SQUARE_SEAMS_START;
+    map_draw_square(drawn.numbers[0]);
+    write_exactly(&g_sq_feature, 1);
+    write_exactly(&g_sq_site, 1);
+    write_exactly(&g_sq_terrain, 1);
+    write_exactly(&g_sq_class, 1);
+    write_exactly(&g_sq_land_neighbours, 1);
+    write_exactly(&g_sq_land_mask, 1);
+    write_exactly(g_sq_corner_bits, 4);
+    write_exactly(&g_icon_dx, 1);
+    write_exactly(&g_icon_dy, 1);
+}
+static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
 
 /* ColonyWin_build_list_add
  * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
@@ -4705,6 +4969,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_get_check", run_popup_script_cases },
     { "Popup_set_active", run_popup_script_cases },
     { "Popup_check", run_popup_script_cases },
+    { "Popup_sprite", run_Popup_sprite_cases },
     { "list_find_by_field6", run_popup_script_cases },
     { "clear_list_bit_1", run_popup_script_cases },
     { "clear_list_bit_2", run_popup_script_cases },
@@ -4752,6 +5017,7 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_terrain_sprite", run_draw_terrain_sprite_cases },
     { "draw_neighbor_sprite", run_draw_neighbor_sprite_cases },
     { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
+    { "map_draw_square", run_map_draw_square_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },
