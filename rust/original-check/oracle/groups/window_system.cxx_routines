@@ -100,3 +100,4 @@ GamePrefs_dtor
 EuropeWin_DrawLandUnit
 ColChild_OnSize
 ColChild_DrawAll
+MapWin_RightMouseClick

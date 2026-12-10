@@ -8,7 +8,7 @@ use colonization_rules::advisor_reports::{
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
-use colonization_rules::child_window::MapWindow;
+use colonization_rules::child_window::{map_win_win_pos2_map_pos, MapWindow};
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
@@ -49,6 +49,7 @@ use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
+use colonization_rules::map_clicks::{map_win_right_mouse_click, MapClickParts};
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -118,6 +119,7 @@ use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
+use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::window_caption::*;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
@@ -1447,81 +1449,120 @@ fn every_chain() -> Vec<Vec<usize>> {
 
 type FocusRoutine = fn(&mut NotingSystem, &Controls, &Screen, &DialogWindow);
 
-fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
+/// A dialog window with a chain of controls: the bytes the oracle's `read_focus_case`
+/// reads for it, and the parts the ported routines are given.
+struct ChainedWindow {
+    case_bytes: Vec<u8>,
+    controls: Controls,
+    screen: Screen,
+    dialog: DialogWindow,
+}
+
+/// Every chain of controls, with each control taking the keyboard when the window opens or
+/// not, and the keys moving between the controls or not.
+fn every_chained_window() -> Vec<ChainedWindow> {
     const FOCUS_BYTES: [i8; 3] = [0, 1, -128];
     const KEYBOARD_NAV_BYTES: [i8; 3] = [0, 1, -1];
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
+    let mut windows = Vec::new();
     for (chain_number, chain) in every_chain().iter().enumerate() {
         for focus_pattern in 0..FOCUS_BYTES.len().pow(CHAINED_CONTROLS as u32) {
             for keyboard_nav in KEYBOARD_NAV_BYTES {
-                let window = cycled(&WINDOWS, chain_number + focus_pattern);
-                let disabled = cycled(&DISABLED_BYTES, focus_pattern);
-                let first = chain.first().copied();
-                let next_of = |which: usize| {
-                    let place = chain.iter().position(|&chained| chained == which)?;
-                    chain.get(place + 1).copied()
-                };
                 let initial_focus_of = |which: usize| {
                     FOCUS_BYTES
                         [focus_pattern / FOCUS_BYTES.len().pow(which as u32) % FOCUS_BYTES.len()]
                 };
-                oracle_input.extend(window.to_le_bytes());
-                oracle_input.extend(disabled.to_le_bytes());
-                oracle_input.extend(keyboard_nav.to_le_bytes());
-                oracle_input.push(chain_byte(first));
-                oracle_input.extend((0..CHAINED_CONTROLS).map(|which| chain_byte(next_of(which))));
-                oracle_input
-                    .extend((0..CHAINED_CONTROLS).map(|which| initial_focus_of(which) as u8));
-
-                let mut controls = Controls::default();
-                for which in 0..CHAINED_CONTROLS {
-                    controls.keep_at(
-                        address_of_chained_control(Some(which)),
-                        Control {
-                            next: address_of_chained_control(next_of(which)),
-                            initial_focus: initial_focus_of(which),
-                            system_window: FIRST_CHAINED_HANDLE + which as i16,
-                            ..Control::default()
-                        },
-                    );
-                }
                 let screen = Screen {
-                    window: WindowRef(window),
+                    window: WindowRef(cycled(&WINDOWS, chain_number + focus_pattern)),
                     color_table: FarPointer::NONE,
-                    disabled,
+                    disabled: cycled(&DISABLED_BYTES, focus_pattern),
                 };
-                let dialog = DialogWindow {
-                    first_control: address_of_chained_control(first),
+                windows.push(chained_window(
+                    screen,
                     keyboard_nav,
-                };
-                let mut system = NotingSystem {
-                    calls: Vec::new(),
-                    answer: 0,
-                    letter_width: 0,
-                    desktop: DESKTOPS[0],
-                    pair: (0, 0),
-                    music_time: None,
-                    maximized: None,
-                    window_size: None,
-                    memory_locks: 0,
-                    files: NotedFileCalls::default(),
-                };
-                ported_routine(&mut system, &controls, &screen, &dialog);
-                ported_results.extend(0i32.to_le_bytes());
-                ported_results.extend([0u8; 4]);
-                ported_results.extend(window.to_le_bytes());
-                ported_results.extend(disabled.to_le_bytes());
-                ported_results.extend(0i16.to_le_bytes());
-                ported_results.push(system.calls.len() as u8);
-                let mut noted_bytes = Vec::new();
-                for noted in system.calls.iter().take(NOTED_CALLS) {
-                    extend_with_noted_call(&mut noted_bytes, noted);
-                }
-                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-                ported_results.extend(noted_bytes);
+                    chain,
+                    initial_focus_of,
+                ));
             }
         }
+    }
+    windows
+}
+
+fn chained_window(
+    screen: Screen,
+    keyboard_nav: i8,
+    chain: &[usize],
+    initial_focus_of: impl Fn(usize) -> i8,
+) -> ChainedWindow {
+    let first = chain.first().copied();
+    let next_of = |which: usize| {
+        let place = chain.iter().position(|&chained| chained == which)?;
+        chain.get(place + 1).copied()
+    };
+    let mut case_bytes = Vec::new();
+    case_bytes.extend(screen.window.0.to_le_bytes());
+    case_bytes.extend(screen.disabled.to_le_bytes());
+    case_bytes.extend(keyboard_nav.to_le_bytes());
+    case_bytes.push(chain_byte(first));
+    case_bytes.extend((0..CHAINED_CONTROLS).map(|which| chain_byte(next_of(which))));
+    case_bytes.extend((0..CHAINED_CONTROLS).map(|which| initial_focus_of(which) as u8));
+
+    let mut controls = Controls::default();
+    for which in 0..CHAINED_CONTROLS {
+        controls.keep_at(
+            address_of_chained_control(Some(which)),
+            Control {
+                next: address_of_chained_control(next_of(which)),
+                initial_focus: initial_focus_of(which),
+                system_window: FIRST_CHAINED_HANDLE + which as i16,
+                ..Control::default()
+            },
+        );
+    }
+    let dialog = DialogWindow {
+        first_control: address_of_chained_control(first),
+        keyboard_nav,
+    };
+    ChainedWindow {
+        case_bytes,
+        controls,
+        screen,
+        dialog,
+    }
+}
+
+/// What the oracle's `write_system_answer` writes for a routine that gives nothing, done on
+/// a window with no button.
+fn system_answer_of(screen: &Screen, system: &NotingSystem) -> Vec<u8> {
+    let mut answer = Vec::new();
+    answer.extend(0i32.to_le_bytes());
+    answer.extend([0u8; 4]);
+    answer.extend(screen.window.0.to_le_bytes());
+    answer.extend(screen.disabled.to_le_bytes());
+    answer.extend(0i16.to_le_bytes());
+    answer.push(system.calls.len() as u8);
+    let mut noted_bytes = Vec::new();
+    for noted in system.calls.iter().take(NOTED_CALLS) {
+        extend_with_noted_call(&mut noted_bytes, noted);
+    }
+    noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+    answer.extend(noted_bytes);
+    answer
+}
+
+fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chained in every_chained_window() {
+        oracle_input.extend(&chained.case_bytes);
+        let mut system = quiet_system();
+        ported_routine(
+            &mut system,
+            &chained.controls,
+            &chained.screen,
+            &chained.dialog,
+        );
+        ported_results.extend(system_answer_of(&chained.screen, &system));
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
 }
@@ -13293,4 +13334,192 @@ fn europe_win_draw_transit_unit_matches_the_original() {
         &cases,
         draw_transit_unit_case,
     );
+}
+
+/// A right click on the map window: the click, and what the map and the game are like.
+#[derive(Clone, Copy)]
+struct RightClick {
+    point: (i16, i16),
+    map_area: Rect,
+    zoom: i16,
+    first_square: (i16, i16),
+    view_mode: i16,
+    selected_unit: i16,
+    unit_square: (u8, u8),
+    menu_handle: i16,
+    is_busy: bool,
+}
+
+impl RightClick {
+    fn case_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for number in [
+            self.point.0,
+            self.point.1,
+            self.map_area.left,
+            self.map_area.top,
+            self.map_area.right,
+            self.map_area.bottom,
+            self.zoom,
+            self.first_square.0,
+            self.first_square.1,
+            self.view_mode,
+            self.selected_unit,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend([self.unit_square.0, self.unit_square.1]);
+        bytes.extend(self.menu_handle.to_le_bytes());
+        bytes.push(u8::from(self.is_busy));
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        game.view.first_column = self.first_square.0;
+        game.view.first_row = self.first_square.1;
+        game.header.set_view_mode(self.view_mode);
+        game.header.set_selected_unit(self.selected_unit);
+        game.units.records[self.selected_unit as usize]
+            .set_position(self.unit_square.0, self.unit_square.1);
+        game.event_window = WINDOW_OF_THE_EVENT;
+        game.is_map_right_click_handled = self.is_busy;
+        game
+    }
+}
+
+/// Clicks on each edge of the map's area and inside it, and just outside each edge; at three
+/// zooms and two first squares; in three view modes; with the selected unit on the square
+/// clicked, a column after it or a row after it; with a right click already handled or not.
+fn right_clicks() -> Vec<RightClick> {
+    const MAP_AREA: Rect = Rect {
+        left: 10,
+        top: 32,
+        right: 505,
+        bottom: 410,
+    };
+    const POINTS: [(i16, i16); 8] = [
+        (10, 32),
+        (505, 410),
+        (200, 100),
+        (77, 333),
+        (9, 100),
+        (506, 100),
+        (100, 31),
+        (100, 411),
+    ];
+    const ZOOMS: [i16; 3] = [0, -4, 8];
+    const FIRST_SQUARES: [(i16, i16); 2] = [(0, 0), (17, 140)];
+    const VIEW_MODES: [i16; 3] = [0, 1, -1];
+    const UNIT_OFFSETS: [(i16, i16); 3] = [(0, 0), (1, 0), (0, 1)];
+    const SELECTED_UNITS: [i16; 3] = [0, 7, UNIT_TABLE_CAPACITY as i16 - 1];
+    const MENU_HANDLES: [i16; 2] = [0x31, 0x2c0];
+
+    let mut clicks = Vec::new();
+    for point in POINTS {
+        for zoom in ZOOMS {
+            for first_square in FIRST_SQUARES {
+                for view_mode in VIEW_MODES {
+                    for unit_offset in UNIT_OFFSETS {
+                        for is_busy in [false, true] {
+                            let variant = clicks.len();
+                            let map_window = MapWindow {
+                                zoom,
+                                ..MapWindow::default()
+                            };
+                            let mut view = Game::blank().view;
+                            view.first_column = first_square.0;
+                            view.first_row = first_square.1;
+                            let square = map_win_win_pos2_map_pos(
+                                &map_window,
+                                &view,
+                                point.0 - MAP_AREA.left,
+                                point.1 - MAP_AREA.top,
+                            );
+                            clicks.push(RightClick {
+                                point,
+                                map_area: MAP_AREA,
+                                zoom,
+                                first_square,
+                                view_mode,
+                                selected_unit: cycled(&SELECTED_UNITS, variant),
+                                unit_square: (
+                                    (square.column + unit_offset.0) as u8,
+                                    (square.row + unit_offset.1) as u8,
+                                ),
+                                menu_handle: cycled(&MENU_HANDLES, variant),
+                                is_busy,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    clicks
+}
+
+/// Every right click on a window with every few chains of controls.
+const CHAINED_WINDOW_STEP: usize = 7;
+
+fn click_right(
+    game: &mut Game,
+    system: &mut NotingSystem,
+    chained: &ChainedWindow,
+    click: &RightClick,
+) {
+    let map_window = MapWindow {
+        zoom: click.zoom,
+        ..MapWindow::default()
+    };
+    let parts = MapClickParts {
+        map_area: &click.map_area,
+        map_window: &map_window,
+        controls: &chained.controls,
+        screen: &chained.screen,
+        dialog: &chained.dialog,
+        menu_owner: &Menu {
+            handle: click.menu_handle,
+        },
+    };
+    map_win_right_mouse_click(game, system, &parts, click.point.0, click.point.1);
+}
+
+#[test]
+fn map_win_right_mouse_click_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let chained_windows = every_chained_window();
+    let mut windows = chained_windows.iter().step_by(CHAINED_WINDOW_STEP).cycle();
+    for click in right_clicks() {
+        let chained = windows.next().expect("the windows are cycled");
+        oracle_input.extend(&chained.case_bytes);
+        oracle_input.extend(click.case_bytes());
+        let mut game = click.game();
+        let mut system = quiet_system();
+        click_right(&mut game, &mut system, chained, &click);
+        ported_results.extend(system_answer_of(&chained.screen, &system));
+        ported_results.extend(i16::from(game.is_map_right_click_handled).to_le_bytes());
+    }
+    assert_matches_original("MapWin_RightMouseClick", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "MapWin_RightMouseClick reads the window whose event is handled")]
+fn map_win_right_mouse_click_refuses_to_run_with_no_event_handled() {
+    let click = right_clicks()[0];
+    let chained = &every_chained_window()[0];
+    let mut game = click.game();
+    game.event_window = WindowRef::NONE;
+    click_right(&mut game, &mut quiet_system(), chained, &click);
+}
+
+#[test]
+#[should_panic(expected = "MapWin_RightMouseClick reads byte -28 of a table")]
+fn a_right_click_on_units_with_none_selected_is_refused() {
+    let click = right_clicks()[0];
+    let chained = &every_chained_window()[0];
+    let mut game = click.game();
+    game.header.set_selected_unit(-1);
+    click_right(&mut game, &mut quiet_system(), chained, &click);
 }

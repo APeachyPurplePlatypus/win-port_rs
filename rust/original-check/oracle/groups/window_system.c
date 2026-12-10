@@ -1126,6 +1126,58 @@ HANDLER_RUNNER(call_repaint_handler, &child_window)
 HANDLER_RUNNER(call_handler_slot_1894, &child_window, handler_given.number)
 HANDLER_RUNNER(GameWin_Redraw, THE_CHILD_AS_GAME_WINDOW)
 
+/* MapWin_RightMouseClick: the map window, its event handled, with the dialog window and
+ * chain of controls of a focus case.
+ * case:   a focus case; then the point clicked; the four edges of the map's area; how far
+ *         the map is zoomed; the first column and row it shows; the view mode; the selected
+ *         unit (16-bit each); the selected unit's column and row (one byte each); the
+ *         handle of the game's menus (16-bit); whether a right click is being handled
+ *         (one byte).
+ * answer: as for a system case; then whether a right click is being handled (16-bit). */
+struct right_click_case {
+    i16 point[2];
+    i16 area[4];
+    i16 zoom;
+    i16 first_square[2];
+    i16 view_mode;
+    i16 selected_unit;
+    unsigned char unit_square[2];
+    i16 menu_handle;
+    unsigned char busy;
+} __attribute__((packed));
+
+static void run_MapWin_RightMouseClick_cases(void)
+{
+    DialogWin *dialog = (DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+    struct right_click_case click;
+
+    while (read_focus_case() && read_exactly(&click, sizeof click)) {
+        fill_with_pattern(&map_window, sizeof map_window, 44);
+        *dialog = window_object;
+        map_window.zoom = click.zoom;
+        child_window.rect.left = click.area[0];
+        child_window.rect.top = click.area[1];
+        child_window.rect.right = click.area[2];
+        child_window.rect.bottom = click.area[3];
+        g_view_x0 = click.first_square[0];
+        g_view_y0 = click.first_square[1];
+        g_view_w = VIEW_WITHOUT_LIMIT;
+        g_view_h = VIEW_WITHOUT_LIMIT;
+        g_game.view_mode = click.view_mode;
+        g_game.selected_unit = click.selected_unit;
+        g_units[click.selected_unit].x = click.unit_square[0];
+        g_units[click.selected_unit].y = click.unit_square[1];
+        g_menu_owner.hmenu = click.menu_handle;
+        g_map_click_busy = click.busy;
+        g_current_window = dialog;
+        MapWin_RightMouseClick(click.point[0], click.point[1]);
+        g_current_window = 0;
+        window_object = *dialog;
+        write_system_answer(0);
+        write_i16(g_map_click_busy);
+    }
+}
+
 /* The two calls on Windows that MapWin_ShowMap makes, which only work on the area they
  * are given, as Windows does them. */
 __attribute__((weak)) void SetRect(RECT *area, int left, int top, int right, int bottom)
@@ -7110,6 +7162,7 @@ const struct oracle_runner window_system_runners[] = {
     { "menu_insert_auto", run_menu_insert_auto_cases },
     { "track_popup_submenu", run_track_popup_submenu_cases },
     { "track_popup_submenu_1038_e2b5", run_track_popup_submenu_1038_e2b5_cases },
+    { "MapWin_RightMouseClick", run_MapWin_RightMouseClick_cases },
     { "win_set_cursor_1060_6275", run_win_set_cursor_1060_6275_cases },
     { "win_select_palette_1060_b07f", run_win_select_palette_1060_b07f_cases },
     { "MSSetEBLimit", run_MSSetEBLimit_cases },

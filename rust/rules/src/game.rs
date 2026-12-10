@@ -81,6 +81,7 @@ const GAME_FLAGS_OFFSET: usize = 2;
 const YEAR_OFFSET: usize = 10;
 const SEASON_OFFSET: usize = 12;
 const TURN_COUNTER_OFFSET: usize = 14;
+const VIEW_MODE_OFFSET: usize = 16;
 const GAME_IN_PROGRESS_OFFSET: usize = 66;
 const SELECTED_UNIT_OFFSET: usize = 18;
 const TURN_NATION_OFFSET: usize = 20;
@@ -168,6 +169,16 @@ impl GameHeader {
 
     pub fn set_unit_count(&mut self, unit_count: i16) {
         write_i16(&mut self.0, UNIT_COUNT_OFFSET, unit_count);
+    }
+
+    /// Nought while the map window shows units to give orders to; other values show the
+    /// map without them.
+    pub fn view_mode(&self) -> i16 {
+        read_i16(&self.0, VIEW_MODE_OFFSET)
+    }
+
+    pub fn set_view_mode(&mut self, view_mode: i16) {
+        write_i16(&mut self.0, VIEW_MODE_OFFSET, view_mode);
     }
 
     /// The unit the player is giving orders to.
@@ -361,6 +372,9 @@ pub struct Game {
     pub main_window: Screen,
     pub village_prices: VillagePrices,
     pub event_window: WindowRef,
+    /// Set while a right click on the map window is handled, so that one the system hands
+    /// over meanwhile is let go.
+    pub is_map_right_click_handled: bool,
     pub modal_window: WindowRef,
     pub popup_parent: WindowRef,
     pub backdrop_window: WindowRef,
@@ -612,6 +626,7 @@ impl Game {
             },
             village_prices: VillagePrices::NONE,
             event_window: WindowRef::NONE,
+            is_map_right_click_handled: false,
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
             backdrop_window: WindowRef::NONE,
