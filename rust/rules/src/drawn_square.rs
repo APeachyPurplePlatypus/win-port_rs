@@ -7,6 +7,7 @@
 
 use crate::directions::DIRECTION_COUNT;
 use crate::game::Game;
+use crate::map_planes::{map_loc, position_of_square};
 use crate::terrain::terrain_fix_2;
 
 const CORNER_COUNT: usize = 4;
@@ -404,4 +405,25 @@ pub fn scan_ocean_dither(game: &mut Game) -> i16 {
         terrain_class: found.terrain_class,
     };
     i16::from(found.land_neighbours)
+}
+
+const NO_TERRAIN_DRAWN: i8 = -1;
+
+/// The original's `ScanOcean`: the terrain a square is drawn as. Water with no land around
+/// it is drawn as no terrain; water with land around it as the land the scan of its coast
+/// found last; and land as itself. Forest and open land of a band are drawn alike.
+pub fn scan_ocean(game: &mut Game, x: i16, y: i16) -> i8 {
+    let terrain = *map_loc(game, x, y);
+    let class = class_of_terrain(game, terrain);
+    let squares = &mut game.drawn_squares;
+    squares.water_terrain_position = usize::from(position_of_square(game.map_size, x, y));
+    squares.water_coast.terrain = terrain;
+    squares.water_coast.terrain_class = class as u8;
+    // BUG(1995) B71: for land the original tests a local it never set; the port takes it
+    // as nought.
+    let is_water = class == OCEAN || class == SEA_LANE;
+    if is_water && scan_ocean_dither(game) == 0 {
+        return NO_TERRAIN_DRAWN;
+    }
+    terrain_within_band(game.drawn_squares.water_coast.terrain_class) as i8
 }

@@ -81,6 +81,7 @@ Display and files:
 | B62 | `expand_text_template` | For a `%HEX` place the count of zeros to put before the digits is four less the digit count, worked out without a sign, so a number of more than four hexadecimal digits (any above 65,535, and every negative one) gets about 65,536 zeros, written far past the end of the message. The port stops there, until the original is shown to reach it. |
 | B63 | `sound_play` | The tune numbered 0x21 is started unlike every other tune. While a disc that is not the game's own is noted, the others play a track of it picked at random and nothing else; this one plays the random track only when its first test finds nothing to stop, and then always starts track 6 as well. |
 | B64 | `sound_play` | Three tunes of the music menus (0x29, 0x2d and 0x38) all start track 4 of the disc. Whether that was meant is not known; the port plays what the original plays. |
+| B71 | `ScanOcean` | Whether the square is water is kept in a local that is set only for water, so for a land square the test reads whatever the stack held: only a zero there gives the square's class, anything else gives -1. Its one caller, `SetupDitherMap`, asks only about ocean squares, so the game never reaches it. The port takes the unset local as nought, so a land square gives its class. |
 
 Several of these read outside their table (B1, B6, B7, B11, B16). In the original the result is
 whatever the neighbouring data holds. See "Out-of-range reads" in `AGENTS.md` for how the port

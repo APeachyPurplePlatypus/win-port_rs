@@ -188,6 +188,47 @@ static void run_ScanOceanDither_cases(void)
     }
 }
 
+#define STACK_CLEARED 4096
+
+extern char ScanOcean(int x, int y);
+
+/* Puts zeros where the frame of the next routine the runner calls will lie, so that a
+ * local the routine reads before setting holds nought. */
+static void __attribute__((noinline)) clear_the_stack_below(void)
+{
+    volatile unsigned char cleared[STACK_CLEARED];
+    int byte;
+
+    for (byte = 0; byte < STACK_CLEARED; byte++)
+        cleared[byte] = 0;
+}
+
+/* The map's plane of terrain is the case's terrain, and the square is at the column and
+ * row of the case's two numbers. The local that ScanOcean sets only for water reads nought
+ * for land, as the port takes it (B71). Before each case the corners, the terrain and the
+ * class hold NOT_CLEARED.
+ * case: a square case
+ * answer: the routine's result and the place in the plane the scan is on (16-bit each),
+ *   then the four corners, the terrain and its class (one byte each) */
+static void run_ScanOcean_cases(void)
+{
+    while (read_square_case()) {
+        char drawn_as;
+
+        g_plane0 = square.terrain;
+        g_cur_cell = 0;
+        g_cell_terrain = g_cell_class = NOT_CLEARED;
+        __builtin_memset(g_coast_edges, NOT_CLEARED, CORNERS);
+        clear_the_stack_below();
+        drawn_as = ScanOcean(square.arguments[0], square.arguments[1]);
+        write_i16(drawn_as);
+        write_i16((i16)(g_cur_cell - square.terrain));
+        write_exactly(g_coast_edges, CORNERS);
+        write_exactly(&g_cell_terrain, 1);
+        write_exactly(&g_cell_class, 1);
+    }
+}
+
 static void run_neighbor_mask_1038_d4b9_cases(void)
 {
     while (read_square_case())
@@ -215,6 +256,7 @@ const struct oracle_runner drawn_square_runners[] = {
     { "neighbor_terrain_scan_1038_d520", run_neighbor_terrain_scan_1038_d520_cases },
     { "neighbor_terrain_scan_1040_02cc", run_neighbor_terrain_scan_1040_02cc_cases },
     { "ScanOceanDither", run_ScanOceanDither_cases },
+    { "ScanOcean", run_ScanOcean_cases },
 };
 const unsigned drawn_square_runner_count =
     sizeof drawn_square_runners / sizeof drawn_square_runners[0];

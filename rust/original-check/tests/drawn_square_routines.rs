@@ -10,7 +10,7 @@
 use colonization_rules::drawn_square::{
     neighbor_bits, neighbor_bits_alt, neighbor_is_forest_1038_d44f, neighbor_is_forest_1040_00d5,
     neighbor_mask_1038_d4b9, neighbor_mask_1040_013f, neighbor_terrain_scan_1038_d520,
-    neighbor_terrain_scan_1040_02cc, orthogonal_neighbor_bits, scan_ocean_dither,
+    neighbor_terrain_scan_1040_02cc, orthogonal_neighbor_bits, scan_ocean, scan_ocean_dither,
     tile_neighbor_clear, tile_neighbor_mask, tile_neighbor_match, tile_neighbor_match_alt, Coast,
     DrawnSquares, Surroundings,
 };
@@ -357,6 +357,41 @@ fn scan_ocean_dither_matches_the_original() {
         ported_results.extend(coast.corner_bits);
         ported_results.push(coast.terrain);
         ported_results.push(coast.terrain_class);
+    }
+    assert_matches_original(ROUTINE, &oracle_input, &ported_results);
+}
+
+/// The terrain squares are drawn as, at places reached by rows above and below the one
+/// the place is in and the column that makes up the difference. Land squares are given
+/// their class, as the port takes the local the original leaves unset for them (B71).
+#[test]
+fn scan_ocean_matches_the_original() {
+    const ROUTINE: &str = "ScanOcean";
+    const NOT_CLEARED: u8 = 0xff;
+    const ROWS_REACHED: i16 = 7;
+
+    let mut dice = Dice(ROUTINE.len() as u32);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for _ in 0..CASE_COUNT {
+        let position = dice.safe_position();
+        let row = dice.roll(ROWS_REACHED as u32) as i16 - ROWS_REACHED / 2;
+        let mut case = SquareCase::rolled(&mut dice, [0, row]);
+        case.arguments[0] = position - row * case.map_width;
+        oracle_input.extend(case.oracle_bytes());
+        let mut game = case.game();
+        game.drawn_squares.water_coast = Coast {
+            corner_bits: [NOT_CLEARED; 4],
+            terrain: NOT_CLEARED,
+            terrain_class: NOT_CLEARED,
+        };
+        let drawn_as = scan_ocean(&mut game, case.arguments[0], row);
+        let squares = game.drawn_squares;
+        ported_results.extend(i16::from(drawn_as).to_le_bytes());
+        ported_results.extend((squares.water_terrain_position as i16).to_le_bytes());
+        ported_results.extend(squares.water_coast.corner_bits);
+        ported_results.push(squares.water_coast.terrain);
+        ported_results.push(squares.water_coast.terrain_class);
     }
     assert_matches_original(ROUTINE, &oracle_input, &ported_results);
 }
