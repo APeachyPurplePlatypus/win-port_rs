@@ -257,6 +257,9 @@ enum SystemCall {
     ReleaseFont,
     DestroyCursor,
     DestroyMenu,
+    AppendMenuItem,
+    AppendSubMenuItem,
+    DeleteMenuItemById,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -802,6 +805,21 @@ impl WindowSystem for NotingSystem {
     fn insert_menu_item_with_next_id(&mut self, menu: i16, position: i16, item: i16, text: &[u8]) {
         self.note_text(SystemCall::InsertMenuItemNextId, WindowRef::NONE, text)
             .numbers = [menu, position, item];
+    }
+
+    fn append_menu_item(&mut self, menu: i16, text: &[u8], id: u16) {
+        self.note_text(SystemCall::AppendMenuItem, WindowRef::NONE, text)
+            .numbers = [menu, id as i16, 0];
+    }
+
+    fn append_sub_menu_item(&mut self, menu: i16, position: i16, text: &[u8], id: u16) {
+        self.note_text(SystemCall::AppendSubMenuItem, WindowRef::NONE, text)
+            .numbers = [menu, position, id as i16];
+    }
+
+    fn delete_menu_item_by_id(&mut self, menu: i16, id: u16) {
+        self.note(SystemCall::DeleteMenuItemById, WindowRef::NONE)
+            .numbers = [menu, id as i16, 0];
     }
 
     fn track_popup_menu(&mut self, menu: u16, window: WindowRef, x: i16, y: i16) {
@@ -6688,6 +6706,12 @@ fn each_font_object_is_made_and_let_go_of_as_in_the_original() {
         font_bytes,
         |system, font, _| font_dtor_1008_d4b5(system, font),
     );
+    assert_object_matches(
+        "game_font_set_1008_cfe5",
+        font_of,
+        font_bytes,
+        |system, font, case| game_font_set_1008_cfe5(system, font, case.kind, case.height),
+    );
 }
 
 #[test]
@@ -8939,7 +8963,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 223] = [
+const THUNKS: [(&str, Thunk); 226] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9484,6 +9508,30 @@ const THUNKS: [(&str, Thunk); 223] = [
     }),
     ("MSDeleteMenuItem_1048_e2bb", |system, objects, given| {
         msdelete_menu_item_1048_e2bb(system, &objects.menu, given.numbers[0], given.numbers[1]);
+        nothing()
+    }),
+    ("MSDeleteMenu_1060_8ff9", |system, objects, given| {
+        msdelete_menu_1060_8ff9(system, objects.menu.handle, given.numbers[2] as u16);
+        nothing()
+    }),
+    ("menu_append_item", |system, objects, given| {
+        menu_append_item(
+            system,
+            objects.menu.handle,
+            given.numbers[0] as u16,
+            given.title,
+        );
+        nothing()
+    }),
+    ("submenu_append_item", |system, objects, given| {
+        submenu_append_item(
+            system,
+            &objects.menu,
+            given.numbers[0],
+            given.numbers[1],
+            given.title,
+            given.numbers[2] as u16,
+        );
         nothing()
     }),
     ("MSEnableItem_1008_cec2", |system, objects, given| {

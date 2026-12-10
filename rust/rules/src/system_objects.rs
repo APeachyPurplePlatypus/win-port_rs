@@ -26,6 +26,18 @@ pub fn font_ctor_1008_d9c4(
     font.height = system.text_height(font.handle);
 }
 
+/// The original's `game_font_set_1008_cfe5`: lets go of the font the object holds, if it
+/// holds one, and makes it hold a font of a kind and height instead.
+pub fn game_font_set_1008_cfe5(
+    system: &mut impl WindowSystem,
+    font: &mut Font,
+    kind: i16,
+    height: i16,
+) {
+    font_dtor_1008_d4b5(system, font);
+    font_ctor_1008_d9c4(system, font, kind, height);
+}
+
 /// The original's `Font_dtor_1008_d4b5`: lets go of the font the object holds, if it holds
 /// one.
 pub fn font_dtor_1008_d4b5(system: &mut impl WindowSystem, font: &Font) {
