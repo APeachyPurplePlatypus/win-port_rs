@@ -129,6 +129,11 @@ enum system_call {
     COPY_SPRITE_ONTO_AT,
     INIT_SPRITE_SIZED,
     DRAW_RAISED_RECT,
+    TYPE_FONT,
+    TEXT_HEIGHT,
+    RELEASE_FONT,
+    DESTROY_CURSOR,
+    DESTROY_MENU,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6571,7 +6576,83 @@ static void run_Popup_set_font_cases(void)
 }
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
 
+/* The objects that hold something the system made: fonts, pointers and menus.
+ * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
+ *         for (16-bit each); what the system answers (32-bit): the low half is a font made,
+ *         the high half a font's height
+ * answer: the object's bytes afterwards, how many calls were made (one byte) and the
+ *         calls */
+#define OBJECT_BYTES 4
+
+struct object_case {
+    unsigned char before[OBJECT_BYTES];
+    i16 kind;
+    i16 height;
+    far_ref answer;
+} __attribute__((packed));
+
+__attribute__((weak)) unsigned MSGetTypeFont(int kind, int height)
+{
+    struct noted_call *note = note_call(TYPE_FONT, 0);
+
+    note->numbers[0] = kind;
+    note->numbers[1] = height;
+    return (unsigned short)given.system_answer;
+}
+
+__attribute__((weak)) int MSGetTextHeight(unsigned font)
+{
+    note_call(TEXT_HEIGHT, 0)->numbers[0] = font;
+    return (i16)(given.system_answer >> 16);
+}
+
+__attribute__((weak)) void MSReleaseFont(unsigned font) { note_call(RELEASE_FONT, 0)->numbers[0] = font; }
+__attribute__((weak)) void destroy_cursor(unsigned cursor) { note_call(DESTROY_CURSOR, 0)->numbers[0] = cursor; }
+__attribute__((weak)) void MSDestroyMenu(unsigned menu) { note_call(DESTROY_MENU, 0)->numbers[0] = menu; }
+
+extern void make_font(Font *font) __asm__("_ZN4FontC1Ev");
+extern void make_font_of_kind(Font *font, int kind, int height) __asm__("_ZN4FontC1Eii");
+extern void unmake_font(Font *font) __asm__("_ZN4FontD1Ev");
+extern void make_cursor(CursorClass *cursor) __asm__("_ZN11CursorClassC1Ev");
+extern void unmake_cursor(CursorClass *cursor) __asm__("_ZN11CursorClassD1Ev");
+extern void make_menu(MenuClass *menu) __asm__("_ZN9MenuClassC1Ev");
+extern void unmake_menu(MenuClass *menu) __asm__("_ZN9MenuClassD1Ev");
+
+#define OBJECT_RUNNER(routine, made) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct object_case object_given; \
+        unsigned char object[OBJECT_BYTES]; \
+\
+        while (read_exactly(&object_given, sizeof object_given)) { \
+            __builtin_memcpy(object, object_given.before, OBJECT_BYTES); \
+            given.system_answer = object_given.answer; \
+            __builtin_memset(noted, 0, sizeof noted); \
+            calls_made = 0; \
+            made; \
+            write_exactly(object, OBJECT_BYTES); \
+            write_exactly(&calls_made, 1); \
+            write_exactly(noted, sizeof noted); \
+        } \
+    }
+
+OBJECT_RUNNER(Font_ctor_1008_d478, make_font((Font *)object))
+OBJECT_RUNNER(Font_ctor_1008_d9c4,
+              make_font_of_kind((Font *)object, object_given.kind, object_given.height))
+OBJECT_RUNNER(Font_dtor_1008_d4b5, unmake_font((Font *)object))
+OBJECT_RUNNER(CursorClass_ctor, make_cursor((CursorClass *)object))
+OBJECT_RUNNER(CursorClass_dtor, unmake_cursor((CursorClass *)object))
+OBJECT_RUNNER(MenuClass_ctor, make_menu((MenuClass *)object))
+OBJECT_RUNNER(MenuClass_dtor, unmake_menu((MenuClass *)object))
+
 const struct oracle_runner window_system_runners[] = {
+    { "Font_ctor_1008_d478", run_Font_ctor_1008_d478_cases },
+    { "Font_ctor_1008_d9c4", run_Font_ctor_1008_d9c4_cases },
+    { "Font_dtor_1008_d4b5", run_Font_dtor_1008_d4b5_cases },
+    { "CursorClass_ctor", run_CursorClass_ctor_cases },
+    { "CursorClass_dtor", run_CursorClass_dtor_cases },
+    { "MenuClass_ctor", run_MenuClass_ctor_cases },
+    { "MenuClass_dtor", run_MenuClass_dtor_cases },
     { "win_disable_1010_e459", run_win_disable_1010_e459_cases },
     { "MSDoAllTasks_1010_e5bd", run_MSDoAllTasks_1010_e5bd_cases },
     { "win_enable_1010_e4d4", run_win_enable_1010_e4d4_cases },

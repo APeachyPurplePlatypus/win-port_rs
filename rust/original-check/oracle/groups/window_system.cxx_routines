@@ -88,3 +88,10 @@ game_win_set_text_1010_e756
 game_win_set_text_1038_dffc
 EuropeWin_DrawTitle
 ColonyWin_DrawTitle
+CursorClass_ctor
+CursorClass_dtor
+Font_ctor_1008_d478
+Font_ctor_1008_d9c4
+Font_dtor_1008_d4b5
+MenuClass_ctor
+MenuClass_dtor

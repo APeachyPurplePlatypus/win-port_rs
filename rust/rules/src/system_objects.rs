@@ -1,0 +1,58 @@
+//! Making and letting go of the objects that hold something the system made for the game:
+//! fonts, mouse pointers and menus.
+
+use crate::drawing::Font;
+use crate::host::WindowSystem;
+use crate::window_object::{Cursor, Menu};
+
+const NO_HANDLE: i16 = 0;
+const NO_CURSOR_ID: i16 = -1;
+
+/// The original's `Font_ctor_1008_d478`: makes a font object that holds no font yet. Its
+/// height is left as it was.
+pub fn font_ctor_1008_d478(font: &mut Font) {
+    font.handle = NO_HANDLE;
+}
+
+/// The original's `Font_ctor_1008_d9c4`: makes a font object that holds a font of one of
+/// the game's kinds at a height, and the height of its letters.
+pub fn font_ctor_1008_d9c4(
+    system: &mut impl WindowSystem,
+    font: &mut Font,
+    kind: i16,
+    height: i16,
+) {
+    font.handle = system.type_font(kind, height);
+    font.height = system.text_height(font.handle);
+}
+
+/// The original's `Font_dtor_1008_d4b5`: lets go of the font the object holds, if it holds
+/// one.
+pub fn font_dtor_1008_d4b5(system: &mut impl WindowSystem, font: &Font) {
+    if font.handle != NO_HANDLE {
+        system.release_font(font.handle);
+    }
+}
+
+/// The original's `CursorClass_ctor`: makes a pointer object that holds no pointer.
+pub fn cursor_class_ctor(cursor: &mut Cursor) {
+    cursor.id = NO_CURSOR_ID;
+    cursor.handle = NO_HANDLE;
+}
+
+/// The original's `CursorClass_dtor`: lets go of the pointer the object holds, whether it
+/// holds one or not.
+pub fn cursor_class_dtor(system: &mut impl WindowSystem, cursor: &Cursor) {
+    system.destroy_cursor(cursor.handle);
+}
+
+/// The original's `MenuClass_ctor`: makes a menu object that holds no menu.
+pub fn menu_class_ctor(menu: &mut Menu) {
+    menu.handle = NO_HANDLE;
+}
+
+/// The original's `MenuClass_dtor`: lets go of the menu the object holds, whether it holds
+/// one or not.
+pub fn menu_class_dtor(system: &mut impl WindowSystem, menu: &Menu) {
+    system.destroy_menu(menu.handle);
+}
