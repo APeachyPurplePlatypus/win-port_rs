@@ -109,7 +109,9 @@ use colonization_rules::prefs_file::{
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
-use colonization_rules::screen_titles::{colony_win_draw_title, europe_win_draw_title};
+use colonization_rules::screen_titles::{
+    colony_win_draw_title, europe_redraw_status, europe_win_draw_title,
+};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
     europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
@@ -12753,6 +12755,24 @@ fn game_win_set_text_1038_dffc_matches_the_original() {
     );
 }
 
+/// The map window's own title, over every title the caption cases give; the caption each
+/// case names is not used.
+#[test]
+fn set_map_caption_area_map_matches_the_original() {
+    assert_drawn_as_the_original(
+        "set_map_caption_area_map",
+        &caption_cases(),
+        |case, game, system| {
+            draw_caption_case(
+                |game, system, window, _caption| set_map_caption_area_map(game, system, window),
+                case,
+                game,
+                system,
+            )
+        },
+    );
+}
+
 /// Matches `oracle/groups/window_system.c`.
 const FIRST_HOME_PORT_TEXT: i16 = 0x10;
 const FIRST_COUNTRY_TEXT: i16 = 0x14;
@@ -12761,7 +12781,16 @@ const FIRST_COLONY_TITLE_TEXT: i16 = 0x20;
 const HEADER_YEAR_OFFSET: usize = 10;
 const HEADER_SEASON_OFFSET: usize = 12;
 
+type EuropeTitleRoutine = fn(&mut Game, &mut NotingSystem, TitledWindow, &EuropeWindow);
+
+/// `EuropeWin_DrawTitle`, and the routine that calls it on the game's Europe screen.
+const EUROPE_TITLE_ROUTINES: [(&str, EuropeTitleRoutine); 2] = [
+    ("EuropeWin_DrawTitle", europe_win_draw_title),
+    ("europe_redraw_status", europe_redraw_status),
+];
+
 fn draw_europe_title_case(
+    draw_title: EuropeTitleRoutine,
     case: &DrawnCase,
     game: &mut Game,
     system: &mut NotingSystem,
@@ -12792,7 +12821,7 @@ fn draw_europe_title_case(
         child: &child,
         title: &mut title,
     };
-    europe_win_draw_title(game, system, window, &EuropeWindow { nation });
+    draw_title(game, system, window, &EuropeWindow { nation });
     let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
         sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
     });
@@ -12842,7 +12871,11 @@ fn europe_win_draw_title_matches_the_original() {
             });
         }
     }
-    assert_drawn_as_the_original("EuropeWin_DrawTitle", &cases, draw_europe_title_case);
+    for (routine, draw_title) in EUROPE_TITLE_ROUTINES {
+        assert_drawn_as_the_original(routine, &cases, |case, game, system| {
+            draw_europe_title_case(draw_title, case, game, system)
+        });
+    }
 }
 
 /// Matches `oracle/groups/window_system.c`.

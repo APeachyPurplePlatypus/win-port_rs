@@ -6215,6 +6215,24 @@ CAPTION_RUNNER(win_set_caption_1008_cf0f, char *)
 CAPTION_RUNNER(game_win_set_text_1010_e756, ColChild *)
 CAPTION_RUNNER(game_win_set_text_1038_dffc, ColChild *)
 
+/* set_map_caption_area_map: as the caption cases, on the game's map window, whose title is
+ * the game's own whatever caption the case names. */
+extern void set_map_caption_area_map(void);
+static void draw_set_map_caption_area_map(void)
+{
+    ColChild *child = set_up_titled_child();
+
+    __builtin_strcpy(g_area_map_str, "Area Map");
+    __builtin_memcpy(&g_map_window, drawn_window, PORT_SIZEOF_COLCHILD);
+    set_map_caption_area_map();
+    __builtin_memcpy(drawn_window, &g_map_window, PORT_SIZEOF_COLCHILD);
+    drawn_result = weighted_title(child);
+}
+static void run_set_map_caption_area_map_cases(void)
+{
+    run_drawn_cases(draw_set_map_caption_area_map);
+}
+
 /* EuropeWin_DrawTitle
  * Every power's port is text 0x10 on, its country text 0x14 on, the seasons are texts 0x18
  * and 0x19, and the colony screen's titles texts 0x20 on.
@@ -6230,7 +6248,7 @@ CAPTION_RUNNER(game_win_set_text_1038_dffc, ColChild *)
 
 extern void EuropeWin_DrawTitle(void *window);
 
-static void draw_EuropeWin_DrawTitle(void)
+static ColChild *set_up_europe_title(void)
 {
     ColChild *child = set_up_titled_child();
     i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
@@ -6253,10 +6271,38 @@ static void draw_EuropeWin_DrawTitle(void)
     nation = &g_nations[drawn.numbers[5]];
     nation->tax = (signed char)high_byte(drawn.more[6]);
     nation->gold = (long)(unsigned short)drawn.more[8] | (long)drawn.more[9] << 16;
+    return child;
+}
+static void draw_EuropeWin_DrawTitle(void)
+{
+    ColChild *child = set_up_europe_title();
+
     EuropeWin_DrawTitle((void *)drawn_window);
     drawn_result = weighted_title(child);
 }
 static void run_EuropeWin_DrawTitle_cases(void) { run_drawn_cases(draw_EuropeWin_DrawTitle); }
+
+/* The game's own Europe screen, which the routines given no window work on: it holds the
+ * drawn window's bytes while such a routine runs. The header declares it only for C++. */
+__attribute__((weak)) char europe_screen_object[SCREEN_OBJECT_BYTES] __asm__("g_europe_win");
+
+static void run_on_a_game_window(void *game_window, unsigned bytes, void (*routine)(void))
+{
+    __builtin_memcpy(game_window, drawn_window, bytes);
+    routine();
+    __builtin_memcpy(drawn_window, game_window, bytes);
+}
+
+/* europe_redraw_status: as EuropeWin_DrawTitle, on the game's Europe screen. */
+extern void europe_redraw_status(void);
+static void draw_europe_redraw_status(void)
+{
+    ColChild *child = set_up_europe_title();
+
+    run_on_a_game_window(europe_screen_object, sizeof europe_screen_object, europe_redraw_status);
+    drawn_result = weighted_title(child);
+}
+static void run_europe_redraw_status_cases(void) { run_drawn_cases(draw_europe_redraw_status); }
 
 /* ColonyWin_DrawTitle
  * Every kind of goods' word is text 0x28 on, and the word for a location text 0x3f; the
@@ -6333,6 +6379,7 @@ static void draw_ColonyWin_DrawTitle(void)
     second_drawn_result = g_cur_colony_idx;
 }
 static void run_ColonyWin_DrawTitle_cases(void) { run_drawn_cases(draw_ColonyWin_DrawTitle); }
+
 
 /* EuropeWin_DrawTransitUnit
  * The unit drawn is set up as for PieceDraw; the window's client area is the case's inside.
@@ -7211,6 +7258,8 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_RightMouseClick", run_MapWin_RightMouseClick_cases },
     { "MapWin_LeftMouseDown", run_MapWin_LeftMouseDown_cases },
     { "MapWin_TrackMouse", run_MapWin_TrackMouse_cases },
+    { "europe_redraw_status", run_europe_redraw_status_cases },
+    { "set_map_caption_area_map", run_set_map_caption_area_map_cases },
     { "win_set_cursor_1060_6275", run_win_set_cursor_1060_6275_cases },
     { "win_select_palette_1060_b07f", run_win_select_palette_1060_b07f_cases },
     { "MSSetEBLimit", run_MSSetEBLimit_cases },
