@@ -100,6 +100,7 @@ use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
+use colonization_rules::window_caption::*;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
@@ -11051,6 +11052,18 @@ const TITLE_BAR_TITLES: [&[u8]; 3] = [b"", b"Map", b"Colony of Jamestown"];
 const TITLE_BYTES_OF_A_CHILD: usize = 0x80;
 
 fn draw_title_bar_case(case: &DrawnCase, game: &mut Game, system: &mut NotingSystem) -> [i16; 2] {
+    let (port, child, title) = put_title_bar_case_into(game, system, case);
+    col_child_draw_title_bar(game, system, &port, &case.screen(), &child, &title);
+    NO_NUMBERS
+}
+
+/// Sets up the game and the system as the oracle's runner for `ColChild_DrawTitleBar` does,
+/// and gives the window's port, the window and its title.
+fn put_title_bar_case_into(
+    game: &mut Game,
+    system: &mut NotingSystem,
+    case: &DrawnCase,
+) -> (Port, ChildWindow, [u8; TITLE_BYTES_OF_A_CHILD]) {
     let [height, tile_width, tile_height, title_choice, ..] = case.numbers;
     let port = Port {
         height,
@@ -11075,8 +11088,7 @@ fn draw_title_bar_case(case: &DrawnCase, game: &mut Game, system: &mut NotingSys
     let mut background_tile = [Sprite::EMPTY];
     number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
     game.background_tile = background_tile[0];
-    col_child_draw_title_bar(game, system, &port, &case.screen(), &child, &title);
-    NO_NUMBERS
+    (port, child, title)
 }
 
 /// Widths and tiles are chosen so no bar is more than about seventy tiles across, the most
@@ -11332,4 +11344,105 @@ fn an_owner_past_the_flags_is_refused() {
     let mut game = case.game();
     let mut system = case.system();
     draw_fort_case(&case, &mut game, &mut system);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CAPTIONS: [&[u8]; 4] = [
+    b"",
+    b"Area Map",
+    b"Colony of Jamestown",
+    b"A caption of 127 bytes, the most a child window keeps with the zero byte that ends it, \
+stands in for the longest the game sets.",
+];
+
+type SetCaption = fn(&Game, &mut NotingSystem, TitledWindow, &[u8]);
+
+fn draw_caption_case(
+    set_caption: SetCaption,
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    let (port, child, mut title) = put_title_bar_case_into(game, system, case);
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.screen(),
+        child: &child,
+        title: &mut title,
+    };
+    set_caption(game, system, window, CAPTIONS[case.numbers[4] as usize]);
+    let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
+        sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
+    });
+    [weighted_title as i16, 0]
+}
+
+/// Every caption over every title, on bars that are drawn and bars that are not.
+fn caption_cases() -> Vec<DrawnCase> {
+    let mut dice = Dice(0xca97);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in [640, 333, 0] {
+            for height in [0, 200] {
+                for title in 0..TITLE_BAR_TITLES.len() as i16 {
+                    for caption in 0..CAPTIONS.len() as i16 {
+                        let tiles = (dice.pick(&[10, 16, 32]), dice.pick(&[15, 16]));
+                        let scale = dice.pick(&[(1, 1), (3, 4)]);
+                        cases.push(DrawnCase {
+                            port_width,
+                            numbers: [height, tiles.0, tiles.1, title, caption, 0],
+                            more: [0, 0, 640, 480, scale.0, scale.1, 0, 0, 0, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn win_set_caption_1048_d48b_matches_the_original() {
+    assert_drawn_as_the_original(
+        "win_set_caption_1048_d48b",
+        &caption_cases(),
+        |case, game, system| draw_caption_case(win_set_caption_1048_d48b, case, game, system),
+    );
+}
+
+#[test]
+fn set_window_caption_matches_the_original() {
+    assert_drawn_as_the_original(
+        "set_window_caption",
+        &caption_cases(),
+        |case, game, system| draw_caption_case(set_window_caption, case, game, system),
+    );
+}
+
+#[test]
+fn win_set_caption_1008_cf0f_matches_the_original() {
+    assert_drawn_as_the_original(
+        "win_set_caption_1008_cf0f",
+        &caption_cases(),
+        |case, game, system| draw_caption_case(win_set_caption_1008_cf0f, case, game, system),
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "win_set_caption_1048_d48b would write byte 128 of a line buffer that holds 128"
+)]
+fn a_caption_past_the_title_buffer_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut system = case.system();
+    let (port, child, mut title) = put_title_bar_case_into(&mut game, &mut system, &case);
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.screen(),
+        child: &child,
+        title: &mut title,
+    };
+    win_set_caption_1048_d48b(&game, &mut system, window, &[b'A'; TITLE_BYTES_OF_A_CHILD]);
 }

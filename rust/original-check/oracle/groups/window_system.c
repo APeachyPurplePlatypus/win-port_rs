@@ -5549,6 +5549,55 @@ static void draw_FortDraw(void)
 }
 static void run_FortDraw_cases(void) { run_drawn_cases(draw_FortDraw); }
 
+/* A child window's caption is set over the title it had.
+ * numbers: as ColChild_DrawTitleBar's; which caption
+ * more: as ColChild_DrawTitleBar's
+ * answer: the window's title buffer, each byte weighted by its place, summed */
+static const char *const CAPTIONS[] = {
+    "", "Area Map", "Colony of Jamestown",
+    "A caption of 127 bytes, the most a child window keeps with the zero byte that ends it, "
+    "stands in for the longest the game sets.",
+};
+
+extern void win_set_caption_1048_d48b(ColChild *window, char *caption);
+extern void set_window_caption(ColChild *window, char *caption);
+extern void win_set_caption_1008_cf0f(char *window, char *caption);
+
+static i16 weighted_title(const ColChild *child)
+{
+    unsigned short sum = 0;
+    int place;
+
+    for (place = 0; place < (int)sizeof child->title; place++)
+        sum += (unsigned char)child->title[place] * (place + 1);
+    return (i16)sum;
+}
+
+#define CAPTION_RUNNER(routine, window_type)                                                  \
+    static void draw_##routine(void)                                                          \
+    {                                                                                         \
+        ColChild *child = (ColChild *)drawn_window;                                           \
+        int edge;                                                                             \
+                                                                                              \
+        ((GRPort *)drawn_window)->h = drawn.numbers[0];                                       \
+        child->tile_w = drawn.numbers[1];                                                     \
+        child->tile_h = drawn.numbers[2];                                                     \
+        __builtin_memset(child->title, 0, sizeof child->title);                               \
+        __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);                   \
+        for (edge = 0; edge < 4; edge++)                                                      \
+            given.desktop[edge] = drawn.more[edge];                                           \
+        given.pair[0] = drawn.more[4];                                                        \
+        given.pair[1] = drawn.more[5];                                                        \
+        number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);                      \
+        routine((window_type)drawn_window, (char *)CAPTIONS[drawn.numbers[4]]);               \
+        drawn_result = weighted_title(child);                                                 \
+    }                                                                                         \
+    static void run_##routine##_cases(void) { run_drawn_cases(draw_##routine); }
+
+CAPTION_RUNNER(win_set_caption_1048_d48b, ColChild *)
+CAPTION_RUNNER(set_window_caption, ColChild *)
+CAPTION_RUNNER(win_set_caption_1008_cf0f, char *)
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -6369,6 +6418,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },
+    { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
+    { "set_window_caption", run_set_window_caption_cases },
+    { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
