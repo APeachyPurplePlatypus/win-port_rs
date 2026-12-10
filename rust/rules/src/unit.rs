@@ -5,8 +5,8 @@ use crate::record::{read_i16, write_i16, Record};
 /// Size of a unit record in the original's memory and in its saved games.
 pub const UNIT_RECORD_BYTES: usize = 28;
 
-const X_OFFSET: usize = 0;
-const Y_OFFSET: usize = 1;
+pub const X_OFFSET: usize = 0;
+pub const Y_OFFSET: usize = 1;
 const KIND_OFFSET: usize = 2;
 pub const OWNER_AND_FLAGS_OFFSET: usize = 3;
 const CONDITION_FLAGS_OFFSET: usize = 4;

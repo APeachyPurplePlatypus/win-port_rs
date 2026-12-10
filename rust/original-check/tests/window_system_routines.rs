@@ -8,9 +8,9 @@ use colonization_rules::advisor_reports::{
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
-use colonization_rules::child_window::MapWindow;
+use colonization_rules::child_window::{map_win_win_pos2_map_pos, MapWindow, PointedSquare};
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
-use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET};
+use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
@@ -26,6 +26,7 @@ use colonization_rules::control_chain::{
 use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
+use colonization_rules::dock_units::europe_win_draw_land_unit;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
@@ -48,6 +49,10 @@ use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
+use colonization_rules::map_clicks::{
+    map_win_left_mouse_down, map_win_right_mouse_click, map_win_track_mouse, MapClickParts,
+    MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
+};
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -78,7 +83,8 @@ use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
 use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
-    col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
+    col_child_draw_all, col_child_min_button, col_child_on_move, col_child_on_size,
+    main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
@@ -102,7 +108,7 @@ use colonization_rules::prefs_file::{
 };
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
-use colonization_rules::screen_area::{Rect, ScreenBox};
+use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
 use colonization_rules::screen_titles::{colony_win_draw_title, europe_win_draw_title};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -116,6 +122,7 @@ use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
+use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::window_caption::*;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
@@ -1445,81 +1452,120 @@ fn every_chain() -> Vec<Vec<usize>> {
 
 type FocusRoutine = fn(&mut NotingSystem, &Controls, &Screen, &DialogWindow);
 
-fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
+/// A dialog window with a chain of controls: the bytes the oracle's `read_focus_case`
+/// reads for it, and the parts the ported routines are given.
+struct ChainedWindow {
+    case_bytes: Vec<u8>,
+    controls: Controls,
+    screen: Screen,
+    dialog: DialogWindow,
+}
+
+/// Every chain of controls, with each control taking the keyboard when the window opens or
+/// not, and the keys moving between the controls or not.
+fn every_chained_window() -> Vec<ChainedWindow> {
     const FOCUS_BYTES: [i8; 3] = [0, 1, -128];
     const KEYBOARD_NAV_BYTES: [i8; 3] = [0, 1, -1];
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
+    let mut windows = Vec::new();
     for (chain_number, chain) in every_chain().iter().enumerate() {
         for focus_pattern in 0..FOCUS_BYTES.len().pow(CHAINED_CONTROLS as u32) {
             for keyboard_nav in KEYBOARD_NAV_BYTES {
-                let window = cycled(&WINDOWS, chain_number + focus_pattern);
-                let disabled = cycled(&DISABLED_BYTES, focus_pattern);
-                let first = chain.first().copied();
-                let next_of = |which: usize| {
-                    let place = chain.iter().position(|&chained| chained == which)?;
-                    chain.get(place + 1).copied()
-                };
                 let initial_focus_of = |which: usize| {
                     FOCUS_BYTES
                         [focus_pattern / FOCUS_BYTES.len().pow(which as u32) % FOCUS_BYTES.len()]
                 };
-                oracle_input.extend(window.to_le_bytes());
-                oracle_input.extend(disabled.to_le_bytes());
-                oracle_input.extend(keyboard_nav.to_le_bytes());
-                oracle_input.push(chain_byte(first));
-                oracle_input.extend((0..CHAINED_CONTROLS).map(|which| chain_byte(next_of(which))));
-                oracle_input
-                    .extend((0..CHAINED_CONTROLS).map(|which| initial_focus_of(which) as u8));
-
-                let mut controls = Controls::default();
-                for which in 0..CHAINED_CONTROLS {
-                    controls.keep_at(
-                        address_of_chained_control(Some(which)),
-                        Control {
-                            next: address_of_chained_control(next_of(which)),
-                            initial_focus: initial_focus_of(which),
-                            system_window: FIRST_CHAINED_HANDLE + which as i16,
-                            ..Control::default()
-                        },
-                    );
-                }
                 let screen = Screen {
-                    window: WindowRef(window),
+                    window: WindowRef(cycled(&WINDOWS, chain_number + focus_pattern)),
                     color_table: FarPointer::NONE,
-                    disabled,
+                    disabled: cycled(&DISABLED_BYTES, focus_pattern),
                 };
-                let dialog = DialogWindow {
-                    first_control: address_of_chained_control(first),
+                windows.push(chained_window(
+                    screen,
                     keyboard_nav,
-                };
-                let mut system = NotingSystem {
-                    calls: Vec::new(),
-                    answer: 0,
-                    letter_width: 0,
-                    desktop: DESKTOPS[0],
-                    pair: (0, 0),
-                    music_time: None,
-                    maximized: None,
-                    window_size: None,
-                    memory_locks: 0,
-                    files: NotedFileCalls::default(),
-                };
-                ported_routine(&mut system, &controls, &screen, &dialog);
-                ported_results.extend(0i32.to_le_bytes());
-                ported_results.extend([0u8; 4]);
-                ported_results.extend(window.to_le_bytes());
-                ported_results.extend(disabled.to_le_bytes());
-                ported_results.extend(0i16.to_le_bytes());
-                ported_results.push(system.calls.len() as u8);
-                let mut noted_bytes = Vec::new();
-                for noted in system.calls.iter().take(NOTED_CALLS) {
-                    extend_with_noted_call(&mut noted_bytes, noted);
-                }
-                noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
-                ported_results.extend(noted_bytes);
+                    chain,
+                    initial_focus_of,
+                ));
             }
         }
+    }
+    windows
+}
+
+fn chained_window(
+    screen: Screen,
+    keyboard_nav: i8,
+    chain: &[usize],
+    initial_focus_of: impl Fn(usize) -> i8,
+) -> ChainedWindow {
+    let first = chain.first().copied();
+    let next_of = |which: usize| {
+        let place = chain.iter().position(|&chained| chained == which)?;
+        chain.get(place + 1).copied()
+    };
+    let mut case_bytes = Vec::new();
+    case_bytes.extend(screen.window.0.to_le_bytes());
+    case_bytes.extend(screen.disabled.to_le_bytes());
+    case_bytes.extend(keyboard_nav.to_le_bytes());
+    case_bytes.push(chain_byte(first));
+    case_bytes.extend((0..CHAINED_CONTROLS).map(|which| chain_byte(next_of(which))));
+    case_bytes.extend((0..CHAINED_CONTROLS).map(|which| initial_focus_of(which) as u8));
+
+    let mut controls = Controls::default();
+    for which in 0..CHAINED_CONTROLS {
+        controls.keep_at(
+            address_of_chained_control(Some(which)),
+            Control {
+                next: address_of_chained_control(next_of(which)),
+                initial_focus: initial_focus_of(which),
+                system_window: FIRST_CHAINED_HANDLE + which as i16,
+                ..Control::default()
+            },
+        );
+    }
+    let dialog = DialogWindow {
+        first_control: address_of_chained_control(first),
+        keyboard_nav,
+    };
+    ChainedWindow {
+        case_bytes,
+        controls,
+        screen,
+        dialog,
+    }
+}
+
+/// What the oracle's `write_system_answer` writes for a routine that gives nothing, done on
+/// a window with no button.
+fn system_answer_of(screen: &Screen, system: &NotingSystem) -> Vec<u8> {
+    let mut answer = Vec::new();
+    answer.extend(0i32.to_le_bytes());
+    answer.extend([0u8; 4]);
+    answer.extend(screen.window.0.to_le_bytes());
+    answer.extend(screen.disabled.to_le_bytes());
+    answer.extend(0i16.to_le_bytes());
+    answer.push(system.calls.len() as u8);
+    let mut noted_bytes = Vec::new();
+    for noted in system.calls.iter().take(NOTED_CALLS) {
+        extend_with_noted_call(&mut noted_bytes, noted);
+    }
+    noted_bytes.resize(NOTED_CALLS * NOTED_CALL_BYTES, 0);
+    answer.extend(noted_bytes);
+    answer
+}
+
+fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chained in every_chained_window() {
+        oracle_input.extend(&chained.case_bytes);
+        let mut system = quiet_system();
+        ported_routine(
+            &mut system,
+            &chained.controls,
+            &chained.screen,
+            &chained.dialog,
+        );
+        ported_results.extend(system_answer_of(&chained.screen, &system));
     }
     assert_matches_original(routine, &oracle_input, &ported_results);
 }
@@ -11891,6 +11937,209 @@ fn col_child_draw_title_bar_matches_the_original() {
     assert_drawn_as_the_original("ColChild_DrawTitleBar", &cases, draw_title_bar_case);
 }
 
+/// Matches `draw_ColChild_OnSize` in `oracle/groups/window_system.c`.
+const WINDOWS_PLACED_FOR_SIZE_CASES: [i16; 3] = [5, 1, 9];
+const PARENT_OF_SIZED_WINDOW: (i16, i16) = (600, 400);
+
+/// The parts of a child window whose event is handled, set up as `handle_sized_child_event`
+/// in the oracle does.
+struct SizedChild {
+    port: Port,
+    child: ChildWindow,
+    title_button: Control,
+    title: [u8; TITLE_BYTES_OF_A_CHILD],
+}
+
+fn handle_sized_child_event(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    handle_event: impl FnOnce(&mut Game, &mut NotingSystem, &mut SizedChild),
+) -> ([i16; 2], Vec<u8>) {
+    let (port, mut child, title) = put_title_bar_case_into(game, system, case);
+    let [.., button_window, kept_flags] = case.numbers;
+    let [.., maximized, kept_under, parent_left, parent_top] = case.more;
+    let (resize, repaint) = if low_byte(kept_flags) != 0 {
+        (RESIZE_HANDLER, REPAINT_HANDLER)
+    } else {
+        (Handler::NONE, Handler::NONE)
+    };
+    child.resize = resize;
+    child.repaint = repaint;
+    child.saves_placement = high_byte(kept_flags) as i8;
+    child.placement_window = kept_under;
+    game.prefs = patterned_prefs();
+    game.prefs.count = WINDOWS_PLACED_FOR_SIZE_CASES.len() as i16;
+    for (entry, placement) in game.prefs.placements.iter_mut().enumerate() {
+        placement.window = WINDOWS_PLACED_FOR_SIZE_CASES
+            .get(entry)
+            .copied()
+            .unwrap_or(UNPLACED_WINDOW + entry as i16);
+    }
+    system.maximized = Some(maximized);
+    system.window_size = Some(square(
+        parent_left,
+        parent_top,
+        PARENT_OF_SIZED_WINDOW.0,
+        PARENT_OF_SIZED_WINDOW.1,
+    ));
+    game.event_window = WINDOW_OF_THE_EVENT;
+    let mut sized = SizedChild {
+        port,
+        child,
+        title_button: Control {
+            system_window: button_window,
+            ..Control::default()
+        },
+        title,
+    };
+    handle_event(game, system, &mut sized);
+    let mut more_answer = Vec::new();
+    extend_with_edges(&mut more_answer, sized.child.rect);
+    extend_with_prefs(&mut more_answer, &game.prefs);
+    (NO_NUMBERS, more_answer)
+}
+
+/// The cases of a child window's size change: ports of each width and height, a title bar
+/// and frame of tiles and of none; the window with routines for a new size and to paint
+/// itself and without; its placement found first, second or third, or not found, and kept
+/// or not; the window an icon, maximized, neither, or both; parents in different places.
+/// The system's answer for a text's length is also its answer for the window being an
+/// icon.
+fn sized_child_cases() -> Vec<DrawnCase> {
+    const WIDTHS: [i16; 4] = [640, 333, 0, -41];
+    const HEIGHTS: [i16; 3] = [0, 200, -5];
+    const KEPT_UNDER: [i16; 4] = [5, 1, 9, 4];
+
+    let mut dice = Dice(0x51ce);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in WIDTHS {
+            for height in HEIGHTS {
+                for kept_under in KEPT_UNDER {
+                    for has_handlers in [0, 1] {
+                        let is_kept = dice.pick(&[0, 1, 0xff]);
+                        let tile_width = dice.pick(&[32, 50, 300]);
+                        let tile_height = dice.pick(&[32, 60, 481]);
+                        let title = dice.pick(&[0, 1, 2]);
+                        let size_code = dice.pick(&[0, 1, 2, -1]);
+                        cases.push(DrawnCase {
+                            port_width,
+                            numbers: [
+                                height,
+                                tile_width,
+                                tile_height,
+                                title,
+                                size_code,
+                                byte_pair(has_handlers, is_kept),
+                            ],
+                            more: [
+                                0,
+                                0,
+                                640,
+                                480,
+                                1,
+                                1,
+                                dice.pick(&[0, 1, -1]),
+                                kept_under,
+                                dice.pick(&[0, 20, -30]),
+                                dice.pick(&[0, 9, -4]),
+                            ],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+fn draw_on_size_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let size_code = case.numbers[4];
+    handle_sized_child_event(case, game, system, |game, system, sized| {
+        col_child_on_size(
+            game,
+            system,
+            &sized.port,
+            &case.screen(),
+            &mut sized.child,
+            &sized.title,
+            size_code,
+        );
+    })
+}
+
+#[test]
+fn col_child_on_size_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_OnSize",
+        &sized_child_cases(),
+        draw_on_size_case,
+    );
+}
+
+#[test]
+fn col_child_draw_all_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DrawAll",
+        &sized_child_cases(),
+        |case, game, system| {
+            handle_sized_child_event(case, game, system, |game, system, sized| {
+                col_child_draw_all(
+                    game,
+                    system,
+                    &sized.port,
+                    &case.screen(),
+                    &mut sized.child,
+                    &sized.title_button,
+                    &sized.title,
+                );
+            })
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_DrawAll reads the window whose event is handled")]
+fn col_child_draw_all_refuses_to_run_with_no_event_handled() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut system = case.system();
+    let (port, mut child, title) = put_title_bar_case_into(&mut game, &mut system, &case);
+    col_child_draw_all(
+        &mut game,
+        &mut system,
+        &port,
+        &case.screen(),
+        &mut child,
+        &Control::default(),
+        &title,
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_OnSize reads the window whose event is handled")]
+fn col_child_on_size_refuses_to_run_with_no_event_handled() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut system = case.system();
+    let (port, mut child, title) = put_title_bar_case_into(&mut game, &mut system, &case);
+    col_child_on_size(
+        &mut game,
+        &mut system,
+        &port,
+        &case.screen(),
+        &mut child,
+        &title,
+        0,
+    );
+}
+
 #[test]
 #[should_panic(expected = "ColChild_DrawTitleBar divides a length of 640 by a tile of 0")]
 fn a_title_bar_of_tiles_without_width_is_refused() {
@@ -12903,6 +13152,91 @@ fn a_caption_past_the_title_buffer_is_refused() {
     win_set_caption_1048_d48b(&game, &mut system, window, &[b'A'; TITLE_BYTES_OF_A_CHILD]);
 }
 
+/// A unit on the docks: the drawn case sets the unit up as for `PieceDraw`, and the rest
+/// follows it.
+struct LandUnitCase {
+    drawn: DrawnCase,
+    unit_number: i16,
+    row_x: i16,
+    outline: i16,
+    nation: u8,
+    first_goods: u8,
+}
+
+impl DrawnCaseWithMore for LandUnitCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        [
+            self.unit_number,
+            self.row_x,
+            self.outline,
+            byte_pair(i16::from(self.nation), i16::from(self.first_goods)),
+        ]
+        .iter()
+        .flat_map(|number| number.to_le_bytes())
+        .collect()
+    }
+}
+
+fn draw_land_unit_case(
+    case: &LandUnitCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::unit::CARGO_OFFSET;
+
+    put_piece_case_into(game, system, &case.drawn);
+    game.units.records[0].0[CARGO_OFFSET] = case.first_goods;
+    let window = EuropeWindow {
+        nation: i16::from(case.nation),
+    };
+    let view = EuropeView {
+        port: &case.drawn.port(),
+        frame: &case.drawn.frame().rect,
+        window: &window,
+    };
+    let mut unit_number = case.unit_number;
+    europe_win_draw_land_unit(
+        game,
+        system,
+        &view,
+        0,
+        case.row_x,
+        &mut unit_number,
+        case.outline,
+    );
+    ([unit_number, 0], Vec::new())
+}
+
+/// Unit numbers reach both rows and past the last, and the number before the first;
+/// units are ships and others, with cargo and without; outlines are drawn and not; the
+/// windows' left and top edges differ, so the goods' misplaced top shows.
+#[test]
+fn europe_win_draw_land_unit_matches_the_original() {
+    let mut dice = Dice(0x1a4d);
+    let cases: Vec<LandUnitCase> = piece_cases()
+        .iter()
+        .map(|drawn| {
+            let mut numbers = drawn.numbers;
+            let kind = dice.pick(&[0, 4, 12, 13, 15, 18, 19]);
+            numbers[0] = byte_pair(kind, high_byte(numbers[0]));
+            numbers[4] = byte_pair(dice.pick(&[0, 1, 2, 6]), high_byte(numbers[4]));
+            LandUnitCase {
+                drawn: DrawnCase { numbers, ..*drawn },
+                unit_number: dice.pick(&[-1, 0, 1, 2, 3, 4, 7, 8, 9, 20]),
+                row_x: dice.pick(&[0, 40, 200, -3]),
+                outline: dice.pick(&[-1, 0, 7, -0x8000]),
+                nation: dice.roll(4) as u8,
+                first_goods: dice.pick(&[0, 0x21, 0x0f, 0xf3]),
+            }
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("EuropeWin_DrawLandUnit", &cases, draw_land_unit_case);
+}
+
 /// A unit of a row of ships: the drawn case sets the unit up as for `PieceDraw`, and the
 /// rest follows it.
 struct TransitUnitCase {
@@ -13003,4 +13337,363 @@ fn europe_win_draw_transit_unit_matches_the_original() {
         &cases,
         draw_transit_unit_case,
     );
+}
+
+/// The mouse on the map window: where it is, and what the map, the game and the system
+/// are like.
+#[derive(Clone, Copy)]
+struct MapMouse {
+    point: (i16, i16),
+    map_area: Rect,
+    zoom: i16,
+    first_square: (i16, i16),
+    view_mode: i16,
+    selected_unit: i16,
+    unit_square: (u8, u8),
+    menu_handle: i16,
+    is_button_down: bool,
+    pointer: MapPointer,
+    pointer_state: i16,
+    is_press_on_selected_unit: bool,
+    is_busy: bool,
+    is_event_handled: bool,
+}
+
+/// The handle of the first of the game's pointers in `oracle/groups/window_system.c`.
+const FIRST_POINTER_HANDLE: i16 = 0x3c0;
+
+impl MapMouse {
+    fn case_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for number in [
+            self.point.0,
+            self.point.1,
+            self.map_area.left,
+            self.map_area.top,
+            self.map_area.right,
+            self.map_area.bottom,
+            self.zoom,
+            self.first_square.0,
+            self.first_square.1,
+            self.view_mode,
+            self.selected_unit,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend([self.unit_square.0, self.unit_square.1]);
+        for number in [
+            self.menu_handle,
+            i16::from(self.is_button_down),
+            self.pointer.drag,
+            i16::from(self.pointer.is_left_button_held),
+            self.pointer_state,
+            i16::from(self.is_press_on_selected_unit),
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.push(u8::from(self.is_busy));
+        bytes.push(u8::from(self.is_event_handled));
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        game.view.first_column = self.first_square.0;
+        game.view.first_row = self.first_square.1;
+        game.header.set_view_mode(self.view_mode);
+        game.header.set_selected_unit(self.selected_unit);
+        game.units.records[self.selected_unit as usize]
+            .set_position(self.unit_square.0, self.unit_square.1);
+        for (number, cursor) in game.cursors.iter_mut().enumerate() {
+            cursor.handle = FIRST_POINTER_HANDLE + number as i16;
+        }
+        game.map_pointer_state = self.pointer_state;
+        game.is_press_on_selected_unit = self.is_press_on_selected_unit;
+        game.is_map_right_click_handled = self.is_busy;
+        game.is_map_left_press_handled = self.is_busy;
+        game.event_window = if self.is_event_handled {
+            WINDOW_OF_THE_EVENT
+        } else {
+            WindowRef::NONE
+        };
+        game
+    }
+
+    fn system(&self) -> NotingSystem {
+        NotingSystem {
+            answer: u32::from(self.is_button_down),
+            ..quiet_system()
+        }
+    }
+
+    /// The square under the point, and which part of it.
+    fn square(&self) -> PointedSquare {
+        let mut view = Game::blank().view;
+        view.first_column = self.first_square.0;
+        view.first_row = self.first_square.1;
+        map_win_win_pos2_map_pos(
+            &self.map_window(),
+            &view,
+            self.point.0.wrapping_sub(self.map_area.left),
+            self.point.1.wrapping_sub(self.map_area.top),
+        )
+    }
+
+    fn map_window(&self) -> MapWindow {
+        MapWindow {
+            zoom: self.zoom,
+            ..MapWindow::default()
+        }
+    }
+}
+
+type MapMouseRoutine = fn(&mut Game, &mut NotingSystem, &MapClickParts, &mut MapPointer, i16, i16);
+
+const MAP_MOUSE_ROUTINES: [(&str, MapMouseRoutine); 3] = [
+    ("MapWin_RightMouseClick", |game, system, parts, _, x, y| {
+        map_win_right_mouse_click(game, system, parts, x, y)
+    }),
+    ("MapWin_LeftMouseDown", map_win_left_mouse_down),
+    ("MapWin_TrackMouse", map_win_track_mouse),
+];
+
+/// Points on each edge of the map's area and inside it, the middle of a square among them,
+/// and just outside each edge; at three zooms and two first squares; in three view modes;
+/// with the selected unit on the square under the point, a column after it or a row after
+/// it; with a right click or a press already handled or not. Each with the button down or
+/// up, each drag, the button held or not, the pointer shown for the square's part, the
+/// arrow, the one for sending a unit or another, and a press on the selected unit or not.
+/// The cases with no event handled are only for routines that read no window then.
+///
+/// Left out: no unit selected, where the original reads before the unit table (B81) and
+/// the oracle's tables are not laid out as the original's are. That read is checked on its
+/// own.
+fn map_mice(with_no_event_handled: bool) -> Vec<MapMouse> {
+    const MAP_AREA: Rect = Rect {
+        left: 10,
+        top: 32,
+        right: 505,
+        bottom: 410,
+    };
+    const POINTS: [(i16, i16); 10] = [
+        (10, 32),
+        (505, 410),
+        (200, 100),
+        (77, 333),
+        (26, 48),
+        (58, 80),
+        (9, 100),
+        (506, 100),
+        (100, 31),
+        (100, 411),
+    ];
+    const ZOOMS: [i16; 3] = [0, -4, 8];
+    const FIRST_SQUARES: [(i16, i16); 2] = [(0, 0), (17, 140)];
+    const VIEW_MODES: [i16; 3] = [0, 1, -1];
+    const UNIT_OFFSETS: [(i16, i16); 3] = [(0, 0), (1, 0), (0, 1)];
+    const SELECTED_UNITS: [i16; 3] = [0, 7, UNIT_TABLE_CAPACITY as i16 - 1];
+    const MENU_HANDLES: [i16; 2] = [0x31, 0x2c0];
+    const DRAGS: [i16; 4] = [PLAIN_CLICK, SEND_TO_SQUARE, 0, 3];
+    const OTHER_POINTER_STATES: [i16; 4] = [0, 0x80, 0x1f4, 0x1fe];
+    const POINTING_AT_UNIT_PART: i16 = 0x1fe;
+
+    let mut dice = Dice(0x3a91);
+    let mut mice = Vec::new();
+    for point in POINTS {
+        for zoom in ZOOMS {
+            for first_square in FIRST_SQUARES {
+                for view_mode in VIEW_MODES {
+                    for unit_offset in UNIT_OFFSETS {
+                        for is_busy in [false, true] {
+                            let mut mouse = MapMouse {
+                                point,
+                                map_area: MAP_AREA,
+                                zoom,
+                                first_square,
+                                view_mode,
+                                selected_unit: dice.pick(&SELECTED_UNITS),
+                                unit_square: (0, 0),
+                                menu_handle: dice.pick(&MENU_HANDLES),
+                                is_button_down: dice.one_in(2),
+                                pointer: MapPointer {
+                                    drag: dice.pick(&DRAGS),
+                                    is_left_button_held: dice.one_in(2),
+                                },
+                                pointer_state: 0,
+                                is_press_on_selected_unit: dice.one_in(2),
+                                is_busy,
+                                is_event_handled: true,
+                            };
+                            let square = mouse.square();
+                            mouse.unit_square = (
+                                square.column.wrapping_add(unit_offset.0) as u8,
+                                square.row.wrapping_add(unit_offset.1) as u8,
+                            );
+                            mouse.pointer_state = if dice.one_in(3) {
+                                POINTING_AT_UNIT_PART + square.part
+                            } else {
+                                dice.pick(&OTHER_POINTER_STATES)
+                            };
+                            mice.push(mouse);
+                            if with_no_event_handled && view_mode != 1 {
+                                mice.push(MapMouse {
+                                    is_event_handled: false,
+                                    ..mouse
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mice
+}
+
+fn move_mouse(
+    routine: MapMouseRoutine,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    chained: &ChainedWindow,
+    mouse: &MapMouse,
+) -> MapPointer {
+    let mut pointer = mouse.pointer;
+    let parts = MapClickParts {
+        map_area: &mouse.map_area,
+        map_window: &mouse.map_window(),
+        controls: &chained.controls,
+        screen: &chained.screen,
+        dialog: &chained.dialog,
+        menu_owner: &Menu {
+            handle: mouse.menu_handle,
+        },
+    };
+    routine(
+        game,
+        system,
+        &parts,
+        &mut pointer,
+        mouse.point.0,
+        mouse.point.1,
+    );
+    pointer
+}
+
+/// Every few chains of controls are enough for the window the map's routines give the
+/// keyboard to.
+const CHAINED_WINDOW_STEP: usize = 7;
+
+#[test]
+fn each_routine_of_the_mouse_on_the_map_matches_the_original() {
+    let chained_windows = every_chained_window();
+    for (routine, ported_routine) in MAP_MOUSE_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        let mut windows = chained_windows.iter().step_by(CHAINED_WINDOW_STEP).cycle();
+        for mouse in map_mice(routine == "MapWin_TrackMouse") {
+            let chained = windows.next().expect("the windows are cycled");
+            oracle_input.extend(&chained.case_bytes);
+            oracle_input.extend(mouse.case_bytes());
+            let mut game = mouse.game();
+            let mut system = mouse.system();
+            let pointer = move_mouse(ported_routine, &mut game, &mut system, chained, &mouse);
+            ported_results.extend(system_answer_of(&chained.screen, &system));
+            for number in [
+                i16::from(game.is_map_right_click_handled),
+                i16::from(game.is_map_left_press_handled),
+                pointer.drag,
+                i16::from(pointer.is_left_button_held),
+                game.map_pointer_state,
+                i16::from(game.is_press_on_selected_unit),
+            ] {
+                ported_results.extend(number.to_le_bytes());
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+fn mouse_with_no_event_handled(view_mode: i16) -> MapMouse {
+    let mouse = map_mice(false)
+        .into_iter()
+        .find(|mouse| mouse.view_mode == view_mode && !mouse.is_busy)
+        .expect("each view mode has cases");
+    MapMouse {
+        is_event_handled: false,
+        ..mouse
+    }
+}
+
+fn move_mouse_with_no_event_handled(routine: MapMouseRoutine, view_mode: i16) {
+    let mouse = mouse_with_no_event_handled(view_mode);
+    let chained = &every_chained_window()[0];
+    move_mouse(
+        routine,
+        &mut mouse.game(),
+        &mut mouse.system(),
+        chained,
+        &mouse,
+    );
+}
+
+#[test]
+#[should_panic(expected = "MapWin_RightMouseClick reads the window whose event is handled")]
+fn map_win_right_mouse_click_refuses_to_run_with_no_event_handled() {
+    move_mouse_with_no_event_handled(MAP_MOUSE_ROUTINES[0].1, 0);
+}
+
+#[test]
+#[should_panic(expected = "MapWin_LeftMouseDown reads the window whose event is handled")]
+fn map_win_left_mouse_down_refuses_to_run_with_no_event_handled() {
+    move_mouse_with_no_event_handled(map_win_left_mouse_down, 0);
+}
+
+#[test]
+#[should_panic(expected = "MapWin_TrackMouse reads the window whose event is handled")]
+fn map_win_track_mouse_refuses_to_look_over_the_map_with_no_event_handled() {
+    move_mouse_with_no_event_handled(map_win_track_mouse, 1);
+}
+
+/// B81: with no unit selected, the square of the record before the unit table is that of
+/// the last colony's stock of cigars, low byte first.
+#[test]
+fn a_press_with_no_unit_selected_reads_the_last_colonys_cigars_as_the_units_square() {
+    const LAST_COLONY_CIGARS: usize = STOCK_OFFSET + 2 * 10;
+
+    let mouse = map_mice(false)
+        .into_iter()
+        .find(|mouse| in_rect(&mouse.map_area, mouse.point.0, mouse.point.1) && !mouse.is_busy)
+        .expect("some points are on the map");
+    let square = mouse.square();
+    let chained = &every_chained_window()[0];
+    for (cigars, is_on_square) in [
+        ([square.column as u8, square.row as u8], true),
+        (
+            [square.column as u8, square.row.wrapping_add(1) as u8],
+            false,
+        ),
+        (
+            [square.column.wrapping_add(1) as u8, square.row as u8],
+            false,
+        ),
+    ] {
+        let mut game = mouse.game();
+        game.header.set_selected_unit(-1);
+        let last_colony = game
+            .colonies
+            .last_mut()
+            .expect("the colonies' table is not empty");
+        last_colony.0[LAST_COLONY_CIGARS..LAST_COLONY_CIGARS + 2].copy_from_slice(&cigars);
+        move_mouse(
+            map_win_left_mouse_down,
+            &mut game,
+            &mut mouse.system(),
+            chained,
+            &mouse,
+        );
+        assert_eq!(
+            game.is_press_on_selected_unit, is_on_square,
+            "cigars {cigars:?}"
+        );
+    }
 }

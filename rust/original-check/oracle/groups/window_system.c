@@ -1126,6 +1126,104 @@ HANDLER_RUNNER(call_repaint_handler, &child_window)
 HANDLER_RUNNER(call_handler_slot_1894, &child_window, handler_given.number)
 HANDLER_RUNNER(GameWin_Redraw, THE_CHILD_AS_GAME_WINDOW)
 
+/* The mouse on the map window: the map window, its event handled, with the dialog window
+ * and chain of controls of a focus case. The game's pointers have handles
+ * FIRST_POINTER_HANDLE onwards.
+ * case:   a focus case; then the point; the four edges of the map's area; how far the map
+ *         is zoomed; the first column and row it shows; the view mode; the selected unit
+ *         (16-bit each); the selected unit's column and row (one byte each); the handle of
+ *         the game's menus; what the system answers for the left button being down; the
+ *         window's drag and whether its left button is held; which pointer the map shows;
+ *         whether the left button was pressed on the selected unit (16-bit each); whether
+ *         a right click and a press of the left button are being handled, and whether an
+ *         event is being handled (one byte each).
+ * answer: as for a system case; then whether a right click and a press of the left button
+ *         are being handled, the window's drag and whether its left button is held, which
+ *         pointer the map shows and whether the left button was pressed on the selected
+ *         unit (16-bit each). */
+#define FIRST_POINTER_HANDLE 0x3c0
+__attribute__((weak)) CursorClass g_cursors[0xf];
+struct map_mouse_case {
+    i16 point[2];
+    i16 area[4];
+    i16 zoom;
+    i16 first_square[2];
+    i16 view_mode;
+    i16 selected_unit;
+    unsigned char unit_square[2];
+    i16 menu_handle;
+    i16 button_down;
+    i16 drag;
+    i16 lbutton_held;
+    i16 cursor_state;
+    i16 press_on_unit;
+    unsigned char busy;
+    unsigned char event_handled;
+} __attribute__((packed));
+
+static struct map_mouse_case mouse;
+
+static int read_map_mouse_case(void)
+{
+    DialogWin *dialog = (DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+    int pointer;
+
+    if (!read_focus_case() || !read_exactly(&mouse, sizeof mouse))
+        return 0;
+    fill_with_pattern(&map_window, sizeof map_window, 44);
+    *dialog = window_object;
+    map_window.zoom = mouse.zoom;
+    map_window.drag = mouse.drag;
+    map_window.lbutton_held = mouse.lbutton_held;
+    child_window.rect.left = mouse.area[0];
+    child_window.rect.top = mouse.area[1];
+    child_window.rect.right = mouse.area[2];
+    child_window.rect.bottom = mouse.area[3];
+    g_view_x0 = mouse.first_square[0];
+    g_view_y0 = mouse.first_square[1];
+    g_view_w = VIEW_WITHOUT_LIMIT;
+    g_view_h = VIEW_WITHOUT_LIMIT;
+    g_game.view_mode = mouse.view_mode;
+    g_game.selected_unit = mouse.selected_unit;
+    g_units[mouse.selected_unit].x = mouse.unit_square[0];
+    g_units[mouse.selected_unit].y = mouse.unit_square[1];
+    g_menu_owner.hmenu = mouse.menu_handle;
+    given.system_answer = mouse.button_down;
+    g_cursor_state = mouse.cursor_state;
+    g_press_on_unit = mouse.press_on_unit;
+    for (pointer = 0; pointer < (int)(sizeof g_cursors / sizeof g_cursors[0]); pointer++)
+        ((i16 *)&g_cursors[pointer])[0] = FIRST_POINTER_HANDLE + pointer;
+    g_map_click_busy = mouse.busy;
+    g_map_ldown_busy = mouse.busy;
+    g_current_window = mouse.event_handled ? dialog : 0;
+    return 1;
+}
+
+static void write_map_mouse_answer(void)
+{
+    g_current_window = 0;
+    window_object = *(DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+    write_system_answer(0);
+    write_i16(g_map_click_busy);
+    write_i16(g_map_ldown_busy);
+    write_i16(map_window.drag);
+    write_i16(map_window.lbutton_held);
+    write_i16(g_cursor_state);
+    write_i16(g_press_on_unit);
+}
+
+#define MAP_MOUSE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_map_mouse_case()) { \
+            routine(mouse.point[0], mouse.point[1]); \
+            write_map_mouse_answer(); \
+        } \
+    }
+MAP_MOUSE_RUNNER(MapWin_RightMouseClick)
+MAP_MOUSE_RUNNER(MapWin_LeftMouseDown)
+MAP_MOUSE_RUNNER(MapWin_TrackMouse)
+
 /* The two calls on Windows that MapWin_ShowMap makes, which only work on the area they
  * are given, as Windows does them. */
 __attribute__((weak)) void SetRect(RECT *area, int left, int top, int right, int bottom)
@@ -5761,6 +5859,66 @@ static void run_ColChild_DrawTitleBar_cases(void)
     run_drawn_cases(draw_ColChild_DrawTitleBar);
 }
 
+/* ColChild_OnSize: as ColChild_DrawTitleBar, with the window's event handled and the
+ * preferences as for the placement cases, three placements in use, for windows 5, 1 and 9.
+ * numbers: as for ColChild_DrawTitleBar; then the size code, which is also the window of
+ *          the title button; whether the window has routines for a new size and to paint
+ *          itself (low byte) and whether its placement is kept (high byte, signed).
+ * more: as for ColChild_DrawTitleBar; then what the system answers for the window being
+ *       maximized; the number the window's placement is kept under; the left and top of
+ *       the window in its parent, which is 600 wide and 400 high.
+ * answer's bytes first: the four edges of the window's client area, then the preferences'
+ *       bytes afterwards. ColChild_DrawAll: the same. */
+#define PLACED_FOR_SIZE_CASES 3
+static const i16 WINDOWS_PLACED_FOR_SIZE_CASES[PLACED_FOR_SIZE_CASES] = { 5, 1, 9 };
+
+static void handle_sized_child_event(void (*handle_event)(void))
+{
+    ColChild *child = (ColChild *)drawn_window;
+    int entry;
+
+    ((GRPort *)drawn_window)->h = drawn.numbers[0];
+    child->tile_w = drawn.numbers[1];
+    child->tile_h = drawn.numbers[2];
+    __builtin_memset(child->title, 0, sizeof child->title);
+    __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);
+    for (entry = 0; entry < 4; entry++)
+        given.desktop[entry] = drawn.more[entry];
+    given.pair[0] = drawn.more[4];
+    given.pair[1] = drawn.more[5];
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    ((DlgControl *)child->btn)->hwnd = drawn.numbers[4];
+    child->resize = low_byte(drawn.numbers[5]) ? (void *)take_new_size : 0;
+    child->repaint = low_byte(drawn.numbers[5]) ? (void *)paint_again : 0;
+    child->save_flag = (signed char)high_byte(drawn.numbers[5]);
+    child->which = drawn.more[7];
+    fill_with_pattern(&g_prefs_root, sizeof g_prefs_root, PREFS_SALT);
+    g_prefs_root.count = PLACED_FOR_SIZE_CASES;
+    for (entry = 0; entry < MOST_PLACEMENTS; entry++)
+        g_prefs_root.windows[entry].id = entry < PLACED_FOR_SIZE_CASES
+                                             ? WINDOWS_PLACED_FOR_SIZE_CASES[entry]
+                                             : UNPLACED_WINDOW + entry;
+    maximized_differs = 1;
+    maximized_answer = drawn.more[6];
+    window_size_differs = 1;
+    window_size_answer[0] = drawn.more[8];
+    window_size_answer[1] = drawn.more[9];
+    window_size_answer[2] = drawn.more[8] + 600;
+    window_size_answer[3] = drawn.more[9] + 400;
+    g_current_window = drawn_window + PORT_DIALOG_BASE;
+    handle_event();
+    g_current_window = 0;
+    maximized_differs = 0;
+    window_size_differs = 0;
+    write_exactly(&child->rect, sizeof child->rect);
+    write_exactly(&g_prefs_root, sizeof g_prefs_root);
+}
+static void size_the_child(void) { ColChild_OnSize(drawn.numbers[4]); }
+static void draw_ColChild_OnSize(void) { handle_sized_child_event(size_the_child); }
+static void draw_ColChild_DrawAll(void) { handle_sized_child_event(ColChild_DrawAll); }
+static void run_ColChild_OnSize_cases(void) { run_drawn_cases(draw_ColChild_OnSize); }
+static void run_ColChild_DrawAll_cases(void) { run_drawn_cases(draw_ColChild_DrawAll); }
+
 /* ColChild_DrawNonClient: as ColChild_DrawTitleBar; the client area is the case's inside. */
 static void draw_ColChild_DrawNonClient(void)
 {
@@ -6216,6 +6374,34 @@ static void run_EuropeWin_DrawTransitUnit_cases(void)
 {
     run_drawn_cases(draw_EuropeWin_DrawTransitUnit);
 }
+
+/* EuropeWin_DrawLandUnit
+ * The unit drawn is set up as for PieceDraw; the window's client area is the case's inside.
+ * Then come: the unit's number on the docks; where the rows start; the outline colour; the
+ * power whose Europe the screen shows | the goods in the unit's first hold<<8.
+ * answer: the unit's number on the docks after it is counted */
+struct land_unit_case {
+    i16 unit_number;
+    i16 row_x;
+    i16 outline;
+    i16 nation_and_goods;
+};
+
+static void draw_EuropeWin_DrawLandUnit(void)
+{
+    struct land_unit_case land;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    int unit_number;
+
+    read_exactly(&land, sizeof land);
+    put_piece_case();
+    g_units[0].cargo[0] = (unsigned char)high_byte(land.nation_and_goods);
+    *shown_nation = low_byte(land.nation_and_goods);
+    unit_number = land.unit_number;
+    EuropeWin_DrawLandUnit((void *)drawn_window, 0, land.row_x, &unit_number, land.outline);
+    drawn_result = (i16)unit_number;
+}
+static void run_EuropeWin_DrawLandUnit_cases(void) { run_drawn_cases(draw_EuropeWin_DrawLandUnit); }
 
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
@@ -7022,6 +7208,9 @@ const struct oracle_runner window_system_runners[] = {
     { "menu_insert_auto", run_menu_insert_auto_cases },
     { "track_popup_submenu", run_track_popup_submenu_cases },
     { "track_popup_submenu_1038_e2b5", run_track_popup_submenu_1038_e2b5_cases },
+    { "MapWin_RightMouseClick", run_MapWin_RightMouseClick_cases },
+    { "MapWin_LeftMouseDown", run_MapWin_LeftMouseDown_cases },
+    { "MapWin_TrackMouse", run_MapWin_TrackMouse_cases },
     { "win_set_cursor_1060_6275", run_win_set_cursor_1060_6275_cases },
     { "win_select_palette_1060_b07f", run_win_select_palette_1060_b07f_cases },
     { "MSSetEBLimit", run_MSSetEBLimit_cases },
@@ -7145,6 +7334,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawColoniesRegion", run_DrawColoniesRegion_cases },
     { "draw_colonies_view", run_draw_colonies_view_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
+    { "EuropeWin_DrawLandUnit", run_EuropeWin_DrawLandUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
@@ -7155,6 +7345,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_ResizeCWin", run_ColChild_ResizeCWin_cases },
     { "ColChild_MinButton", run_ColChild_MinButton_cases },
     { "ColChild_OnMove", run_ColChild_OnMove_cases },
+    { "ColChild_OnSize", run_ColChild_OnSize_cases },
+    { "ColChild_DrawAll", run_ColChild_DrawAll_cases },
     { "MainWin_OnMove", run_MainWin_OnMove_cases },
     { "MainWin_OnSize", run_MainWin_OnSize_cases },
     { "GamePrefs_Default", run_GamePrefs_Default_cases },
