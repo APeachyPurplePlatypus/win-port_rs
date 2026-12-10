@@ -96,6 +96,7 @@ use colonization_rules::screen_windows::{
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::text::TextPool;
+use colonization_rules::title_bar::col_child_draw_title_bar;
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
 use colonization_rules::window_object::{
@@ -230,6 +231,7 @@ enum SystemCall {
     CopySpriteOnto,
     ChangeSpriteColor,
     SetHotSpot,
+    GetClip,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -878,6 +880,12 @@ impl Drawing for NotingSystem {
         let noted = self.note(SystemCall::SetHotSpot, WindowRef::NONE);
         noted.numbers = [x, y, 0];
         noted.long_number = sprite.bounds.left as u32;
+    }
+
+    /// Matches the oracle's stand-in: the clip is the desktop.
+    fn clip(&mut self, port: &Port) -> Rect {
+        self.note(SystemCall::GetClip, port.window);
+        self.desktop
     }
 
     fn set_text_color(&mut self, color: u8) {
@@ -5765,6 +5773,7 @@ impl DrawnCase {
             info_large: font_with(self.font_handle + 4),
             tiny: font_with(self.font_handle + 5),
             report_small: font_with(self.font_handle + 6),
+            title: font_with(self.font_handle + 7),
         };
         game.draw_color = self.fill_color as u8;
         for (number, picture) in game.icon_sprites.iter_mut().enumerate() {
@@ -11016,4 +11025,89 @@ fn orders_past_the_letters_are_refused() {
     let mut game = case.game();
     let mut system = case.system();
     draw_piece_case(&case, &mut game, &mut system);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const TITLE_BAR_TITLES: [&[u8]; 3] = [b"", b"Map", b"Colony of Jamestown"];
+const TITLE_BYTES_OF_A_CHILD: usize = 0x80;
+
+fn draw_title_bar_case(case: &DrawnCase, game: &mut Game, system: &mut NotingSystem) -> [i16; 2] {
+    let [height, tile_width, tile_height, title_choice, ..] = case.numbers;
+    let port = Port {
+        height,
+        ..case.port()
+    };
+    let child = ChildWindow {
+        tile_width,
+        tile_height,
+        ..ChildWindow::default()
+    };
+    let mut title = [0; TITLE_BYTES_OF_A_CHILD];
+    let chosen = TITLE_BAR_TITLES[title_choice as usize];
+    title[..chosen.len()].copy_from_slice(chosen);
+    let [left, top, right, bottom, scale_numerator, scale_denominator, ..] = case.more;
+    system.desktop = Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    system.pair = (scale_numerator, scale_denominator);
+    let mut background_tile = [Sprite::EMPTY];
+    number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
+    game.background_tile = background_tile[0];
+    col_child_draw_title_bar(game, system, &port, &case.screen(), &child, &title);
+    NO_NUMBERS
+}
+
+/// Widths and tiles are chosen so no bar is more than about seventy tiles across, the most
+/// the comparison takes in calls.
+#[test]
+fn col_child_draw_title_bar_matches_the_original() {
+    const WIDTHS: [i16; 6] = [640, 333, 0, 64, -40, -41];
+    const HEIGHTS: [i16; 4] = [0, 1, 200, -5];
+    const TILE_WIDTHS: [i16; 6] = [10, 16, 32, 300, 700, -16];
+    const TILE_HEIGHTS: [i16; 4] = [0, 15, 16, -3];
+
+    let mut dice = Dice(0x7b1e);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in WIDTHS {
+            for height in HEIGHTS {
+                for tile_width in TILE_WIDTHS {
+                    for title in 0..TITLE_BAR_TITLES.len() as i16 {
+                        let tile_height = dice.pick(&TILE_HEIGHTS);
+                        let clip = [
+                            dice.pick(&[0, 2, -7]),
+                            dice.pick(&[0, 2, 30]),
+                            dice.pick(&[640, 100, 0]),
+                            dice.pick(&[480, 30, -1]),
+                        ];
+                        let scale = dice.pick(&[(1, 1), (3, 4), (7, 8)]);
+                        cases.push(DrawnCase {
+                            port_width,
+                            numbers: [height, tile_width, tile_height, title, 0, 0],
+                            more: [
+                                clip[0], clip[1], clip[2], clip[3], scale.0, scale.1, 0, 0, 0, 0,
+                            ],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColChild_DrawTitleBar", &cases, draw_title_bar_case);
+}
+
+#[test]
+#[should_panic(expected = "ColChild_DrawTitleBar divides the bar's width 640 by a tile width of 0")]
+fn a_title_bar_of_tiles_without_width_is_refused() {
+    let case = DrawnCase {
+        numbers: [1, 0, 16, 1, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    let mut system = case.system();
+    draw_title_bar_case(&case, &mut game, &mut system);
 }

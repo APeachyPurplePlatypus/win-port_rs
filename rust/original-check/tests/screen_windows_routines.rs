@@ -213,6 +213,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here sets a picture's hot spot");
     }
 
+    fn clip(&mut self, _: &Port) -> Rect {
+        panic!("no routine checked here asks a drawing port's clip");
+    }
+
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
         panic!("no routine checked here copies onto a window");
     }

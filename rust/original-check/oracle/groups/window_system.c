@@ -125,6 +125,7 @@ enum system_call {
     COPY_SPRITE_ONTO,
     CHANGE_SPRITE_COLOR,
     SET_HOT_SPOT,
+    GET_CLIP,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -3586,6 +3587,7 @@ __attribute__((weak)) Font g_info_font_small;
 __attribute__((weak)) Font g_info_font_large;
 __attribute__((weak)) Font g_font_tiny;
 __attribute__((weak)) Font g_report_font_small;
+__attribute__((weak)) Font g_title_font;
 
 static i16 music_time_known;
 static i16 music_minutes;
@@ -3740,6 +3742,8 @@ static void run_drawn_cases(void (*draw)(void))
         g_font_tiny.height = drawn.font_height;
         g_report_font_small.hfont = drawn.font_handle + 6;
         g_report_font_small.height = drawn.font_height;
+        g_title_font.hfont = drawn.font_handle + 7;
+        g_title_font.height = drawn.font_height;
         g_draw_color = (unsigned char)drawn.fill_color;
         given.system_answer = (far_ref)drawn.text_length;
         width_of_a_letter = drawn.letter_width;
@@ -5412,6 +5416,43 @@ static void run_PieceDraw_noport_cases(void)
     run_drawn_cases(draw_PieceDraw_noport);
 }
 
+/* The system answers the clip of a drawing port with the desktop it is given. */
+__attribute__((weak)) void GRPort_GetClip(GRPort *port, RECT *clip)
+{
+    note_call(GET_CLIP, port->win);
+    clip->left = given.desktop[0];
+    clip->top = given.desktop[1];
+    clip->right = given.desktop[2];
+    clip->bottom = given.desktop[3];
+}
+
+/* ColChild_DrawTitleBar
+ * numbers: the port's height; the window's tile width and height; which title
+ * more: the clip the system answers: left, top, right and bottom; the scale it answers */
+static const char *const TITLE_BAR_TITLES[] = { "", "Map", "Colony of Jamestown" };
+
+static void draw_ColChild_DrawTitleBar(void)
+{
+    ColChild *child = (ColChild *)drawn_window;
+    int edge;
+
+    ((GRPort *)drawn_window)->h = drawn.numbers[0];
+    child->tile_w = drawn.numbers[1];
+    child->tile_h = drawn.numbers[2];
+    __builtin_memset(child->title, 0, sizeof child->title);
+    __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);
+    for (edge = 0; edge < 4; edge++)
+        given.desktop[edge] = drawn.more[edge];
+    given.pair[0] = drawn.more[4];
+    given.pair[1] = drawn.more[5];
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    ColChild_DrawTitleBar(child);
+}
+static void run_ColChild_DrawTitleBar_cases(void)
+{
+    run_drawn_cases(draw_ColChild_DrawTitleBar);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -6229,6 +6270,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonists", run_ColonyWin_DrawColonists_cases },
     { "PieceDraw", run_PieceDraw_cases },
     { "PieceDraw_noport", run_PieceDraw_noport_cases },
+    { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
