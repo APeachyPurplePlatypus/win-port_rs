@@ -5761,6 +5761,60 @@ static void run_ColChild_DrawTitleBar_cases(void)
     run_drawn_cases(draw_ColChild_DrawTitleBar);
 }
 
+/* ColChild_OnSize: as ColChild_DrawTitleBar, with the window's event handled and the
+ * preferences as for the placement cases, three placements in use, for windows 5, 1 and 9.
+ * numbers: as for ColChild_DrawTitleBar; then the size code; whether the window has a
+ *          routine for a new size (low byte) and whether its placement is kept (high byte,
+ *          signed).
+ * more: as for ColChild_DrawTitleBar; then what the system answers for the window being
+ *       maximized; the number the window's placement is kept under; the left and top of
+ *       the window in its parent, which is 600 wide and 400 high.
+ * answer's bytes first: the four edges of the window's client area, then the preferences'
+ *       bytes afterwards. */
+#define PLACED_FOR_SIZE_CASES 3
+static const i16 WINDOWS_PLACED_FOR_SIZE_CASES[PLACED_FOR_SIZE_CASES] = { 5, 1, 9 };
+
+static void draw_ColChild_OnSize(void)
+{
+    ColChild *child = (ColChild *)drawn_window;
+    int entry;
+
+    ((GRPort *)drawn_window)->h = drawn.numbers[0];
+    child->tile_w = drawn.numbers[1];
+    child->tile_h = drawn.numbers[2];
+    __builtin_memset(child->title, 0, sizeof child->title);
+    __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);
+    for (entry = 0; entry < 4; entry++)
+        given.desktop[entry] = drawn.more[entry];
+    given.pair[0] = drawn.more[4];
+    given.pair[1] = drawn.more[5];
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    child->resize = low_byte(drawn.numbers[5]) ? (void *)take_new_size : 0;
+    child->save_flag = (signed char)high_byte(drawn.numbers[5]);
+    child->which = drawn.more[7];
+    fill_with_pattern(&g_prefs_root, sizeof g_prefs_root, PREFS_SALT);
+    g_prefs_root.count = PLACED_FOR_SIZE_CASES;
+    for (entry = 0; entry < MOST_PLACEMENTS; entry++)
+        g_prefs_root.windows[entry].id = entry < PLACED_FOR_SIZE_CASES
+                                             ? WINDOWS_PLACED_FOR_SIZE_CASES[entry]
+                                             : UNPLACED_WINDOW + entry;
+    maximized_differs = 1;
+    maximized_answer = drawn.more[6];
+    window_size_differs = 1;
+    window_size_answer[0] = drawn.more[8];
+    window_size_answer[1] = drawn.more[9];
+    window_size_answer[2] = drawn.more[8] + 600;
+    window_size_answer[3] = drawn.more[9] + 400;
+    g_current_window = drawn_window + PORT_DIALOG_BASE;
+    ColChild_OnSize(drawn.numbers[4]);
+    g_current_window = 0;
+    maximized_differs = 0;
+    window_size_differs = 0;
+    write_exactly(&child->rect, sizeof child->rect);
+    write_exactly(&g_prefs_root, sizeof g_prefs_root);
+}
+static void run_ColChild_OnSize_cases(void) { run_drawn_cases(draw_ColChild_OnSize); }
+
 /* ColChild_DrawNonClient: as ColChild_DrawTitleBar; the client area is the case's inside. */
 static void draw_ColChild_DrawNonClient(void)
 {
@@ -7184,6 +7238,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_ResizeCWin", run_ColChild_ResizeCWin_cases },
     { "ColChild_MinButton", run_ColChild_MinButton_cases },
     { "ColChild_OnMove", run_ColChild_OnMove_cases },
+    { "ColChild_OnSize", run_ColChild_OnSize_cases },
     { "MainWin_OnMove", run_MainWin_OnMove_cases },
     { "MainWin_OnSize", run_MainWin_OnSize_cases },
     { "GamePrefs_Default", run_GamePrefs_Default_cases },

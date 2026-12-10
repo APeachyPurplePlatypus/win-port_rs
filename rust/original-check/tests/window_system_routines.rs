@@ -79,7 +79,7 @@ use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
 use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
-    col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
+    col_child_min_button, col_child_on_move, col_child_on_size, main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
@@ -11890,6 +11890,129 @@ fn col_child_draw_title_bar_matches_the_original() {
         }
     }
     assert_drawn_as_the_original("ColChild_DrawTitleBar", &cases, draw_title_bar_case);
+}
+
+/// Matches `draw_ColChild_OnSize` in `oracle/groups/window_system.c`.
+const WINDOWS_PLACED_FOR_SIZE_CASES: [i16; 3] = [5, 1, 9];
+const PARENT_OF_SIZED_WINDOW: (i16, i16) = (600, 400);
+
+fn draw_on_size_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let (port, mut child, title) = put_title_bar_case_into(game, system, case);
+    let [.., size_code, kept_flags] = case.numbers;
+    let [.., maximized, kept_under, parent_left, parent_top] = case.more;
+    child.resize = if low_byte(kept_flags) != 0 {
+        RESIZE_HANDLER
+    } else {
+        Handler::NONE
+    };
+    child.saves_placement = high_byte(kept_flags) as i8;
+    child.placement_window = kept_under;
+    game.prefs = patterned_prefs();
+    game.prefs.count = WINDOWS_PLACED_FOR_SIZE_CASES.len() as i16;
+    for (entry, placement) in game.prefs.placements.iter_mut().enumerate() {
+        placement.window = WINDOWS_PLACED_FOR_SIZE_CASES
+            .get(entry)
+            .copied()
+            .unwrap_or(UNPLACED_WINDOW + entry as i16);
+    }
+    system.maximized = Some(maximized);
+    system.window_size = Some(square(
+        parent_left,
+        parent_top,
+        PARENT_OF_SIZED_WINDOW.0,
+        PARENT_OF_SIZED_WINDOW.1,
+    ));
+    game.event_window = WINDOW_OF_THE_EVENT;
+    col_child_on_size(
+        game,
+        system,
+        &port,
+        &case.screen(),
+        &mut child,
+        &title,
+        size_code,
+    );
+    let mut more_answer = Vec::new();
+    extend_with_edges(&mut more_answer, child.rect);
+    extend_with_prefs(&mut more_answer, &game.prefs);
+    (NO_NUMBERS, more_answer)
+}
+
+/// Ports of each width and height, a title bar of tiles and of none; the window with a
+/// routine for a new size and without; its placement found first, second or third, or not
+/// found, and kept or not; the window an icon, maximized, neither, or both; parents in
+/// different places. The system's answer for a text's length is also its answer for the
+/// window being an icon.
+#[test]
+fn col_child_on_size_matches_the_original() {
+    const WIDTHS: [i16; 4] = [640, 333, 0, -41];
+    const HEIGHTS: [i16; 3] = [0, 200, -5];
+    const KEPT_UNDER: [i16; 4] = [5, 1, 9, 4];
+
+    let mut dice = Dice(0x51ce);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in WIDTHS {
+            for height in HEIGHTS {
+                for kept_under in KEPT_UNDER {
+                    for has_resize in [0, 1] {
+                        let is_kept = dice.pick(&[0, 1, 0xff]);
+                        let tile_width = dice.pick(&[16, 32, 300]);
+                        let tile_height = dice.pick(&[0, 15, 16]);
+                        let title = dice.pick(&[0, 1, 2]);
+                        let size_code = dice.pick(&[0, 1, 2, -1]);
+                        cases.push(DrawnCase {
+                            port_width,
+                            numbers: [
+                                height,
+                                tile_width,
+                                tile_height,
+                                title,
+                                size_code,
+                                byte_pair(has_resize, is_kept),
+                            ],
+                            more: [
+                                0,
+                                0,
+                                640,
+                                480,
+                                1,
+                                1,
+                                dice.pick(&[0, 1, -1]),
+                                kept_under,
+                                dice.pick(&[0, 20, -30]),
+                                dice.pick(&[0, 9, -4]),
+                            ],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original("ColChild_OnSize", &cases, draw_on_size_case);
+}
+
+#[test]
+#[should_panic(expected = "ColChild_OnSize reads the window whose event is handled")]
+fn col_child_on_size_refuses_to_run_with_no_event_handled() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut system = case.system();
+    let (port, mut child, title) = put_title_bar_case_into(&mut game, &mut system, &case);
+    col_child_on_size(
+        &mut game,
+        &mut system,
+        &port,
+        &case.screen(),
+        &mut child,
+        &title,
+        0,
+    );
 }
 
 #[test]
