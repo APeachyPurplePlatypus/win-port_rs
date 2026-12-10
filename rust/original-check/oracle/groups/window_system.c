@@ -4101,6 +4101,130 @@ static void run_Opening_RefreshUpdatePort_cases(void)
     run_drawn_cases(draw_Opening_RefreshUpdatePort);
 }
 
+/* DrawSpriteSquare, RedrawSpriteSquare
+ * The popup is current. It was drawn on the case's surface and its window is on the case's
+ * window. Its current picture has a neighbour before it, after it, both or neither, which
+ * is the same other picture.
+ * numbers: the popup's answer; the four edges of the current picture's area; whether it
+ *          has a picture before it (1) and after it (2)
+ * more: the system's windows of the popup's HIGHLIGHT_REGIONS regions; the colour of the
+ *       game's text */
+#define HIGHLIGHT_REGIONS 8
+#define PICTURE_BEFORE 1
+#define PICTURE_AFTER 2
+
+extern void DrawSpriteSquare(void);
+extern void RedrawSpriteSquare(void);
+
+static SRegion highlight_regions[HIGHLIGHT_REGIONS];
+static struct oracle_picture highlighted_picture;
+static struct oracle_picture neighbouring_picture;
+static GRPort highlighted_window;
+
+__attribute__((weak)) void InflateRect(RECT *area, int across, int down)
+{
+    area->left -= across;
+    area->right += across;
+    area->top -= down;
+    area->bottom += down;
+}
+
+static void set_up_highlighted_popup(void)
+{
+    int region;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    __builtin_memset(highlight_regions, 0, sizeof highlight_regions);
+    __builtin_memset(&highlighted_picture, 0, sizeof highlighted_picture);
+    popup.port.win = (void *)drawn.surface;
+    highlighted_window.win = (void *)drawn.window;
+    popup.win = &highlighted_window;
+    popup.result = drawn.numbers[0];
+    highlighted_picture.area.left = drawn.numbers[1];
+    highlighted_picture.area.top = drawn.numbers[2];
+    highlighted_picture.area.right = drawn.numbers[3];
+    highlighted_picture.area.bottom = drawn.numbers[4];
+    if (drawn.numbers[5] & PICTURE_BEFORE)
+        highlighted_picture.previous = &neighbouring_picture;
+    if (drawn.numbers[5] & PICTURE_AFTER)
+        highlighted_picture.next = &neighbouring_picture;
+    popup.cur_sprite = (struct PopupSprite *)&highlighted_picture;
+    for (region = 0; region < HIGHLIGHT_REGIONS; region++)
+        highlight_regions[region].hwnd = drawn.more[region];
+    popup.regions = highlight_regions;
+    g_cur_dialog = &popup;
+    g_text_colour = (unsigned char)drawn.more[HIGHLIGHT_REGIONS];
+}
+
+static void draw_DrawSpriteSquare(void)
+{
+    set_up_highlighted_popup();
+    DrawSpriteSquare();
+}
+static void run_DrawSpriteSquare_cases(void) { run_drawn_cases(draw_DrawSpriteSquare); }
+
+/* Popup_DrawDude
+ * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
+ * numbers: whose portrait it is, of the game's figures, the powers and the tribes; where
+ *          the box of text starts, across and down, and how wide it is
+ * more: how wide the window is */
+#define PORTRAIT_PICTURE 0x900
+
+extern void Popup_DrawDude(Popup *popup);
+extern int g_popup_dude;
+extern int g_popup_nation;
+extern int g_popup_tribe;
+
+static void draw_Popup_DrawDude(void)
+{
+    __builtin_memset(&popup, 0, sizeof popup);
+    highlighted_window.win = (void *)drawn.window;
+    popup.win = &highlighted_window;
+    number_pictures(&popup.portrait, 1, PORTRAIT_PICTURE);
+    g_popup_dude = drawn.numbers[0];
+    g_popup_nation = drawn.numbers[1];
+    g_popup_tribe = drawn.numbers[2];
+    popup.box_x = drawn.numbers[3];
+    popup.box_y = drawn.numbers[4];
+    popup.box_w = drawn.numbers[5];
+    popup.win_w = drawn.more[0];
+    Popup_DrawDude(&popup);
+}
+static void run_Popup_DrawDude_cases(void) { run_drawn_cases(draw_Popup_DrawDude); }
+
+/* popup_done
+ * The popup is current, and its window is the window drawn on.
+ * numbers: the popup's flags; whether its window's modal loop runs; the modal window
+ * answer: the popup's flags and whether the loop runs afterwards; before them, the modal
+ *         window afterwards (32-bit) */
+extern void popup_done(void);
+
+static void draw_popup_done(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    far_ref modal_window;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    popup.flags = drawn.numbers[0];
+    popup.win = drawn_window;
+    window->running = drawn.numbers[1];
+    g_modal_win = (EventWin *)(far_ref)(u16)drawn.numbers[2];
+    g_cur_dialog = &popup;
+    popup_done();
+    modal_window = (far_ref)g_modal_win;
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.flags;
+    second_drawn_result = window->running;
+}
+static void run_popup_done_cases(void) { run_drawn_cases(draw_popup_done); }
+
+static void draw_RedrawSpriteSquare(void)
+{
+    set_up_highlighted_popup();
+    RedrawSpriteSquare();
+}
+static void run_RedrawSpriteSquare_cases(void) { run_drawn_cases(draw_RedrawSpriteSquare); }
+
 /* ColonyWin_build_list_add
  * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
  * each building is named by the stored text of its number and each unit type by the one
@@ -5155,6 +5279,10 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
+    { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
+    { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
+    { "Popup_DrawDude", run_Popup_DrawDude_cases },
+    { "popup_done", run_popup_done_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

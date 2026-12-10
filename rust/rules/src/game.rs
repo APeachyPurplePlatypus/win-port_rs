@@ -395,6 +395,13 @@ pub struct Game {
     pub fonts: Fonts,
     /// The colour the windows fill their boxes with.
     pub draw_color: u8,
+    /// The colour the game's text is drawn in.
+    pub text_color: u8,
+    /// Whose portrait the next popup shows: a figure of the game's own, a power or a
+    /// tribe, the first that is not [`NO_PORTRAIT`](crate::popup_portrait::NO_PORTRAIT).
+    pub popup_figure: i16,
+    pub popup_nation: i16,
+    pub popup_tribe: i16,
     /// What each kind of goods is counted as worth to each European power.
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
@@ -604,6 +611,10 @@ impl Game {
             icon_sprites: [Sprite::EMPTY; ICON_SPRITE_COUNT],
             fonts: Fonts::UNLOADED,
             draw_color: 0,
+            text_color: 0,
+            popup_figure: 0,
+            popup_nation: 0,
+            popup_tribe: 0,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),

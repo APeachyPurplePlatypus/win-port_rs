@@ -1,10 +1,13 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
-use crate::drawing::Font;
+use crate::control::Control;
+use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
+use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::WindowSystem;
+use crate::window_ref::{event_win_end_modal, EventWindow};
 use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,11 +56,27 @@ pub struct Popup {
     /// The first of the popup's pictures, whose previous is the last, and the chosen one.
     pub first_picture: Option<usize>,
     pub chosen_picture: Option<usize>,
+    /// The picture the highlight is on.
+    pub current_picture: Option<usize>,
     pub picture_count: i16,
     /// How wide the widest picture is, with its text.
     pub picture_width: i16,
     pub on_click: Handler,
     pub draw_sprite: Handler,
+    /// The popup's window, as a port to draw on.
+    pub window: Port,
+    /// How wide the popup's window is.
+    pub window_width: i16,
+    /// Where in the window the popup's box of text starts, and how wide it is.
+    pub box_left: i16,
+    pub box_top: i16,
+    pub box_width: i16,
+    /// The picture of whoever the popup speaks for.
+    pub portrait: Sprite,
+    /// Where the popup keeps parts of its window, such as what lies under the highlight.
+    pub saved: Port,
+    /// The regions that take clicks on the popup's pictures, in the pictures' order.
+    pub regions: Vec<Control>,
     /// The block the popup keeps its texts and lists in.
     pub arena: Heap,
     pub extra_button_labels: [Option<usize>; EXTRA_BUTTON_LIMIT],
@@ -68,6 +87,8 @@ pub const EXTRA_BUTTON_LIMIT: usize = 3;
 
 /// Set in a popup's flags for one that offers help.
 const HELP_FLAG: i16 = 0x80;
+/// Set in a popup's flags once it has its answer, which ends its wait for one.
+pub const ANSWERED_FLAG: i16 = 0x400;
 
 /// The original's `Popup_help_me`: whether a popup offers help.
 pub fn popup_help_me(popup: &Popup) -> i16 {
@@ -147,6 +168,13 @@ pub fn popup_set_draw_sprite(popup: &mut Popup, handler: Handler) {
 /// The original's `Popup_set_on_click`: names the routine a popup calls when it is clicked.
 pub fn popup_set_on_click(popup: &mut Popup, handler: Handler) {
     popup.on_click = handler;
+}
+
+/// The original's `popup_done`: marks the current popup as answered and ends the modal loop
+/// of its window.
+pub fn popup_done(game: &mut Game, popup: &mut Popup, window: &mut EventWindow) {
+    popup.flags |= ANSWERED_FLAG;
+    event_win_end_modal(game, window);
 }
 
 /// The original's `Popup_set_result`: sets the answer a popup gives.
