@@ -1126,15 +1126,24 @@ HANDLER_RUNNER(call_repaint_handler, &child_window)
 HANDLER_RUNNER(call_handler_slot_1894, &child_window, handler_given.number)
 HANDLER_RUNNER(GameWin_Redraw, THE_CHILD_AS_GAME_WINDOW)
 
-/* MapWin_RightMouseClick: the map window, its event handled, with the dialog window and
- * chain of controls of a focus case.
- * case:   a focus case; then the point clicked; the four edges of the map's area; how far
- *         the map is zoomed; the first column and row it shows; the view mode; the selected
- *         unit (16-bit each); the selected unit's column and row (one byte each); the
- *         handle of the game's menus (16-bit); whether a right click is being handled
- *         (one byte).
- * answer: as for a system case; then whether a right click is being handled (16-bit). */
-struct right_click_case {
+/* The mouse on the map window: the map window, its event handled, with the dialog window
+ * and chain of controls of a focus case. The game's pointers have handles
+ * FIRST_POINTER_HANDLE onwards.
+ * case:   a focus case; then the point; the four edges of the map's area; how far the map
+ *         is zoomed; the first column and row it shows; the view mode; the selected unit
+ *         (16-bit each); the selected unit's column and row (one byte each); the handle of
+ *         the game's menus; what the system answers for the left button being down; the
+ *         window's drag and whether its left button is held; which pointer the map shows;
+ *         whether the left button was pressed on the selected unit (16-bit each); whether
+ *         a right click and a press of the left button are being handled, and whether an
+ *         event is being handled (one byte each).
+ * answer: as for a system case; then whether a right click and a press of the left button
+ *         are being handled, the window's drag and whether its left button is held, which
+ *         pointer the map shows and whether the left button was pressed on the selected
+ *         unit (16-bit each). */
+#define FIRST_POINTER_HANDLE 0x3c0
+__attribute__((weak)) CursorClass g_cursors[0xf];
+struct map_mouse_case {
     i16 point[2];
     i16 area[4];
     i16 zoom;
@@ -1143,40 +1152,77 @@ struct right_click_case {
     i16 selected_unit;
     unsigned char unit_square[2];
     i16 menu_handle;
+    i16 button_down;
+    i16 drag;
+    i16 lbutton_held;
+    i16 cursor_state;
+    i16 press_on_unit;
     unsigned char busy;
+    unsigned char event_handled;
 } __attribute__((packed));
 
-static void run_MapWin_RightMouseClick_cases(void)
+static struct map_mouse_case mouse;
+
+static int read_map_mouse_case(void)
 {
     DialogWin *dialog = (DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
-    struct right_click_case click;
+    int pointer;
 
-    while (read_focus_case() && read_exactly(&click, sizeof click)) {
-        fill_with_pattern(&map_window, sizeof map_window, 44);
-        *dialog = window_object;
-        map_window.zoom = click.zoom;
-        child_window.rect.left = click.area[0];
-        child_window.rect.top = click.area[1];
-        child_window.rect.right = click.area[2];
-        child_window.rect.bottom = click.area[3];
-        g_view_x0 = click.first_square[0];
-        g_view_y0 = click.first_square[1];
-        g_view_w = VIEW_WITHOUT_LIMIT;
-        g_view_h = VIEW_WITHOUT_LIMIT;
-        g_game.view_mode = click.view_mode;
-        g_game.selected_unit = click.selected_unit;
-        g_units[click.selected_unit].x = click.unit_square[0];
-        g_units[click.selected_unit].y = click.unit_square[1];
-        g_menu_owner.hmenu = click.menu_handle;
-        g_map_click_busy = click.busy;
-        g_current_window = dialog;
-        MapWin_RightMouseClick(click.point[0], click.point[1]);
-        g_current_window = 0;
-        window_object = *dialog;
-        write_system_answer(0);
-        write_i16(g_map_click_busy);
-    }
+    if (!read_focus_case() || !read_exactly(&mouse, sizeof mouse))
+        return 0;
+    fill_with_pattern(&map_window, sizeof map_window, 44);
+    *dialog = window_object;
+    map_window.zoom = mouse.zoom;
+    map_window.drag = mouse.drag;
+    map_window.lbutton_held = mouse.lbutton_held;
+    child_window.rect.left = mouse.area[0];
+    child_window.rect.top = mouse.area[1];
+    child_window.rect.right = mouse.area[2];
+    child_window.rect.bottom = mouse.area[3];
+    g_view_x0 = mouse.first_square[0];
+    g_view_y0 = mouse.first_square[1];
+    g_view_w = VIEW_WITHOUT_LIMIT;
+    g_view_h = VIEW_WITHOUT_LIMIT;
+    g_game.view_mode = mouse.view_mode;
+    g_game.selected_unit = mouse.selected_unit;
+    g_units[mouse.selected_unit].x = mouse.unit_square[0];
+    g_units[mouse.selected_unit].y = mouse.unit_square[1];
+    g_menu_owner.hmenu = mouse.menu_handle;
+    given.system_answer = mouse.button_down;
+    g_cursor_state = mouse.cursor_state;
+    g_press_on_unit = mouse.press_on_unit;
+    for (pointer = 0; pointer < (int)(sizeof g_cursors / sizeof g_cursors[0]); pointer++)
+        ((i16 *)&g_cursors[pointer])[0] = FIRST_POINTER_HANDLE + pointer;
+    g_map_click_busy = mouse.busy;
+    g_map_ldown_busy = mouse.busy;
+    g_current_window = mouse.event_handled ? dialog : 0;
+    return 1;
 }
+
+static void write_map_mouse_answer(void)
+{
+    g_current_window = 0;
+    window_object = *(DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+    write_system_answer(0);
+    write_i16(g_map_click_busy);
+    write_i16(g_map_ldown_busy);
+    write_i16(map_window.drag);
+    write_i16(map_window.lbutton_held);
+    write_i16(g_cursor_state);
+    write_i16(g_press_on_unit);
+}
+
+#define MAP_MOUSE_RUNNER(routine) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_map_mouse_case()) { \
+            routine(mouse.point[0], mouse.point[1]); \
+            write_map_mouse_answer(); \
+        } \
+    }
+MAP_MOUSE_RUNNER(MapWin_RightMouseClick)
+MAP_MOUSE_RUNNER(MapWin_LeftMouseDown)
+MAP_MOUSE_RUNNER(MapWin_TrackMouse)
 
 /* The two calls on Windows that MapWin_ShowMap makes, which only work on the area they
  * are given, as Windows does them. */
@@ -7163,6 +7209,8 @@ const struct oracle_runner window_system_runners[] = {
     { "track_popup_submenu", run_track_popup_submenu_cases },
     { "track_popup_submenu_1038_e2b5", run_track_popup_submenu_1038_e2b5_cases },
     { "MapWin_RightMouseClick", run_MapWin_RightMouseClick_cases },
+    { "MapWin_LeftMouseDown", run_MapWin_LeftMouseDown_cases },
+    { "MapWin_TrackMouse", run_MapWin_TrackMouse_cases },
     { "win_set_cursor_1060_6275", run_win_set_cursor_1060_6275_cases },
     { "win_select_palette_1060_b07f", run_win_select_palette_1060_b07f_cases },
     { "MSSetEBLimit", run_MSSetEBLimit_cases },

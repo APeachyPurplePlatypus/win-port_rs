@@ -101,3 +101,5 @@ EuropeWin_DrawLandUnit
 ColChild_OnSize
 ColChild_DrawAll
 MapWin_RightMouseClick
+MapWin_LeftMouseDown
+MapWin_TrackMouse

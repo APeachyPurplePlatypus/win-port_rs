@@ -8,9 +8,9 @@ use colonization_rules::advisor_reports::{
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
-use colonization_rules::child_window::{map_win_win_pos2_map_pos, MapWindow};
+use colonization_rules::child_window::{map_win_win_pos2_map_pos, MapWindow, PointedSquare};
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
-use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET};
+use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
@@ -49,7 +49,10 @@ use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
-use colonization_rules::map_clicks::{map_win_right_mouse_click, MapClickParts};
+use colonization_rules::map_clicks::{
+    map_win_left_mouse_down, map_win_right_mouse_click, map_win_track_mouse, MapClickParts,
+    MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
+};
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -105,7 +108,7 @@ use colonization_rules::prefs_file::{
 };
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
-use colonization_rules::screen_area::{Rect, ScreenBox};
+use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
 use colonization_rules::screen_titles::{colony_win_draw_title, europe_win_draw_title};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -13336,9 +13339,10 @@ fn europe_win_draw_transit_unit_matches_the_original() {
     );
 }
 
-/// A right click on the map window: the click, and what the map and the game are like.
+/// The mouse on the map window: where it is, and what the map, the game and the system
+/// are like.
 #[derive(Clone, Copy)]
-struct RightClick {
+struct MapMouse {
     point: (i16, i16),
     map_area: Rect,
     zoom: i16,
@@ -13347,10 +13351,18 @@ struct RightClick {
     selected_unit: i16,
     unit_square: (u8, u8),
     menu_handle: i16,
+    is_button_down: bool,
+    pointer: MapPointer,
+    pointer_state: i16,
+    is_press_on_selected_unit: bool,
     is_busy: bool,
+    is_event_handled: bool,
 }
 
-impl RightClick {
+/// The handle of the first of the game's pointers in `oracle/groups/window_system.c`.
+const FIRST_POINTER_HANDLE: i16 = 0x3c0;
+
+impl MapMouse {
     fn case_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         for number in [
@@ -13369,8 +13381,18 @@ impl RightClick {
             bytes.extend(number.to_le_bytes());
         }
         bytes.extend([self.unit_square.0, self.unit_square.1]);
-        bytes.extend(self.menu_handle.to_le_bytes());
+        for number in [
+            self.menu_handle,
+            i16::from(self.is_button_down),
+            self.pointer.drag,
+            i16::from(self.pointer.is_left_button_held),
+            self.pointer_state,
+            i16::from(self.is_press_on_selected_unit),
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
         bytes.push(u8::from(self.is_busy));
+        bytes.push(u8::from(self.is_event_handled));
         bytes
     }
 
@@ -13382,27 +13404,84 @@ impl RightClick {
         game.header.set_selected_unit(self.selected_unit);
         game.units.records[self.selected_unit as usize]
             .set_position(self.unit_square.0, self.unit_square.1);
-        game.event_window = WINDOW_OF_THE_EVENT;
+        for (number, cursor) in game.cursors.iter_mut().enumerate() {
+            cursor.handle = FIRST_POINTER_HANDLE + number as i16;
+        }
+        game.map_pointer_state = self.pointer_state;
+        game.is_press_on_selected_unit = self.is_press_on_selected_unit;
         game.is_map_right_click_handled = self.is_busy;
+        game.is_map_left_press_handled = self.is_busy;
+        game.event_window = if self.is_event_handled {
+            WINDOW_OF_THE_EVENT
+        } else {
+            WindowRef::NONE
+        };
         game
+    }
+
+    fn system(&self) -> NotingSystem {
+        NotingSystem {
+            answer: u32::from(self.is_button_down),
+            ..quiet_system()
+        }
+    }
+
+    /// The square under the point, and which part of it.
+    fn square(&self) -> PointedSquare {
+        let mut view = Game::blank().view;
+        view.first_column = self.first_square.0;
+        view.first_row = self.first_square.1;
+        map_win_win_pos2_map_pos(
+            &self.map_window(),
+            &view,
+            self.point.0.wrapping_sub(self.map_area.left),
+            self.point.1.wrapping_sub(self.map_area.top),
+        )
+    }
+
+    fn map_window(&self) -> MapWindow {
+        MapWindow {
+            zoom: self.zoom,
+            ..MapWindow::default()
+        }
     }
 }
 
-/// Clicks on each edge of the map's area and inside it, and just outside each edge; at three
-/// zooms and two first squares; in three view modes; with the selected unit on the square
-/// clicked, a column after it or a row after it; with a right click already handled or not.
-fn right_clicks() -> Vec<RightClick> {
+type MapMouseRoutine = fn(&mut Game, &mut NotingSystem, &MapClickParts, &mut MapPointer, i16, i16);
+
+const MAP_MOUSE_ROUTINES: [(&str, MapMouseRoutine); 3] = [
+    ("MapWin_RightMouseClick", |game, system, parts, _, x, y| {
+        map_win_right_mouse_click(game, system, parts, x, y)
+    }),
+    ("MapWin_LeftMouseDown", map_win_left_mouse_down),
+    ("MapWin_TrackMouse", map_win_track_mouse),
+];
+
+/// Points on each edge of the map's area and inside it, the middle of a square among them,
+/// and just outside each edge; at three zooms and two first squares; in three view modes;
+/// with the selected unit on the square under the point, a column after it or a row after
+/// it; with a right click or a press already handled or not. Each with the button down or
+/// up, each drag, the button held or not, the pointer shown for the square's part, the
+/// arrow, the one for sending a unit or another, and a press on the selected unit or not.
+/// The cases with no event handled are only for routines that read no window then.
+///
+/// Left out: no unit selected, where the original reads before the unit table (B81) and
+/// the oracle's tables are not laid out as the original's are. That read is checked on its
+/// own.
+fn map_mice(with_no_event_handled: bool) -> Vec<MapMouse> {
     const MAP_AREA: Rect = Rect {
         left: 10,
         top: 32,
         right: 505,
         bottom: 410,
     };
-    const POINTS: [(i16, i16); 8] = [
+    const POINTS: [(i16, i16); 10] = [
         (10, 32),
         (505, 410),
         (200, 100),
         (77, 333),
+        (26, 48),
+        (58, 80),
         (9, 100),
         (506, 100),
         (100, 31),
@@ -13414,112 +13493,207 @@ fn right_clicks() -> Vec<RightClick> {
     const UNIT_OFFSETS: [(i16, i16); 3] = [(0, 0), (1, 0), (0, 1)];
     const SELECTED_UNITS: [i16; 3] = [0, 7, UNIT_TABLE_CAPACITY as i16 - 1];
     const MENU_HANDLES: [i16; 2] = [0x31, 0x2c0];
+    const DRAGS: [i16; 4] = [PLAIN_CLICK, SEND_TO_SQUARE, 0, 3];
+    const OTHER_POINTER_STATES: [i16; 4] = [0, 0x80, 0x1f4, 0x1fe];
+    const POINTING_AT_UNIT_PART: i16 = 0x1fe;
 
-    let mut clicks = Vec::new();
+    let mut dice = Dice(0x3a91);
+    let mut mice = Vec::new();
     for point in POINTS {
         for zoom in ZOOMS {
             for first_square in FIRST_SQUARES {
                 for view_mode in VIEW_MODES {
                     for unit_offset in UNIT_OFFSETS {
                         for is_busy in [false, true] {
-                            let variant = clicks.len();
-                            let map_window = MapWindow {
-                                zoom,
-                                ..MapWindow::default()
-                            };
-                            let mut view = Game::blank().view;
-                            view.first_column = first_square.0;
-                            view.first_row = first_square.1;
-                            let square = map_win_win_pos2_map_pos(
-                                &map_window,
-                                &view,
-                                point.0 - MAP_AREA.left,
-                                point.1 - MAP_AREA.top,
-                            );
-                            clicks.push(RightClick {
+                            let mut mouse = MapMouse {
                                 point,
                                 map_area: MAP_AREA,
                                 zoom,
                                 first_square,
                                 view_mode,
-                                selected_unit: cycled(&SELECTED_UNITS, variant),
-                                unit_square: (
-                                    (square.column + unit_offset.0) as u8,
-                                    (square.row + unit_offset.1) as u8,
-                                ),
-                                menu_handle: cycled(&MENU_HANDLES, variant),
+                                selected_unit: dice.pick(&SELECTED_UNITS),
+                                unit_square: (0, 0),
+                                menu_handle: dice.pick(&MENU_HANDLES),
+                                is_button_down: dice.one_in(2),
+                                pointer: MapPointer {
+                                    drag: dice.pick(&DRAGS),
+                                    is_left_button_held: dice.one_in(2),
+                                },
+                                pointer_state: 0,
+                                is_press_on_selected_unit: dice.one_in(2),
                                 is_busy,
-                            });
+                                is_event_handled: true,
+                            };
+                            let square = mouse.square();
+                            mouse.unit_square = (
+                                square.column.wrapping_add(unit_offset.0) as u8,
+                                square.row.wrapping_add(unit_offset.1) as u8,
+                            );
+                            mouse.pointer_state = if dice.one_in(3) {
+                                POINTING_AT_UNIT_PART + square.part
+                            } else {
+                                dice.pick(&OTHER_POINTER_STATES)
+                            };
+                            mice.push(mouse);
+                            if with_no_event_handled && view_mode != 1 {
+                                mice.push(MapMouse {
+                                    is_event_handled: false,
+                                    ..mouse
+                                });
+                            }
                         }
                     }
                 }
             }
         }
     }
-    clicks
+    mice
 }
 
-/// Every right click on a window with every few chains of controls.
-const CHAINED_WINDOW_STEP: usize = 7;
-
-fn click_right(
+fn move_mouse(
+    routine: MapMouseRoutine,
     game: &mut Game,
     system: &mut NotingSystem,
     chained: &ChainedWindow,
-    click: &RightClick,
-) {
-    let map_window = MapWindow {
-        zoom: click.zoom,
-        ..MapWindow::default()
-    };
+    mouse: &MapMouse,
+) -> MapPointer {
+    let mut pointer = mouse.pointer;
     let parts = MapClickParts {
-        map_area: &click.map_area,
-        map_window: &map_window,
+        map_area: &mouse.map_area,
+        map_window: &mouse.map_window(),
         controls: &chained.controls,
         screen: &chained.screen,
         dialog: &chained.dialog,
         menu_owner: &Menu {
-            handle: click.menu_handle,
+            handle: mouse.menu_handle,
         },
     };
-    map_win_right_mouse_click(game, system, &parts, click.point.0, click.point.1);
+    routine(
+        game,
+        system,
+        &parts,
+        &mut pointer,
+        mouse.point.0,
+        mouse.point.1,
+    );
+    pointer
 }
 
+/// Every few chains of controls are enough for the window the map's routines give the
+/// keyboard to.
+const CHAINED_WINDOW_STEP: usize = 7;
+
 #[test]
-fn map_win_right_mouse_click_matches_the_original() {
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
+fn each_routine_of_the_mouse_on_the_map_matches_the_original() {
     let chained_windows = every_chained_window();
-    let mut windows = chained_windows.iter().step_by(CHAINED_WINDOW_STEP).cycle();
-    for click in right_clicks() {
-        let chained = windows.next().expect("the windows are cycled");
-        oracle_input.extend(&chained.case_bytes);
-        oracle_input.extend(click.case_bytes());
-        let mut game = click.game();
-        let mut system = quiet_system();
-        click_right(&mut game, &mut system, chained, &click);
-        ported_results.extend(system_answer_of(&chained.screen, &system));
-        ported_results.extend(i16::from(game.is_map_right_click_handled).to_le_bytes());
+    for (routine, ported_routine) in MAP_MOUSE_ROUTINES {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        let mut windows = chained_windows.iter().step_by(CHAINED_WINDOW_STEP).cycle();
+        for mouse in map_mice(routine == "MapWin_TrackMouse") {
+            let chained = windows.next().expect("the windows are cycled");
+            oracle_input.extend(&chained.case_bytes);
+            oracle_input.extend(mouse.case_bytes());
+            let mut game = mouse.game();
+            let mut system = mouse.system();
+            let pointer = move_mouse(ported_routine, &mut game, &mut system, chained, &mouse);
+            ported_results.extend(system_answer_of(&chained.screen, &system));
+            for number in [
+                i16::from(game.is_map_right_click_handled),
+                i16::from(game.is_map_left_press_handled),
+                pointer.drag,
+                i16::from(pointer.is_left_button_held),
+                game.map_pointer_state,
+                i16::from(game.is_press_on_selected_unit),
+            ] {
+                ported_results.extend(number.to_le_bytes());
+            }
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
     }
-    assert_matches_original("MapWin_RightMouseClick", &oracle_input, &ported_results);
+}
+
+fn mouse_with_no_event_handled(view_mode: i16) -> MapMouse {
+    let mouse = map_mice(false)
+        .into_iter()
+        .find(|mouse| mouse.view_mode == view_mode && !mouse.is_busy)
+        .expect("each view mode has cases");
+    MapMouse {
+        is_event_handled: false,
+        ..mouse
+    }
+}
+
+fn move_mouse_with_no_event_handled(routine: MapMouseRoutine, view_mode: i16) {
+    let mouse = mouse_with_no_event_handled(view_mode);
+    let chained = &every_chained_window()[0];
+    move_mouse(
+        routine,
+        &mut mouse.game(),
+        &mut mouse.system(),
+        chained,
+        &mouse,
+    );
 }
 
 #[test]
 #[should_panic(expected = "MapWin_RightMouseClick reads the window whose event is handled")]
 fn map_win_right_mouse_click_refuses_to_run_with_no_event_handled() {
-    let click = right_clicks()[0];
-    let chained = &every_chained_window()[0];
-    let mut game = click.game();
-    game.event_window = WindowRef::NONE;
-    click_right(&mut game, &mut quiet_system(), chained, &click);
+    move_mouse_with_no_event_handled(MAP_MOUSE_ROUTINES[0].1, 0);
 }
 
 #[test]
-#[should_panic(expected = "MapWin_RightMouseClick reads byte -28 of a table")]
-fn a_right_click_on_units_with_none_selected_is_refused() {
-    let click = right_clicks()[0];
+#[should_panic(expected = "MapWin_LeftMouseDown reads the window whose event is handled")]
+fn map_win_left_mouse_down_refuses_to_run_with_no_event_handled() {
+    move_mouse_with_no_event_handled(map_win_left_mouse_down, 0);
+}
+
+#[test]
+#[should_panic(expected = "MapWin_TrackMouse reads the window whose event is handled")]
+fn map_win_track_mouse_refuses_to_look_over_the_map_with_no_event_handled() {
+    move_mouse_with_no_event_handled(map_win_track_mouse, 1);
+}
+
+/// B81: with no unit selected, the square of the record before the unit table is that of
+/// the last colony's stock of cigars, low byte first.
+#[test]
+fn a_press_with_no_unit_selected_reads_the_last_colonys_cigars_as_the_units_square() {
+    const LAST_COLONY_CIGARS: usize = STOCK_OFFSET + 2 * 10;
+
+    let mouse = map_mice(false)
+        .into_iter()
+        .find(|mouse| in_rect(&mouse.map_area, mouse.point.0, mouse.point.1) && !mouse.is_busy)
+        .expect("some points are on the map");
+    let square = mouse.square();
     let chained = &every_chained_window()[0];
-    let mut game = click.game();
-    game.header.set_selected_unit(-1);
-    click_right(&mut game, &mut quiet_system(), chained, &click);
+    for (cigars, is_on_square) in [
+        ([square.column as u8, square.row as u8], true),
+        (
+            [square.column as u8, square.row.wrapping_add(1) as u8],
+            false,
+        ),
+        (
+            [square.column.wrapping_add(1) as u8, square.row as u8],
+            false,
+        ),
+    ] {
+        let mut game = mouse.game();
+        game.header.set_selected_unit(-1);
+        let last_colony = game
+            .colonies
+            .last_mut()
+            .expect("the colonies' table is not empty");
+        last_colony.0[LAST_COLONY_CIGARS..LAST_COLONY_CIGARS + 2].copy_from_slice(&cigars);
+        move_mouse(
+            map_win_left_mouse_down,
+            &mut game,
+            &mut mouse.system(),
+            chained,
+            &mouse,
+        );
+        assert_eq!(
+            game.is_press_on_selected_unit, is_on_square,
+            "cigars {cigars:?}"
+        );
+    }
 }
