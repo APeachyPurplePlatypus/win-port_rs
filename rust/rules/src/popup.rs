@@ -1,7 +1,7 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
-use crate::control::{Control, RadioSet};
+use crate::control::{ctl_get_text, Control, RadioSet};
 use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
 use crate::game::Game;
@@ -25,6 +25,8 @@ pub struct Popup {
     pub extra_button_chosen: i16,
     /// The buttons that choose one of the popup's items, where it has them.
     pub radios: Option<RadioSet>,
+    /// The boxes the popup's text is typed into, once it is shown.
+    pub edit_boxes: Vec<Control>,
     pub columns: i16,
     pub flags: i16,
     pub list_width: i16,
@@ -211,6 +213,28 @@ pub fn popup_button_x_size(
         .wrapping_add(2)
         .wrapping_shl(1);
     msget_text_length_1050_8391(system, font, text).wrapping_add(room_around_text)
+}
+
+/// The original's `popup_get_edit_text`: copies the text typed into one of the popup's
+/// boxes into `text`, ended by a zero byte.
+///
+/// Panics for a box the popup does not have, where the original reads past its boxes.
+pub fn popup_get_edit_text(
+    system: &mut impl WindowSystem,
+    popup: &Popup,
+    edit_box: i16,
+    text: &mut [u8],
+) {
+    let control = usize::try_from(edit_box)
+        .ok()
+        .and_then(|place| popup.edit_boxes.get(place))
+        .unwrap_or_else(|| {
+            panic!(
+                "popup_get_edit_text asks for box {edit_box} of the {} the popup has",
+                popup.edit_boxes.len()
+            )
+        });
+    ctl_get_text(system, control, text);
 }
 
 /// The original's `Popup_set_columns`: sets how many columns a popup's list has.

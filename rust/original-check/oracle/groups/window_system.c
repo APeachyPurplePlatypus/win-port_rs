@@ -2005,6 +2005,33 @@ static void run_ctl_get_text_cases(void)
     }
 }
 
+/* popup_get_edit_text: the popup has EDIT_BOXES boxes for typing in.
+ * case:   the handle of each box's own window, then which box is asked for (16-bit each)
+ * answer: as for ctl_get_text */
+#define EDIT_BOXES 3
+
+static void run_popup_get_edit_text_cases(void)
+{
+    static SEditBox boxes[EDIT_BOXES];
+    i16 given_numbers[EDIT_BOXES + 1];
+    char text[TEXT_BUFFER_BYTES];
+    int box;
+
+    while (read_exactly(given_numbers, sizeof given_numbers)) {
+        __builtin_memset(boxes, UNTOUCHED_BYTE, sizeof boxes);
+        for (box = 0; box < EDIT_BOXES; box++)
+            ((DlgControl *)&boxes[box])->hwnd = given_numbers[box];
+        popup.edit_boxes = boxes;
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        popup_get_edit_text(&popup, given_numbers[EDIT_BOXES], text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* case:   the window object's window and where its table of colours is afterwards
  *         (32-bit each); the handle of the palette of those colours (16-bit)
  * answer: where the window object's table of colours is (32-bit, nought when it is the
@@ -7407,6 +7434,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GRPort_ResizePort", run_GRPort_ResizePort_cases },
     { "PediaWin_Done", run_PediaWin_Done_cases },
     { "ctl_get_text", run_ctl_get_text_cases },
+    { "popup_get_edit_text", run_popup_get_edit_text_cases },
     { "screen_set_ctable", run_screen_set_ctable_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
