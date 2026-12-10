@@ -29,7 +29,7 @@ use colonization_rules::game_window::{
 };
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{
-    CdPlayer, Drawing, FileSystem, Handlers, SystemControls, TickClock, WindowSystem,
+    CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
@@ -52,6 +52,8 @@ use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::opening::*;
+use colonization_rules::opening_monsters::*;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
@@ -100,6 +102,8 @@ use original_check::{assert_matches_original, pattern_byte};
 /// Matches `oracle/groups/window_system.c`.
 const TITLE_BYTES: usize = 16;
 const NOTED_CALLS: usize = 160;
+/// What the music group's stand-in for the disc player answers when asked to play a track.
+const TRACK_PLAYED_ANSWER: i32 = 1;
 const LISTED_WINDOWS: [i16; 8] = [300, 301, 302, 303, 304, 305, 306, 307];
 
 #[derive(Clone, Copy)]
@@ -199,6 +203,9 @@ enum SystemCall {
     CopyListLine,
     AddListLine,
     CopyPickedListLine,
+    /// Noted only here: the oracle's stand-in for the disc player is the music group's, so
+    /// a test that compares a track played takes these notes out and compares them itself.
+    PlayCdTrack,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -977,8 +984,10 @@ impl CdPlayer for NotingSystem {
         panic!("no routine compared here counts the disc's tracks")
     }
 
-    fn play_cd_track(&mut self, _track: u8) -> i32 {
-        panic!("no routine compared here plays a track")
+    /// Answers as the music group's stand-in does.
+    fn play_cd_track(&mut self, track: u8) -> i32 {
+        self.note(SystemCall::PlayCdTrack, WindowRef::NONE).numbers[0] = i16::from(track);
+        TRACK_PLAYED_ANSWER
     }
 
     fn close_cd(&mut self) {
@@ -987,6 +996,12 @@ impl CdPlayer for NotingSystem {
 
     fn call_load_tray_when_a_track_ends(&mut self) {
         panic!("no routine compared here asks to be told when a track ends")
+    }
+}
+
+impl SoundPlayer for NotingSystem {
+    fn play_sound(&mut self, file_name: &str) {
+        panic!("no routine compared here plays the sound {file_name}")
     }
 }
 
@@ -5388,7 +5403,9 @@ fn assert_drawn_as_the_original(
     cases: &[DrawnCase],
     draw: impl Fn(&DrawnCase, &mut Game, &mut NotingSystem) -> [i16; 2],
 ) {
-    assert_drawn_with_more_as_the_original(routine, cases, draw, |_| Vec::new());
+    assert_drawn_with_more_as_the_original(routine, cases, |case, game, system| {
+        (draw(case, game, system), Vec::new())
+    });
 }
 
 /// A case of a routine whose runner reads more after the drawn case.
@@ -5408,12 +5425,11 @@ impl DrawnCaseWithMore for DrawnCase {
 }
 
 /// As [`assert_drawn_as_the_original`], for a runner that reads more after each case and
-/// writes more of the game's state before what was drawn.
+/// writes more before what was drawn: `draw` gives the two numbers and that more.
 fn assert_drawn_with_more_as_the_original<Case: DrawnCaseWithMore>(
     routine: &str,
     cases: &[Case],
-    draw: impl Fn(&Case, &mut Game, &mut NotingSystem) -> [i16; 2],
-    more_answer: impl Fn(&Game) -> Vec<u8>,
+    draw: impl Fn(&Case, &mut Game, &mut NotingSystem) -> ([i16; 2], Vec<u8>),
 ) {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
@@ -5424,8 +5440,8 @@ fn assert_drawn_with_more_as_the_original<Case: DrawnCaseWithMore>(
 
         let mut game = drawn.game();
         let mut system = drawn.system();
-        let numbers = draw(case, &mut game, &mut system);
-        ported_results.extend(more_answer(&game));
+        let (numbers, more_answer) = draw(case, &mut game, &mut system);
+        ported_results.extend(more_answer);
         assert!(
             system.calls.len() <= NOTED_CALLS,
             "a case of {routine} makes {} calls, more than are compared",
@@ -8342,9 +8358,9 @@ impl DrawnCaseWithMore for MapSquareCase {
     }
 }
 
-struct MapDice(u32);
+struct Dice(u32);
 
-impl MapDice {
+impl Dice {
     fn roll(&mut self, sides: u32) -> u32 {
         self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         (self.0 >> 16) % sides
@@ -8384,7 +8400,7 @@ impl MapDice {
 
 /// Most maps are two fifths water, so that coasts of every shape are found; the rest are
 /// open sea. Most have roads everywhere; the rest have few, so that a road can stand alone.
-fn map_square_case(dice: &mut MapDice, number: usize) -> MapSquareCase {
+fn map_square_case(dice: &mut Dice, number: usize) -> MapSquareCase {
     const ROAD_OR_SETTLEMENT: u8 = 0x0a;
 
     let water_in_ten = dice.pick(&[4, 4, 9]);
@@ -8508,26 +8524,224 @@ fn drawn_square_state(game: &Game) -> Vec<u8> {
 fn map_draw_square_matches_the_original() {
     const CASES: usize = 1500;
 
-    let mut dice = MapDice(0x5eed);
+    let mut dice = Dice(0x5eed);
     let cases: Vec<MapSquareCase> = (0..CASES)
         .map(|number| map_square_case(&mut dice, number))
         .collect();
-    assert_drawn_with_more_as_the_original(
-        "map_draw_square",
-        &cases,
-        |case, game, system| {
-            set_up_drawn_map(case, game);
-            map_draw_square(game, system, case.drawn.numbers[0] != 0);
-            NO_NUMBERS
+    assert_drawn_with_more_as_the_original("map_draw_square", &cases, |case, game, system| {
+        set_up_drawn_map(case, game);
+        map_draw_square(game, system, case.drawn.numbers[0] != 0);
+        (NO_NUMBERS, drawn_square_state(game))
+    });
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const MONSTER_EVENTS: usize = 8;
+
+/// The opening's creatures: events, slots and the step of the scroll.
+struct MonsterCase {
+    drawn: DrawnCase,
+    events: [MonsterEvent; MONSTER_EVENTS],
+    slots: [MonsterSlot; MONSTER_SLOT_COUNT],
+}
+
+impl DrawnCaseWithMore for MonsterCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for event in self.events {
+            for number in [event.time, event.count, event.kind] {
+                bytes.extend(number.to_le_bytes());
+            }
+        }
+        bytes.extend(self.slots.iter().flat_map(slot_bytes));
+        bytes
+    }
+}
+
+fn slot_bytes(slot: &MonsterSlot) -> Vec<u8> {
+    let mut bytes = vec![slot.active as u8, 0];
+    bytes.extend(slot.frame.to_le_bytes());
+    bytes.extend(slot.count.to_le_bytes());
+    bytes
+}
+
+const MONSTER_FRAME_COUNTS: [usize; MONSTER_SLOT_COUNT] = [
+    MONSTER1_FRAMES,
+    MONSTER2_FRAMES,
+    MONSTER3_FRAMES,
+    MONSTER4_FRAMES,
+    1,
+    MONSTER5_FRAMES,
+    MONSTER6_FRAMES,
+];
+
+/// Steps of the scroll on each side of where the timed creature changes, and the ends of
+/// 16 bits.
+const SCROLL_STEPS: [i16; 18] = [
+    0,
+    0x10d,
+    0x10e,
+    0x131,
+    0x132,
+    0x159,
+    0x15a,
+    0x185,
+    0x186,
+    0x1b7,
+    0x1b8,
+    0x1d7,
+    0x1d8,
+    0x1f7,
+    0x1f8,
+    i16::MAX,
+    -1,
+    i16::MIN,
+];
+
+/// Events of every kind, some due now and some not, ended at any place but the first; and
+/// slots shown, not shown and marked otherwise, at any frame they have, with counts that
+/// run out and wrap. The frame of a slot that is shown is one its pictures have.
+fn monster_case(dice: &mut Dice, number: usize) -> MonsterCase {
+    let scroll = SCROLL_STEPS[number % SCROLL_STEPS.len()];
+    let ending = 1 + dice.roll(MONSTER_EVENTS as u32 - 1) as usize;
+    let events = std::array::from_fn(|index| {
+        let time = dice.pick(&[scroll, scroll, scroll.wrapping_add(1), END_OF_EVENTS]);
+        MonsterEvent {
+            time: if index == ending { END_OF_EVENTS } else { time },
+            count: dice.pick(&[0, 1, 3, -2, i16::MAX]),
+            kind: dice.roll(10) as i16,
+        }
+    });
+    let slots = std::array::from_fn(|slot| {
+        let active = dice.pick(&[0, 0, 1, 1, 2, -1]);
+        let frames = MONSTER_FRAME_COUNTS[slot] as u32;
+        MonsterSlot {
+            active,
+            frame: if active == 1 {
+                dice.roll(frames) as i16
+            } else {
+                dice.pick(&[0, 3, -4, 99])
+            },
+            count: dice.pick(&[0, 1, 5, -1, i16::MIN]),
+        }
+    });
+    MonsterCase {
+        drawn: DrawnCase {
+            numbers: [scroll, 0, 0, 0, 0, 0],
+            ..drawn_windows()[number / SCROLL_STEPS.len() % 2]
         },
-        drawn_square_state,
-    );
+        events,
+        slots,
+    }
+}
+
+fn blank_opening() -> Opening {
+    Opening {
+        window: Port::default(),
+        scene: Port::default(),
+        monster_events: Vec::new(),
+        scroll: 0,
+        monster_slots: [MonsterSlot::default(); MONSTER_SLOT_COUNT],
+        timed_monster: [Sprite::EMPTY; TIMED_MONSTER_FRAMES],
+        monster1: [Sprite::EMPTY; MONSTER1_FRAMES],
+        monster2: [Sprite::EMPTY; MONSTER2_FRAMES],
+        monster3: [Sprite::EMPTY; MONSTER3_FRAMES],
+        monster4: [Sprite::EMPTY; MONSTER4_FRAMES],
+        monster5: [Sprite::EMPTY; MONSTER5_FRAMES],
+        monster6: [Sprite::EMPTY; MONSTER6_FRAMES],
+        ship_sprite: None,
+        ship_x: 0,
+        ship_y: 0,
+        sound_played: false,
+    }
+}
+
+fn opening_of(case: &MonsterCase) -> Opening {
+    let mut opening = Opening {
+        scene: Port {
+            window: WindowRef(case.drawn.surface),
+            ..Port::default()
+        },
+        monster_events: case.events.to_vec(),
+        scroll: case.drawn.numbers[0],
+        monster_slots: case.slots,
+        ..blank_opening()
+    };
+    number_pictures(&mut opening.timed_monster, 0x100);
+    number_pictures(&mut opening.monster1, 0x200);
+    number_pictures(&mut opening.monster2, 0x300);
+    number_pictures(&mut opening.monster3, 0x400);
+    number_pictures(&mut opening.monster4, 0x500);
+    number_pictures(&mut opening.monster5, 0x600);
+    number_pictures(&mut opening.monster6, 0x700);
+    opening
+}
+
+fn assert_monsters_drawn_as_the_original(routine: &str, draw: fn(&mut Opening, &mut NotingSystem)) {
+    const CASES: usize = 1200;
+
+    let mut dice = Dice(routine.len() as u32);
+    let cases: Vec<MonsterCase> = (0..CASES)
+        .map(|number| monster_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original(routine, &cases, |case, _game, system| {
+        let mut opening = opening_of(case);
+        draw(&mut opening, system);
+        let slots = opening.monster_slots.iter().flat_map(slot_bytes).collect();
+        (NO_NUMBERS, slots)
+    });
+}
+
+#[test]
+fn opening_do_monsters_matches_the_original() {
+    assert_monsters_drawn_as_the_original("Opening_DoMonsters", |opening, system| {
+        opening_do_monsters(opening, system)
+    });
+}
+
+#[test]
+fn opening_un_do_monsters_matches_the_original() {
+    assert_monsters_drawn_as_the_original("Opening_UnDoMonsters", |opening, system| {
+        opening_un_do_monsters(opening, system)
+    });
+}
+
+#[test]
+#[should_panic(expected = "Opening_DoMonsters reads event 2 of a list of 2")]
+fn monster_events_without_an_end_are_refused() {
+    let mut opening = opening_of(&monster_case(&mut Dice(1), 0));
+    opening.monster_events = vec![MonsterEvent::default(); 2];
+    opening_do_monsters(&mut opening, &mut DrawnCase::PLAIN.system());
+}
+
+#[test]
+#[should_panic(expected = "Opening_DoMonsters draws frame 13 of 13")]
+fn a_monster_frame_past_its_pictures_is_refused() {
+    let mut opening = opening_of(&monster_case(&mut Dice(1), 0));
+    opening.monster_events = vec![
+        MonsterEvent::default(),
+        MonsterEvent {
+            time: END_OF_EVENTS,
+            ..MonsterEvent::default()
+        },
+    ];
+    opening.scroll = 5;
+    opening.monster_slots[0] = MonsterSlot {
+        active: 1,
+        frame: 13,
+        count: 1,
+    };
+    opening_do_monsters(&mut opening, &mut DrawnCase::PLAIN.system());
 }
 
 #[test]
 #[should_panic(expected = "map_draw_square reads byte 36 of a map plane that holds 36")]
 fn a_square_past_the_map_is_refused() {
-    let case = map_square_case(&mut MapDice(1), 0);
+    let case = map_square_case(&mut Dice(1), 0);
     let mut game = case.drawn.game();
     set_up_drawn_map(&case, &mut game);
     game.drawn_squares.region_feature_position = DRAWN_MAP_SQUARES;
@@ -8673,4 +8887,85 @@ fn colony_win_build_list_add_matches_the_original() {
         }
     }
     assert_matches_original("ColonyWin_build_list_add", &oracle_input, &ported_results);
+}
+
+const SHIP_PICTURE: i16 = 0x800;
+const REFRESH_SCROLLS: [i16; 9] = [0, 1, 0x100, 0x4ff, 0x500, 0x501, 0x600, -0x100, 0x7fff];
+
+fn refresh_case(dice: &mut Dice, number: usize) -> DrawnCase {
+    DrawnCase {
+        numbers: [
+            REFRESH_SCROLLS[number % REFRESH_SCROLLS.len()],
+            dice.pick(&[0, 0x1e0, 0x3ff, -0x20]),
+            dice.pick(&[0, 0xa0, -0x10]),
+            dice.pick(&[0, 1]),
+            dice.pick(&[0, 1, -1]),
+            dice.pick(&[0, 1]),
+        ],
+        ..DrawnCase::PLAIN
+    }
+}
+
+fn opening_to_refresh(case: &DrawnCase) -> Opening {
+    let [scroll, ship_x, ship_y, has_ship, sound_played, _] = case.numbers;
+    let mut ship = [Sprite::EMPTY];
+    number_pictures(&mut ship, SHIP_PICTURE);
+    Opening {
+        window: Port {
+            window: WindowRef(case.window),
+            ..Port::default()
+        },
+        scene: Port {
+            window: WindowRef(case.surface),
+            ..Port::default()
+        },
+        scroll,
+        ship_sprite: (has_ship != 0).then_some(ship[0]),
+        ship_x,
+        ship_y,
+        sound_played: sound_played != 0,
+        ..blank_opening()
+    }
+}
+
+/// Takes the tracks played out of the calls noted, as the oracle notes them apart: how many
+/// there were and the last.
+fn take_tracks_played(system: &mut NotingSystem) -> (i16, i16) {
+    let tracks: Vec<i16> = system
+        .calls
+        .iter()
+        .filter(|noted| matches!(noted.call, SystemCall::PlayCdTrack))
+        .map(|noted| noted.numbers[0])
+        .collect();
+    system
+        .calls
+        .retain(|noted| !matches!(noted.call, SystemCall::PlayCdTrack));
+    (tracks.len() as i16, tracks.last().copied().unwrap_or(0))
+}
+
+/// Scrolls below -0x7000 are left out: there the band's shift nears 0x7fff, past which the
+/// 1995 program's 16-bit sums wrap and the oracle's 32-bit ones do not.
+#[test]
+fn opening_refresh_update_port_matches_the_original() {
+    const CASES: usize = 900;
+
+    let mut dice = Dice(0x25);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|number| refresh_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original(
+        "Opening_RefreshUpdatePort",
+        &cases,
+        |case, game, system| {
+            game.background_music_on = case.numbers[5];
+            game.is_game_disc_in_drive = true;
+            game.is_other_disc_in_drive = false;
+            opening_refresh_update_port(game, &opening_to_refresh(case), system);
+            let (tracks_played, last_track) = take_tracks_played(system);
+            (
+                [last_track, i16::from(game.is_game_disc_in_drive)],
+                tracks_played.to_le_bytes().to_vec(),
+            )
+        },
+    );
 }

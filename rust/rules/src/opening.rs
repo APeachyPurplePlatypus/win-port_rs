@@ -1,0 +1,107 @@
+//! The opening animation's window, and redrawing it.
+
+use crate::drawing::{Port, Sprite};
+use crate::game::Game;
+use crate::host::{CdPlayer, Drawing, SoundPlayer};
+use crate::opening_monsters::{MonsterEvent, MonsterSlot};
+use crate::screen_area::Rect;
+use crate::sound::sound_play;
+
+pub const MONSTER_SLOT_COUNT: usize = 7;
+pub const TIMED_MONSTER_FRAMES: usize = 8;
+pub const MONSTER1_FRAMES: usize = 0xd;
+pub const MONSTER2_FRAMES: usize = 0x10;
+pub const MONSTER3_FRAMES: usize = 0xe;
+pub const MONSTER4_FRAMES: usize = 0x16;
+pub const MONSTER5_FRAMES: usize = 0xb;
+pub const MONSTER6_FRAMES: usize = 0xd;
+
+/// The parts of the opening window that its routines use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opening {
+    /// The window's own port, which the scene is copied onto.
+    pub window: Port,
+    /// The port the scene is drawn on.
+    pub scene: Port,
+    /// The events as the game's resource lists them, the last with a time of
+    /// [`END_OF_EVENTS`](crate::opening_monsters::END_OF_EVENTS).
+    pub monster_events: Vec<MonsterEvent>,
+    pub scroll: i16,
+    pub monster_slots: [MonsterSlot; MONSTER_SLOT_COUNT],
+    pub timed_monster: [Sprite; TIMED_MONSTER_FRAMES],
+    pub monster1: [Sprite; MONSTER1_FRAMES],
+    pub monster2: [Sprite; MONSTER2_FRAMES],
+    pub monster3: [Sprite; MONSTER3_FRAMES],
+    pub monster4: [Sprite; MONSTER4_FRAMES],
+    pub monster5: [Sprite; MONSTER5_FRAMES],
+    pub monster6: [Sprite; MONSTER6_FRAMES],
+    /// The ship's picture last drawn, where there is one.
+    pub ship_sprite: Option<Sprite>,
+    pub ship_x: i16,
+    pub ship_y: i16,
+    pub sound_played: bool,
+}
+
+/// The scroll at which the title band has come fully into view.
+const SCROLL_IN_VIEW: i16 = 0x500;
+const BANDS_LEFT: i16 = 0;
+const BANDS_WIDTH: i16 = 0x280;
+const TITLE_BAND_TOP: i16 = 0x38;
+const LOWER_BAND_TOP: i16 = 0x17b;
+const LOWER_BAND_BOTTOM: i16 = 0x1e0;
+const TITLE_BAND: Rect = Rect {
+    left: BANDS_LEFT,
+    top: TITLE_BAND_TOP,
+    right: BANDS_WIDTH,
+    bottom: LOWER_BAND_TOP,
+};
+const LOWER_BAND: Rect = Rect {
+    left: BANDS_LEFT,
+    top: LOWER_BAND_TOP,
+    right: BANDS_WIDTH,
+    bottom: LOWER_BAND_BOTTOM,
+};
+const OPENING_TUNE: u16 = 0x25;
+
+/// How far the scene is still to scroll before the title band is in view.
+fn scroll_left(opening: &Opening) -> i16 {
+    if opening.scroll <= SCROLL_IN_VIEW {
+        SCROLL_IN_VIEW.wrapping_sub(opening.scroll)
+    } else {
+        0
+    }
+}
+
+/// The original's `Opening_RefreshUpdatePort`: copies the title band, as far as it has
+/// scrolled, and the lower band onto the window, draws the ship over them where there is
+/// one, and plays the opening's tune unless it has been played.
+pub fn opening_refresh_update_port(
+    game: &mut Game,
+    opening: &Opening,
+    host: &mut (impl Drawing + CdPlayer + SoundPlayer),
+) {
+    let shift = scroll_left(opening);
+    let title_band_scrolled = Rect {
+        left: shift,
+        right: shift.wrapping_add(BANDS_WIDTH),
+        ..TITLE_BAND
+    };
+    host.copy_to_port(
+        &opening.scene,
+        &opening.window,
+        &title_band_scrolled,
+        &TITLE_BAND,
+    );
+    host.copy_to_port(&opening.scene, &opening.window, &LOWER_BAND, &LOWER_BAND);
+    if let Some(ship) = &opening.ship_sprite {
+        host.draw_sprite(
+            ship,
+            &opening.window,
+            opening.ship_x.wrapping_sub(shift),
+            opening.ship_y,
+        );
+    }
+    if !opening.sound_played {
+        sound_play(game, host, OPENING_TUNE);
+    }
+}
