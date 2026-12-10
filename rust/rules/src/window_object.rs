@@ -45,6 +45,8 @@ pub struct ChildWindow {
     pub rect: Rect,
     /// The number the preferences keep the window's placement under.
     pub placement_window: i16,
+    /// The timer of the message the title bar shows, or -1 while it shows none.
+    pub message_timer: i16,
 }
 
 /// A film being played.

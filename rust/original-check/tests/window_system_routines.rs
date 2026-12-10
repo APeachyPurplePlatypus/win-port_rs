@@ -91,6 +91,7 @@ use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::screen_area::{Rect, ScreenBox};
+use colonization_rules::screen_titles::{colony_win_draw_title, europe_win_draw_title};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
     europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
@@ -11634,6 +11635,387 @@ fn game_win_set_text_1038_dffc_matches_the_original() {
         &caption_cases(),
         |case, game, system| draw_caption_case(game_win_set_text_1038_dffc, case, game, system),
     );
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const FIRST_HOME_PORT_TEXT: i16 = 0x10;
+const FIRST_COUNTRY_TEXT: i16 = 0x14;
+const FIRST_SEASON_TEXT: i16 = 0x18;
+const FIRST_COLONY_TITLE_TEXT: i16 = 0x20;
+const HEADER_YEAR_OFFSET: usize = 10;
+const HEADER_SEASON_OFFSET: usize = 12;
+
+fn draw_europe_title_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    use colonization_rules::nation::{GOLD_OFFSET, TAX_OFFSET};
+
+    let [.., message_timer, nation] = case.numbers;
+    let [.., season_and_tax, year, gold_low, gold_high] = case.more;
+    let words = &mut game.data_words;
+    words.home_ports = std::array::from_fn(|power| FIRST_HOME_PORT_TEXT + power as i16);
+    game.nation_names = std::array::from_fn(|power| FIRST_COUNTRY_TEXT + power as i16);
+    words.seasons = std::array::from_fn(|season| FIRST_SEASON_TEXT + season as i16);
+    words.colony_titles = std::array::from_fn(|title| FIRST_COLONY_TITLE_TEXT + title as i16);
+    let header = &mut game.header.0;
+    let season = low_byte(season_and_tax);
+    header[HEADER_SEASON_OFFSET..][..2].copy_from_slice(&season.to_le_bytes());
+    header[HEADER_YEAR_OFFSET..][..2].copy_from_slice(&year.to_le_bytes());
+    let record = &mut game.nations[nation as usize].0;
+    record[TAX_OFFSET] = high_byte(season_and_tax) as u8;
+    record[GOLD_OFFSET..][..2].copy_from_slice(&gold_low.to_le_bytes());
+    record[GOLD_OFFSET + 2..][..2].copy_from_slice(&gold_high.to_le_bytes());
+
+    let (port, mut child, mut title) = put_title_bar_case_into(game, system, case);
+    child.message_timer = message_timer;
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.screen(),
+        child: &child,
+        title: &mut title,
+    };
+    europe_win_draw_title(game, system, window, &EuropeWindow { nation });
+    let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
+        sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
+    });
+    [weighted_title as i16, 0]
+}
+
+/// The four powers in both seasons, with taxes, years and gold of every size and sign the
+/// title writes, on bars that show a message and bars that do not.
+#[test]
+fn europe_win_draw_title_matches_the_original() {
+    const CASES_EACH: usize = 1500;
+
+    let mut dice = Dice(0xe7a1);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let scale = dice.pick(&[(1, 1), (3, 4)]);
+            let gold = dice.pick(&[0, 7, 1000, 65_535, 65_536, 999_999, -1, -70_000]);
+            let numbers = [
+                dice.pick(&[0, 200]),
+                dice.pick(&[10, 16, 32]),
+                dice.pick(&[15, 16]),
+                dice.roll(TITLE_BAR_TITLES.len() as u32) as i16,
+                dice.pick(&[-1, -1, -1, 0, 3]),
+                dice.roll(4) as i16,
+            ];
+            let more = [
+                0,
+                0,
+                640,
+                480,
+                scale.0,
+                scale.1,
+                byte_pair(
+                    dice.roll(2) as i16,
+                    dice.pick(&[0, 1, 9, 70, 127, -1, -128]),
+                ),
+                dice.pick(&[1492, 1600, 1850, 0, -5, 32_767]),
+                gold as i16,
+                (gold >> 16) as i16,
+            ];
+            cases.push(DrawnCase {
+                port_width: dice.pick(&[640, 333, 0]),
+                numbers,
+                more,
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("EuropeWin_DrawTitle", &cases, draw_europe_title_case);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const TITLED_COLONIES: i16 = 4;
+const COLONY_REQUESTED_BEFORE_THE_TITLE: i16 = -7;
+const FIRST_GOODS_NAME_TEXT: i16 = 0x28;
+const LOCATION_TEXT: i16 = 0x3f;
+const MISC_LOCATION: usize = 63;
+const PLANNING_FLAGS_OFFSET: usize = 27;
+const PLANNING_COUNTS_OFFSET: usize = 140;
+
+/// What a colony's title is made from, besides the window: as `colony_title_given` in the
+/// oracle, field by field.
+#[derive(Clone)]
+struct ColonyTitleGiven {
+    season: i16,
+    year: i16,
+    scout_visit: i16,
+    gold: i32,
+    owner: u8,
+    control: u8,
+    debug_mode: u8,
+    planning_flags: u8,
+    planning_counts: [u8; 4],
+    column: u8,
+    row: u8,
+    region_states: [[u8; 16]; 4],
+    resource_values: [u8; 14],
+    terrain: [u8; COLONY_MAP_SQUARES],
+    continents: [u8; COLONY_MAP_SQUARES],
+}
+
+struct ColonyTitleCase {
+    drawn: DrawnCase,
+    given: ColonyTitleGiven,
+}
+
+impl DrawnCaseWithMore for ColonyTitleCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let given = &self.given;
+        let mut bytes = Vec::new();
+        for number in [
+            given.season,
+            given.year,
+            given.scout_visit,
+            given.gold as i16,
+            (given.gold >> 16) as i16,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend([
+            given.owner,
+            given.control,
+            given.debug_mode,
+            given.planning_flags,
+        ]);
+        bytes.extend(given.planning_counts);
+        bytes.extend([given.column, given.row]);
+        bytes.extend(given.region_states.as_flattened());
+        bytes.extend(given.resource_values);
+        bytes.extend(given.terrain);
+        bytes.extend(given.continents);
+        bytes
+    }
+}
+
+fn set_up_titled_colony(case: &ColonyTitleCase, game: &mut Game) {
+    use colonization_rules::colony::*;
+    use colonization_rules::nation::GOLD_OFFSET;
+
+    let given = &case.given;
+    let words = &mut game.data_words;
+    words.seasons = std::array::from_fn(|season| FIRST_SEASON_TEXT + season as i16);
+    words.colony_titles = std::array::from_fn(|title| FIRST_COLONY_TITLE_TEXT + title as i16);
+    game.goods_name_words = std::array::from_fn(|goods| FIRST_GOODS_NAME_TEXT + goods as i16);
+    game.data_tables.resource_values = given.resource_values;
+    game.misc_words[MISC_LOCATION] = LOCATION_TEXT;
+    game.region_states = given.region_states;
+    game.map_size = MapSize {
+        width: COLONY_MAP_COLUMNS,
+        height: COLONY_MAP_ROWS,
+    };
+    game.map.terrain = given.terrain.to_vec();
+    game.map.continents = given.continents.to_vec();
+    let owner = usize::from(given.owner);
+    game.nation_texts[owner].set_control(NationControl(given.control as i8));
+    game.scout_visit = given.scout_visit;
+    game.debug_mode = given.debug_mode as i8;
+    let header = &mut game.header.0;
+    for (offset, value) in [
+        (HEADER_SEASON_OFFSET, given.season),
+        (HEADER_YEAR_OFFSET, given.year),
+        (HEADER_COLONY_COUNT_OFFSET, TITLED_COLONIES),
+    ] {
+        header[offset..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    game.nations[owner].0[GOLD_OFFSET..][..4].copy_from_slice(&given.gold.to_le_bytes());
+    let slot = case.drawn.numbers[5] as usize;
+    let colony = &mut game.colonies[slot].0;
+    colony.fill(0);
+    colony[NAME_OFFSET..][..SLOT_NAMES[slot].len()].copy_from_slice(SLOT_NAMES[slot]);
+    colony[X_OFFSET] = given.column;
+    colony[Y_OFFSET] = given.row;
+    colony[NATION_OFFSET] = given.owner;
+    colony[PLANNING_FLAGS_OFFSET] = given.planning_flags;
+    colony[PLANNING_COUNTS_OFFSET..][..4].copy_from_slice(&given.planning_counts);
+}
+
+fn draw_colony_title_case(
+    case: &ColonyTitleCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_titled_colony(case, game);
+    let (port, mut child, mut title) = put_title_bar_case_into(game, system, &case.drawn);
+    child.message_timer = case.drawn.numbers[4];
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.drawn.screen(),
+        child: &child,
+        title: &mut title,
+    };
+    let colony_window = ColonyWindow {
+        colony: case.drawn.numbers[5],
+        ..ColonyWindow::default()
+    };
+    game.current.colony_requested = COLONY_REQUESTED_BEFORE_THE_TITLE;
+    colony_win_draw_title(game, system, window, &colony_window);
+    let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
+        sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
+    });
+    (
+        [weighted_title as i16, game.current.colony_requested],
+        Vec::new(),
+    )
+}
+
+/// Colonies of the four powers, run by people and by the computer, visited by scouts and
+/// not, on land, water and the map's edge, wanting every kind of goods and none. The first
+/// power's colonies stand on land inside the border: for one on water the readout reads the
+/// byte before the table of states, which the port refuses.
+#[test]
+fn colony_win_draw_title_matches_the_original() {
+    const CASES_EACH: usize = 1500;
+    const OCEAN_KINDS: [u8; 2] = [25, 26];
+
+    let mut dice = Dice(0xc7e1);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let scale = dice.pick(&[(1, 1), (3, 4)]);
+            let owner = dice.roll(4) as u8;
+            let mut terrain: [u8; COLONY_MAP_SQUARES] = std::array::from_fn(|_| {
+                let kind = dice.pick(&[0, 3, 9, 25, 26, 0x1f]);
+                kind | (dice.roll(8) as u8) << 5
+            });
+            let (mut column, mut row) = (dice.roll(8) as u8, dice.roll(8) as u8);
+            if owner == 0 {
+                (column, row) = (1 + dice.roll(4) as u8, 1 + dice.roll(4) as u8);
+                let square = usize::from(row) * COLONY_MAP_COLUMNS as usize + usize::from(column);
+                if OCEAN_KINDS.contains(&(terrain[square] & 0x1f)) {
+                    terrain[square] = 0;
+                }
+            }
+            let wanted_goods = dice.pick(&[-1, -1, 0, 5, 15, 19]) as u8;
+            let given = ColonyTitleGiven {
+                season: dice.roll(2) as i16,
+                year: dice.pick(&[1492, 1600, 1850, 0, -5, 32_767]),
+                scout_visit: dice.pick(&[0, 0, 1, 0x100]),
+                gold: dice.pick(&[0, 7, 1000, 65_535, 65_536, 999_999, -1, -70_000]),
+                owner,
+                control: dice.pick(&[0, 1, 2]),
+                debug_mode: dice.pick(&[0, 0, 1, 0x80]),
+                planning_flags: dice.roll(0x100) as u8,
+                planning_counts: [
+                    dice.roll(0x100) as u8,
+                    wanted_goods,
+                    dice.roll(0x100) as u8,
+                    dice.roll(0x100) as u8,
+                ],
+                column,
+                row,
+                region_states: std::array::from_fn(|_| {
+                    std::array::from_fn(|_| dice.roll(0x100) as u8)
+                }),
+                resource_values: std::array::from_fn(|_| dice.roll(0x40) as u8),
+                terrain,
+                continents: std::array::from_fn(|_| dice.roll(0x100) as u8),
+            };
+            let numbers = [
+                dice.pick(&[0, 200]),
+                dice.pick(&[10, 16, 32]),
+                dice.pick(&[15, 16]),
+                dice.roll(TITLE_BAR_TITLES.len() as u32) as i16,
+                dice.pick(&[-1, -1, -1, 0, 3]),
+                dice.roll(TITLED_COLONIES as u32) as i16,
+            ];
+            let more = [0, 0, 640, 480, scale.0, scale.1, 0, 0, 0, 0];
+            cases.push(ColonyTitleCase {
+                drawn: DrawnCase {
+                    port_width: dice.pick(&[640, 333, 0]),
+                    numbers,
+                    more,
+                    ..window
+                },
+                given,
+            });
+        }
+    }
+    assert_drawn_with_more_as_the_original("ColonyWin_DrawTitle", &cases, draw_colony_title_case);
+}
+
+/// A colony the first power's computer runs, on land inside the border unless moved.
+fn computer_colony_title_case() -> ColonyTitleCase {
+    ColonyTitleCase {
+        drawn: DrawnCase {
+            numbers: [0, 16, 16, 0, -1, 0],
+            more: [0, 0, 640, 480, 1, 1, 0, 0, 0, 0],
+            ..DrawnCase::PLAIN
+        },
+        given: ColonyTitleGiven {
+            season: 0,
+            year: 1600,
+            scout_visit: 0,
+            gold: 0,
+            owner: 0,
+            control: 1,
+            debug_mode: 0,
+            planning_flags: 0,
+            planning_counts: [0; 4],
+            column: 2,
+            row: 2,
+            region_states: [[0; 16]; 4],
+            resource_values: [0; 14],
+            terrain: [0; COLONY_MAP_SQUARES],
+            continents: [0; COLONY_MAP_SQUARES],
+        },
+    }
+}
+
+fn draw_refused_colony_title(case: &ColonyTitleCase) {
+    let mut game = case.drawn.game();
+    let mut system = case.drawn.system();
+    draw_colony_title_case(case, &mut game, &mut system);
+}
+
+/// The original reads the last strategy's byte, before the table of states.
+#[test]
+#[should_panic(expected = "ColonyWin_DrawTitle reads byte -1 of a table that holds 64")]
+fn the_first_powers_colony_at_sea_is_refused() {
+    let mut case = computer_colony_title_case();
+    case.given.column = 0;
+    draw_refused_colony_title(&case);
+}
+
+#[test]
+#[should_panic(expected = "ColonyWin_DrawTitle reads word -2 of a table that holds 20")]
+fn goods_below_none_are_refused() {
+    let mut case = computer_colony_title_case();
+    case.given.planning_counts[1] = -2i8 as u8;
+    draw_refused_colony_title(&case);
+}
+
+/// The original reads the words beside the four powers' for a power past them.
+#[test]
+#[should_panic(expected = "EuropeWin_DrawTitle reads word 4 of a table that holds 4")]
+fn a_power_past_the_four_is_refused() {
+    let case = DrawnCase {
+        numbers: [0, 16, 16, 0, -1, 0],
+        more: [0, 0, 640, 480, 1, 1, 0, 1600, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    let mut system = case.system();
+    let (port, child, mut title) = put_title_bar_case_into(&mut game, &mut system, &case);
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.screen(),
+        child: &ChildWindow {
+            message_timer: -1,
+            ..child
+        },
+        title: &mut title,
+    };
+    europe_win_draw_title(&mut game, &mut system, window, &EuropeWindow { nation: 4 });
 }
 
 #[test]
