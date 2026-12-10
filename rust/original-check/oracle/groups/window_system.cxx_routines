@@ -110,6 +110,11 @@ EventWin_ctor_1008_d500
 EventWin_dtor_1008_d632
 DialogWin_ctor_1008_e502
 DialogWin_dtor_1008_e575
+GameWin_dtor_1008_d965
+DebugWin_ctor
+DebugWin_dtor
+SuperWin_ctor_1020_ac8d
+SuperWin_dtor
 GameWin_ctor_1008_d8ee
 GRPort_ctor
 DlgControl_dtor_1008_ec94

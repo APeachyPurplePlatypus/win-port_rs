@@ -127,7 +127,9 @@ use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::window_caption::*;
+use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
+use colonization_rules::window_making_copies::*;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
@@ -1294,6 +1296,35 @@ fn area(area: Rect) -> Outcome {
 }
 
 type Thunk = fn(&mut NotingSystem, &mut Objects, &Given) -> Outcome;
+
+/// Lets go of the game window whose drawing port and window object the objects hold.
+fn end_game_window(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    end: fn(&mut NotingSystem, &mut GameWindowParts),
+) -> Outcome {
+    let mut window = game_window_of(objects);
+    end(system, &mut window);
+    keep_game_window(objects, &window);
+    nothing()
+}
+
+/// The game window whose drawing port and window object the objects hold.
+fn game_window_of(objects: &Objects) -> GameWindowParts {
+    GameWindowParts {
+        port: objects.port,
+        screen: objects.screen,
+        table: EventTable::EMPTY,
+        events: EventWindow::NOT_RUNNING,
+        dialog: DialogWindow::default(),
+        game: GameWindow::default(),
+    }
+}
+
+fn keep_game_window(objects: &mut Objects, window: &GameWindowParts) {
+    objects.port = window.port;
+    objects.screen = window.screen;
+}
 
 const VARIANTS: usize = 12;
 const WINDOWS: [u32; 3] = [0, 0x1048_d4d5, u32::MAX];
@@ -9287,7 +9318,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 229] = [
+const THUNKS: [(&str, Thunk); 268] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9629,6 +9660,184 @@ const THUNKS: [(&str, Thunk); 229] = [
         let mut table = EventTable::EMPTY;
         dialog_win_dtor_1008_e575(system, &mut objects.screen, &mut table);
         nothing()
+    }),
+    ("GameWin_dtor_1008_d965", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1008_d965)
+    }),
+    ("DebugWin_dtor", |system, objects, _| {
+        end_game_window(system, objects, debug_win_dtor)
+    }),
+    ("SuperWin_dtor", |system, objects, given| {
+        let mut game = Game::blank();
+        game.is_super_window_open = given.numbers[0] != 0;
+        let mut window = SuperWindowParts {
+            window: game_window_of(objects),
+            backdrop_screen: Screen {
+                window: WindowRef(given.long_number),
+                ..Screen::default()
+            },
+            backdrop_table: EventTable::EMPTY,
+            backdrop_events: EventWindow::NOT_RUNNING,
+        };
+        super_win_dtor(system, &mut game, &mut window);
+        keep_game_window(objects, &window.window);
+        number(i16::from(game.is_super_window_open))
+    }),
+    ("EventWin_dtor_1010_2a99", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1010_2a99(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1010_ef7a", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1010_ef7a(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1020_b088", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1020_b088(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1030_f251", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1030_f251(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1038_8f42", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1038_8f42(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1040_b373", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1040_b373(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1048_eba8", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1048_eba8(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1050_9013", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1050_9013(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1058_c7d8", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1058_c7d8(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1060_6fec", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1060_6fec(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1060_86fb", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1060_86fb(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("EventWin_dtor_1068_e618", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1068_e618(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1010_2ff3", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1010_2ff3(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1010_ec36", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1010_ec36(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1020_adff", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1020_adff(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1030_f115", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1030_f115(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1038_902c", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1038_902c(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1040_b00f", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1040_b00f(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1048_e714", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1048_e714(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1050_9260", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1050_9260(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1058_c5ef", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1058_c5ef(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1060_70d6", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1060_70d6(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1060_8a9f", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1060_8a9f(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1068_e30c", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1068_e30c(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("GameWin_dtor_1010_2daa", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1010_2daa)
+    }),
+    ("GameWin_dtor_1010_e273", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1010_e273)
+    }),
+    ("GameWin_dtor_1020_aac1", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1020_aac1)
+    }),
+    ("GameWin_dtor_1030_ee89", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1030_ee89)
+    }),
+    ("GameWin_dtor_1038_8f99", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1038_8f99)
+    }),
+    ("GameWin_dtor_1040_a719", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1040_a719)
+    }),
+    ("GameWin_dtor_1048_dbef", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1048_dbef)
+    }),
+    ("GameWin_dtor_1050_8044", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1050_8044)
+    }),
+    ("GameWin_dtor_1058_bfc1", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1058_bfc1)
+    }),
+    ("GameWin_dtor_1060_7043", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1060_7043)
+    }),
+    ("GameWin_dtor_1060_8752", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1060_8752)
+    }),
+    ("GameWin_dtor_1068_d6cb", |system, objects, _| {
+        end_game_window(system, objects, game_win_dtor_1068_d6cb)
     }),
     ("dialog_dispose_window_1020_af04", |system, objects, _| {
         dialog_dispose_window_1020_af04(system, &mut objects.screen);
@@ -13965,31 +14174,7 @@ impl DialogWindowParts {
             events,
             dialog,
         } = self;
-        let mut bytes = Vec::new();
-        bytes.extend(screen.style.to_le_bytes());
-        bytes.extend(screen.color_table.0.to_le_bytes());
-        bytes.extend(screen.window.0.to_le_bytes());
-        bytes.extend(screen.unread_word.to_le_bytes());
-        bytes.push(screen.disabled as u8);
-        for handler in table.handlers {
-            bytes.extend(handler.0.to_le_bytes());
-        }
-        bytes.extend(events.menu.0.to_le_bytes());
-        for word in [
-            events.min_track_width,
-            events.min_track_height,
-            events.max_track_width,
-            events.max_track_height,
-            events.running,
-            events.horizontal_page,
-            events.vertical_page,
-        ] {
-            bytes.extend(word.to_le_bytes());
-        }
-        bytes.extend(events.menu_handler.0.to_le_bytes());
-        bytes.extend(events.command_handler.0.to_le_bytes());
-        bytes.extend(events.left_button_word.to_le_bytes());
-        bytes.extend(events.right_button_word.to_le_bytes());
+        let mut bytes = event_window_bytes(screen, table, events);
         bytes.extend(dialog.first_control.0.to_le_bytes());
         bytes.extend(dialog.ok_button.0.to_le_bytes());
         bytes.extend(dialog.cancel_button.0.to_le_bytes());
@@ -13998,19 +14183,182 @@ impl DialogWindowParts {
     }
 }
 
+/// The fields of an event window object in the order and at the widths of the original's
+/// class.
+fn event_window_bytes(screen: &Screen, table: &EventTable, events: &EventWindow) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend(screen.style.to_le_bytes());
+    bytes.extend(screen.color_table.0.to_le_bytes());
+    bytes.extend(screen.window.0.to_le_bytes());
+    bytes.extend(screen.unread_word.to_le_bytes());
+    bytes.push(screen.disabled as u8);
+    for handler in table.handlers {
+        bytes.extend(handler.0.to_le_bytes());
+    }
+    bytes.extend(events.menu.0.to_le_bytes());
+    for word in [
+        events.min_track_width,
+        events.min_track_height,
+        events.max_track_width,
+        events.max_track_height,
+        events.running,
+        events.horizontal_page,
+        events.vertical_page,
+    ] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend(events.menu_handler.0.to_le_bytes());
+    bytes.extend(events.command_handler.0.to_le_bytes());
+    bytes.extend(events.left_button_word.to_le_bytes());
+    bytes.extend(events.right_button_word.to_le_bytes());
+    bytes
+}
+
 /// Every byte of the object the same before: nought, all ones and between. The bytes the
 /// port does not keep are left as they were by the original too.
 #[test]
 fn each_part_of_a_dialog_window_object_is_made_as_in_the_original() {
     const BYTES_BEFORE: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
     const UNKEPT_BYTES_CHANGED: i16 = 0;
-    let makers: [(&str, MakeParts); 3] = [
+    let makers: [(&str, MakeParts); 27] = [
         ("Screen_ctor", |parts| screen_ctor(&mut parts.screen)),
         ("EventWin_ctor_1008_d500", |parts| {
             event_win_ctor_1008_d500(&mut parts.screen, &mut parts.table, &mut parts.events)
         }),
         ("DialogWin_ctor_1008_e502", |parts| {
             dialog_win_ctor_1008_e502(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("EventWin_ctor_1010_28a9", |parts| {
+            event_win_ctor_1010_28a9(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1010_efd1", |parts| {
+            event_win_ctor_1010_efd1(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1020_af50", |parts| {
+            event_win_ctor_1020_af50(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1030_f182", |parts| {
+            event_win_ctor_1030_f182(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1038_8a1d", |parts| {
+            event_win_ctor_1038_8a1d(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1040_b2a4", |parts| {
+            event_win_ctor_1040_b2a4(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1048_ebff", |parts| {
+            event_win_ctor_1048_ebff(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1050_956d", |parts| {
+            event_win_ctor_1050_956d(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1058_c709", |parts| {
+            event_win_ctor_1058_c709(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1060_6a56", |parts| {
+            event_win_ctor_1060_6a56(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1060_850b", |parts| {
+            event_win_ctor_1060_850b(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("EventWin_ctor_1068_e549", |parts| {
+            event_win_ctor_1068_e549(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("DialogWin_ctor_1010_2ee7", |parts| {
+            dialog_win_ctor_1010_2ee7(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1010_ec79", |parts| {
+            dialog_win_ctor_1010_ec79(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1020_ad8c", |parts| {
+            dialog_win_ctor_1020_ad8c(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1030_efa0", |parts| {
+            dialog_win_ctor_1030_efa0(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1038_8b66", |parts| {
+            dialog_win_ctor_1038_8b66(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1040_af9c", |parts| {
+            dialog_win_ctor_1040_af9c(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1048_e757", |parts| {
+            dialog_win_ctor_1048_e757(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1050_9316", |parts| {
+            dialog_win_ctor_1050_9316(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1058_c57c", |parts| {
+            dialog_win_ctor_1058_c57c(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1060_6c34", |parts| {
+            dialog_win_ctor_1060_6c34(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1060_89b6", |parts| {
+            dialog_win_ctor_1060_89b6(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+        ("DialogWin_ctor_1068_e299", |parts| {
+            dialog_win_ctor_1068_e299(
                 &mut parts.screen,
                 &mut parts.table,
                 &mut parts.events,
@@ -14032,35 +14380,106 @@ fn each_part_of_a_dialog_window_object_is_made_as_in_the_original() {
     }
 }
 
+/// A game window object every byte of which is `byte`.
+fn game_window_of_all_bytes(byte: u8) -> GameWindowParts {
+    let parts = DialogWindowParts::all_bytes(byte);
+    GameWindowParts {
+        port: filled_port(byte),
+        screen: parts.screen,
+        table: parts.table,
+        events: parts.events,
+        dialog: parts.dialog,
+        game: GameWindow {
+            relayout: Handler(u32::from_le_bytes([byte; 4])),
+        },
+    }
+}
+
+/// A game window object's fields in the order and at the widths of the original's class,
+/// with none of the bytes the port does not keep changed.
+fn game_window_bytes(window: &GameWindowParts) -> Vec<u8> {
+    const UNKEPT_BYTES_CHANGED: i16 = 0;
+    let dialog_parts = DialogWindowParts {
+        screen: window.screen,
+        table: window.table,
+        events: window.events,
+        dialog: window.dialog,
+    };
+    let mut bytes = port_bytes(&window.port);
+    bytes.extend(dialog_parts.bytes());
+    bytes.extend(UNKEPT_BYTES_CHANGED.to_le_bytes());
+    bytes.extend(window.game.relayout.0.to_le_bytes());
+    bytes
+}
+
+const BYTES_BEFORE_MAKING: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
+type MakeGameWindow = fn(&mut GameWindowParts);
+type MakeSuperWindow = fn(&mut SuperWindowParts);
+
 /// Every byte of the object the same before, as for the parts of a dialog window.
 #[test]
-fn game_win_ctor_1008_d8ee_matches_the_original() {
-    const BYTES_BEFORE: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
-    const UNKEPT_BYTES_CHANGED: i16 = 0;
-
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
-    for byte in BYTES_BEFORE {
-        oracle_input.push(byte);
-        let mut port = filled_port(byte);
-        let mut parts = DialogWindowParts::all_bytes(byte);
-        let mut game_window = GameWindow {
-            relayout: Handler(u32::from_le_bytes([byte; 4])),
-        };
-        game_win_ctor_1008_d8ee(
-            &mut port,
-            &mut parts.screen,
-            &mut parts.table,
-            &mut parts.events,
-            &mut parts.dialog,
-            &mut game_window,
-        );
-        ported_results.extend(port_bytes(&port));
-        ported_results.extend(parts.bytes());
-        ported_results.extend(UNKEPT_BYTES_CHANGED.to_le_bytes());
-        ported_results.extend(game_window.relayout.0.to_le_bytes());
+fn each_maker_of_a_game_window_object_matches_the_original() {
+    let makers: [(&str, MakeGameWindow); 14] = [
+        ("GameWin_ctor_1008_d8ee", game_win_ctor_1008_d8ee),
+        ("GameWin_ctor_1010_2bd6", game_win_ctor_1010_2bd6),
+        ("GameWin_ctor_1010_e2f8", game_win_ctor_1010_e2f8),
+        ("GameWin_ctor_1020_aa4a", game_win_ctor_1020_aa4a),
+        ("GameWin_ctor_1030_ed63", game_win_ctor_1030_ed63),
+        ("GameWin_ctor_1038_89a6", game_win_ctor_1038_89a6),
+        ("GameWin_ctor_1040_a6a2", game_win_ctor_1040_a6a2),
+        ("GameWin_ctor_1048_dc74", game_win_ctor_1048_dc74),
+        ("GameWin_ctor_1050_84a8", game_win_ctor_1050_84a8),
+        ("GameWin_ctor_1058_bf4a", game_win_ctor_1058_bf4a),
+        ("GameWin_ctor_1060_69df", game_win_ctor_1060_69df),
+        ("GameWin_ctor_1060_8494", game_win_ctor_1060_8494),
+        ("GameWin_ctor_1068_d654", game_win_ctor_1068_d654),
+        ("DebugWin_ctor", debug_win_ctor),
+    ];
+    for (routine, make) in makers {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for byte in BYTES_BEFORE_MAKING {
+            oracle_input.push(byte);
+            let mut window = game_window_of_all_bytes(byte);
+            make(&mut window);
+            ported_results.extend(game_window_bytes(&window));
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
     }
-    assert_matches_original("GameWin_ctor_1008_d8ee", &oracle_input, &ported_results);
+}
+
+/// Every byte of the object the same before, as for a game window object.
+#[test]
+fn each_copy_of_super_win_ctor_matches_the_original() {
+    const UNKEPT_BYTES_CHANGED: i16 = 0;
+    let makers: [(&str, MakeSuperWindow); 3] = [
+        ("SuperWin_ctor_1020_ac8d", super_win_ctor_1020_ac8d),
+        ("SuperWin_ctor_1038_879e", super_win_ctor_1038_879e),
+        ("SuperWin_ctor_1060_6068", super_win_ctor_1060_6068),
+    ];
+    for (routine, make) in makers {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for byte in BYTES_BEFORE_MAKING {
+            oracle_input.push(byte);
+            let backdrop = DialogWindowParts::all_bytes(byte);
+            let mut window = SuperWindowParts {
+                window: game_window_of_all_bytes(byte),
+                backdrop_screen: backdrop.screen,
+                backdrop_table: backdrop.table,
+                backdrop_events: backdrop.events,
+            };
+            make(&mut window);
+            ported_results.extend(game_window_bytes(&window.window));
+            ported_results.extend(event_window_bytes(
+                &window.backdrop_screen,
+                &window.backdrop_table,
+                &window.backdrop_events,
+            ));
+            ported_results.extend(UNKEPT_BYTES_CHANGED.to_le_bytes());
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }
 
 /// Where the window object a control may be in is, as far as the controls know.

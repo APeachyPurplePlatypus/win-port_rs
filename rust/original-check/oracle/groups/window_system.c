@@ -2616,19 +2616,16 @@ __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int firs
     return 1;
 }
 
-/* A drawing port of a routine's own comes to be, without size or surface, and ceases to
- * be, which is noted with the surface it has then. */
-__attribute__((weak)) void port_made(GRPort *port) __asm__("_ZN6GRPortC1Ev");
-__attribute__((weak)) void port_made(GRPort *port)
-{
-    __builtin_memset(port, 0, sizeof *port);
-}
-
+/* A drawing port ceases to be, which is noted with the surface it has then. (It comes to
+ * be through the original GRPort_ctor.) */
 __attribute__((weak)) void port_disposed(GRPort *port) __asm__("_ZN6GRPortD1Ev");
 __attribute__((weak)) void port_disposed(GRPort *port)
 {
     note_call(DISPOSE_PORT, port->win);
 }
+/* The same, as a part of a larger object ceasing to be. */
+extern void part_port_disposed(GRPort *port) __asm__("_ZN6GRPortD2Ev")
+    __attribute__((weak, alias("_ZN6GRPortD1Ev")));
 
 /* The system makes a button that shows pictures: noted with the two pictures and whether
  * to show it as the three numbers, with the corner as the left and top of the area and
@@ -6814,6 +6811,44 @@ static void run_DialogWin_dtor_1008_e575_cases(void)
         write_system_answer(0);
     }
 }
+/* GameWin_dtor_1008_d965: as a system case, on the game window, whose dialog window is
+ * the window object and is put back where the answer is written from. */
+extern void unmake_game_window(void *window) __asm__("_ZN7GameWinD1Ev");
+#define GAME_WINDOW_ENDING_RUNNER(routine, unmake) \
+    static void run_##routine##_cases(void) \
+    { \
+        while (read_system_case()) { \
+            *(DialogWin *)game_window.dialog = window_object; \
+            unmake(&game_window); \
+            window_object = *(DialogWin *)game_window.dialog; \
+            write_system_answer(0); \
+        } \
+    }
+extern void unmake_debug_window(void *window) __asm__("_ZN8DebugWinD1Ev");
+GAME_WINDOW_ENDING_RUNNER(GameWin_dtor_1008_d965, unmake_game_window)
+GAME_WINDOW_ENDING_RUNNER(DebugWin_dtor, unmake_debug_window)
+
+/* SuperWin_dtor: as a system case, on a window object that shows a picture over the
+ * desktop, whose game window is the game window's above, whose window as large as the
+ * desktop is the long number given, and whose mark of being open is the first number
+ * given. The answer's number is the mark afterwards. */
+static SuperWin super_window;
+extern void unmake_super_window(void *window) __asm__("_ZN8SuperWinD1Ev");
+static void run_SuperWin_dtor_cases(void)
+{
+    GameWin *window = (GameWin *)super_window.gamewin;
+
+    while (read_system_case()) {
+        __builtin_memset(&super_window, 0, sizeof super_window);
+        *window = game_window;
+        *(DialogWin *)window->dialog = window_object;
+        ((DialogWin *)super_window.win)->win = (void *)given.long_number;
+        g_super_win_open = given.numbers[0];
+        unmake_super_window(&super_window);
+        window_object = *(DialogWin *)window->dialog;
+        write_system_answer(g_super_win_open);
+    }
+}
 
 /* Screen_ctor, EventWin_ctor_1008_d500, DialogWin_ctor_1008_e502: making the parts of a
  * dialog window object, every byte of which held the same byte before.
@@ -6834,9 +6869,9 @@ static int bytes_unlike(const void *bytes, int count, unsigned char like)
     return unlike;
 }
 
-static void write_window_parts(DialogWin *w, unsigned char before)
+/* The parts of an event window object, which a dialog window's start with. */
+static void write_event_window_parts(DialogWin *w)
 {
-
     write_exactly(&w->style, sizeof w->style);
     write_exactly(&w->ctable, sizeof w->ctable);
     write_exactly(&w->win, sizeof w->win);
@@ -6849,12 +6884,23 @@ static void write_window_parts(DialogWin *w, unsigned char before)
     write_exactly(&w->command_handler, sizeof w->command_handler);
     write_exactly(&w->ldown, sizeof w->ldown);
     write_exactly(&w->rdown, sizeof w->rdown);
+}
+
+/* How many bytes of an event window object's fields the port does not keep changed. */
+static int event_window_unkept_bytes_changed(DialogWin *w, unsigned char before)
+{
+    return bytes_unlike(&w->f69, sizeof w->f69, before)
+           + bytes_unlike(&w->hpos, sizeof w->hpos + sizeof w->vpos, before);
+}
+
+static void write_window_parts(DialogWin *w, unsigned char before)
+{
+    write_event_window_parts(w);
     write_exactly(&w->first_ctl, sizeof w->first_ctl);
     write_exactly(&w->ok_btn, sizeof w->ok_btn);
     write_exactly(&w->cancel_btn, sizeof w->cancel_btn);
     write_exactly(&w->keyboard_nav, sizeof w->keyboard_nav);
-    write_i16(bytes_unlike(&w->f69, sizeof w->f69, before)
-              + bytes_unlike(&w->hpos, sizeof w->hpos + sizeof w->vpos, before)
+    write_i16(event_window_unkept_bytes_changed(w, before)
               + bytes_unlike(&w->f99, sizeof w->f99, before));
 }
 
@@ -6873,26 +6919,58 @@ WINDOW_PARTS_RUNNER(Screen_ctor, make_screen)
 WINDOW_PARTS_RUNNER(EventWin_ctor_1008_d500, make_event_window)
 WINDOW_PARTS_RUNNER(DialogWin_ctor_1008_e502, make_dialog_window)
 
-/* GameWin_ctor_1008_d8ee: making a game window object, every byte of which held the same
- * byte before.
+/* GameWin_ctor_1008_d8ee, DebugWin_ctor: making a game window object, every byte of which
+ * held the same byte before.
  * case:   that byte
  * answer: the drawing port's bytes after the pointer to its class's routines, which the C
  *         port sets to a tag of its own; the dialog window's parts as above; the routine
  *         that lays the window out (32-bit) */
 extern void make_game_window(void *window) __asm__("_ZN7GameWinC1Ev");
-static void run_GameWin_ctor_1008_d8ee_cases(void)
+extern void make_debug_window(void *window) __asm__("_ZN8DebugWinC1Ev");
+static void write_game_window_parts(GameWin *window, unsigned char before)
+{
+    GRPort *port = (GRPort *)window->port;
+
+    write_exactly((char *)port + sizeof port->vptr, sizeof *port - sizeof port->vptr);
+    write_window_parts((DialogWin *)window->dialog, before);
+    write_exactly(&window->relayout, sizeof window->relayout);
+}
+#define GAME_WINDOW_MAKING_RUNNER(routine, make) \
+    static void run_##routine##_cases(void) \
+    { \
+        unsigned char before; \
+\
+        while (read_exactly(&before, 1)) { \
+            __builtin_memset(&game_window, before, sizeof game_window); \
+            make(&game_window); \
+            write_game_window_parts(&game_window, before); \
+        } \
+    }
+GAME_WINDOW_MAKING_RUNNER(GameWin_ctor_1008_d8ee, make_game_window)
+GAME_WINDOW_MAKING_RUNNER(DebugWin_ctor, make_debug_window)
+
+/* SuperWin_ctor_1020_ac8d: making a window object that shows a picture over the desktop,
+ * every byte of which held the same byte before.
+ * case:   that byte
+ * answer: the game window's parts as above; the parts of the window as large as the
+ *         desktop, as an event window's above; how many bytes of that window's fields and
+ *         of the colours the port does not keep changed (16-bit) */
+extern void make_super_window(void *window) __asm__("_ZN8SuperWinC1Ev");
+static void run_SuperWin_ctor_1020_ac8d_cases(void)
 {
     unsigned char before;
-    GRPort *port = (GRPort *)game_window.port;
+    DialogWin *backdrop = (DialogWin *)super_window.win;
 
     while (read_exactly(&before, 1)) {
-        __builtin_memset(&game_window, before, sizeof game_window);
-        make_game_window(&game_window);
-        write_exactly((char *)port + sizeof port->vptr, sizeof *port - sizeof port->vptr);
-        write_window_parts((DialogWin *)game_window.dialog, before);
-        write_exactly(&game_window.relayout, sizeof game_window.relayout);
+        __builtin_memset(&super_window, before, sizeof super_window);
+        make_super_window(&super_window);
+        write_game_window_parts((GameWin *)super_window.gamewin, before);
+        write_event_window_parts(backdrop);
+        write_i16(event_window_unkept_bytes_changed(backdrop, before)
+                  + bytes_unlike(super_window.palette, sizeof super_window.palette, before));
     }
 }
+
 WINDOW_RUNNER(dialog_dispose_window_1020_af04)
 WINDOW_RUNNER(dialog_dispose_window_1040_b09c)
 WINDOW_RUNNER(dialog_dispose_window_1048_e895)
@@ -7349,10 +7427,92 @@ const struct oracle_runner window_system_runners[] = {
     { "Screen_dtor", run_Screen_dtor_cases },
     { "EventWin_dtor_1008_d632", run_EventWin_dtor_1008_d632_cases },
     { "DialogWin_dtor_1008_e575", run_DialogWin_dtor_1008_e575_cases },
+    { "GameWin_dtor_1008_d965", run_GameWin_dtor_1008_d965_cases },
+    { "DebugWin_ctor", run_DebugWin_ctor_cases },
+    { "DebugWin_dtor", run_DebugWin_dtor_cases },
+    { "SuperWin_ctor_1020_ac8d", run_SuperWin_ctor_1020_ac8d_cases },
+    /* The C port links one copy of SuperWin's constructor, from the same source as each. */
+    { "SuperWin_ctor_1038_879e", run_SuperWin_ctor_1020_ac8d_cases },
+    { "SuperWin_ctor_1060_6068", run_SuperWin_ctor_1020_ac8d_cases },
+    { "SuperWin_dtor", run_SuperWin_dtor_cases },
     { "Screen_ctor", run_Screen_ctor_cases },
     { "EventWin_ctor_1008_d500", run_EventWin_ctor_1008_d500_cases },
     { "DialogWin_ctor_1008_e502", run_DialogWin_ctor_1008_e502_cases },
     { "GameWin_ctor_1008_d8ee", run_GameWin_ctor_1008_d8ee_cases },
+    /* Each module's copy of a window object's base constructors and destructors: the C
+     * port links one, compiled from the same source as every copy. */
+    { "EventWin_ctor_1010_28a9", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1010_efd1", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1020_af50", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1030_f182", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1038_8a1d", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1040_b2a4", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1048_ebff", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1050_956d", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1058_c709", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1060_6a56", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1060_850b", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_ctor_1068_e549", run_EventWin_ctor_1008_d500_cases },
+    { "EventWin_dtor_1010_2a99", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1010_ef7a", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1020_b088", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1030_f251", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1038_8f42", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1040_b373", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1048_eba8", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1050_9013", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1058_c7d8", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1060_6fec", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1060_86fb", run_EventWin_dtor_1008_d632_cases },
+    { "EventWin_dtor_1068_e618", run_EventWin_dtor_1008_d632_cases },
+    { "DialogWin_ctor_1010_2ee7", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1010_ec79", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1020_ad8c", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1030_efa0", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1038_8b66", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1040_af9c", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1048_e757", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1050_9316", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1058_c57c", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1060_6c34", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1060_89b6", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_ctor_1068_e299", run_DialogWin_ctor_1008_e502_cases },
+    { "DialogWin_dtor_1010_2ff3", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1010_ec36", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1020_adff", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1030_f115", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1038_902c", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1040_b00f", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1048_e714", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1050_9260", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1058_c5ef", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1060_70d6", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1060_8a9f", run_DialogWin_dtor_1008_e575_cases },
+    { "DialogWin_dtor_1068_e30c", run_DialogWin_dtor_1008_e575_cases },
+    { "GameWin_ctor_1010_2bd6", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1010_e2f8", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1020_aa4a", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1030_ed63", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1038_89a6", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1040_a6a2", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1048_dc74", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1050_84a8", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1058_bf4a", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1060_69df", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1060_8494", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_ctor_1068_d654", run_GameWin_ctor_1008_d8ee_cases },
+    { "GameWin_dtor_1010_2daa", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1010_e273", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1020_aac1", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1030_ee89", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1038_8f99", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1040_a719", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1048_dbef", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1050_8044", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1058_bfc1", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1060_7043", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1060_8752", run_GameWin_dtor_1008_d965_cases },
+    { "GameWin_dtor_1068_d6cb", run_GameWin_dtor_1008_d965_cases },
     { "DlgControl_dtor_1008_ec94", run_DlgControl_dtor_1008_ec94_cases },
     { "SButton_dtor_1008_e9d0", run_SButton_dtor_1008_e9d0_cases },
     { "SCheckBox_dtor", run_SCheckBox_dtor_cases },
