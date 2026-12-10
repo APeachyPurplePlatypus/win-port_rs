@@ -379,3 +379,4 @@ game_font_set_1008_cfe5
 ReportWin_ReportsIndian
 set_map_caption_area_map
 popup_get_edit_text
+popup_get_first_edit_text

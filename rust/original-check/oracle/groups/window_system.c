@@ -2010,22 +2010,49 @@ static void run_ctl_get_text_cases(void)
  * answer: as for ctl_get_text */
 #define EDIT_BOXES 3
 
-static void run_popup_get_edit_text_cases(void)
+static SEditBox edit_boxes[EDIT_BOXES];
+
+static void give_popup_edit_boxes(const i16 *handles)
 {
-    static SEditBox boxes[EDIT_BOXES];
-    i16 given_numbers[EDIT_BOXES + 1];
-    char text[TEXT_BUFFER_BYTES];
     int box;
 
+    __builtin_memset(edit_boxes, UNTOUCHED_BYTE, sizeof edit_boxes);
+    for (box = 0; box < EDIT_BOXES; box++)
+        ((DlgControl *)&edit_boxes[box])->hwnd = handles[box];
+    popup.edit_boxes = edit_boxes;
+}
+
+static void run_popup_get_edit_text_cases(void)
+{
+    i16 given_numbers[EDIT_BOXES + 1];
+    char text[TEXT_BUFFER_BYTES];
+
     while (read_exactly(given_numbers, sizeof given_numbers)) {
-        __builtin_memset(boxes, UNTOUCHED_BYTE, sizeof boxes);
-        for (box = 0; box < EDIT_BOXES; box++)
-            ((DlgControl *)&boxes[box])->hwnd = given_numbers[box];
-        popup.edit_boxes = boxes;
+        give_popup_edit_boxes(given_numbers);
         __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         popup_get_edit_text(&popup, given_numbers[EDIT_BOXES], text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* popup_get_first_edit_text:
+ * case:   the handle of each box's own window (16-bit each)
+ * answer: as for ctl_get_text */
+static void run_popup_get_first_edit_text_cases(void)
+{
+    i16 handles[EDIT_BOXES];
+    char text[TEXT_BUFFER_BYTES];
+
+    while (read_exactly(handles, sizeof handles)) {
+        give_popup_edit_boxes(handles);
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        popup_get_first_edit_text(&popup, text);
         write_exactly(text, sizeof text);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
@@ -7445,6 +7472,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_Done", run_PediaWin_Done_cases },
     { "ctl_get_text", run_ctl_get_text_cases },
     { "popup_get_edit_text", run_popup_get_edit_text_cases },
+    { "popup_get_first_edit_text", run_popup_get_first_edit_text_cases },
     { "screen_set_ctable", run_screen_set_ctable_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },

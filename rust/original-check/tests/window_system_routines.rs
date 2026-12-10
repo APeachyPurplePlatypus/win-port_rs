@@ -88,8 +88,8 @@ use colonization_rules::placement_handlers::{
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_get_edit_text,
-    popup_item_y_size, popup_set_font, Popup, PopupWindow, PouredLine, PouredLines, ANSWERED_FLAG,
-    BUTTON_SLOTS, POURED_LINE_SLOTS,
+    popup_get_first_edit_text, popup_item_y_size, popup_set_font, Popup, PopupWindow, PouredLine,
+    PouredLines, ANSWERED_FLAG, BUTTON_SLOTS, POURED_LINE_SLOTS,
 };
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
@@ -3586,6 +3586,33 @@ fn popup_get_edit_text_matches_the_original() {
         }
     }
     assert_matches_original("popup_get_edit_text", &oracle_input, &ported_results);
+}
+
+/// The same boxes as for `popup_get_edit_text`.
+#[test]
+fn popup_get_first_edit_text_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+    const HANDLES: [[i16; 3]; 3] = [
+        [0x0432, 0x0433, 0x0434],
+        [0, i16::MIN, i16::MAX],
+        [-1, 1, 0x2a1],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handles in HANDLES {
+        for handle in handles {
+            oracle_input.extend(handle.to_le_bytes());
+        }
+        let popup = popup_with_edit_boxes(&handles);
+        let mut system = noting_system(0);
+        let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+        popup_get_first_edit_text(&mut system, &popup, &mut text);
+        ported_results.extend(text);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("popup_get_first_edit_text", &oracle_input, &ported_results);
 }
 
 fn popup_with_edit_boxes(handles: &[i16]) -> Popup {
