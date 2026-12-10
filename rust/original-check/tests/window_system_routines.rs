@@ -2,6 +2,9 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
+use colonization_rules::advisor_reports::{
+    report_win_econ_report3, report_win_reports_religious, report_win_trade_route1,
+};
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::MapWindow;
@@ -92,6 +95,7 @@ use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::production_panel::colony_win_draw_production;
+use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_titles::{colony_win_draw_title, europe_win_draw_title};
 use colonization_rules::screen_windows::{
@@ -6184,6 +6188,80 @@ fn cursor_place(entries: &PediaEntries) -> i16 {
     -1
 }
 
+/// Matches `number_the_misc_words` in the oracle: misc word k names stored text
+/// k % `STORED_TEXTS`, so that each report's title differs.
+fn number_the_misc_words(game: &mut Game) {
+    for (word, text) in game.misc_words.iter_mut().enumerate() {
+        *text = word as i16 % STORED_TEXTS;
+    }
+}
+
+/// Each power; rows of crosses empty, short, long and over-full; the cheat menu shown and
+/// not; counts drawn over rows before and not.
+///
+/// Left out: rows that would draw more pictures than the calls compared.
+#[test]
+fn report_win_reports_religious_matches_the_original() {
+    const CROSS_COUNTS: [(i16, i16); 6] = [(0, 0), (0, 12), (5, 12), (12, 12), (30, 12), (77, 90)];
+    const CHEAT_MENU_SHOWN: i16 = 0x2000;
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for nation in 0..4 {
+            for (crosses, crosses_needed) in CROSS_COUNTS {
+                for game_flags in [0, CHEAT_MENU_SHOWN, !CHEAT_MENU_SHOWN] {
+                    for draw_labels in [0, 1] {
+                        cases.push(DrawnCase {
+                            numbers: [nation, crosses, crosses_needed, game_flags, draw_labels, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original(
+        "ReportWin_ReportsReligious",
+        &cases,
+        |case, game, system| {
+            use colonization_rules::nation::{CROSSES_NEEDED_OFFSET, CROSSES_OFFSET};
+
+            let [nation, crosses, crosses_needed, game_flags, draw_labels, _] = case.numbers;
+            let record = &mut game.nations[nation as usize].0;
+            record[CROSSES_OFFSET..][..2].copy_from_slice(&crosses.to_le_bytes());
+            record[CROSSES_NEEDED_OFFSET..][..2].copy_from_slice(&crosses_needed.to_le_bytes());
+            game.header.0[HEADER_GAME_FLAGS_OFFSET..][..2]
+                .copy_from_slice(&game_flags.to_le_bytes());
+            game.draw_labels = draw_labels;
+            number_the_misc_words(game);
+            report_win_reports_religious(game, system, &case.port(), &case.frame(), nation);
+            [game.draw_labels, 0]
+        },
+    );
+}
+
+/// Each power, and one past them, in both windows and ports of either width.
+#[test]
+fn report_win_econ_report3_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in PORT_WIDTHS {
+            for nation in [0i16, 1, 2, 3, 4] {
+                cases.push(DrawnCase {
+                    port_width,
+                    numbers: [nation, 0, 0, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("ReportWin_EconReport3", &cases, |case, game, system| {
+        number_the_misc_words(game);
+        report_win_econ_report3(game, system, &case.port(), &case.frame(), case.numbers[0]);
+        NO_NUMBERS
+    });
+}
+
 /// Three colours that differ, one of more than a byte; each thing asked for, alone,
 /// together and not at all, as one and as other numbers that are not nought.
 #[test]
@@ -11424,6 +11502,105 @@ const SLOT_NAMES: [&[u8]; COLONY_SLOTS] = [
     b"",
     b"Quebec",
 ];
+
+const ROUTE_BYTES: usize = 74;
+const FIRST_NATION_NAME_TEXT: i16 = 40;
+const HEADER_TURN_NATION_OFFSET: usize = 20;
+const ROUTE_NAME_BYTES: usize = 33;
+const ROUTE_STOP_COUNT_OFFSET: usize = 33;
+const ROUTE_STOPS_OFFSET: usize = 34;
+const ROUTE_STOP_BYTES: usize = 10;
+const EUROPE_STOP: i16 = 0x3e7;
+
+struct RouteCase {
+    drawn: DrawnCase,
+    route: [u8; ROUTE_BYTES],
+}
+
+impl DrawnCaseWithMore for RouteCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        self.route.to_vec()
+    }
+}
+
+/// A route of `stop_count` stops, each at a colony or at the port in Europe, with counts
+/// of orders of every value in either half of its count byte and orders of every goods.
+fn drawn_route(dice: &mut Dice, stop_count: u8) -> [u8; ROUTE_BYTES] {
+    let mut route = [0u8; ROUTE_BYTES];
+    for byte in &mut route[..ROUTE_NAME_BYTES] {
+        *byte = dice.roll(256) as u8;
+    }
+    route[ROUTE_STOP_COUNT_OFFSET] = stop_count;
+    for stop in route[ROUTE_STOPS_OFFSET..].chunks_mut(ROUTE_STOP_BYTES) {
+        let colony = if dice.one_in(4) {
+            EUROPE_STOP
+        } else {
+            dice.roll(COLONY_SLOTS as u32) as i16
+        };
+        stop[..2].copy_from_slice(&colony.to_le_bytes());
+        for byte in &mut stop[2..] {
+            *byte = dice.roll(256) as u8;
+        }
+    }
+    route
+}
+
+/// Routes of none to four stops, as the first route and the eleventh; rows starting high
+/// and low; each nation on turn.
+///
+/// Left out: more stops than the last route's record holds, which would be read past the
+/// table of routes.
+#[test]
+fn report_win_trade_route1_matches_the_original() {
+    let mut dice = Dice(0x7a0e);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for route in [0i16, 10] {
+            for stop_count in 0..=4u8 {
+                for first_row_down in [0i16, 120] {
+                    for _ in 0..3 {
+                        cases.push(RouteCase {
+                            drawn: DrawnCase {
+                                numbers: [route, first_row_down, dice.roll(4) as i16, 0, 0, 0],
+                                ..window
+                            },
+                            route: drawn_route(&mut dice, stop_count),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original(
+        "ReportWin_TradeRoute1",
+        &cases,
+        |case, game, system| {
+            use colonization_rules::colony::NAME_OFFSET;
+
+            let [route, first_row_down, turn_nation, ..] = case.drawn.numbers;
+            for (slot, name) in SLOT_NAMES.iter().enumerate() {
+                let colony = &mut game.colonies[slot].0;
+                colony.fill(0);
+                colony[NAME_OFFSET..][..name.len()].copy_from_slice(name);
+            }
+            for (nation, word) in game.nation_names.iter_mut().enumerate() {
+                *word = FIRST_NATION_NAME_TEXT + nation as i16;
+            }
+            game.header.0[HEADER_TURN_NATION_OFFSET..][..2]
+                .copy_from_slice(&turn_nation.to_le_bytes());
+            game.routes[route as usize].0 = case.route;
+            set_dest(game, route);
+            game.current.route_stop = -1;
+            let drawn = case.drawn();
+            report_win_trade_route1(game, system, &drawn.port(), &drawn.frame(), first_row_down);
+            ([game.current.route_stop, 0], Vec::new())
+        },
+    );
+}
 
 /// A colony as a case gives it: its column, row, owner, status, population, fortification
 /// bits and the population each power last saw.

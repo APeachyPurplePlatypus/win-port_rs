@@ -22,6 +22,10 @@ const FATHER_BITS_OFFSET: usize = 7;
 pub const FATHER_COUNT_OFFSET: usize = 20;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 pub const GOLD_OFFSET: usize = 42;
+/// The crosses a power has toward its next immigrant.
+pub const CROSSES_OFFSET: usize = 46;
+/// The crosses a power needs for its next immigrant.
+pub const CROSSES_NEEDED_OFFSET: usize = 48;
 pub const TREATIES_OFFSET: usize = 52;
 const FOUNDED_OFFSET: usize = 70;
 /// The state of the generator that draws the power's next recruit.

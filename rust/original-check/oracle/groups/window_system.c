@@ -3867,6 +3867,44 @@ static void draw_PediaWin_FillListArea(void)
 }
 static void run_PediaWin_FillListArea_cases(void) { run_drawn_cases(draw_PediaWin_FillListArea); }
 
+#define MISC_WORDS 221
+
+/* Misc word k names stored text k % STORED_TEXTS, so that each report's title differs. */
+static void number_the_misc_words(void)
+{
+    int word;
+
+    for (word = 0; word < MISC_WORDS; word++)
+        g_misc_words[word] = word % STORED_TEXTS;
+}
+
+/* Misc words are numbered as number_the_misc_words does.
+ * numbers: the power, the crosses it has and needs, the game's flags, whether counts are
+ *          drawn over rows before.
+ * answer's numbers: whether counts are drawn over rows afterwards. */
+static void draw_ReportWin_ReportsReligious(void)
+{
+    Nation *nation = &g_nations[drawn.numbers[0]];
+
+    nation->crosses = drawn.numbers[1];
+    nation->need = drawn.numbers[2];
+    g_game.game_flags = drawn.numbers[3];
+    g_draw_labels = drawn.numbers[4];
+    number_the_misc_words();
+    ReportWin_ReportsReligious((ReportWin *)drawn_window, drawn.numbers[0]);
+    drawn_result = g_draw_labels;
+}
+static void run_ReportWin_ReportsReligious_cases(void) { run_drawn_cases(draw_ReportWin_ReportsReligious); }
+
+/* Misc words are numbered as number_the_misc_words does.
+ * numbers: the power. */
+static void draw_ReportWin_EconReport3(void)
+{
+    number_the_misc_words();
+    ReportWin_EconReport3((ReportWin *)drawn_window, drawn.numbers[0]);
+}
+static void run_ReportWin_EconReport3_cases(void) { run_drawn_cases(draw_ReportWin_EconReport3); }
+
 /* numbers: the popup's three colours, its text's, its other and its highlight; then the
  * two things asked for. */
 static void draw_Popup_do_colors(void)
@@ -5691,6 +5729,38 @@ static void draw_DrawColoniesRegion(void)
 }
 static void run_DrawColoniesRegion_cases(void) { run_drawn_cases(draw_DrawColoniesRegion); }
 
+#define ROUTE_BYTES 74
+#define FIRST_NATION_NAME_TEXT 40
+
+extern void set_dest(int route);
+
+static unsigned char route_given[ROUTE_BYTES];
+
+/* Colony k is named SLOT_NAMES[k]; nation n's country is named by text
+ * FIRST_NATION_NAME_TEXT + n.
+ * numbers: the route, where its first row goes down, the nation on turn.
+ * more after the case: the route's record.
+ * answer's numbers: the stop left current. */
+static void draw_ReportWin_TradeRoute1(void)
+{
+    int slot;
+
+    read_exactly(route_given, sizeof route_given);
+    for (slot = 0; slot < COLONY_SLOTS; slot++) {
+        __builtin_memset(&g_colonies[slot], 0, sizeof g_colonies[slot]);
+        __builtin_strcpy(g_colonies[slot].name, SLOT_NAMES[slot]);
+    }
+    for (slot = 0; slot < 4; slot++)
+        g_nation_name_word[slot] = FIRST_NATION_NAME_TEXT + slot;
+    g_game.turn_nation = drawn.numbers[2];
+    __builtin_memcpy(&g_routes[drawn.numbers[0]], route_given, ROUTE_BYTES);
+    set_dest(drawn.numbers[0]);
+    g_route_stop = -1;
+    ReportWin_TradeRoute1((ReportWin *)drawn_window, drawn.numbers[1]);
+    drawn_result = g_route_stop;
+}
+static void run_ReportWin_TradeRoute1_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute1); }
+
 /* draw_colonies_view: as DrawColoniesRegion, over the part of the map the main window shows,
  * of numbers[3] columns and numbers[4] rows. */
 extern void draw_colonies_view(void);
@@ -6701,6 +6771,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_ShipReportTop", run_ReportWin_ShipReportTop_cases },
     { "PediaWin_DrawTitle", run_PediaWin_DrawTitle_cases },
     { "PediaWin_FillListArea", run_PediaWin_FillListArea_cases },
+    { "ReportWin_ReportsReligious", run_ReportWin_ReportsReligious_cases },
+    { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
+    { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },
     { "InfoTerrain2", run_InfoTerrain2_cases },
