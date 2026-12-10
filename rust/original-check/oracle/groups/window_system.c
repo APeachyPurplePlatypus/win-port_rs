@@ -4286,6 +4286,47 @@ static void draw_key_click(void)
 }
 static void run_key_click_cases(void) { run_drawn_cases(draw_key_click); }
 
+/* radio_double_click
+ * The popup's window is the window drawn on, its modal loop runs, and MODAL_WINDOW is the
+ * modal window. Its items are linked in turn, item k with the id CLICKED_ITEM_IDS[k].
+ * numbers: how many items; the position clicked; whether the popup is current; its answer
+ * answer: the popup's answer and flags; before them, whether its loop runs (16-bit) and the
+ *         modal window (32-bit) */
+#define CLICKED_ITEMS 5
+
+extern void radio_double_click(int unused, int position);
+
+static PopupItem clicked_items[CLICKED_ITEMS];
+static const i16 clicked_item_ids[CLICKED_ITEMS] = {7, -1, 0, 0x7fff, 2};
+
+static void draw_radio_double_click(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    int count = drawn.numbers[0];
+    far_ref modal_window;
+    int k;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    __builtin_memset(clicked_items, 0, sizeof clicked_items);
+    for (k = 0; k < count; k++) {
+        clicked_items[k].id = clicked_item_ids[k];
+        clicked_items[k].next = k + 1 < count ? &clicked_items[k + 1] : 0;
+    }
+    popup.items = count > 0 ? (struct PopupItem *)&clicked_items[0] : 0;
+    popup.win = drawn_window;
+    popup.result = drawn.numbers[3];
+    window->running = 1;
+    g_modal_win = (EventWin *)MODAL_WINDOW;
+    g_cur_dialog = drawn.numbers[2] ? &popup : 0;
+    radio_double_click(0, drawn.numbers[1]);
+    modal_window = (far_ref)g_modal_win;
+    write_i16(window->running);
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.result;
+    second_drawn_result = popup.flags;
+}
+static void run_radio_double_click_cases(void) { run_drawn_cases(draw_radio_double_click); }
+
 /* Popup_DrawDude
  * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
  * numbers: whose portrait it is, of the game's figures, the powers and the tribes; where
@@ -5407,6 +5448,7 @@ const struct oracle_runner window_system_runners[] = {
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
     { "key_click", run_key_click_cases },
+    { "radio_double_click", run_radio_double_click_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
     { "popup_done", run_popup_done_cases },
     { "PopGuy", run_PopGuy_cases },

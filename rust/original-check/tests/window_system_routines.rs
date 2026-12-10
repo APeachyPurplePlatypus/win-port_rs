@@ -66,11 +66,12 @@ use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
     popup_set_font, Popup, PopupWindow, ANSWERED_FLAG,
 };
+use colonization_rules::popup_clicks::radio_double_click;
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
-    PICTURE_AREA, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS,
+    ITEM_ID, ITEM_NEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS,
 };
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
@@ -9397,4 +9398,56 @@ fn stepping_back_from_a_picture_with_none_before_it_is_refused() {
         ..keyed_popup(&case)
     };
     key_click(&mut case.game(), &mut popup, &mut case.system(), BACK_KEY);
+}
+
+const CLICKED_ITEM_IDS: [i16; 5] = [7, -1, 0, 0x7fff, 2];
+const FIRST_CLICKED_ITEM: usize = 0x10;
+const CLICKED_ITEM_BYTES: usize = 0x12;
+const CLICKED_ARENA_BYTES: usize = 0x80;
+
+fn clicked_item_place(item: usize) -> usize {
+    FIRST_CLICKED_ITEM + item * CLICKED_ITEM_BYTES
+}
+
+fn clicked_popup(case: &DrawnCase) -> Popup {
+    let [count, _, _, answer, ..] = case.numbers;
+    let count = count as usize;
+    let mut memory = vec![0; CLICKED_ARENA_BYTES];
+    for (item, &id) in CLICKED_ITEM_IDS.iter().enumerate().take(count) {
+        let place = clicked_item_place(item);
+        put_number(&mut memory, place + ITEM_ID, id);
+        let next = (item + 1 < count).then(|| clicked_item_place(item + 1));
+        place_in(&mut memory, place + ITEM_NEXT, next);
+    }
+    let mut popup = Popup {
+        result: answer,
+        first_item: (count > 0).then(|| clicked_item_place(0)),
+        arena: Heap::locked_over(memory),
+        ..Popup::default()
+    };
+    popup.window.events.running = 1;
+    popup
+}
+
+#[test]
+fn radio_double_click_matches_the_original() {
+    let cases: Vec<DrawnCase> = (0..=CLICKED_ITEM_IDS.len() as i16)
+        .flat_map(|count| {
+            (-2..=6).flat_map(move |position| {
+                [0, 1].map(|is_current| DrawnCase {
+                    numbers: [count, position, is_current, 0x2a, 0, 0],
+                    ..DrawnCase::PLAIN
+                })
+            })
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("radio_double_click", &cases, |case, game, _| {
+        let [_, position, is_current, ..] = case.numbers;
+        game.modal_window = WindowRef(MODAL_WINDOW);
+        let mut popup = clicked_popup(case);
+        radio_double_click(game, (is_current != 0).then_some(&mut popup), position);
+        let mut more = popup.window.events.running.to_le_bytes().to_vec();
+        more.extend(game.modal_window.0.to_le_bytes());
+        ([popup.result, popup.flags], more)
+    });
 }
