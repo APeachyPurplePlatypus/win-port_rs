@@ -84,3 +84,5 @@ FortDraw
 win_set_caption_1048_d48b
 set_window_caption
 EuropeWin_DrawTransitUnit
+game_win_set_text_1010_e756
+game_win_set_text_1038_dffc

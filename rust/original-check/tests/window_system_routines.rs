@@ -41,6 +41,7 @@ use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
+use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
@@ -11348,6 +11349,193 @@ fn an_owner_past_the_flags_is_refused() {
 }
 
 /// Matches `oracle/groups/window_system.c`.
+const COLONY_SLOTS: usize = 6;
+const COLONY_MAP_COLUMNS: i16 = 6;
+const COLONY_MAP_ROWS: i16 = 6;
+const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+const COLONY_MAP_SQUARES: usize = (COLONY_MAP_COLUMNS * COLONY_MAP_ROWS) as usize;
+const SLOT_NAMES: [&[u8]; COLONY_SLOTS] = [
+    b"Jamestown",
+    b"Plymouth",
+    b"Boston",
+    b"Saint Augustine de Flor",
+    b"",
+    b"Quebec",
+];
+
+/// A colony as a case gives it: its column, row, owner, status, population, fortification
+/// bits and the population each power last saw.
+#[derive(Clone, Copy)]
+struct GivenColony([u8; 10]);
+
+/// The colonies drawn over a map, and the sites of that map.
+struct ColoniesCase {
+    drawn: DrawnCase,
+    colonies: [GivenColony; COLONY_SLOTS],
+    sites: [u8; COLONY_MAP_SQUARES],
+}
+
+impl DrawnCaseWithMore for ColoniesCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes: Vec<u8> = self.colonies.iter().flat_map(|colony| colony.0).collect();
+        bytes.extend(self.sites);
+        bytes
+    }
+}
+
+fn set_up_drawn_colonies(case: &ColoniesCase, game: &mut Game) {
+    use colonization_rules::colony::*;
+
+    for (slot, given) in case.colonies.iter().enumerate() {
+        let [column, row, owner, status, population, fortifications, seen @ ..] = given.0;
+        let colony = &mut game.colonies[slot].0;
+        colony.fill(0);
+        colony[NAME_OFFSET..][..SLOT_NAMES[slot].len()].copy_from_slice(SLOT_NAMES[slot]);
+        colony[X_OFFSET] = column;
+        colony[Y_OFFSET] = row;
+        colony[NATION_OFFSET] = owner;
+        colony[STATUS_OFFSET] = status;
+        colony[POPULATION_OFFSET] = population;
+        colony[BUILDING_BITS_OFFSET] = fortifications;
+        colony[POPULATION_SEEN_OFFSET..][..4].copy_from_slice(&seen);
+    }
+    game.map_size = MapSize {
+        width: COLONY_MAP_COLUMNS,
+        height: COLONY_MAP_ROWS,
+    };
+    game.map.sites = case.sites.to_vec();
+    let (numbers, more) = (case.drawn.numbers, case.drawn.more);
+    let header = &mut game.header.0;
+    for (offset, value) in [
+        (HEADER_COLONY_COUNT_OFFSET, numbers[0]),
+        (HEADER_VIEW_NATION_OFFSET, more[6]),
+        (HEADER_REVEAL_ALL_OFFSET, more[7]),
+    ] {
+        header[offset..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    game.map_window.map.zoom = numbers[5];
+    let view = &mut game.view;
+    [
+        view.first_column,
+        view.last_column,
+        view.first_row,
+        view.last_row,
+    ] = [more[0], more[1], more[2], more[3]];
+    [view.square_width, view.square_height] = [more[4], more[5]];
+    game.map_zoom = more[8];
+    game.text_color = more[9] as u8;
+    game.map_drawing.port = Port {
+        window: MAP_PORT_SURFACE,
+        ..Port::default()
+    };
+}
+
+fn weighted_populations_seen(game: &Game) -> i16 {
+    use colonization_rules::colony::POPULATION_SEEN_OFFSET;
+
+    let mut sum: u16 = 0;
+    for (slot, colony) in game.colonies.iter().take(COLONY_SLOTS).enumerate() {
+        let seen = &colony.0[POPULATION_SEEN_OFFSET..][..4];
+        for (nation, population) in seen.iter().enumerate() {
+            let place = (slot * 4 + nation + 1) as u16;
+            sum = sum.wrapping_add(u16::from(*population).wrapping_mul(place));
+        }
+    }
+    sum as i16
+}
+
+/// Colonies on squares in and out of the view and the map, owned by the viewer and by
+/// others, seen and not, over views and parts of the map that cross.
+fn colonies_cases() -> Vec<ColoniesCase> {
+    const CASES_EACH: usize = 1500;
+
+    let mut dice = Dice(0xc010);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let colonies = [(); COLONY_SLOTS].map(|_| {
+                let seen = [(); 4].map(|_| dice.pick(&[0, 0, 2, 0xff]));
+                GivenColony([
+                    dice.roll(8) as u8,
+                    dice.roll(8) as u8,
+                    dice.roll(5) as u8,
+                    dice.pick(&[0, 4, 6]),
+                    dice.pick(&[1, 5, 0xff]),
+                    dice.pick(&[0, 1, 3, 7]),
+                    seen[0],
+                    seen[1],
+                    seen[2],
+                    seen[3],
+                ])
+            });
+            let sites = std::array::from_fn(|_| dice.roll(0x100) as u8);
+            let numbers = [
+                dice.roll(COLONY_SLOTS as u32 + 1) as i16,
+                dice.roll(9) as i16 - 2,
+                dice.roll(9) as i16 - 2,
+                dice.roll(10) as i16 - 1,
+                dice.roll(10) as i16 - 1,
+                dice.pick(&[-5, -4, -2, 0, 1, 2, 4, 5]),
+            ];
+            let first_column = dice.roll(6) as i16 - 1;
+            let first_row = dice.roll(6) as i16 - 1;
+            let more = [
+                first_column,
+                first_column + dice.roll(6) as i16 - 1,
+                first_row,
+                first_row + dice.roll(6) as i16 - 1,
+                dice.pick(&[16, 8, 32, 7]),
+                dice.pick(&[16, 8, -3]),
+                dice.roll(5) as i16,
+                dice.pick(&[0, 0, 0, 1]),
+                dice.pick(&[0, 1, 3, 16]),
+                dice.roll(0x100) as i16,
+            ];
+            cases.push(ColoniesCase {
+                drawn: DrawnCase {
+                    numbers,
+                    more,
+                    ..window
+                },
+                colonies,
+                sites,
+            });
+        }
+    }
+    cases
+}
+
+/// Viewers are the four powers and one past them, whose sight of a colony past the four
+/// powers' entries is the next field's byte.
+#[test]
+fn draw_colonies_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "DrawColonies",
+        &colonies_cases(),
+        |case, game, system| {
+            set_up_drawn_colonies(case, game);
+            draw_colonies(game, system, &case.drawn.port());
+            ([weighted_populations_seen(game), 0], Vec::new())
+        },
+    );
+}
+
+#[test]
+fn draw_colonies_region_matches_the_original() {
+    let draw = |case: &ColoniesCase, game: &mut Game, system: &mut NotingSystem| {
+        set_up_drawn_colonies(case, game);
+        let [_, first_column, first_row, columns, rows, _] = case.drawn.numbers;
+        draw_colonies_region(game, system, first_column, first_row, columns, rows);
+        ([weighted_populations_seen(game), 0], Vec::new())
+    };
+    assert_drawn_with_more_as_the_original("DrawColoniesRegion", &colonies_cases(), draw);
+}
+
+/// Matches `oracle/groups/window_system.c`.
 const CAPTIONS: [&[u8]; 4] = [
     b"",
     b"Area Map",
@@ -11427,6 +11615,24 @@ fn win_set_caption_1008_cf0f_matches_the_original() {
         "win_set_caption_1008_cf0f",
         &caption_cases(),
         |case, game, system| draw_caption_case(win_set_caption_1008_cf0f, case, game, system),
+    );
+}
+
+#[test]
+fn game_win_set_text_1010_e756_matches_the_original() {
+    assert_drawn_as_the_original(
+        "game_win_set_text_1010_e756",
+        &caption_cases(),
+        |case, game, system| draw_caption_case(game_win_set_text_1010_e756, case, game, system),
+    );
+}
+
+#[test]
+fn game_win_set_text_1038_dffc_matches_the_original() {
+    assert_drawn_as_the_original(
+        "game_win_set_text_1038_dffc",
+        &caption_cases(),
+        |case, game, system| draw_caption_case(game_win_set_text_1038_dffc, case, game, system),
     );
 }
 
