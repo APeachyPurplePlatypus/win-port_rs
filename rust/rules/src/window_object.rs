@@ -23,6 +23,8 @@ pub struct DialogWindow {
     pub first_control: FarPointer,
     /// Not nought while the keys move between the window's controls.
     pub keyboard_nav: i8,
+    /// Where the window's OK button is.
+    pub ok_button: FarPointer,
 }
 
 /// The part of a window object every window of the game has.

@@ -87,9 +87,9 @@ use colonization_rules::placement_handlers::{
     main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
-    popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
-    popup_set_font, Popup, PopupWindow, PouredLine, PouredLines, ANSWERED_FLAG, BUTTON_SLOTS,
-    POURED_LINE_SLOTS,
+    popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_get_edit_text,
+    popup_item_y_size, popup_set_font, Popup, PopupWindow, PouredLine, PouredLines, ANSWERED_FLAG,
+    BUTTON_SLOTS, POURED_LINE_SLOTS,
 };
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
@@ -1527,6 +1527,7 @@ fn chained_window(
     let dialog = DialogWindow {
         first_control: address_of_chained_control(first),
         keyboard_nav,
+        ..DialogWindow::default()
     };
     ChainedWindow {
         case_bytes,
@@ -2127,6 +2128,7 @@ fn the_mini_window_click_routines_match_the_original() {
                             let mini_window_dialog = DialogWindow {
                                 first_control: address_of_chained_control(Some(0)),
                                 keyboard_nav: 1,
+                                ..DialogWindow::default()
                             };
                             let mut system = NotingSystem {
                                 calls: Vec::new(),
@@ -2810,6 +2812,7 @@ fn assert_placement_handler_matches(
                                 dialog: DialogWindow {
                                     first_control: address_of_chained_control(Some(0)),
                                     keyboard_nav,
+                                    ..DialogWindow::default()
                                 },
                                 child: ChildWindow {
                                     saves_placement: is_kept,
@@ -3553,6 +3556,62 @@ fn ctl_get_text_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("ctl_get_text", &oracle_input, &ported_results);
+}
+
+/// Each of the popup's three boxes asked for, the boxes' handles at the ends of what 16 bits
+/// hold and between. The text is the system's, the same for every box.
+#[test]
+fn popup_get_edit_text_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+    const HANDLES: [[i16; 3]; 3] = [
+        [0x0432, 0x0433, 0x0434],
+        [0, i16::MIN, i16::MAX],
+        [-1, 1, 0x2a1],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handles in HANDLES {
+        for edit_box in 0..handles.len() as i16 {
+            for number in handles.iter().chain([&edit_box]) {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            let popup = popup_with_edit_boxes(&handles);
+            let mut system = noting_system(0);
+            let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+            popup_get_edit_text(&mut system, &popup, edit_box, &mut text);
+            ported_results.extend(text);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("popup_get_edit_text", &oracle_input, &ported_results);
+}
+
+fn popup_with_edit_boxes(handles: &[i16]) -> Popup {
+    Popup {
+        edit_boxes: handles
+            .iter()
+            .map(|&handle| Control {
+                system_window: handle,
+                ..Control::default()
+            })
+            .collect(),
+        ..Popup::default()
+    }
+}
+
+#[test]
+#[should_panic(expected = "popup_get_edit_text asks for box 3 of the 3 the popup has")]
+fn a_box_past_the_popups_boxes_is_refused() {
+    let popup = popup_with_edit_boxes(&[1, 2, 3]);
+    popup_get_edit_text(&mut noting_system(0), &popup, 3, &mut [0; 16]);
+}
+
+#[test]
+#[should_panic(expected = "popup_get_edit_text asks for box -1 of the 0 the popup has")]
+fn a_box_before_the_popups_boxes_is_refused() {
+    popup_get_edit_text(&mut noting_system(0), &Popup::default(), -1, &mut [0; 16]);
 }
 
 /// Handles at the ends of what 16 bits hold and between. The text is the system's, the
@@ -9124,7 +9183,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 226] = [
+const THUNKS: [(&str, Thunk); 227] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9451,6 +9510,10 @@ const THUNKS: [(&str, Thunk); 226] = [
     }),
     ("dialog_dispose_window_1010_ef10", |system, objects, _| {
         dialog_dispose_window_1010_ef10(system, &mut objects.screen);
+        nothing()
+    }),
+    ("Screen_dtor", |system, objects, _| {
+        screen_dtor(system, &mut objects.screen);
         nothing()
     }),
     ("dialog_dispose_window_1020_af04", |system, objects, _| {
