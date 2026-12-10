@@ -3580,6 +3580,7 @@ __attribute__((weak)) Font g_report_font;
 __attribute__((weak)) Font g_info_font_small;
 __attribute__((weak)) Font g_info_font_large;
 __attribute__((weak)) Font g_font_tiny;
+__attribute__((weak)) Font g_report_font_small;
 
 static i16 music_time_known;
 static i16 music_minutes;
@@ -3635,8 +3636,9 @@ static void store_two_letter_texts(void)
 /* A window that is drawn on is SCREEN_OBJECT_BYTES bytes, more than any takes, holding
  * UNTOUCHED_BYTE wherever a case puts nothing. Row picture p is 6 and p's remainder by 7
  * wide, and is noted by its number. The small font has the case's handle, and
- * the heading font, the report font and the two fonts for lines about a square, the small
- * one first, the handles after it. Power 2 is current beforehand.
+ * the heading font, the report font, the two fonts for lines about a square (the small
+ * one first), the tiny font and the small report font the handles after it. Power 2 is
+ * current beforehand.
  * case:   the window object's window and the surface of its port (32-bit each); the port's
  *         width; the four edges of the window's inside; DRAWN_NUMBERS numbers for the
  *         routine, said at each runner; the font's handle and height; the colour boxes
@@ -3731,6 +3733,8 @@ static void run_drawn_cases(void (*draw)(void))
         g_info_font_large.height = drawn.font_height;
         g_font_tiny.hfont = drawn.font_handle + 5;
         g_font_tiny.height = drawn.font_height;
+        g_report_font_small.hfont = drawn.font_handle + 6;
+        g_report_font_small.height = drawn.font_height;
         g_draw_color = (unsigned char)drawn.fill_color;
         given.system_answer = (far_ref)drawn.text_length;
         width_of_a_letter = drawn.letter_width;
@@ -5006,6 +5010,68 @@ static void run_ColonyWin_DrawIndividual_cases(void)
     run_drawn_cases(draw_ColonyWin_DrawIndividual);
 }
 
+/* ColonyWin_DrawProduction
+ * The colony screen names its colony as for ColonyWin_DrawMarket. The record of the item
+ * the colony builds is given its cost and its name; the hammer's picture is given the
+ * case's size.
+ * numbers: the colony; the item it builds; the hammers put in; the tools it holds; the
+ *          width and height of the hammer's picture
+ * more: how many colonies there are; the item's hammers (for a unit, its byte of them);
+ *       its tools in tens; the text that names it; the highlight colour; the texts of the
+ *       word for requiring and of the tools
+ * answer's numbers: the colony the game was last asked for, and the record that is current. */
+#define HAMMERS_PICTURE 0x37
+#define BUILDING_KINDS 42
+#define BUILDABLE_UNIT_KINDS 7
+#define FIRST_BUILDABLE_UNIT_KIND 11
+
+extern void ColonyWin_DrawProduction(void *window);
+
+static void give_the_item_its_record(int item)
+{
+    int unit_kind = item - BUILDING_KINDS + FIRST_BUILDABLE_UNIT_KIND;
+
+    if (item >= 0 && item < BUILDING_KINDS) {
+        g_buildings[item].name = drawn.more[3];
+        g_buildings[item].tools = (signed char)drawn.more[2];
+        g_buildings[item].hammers = drawn.more[1];
+    } else if (item >= BUILDING_KINDS && item < BUILDING_KINDS + BUILDABLE_UNIT_KINDS) {
+        g_unit_types[unit_kind].name = drawn.more[3];
+        g_unit_types[unit_kind].tools = (unsigned char)drawn.more[2];
+        g_unit_types[unit_kind].hammers = (unsigned char)drawn.more[1];
+    } else
+        g_misc_words[MISC_NOTHING] = drawn.more[3];
+}
+
+static void draw_ColonyWin_DrawProduction(void)
+{
+    Colony *colony = &g_colonies[drawn.numbers[0]];
+    int number_place = colony_number_place();
+
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+    g_game.colony_count = drawn.more[0];
+    __builtin_memset(&g_colonies[0], 0, sizeof g_colonies[0]);
+    __builtin_memset(colony, 0, sizeof *colony);
+    colony->item = (signed char)drawn.numbers[1];
+    colony->hammers = drawn.numbers[2];
+    colony->stock[TOOLS_GOODS] = drawn.numbers[3];
+    g_icon_sprites[HAMMERS_PICTURE].area.right = drawn.numbers[4];
+    g_icon_sprites[HAMMERS_PICTURE].area.bottom = drawn.numbers[5];
+    give_the_item_its_record(colony->item);
+    g_text_colour = (unsigned char)drawn.more[4];
+    g_misc_words[MISC_REQUIRES] = drawn.more[5];
+    g_goods_name_word[TOOLS_GOODS] = drawn.more[6];
+    ColonyWin_DrawProduction((void *)drawn_window);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawProduction_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DrawProduction);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -5817,6 +5883,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
+    { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },

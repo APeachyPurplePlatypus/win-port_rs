@@ -82,6 +82,7 @@ use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
+use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -5720,6 +5721,7 @@ impl DrawnCase {
             info_small: font_with(self.font_handle + 3),
             info_large: font_with(self.font_handle + 4),
             tiny: font_with(self.font_handle + 5),
+            report_small: font_with(self.font_handle + 6),
         };
         game.draw_color = self.fill_color as u8;
         for (number, picture) in game.icon_sprites.iter_mut().enumerate() {
@@ -7122,6 +7124,158 @@ fn a_slot_past_the_kinds_is_refused() {
         0,
         0,
         case.numbers[4],
+    );
+}
+
+/// What a case of the construction panel gives the item the colony builds.
+struct ItemRecord {
+    hammers: i16,
+    tools_in_tens: i16,
+    name: i16,
+}
+
+impl ItemRecord {
+    fn put_into(&self, game: &mut Game, item: i16) {
+        use colonization_rules::{building, unit_type};
+        const BUILDING_KINDS: i16 = 42;
+        const BUILDABLE_UNIT_KINDS: i16 = 7;
+        const FIRST_BUILDABLE_UNIT_KIND: i16 = 11;
+        const MISC_NOTHING_WORD: usize = 32;
+
+        if (0..BUILDING_KINDS).contains(&item) {
+            let record = &mut game.buildings[item as usize].0;
+            record[building::NAME_OFFSET..building::NAME_OFFSET + 2]
+                .copy_from_slice(&self.name.to_le_bytes());
+            record[building::TOOLS_OFFSET] = self.tools_in_tens as u8;
+            record[building::HAMMERS_OFFSET..building::HAMMERS_OFFSET + 2]
+                .copy_from_slice(&self.hammers.to_le_bytes());
+        } else if (BUILDING_KINDS..BUILDING_KINDS + BUILDABLE_UNIT_KINDS).contains(&item) {
+            let unit_kind = item - BUILDING_KINDS + FIRST_BUILDABLE_UNIT_KIND;
+            let record = &mut game.unit_types[unit_kind as usize].0;
+            record[unit_type::NAME_OFFSET..unit_type::NAME_OFFSET + 2]
+                .copy_from_slice(&self.name.to_le_bytes());
+            record[unit_type::TOOLS_OFFSET] = self.tools_in_tens as u8;
+            record[unit_type::HAMMERS_OFFSET] = self.hammers as u8;
+        } else {
+            game.misc_words[MISC_NOTHING_WORD] = self.name;
+        }
+    }
+}
+
+/// Colonies within the count and past it; no item, buildings, units and numbers past
+/// both, and items of the record's byte read as negative; costs of nought, one, within a
+/// row, past four rows and negative; tools needed and not, held and not; hammers put in
+/// none, some, more than the cost and fewer than none; hammer pictures narrow and wide,
+/// short and of negative height.
+///
+/// Left out: costs over 149 and hammer pictures under four wide, whose rows draw more
+/// pictures than the oracle notes; hammer pictures wider than a row's span, where the original lays the row out for
+/// ever (B65), and those it divides by nought (one less than nought, and past 0xb8),
+/// which the port refuses; a cost of -32768, whose one less leaves 16 bits.
+#[test]
+fn colony_win_draw_production_matches_the_original() {
+    const COLONIES: [[i16; 2]; 3] = [[0, 1], [2, 4], [3, 2]];
+    const ITEMS: [i16; 9] = [-1, 0, 5, 41, 42, 48, 49, 120, 200];
+    const COSTS: [[i16; 2]; 7] = [
+        [0, 0],
+        [1, 2],
+        [52, 0],
+        [140, -3],
+        [149, 5],
+        [-5, 25],
+        [100, 1],
+    ];
+    const HAMMERS_PUT_IN: [i16; 4] = [0, 30, 400, -10];
+    const TOOLS_HELD: [i16; 3] = [0, 20, -1];
+    const HAMMER_SIZES: [[i16; 2]; 6] = [[12, 10], [4, 9], [30, 1], [100, -4], [174, 7], [-2, 8]];
+    const HIGHLIGHT_COLOR: i16 = 0x4b;
+    const REQUIRES_TEXT: i16 = 7;
+    const TOOLS_TEXT: i16 = 9;
+
+    let mut cases = Vec::new();
+    let mut variety = 0usize;
+    for window in drawn_windows() {
+        for [colony, colony_count] in COLONIES {
+            for item in ITEMS {
+                for [hammers, tools_in_tens] in COSTS {
+                    for hammers_put_in in HAMMERS_PUT_IN {
+                        variety += 1;
+                        let [width, height] = HAMMER_SIZES[variety % HAMMER_SIZES.len()];
+                        let tools_held = TOOLS_HELD[variety % TOOLS_HELD.len()];
+                        let name = (variety % 60) as i16;
+                        let mut more = [0; 10];
+                        more[..7].copy_from_slice(&[
+                            colony_count,
+                            hammers,
+                            tools_in_tens,
+                            name,
+                            HIGHLIGHT_COLOR,
+                            REQUIRES_TEXT,
+                            TOOLS_TEXT,
+                        ]);
+                        cases.push(DrawnCase {
+                            numbers: [colony, item, hammers_put_in, tools_held, width, height],
+                            more,
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColonyWin_DrawProduction", &cases, |case, game, system| {
+        use colonization_rules::colony::{CONSTRUCTION_ITEM_OFFSET, HAMMERS_OFFSET, STOCK_OFFSET};
+        const HAMMERS_PICTURE: usize = 0x37;
+        const MISC_REQUIRES_WORD: usize = 43;
+        const TOOLS_GOODS: usize = 14;
+
+        let [colony, item, hammers_put_in, tools_held, width, height] = case.numbers;
+        let [colony_count, hammers, tools_in_tens, name, highlight, requires, tools, ..] =
+            case.more;
+        game.header.0[30..32].copy_from_slice(&colony_count.to_le_bytes());
+        let record = &mut game.colonies[colony as usize].0;
+        record[CONSTRUCTION_ITEM_OFFSET] = item as u8;
+        record[HAMMERS_OFFSET..HAMMERS_OFFSET + 2].copy_from_slice(&hammers_put_in.to_le_bytes());
+        let tools_stock = STOCK_OFFSET + 2 * TOOLS_GOODS;
+        record[tools_stock..tools_stock + 2].copy_from_slice(&tools_held.to_le_bytes());
+        game.icon_sprites[HAMMERS_PICTURE].area.right = width;
+        game.icon_sprites[HAMMERS_PICTURE].area.bottom = height;
+        let record = ItemRecord {
+            hammers,
+            tools_in_tens,
+            name,
+        };
+        record.put_into(game, i16::from(item as u8 as i8));
+        game.text_color = highlight as u8;
+        game.misc_words[MISC_REQUIRES_WORD] = requires;
+        game.goods_name_words[TOOLS_GOODS] = tools;
+        colony_win_draw_production(
+            game,
+            system,
+            &case.port(),
+            &case.frame().rect,
+            &ColonyWindow { colony },
+        );
+        [
+            game.current.colony_requested,
+            game.current.colony_record as i16,
+        ]
+    });
+}
+
+#[test]
+#[should_panic(expected = "ColonyWin_DrawProduction divides 185 by 0 for a hammer -1 wide")]
+fn a_hammer_one_less_than_nought_wide_is_refused() {
+    const HAMMERS_PICTURE: usize = 0x37;
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    game.icon_sprites[HAMMERS_PICTURE].area.right = -1;
+    colony_win_draw_production(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame().rect,
+        &ColonyWindow { colony: 0 },
     );
 }
 
