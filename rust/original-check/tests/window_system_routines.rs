@@ -2,6 +2,7 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
+use colonization_rules::advisor_reports::report_win_reports_religious;
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::MapWindow;
@@ -6182,6 +6183,49 @@ fn cursor_place(entries: &PediaEntries) -> i16 {
         item = list.item(item_ref).next;
     }
     -1
+}
+
+/// Each power; rows of crosses empty, short, long and over-full; the cheat menu shown and
+/// not; counts drawn over rows before and not.
+///
+/// Left out: rows that would draw more pictures than the calls compared.
+#[test]
+fn report_win_reports_religious_matches_the_original() {
+    const CROSS_COUNTS: [(i16, i16); 6] = [(0, 0), (0, 12), (5, 12), (12, 12), (30, 12), (77, 90)];
+    const CHEAT_MENU_SHOWN: i16 = 0x2000;
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for nation in 0..4 {
+            for (crosses, crosses_needed) in CROSS_COUNTS {
+                for game_flags in [0, CHEAT_MENU_SHOWN, !CHEAT_MENU_SHOWN] {
+                    for draw_labels in [0, 1] {
+                        cases.push(DrawnCase {
+                            numbers: [nation, crosses, crosses_needed, game_flags, draw_labels, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original(
+        "ReportWin_ReportsReligious",
+        &cases,
+        |case, game, system| {
+            use colonization_rules::nation::{CROSSES_NEEDED_OFFSET, CROSSES_OFFSET};
+
+            let [nation, crosses, crosses_needed, game_flags, draw_labels, _] = case.numbers;
+            let record = &mut game.nations[nation as usize].0;
+            record[CROSSES_OFFSET..][..2].copy_from_slice(&crosses.to_le_bytes());
+            record[CROSSES_NEEDED_OFFSET..][..2].copy_from_slice(&crosses_needed.to_le_bytes());
+            game.header.0[HEADER_GAME_FLAGS_OFFSET..][..2]
+                .copy_from_slice(&game_flags.to_le_bytes());
+            game.draw_labels = draw_labels;
+            report_win_reports_religious(game, system, &case.port(), &case.frame(), nation);
+            [game.draw_labels, 0]
+        },
+    );
 }
 
 /// Three colours that differ, one of more than a byte; each thing asked for, alone,

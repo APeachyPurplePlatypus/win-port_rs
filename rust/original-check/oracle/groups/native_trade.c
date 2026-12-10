@@ -24,11 +24,28 @@
 
 static const char BEYOND_COUNT_TEXT[] = "none";
 
-/* The line the debug option builds is written nowhere, so nothing is built here. */
+/* The run-time library's `sprintf`, less Borland's `F` (far) size modifier, which the C
+ * library here would read as a conversion of its own. The line the debug option builds
+ * here is written nowhere; other groups' routines draw what it builds. */
+extern int vsprintf(char *buffer, const char *format, __builtin_va_list arguments);
 __attribute__((weak)) int sprintf_rtl(char *buffer, const char *format, ...)
 {
-    buffer[0] = 0;
-    return 0;
+    char near_format[0x100];
+    __builtin_va_list arguments;
+    unsigned from = 0;
+    unsigned to = 0;
+    int length;
+
+    while (format[from] != 0 && to < sizeof near_format - 1) {
+        near_format[to++] = format[from++];
+        if (near_format[to - 1] == '%' && format[from] == 'F')
+            from++;
+    }
+    near_format[to] = 0;
+    __builtin_va_start(arguments, format);
+    length = vsprintf(buffer, near_format, arguments);
+    __builtin_va_end(arguments);
+    return length;
 }
 
 /* The map is TRADE_MAP_WIDTH squares by TRADE_MAP_HEIGHT. Village record VILLAGE_RECORD and
