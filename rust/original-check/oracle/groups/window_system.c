@@ -4101,17 +4101,19 @@ static void run_Opening_RefreshUpdatePort_cases(void)
     run_drawn_cases(draw_Opening_RefreshUpdatePort);
 }
 
-/* RedrawSpriteSquare
+/* DrawSpriteSquare, RedrawSpriteSquare
  * The popup is current. It was drawn on the case's surface and its window is on the case's
  * window. Its current picture has a neighbour before it, after it, both or neither, which
  * is the same other picture.
  * numbers: the popup's answer; the four edges of the current picture's area; whether it
  *          has a picture before it (1) and after it (2)
- * more: the system's windows of the popup's HIGHLIGHT_REGIONS regions */
+ * more: the system's windows of the popup's HIGHLIGHT_REGIONS regions; the colour of the
+ *       game's text */
 #define HIGHLIGHT_REGIONS 8
 #define PICTURE_BEFORE 1
 #define PICTURE_AFTER 2
 
+extern void DrawSpriteSquare(void);
 extern void RedrawSpriteSquare(void);
 
 static SRegion highlight_regions[HIGHLIGHT_REGIONS];
@@ -4127,7 +4129,7 @@ __attribute__((weak)) void InflateRect(RECT *area, int across, int down)
     area->bottom += down;
 }
 
-static void draw_RedrawSpriteSquare(void)
+static void set_up_highlighted_popup(void)
 {
     int region;
 
@@ -4151,6 +4153,19 @@ static void draw_RedrawSpriteSquare(void)
         highlight_regions[region].hwnd = drawn.more[region];
     popup.regions = highlight_regions;
     g_cur_dialog = &popup;
+    g_text_colour = (unsigned char)drawn.more[HIGHLIGHT_REGIONS];
+}
+
+static void draw_DrawSpriteSquare(void)
+{
+    set_up_highlighted_popup();
+    DrawSpriteSquare();
+}
+static void run_DrawSpriteSquare_cases(void) { run_drawn_cases(draw_DrawSpriteSquare); }
+
+static void draw_RedrawSpriteSquare(void)
+{
+    set_up_highlighted_popup();
     RedrawSpriteSquare();
 }
 static void run_RedrawSpriteSquare_cases(void) { run_drawn_cases(draw_RedrawSpriteSquare); }
@@ -5210,6 +5225,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
+    { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

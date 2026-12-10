@@ -1,6 +1,7 @@
-//! The highlight on a popup's current picture: taking it off.
+//! The highlight on a popup's current picture: putting it on and taking it off.
 
 use crate::control::Control;
+use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::{Drawing, WindowSystem};
 use crate::popup::Popup;
@@ -63,31 +64,64 @@ fn region_at(popup: &Popup, position: i16, routine: &str) -> Control {
         })
 }
 
+/// The area a picture's highlight covers: the picture's area and the outline around it.
+fn highlighted_area(popup: &Popup, picture: usize, routine: &str) -> Rect {
+    grown_by(
+        &picture_area(&popup.arena, picture, routine),
+        HIGHLIGHT_WIDTH,
+    )
+}
+
+/// Shows again the region of the picture the popup's answer counts, and those of the
+/// pictures before and after the current one where there are such pictures.
+fn show_regions_around(
+    popup: &Popup,
+    system: &mut impl WindowSystem,
+    picture: usize,
+    routine: &str,
+) {
+    let position = popup.result;
+    msshow_control_1050_8459(system, &region_at(popup, position, routine));
+    let has_previous = has_link(&popup.arena, picture + PICTURE_PREVIOUS, routine);
+    if position > 1 && has_previous {
+        msshow_control_1050_8459(system, &region_at(popup, position.wrapping_sub(1), routine));
+    }
+    if has_link(&popup.arena, picture + PICTURE_NEXT, routine) {
+        msshow_control_1050_8459(system, &region_at(popup, position.wrapping_add(1), routine));
+    }
+}
+
+/// The original's `DrawSpriteSquare`: puts the highlight on the current picture, keeping
+/// first what the window shows under it so that it can be taken off, then shows again the
+/// regions around it.
+pub fn draw_sprite_square(game: &Game, popup: &Popup, system: &mut (impl Drawing + WindowSystem)) {
+    const ROUTINE: &str = "DrawSpriteSquare";
+
+    let picture = current_picture(popup, ROUTINE);
+    let highlighted = highlighted_area(popup, picture, ROUTINE);
+    system.copy_to_port(
+        &popup.window,
+        &popup.saved,
+        &highlighted,
+        &moved_to_origin(&highlighted),
+    );
+    system.set_text_color(game.text_color);
+    system.draw_rect(&popup.window, &picture_area(&popup.arena, picture, ROUTINE));
+    show_regions_around(popup, system, picture, ROUTINE);
+}
+
 /// The original's `RedrawSpriteSquare`: takes the highlight off the current picture by
-/// copying back what the popup drew there, then shows again the region of the picture the
-/// popup's answer counts, and those of the pictures before and after the current one
-/// where there are such pictures.
+/// copying back what was kept from under it, then shows again the regions around it.
 pub fn redraw_sprite_square(popup: &Popup, system: &mut (impl Drawing + WindowSystem)) {
     const ROUTINE: &str = "RedrawSpriteSquare";
 
     let picture = current_picture(popup, ROUTINE);
-    let highlighted = grown_by(
-        &picture_area(&popup.arena, picture, ROUTINE),
-        HIGHLIGHT_WIDTH,
-    );
+    let highlighted = highlighted_area(popup, picture, ROUTINE);
     system.copy_to_port(
-        &popup.drawn,
+        &popup.saved,
         &popup.window,
         &moved_to_origin(&highlighted),
         &highlighted,
     );
-    let position = popup.result;
-    msshow_control_1050_8459(system, &region_at(popup, position, ROUTINE));
-    let has_previous = has_link(&popup.arena, picture + PICTURE_PREVIOUS, ROUTINE);
-    if position > 1 && has_previous {
-        msshow_control_1050_8459(system, &region_at(popup, position.wrapping_sub(1), ROUTINE));
-    }
-    if has_link(&popup.arena, picture + PICTURE_NEXT, ROUTINE) {
-        msshow_control_1050_8459(system, &region_at(popup, position.wrapping_add(1), ROUTINE));
-    }
+    show_regions_around(popup, system, picture, ROUTINE);
 }

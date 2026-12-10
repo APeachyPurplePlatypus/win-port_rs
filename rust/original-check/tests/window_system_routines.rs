@@ -58,7 +58,7 @@ use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
-use colonization_rules::picture_highlight::redraw_sprite_square;
+use colonization_rules::picture_highlight::{draw_sprite_square, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
@@ -8978,6 +8978,7 @@ const NEIGHBOURING_PICTURE: usize = 0x40;
 const HIGHLIGHT_ARENA_BYTES: usize = 0x80;
 const PICTURE_BEFORE: i16 = 1;
 const PICTURE_AFTER: i16 = 2;
+const TEXT_COLOR_NUMBER: usize = HIGHLIGHT_REGIONS;
 
 /// The highlighted picture's answer is kept within the regions the popup has: its region,
 /// and the one after it where there is a picture after it.
@@ -8994,6 +8995,7 @@ fn highlight_case(dice: &mut Dice) -> DrawnCase {
     for region in more.iter_mut().take(HIGHLIGHT_REGIONS) {
         *region = dice.pick(&[0, 0x31, 0x77, -2]);
     }
+    more[TEXT_COLOR_NUMBER] = dice.roll(0x100) as i16;
     DrawnCase {
         numbers: [
             1 + dice.roll(last_answer as u32) as i16,
@@ -9034,7 +9036,7 @@ fn highlighted_popup(case: &DrawnCase) -> Popup {
         result: answer,
         current_picture: Some(HIGHLIGHTED_PICTURE),
         arena: Heap::locked_over(memory),
-        drawn: Port {
+        saved: Port {
             window: WindowRef(case.surface),
             ..Port::default()
         },
@@ -9053,12 +9055,26 @@ fn highlighted_popup(case: &DrawnCase) -> Popup {
     }
 }
 
-#[test]
-fn redraw_sprite_square_matches_the_original() {
+fn highlight_cases(routine: &str) -> Vec<DrawnCase> {
     const CASES: usize = 1000;
 
-    let mut dice = Dice(0x2f30);
-    let cases: Vec<DrawnCase> = (0..CASES).map(|_| highlight_case(&mut dice)).collect();
+    let mut dice = Dice(routine.len() as u32);
+    (0..CASES).map(|_| highlight_case(&mut dice)).collect()
+}
+
+#[test]
+fn draw_sprite_square_matches_the_original() {
+    let cases = highlight_cases("DrawSpriteSquare");
+    assert_drawn_as_the_original("DrawSpriteSquare", &cases, |case, game, system| {
+        game.text_color = case.more[TEXT_COLOR_NUMBER] as u8;
+        draw_sprite_square(game, &highlighted_popup(case), system);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+fn redraw_sprite_square_matches_the_original() {
+    let cases = highlight_cases("RedrawSpriteSquare");
     assert_drawn_as_the_original("RedrawSpriteSquare", &cases, |case, _game, system| {
         redraw_sprite_square(&highlighted_popup(case), system);
         NO_NUMBERS

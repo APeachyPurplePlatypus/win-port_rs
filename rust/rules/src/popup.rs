@@ -63,8 +63,8 @@ pub struct Popup {
     pub draw_sprite: Handler,
     /// The popup's window, as a port to draw on.
     pub window: Port,
-    /// The popup as it was drawn before any highlight, kept to draw it again from.
-    pub drawn: Port,
+    /// Where the popup keeps parts of its window, such as what lies under the highlight.
+    pub saved: Port,
     /// The regions that take clicks on the popup's pictures, in the pictures' order.
     pub regions: Vec<Control>,
     /// The block the popup keeps its texts and lists in.
