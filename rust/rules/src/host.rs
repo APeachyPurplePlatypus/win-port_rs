@@ -99,6 +99,20 @@ pub trait WindowSystem {
     fn destroy_cursor(&mut self, cursor: i16);
     /// Lets go of a menu the system made.
     fn destroy_menu(&mut self, menu: i16);
+    /// Closes the window of a control of the given kind.
+    fn close_control(&mut self, kind: i16, control_window: i16);
+    /// Lets go of a push button's window.
+    fn dispose_button(&mut self, control_window: i16);
+    /// Lets go of a check box's window.
+    fn dispose_check_box(&mut self, control_window: i16);
+    /// Lets go of a region's window.
+    fn dispose_region(&mut self, control_window: i16);
+    /// Lets go of a scroll bar's window.
+    fn release_scroll_bar(&mut self, control_window: i16);
+    /// Lets go of an edit box's window.
+    fn release_edit_box(&mut self, control_window: i16);
+    /// Lets go of a list box's window.
+    fn release_list_box(&mut self, control_window: i16);
     fn desktop_size(&mut self) -> Rect;
     /// Not nought while the left mouse button is held down.
     fn is_left_button_down(&mut self) -> i16;

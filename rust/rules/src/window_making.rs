@@ -1,11 +1,13 @@
-//! Making and letting go of the parts every dialog window object has.
+//! Making and letting go of the parts every window object has.
 
+use crate::drawing::Port;
 use crate::event_table::{
     event_table_ctor_1008_e46f, event_table_dtor_1008_e4b1, EventTable, Handler,
 };
 use crate::far_pointer::FarPointer;
 use crate::host::WindowSystem;
-use crate::window_object::DialogWindow;
+use crate::port_making::grport_ctor;
+use crate::window_object::{DialogWindow, GameWindow};
 use crate::window_ref::{EventWindow, Screen, WindowRef};
 use crate::window_system::screen_dtor;
 
@@ -86,4 +88,19 @@ pub fn dialog_win_dtor_1008_e575(
     table: &mut EventTable,
 ) {
     event_win_dtor_1008_d632(system, screen, table);
+}
+
+/// The original's `GameWin_ctor_1008_d8ee`: a game window object with a drawing port of no
+/// size, no controls and no routine to lay it out.
+pub fn game_win_ctor_1008_d8ee(
+    port: &mut Port,
+    screen: &mut Screen,
+    table: &mut EventTable,
+    events: &mut EventWindow,
+    dialog: &mut DialogWindow,
+    game_window: &mut GameWindow,
+) {
+    grport_ctor(port);
+    dialog_win_ctor_1008_e502(screen, table, events, dialog);
+    game_window.relayout = Handler::NONE;
 }

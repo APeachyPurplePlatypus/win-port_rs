@@ -137,6 +137,13 @@ enum system_call {
     APPEND_MENU_ITEM,
     APPEND_SUB_MENU_ITEM,
     DELETE_MENU_ITEM_BY_ID,
+    CLOSE_CONTROL,
+    DISPOSE_BUTTON,
+    DISPOSE_CHECK_BOX,
+    DISPOSE_REGION,
+    RELEASE_SCROLL_BAR,
+    RELEASE_EDIT_BOX,
+    RELEASE_LIST_BOX,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6827,9 +6834,8 @@ static int bytes_unlike(const void *bytes, int count, unsigned char like)
     return unlike;
 }
 
-static void write_window_parts(unsigned char before)
+static void write_window_parts(DialogWin *w, unsigned char before)
 {
-    DialogWin *w = &window_object;
 
     write_exactly(&w->style, sizeof w->style);
     write_exactly(&w->ctable, sizeof w->ctable);
@@ -6860,12 +6866,33 @@ static void write_window_parts(unsigned char before)
         while (read_exactly(&before, 1)) { \
             __builtin_memset(&window_object, before, sizeof window_object); \
             make(&window_object); \
-            write_window_parts(before); \
+            write_window_parts(&window_object, before); \
         } \
     }
 WINDOW_PARTS_RUNNER(Screen_ctor, make_screen)
 WINDOW_PARTS_RUNNER(EventWin_ctor_1008_d500, make_event_window)
 WINDOW_PARTS_RUNNER(DialogWin_ctor_1008_e502, make_dialog_window)
+
+/* GameWin_ctor_1008_d8ee: making a game window object, every byte of which held the same
+ * byte before.
+ * case:   that byte
+ * answer: the drawing port's bytes after the pointer to its class's routines, which the C
+ *         port sets to a tag of its own; the dialog window's parts as above; the routine
+ *         that lays the window out (32-bit) */
+extern void make_game_window(void *window) __asm__("_ZN7GameWinC1Ev");
+static void run_GameWin_ctor_1008_d8ee_cases(void)
+{
+    unsigned char before;
+    GRPort *port = (GRPort *)game_window.port;
+
+    while (read_exactly(&before, 1)) {
+        __builtin_memset(&game_window, before, sizeof game_window);
+        make_game_window(&game_window);
+        write_exactly((char *)port + sizeof port->vptr, sizeof *port - sizeof port->vptr);
+        write_window_parts((DialogWin *)game_window.dialog, before);
+        write_exactly(&game_window.relayout, sizeof game_window.relayout);
+    }
+}
 WINDOW_RUNNER(dialog_dispose_window_1020_af04)
 WINDOW_RUNNER(dialog_dispose_window_1040_b09c)
 WINDOW_RUNNER(dialog_dispose_window_1048_e895)
@@ -7132,6 +7159,99 @@ OBJECT_RUNNER(CursorClass_dtor, unmake_cursor((CursorClass *)object))
 OBJECT_RUNNER(MenuClass_ctor, make_menu((MenuClass *)object))
 OBJECT_RUNNER(MenuClass_dtor, unmake_menu((MenuClass *)object))
 
+/* The control destructors.
+ * case:   which of CHAINED_CONTROLS controls is the window object's first and which comes
+ *         after each (one byte each, -1 for none), each control's id (16-bit each), which
+ *         control is let go of and whether it is in the window object (one byte each),
+ *         that control's kind and its handle in the system (16-bit each)
+ * answer: how many calls on the system were made (one byte) and the calls; the window's
+ *         first control and the control after each afterwards (one byte each, -1 for
+ *         none) */
+#define LARGEST_CONTROL_BYTES 64
+struct control_ending_case {
+    signed char first;
+    signed char next[CHAINED_CONTROLS];
+    i16 ids[CHAINED_CONTROLS];
+    signed char ended;
+    signed char in_window;
+    i16 kind;
+    i16 handle;
+} __attribute__((packed));
+
+static unsigned char ending_controls[CHAINED_CONTROLS][LARGEST_CONTROL_BYTES];
+
+static DlgControl *ending_control(int which)
+{
+    return which < 0 ? 0 : (DlgControl *)ending_controls[which];
+}
+
+static signed char ending_control_number(const DlgControl *control)
+{
+    return control == 0 ? -1
+                        : (signed char)(((const unsigned char *)control - ending_controls[0])
+                                        / LARGEST_CONTROL_BYTES);
+}
+
+__attribute__((weak)) void MSCloseWindow(void *control)
+{
+    struct noted_call *note = note_call(CLOSE_CONTROL, 0);
+
+    note->numbers[0] = ((DlgControl *)control)->kind;
+    note->numbers[1] = ((DlgControl *)control)->hwnd;
+}
+__attribute__((weak)) void MSDisposeButton(unsigned h) { note_call(DISPOSE_BUTTON, 0)->numbers[0] = h; }
+__attribute__((weak)) void MSDisposeCheck(unsigned h) { note_call(DISPOSE_CHECK_BOX, 0)->numbers[0] = h; }
+__attribute__((weak)) void MSDisposeRegion(unsigned h) { note_call(DISPOSE_REGION, 0)->numbers[0] = h; }
+__attribute__((weak)) void empty_1070_5d24(short h) { note_call(RELEASE_SCROLL_BAR, 0)->numbers[0] = h; }
+__attribute__((weak)) void empty_1070_5a82(short h) { note_call(RELEASE_EDIT_BOX, 0)->numbers[0] = h; }
+__attribute__((weak)) void listbox_release(unsigned h) { note_call(RELEASE_LIST_BOX, 0)->numbers[0] = h; }
+
+extern void end_control(void *control) __asm__("_ZN10DlgControlD1Ev");
+extern void end_button(void *control) __asm__("_ZN7SButtonD1Ev");
+extern void end_check_box(void *control) __asm__("_ZN9SCheckBoxD1Ev");
+extern void end_region(void *control) __asm__("_ZN7SRegionD1Ev");
+extern void end_scroll_bar(void *control) __asm__("_ZN10SScrollBarD1Ev");
+extern void end_edit_box(void *control) __asm__("_ZN8SEditBoxD1Ev");
+extern void end_list_box(void *control) __asm__("_ZN8SListBoxD1Ev");
+
+#define CONTROL_ENDING_RUNNER(routine, end) \
+    static void run_##routine##_cases(void) \
+    { \
+        struct control_ending_case given_ending; \
+        DlgControl *ended; \
+        int which; \
+\
+        while (read_exactly(&given_ending, sizeof given_ending)) { \
+            fill_with_pattern(&window_object, sizeof window_object, 43); \
+            fill_with_pattern(ending_controls, sizeof ending_controls, 44); \
+            window_object.first_ctl = ending_control(given_ending.first); \
+            for (which = 0; which < CHAINED_CONTROLS; which++) { \
+                ending_control(which)->next = ending_control(given_ending.next[which]); \
+                ending_control(which)->id = given_ending.ids[which]; \
+            } \
+            ended = ending_control(given_ending.ended); \
+            ended->win = given_ending.in_window ? (void *)&window_object : 0; \
+            ended->kind = given_ending.kind; \
+            ended->hwnd = given_ending.handle; \
+            __builtin_memset(noted, 0, sizeof noted); \
+            calls_made = 0; \
+            end(ended); \
+            write_exactly(&calls_made, 1); \
+            write_exactly(noted, sizeof noted); \
+            given_ending.first = ending_control_number(window_object.first_ctl); \
+            for (which = 0; which < CHAINED_CONTROLS; which++) \
+                given_ending.next[which] = ending_control_number(ending_control(which)->next); \
+            write_exactly(&given_ending.first, 1 + CHAINED_CONTROLS); \
+        } \
+    }
+CONTROL_ENDING_RUNNER(DlgControl_dtor_1008_ec94, end_control)
+CONTROL_ENDING_RUNNER(SButton_dtor_1008_e9d0, end_button)
+CONTROL_ENDING_RUNNER(SCheckBox_dtor, end_check_box)
+CONTROL_ENDING_RUNNER(SRegion_dtor_1008_ea2c, end_region)
+CONTROL_ENDING_RUNNER(SScrollBar_dtor, end_scroll_bar)
+CONTROL_ENDING_RUNNER(SEditBox_dtor_1050_8171, end_edit_box)
+CONTROL_ENDING_RUNNER(SListBox_dtor, end_list_box)
+
 const struct oracle_runner window_system_runners[] = {
     { "Font_ctor_1008_d478", run_Font_ctor_1008_d478_cases },
     { "Font_ctor_1008_d9c4", run_Font_ctor_1008_d9c4_cases },
@@ -7232,6 +7352,14 @@ const struct oracle_runner window_system_runners[] = {
     { "Screen_ctor", run_Screen_ctor_cases },
     { "EventWin_ctor_1008_d500", run_EventWin_ctor_1008_d500_cases },
     { "DialogWin_ctor_1008_e502", run_DialogWin_ctor_1008_e502_cases },
+    { "GameWin_ctor_1008_d8ee", run_GameWin_ctor_1008_d8ee_cases },
+    { "DlgControl_dtor_1008_ec94", run_DlgControl_dtor_1008_ec94_cases },
+    { "SButton_dtor_1008_e9d0", run_SButton_dtor_1008_e9d0_cases },
+    { "SCheckBox_dtor", run_SCheckBox_dtor_cases },
+    { "SRegion_dtor_1008_ea2c", run_SRegion_dtor_1008_ea2c_cases },
+    { "SScrollBar_dtor", run_SScrollBar_dtor_cases },
+    { "SEditBox_dtor_1050_8171", run_SEditBox_dtor_1050_8171_cases },
+    { "SListBox_dtor", run_SListBox_dtor_cases },
     { "dialog_dispose_window_1020_af04", run_dialog_dispose_window_1020_af04_cases },
     { "dialog_dispose_window_1040_b09c", run_dialog_dispose_window_1040_b09c_cases },
     { "dialog_dispose_window_1048_e895", run_dialog_dispose_window_1048_e895_cases },
