@@ -37,15 +37,6 @@ fn picture_area(arena: &Heap, picture: usize, reader: &str) -> Rect {
     }
 }
 
-fn grown_by(area: &Rect, reach: i16) -> Rect {
-    Rect {
-        left: area.left.wrapping_sub(reach),
-        top: area.top.wrapping_sub(reach),
-        right: area.right.wrapping_add(reach),
-        bottom: area.bottom.wrapping_add(reach),
-    }
-}
-
 fn moved_to_origin(area: &Rect) -> Rect {
     Rect {
         left: 0,
@@ -75,10 +66,7 @@ fn region_at(popup: &Popup, position: i16, routine: &str) -> Control {
 
 /// The area a picture's highlight covers: the picture's area and the outline around it.
 fn highlighted_area(popup: &Popup, picture: usize, routine: &str) -> Rect {
-    grown_by(
-        &picture_area(&popup.arena, picture, routine),
-        HIGHLIGHT_WIDTH,
-    )
+    picture_area(&popup.arena, picture, routine).grown_by(HIGHLIGHT_WIDTH)
 }
 
 /// Shows again the region of the picture the popup's answer counts, and those of the
