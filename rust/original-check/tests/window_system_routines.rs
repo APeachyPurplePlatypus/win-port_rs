@@ -29,7 +29,7 @@ use colonization_rules::game_window::{
 };
 use colonization_rules::heap::{held_place_bytes, Heap};
 use colonization_rules::host::{
-    CdPlayer, Drawing, FileSystem, Handlers, SystemControls, TickClock, WindowSystem,
+    CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
@@ -52,6 +52,7 @@ use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::opening::*;
 use colonization_rules::opening_monsters::*;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
@@ -101,6 +102,8 @@ use original_check::{assert_matches_original, pattern_byte};
 /// Matches `oracle/groups/window_system.c`.
 const TITLE_BYTES: usize = 16;
 const NOTED_CALLS: usize = 160;
+/// What the music group's stand-in for the disc player answers when asked to play a track.
+const TRACK_PLAYED_ANSWER: i32 = 1;
 const LISTED_WINDOWS: [i16; 8] = [300, 301, 302, 303, 304, 305, 306, 307];
 
 #[derive(Clone, Copy)]
@@ -200,6 +203,9 @@ enum SystemCall {
     CopyListLine,
     AddListLine,
     CopyPickedListLine,
+    /// Noted only here: the oracle's stand-in for the disc player is the music group's, so
+    /// a test that compares a track played takes these notes out and compares them itself.
+    PlayCdTrack,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -978,8 +984,10 @@ impl CdPlayer for NotingSystem {
         panic!("no routine compared here counts the disc's tracks")
     }
 
-    fn play_cd_track(&mut self, _track: u8) -> i32 {
-        panic!("no routine compared here plays a track")
+    /// Answers as the music group's stand-in does.
+    fn play_cd_track(&mut self, track: u8) -> i32 {
+        self.note(SystemCall::PlayCdTrack, WindowRef::NONE).numbers[0] = i16::from(track);
+        TRACK_PLAYED_ANSWER
     }
 
     fn close_cd(&mut self) {
@@ -988,6 +996,12 @@ impl CdPlayer for NotingSystem {
 
     fn call_load_tray_when_a_track_ends(&mut self) {
         panic!("no routine compared here asks to be told when a track ends")
+    }
+}
+
+impl SoundPlayer for NotingSystem {
+    fn play_sound(&mut self, file_name: &str) {
+        panic!("no routine compared here plays the sound {file_name}")
     }
 }
 
@@ -8625,6 +8639,27 @@ fn monster_case(dice: &mut Dice, number: usize) -> MonsterCase {
     }
 }
 
+fn blank_opening() -> Opening {
+    Opening {
+        window: Port::default(),
+        scene: Port::default(),
+        monster_events: Vec::new(),
+        scroll: 0,
+        monster_slots: [MonsterSlot::default(); MONSTER_SLOT_COUNT],
+        timed_monster: [Sprite::EMPTY; TIMED_MONSTER_FRAMES],
+        monster1: [Sprite::EMPTY; MONSTER1_FRAMES],
+        monster2: [Sprite::EMPTY; MONSTER2_FRAMES],
+        monster3: [Sprite::EMPTY; MONSTER3_FRAMES],
+        monster4: [Sprite::EMPTY; MONSTER4_FRAMES],
+        monster5: [Sprite::EMPTY; MONSTER5_FRAMES],
+        monster6: [Sprite::EMPTY; MONSTER6_FRAMES],
+        ship_sprite: None,
+        ship_x: 0,
+        ship_y: 0,
+        sound_played: false,
+    }
+}
+
 fn opening_of(case: &MonsterCase) -> Opening {
     let mut opening = Opening {
         scene: Port {
@@ -8634,13 +8669,7 @@ fn opening_of(case: &MonsterCase) -> Opening {
         monster_events: case.events.to_vec(),
         scroll: case.drawn.numbers[0],
         monster_slots: case.slots,
-        timed_monster: [Sprite::EMPTY; TIMED_MONSTER_FRAMES],
-        monster1: [Sprite::EMPTY; MONSTER1_FRAMES],
-        monster2: [Sprite::EMPTY; MONSTER2_FRAMES],
-        monster3: [Sprite::EMPTY; MONSTER3_FRAMES],
-        monster4: [Sprite::EMPTY; MONSTER4_FRAMES],
-        monster5: [Sprite::EMPTY; MONSTER5_FRAMES],
-        monster6: [Sprite::EMPTY; MONSTER6_FRAMES],
+        ..blank_opening()
     };
     number_pictures(&mut opening.timed_monster, 0x100);
     number_pictures(&mut opening.monster1, 0x200);
@@ -8858,4 +8887,85 @@ fn colony_win_build_list_add_matches_the_original() {
         }
     }
     assert_matches_original("ColonyWin_build_list_add", &oracle_input, &ported_results);
+}
+
+const SHIP_PICTURE: i16 = 0x800;
+const REFRESH_SCROLLS: [i16; 9] = [0, 1, 0x100, 0x4ff, 0x500, 0x501, 0x600, -0x100, 0x7fff];
+
+fn refresh_case(dice: &mut Dice, number: usize) -> DrawnCase {
+    DrawnCase {
+        numbers: [
+            REFRESH_SCROLLS[number % REFRESH_SCROLLS.len()],
+            dice.pick(&[0, 0x1e0, 0x3ff, -0x20]),
+            dice.pick(&[0, 0xa0, -0x10]),
+            dice.pick(&[0, 1]),
+            dice.pick(&[0, 1, -1]),
+            dice.pick(&[0, 1]),
+        ],
+        ..DrawnCase::PLAIN
+    }
+}
+
+fn opening_to_refresh(case: &DrawnCase) -> Opening {
+    let [scroll, ship_x, ship_y, has_ship, sound_played, _] = case.numbers;
+    let mut ship = [Sprite::EMPTY];
+    number_pictures(&mut ship, SHIP_PICTURE);
+    Opening {
+        window: Port {
+            window: WindowRef(case.window),
+            ..Port::default()
+        },
+        scene: Port {
+            window: WindowRef(case.surface),
+            ..Port::default()
+        },
+        scroll,
+        ship_sprite: (has_ship != 0).then_some(ship[0]),
+        ship_x,
+        ship_y,
+        sound_played: sound_played != 0,
+        ..blank_opening()
+    }
+}
+
+/// Takes the tracks played out of the calls noted, as the oracle notes them apart: how many
+/// there were and the last.
+fn take_tracks_played(system: &mut NotingSystem) -> (i16, i16) {
+    let tracks: Vec<i16> = system
+        .calls
+        .iter()
+        .filter(|noted| matches!(noted.call, SystemCall::PlayCdTrack))
+        .map(|noted| noted.numbers[0])
+        .collect();
+    system
+        .calls
+        .retain(|noted| !matches!(noted.call, SystemCall::PlayCdTrack));
+    (tracks.len() as i16, tracks.last().copied().unwrap_or(0))
+}
+
+/// Scrolls below -0x7000 are left out: there the band's shift nears 0x7fff, past which the
+/// 1995 program's 16-bit sums wrap and the oracle's 32-bit ones do not.
+#[test]
+fn opening_refresh_update_port_matches_the_original() {
+    const CASES: usize = 900;
+
+    let mut dice = Dice(0x25);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|number| refresh_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original(
+        "Opening_RefreshUpdatePort",
+        &cases,
+        |case, game, system| {
+            game.background_music_on = case.numbers[5];
+            game.is_game_disc_in_drive = true;
+            game.is_other_disc_in_drive = false;
+            opening_refresh_update_port(game, &opening_to_refresh(case), system);
+            let (tracks_played, last_track) = take_tracks_played(system);
+            (
+                [last_track, i16::from(game.is_game_disc_in_drive)],
+                tracks_played.to_le_bytes().to_vec(),
+            )
+        },
+    );
 }

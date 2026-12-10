@@ -4000,15 +4000,23 @@ static struct {
     MonsterSlot monster_slots[MONSTER_SLOTS];
     char before_scroll[0x1e78 - 0x1e76];
     i16 scroll;
-    char after_scroll[OPENING_BYTES - 0x1e7a];
+    char before_ship_sprite[0x1e7e - 0x1e7a];
+    Sprite *ship_sprite;
+    i16 ship_x;
+    i16 ship_y;
+    char sound_played;
+    char after_sound_played[OPENING_BYTES - 0x1e87];
 } __attribute__((packed)) opening;
 
 _Static_assert(sizeof opening == OPENING_BYTES, "the opening is not the game's size");
 _Static_assert(__builtin_offsetof(__typeof__(opening), monster_slots) == 0x1e4c,
                "the opening's monster slots are not where the game has them");
+_Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
+               "the opening's note of its tune is not where the game has it");
 
 extern void Opening_DoMonsters(void *opening);
 extern void Opening_UnDoMonsters(void *opening);
+extern void Opening_RefreshUpdatePort(void *opening);
 
 static struct {
     AnimEvent events[MONSTER_EVENTS];
@@ -4047,6 +4055,51 @@ static void draw_Opening_UnDoMonsters(void)
     write_exactly(opening.monster_slots, sizeof opening.monster_slots);
 }
 static void run_Opening_UnDoMonsters_cases(void) { run_drawn_cases(draw_Opening_UnDoMonsters); }
+
+/* Opening_RefreshUpdatePort
+ * The opening's own port is on the case's window and its scene on the case's surface. The
+ * music group stands in for the disc player, which answers that a track is playing. The
+ * game's disc is in the drive and no other disc is.
+ * numbers: the scroll, the ship's place across and down, whether there is a ship (its
+ *          picture is SHIP_PICTURE), whether the tune has been played and whether tunes
+ *          are played
+ * answer: the last track played and whether the game's disc is noted as in the drive;
+ *         before it, how many tracks were played (16-bit) */
+#define SHIP_PICTURE 0x800
+
+extern int g_sound_music;
+extern int g_cd_is_game_disc;
+extern int g_cd_wrong_disc;
+extern i16 tracks_played;
+extern i16 last_track_played;
+
+static Sprite ship;
+
+static void draw_Opening_RefreshUpdatePort(void)
+{
+    __builtin_memset(&opening, 0, sizeof opening);
+    ((GRPort *)&opening)->win = (void *)drawn.window;
+    opening.port1.win = (void *)drawn.surface;
+    opening.scroll = drawn.numbers[0];
+    opening.ship_x = drawn.numbers[1];
+    opening.ship_y = drawn.numbers[2];
+    number_pictures(&ship, 1, SHIP_PICTURE);
+    opening.ship_sprite = drawn.numbers[3] ? &ship : 0;
+    opening.sound_played = (char)drawn.numbers[4];
+    g_sound_music = drawn.numbers[5];
+    g_cd_is_game_disc = 1;
+    g_cd_wrong_disc = 0;
+    tracks_played = 0;
+    last_track_played = 0;
+    Opening_RefreshUpdatePort(&opening);
+    write_i16(tracks_played);
+    drawn_result = last_track_played;
+    second_drawn_result = g_cd_is_game_disc;
+}
+static void run_Opening_RefreshUpdatePort_cases(void)
+{
+    run_drawn_cases(draw_Opening_RefreshUpdatePort);
+}
 
 /* ColonyWin_build_list_add
  * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
@@ -5101,6 +5154,7 @@ const struct oracle_runner window_system_runners[] = {
     { "map_draw_square", run_map_draw_square_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
+    { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

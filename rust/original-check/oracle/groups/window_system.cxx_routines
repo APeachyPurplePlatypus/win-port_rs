@@ -71,3 +71,4 @@ Sprite_ctor
 Sprite_dtor
 Opening_DoMonsters
 Opening_UnDoMonsters
+Opening_RefreshUpdatePort

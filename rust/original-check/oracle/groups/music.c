@@ -64,8 +64,8 @@ static void run_game_disc_cases(void)
 __attribute__((weak)) int g_cd_wrong_disc;
 
 static i16 disc_tracks;
-static i16 tracks_played;
-static i16 last_track_played;
+i16 tracks_played;
+i16 last_track_played;
 
 #define MOST_PLAYER_CALLS 6
 #define SOUND_NAME_BYTES 16

@@ -1,16 +1,8 @@
 //! The creatures of the opening animation: when each starts, and drawing each frame of it.
 
-use crate::drawing::{Port, Sprite};
+use crate::drawing::Sprite;
 use crate::host::Drawing;
-
-pub const MONSTER_SLOT_COUNT: usize = 7;
-pub const TIMED_MONSTER_FRAMES: usize = 8;
-pub const MONSTER1_FRAMES: usize = 0xd;
-pub const MONSTER2_FRAMES: usize = 0x10;
-pub const MONSTER3_FRAMES: usize = 0xe;
-pub const MONSTER4_FRAMES: usize = 0x16;
-pub const MONSTER5_FRAMES: usize = 0xb;
-pub const MONSTER6_FRAMES: usize = 0xd;
+use crate::opening::Opening;
 
 /// When, counted in steps of the opening's scroll, a creature starts, for how long, and
 /// which creature it is.
@@ -27,25 +19,6 @@ pub struct MonsterSlot {
     pub active: i8,
     pub frame: i16,
     pub count: i16,
-}
-
-/// The parts of the opening window its creatures are drawn from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Opening {
-    /// The port the scene is drawn on.
-    pub scene: Port,
-    /// The events as the game's resource lists them, the last with a time of
-    /// [`END_OF_EVENTS`].
-    pub monster_events: Vec<MonsterEvent>,
-    pub scroll: i16,
-    pub monster_slots: [MonsterSlot; MONSTER_SLOT_COUNT],
-    pub timed_monster: [Sprite; TIMED_MONSTER_FRAMES],
-    pub monster1: [Sprite; MONSTER1_FRAMES],
-    pub monster2: [Sprite; MONSTER2_FRAMES],
-    pub monster3: [Sprite; MONSTER3_FRAMES],
-    pub monster4: [Sprite; MONSTER4_FRAMES],
-    pub monster5: [Sprite; MONSTER5_FRAMES],
-    pub monster6: [Sprite; MONSTER6_FRAMES],
 }
 
 /// The time that ends the list of events.
