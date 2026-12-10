@@ -91,6 +91,24 @@ const struct oracle_runner control_making_runners[] = {
     { "SRegion_ctor_1008_e757", run_SRegion_ctor_1008_e757_cases },
     { "SScrollBar_ctor", run_SScrollBar_ctor_cases },
     { "SImageButton_ctor_1008_e6e9", run_SImageButton_ctor_1008_e6e9_cases },
+    /* Each module's copy of a constructor: the C port links one, compiled from the same
+     * source as every copy. */
+    { "DlgControl_ctor_1030_f013", run_DlgControl_ctor_1008_ec05_cases },
+    { "DlgControl_ctor_1040_b0e8", run_DlgControl_ctor_1008_ec05_cases },
+    { "DlgControl_ctor_1048_ed24", run_DlgControl_ctor_1008_ec05_cases },
+    { "DlgControl_ctor_1050_9389", run_DlgControl_ctor_1008_ec05_cases },
+    { "DlgControl_ctor_1058_c632", run_DlgControl_ctor_1008_ec05_cases },
+    { "DlgControl_ctor_1068_e3e9", run_DlgControl_ctor_1008_ec05_cases },
+    { "SButton_ctor", run_SButton_ctor_1008_e799_cases },
+    { "SButton_ctor_1030_edda", run_SButton_ctor_1008_e799_cases },
+    { "SButton_ctor_1040_acd8", run_SButton_ctor_1008_e799_cases },
+    { "SButton_ctor_1048_ea17", run_SButton_ctor_1008_e799_cases },
+    { "SButton_ctor_1050_8a75", run_SButton_ctor_1008_e799_cases },
+    { "SButton_ctor_1068_da80", run_SButton_ctor_1008_e799_cases },
+    { "SEditBox_ctor_1068_e070", run_SEditBox_ctor_1050_89e7_cases },
+    { "SImageButton_ctor_1048_e9a9", run_SImageButton_ctor_1008_e6e9_cases },
+    { "SRadioSet_ctor_1068_ddbe", run_SRadioSet_ctor_1050_87d1_cases },
+    { "SRegion_ctor_1050_8908", run_SRegion_ctor_1008_e757_cases },
 };
 const unsigned control_making_runner_count =
     sizeof control_making_runners / sizeof control_making_runners[0];

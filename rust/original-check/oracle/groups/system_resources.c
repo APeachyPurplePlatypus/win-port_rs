@@ -507,6 +507,12 @@ const struct oracle_runner system_resources_runners[] = {
     { "text_open", run_text_open_cases },
     { "ResourceFile_ctor_1008_cf5a", run_ResourceFile_ctor_1008_cf5a_cases },
     { "ResourceFile_dtor_1008_cfa3", run_ResourceFile_dtor_1008_cfa3_cases },
+    /* Each module's copy: the C port links one, compiled from the same source as every
+     * copy. */
+    { "ResourceFile_ctor_1010_281e", run_ResourceFile_ctor_1008_cf5a_cases },
+    { "ResourceFile_ctor_1060_8409", run_ResourceFile_ctor_1008_cf5a_cases },
+    { "ResourceFile_dtor_1010_2867", run_ResourceFile_dtor_1008_cfa3_cases },
+    { "ResourceFile_dtor_1060_8452", run_ResourceFile_dtor_1008_cfa3_cases },
     { "MSGetResource_1010_2d16", run_MSGetResource_1010_2d16_cases },
     { "MSGetResource_1060_8884", run_MSGetResource_1060_8884_cases },
     { "resource_find_1040_a976", run_resource_find_1040_a976_cases },

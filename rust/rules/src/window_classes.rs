@@ -129,3 +129,18 @@ pub fn col_child_dtor_1008_e972(
     );
     game_win_dtor_1008_d965(host, &mut window.window);
 }
+
+/// The original's `ColChild_ctor_1048_e93b`: module 1048's copy of [`col_child_ctor_1008_e67b`].
+pub fn col_child_ctor_1048_e93b(window: &mut ChildWindowParts, minimize_control: &mut Control) {
+    col_child_ctor_1008_e67b(window, minimize_control);
+}
+
+/// The original's `ColChild_dtor_1048_eb4a`: module 1048's copy of [`col_child_dtor_1008_e972`].
+pub fn col_child_dtor_1048_eb4a(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChildWindowParts,
+    minimize_control: FarPointer,
+) {
+    col_child_dtor_1008_e972(host, controls, window, minimize_control);
+}
