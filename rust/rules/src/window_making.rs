@@ -1,0 +1,89 @@
+//! Making and letting go of the parts every dialog window object has.
+
+use crate::event_table::{
+    event_table_ctor_1008_e46f, event_table_dtor_1008_e4b1, EventTable, Handler,
+};
+use crate::far_pointer::FarPointer;
+use crate::host::WindowSystem;
+use crate::window_object::DialogWindow;
+use crate::window_ref::{EventWindow, Screen, WindowRef};
+use crate::window_system::screen_dtor;
+
+/// How far a window lets itself be dragged out, either way, before it is given a limit.
+const LARGEST_TRACK_SIZE: i16 = 0x4000;
+const SCROLL_PAGE: i16 = 1;
+const KEYS_MOVE_BETWEEN_CONTROLS: i8 = 1;
+
+/// The original's `Screen_ctor`: a window object's part that holds no window.
+pub fn screen_ctor(screen: &mut Screen) {
+    *screen = Screen {
+        style: 0,
+        window: WindowRef::NONE,
+        color_table: FarPointer::NONE,
+        disabled: 0,
+        unread_word: 0,
+    };
+}
+
+/// The original's `EventWin_ctor_1008_d500`: a window object's parts that take events,
+/// calling no routine for any event, with no menu and no limit to its size.
+pub fn event_win_ctor_1008_d500(
+    screen: &mut Screen,
+    table: &mut EventTable,
+    events: &mut EventWindow,
+) {
+    screen_ctor(screen);
+    event_table_ctor_1008_e46f(table);
+    *events = EventWindow {
+        running: 0,
+        min_track_width: 0,
+        min_track_height: 0,
+        max_track_width: LARGEST_TRACK_SIZE,
+        max_track_height: LARGEST_TRACK_SIZE,
+        horizontal_page: SCROLL_PAGE,
+        vertical_page: SCROLL_PAGE,
+        command_handler: Handler::NONE,
+        menu: FarPointer::NONE,
+        menu_handler: Handler::NONE,
+        left_button_word: 0,
+        right_button_word: 0,
+    };
+}
+
+/// The original's `EventWin_dtor_1008_d632`: lets go of a window object's parts that take
+/// events, closing its window.
+pub fn event_win_dtor_1008_d632(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    table: &mut EventTable,
+) {
+    event_table_dtor_1008_e4b1(table);
+    screen_dtor(system, screen);
+}
+
+/// The original's `DialogWin_ctor_1008_e502`: a dialog window object with no controls,
+/// whose keys move between the controls it is given.
+pub fn dialog_win_ctor_1008_e502(
+    screen: &mut Screen,
+    table: &mut EventTable,
+    events: &mut EventWindow,
+    dialog: &mut DialogWindow,
+) {
+    event_win_ctor_1008_d500(screen, table, events);
+    *dialog = DialogWindow {
+        first_control: FarPointer::NONE,
+        keyboard_nav: KEYS_MOVE_BETWEEN_CONTROLS,
+        ok_button: FarPointer::NONE,
+        cancel_button: FarPointer::NONE,
+    };
+}
+
+/// The original's `DialogWin_dtor_1008_e575`: lets go of a dialog window object, closing
+/// its window.
+pub fn dialog_win_dtor_1008_e575(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    table: &mut EventTable,
+) {
+    event_win_dtor_1008_d632(system, screen, table);
+}

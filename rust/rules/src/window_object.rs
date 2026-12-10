@@ -25,6 +25,8 @@ pub struct DialogWindow {
     pub keyboard_nav: i8,
     /// Where the window's OK button is.
     pub ok_button: FarPointer,
+    /// Where the window's Cancel button is.
+    pub cancel_button: FarPointer,
 }
 
 /// The part of a window object every window of the game has.

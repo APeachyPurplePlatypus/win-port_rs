@@ -37,6 +37,7 @@ fn each_color_table_getter_matches_the_original() {
                 window: WindowRef(!color_table),
                 color_table: FarPointer(color_table),
                 disabled: 0,
+                ..Screen::default()
             };
             ported_results.extend(color_table_of(&screen).0.to_le_bytes());
         }

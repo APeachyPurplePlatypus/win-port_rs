@@ -171,6 +171,7 @@ pub mod village;
 pub mod vlist;
 pub mod voyage;
 pub mod window_caption;
+pub mod window_making;
 pub mod window_marks;
 pub mod window_object;
 pub mod window_placement;
