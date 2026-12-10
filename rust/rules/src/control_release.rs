@@ -1,9 +1,9 @@
 //! Letting go of the controls of a dialog window.
 
-use crate::control::Control;
+use crate::control::{Control, ImageButton};
 use crate::control_chain::{dialog_win_remove_control, Controls};
 use crate::far_pointer::FarPointer;
-use crate::host::WindowSystem;
+use crate::host::{Drawing, WindowSystem};
 use crate::window_object::DialogWindow;
 use crate::window_ref::WindowRef;
 
@@ -131,6 +131,27 @@ pub fn slist_box_dtor(
     );
 }
 
+/// The original's `SImageButton_dtor_1008_e8ee`: lets go of a button that shows pictures,
+/// and of its pictures, pressed then released.
+pub fn simage_button_dtor_1008_e8ee(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut DialogWindow,
+    control: FarPointer,
+    button: &mut ImageButton,
+) {
+    release_control_window(
+        host,
+        controls,
+        control,
+        "SImageButton_dtor_1008_e8ee",
+        |host, handle| host.release_image_button(handle),
+    );
+    host.dispose_port(&mut button.pressed_face);
+    host.dispose_port(&mut button.released_face);
+    dlg_control_dtor_1008_ec94(host, controls, window, control);
+}
+
 /// Lets go of what a control of one kind holds in the system, where it holds a window,
 /// then of the control every kind starts with.
 fn end_control_of_kind<System: WindowSystem>(
@@ -141,11 +162,22 @@ fn end_control_of_kind<System: WindowSystem>(
     routine: &str,
     release_kind: impl FnOnce(&mut System, i16),
 ) {
+    release_control_window(system, controls, control, routine, release_kind);
+    dlg_control_dtor_1008_ec94(system, controls, window, control);
+}
+
+/// Lets go of the window a control of one kind holds in the system, where it holds one.
+fn release_control_window<System>(
+    system: &mut System,
+    controls: &Controls,
+    control: FarPointer,
+    routine: &str,
+    release_kind: impl FnOnce(&mut System, i16),
+) {
     let handle = control_at(controls, control, routine).system_window;
     if handle != NO_CONTROL_WINDOW {
         release_kind(system, handle);
     }
-    dlg_control_dtor_1008_ec94(system, controls, window, control);
 }
 
 fn control_at(controls: &Controls, control: FarPointer, routine: &str) -> Control {

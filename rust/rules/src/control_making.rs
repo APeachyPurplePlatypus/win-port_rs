@@ -1,8 +1,9 @@
 //! Making the controls of a dialog window: what each kind holds before it is set up.
 
-use crate::control::{Button, Control, EditBox, ListBox, RadioSet, ScrollBar};
+use crate::control::{Button, Control, EditBox, ImageButton, ListBox, RadioSet, ScrollBar};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
+use crate::port_making::grport_ctor;
 use crate::screen_area::Rect;
 use crate::window_ref::WindowRef;
 
@@ -86,4 +87,13 @@ pub fn sscroll_bar_ctor(control: &mut Control, scroll_bar: &mut ScrollBar) {
     scroll_bar.page = SCROLL_PAGE;
     scroll_bar.on_change = Handler::NONE;
     scroll_bar.on_track = Handler::NONE;
+}
+
+/// The original's `SImageButton_ctor_1008_e6e9`: a button that shows pictures, whose
+/// pictures are of no size yet and are not to be made again.
+pub fn simage_button_ctor_1008_e6e9(control: &mut Control, button: &mut ImageButton) {
+    dlg_control_ctor_1008_ec05(control);
+    grport_ctor(&mut button.released_face);
+    grport_ctor(&mut button.pressed_face);
+    button.remakes_faces = false;
 }

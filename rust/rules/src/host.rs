@@ -113,6 +113,8 @@ pub trait WindowSystem {
     fn release_edit_box(&mut self, control_window: i16);
     /// Lets go of a list box's window.
     fn release_list_box(&mut self, control_window: i16);
+    /// Lets go of the window of a button that shows pictures.
+    fn release_image_button(&mut self, control_window: i16);
     fn desktop_size(&mut self) -> Rect;
     /// Not nought while the left mouse button is held down.
     fn is_left_button_down(&mut self) -> i16;

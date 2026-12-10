@@ -5,14 +5,14 @@
 //! control's bytes afterwards are compared, those the port keeps and those it leaves alone.
 
 use colonization_rules::control::{
-    Button, CheckBox, Control, EditBox, ListBox, RadioSet, Region, ScrollBar,
+    Button, CheckBox, EditBox, ImageButton, ListBox, RadioSet, Region, ScrollBar,
 };
 use colonization_rules::control_making::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
-use colonization_rules::screen_area::Rect;
-use colonization_rules::window_ref::WindowRef;
 use original_check::assert_matches_original;
+use original_check::controls::{control_bytes, filled_control, image_button_bytes};
+use original_check::drawing_ports::filled_port;
 
 /// Nought, all ones and between.
 const BYTES_BEFORE: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
@@ -35,47 +35,6 @@ impl Filled {
     }
 }
 
-fn filled_control(filled: Filled) -> Control {
-    Control {
-        kind: filled.word,
-        id: filled.word,
-        window: WindowRef(filled.long),
-        area: Rect {
-            left: filled.word,
-            top: filled.word,
-            right: filled.word,
-            bottom: filled.word,
-        },
-        system_window: filled.word,
-        next: FarPointer(filled.long),
-        initial_focus: filled.byte as i8,
-        hotkey: filled.byte as i8,
-        hotkey_position: filled.word,
-    }
-}
-
-/// The control's fields in the order and at the widths of the original's class.
-fn control_bytes(control: &Control) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend(control.kind.to_le_bytes());
-    bytes.extend(control.id.to_le_bytes());
-    bytes.extend(control.window.0.to_le_bytes());
-    for edge in [
-        control.area.left,
-        control.area.top,
-        control.area.right,
-        control.area.bottom,
-    ] {
-        bytes.extend(edge.to_le_bytes());
-    }
-    bytes.extend(control.system_window.to_le_bytes());
-    bytes.extend(control.next.0.to_le_bytes());
-    bytes.push(control.initial_focus as u8);
-    bytes.push(control.hotkey as u8);
-    bytes.extend(control.hotkey_position.to_le_bytes());
-    bytes
-}
-
 /// Makes a control of one kind, every byte of which held each of `BYTES_BEFORE`, and gives
 /// its bytes afterwards.
 fn assert_control_matches(routine: &str, made_bytes: impl Fn(Filled) -> Vec<u8>) {
@@ -91,7 +50,7 @@ fn assert_control_matches(routine: &str, made_bytes: impl Fn(Filled) -> Vec<u8>)
 #[test]
 fn dlg_control_ctor_1008_ec05_matches_the_original() {
     assert_control_matches("DlgControl_ctor_1008_ec05", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         dlg_control_ctor_1008_ec05(&mut control);
         control_bytes(&control)
     });
@@ -100,7 +59,7 @@ fn dlg_control_ctor_1008_ec05_matches_the_original() {
 #[test]
 fn sbutton_ctor_1008_e799_matches_the_original() {
     assert_control_matches("SButton_ctor_1008_e799", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         let mut button = Button {
             system_window: filled.word,
             enabled: filled.word,
@@ -120,7 +79,7 @@ fn sbutton_ctor_1008_e799_matches_the_original() {
 #[test]
 fn scheck_box_ctor_matches_the_original() {
     assert_control_matches("SCheckBox_ctor", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         let check_box = CheckBox {
             on_change: Handler(filled.long),
             checked: filled.word,
@@ -138,7 +97,7 @@ fn scheck_box_ctor_matches_the_original() {
 #[test]
 fn sedit_box_ctor_1050_89e7_matches_the_original() {
     assert_control_matches("SEditBox_ctor_1050_89e7", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         let mut edit_box = EditBox {
             on_change: Handler(filled.long),
             key_filter: Handler(filled.long),
@@ -160,7 +119,7 @@ fn sedit_box_ctor_1050_89e7_matches_the_original() {
 #[test]
 fn slist_box_ctor_matches_the_original() {
     assert_control_matches("SListBox_ctor", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         let mut list_box = ListBox {
             count: filled.word,
             unread_long: filled.long as i32,
@@ -176,7 +135,7 @@ fn slist_box_ctor_matches_the_original() {
 #[test]
 fn sradio_set_ctor_1050_87d1_matches_the_original() {
     assert_control_matches("SRadioSet_ctor_1050_87d1", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         let mut radio_set = RadioSet {
             on_change: Handler(filled.long),
             on_double_click: Handler(filled.long),
@@ -212,7 +171,7 @@ fn sradio_set_ctor_1050_87d1_matches_the_original() {
 #[test]
 fn sregion_ctor_1008_e757_matches_the_original() {
     assert_control_matches("SRegion_ctor_1008_e757", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         let region = Region {
             on_enter: Handler(filled.long),
             on_leave: Handler(filled.long),
@@ -238,7 +197,7 @@ fn sregion_ctor_1008_e757_matches_the_original() {
 #[test]
 fn sscroll_bar_ctor_matches_the_original() {
     assert_control_matches("SScrollBar_ctor", |filled| {
-        let mut control = filled_control(filled);
+        let mut control = filled_control(filled.byte);
         let mut scroll_bar = ScrollBar {
             on_change: Handler(filled.long),
             on_track: Handler(filled.long),
@@ -254,5 +213,22 @@ fn sscroll_bar_ctor_matches_the_original() {
             bytes.extend(word.to_le_bytes());
         }
         bytes
+    });
+}
+
+#[test]
+fn simage_button_ctor_1008_e6e9_matches_the_original() {
+    assert_control_matches("SImageButton_ctor_1008_e6e9", |filled| {
+        let mut control = filled_control(filled.byte);
+        let mut button = ImageButton {
+            on_click: Handler(filled.long),
+            on_right_click: Handler(filled.long),
+            released_face: filled_port(filled.byte),
+            pressed_face: filled_port(filled.byte),
+            colors: FarPointer(filled.long),
+            remakes_faces: true,
+        };
+        simage_button_ctor_1008_e6e9(&mut control, &mut button);
+        image_button_bytes(&control, &button, filled.byte)
     });
 }

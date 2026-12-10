@@ -6,7 +6,7 @@
 #include "oracle_support.h"
 #include "classes.h"
 
-#define LARGEST_CONTROL_BYTES 64
+#define LARGEST_CONTROL_BYTES 128
 
 /* The call on Windows that DlgControl's constructor makes, as Windows does it. */
 __attribute__((weak)) void SetRect(RECT *area, int left, int top, int right, int bottom)
@@ -25,6 +25,7 @@ extern void make_list_box(void *control) __asm__("_ZN8SListBoxC1Ev");
 extern void make_radio_set(void *control) __asm__("_ZN9SRadioSetC1Ev");
 extern void make_region(void *control) __asm__("_ZN7SRegionC1Ev");
 extern void make_scroll_bar(void *control) __asm__("_ZN10SScrollBarC1Ev");
+extern void make_image_button(void *control) __asm__("_ZN12SImageButtonC1Ev");
 
 /* case:   the byte every byte of the control holds before (one byte)
  * answer: the control's bytes afterwards, as many as its class has */
@@ -50,6 +51,36 @@ CONTROL_RUNNER(SRadioSet_ctor_1050_87d1, make_radio_set, sizeof(SRadioSet))
 CONTROL_RUNNER(SRegion_ctor_1008_e757, make_region, sizeof(SRegion))
 CONTROL_RUNNER(SScrollBar_ctor, make_scroll_bar, sizeof(SScrollBar))
 
+
+/* SImageButton_ctor_1008_e6e9: as above, but each of the button's pictures without the
+ * pointer to its class's routines, which the C port sets to a tag of its own.
+ * answer: the control every kind starts with, the routines called on a click and on a
+ *         right click, the released and the pressed picture, where the colours are, and
+ *         the last two bytes, as the class holds them */
+static void write_picture(const char *picture)
+{
+    const GRPort *port = (const GRPort *)picture;
+
+    write_exactly(picture + sizeof port->vptr, sizeof *port - sizeof port->vptr);
+}
+
+static void run_SImageButton_ctor_1008_e6e9_cases(void)
+{
+    unsigned char before;
+    SImageButton button;
+
+    while (read_exactly(&before, 1)) {
+        __builtin_memset(&button, before, sizeof button);
+        make_image_button(&button);
+        write_exactly(&button, sizeof(DlgControl));
+        write_exactly(&button.on_click, sizeof button.on_click + sizeof button.on_rclick);
+        write_picture(button.up);
+        write_picture(button.down);
+        write_exactly(&button.ctable, sizeof button.ctable);
+        write_exactly(&button.reinit_faces, sizeof button.reinit_faces + sizeof button.pad_73);
+    }
+}
+
 const struct oracle_runner control_making_runners[] = {
     { "DlgControl_ctor_1008_ec05", run_DlgControl_ctor_1008_ec05_cases },
     { "SButton_ctor_1008_e799", run_SButton_ctor_1008_e799_cases },
@@ -59,6 +90,7 @@ const struct oracle_runner control_making_runners[] = {
     { "SRadioSet_ctor_1050_87d1", run_SRadioSet_ctor_1050_87d1_cases },
     { "SRegion_ctor_1008_e757", run_SRegion_ctor_1008_e757_cases },
     { "SScrollBar_ctor", run_SScrollBar_ctor_cases },
+    { "SImageButton_ctor_1008_e6e9", run_SImageButton_ctor_1008_e6e9_cases },
 };
 const unsigned control_making_runner_count =
     sizeof control_making_runners / sizeof control_making_runners[0];

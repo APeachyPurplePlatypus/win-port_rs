@@ -1,6 +1,7 @@
 //! What the controls of a window keep: its buttons, check boxes, radio sets, scroll bars and
 //! the regions that take clicks.
 
+use crate::drawing::Port;
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::host::WindowSystem;
@@ -65,6 +66,9 @@ pub struct EditBox {
 pub struct ImageButton {
     pub on_click: Handler,
     pub on_right_click: Handler,
+    /// The picture the button shows released, and pressed.
+    pub released_face: Port,
+    pub pressed_face: Port,
     /// Where the colours its pictures are drawn with are kept.
     pub colors: FarPointer,
     pub remakes_faces: bool,

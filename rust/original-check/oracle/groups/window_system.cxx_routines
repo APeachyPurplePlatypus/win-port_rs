@@ -115,6 +115,9 @@ DebugWin_ctor
 DebugWin_dtor
 SuperWin_ctor_1020_ac8d
 SuperWin_dtor
+ColChild_ctor_1008_e67b
+ColChild_dtor_1008_e972
+SImageButton_ctor_1008_e6e9
 GameWin_ctor_1008_d8ee
 GRPort_ctor
 DlgControl_dtor_1008_ec94
@@ -124,3 +127,4 @@ SRegion_dtor_1008_ea2c
 SScrollBar_dtor
 SEditBox_dtor_1050_8171
 SListBox_dtor
+SImageButton_dtor_1008_e8ee
