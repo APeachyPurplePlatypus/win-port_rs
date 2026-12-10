@@ -80,6 +80,18 @@ pub fn game_win_set_text_1038_dffc(
     keep_and_draw_title(game, host, window, caption, "game_win_set_text_1038_dffc");
 }
 
+/// The map window's own title, which it shows while it shows no message.
+const AREA_MAP_CAPTION: &[u8] = b"Area Map";
+
+/// The original's `set_map_caption_area_map`: gives the game's map window its own title.
+pub fn set_map_caption_area_map(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    map_window: TitledWindow,
+) {
+    game_win_set_text_1038_dffc(game, host, map_window, AREA_MAP_CAPTION);
+}
+
 fn keep_and_draw_title(
     game: &Game,
     host: &mut (impl Drawing + WindowSystem),

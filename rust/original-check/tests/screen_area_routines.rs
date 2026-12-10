@@ -2,8 +2,8 @@
 //! ones.
 
 use colonization_rules::screen_area::{
-    colony_mouse_area, compute_colony_cargo_box, compute_europe_cargo_box, europe_mouse_area,
-    in_cargo_box, in_inbound_box, in_market_box, in_outbound_box, in_units_box,
+    colony_mouse_area, compute_colony_cargo_box, compute_europe_cargo_box, europe_area_hit_region,
+    europe_mouse_area, in_cargo_box, in_inbound_box, in_market_box, in_outbound_box, in_units_box,
     rect_height_1008_d5ee, rect_height_1010_2b81, rect_height_1010_2ec7, rect_height_1010_ed8b,
     rect_height_1020_ad08, rect_height_1020_b03e, rect_height_1030_e9b2, rect_height_1038_8986,
     rect_height_1038_dfdc, rect_height_1040_aa80, rect_height_1048_d6ba, rect_height_1048_dae9,
@@ -322,4 +322,15 @@ fn colony_mouse_area_matches_the_original() {
         &ROW_EDGES,
         colony_mouse_area,
     );
+}
+
+/// The routine is given nothing and asks an empty routine about each area (B82), so one
+/// question is all there is; it is asked twice to see the answer does not change.
+#[test]
+fn europe_area_hit_region_matches_the_original() {
+    const ASKED: usize = 2;
+    let ported_results: Vec<u8> = (0..ASKED)
+        .flat_map(|_| europe_area_hit_region().to_le_bytes())
+        .collect();
+    assert_matches_original("europe_area_hit_region", &[0; ASKED], &ported_results);
 }

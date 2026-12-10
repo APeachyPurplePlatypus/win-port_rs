@@ -104,6 +104,17 @@ pub fn colony_win_draw_title(
     game_win_set_text_1010_e756(game, host, window, title);
 }
 
+/// The original's `europe_redraw_status`: `EuropeWin_DrawTitle` on the game's Europe
+/// screen.
+pub fn europe_redraw_status(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    europe_window: &EuropeWindow,
+) {
+    europe_win_draw_title(game, host, window, europe_window);
+}
+
 fn colony_title_line(game: &Game, colony: i16) -> [u8; TITLE_LINE_BYTES] {
     let owner = colony_byte(game, colony, NATION_OFFSET);
     let is_owner_human = is_played_by_human(owner, &european_controls(&game.nation_texts));
