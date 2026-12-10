@@ -159,6 +159,7 @@ pub fn popup_help_me(popup: &Popup) -> i16 {
 const ITEM_WIDTH: i16 = 0x20;
 const ROOM_AROUND_EDITED_TEXT: i16 = 8;
 const ROOM_AROUND_BUTTON_PADDING: i16 = 2;
+const FIRST_EDIT_BOX: i16 = 0;
 
 /// The original's `Popup_item_x_size`: how wide an item of a popup's list is, the same for
 /// every popup.
@@ -235,6 +236,12 @@ pub fn popup_get_edit_text(
             )
         });
     ctl_get_text(system, control, text);
+}
+
+/// The original's `popup_get_first_edit_text`: copies the text typed into the popup's first
+/// box into `text`, ended by a zero byte.
+pub fn popup_get_first_edit_text(system: &mut impl WindowSystem, popup: &Popup, text: &mut [u8]) {
+    popup_get_edit_text(system, popup, FIRST_EDIT_BOX, text);
 }
 
 /// The original's `Popup_set_columns`: sets how many columns a popup's list has.

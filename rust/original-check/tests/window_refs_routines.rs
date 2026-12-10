@@ -160,6 +160,7 @@ fn the_window_of_a_screen_matches_the_original() {
                 window: WindowRef(window),
                 color_table: FarPointer(!window),
                 disabled: 0,
+                ..Screen::default()
             };
             extend_with_window(&mut ported_results, window_of(&screen));
         }

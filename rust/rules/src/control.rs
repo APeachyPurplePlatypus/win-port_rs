@@ -20,6 +20,10 @@ pub struct Control {
     pub next: FarPointer,
     /// Not nought for the control that takes the keyboard when its window opens.
     pub initial_focus: i8,
+    /// The key that presses the control.
+    pub hotkey: i8,
+    /// Where the key's letter is in the control's title, or negative for no key.
+    pub hotkey_position: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,11 +46,19 @@ pub struct CheckBox {
 pub struct ListBox {
     /// How many lines the list holds.
     pub count: i16,
+    /// A number the original clears when it makes the list and never reads.
+    pub unread_long: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EditBox {
     pub on_change: Handler,
+    /// The routine that may refuse a key typed into the box.
+    pub key_filter: Handler,
+    /// Not nought for a box of more than one line.
+    pub multiline: i8,
+    /// A number the original clears when it makes the box and never reads.
+    pub unread_long: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +85,8 @@ pub struct ImageButtonLook {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollBar {
     pub on_change: Handler,
+    /// The routine called while the bar's thumb is dragged.
+    pub on_track: Handler,
     /// How far a click beside the thumb moves it.
     pub page: i16,
     /// The place the bar's thumb shows.

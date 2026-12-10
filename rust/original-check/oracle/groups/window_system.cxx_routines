@@ -105,3 +105,8 @@ MapWin_LeftMouseDown
 MapWin_TrackMouse
 europe_redraw_status
 Screen_dtor
+Screen_ctor
+EventWin_ctor_1008_d500
+EventWin_dtor_1008_d632
+DialogWin_ctor_1008_e502
+DialogWin_dtor_1008_e575

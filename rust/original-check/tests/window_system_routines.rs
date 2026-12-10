@@ -33,7 +33,7 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::europe_ships::*;
-use colonization_rules::event_table::Handler;
+use colonization_rules::event_table::{EventTable, Handler, EVENT_COUNT};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::Game;
@@ -88,8 +88,8 @@ use colonization_rules::placement_handlers::{
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_get_edit_text,
-    popup_item_y_size, popup_set_font, Popup, PopupWindow, PouredLine, PouredLines, ANSWERED_FLAG,
-    BUTTON_SLOTS, POURED_LINE_SLOTS,
+    popup_get_first_edit_text, popup_item_y_size, popup_set_font, Popup, PopupWindow, PouredLine,
+    PouredLines, ANSWERED_FLAG, BUTTON_SLOTS, POURED_LINE_SLOTS,
 };
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
@@ -126,6 +126,7 @@ use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::window_caption::*;
+use colonization_rules::window_making::*;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
@@ -1369,6 +1370,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                     window: WindowRef(window),
                     color_table: FarPointer::NONE,
                     disabled,
+                    ..Screen::default()
                 },
                 port: Port {
                     window: WindowRef(given.long_number),
@@ -1480,6 +1482,7 @@ fn every_chained_window() -> Vec<ChainedWindow> {
                     window: WindowRef(cycled(&WINDOWS, chain_number + focus_pattern)),
                     color_table: FarPointer::NONE,
                     disabled: cycled(&DISABLED_BYTES, focus_pattern),
+                    ..Screen::default()
                 };
                 windows.push(chained_window(
                     screen,
@@ -1750,6 +1753,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                         window: WindowRef(window),
                         color_table: FarPointer::NONE,
                         disabled: 0,
+                        ..Screen::default()
                     },
                 };
                 let mut game = Game::blank();
@@ -1879,6 +1883,7 @@ fn map_win_show_map_matches_the_original() {
                                 window: WindowRef(window),
                                 color_table: FarPointer::NONE,
                                 disabled: 0,
+                                ..Screen::default()
                             },
                             ScreenBox {
                                 x,
@@ -1972,6 +1977,7 @@ fn show_map_region_matches_the_original() {
                                     window: WindowRef(window),
                                     color_table: FarPointer::NONE,
                                     disabled: 0,
+                                    ..Screen::default()
                                 },
                                 ..MapWindowObject::default()
                             };
@@ -2101,6 +2107,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                     window: WindowRef(map_window_window),
                                     color_table: FarPointer::NONE,
                                     disabled: 0,
+                                    ..Screen::default()
                                 },
                                 ..MapWindowObject::default()
                             };
@@ -2124,6 +2131,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 window: WindowRef(mini_window_window),
                                 color_table: FarPointer::NONE,
                                 disabled: 0,
+                                ..Screen::default()
                             };
                             let mini_window_dialog = DialogWindow {
                                 first_control: address_of_chained_control(Some(0)),
@@ -2224,6 +2232,7 @@ fn the_scroll_page_routines_match_the_original() {
                         window: WindowRef(window),
                         color_table: FarPointer::NONE,
                         disabled: 0,
+                        ..Screen::default()
                     };
                     let mut paged_window = EventWindow {
                         horizontal_page: PAGE_BEFORE,
@@ -2372,6 +2381,7 @@ fn the_closing_screens_match_the_original() {
                         window: WindowRef(window),
                         color_table: FarPointer::NONE,
                         disabled: 0,
+                        ..Screen::default()
                     };
                     let shown_afterwards = ported_routine(&mut game, &mut system, &screen);
                     ported_results.extend(CHANGED_SCREEN_BYTES.to_le_bytes());
@@ -2456,6 +2466,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             window: WindowRef(window),
                             color_table: FarPointer::NONE,
                             disabled: 0,
+                            ..Screen::default()
                         };
                         let (answer, shown_afterwards) =
                             ported_routine(&mut game, &mut system, &screen);
@@ -2528,6 +2539,7 @@ fn win_clamp_client_size_matches_the_original() {
                         window: WindowRef(window),
                         color_table: FarPointer::NONE,
                         disabled: 0,
+                        ..Screen::default()
                     };
                     let event_window = EventWindow {
                         min_track_width: least[0],
@@ -2603,6 +2615,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     window: WindowRef(window),
                     color_table: FarPointer::NONE,
                     disabled: 0,
+                    ..Screen::default()
                 };
                 let event_window = EventWindow {
                     min_track_width: least[0],
@@ -2808,6 +2821,7 @@ fn assert_placement_handler_matches(
                                     window: WindowRef(window),
                                     color_table: FarPointer::NONE,
                                     disabled: 0,
+                                    ..Screen::default()
                                 },
                                 dialog: DialogWindow {
                                     first_control: address_of_chained_control(Some(0)),
@@ -3100,6 +3114,7 @@ fn assert_resize_port_matches(
                 window: WindowRef(window),
                 color_table: FarPointer::NONE,
                 disabled: 0,
+                ..Screen::default()
             };
             let mut port = Port {
                 window: WindowRef(surface),
@@ -3199,6 +3214,7 @@ fn assert_pedia_close_matches(
                     window: WindowRef(window),
                     color_table: FarPointer::NONE,
                     disabled: 0,
+                    ..Screen::default()
                 };
                 let mut pedia = PediaWindow {
                     kind: UNTOUCHED,
@@ -3316,6 +3332,7 @@ fn each_game_window_is_released_as_in_the_original() {
                 window: WindowRef(window),
                 color_table: FarPointer::NONE,
                 disabled: 0,
+                ..Screen::default()
             };
             let screen_before = screen;
             let mut port = Port {
@@ -3396,6 +3413,7 @@ fn game_win_resize_matches_the_original() {
                     window: WindowRef(window),
                     color_table: WINDOW_COLORS,
                     disabled: 0,
+                    ..Screen::default()
                 };
                 let mut port = Port {
                     width: PORT_SIZE.0,
@@ -3456,6 +3474,7 @@ fn win_hide_1050_6e73_matches_the_original() {
             window: WindowRef(window),
             color_table: FarPointer::NONE,
             disabled: 0,
+            ..Screen::default()
         };
         let mut port = Port {
             window: WindowRef(surface),
@@ -3499,6 +3518,7 @@ fn hide_owner_window_matches_the_original() {
                 window: WindowRef(window),
                 color_table: FarPointer::NONE,
                 disabled: 0,
+                ..Screen::default()
             };
             let mut port = Port {
                 window: WindowRef(surface),
@@ -3586,6 +3606,33 @@ fn popup_get_edit_text_matches_the_original() {
         }
     }
     assert_matches_original("popup_get_edit_text", &oracle_input, &ported_results);
+}
+
+/// The same boxes as for `popup_get_edit_text`.
+#[test]
+fn popup_get_first_edit_text_matches_the_original() {
+    const TEXT_BUFFER_BYTES: usize = 16;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+    const HANDLES: [[i16; 3]; 3] = [
+        [0x0432, 0x0433, 0x0434],
+        [0, i16::MIN, i16::MAX],
+        [-1, 1, 0x2a1],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for handles in HANDLES {
+        for handle in handles {
+            oracle_input.extend(handle.to_le_bytes());
+        }
+        let popup = popup_with_edit_boxes(&handles);
+        let mut system = noting_system(0);
+        let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
+        popup_get_first_edit_text(&mut system, &popup, &mut text);
+        ported_results.extend(text);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("popup_get_first_edit_text", &oracle_input, &ported_results);
 }
 
 fn popup_with_edit_boxes(handles: &[i16]) -> Popup {
@@ -3686,7 +3733,10 @@ fn obj_forward_and_count_matches_the_original() {
                     system_window: handle,
                     ..Control::default()
                 };
-                let mut list_box = ListBox { count };
+                let mut list_box = ListBox {
+                    count,
+                    ..ListBox::default()
+                };
                 obj_forward_and_count(&mut system, &control, &mut list_box, text);
                 ported_results.extend(list_box.count.to_le_bytes());
                 extend_with_calls(&mut ported_results, &system);
@@ -3713,6 +3763,7 @@ fn screen_set_ctable_matches_the_original() {
                 window: WindowRef(window),
                 color_table: FarPointer(0x5a5a_5a5a),
                 disabled: 0x5a,
+                ..Screen::default()
             };
             let screen_before = screen;
             screen_set_ctable(&mut system, &mut screen, COLORS_AT, &ColorTable { palette });
@@ -4097,6 +4148,7 @@ impl Default for EditBoxBefore {
     fn default() -> EditBoxBefore {
         EditBoxBefore(EditBox {
             on_change: Handler(0x5a5a_5a5a),
+            ..EditBox::default()
         })
     }
 }
@@ -4340,7 +4392,10 @@ struct ListBoxBefore(ListBox);
 
 impl Default for ListBoxBefore {
     fn default() -> ListBoxBefore {
-        ListBoxBefore(ListBox { count: 0x5a5a })
+        ListBoxBefore(ListBox {
+            count: 0x5a5a,
+            ..ListBox::default()
+        })
     }
 }
 
@@ -4481,6 +4536,7 @@ fn main_win_right_mouse_click_matches_the_original() {
                 window: WindowRef(window),
                 color_table: FarPointer::NONE,
                 disabled: 0,
+                ..Screen::default()
             };
             main_win_right_mouse_click(&game, &mut system, &screen, &Menu { handle }, x, y);
             extend_with_calls(&mut ported_results, &system);
@@ -4644,6 +4700,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     window: WindowRef(window),
                     color_table: FarPointer::NONE,
                     disabled: 0,
+                    ..Screen::default()
                 };
                 let [left, top, right, bottom] = shown_at;
                 europe_win_europe_show_big(
@@ -6098,6 +6155,7 @@ impl DrawnCase {
             window: WindowRef(self.window),
             color_table: FarPointer::NONE,
             disabled: 0,
+            ..Screen::default()
         }
     }
 
@@ -9183,7 +9241,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 227] = [
+const THUNKS: [(&str, Thunk); 229] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9514,6 +9572,16 @@ const THUNKS: [(&str, Thunk); 227] = [
     }),
     ("Screen_dtor", |system, objects, _| {
         screen_dtor(system, &mut objects.screen);
+        nothing()
+    }),
+    ("EventWin_dtor_1008_d632", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        event_win_dtor_1008_d632(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("DialogWin_dtor_1008_e575", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        dialog_win_dtor_1008_e575(system, &mut objects.screen, &mut table);
         nothing()
     }),
     ("dialog_dispose_window_1020_af04", |system, objects, _| {
@@ -13791,5 +13859,129 @@ fn a_press_with_no_unit_selected_reads_the_last_colonys_cigars_as_the_units_squa
             game.is_press_on_selected_unit, is_on_square,
             "cigars {cigars:?}"
         );
+    }
+}
+
+type MakeParts = fn(&mut DialogWindowParts);
+
+/// The parts of a dialog window object the port keeps.
+struct DialogWindowParts {
+    screen: Screen,
+    table: EventTable,
+    events: EventWindow,
+    dialog: DialogWindow,
+}
+
+impl DialogWindowParts {
+    /// The parts of an object every byte of which is `byte`.
+    fn all_bytes(byte: u8) -> DialogWindowParts {
+        let word = i16::from_le_bytes([byte; 2]);
+        let long = u32::from_le_bytes([byte; 4]);
+        DialogWindowParts {
+            screen: Screen {
+                style: word,
+                color_table: FarPointer(long),
+                window: WindowRef(long),
+                unread_word: word,
+                disabled: byte as i8,
+            },
+            table: EventTable {
+                handlers: [Handler(long); EVENT_COUNT],
+            },
+            events: EventWindow {
+                menu: FarPointer(long),
+                min_track_width: word,
+                min_track_height: word,
+                max_track_width: word,
+                max_track_height: word,
+                running: word,
+                horizontal_page: word,
+                vertical_page: word,
+                menu_handler: Handler(long),
+                command_handler: Handler(long),
+                left_button_word: word,
+                right_button_word: word,
+            },
+            dialog: DialogWindow {
+                first_control: FarPointer(long),
+                ok_button: FarPointer(long),
+                cancel_button: FarPointer(long),
+                keyboard_nav: byte as i8,
+            },
+        }
+    }
+
+    /// The fields in the order and at the widths of the original's class.
+    fn bytes(&self) -> Vec<u8> {
+        let Self {
+            screen,
+            table,
+            events,
+            dialog,
+        } = self;
+        let mut bytes = Vec::new();
+        bytes.extend(screen.style.to_le_bytes());
+        bytes.extend(screen.color_table.0.to_le_bytes());
+        bytes.extend(screen.window.0.to_le_bytes());
+        bytes.extend(screen.unread_word.to_le_bytes());
+        bytes.push(screen.disabled as u8);
+        for handler in table.handlers {
+            bytes.extend(handler.0.to_le_bytes());
+        }
+        bytes.extend(events.menu.0.to_le_bytes());
+        for word in [
+            events.min_track_width,
+            events.min_track_height,
+            events.max_track_width,
+            events.max_track_height,
+            events.running,
+            events.horizontal_page,
+            events.vertical_page,
+        ] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(events.menu_handler.0.to_le_bytes());
+        bytes.extend(events.command_handler.0.to_le_bytes());
+        bytes.extend(events.left_button_word.to_le_bytes());
+        bytes.extend(events.right_button_word.to_le_bytes());
+        bytes.extend(dialog.first_control.0.to_le_bytes());
+        bytes.extend(dialog.ok_button.0.to_le_bytes());
+        bytes.extend(dialog.cancel_button.0.to_le_bytes());
+        bytes.push(dialog.keyboard_nav as u8);
+        bytes
+    }
+}
+
+/// Every byte of the object the same before: nought, all ones and between. The bytes the
+/// port does not keep are left as they were by the original too.
+#[test]
+fn each_part_of_a_dialog_window_object_is_made_as_in_the_original() {
+    const BYTES_BEFORE: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
+    const UNKEPT_BYTES_CHANGED: i16 = 0;
+    let makers: [(&str, MakeParts); 3] = [
+        ("Screen_ctor", |parts| screen_ctor(&mut parts.screen)),
+        ("EventWin_ctor_1008_d500", |parts| {
+            event_win_ctor_1008_d500(&mut parts.screen, &mut parts.table, &mut parts.events)
+        }),
+        ("DialogWin_ctor_1008_e502", |parts| {
+            dialog_win_ctor_1008_e502(
+                &mut parts.screen,
+                &mut parts.table,
+                &mut parts.events,
+                &mut parts.dialog,
+            )
+        }),
+    ];
+    for (routine, make) in makers {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for byte in BYTES_BEFORE {
+            oracle_input.push(byte);
+            let mut parts = DialogWindowParts::all_bytes(byte);
+            make(&mut parts);
+            ported_results.extend(parts.bytes());
+            ported_results.extend(UNKEPT_BYTES_CHANGED.to_le_bytes());
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
     }
 }

@@ -630,9 +630,11 @@ impl Game {
             map_version: 0,
             display_name: [0; DISPLAY_NAME_BYTES],
             main_window: Screen {
+                style: 0,
                 window: WindowRef::NONE,
                 color_table: FarPointer::NONE,
                 disabled: 0,
+                unread_word: 0,
             },
             village_prices: VillagePrices::NONE,
             event_window: WindowRef::NONE,

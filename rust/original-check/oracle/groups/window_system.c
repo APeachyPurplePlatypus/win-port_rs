@@ -2010,22 +2010,49 @@ static void run_ctl_get_text_cases(void)
  * answer: as for ctl_get_text */
 #define EDIT_BOXES 3
 
-static void run_popup_get_edit_text_cases(void)
+static SEditBox edit_boxes[EDIT_BOXES];
+
+static void give_popup_edit_boxes(const i16 *handles)
 {
-    static SEditBox boxes[EDIT_BOXES];
-    i16 given_numbers[EDIT_BOXES + 1];
-    char text[TEXT_BUFFER_BYTES];
     int box;
 
+    __builtin_memset(edit_boxes, UNTOUCHED_BYTE, sizeof edit_boxes);
+    for (box = 0; box < EDIT_BOXES; box++)
+        ((DlgControl *)&edit_boxes[box])->hwnd = handles[box];
+    popup.edit_boxes = edit_boxes;
+}
+
+static void run_popup_get_edit_text_cases(void)
+{
+    i16 given_numbers[EDIT_BOXES + 1];
+    char text[TEXT_BUFFER_BYTES];
+
     while (read_exactly(given_numbers, sizeof given_numbers)) {
-        __builtin_memset(boxes, UNTOUCHED_BYTE, sizeof boxes);
-        for (box = 0; box < EDIT_BOXES; box++)
-            ((DlgControl *)&boxes[box])->hwnd = given_numbers[box];
-        popup.edit_boxes = boxes;
+        give_popup_edit_boxes(given_numbers);
         __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         popup_get_edit_text(&popup, given_numbers[EDIT_BOXES], text);
+        write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* popup_get_first_edit_text:
+ * case:   the handle of each box's own window (16-bit each)
+ * answer: as for ctl_get_text */
+static void run_popup_get_first_edit_text_cases(void)
+{
+    i16 handles[EDIT_BOXES];
+    char text[TEXT_BUFFER_BYTES];
+
+    while (read_exactly(handles, sizeof handles)) {
+        give_popup_edit_boxes(handles);
+        __builtin_memset(text, UNTOUCHED_BYTE, sizeof text);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        popup_get_first_edit_text(&popup, text);
         write_exactly(text, sizeof text);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
@@ -6763,6 +6790,82 @@ static void run_Screen_dtor_cases(void)
         write_system_answer(0);
     }
 }
+/* EventWin_dtor_1008_d632, DialogWin_dtor_1008_e575: as system cases, on the window object. */
+extern void unmake_event_window(void *window) __asm__("_ZN8EventWinD1Ev");
+extern void unmake_dialog_window(void *window) __asm__("_ZN9DialogWinD1Ev");
+static void run_EventWin_dtor_1008_d632_cases(void)
+{
+    while (read_system_case()) {
+        unmake_event_window(THE_WINDOW);
+        write_system_answer(0);
+    }
+}
+static void run_DialogWin_dtor_1008_e575_cases(void)
+{
+    while (read_system_case()) {
+        unmake_dialog_window(THE_WINDOW);
+        write_system_answer(0);
+    }
+}
+
+/* Screen_ctor, EventWin_ctor_1008_d500, DialogWin_ctor_1008_e502: making the parts of a
+ * dialog window object, every byte of which held the same byte before.
+ * case:   that byte
+ * answer: each field the port keeps, in the class's order and at its width, then how many
+ *         bytes of the fields it does not keep changed (16-bit) */
+extern void make_screen(void *window) __asm__("_ZN6ScreenC1Ev");
+extern void make_event_window(void *window) __asm__("_ZN8EventWinC1Ev");
+extern void make_dialog_window(void *window) __asm__("_ZN9DialogWinC1Ev");
+
+static int bytes_unlike(const void *bytes, int count, unsigned char like)
+{
+    int unlike = 0;
+    int position;
+
+    for (position = 0; position < count; position++)
+        unlike += ((const unsigned char *)bytes)[position] != like;
+    return unlike;
+}
+
+static void write_window_parts(unsigned char before)
+{
+    DialogWin *w = &window_object;
+
+    write_exactly(&w->style, sizeof w->style);
+    write_exactly(&w->ctable, sizeof w->ctable);
+    write_exactly(&w->win, sizeof w->win);
+    write_exactly(&w->fa, sizeof w->fa);
+    write_exactly(&w->disabled, sizeof w->disabled);
+    write_exactly(&w->on_mousemove, (char *)&w->f69 - (char *)&w->on_mousemove);
+    write_exactly(&w->menu, sizeof w->menu);
+    write_exactly(&w->min_track_w, (char *)&w->menu_handler - (char *)&w->min_track_w);
+    write_exactly(&w->menu_handler, sizeof w->menu_handler);
+    write_exactly(&w->command_handler, sizeof w->command_handler);
+    write_exactly(&w->ldown, sizeof w->ldown);
+    write_exactly(&w->rdown, sizeof w->rdown);
+    write_exactly(&w->first_ctl, sizeof w->first_ctl);
+    write_exactly(&w->ok_btn, sizeof w->ok_btn);
+    write_exactly(&w->cancel_btn, sizeof w->cancel_btn);
+    write_exactly(&w->keyboard_nav, sizeof w->keyboard_nav);
+    write_i16(bytes_unlike(&w->f69, sizeof w->f69, before)
+              + bytes_unlike(&w->hpos, sizeof w->hpos + sizeof w->vpos, before)
+              + bytes_unlike(&w->f99, sizeof w->f99, before));
+}
+
+#define WINDOW_PARTS_RUNNER(routine, make) \
+    static void run_##routine##_cases(void) \
+    { \
+        unsigned char before; \
+\
+        while (read_exactly(&before, 1)) { \
+            __builtin_memset(&window_object, before, sizeof window_object); \
+            make(&window_object); \
+            write_window_parts(before); \
+        } \
+    }
+WINDOW_PARTS_RUNNER(Screen_ctor, make_screen)
+WINDOW_PARTS_RUNNER(EventWin_ctor_1008_d500, make_event_window)
+WINDOW_PARTS_RUNNER(DialogWin_ctor_1008_e502, make_dialog_window)
 WINDOW_RUNNER(dialog_dispose_window_1020_af04)
 WINDOW_RUNNER(dialog_dispose_window_1040_b09c)
 WINDOW_RUNNER(dialog_dispose_window_1048_e895)
@@ -7124,6 +7227,11 @@ const struct oracle_runner window_system_runners[] = {
     { "MSWaitTicks_1038_e2f1", run_MSWaitTicks_1038_e2f1_cases },
     { "dialog_dispose_window_1010_ef10", run_dialog_dispose_window_1010_ef10_cases },
     { "Screen_dtor", run_Screen_dtor_cases },
+    { "EventWin_dtor_1008_d632", run_EventWin_dtor_1008_d632_cases },
+    { "DialogWin_dtor_1008_e575", run_DialogWin_dtor_1008_e575_cases },
+    { "Screen_ctor", run_Screen_ctor_cases },
+    { "EventWin_ctor_1008_d500", run_EventWin_ctor_1008_d500_cases },
+    { "DialogWin_ctor_1008_e502", run_DialogWin_ctor_1008_e502_cases },
     { "dialog_dispose_window_1020_af04", run_dialog_dispose_window_1020_af04_cases },
     { "dialog_dispose_window_1040_b09c", run_dialog_dispose_window_1040_b09c_cases },
     { "dialog_dispose_window_1048_e895", run_dialog_dispose_window_1048_e895_cases },
@@ -7445,6 +7553,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_Done", run_PediaWin_Done_cases },
     { "ctl_get_text", run_ctl_get_text_cases },
     { "popup_get_edit_text", run_popup_get_edit_text_cases },
+    { "popup_get_first_edit_text", run_popup_get_first_edit_text_cases },
     { "screen_set_ctable", run_screen_set_ctable_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },

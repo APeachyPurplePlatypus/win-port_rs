@@ -17,11 +17,15 @@ impl WindowRef {
 /// The part of every window object that says which window of the system it draws in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Screen {
+    /// The style the system's window was made with.
+    pub style: i16,
     pub window: WindowRef,
     /// The colours the window object draws with.
     pub color_table: FarPointer,
     /// Not nought while the window takes no input.
     pub disabled: i8,
+    /// A word the game clears when it makes the object and never reads.
+    pub unread_word: i16,
 }
 
 /// The colours a window object draws with.
@@ -48,6 +52,11 @@ pub struct EventWindow {
     pub command_handler: Handler,
     /// Where the window's menu object is, nought for none.
     pub menu: FarPointer,
+    /// The routine the window calls for a command of its menu.
+    pub menu_handler: Handler,
+    /// Two words the game clears when it makes the object and never reads.
+    pub left_button_word: i16,
+    pub right_button_word: i16,
 }
 
 impl EventWindow {
@@ -61,6 +70,9 @@ impl EventWindow {
         vertical_page: 0,
         menu: FarPointer::NONE,
         command_handler: Handler::NONE,
+        menu_handler: Handler::NONE,
+        left_button_word: 0,
+        right_button_word: 0,
     };
 }
 
