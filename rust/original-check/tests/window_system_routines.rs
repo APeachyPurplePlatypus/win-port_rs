@@ -4,7 +4,9 @@
 
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::child_window::MapWindow;
+use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
+use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
@@ -43,10 +45,10 @@ use colonization_rules::map_planes::MapPlanes;
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
-    map_win_show_map_all, map_win_update_terrain, map_win_update_terrain_all, map_win_zoom_in,
-    map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region, update_terrain,
-    MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter, map_win_reposition,
+    map_win_set_zoom, map_win_show_map, map_win_show_map_all, map_win_update_terrain,
+    map_win_update_terrain_all, map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor,
+    show_map, show_map_region, update_terrain, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
@@ -6745,6 +6747,51 @@ fn map_win_draw_cursor_matches_the_original() {
     });
 }
 
+/// Matches `oracle/groups/window_system.c`.
+const PIECE_PICTURE: i16 = 0x930;
+
+/// Every pair of parts, with the flags beside them that the routine does not read, at
+/// places across and down the frame and past it, at every zoom.
+#[test]
+fn map_win_piece_icon_draw_matches_the_original() {
+    const PLACES: [[i16; 2]; 4] = [[0, 0], [17, 33], [-5, 300], [0x7ff0, -0x7ff0]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [x, y] in PLACES {
+            for parts in (0..0x20).chain([-1, 0x7ff6]) {
+                for zoom in [-4, -1, 0, 3, 4, 9] {
+                    cases.push(DrawnCase {
+                        numbers: [x, y, parts, zoom, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("MapWin_PieceIconDraw", &cases, |case, game, system| {
+        let [x, y, parts, zoom, ..] = case.numbers;
+        let map_window = MapWindow {
+            zoom,
+            ..MapWindow::default()
+        };
+        let mut piece = [Sprite::EMPTY];
+        number_pictures(&mut piece, PIECE_PICTURE);
+        map_win_piece_icon_draw(
+            game,
+            system,
+            &case.port(),
+            &case.frame(),
+            &map_window,
+            &piece[0],
+            x,
+            y,
+            parts,
+        );
+        NO_NUMBERS
+    });
+}
+
 const SPECIALTY_EXPERT_NAME_OFFSET: usize = 2;
 const MISC_FISH: usize = 177;
 const MISC_WITH: usize = 178;
@@ -6920,6 +6967,162 @@ fn colony_win_draw_market_matches_the_original() {
             game.current.colony_record as i16,
         ]
     });
+}
+
+/// The people of one colony who do one job, as a case of the row gives them.
+struct PeopleAtWork {
+    colony_count: i16,
+    population: i16,
+    jobs: [u8; PEOPLE_DRAWN],
+    specialties: [u8; PEOPLE_DRAWN],
+}
+
+/// How many people's jobs and specialities a case of the row gives.
+const PEOPLE_DRAWN: usize = 8;
+
+impl PeopleAtWork {
+    fn to_more(&self) -> [i16; 10] {
+        let mut more = [0; 10];
+        more[0] = self.colony_count;
+        more[1] = self.population;
+        for (pair, people) in self.jobs.chunks(2).enumerate() {
+            more[2 + pair] = i16::from_le_bytes([people[0], people[1]]);
+        }
+        for (pair, people) in self.specialties.chunks(2).enumerate() {
+            more[6 + pair] = i16::from_le_bytes([people[0], people[1]]);
+        }
+        more
+    }
+
+    fn from_more(more: &[i16; 10]) -> Self {
+        let mut jobs = [0; PEOPLE_DRAWN];
+        let mut specialties = [0; PEOPLE_DRAWN];
+        for pair in 0..PEOPLE_DRAWN / 2 {
+            jobs[2 * pair..2 * pair + 2].copy_from_slice(&more[2 + pair].to_le_bytes());
+            specialties[2 * pair..2 * pair + 2].copy_from_slice(&more[6 + pair].to_le_bytes());
+        }
+        PeopleAtWork {
+            colony_count: more[0],
+            population: more[1],
+            jobs,
+            specialties,
+        }
+    }
+
+    fn put_into(&self, game: &mut Game, colony: i16) {
+        const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+        game.header.0[HEADER_COLONY_COUNT_OFFSET..HEADER_COLONY_COUNT_OFFSET + 2]
+            .copy_from_slice(&self.colony_count.to_le_bytes());
+        let record = &mut game.colonies[colony as usize];
+        record.set_population(self.population as i8);
+        record.0[JOBS_OFFSET..JOBS_OFFSET + PEOPLE_DRAWN].copy_from_slice(&self.jobs);
+        record.0[SPECIALTIES_OFFSET..SPECIALTIES_OFFSET + PEOPLE_DRAWN]
+            .copy_from_slice(&self.specialties);
+    }
+}
+
+/// The colony screen's program spans of the five kinds of slot.
+const PROGRAM_SLOT_SPANS: [i16; SLOT_KINDS] = [0x20, 0x2a, 0x32, 0x82, 0];
+/// The colour the oracle's runner gives the chosen colonist's box.
+const SELECTION_TEXT_COLOUR: u8 = 0x4b;
+
+/// Colonies within the count and past it (then the first colony's people are asked for
+/// their jobs, the named one's for how many there are); jobs plain, of colonists, of the
+/// equipped trained and untrained; none, one and many people doing the job; populations
+/// negative, nought, within the people given and past them; each slot with room; the
+/// chosen colonist none, among the people, doing the job and not.
+///
+/// Left out: the last slot, whose span of nought fits no picture, so that the original
+/// lays its row out for ever (B65) and the port refuses it; soldiers and dragoons, whose pictures depend on the units of the colony's
+/// square; jobs whose pictures lie past the icon table; populations past the colony's
+/// jobs, which the port refuses.
+#[test]
+fn colony_win_draw_individual_matches_the_original() {
+    const COLONIES: [[i16; 2]; 4] = [[0, 1], [2, 4], [1, 4], [3, 2]];
+    const JOBS: [i16; 5] = [0, 5, 19, 22, 27];
+    const POPULATIONS: [i16; 4] = [-1, 0, 5, 12];
+    const CHOSEN: [i16; 4] = [-1, 0, 3, 9];
+    const JOB_PATTERNS: [[u8; PEOPLE_DRAWN]; 3] = [
+        [0, 5, 5, 19, 0, 22, 27, 5],
+        [5; PEOPLE_DRAWN],
+        [27, 22, 19, 27, 0, 5, 22, 0],
+    ];
+    const SPECIALTY_PATTERNS: [[u8; PEOPLE_DRAWN]; 3] = [
+        [0, 1, 2, 3, 4, 5, 6, 7],
+        [19, 28, 19, 22, 5, 0, 27, 28],
+        [28; PEOPLE_DRAWN],
+    ];
+    const PLACES: [[i16; 2]; 3] = [[0, 0], [7, -3], [-20, 40]];
+    const SLOTS_WITH_ROOM: usize = SLOT_KINDS - 1;
+
+    let mut cases = Vec::new();
+    let mut variety = 0usize;
+    for window in drawn_windows() {
+        for [colony, colony_count] in COLONIES {
+            for job in JOBS {
+                for population in POPULATIONS {
+                    for chosen in CHOSEN {
+                        for jobs in JOB_PATTERNS {
+                            variety += 1;
+                            let people = PeopleAtWork {
+                                colony_count,
+                                population,
+                                jobs,
+                                specialties: SPECIALTY_PATTERNS[variety % 3],
+                            };
+                            let [x, y] = PLACES[variety % PLACES.len()];
+                            let slot = (variety % SLOTS_WITH_ROOM) as i16;
+                            cases.push(DrawnCase {
+                                numbers: [colony, job, x, y, slot, chosen],
+                                more: people.to_more(),
+                                ..window
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColonyWin_DrawIndividual", &cases, |case, game, system| {
+        let [colony, job, x, y, slot, chosen] = case.numbers;
+        PeopleAtWork::from_more(&case.more).put_into(game, colony);
+        game.slot_spans = PROGRAM_SLOT_SPANS;
+        game.selected_colonist = chosen;
+        game.text_color = SELECTION_TEXT_COLOUR;
+        let window = ColonyWindow { colony };
+        colony_win_draw_individual(
+            game,
+            system,
+            &case.port(),
+            &case.frame().rect,
+            &window,
+            job,
+            x,
+            y,
+            slot,
+        );
+        [0, 0]
+    });
+}
+
+#[test]
+#[should_panic(expected = "ColonyWin_DrawIndividual reads the span of slot 5 of 5")]
+fn a_slot_past_the_kinds_is_refused() {
+    let case = DrawnCase {
+        numbers: [0, 0, 0, 0, SLOT_KINDS as i16, -1],
+        ..DrawnCase::PLAIN
+    };
+    colony_win_draw_individual(
+        &mut case.game(),
+        &mut case.system(),
+        &case.port(),
+        &case.frame().rect,
+        &ColonyWindow { colony: 0 },
+        0,
+        0,
+        0,
+        case.numbers[4],
+    );
 }
 
 /// What a colony makes in a turn, as a case of the make list gives it.

@@ -17,11 +17,13 @@ fn icon<'a>(game: &'a Game, picture: i16, routine: &str) -> &'a Sprite {
         .unwrap_or_else(|| panic!("{routine} draws picture {picture} of the row pictures"))
 }
 
-const WITH_SHADOW: i16 = 1;
-const WITH_PICTURE: i16 = 2;
-const WITH_DARK_SHADOW: i16 = 4;
-const DARK_SHADOW_COLOR: u8 = 0x5f;
-const SHADOW_OFFSET: i16 = 2;
+/// The parts of a picture drawn with its shadow that a caller asks for.
+pub(crate) const WITH_SHADOW: i16 = 1;
+pub(crate) const WITH_PICTURE: i16 = 2;
+pub(crate) const WITH_DARK_SHADOW: i16 = 4;
+pub(crate) const DARK_SHADOW_COLOR: u8 = 0x5f;
+/// How far to the side of a picture its shadow is drawn.
+pub(crate) const SHADOW_OFFSET: i16 = 2;
 
 /// The original's `draw_sprite_with_shadow`: draws a picture, its shape first two pixels
 /// to the left as its shadow, each only where `parts` asks for it. The shadow is in the

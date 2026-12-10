@@ -12,6 +12,7 @@ use crate::colony_facts::{
     BuildingOfJobTable, JobOfBuildingTable, BUILDING_COUNT, BUILDING_JOB_COUNT,
 };
 use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
+use crate::colony_rows::SLOT_KINDS;
 use crate::combat_strength::CombatSides;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
@@ -250,6 +251,9 @@ pub struct Game {
     pub routes: RouteTable,
     pub job_of_building: JobOfBuildingTable,
     pub building_of_job: BuildingOfJobTable,
+    /// How wide the row of people's pictures is in each kind of slot of a building on the
+    /// colony screen, as the program's data holds it.
+    pub slot_spans: [i16; SLOT_KINDS],
     pub random: RandomGenerator,
     pub combat: CombatSides,
     pub current: CurrentRecords,
@@ -508,6 +512,7 @@ impl Game {
             routes: [Route::BLANK; ROUTE_TABLE_CAPACITY],
             job_of_building: [0; BUILDING_COUNT as usize],
             building_of_job: [0; BUILDING_JOB_COUNT as usize],
+            slot_spans: [0; SLOT_KINDS],
             random: RandomGenerator::seeded_with(0),
             combat: CombatSides::NOTHING_NOTED,
             current: CurrentRecords::NONE_CHOSEN,

@@ -4855,6 +4855,25 @@ static void draw_MapWin_DrawCursor(void)
 }
 static void run_MapWin_DrawCursor_cases(void) { run_drawn_cases(draw_MapWin_DrawCursor); }
 
+/* MapWin_PieceIconDraw
+ * The picture drawn is PIECE_PICTURE.
+ * numbers: where the picture is drawn in the window's frame, across and down; the parts
+ *          drawn; how far the map is zoomed */
+#define PIECE_PICTURE 0x930
+
+extern void MapWin_PieceIconDraw(MapWin *window, Sprite *sprite, int x, int y, int flags);
+
+static void draw_MapWin_PieceIconDraw(void)
+{
+    Sprite piece;
+
+    number_pictures(&piece, 1, PIECE_PICTURE);
+    ((MapWin *)drawn_window)->zoom = drawn.numbers[3];
+    MapWin_PieceIconDraw((MapWin *)drawn_window, &piece, drawn.numbers[0], drawn.numbers[1],
+                         drawn.numbers[2]);
+}
+static void run_MapWin_PieceIconDraw_cases(void) { run_drawn_cases(draw_MapWin_PieceIconDraw); }
+
 #define GOODS_NAMES 20
 #define SPECIALTIES 28
 
@@ -4890,14 +4909,11 @@ static void run_PediaWin_CargoLine_cases(void) { run_drawn_cases(draw_PediaWin_C
  *       and how much more of each next kind; the level of its warehouse; the goods its
  *       custom house sells; the byte of its buildings that holds the custom house.
  * answer's numbers: the colony the game was last asked for, and the record that is current. */
-static void draw_ColonyWin_DrawMarket(void)
+/* Where the colony screen keeps its colony's number: the first byte its closing changes. */
+static int colony_number_place(void)
 {
     static char window_before[SCREEN_OBJECT_BYTES];
-    Colony *shown = &g_colonies[drawn.numbers[0]];
-    Colony *current =
-        drawn.numbers[0] >= 0 && drawn.numbers[0] < drawn.more[0] ? shown : &g_colonies[0];
     int number_place = 0;
-    int goods;
 
     __builtin_memcpy(window_before, drawn_window, sizeof drawn_window);
     ColonyWin_Done((void *)drawn_window);
@@ -4905,6 +4921,17 @@ static void draw_ColonyWin_DrawMarket(void)
            && drawn_window[number_place] == window_before[number_place])
         number_place++;
     __builtin_memcpy(drawn_window, window_before, sizeof drawn_window);
+    return number_place;
+}
+
+static void draw_ColonyWin_DrawMarket(void)
+{
+    Colony *shown = &g_colonies[drawn.numbers[0]];
+    Colony *current =
+        drawn.numbers[0] >= 0 && drawn.numbers[0] < drawn.more[0] ? shown : &g_colonies[0];
+    int number_place = colony_number_place();
+    int goods;
+
     ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
     last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
     __builtin_memset(noted, 0, sizeof noted);
@@ -4929,6 +4956,55 @@ static void draw_ColonyWin_DrawMarket(void)
     second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
 }
 static void run_ColonyWin_DrawMarket_cases(void) { run_drawn_cases(draw_ColonyWin_DrawMarket); }
+
+/* ColonyWin_DrawIndividual
+ * The colony screen names its colony as for ColonyWin_DrawMarket. The slots' spans are the
+ * program's own, and the chosen colonist's box is drawn in SELECTION_TEXT_COLOUR.
+ * numbers: the colony; the job; where the row starts, across and down; the slot; the
+ *          colonist chosen
+ * more: how many colonies there are; the colony's population; the jobs of its first
+ *       PEOPLE_DRAWN people, two to a number, the first in the low byte; then their
+ *       specialities in the same way */
+#define PEOPLE_DRAWN 8
+#define SLOT_KINDS 5
+#define SELECTION_TEXT_COLOUR 0x4b
+
+extern void ColonyWin_DrawIndividual(void *window, int job, int x, int y, int slot);
+
+static const int program_slot_spans[SLOT_KINDS] = { 0x20, 0x2a, 0x32, 0x82, 0 };
+
+static unsigned char byte_of_pair(int first_pair, int person)
+{
+    return (unsigned char)(drawn.more[first_pair + person / 2] >> (8 * (person % 2)));
+}
+
+static void draw_ColonyWin_DrawIndividual(void)
+{
+    Colony *colony = &g_colonies[drawn.numbers[0]];
+    int number_place = colony_number_place();
+    int person;
+
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+    g_game.colony_count = drawn.more[0];
+    __builtin_memset(&g_colonies[0], 0, sizeof g_colonies[0]);
+    __builtin_memset(colony, 0, sizeof *colony);
+    colony->pop = (signed char)drawn.more[1];
+    for (person = 0; person < PEOPLE_DRAWN; person++) {
+        colony->jobs[person] = byte_of_pair(2, person);
+        colony->spec[person] = byte_of_pair(2 + PEOPLE_DRAWN / 2, person);
+    }
+    __builtin_memcpy(g_slot_span, program_slot_spans, sizeof program_slot_spans);
+    g_selected_colonist = drawn.numbers[5];
+    g_text_colour = SELECTION_TEXT_COLOUR;
+    ColonyWin_DrawIndividual((void *)drawn_window, drawn.numbers[1], drawn.numbers[2],
+                             drawn.numbers[3], drawn.numbers[4]);
+}
+static void run_ColonyWin_DrawIndividual_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DrawIndividual);
+}
 
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
@@ -5737,8 +5813,10 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_UpdateTerrain", run_MapWin_UpdateTerrain_cases },
     { "MapWin_UpdateTerrain_all", run_MapWin_UpdateTerrain_all_cases },
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
+    { "MapWin_PieceIconDraw", run_MapWin_PieceIconDraw_cases },
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
+    { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
