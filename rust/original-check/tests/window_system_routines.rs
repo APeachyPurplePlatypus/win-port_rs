@@ -96,7 +96,7 @@ use colonization_rules::screen_windows::{
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::text::TextPool;
-use colonization_rules::title_bar::col_child_draw_title_bar;
+use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
 use colonization_rules::window_object::{
@@ -11101,7 +11101,7 @@ fn col_child_draw_title_bar_matches_the_original() {
 }
 
 #[test]
-#[should_panic(expected = "ColChild_DrawTitleBar divides the bar's width 640 by a tile width of 0")]
+#[should_panic(expected = "ColChild_DrawTitleBar divides a length of 640 by a tile of 0")]
 fn a_title_bar_of_tiles_without_width_is_refused() {
     let case = DrawnCase {
         numbers: [1, 0, 16, 1, 0, 0],
@@ -11110,4 +11110,81 @@ fn a_title_bar_of_tiles_without_width_is_refused() {
     let mut game = case.game();
     let mut system = case.system();
     draw_title_bar_case(&case, &mut game, &mut system);
+}
+
+fn draw_frame_case(case: &DrawnCase, game: &mut Game, system: &mut NotingSystem) -> [i16; 2] {
+    let [height, tile_width, tile_height, title_choice, ..] = case.numbers;
+    let port = Port {
+        height,
+        ..case.port()
+    };
+    let child = ChildWindow {
+        tile_width,
+        tile_height,
+        ..case.frame()
+    };
+    let mut title = [0; TITLE_BYTES_OF_A_CHILD];
+    let chosen = TITLE_BAR_TITLES[title_choice as usize];
+    title[..chosen.len()].copy_from_slice(chosen);
+    let [left, top, right, bottom, ..] = case.more;
+    system.desktop = Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let mut background_tile = [Sprite::EMPTY];
+    number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
+    game.background_tile = background_tile[0];
+    col_child_draw_non_client(game, system, &port, &child, &title);
+    NO_NUMBERS
+}
+
+/// Widths, heights and tiles are chosen so no frame is more than fifty tiles round, the
+/// most the comparison takes in calls.
+#[test]
+fn col_child_draw_non_client_matches_the_original() {
+    const WIDTHS: [i16; 5] = [640, 333, 0, 64, -41];
+    const HEIGHTS: [i16; 5] = [0, 1, 200, -5, 480];
+    const TILE_WIDTHS: [i16; 4] = [32, 50, 700, -16];
+    const TILE_HEIGHTS: [i16; 4] = [32, 60, -3, 481];
+
+    let mut dice = Dice(0xf4a3);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in WIDTHS {
+            for height in HEIGHTS {
+                for tile_width in TILE_WIDTHS {
+                    for tile_height in TILE_HEIGHTS {
+                        let title = dice.roll(TITLE_BAR_TITLES.len() as u32) as i16;
+                        let clip = [
+                            dice.pick(&[0, 2, -7]),
+                            dice.pick(&[0, 2, 30]),
+                            dice.pick(&[640, 100, 0]),
+                            dice.pick(&[480, 30, -1]),
+                        ];
+                        cases.push(DrawnCase {
+                            port_width,
+                            numbers: [height, tile_width, tile_height, title, 0, 0],
+                            more: [clip[0], clip[1], clip[2], clip[3], 0, 0, 0, 0, 0, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColChild_DrawNonClient", &cases, draw_frame_case);
+}
+
+#[test]
+#[should_panic(expected = "ColChild_DrawNonClient divides a length of 1 by a tile of 0")]
+fn a_frame_of_tiles_without_height_is_refused() {
+    let case = DrawnCase {
+        numbers: [1, 16, 0, 1, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    let mut system = case.system();
+    draw_frame_case(&case, &mut game, &mut system);
 }

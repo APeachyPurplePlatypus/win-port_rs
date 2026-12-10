@@ -24,6 +24,16 @@ impl Rect {
     fn height(&self) -> i16 {
         self.bottom.wrapping_sub(self.top)
     }
+
+    /// The area grown by `reach` on every side, as the system's `InflateRect` grows it.
+    pub fn grown_by(&self, reach: i16) -> Rect {
+        Rect {
+            left: self.left.wrapping_sub(reach),
+            top: self.top.wrapping_sub(reach),
+            right: self.right.wrapping_add(reach),
+            bottom: self.bottom.wrapping_add(reach),
+        }
+    }
 }
 
 /// The original's `InRect`: whether a point is inside an area, its edges included.

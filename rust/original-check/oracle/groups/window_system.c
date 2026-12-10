@@ -5453,6 +5453,27 @@ static void run_ColChild_DrawTitleBar_cases(void)
     run_drawn_cases(draw_ColChild_DrawTitleBar);
 }
 
+/* ColChild_DrawNonClient: as ColChild_DrawTitleBar; the client area is the case's inside. */
+static void draw_ColChild_DrawNonClient(void)
+{
+    ColChild *child = (ColChild *)drawn_window;
+    int edge;
+
+    ((GRPort *)drawn_window)->h = drawn.numbers[0];
+    child->tile_w = drawn.numbers[1];
+    child->tile_h = drawn.numbers[2];
+    __builtin_memset(child->title, 0, sizeof child->title);
+    __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);
+    for (edge = 0; edge < 4; edge++)
+        given.desktop[edge] = drawn.more[edge];
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    ColChild_DrawNonClient(child);
+}
+static void run_ColChild_DrawNonClient_cases(void)
+{
+    run_drawn_cases(draw_ColChild_DrawNonClient);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -6271,6 +6292,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PieceDraw", run_PieceDraw_cases },
     { "PieceDraw_noport", run_PieceDraw_noport_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
+    { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
