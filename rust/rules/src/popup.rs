@@ -1,7 +1,7 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
-use crate::control::Control;
+use crate::control::{Control, RadioSet};
 use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
 use crate::game::Game;
@@ -18,6 +18,13 @@ pub struct Popup {
     pub item_count: i16,
     /// How many buttons the popup has besides its own.
     pub extra_button_count: i16,
+    /// How many of its own buttons the popup has, and what each does.
+    pub button_count: i16,
+    pub buttons: [ButtonSlot; BUTTON_SLOTS],
+    /// Which of the buttons besides its own was pressed, counted from 1.
+    pub extra_button_chosen: i16,
+    /// The buttons that choose one of the popup's items, where it has them.
+    pub radios: Option<RadioSet>,
     pub columns: i16,
     pub flags: i16,
     pub list_width: i16,
@@ -90,11 +97,21 @@ pub struct PopupWindow {
     pub events: EventWindow,
 }
 
+/// One of a popup's own buttons: what it does, and where it is across.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonSlot {
+    pub command: i16,
+    pub x: i16,
+}
+
+/// How many of its own buttons a popup has room for.
+pub const BUTTON_SLOTS: usize = 6;
+
 /// How many buttons a popup may have besides its own.
 pub const EXTRA_BUTTON_LIMIT: usize = 3;
 
 /// Set in a popup's flags for one that offers help.
-const HELP_FLAG: i16 = 0x80;
+pub(crate) const HELP_FLAG: i16 = 0x80;
 /// Set in a popup's flags once it has its answer, which ends its wait for one.
 pub const ANSWERED_FLAG: i16 = 0x400;
 

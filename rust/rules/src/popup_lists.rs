@@ -48,7 +48,7 @@ const MOST_TYPED_LETTERS: i16 = 0xff;
 const LABEL_END: &[u8] = b" ";
 const WIDEST_LETTER: &[u8] = b"W";
 
-const HAS_LIST_FLAG: i16 = 0x1000;
+pub(crate) const HAS_LIST_FLAG: i16 = 0x1000;
 const ROOM_AROUND_LIST: i16 = 2;
 const POPUP_HEAP_KIND: i16 = 9;
 const END_OF_TEXT_BYTES: u16 = 1;

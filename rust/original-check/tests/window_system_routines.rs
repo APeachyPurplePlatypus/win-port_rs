@@ -64,9 +64,9 @@ use colonization_rules::placement_handlers::{
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
-    popup_set_font, Popup, PopupWindow, ANSWERED_FLAG,
+    popup_set_font, Popup, PopupWindow, ANSWERED_FLAG, BUTTON_SLOTS,
 };
-use colonization_rules::popup_clicks::radio_double_click;
+use colonization_rules::popup_clicks::{button_click, radio_double_click};
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
@@ -9450,4 +9450,112 @@ fn radio_double_click_matches_the_original() {
         more.extend(game.modal_window.0.to_le_bytes());
         ([popup.result, popup.flags], more)
     });
+}
+
+const FIRST_POPUP_BUTTON_ID: i16 = 100;
+/// How many items a popup that says it has none is given all the same.
+const UNCOUNTED_ITEMS: i16 = 3;
+const IS_CURRENT_NUMBER: usize = BUTTON_SLOTS;
+const HAS_RADIOS_NUMBER: usize = BUTTON_SLOTS + 1;
+const ANSWER_NUMBER: usize = BUTTON_SLOTS + 2;
+const EXTRA_BUTTON_NUMBER: usize = BUTTON_SLOTS + 3;
+/// The flags the routine tells apart: none, check boxes, a list, both, help asked for.
+const BUTTON_POPUP_FLAGS: [i16; 5] = [0, 4, 0x1000, 0x1004, 0x80];
+
+/// The button pressed is one of the popup's own, a slot it has room for, or one past them.
+fn button_case(dice: &mut Dice) -> DrawnCase {
+    let button_count = dice.roll(BUTTON_SLOTS as u32 + 1) as i16;
+    let slot = dice.roll(BUTTON_SLOTS as u32 + 2) as i16;
+    let mut more = [0; 10];
+    for command in more.iter_mut().take(BUTTON_SLOTS) {
+        *command = dice.pick(&[0, 1, 2, 3, -1]);
+    }
+    more[IS_CURRENT_NUMBER] = dice.pick(&[1, 1, 1, 0]);
+    more[HAS_RADIOS_NUMBER] = 1;
+    more[ANSWER_NUMBER] = dice.pick(&[0x2a, -1, 0]);
+    more[EXTRA_BUTTON_NUMBER] = dice.pick(&[0, 2]);
+    DrawnCase {
+        numbers: [
+            FIRST_POPUP_BUTTON_ID + slot,
+            button_count,
+            dice.pick(&[0, 1, 2, 5]),
+            dice.pick(&[0, 0, 1, 3, 5, 7]),
+            dice.pick(&BUTTON_POPUP_FLAGS),
+            dice.pick(&[-1, 0, 1, 2, 4, 6]),
+        ],
+        more,
+        ..DrawnCase::PLAIN
+    }
+}
+
+fn button_popup(case: &DrawnCase) -> Popup {
+    let [_, button_count, picture_count, item_count, flags, chosen_item] = case.numbers;
+    let listed_items = if item_count == 0 {
+        UNCOUNTED_ITEMS
+    } else {
+        item_count.clamp(0, CLICKED_ITEM_IDS.len() as i16)
+    };
+    let listed = DrawnCase {
+        numbers: [listed_items, 0, 0, case.more[ANSWER_NUMBER], 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut popup = clicked_popup(&listed);
+    popup.button_count = button_count;
+    popup.picture_count = picture_count;
+    popup.item_count = item_count;
+    popup.flags = flags;
+    for (slot, button) in popup.buttons.iter_mut().enumerate() {
+        button.command = case.more[slot];
+    }
+    popup.radios = (case.more[HAS_RADIOS_NUMBER] != 0).then(|| RadioSet {
+        current_item: chosen_item,
+        ..RadioSet::default()
+    });
+    popup.extra_button_chosen = case.more[EXTRA_BUTTON_NUMBER];
+    popup
+}
+
+#[test]
+fn button_click_matches_the_original() {
+    const CASES: usize = 3000;
+
+    let mut dice = Dice(0x64);
+    let cases: Vec<DrawnCase> = (0..CASES).map(|_| button_case(&mut dice)).collect();
+    assert_drawn_with_more_as_the_original("button_click", &cases, |case, game, _| {
+        game.modal_window = WindowRef(MODAL_WINDOW);
+        let mut popup = button_popup(case);
+        let is_current = case.more[IS_CURRENT_NUMBER] != 0;
+        button_click(game, is_current.then_some(&mut popup), case.numbers[0]);
+        let mut more = popup.extra_button_chosen.to_le_bytes().to_vec();
+        more.extend(popup.window.events.running.to_le_bytes());
+        more.extend(game.modal_window.0.to_le_bytes());
+        ([popup.result, popup.flags], more)
+    });
+}
+
+#[test]
+#[should_panic(expected = "button_click reads button slot -1 of 6")]
+fn a_button_before_the_popup_s_first_is_refused() {
+    let mut case = button_case(&mut Dice(1));
+    case.numbers[0] = FIRST_POPUP_BUTTON_ID - 1;
+    case.numbers[1] = 1;
+    button_click(
+        &mut case.game(),
+        Some(&mut button_popup(&case)),
+        case.numbers[0],
+    );
+}
+
+#[test]
+#[should_panic(expected = "button_click reads the radio buttons of a popup with none")]
+fn a_popup_choosing_by_radio_without_radio_buttons_is_refused() {
+    let mut case = button_case(&mut Dice(1));
+    case.numbers = [FIRST_POPUP_BUTTON_ID, 1, 0, 1, 0, 0];
+    case.more[0] = 0;
+    case.more[HAS_RADIOS_NUMBER] = 0;
+    button_click(
+        &mut case.game(),
+        Some(&mut button_popup(&case)),
+        case.numbers[0],
+    );
 }

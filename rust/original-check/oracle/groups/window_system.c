@@ -4327,6 +4327,64 @@ static void draw_radio_double_click(void)
 }
 static void run_radio_double_click_cases(void) { run_drawn_cases(draw_radio_double_click); }
 
+/* button_click
+ * As for radio_double_click, the popup's items being as many as it says it has, up to
+ * CLICKED_ITEMS, or UNCOUNTED_ITEMS where it says it has none; its radio buttons choose
+ * the case's item.
+ * numbers: the button's id; how many of its own buttons the popup has; how many pictures
+ *          and items it has; its flags; the item its radio buttons choose
+ * more: what each of its BUTTON_SLOTS own buttons does; whether the popup is current;
+ *       whether it has radio buttons; its answer; the other button it was answered with
+ * answer: the popup's answer and flags; before them, the other button it was answered
+ *         with, whether its loop runs (16-bit each) and the modal window (32-bit) */
+#define BUTTON_SLOTS 6
+#define UNCOUNTED_ITEMS 3
+
+extern void button_click(int id);
+
+static SRadioSet clicked_radios;
+
+static void draw_button_click(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    int count = drawn.numbers[3] == 0               ? UNCOUNTED_ITEMS
+                : drawn.numbers[3] < CLICKED_ITEMS ? drawn.numbers[3]
+                                                   : CLICKED_ITEMS;
+    far_ref modal_window;
+    int k;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    __builtin_memset(clicked_items, 0, sizeof clicked_items);
+    for (k = 0; k < count; k++) {
+        clicked_items[k].id = clicked_item_ids[k];
+        clicked_items[k].next = k + 1 < count ? &clicked_items[k + 1] : 0;
+    }
+    popup.items = count > 0 ? (struct PopupItem *)&clicked_items[0] : 0;
+    popup.n_buttons = drawn.numbers[1];
+    popup.n_sprites = drawn.numbers[2];
+    popup.n_items = drawn.numbers[3];
+    popup.flags = drawn.numbers[4];
+    __builtin_memset(&clicked_radios, 0, sizeof clicked_radios);
+    clicked_radios.cur_item = drawn.numbers[5];
+    for (k = 0; k < BUTTON_SLOTS; k++)
+        popup.btn[k].cmd = drawn.more[k];
+    popup.radios = drawn.more[BUTTON_SLOTS + 1] ? &clicked_radios : 0;
+    popup.result = drawn.more[BUTTON_SLOTS + 2];
+    popup.extra_button = drawn.more[BUTTON_SLOTS + 3];
+    popup.win = drawn_window;
+    window->running = 1;
+    g_modal_win = (EventWin *)MODAL_WINDOW;
+    g_cur_dialog = drawn.more[BUTTON_SLOTS] ? &popup : 0;
+    button_click(drawn.numbers[0]);
+    modal_window = (far_ref)g_modal_win;
+    write_i16(popup.extra_button);
+    write_i16(window->running);
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.result;
+    second_drawn_result = popup.flags;
+}
+static void run_button_click_cases(void) { run_drawn_cases(draw_button_click); }
+
 /* Popup_DrawDude
  * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
  * numbers: whose portrait it is, of the game's figures, the powers and the tribes; where
@@ -5449,6 +5507,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
     { "key_click", run_key_click_cases },
     { "radio_double_click", run_radio_double_click_cases },
+    { "button_click", run_button_click_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
     { "popup_done", run_popup_done_cases },
     { "PopGuy", run_PopGuy_cases },
