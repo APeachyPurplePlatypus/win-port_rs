@@ -3,6 +3,7 @@
 
 use crate::arithmetic::{max_ptr_1050_97d1, min_ptr_1050_979f};
 use crate::drawing::Font;
+use crate::far_pointer::FarPointer;
 use crate::heap::{heap_create, heap_destroy, heap_get, Heap};
 use crate::host::WindowSystem;
 use crate::popup::{popup_item_x_size, Popup, EXTRA_BUTTON_LIMIT};
@@ -127,6 +128,66 @@ pub fn popup_item(
         .set_number_at(item + ITEM_INDEX, popup.item_count, WRITER);
     popup.item_count = popup.item_count.wrapping_add(1);
     item
+}
+
+/// Where a picture's fields are in its record, and how long the record is.
+pub const PICTURE_ID: usize = 0;
+pub const PICTURE_FLAGS: usize = 2;
+pub const PICTURE_TEXT: usize = 4;
+pub const PICTURE_SPRITE: usize = 0x10;
+pub const PICTURE_NEXT: usize = 0x14;
+pub const PICTURE_PREVIOUS: usize = 0x18;
+const PICTURE_BYTES: u16 = 0x1c;
+/// How wide a picture is before its text.
+const PICTURE_WIDTH_WITHOUT_TEXT: i16 = 0x20;
+
+/// The original's `Popup_sprite`: adds a picture, with an id and a text if one is given,
+/// to the end of the popup's pictures, the first one also becoming the chosen one, and
+/// widens the popup's pictures to fit it. The first picture's previous is kept as the
+/// last. Gives the picture's place in the popup's block.
+pub fn popup_sprite(
+    system: &mut impl WindowSystem,
+    popup: &mut Popup,
+    sprite: FarPointer,
+    id: i16,
+    text: Option<&[u8]>,
+) -> usize {
+    const WRITER: &str = "Popup_sprite";
+    let last = last_of_chain(&popup.arena, popup.first_picture, PICTURE_NEXT, WRITER);
+    let picture = heap_get(&mut popup.arena, PICTURE_BYTES);
+    match (last, popup.first_picture) {
+        (Some(last), Some(first)) => {
+            let arena = &mut popup.arena;
+            arena.set_place_at(last + PICTURE_NEXT, Some(picture), WRITER);
+            arena.set_place_at(picture + PICTURE_PREVIOUS, Some(last), WRITER);
+            arena.set_place_at(first + PICTURE_PREVIOUS, Some(picture), WRITER);
+        }
+        _ => {
+            popup.first_picture = Some(picture);
+            popup.chosen_picture = Some(picture);
+            popup
+                .arena
+                .set_place_at(picture + PICTURE_PREVIOUS, None, WRITER);
+        }
+    }
+    let arena = &mut popup.arena;
+    arena.set_place_at(picture + PICTURE_NEXT, None, WRITER);
+    arena.set_number_at(picture + PICTURE_FLAGS, 0, WRITER);
+    arena.set_far_pointer_at(picture + PICTURE_SPRITE, sprite, WRITER);
+    let mut width = PICTURE_WIDTH_WITHOUT_TEXT;
+    let text_place = text.map(|text| keep_text(&mut popup.arena, text, 0, WRITER));
+    popup
+        .arena
+        .set_place_at(picture + PICTURE_TEXT, text_place, WRITER);
+    if let Some(text) = text {
+        width = width
+            .wrapping_add(msget_text_length_1050_8391(system, &popup.font, text))
+            .wrapping_add(popup.horizontal_gap);
+    }
+    popup.arena.set_number_at(picture + PICTURE_ID, id, WRITER);
+    popup.picture_width = *max_ptr_1050_97d1(&width, &popup.picture_width);
+    popup.picture_count = popup.picture_count.wrapping_add(1);
+    picture
 }
 
 /// Set in a popup's flags by `Popup_check`, for one with items that can be checked.

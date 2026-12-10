@@ -66,7 +66,7 @@ use colonization_rules::popup::{
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
-    popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_string,
+    popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
 };
 use colonization_rules::port_setup::*;
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
@@ -4667,6 +4667,168 @@ fn popup_item_matches_the_original() {
         }
     }
     assert_scripts_match("Popup_item", &scripts);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PICTURE_STEPS: usize = 4;
+const UNWRITTEN_BLOCK_BYTE: u8 = 0x5a;
+
+#[derive(Clone, Copy)]
+struct PictureStep {
+    sprite: u32,
+    id: i16,
+    text: Option<&'static [u8]>,
+}
+
+/// A popup with no pictures yet, given its gap, pictures' width and count, then pictures
+/// added to it. Its block holds a mark where nothing has been put. The oracle lays the
+/// block out as the game does; see its runner.
+struct PictureCase {
+    script: Script,
+    gap: i16,
+    picture_width: i16,
+    picture_count: i16,
+    pictures: Vec<PictureStep>,
+}
+
+impl PictureCase {
+    fn bytes(&self) -> Vec<u8> {
+        assert!(self.pictures.len() <= PICTURE_STEPS);
+        let script = &self.script;
+        let mut bytes = Vec::new();
+        bytes.extend(script.answer.to_le_bytes());
+        bytes.extend(script.letter_width.to_le_bytes());
+        bytes.extend(script.arena_used.to_le_bytes());
+        bytes.extend(script.arena_avail.to_le_bytes());
+        for number in [
+            self.gap,
+            self.picture_width,
+            self.picture_count,
+            self.pictures.len() as i16,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        for step in 0..PICTURE_STEPS {
+            let picture = self.pictures.get(step).copied().unwrap_or(PictureStep {
+                sprite: 0,
+                id: 0,
+                text: None,
+            });
+            bytes.extend(picture.sprite.to_le_bytes());
+            bytes.extend(picture.id.to_le_bytes());
+            bytes.extend(i16::from(picture.text.is_some()).to_le_bytes());
+            bytes.extend(padded_text(picture.text.unwrap_or(b"")));
+        }
+        bytes
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let mut system = script_system(&self.script);
+        let mut popup = Popup {
+            horizontal_gap: self.gap,
+            picture_width: self.picture_width,
+            picture_count: self.picture_count,
+            ..scripted_popup(&self.script)
+        };
+        popup.arena.memory = Some(vec![UNWRITTEN_BLOCK_BYTE; ARENA_BYTES]);
+        let mut bytes = Vec::new();
+        for step in 0..PICTURE_STEPS {
+            let added = self.pictures.get(step).map(|picture| {
+                popup_sprite(
+                    &mut system,
+                    &mut popup,
+                    FarPointer(picture.sprite),
+                    picture.id,
+                    picture.text,
+                )
+            });
+            bytes.extend(held_place_bytes(added));
+        }
+        bytes.extend(held_place_bytes(popup.first_picture));
+        bytes.extend(held_place_bytes(popup.chosen_picture));
+        for number in [popup.picture_width, popup.picture_count] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(popup.arena.used.to_le_bytes());
+        bytes.extend(popup.arena.avail.to_le_bytes());
+        bytes.extend(popup.arena.memory.expect("a scripted popup has a block"));
+        bytes
+    }
+}
+
+/// Pictures with and without text, an empty text, ids and sprites of every size; each
+/// number of pictures; then three at a time under each measure, letter width, width
+/// already and gap, with counts that wrap and blocks too small for what is added.
+#[test]
+fn popup_sprite_matches_the_original() {
+    const PICTURES: [PictureStep; 5] = [
+        PictureStep {
+            sprite: 0x1234_5678,
+            id: 3,
+            text: None,
+        },
+        PictureStep {
+            sprite: 0,
+            id: -1,
+            text: Some(b"Hi"),
+        },
+        PictureStep {
+            sprite: 0xffff_ffff,
+            id: 0,
+            text: Some(b""),
+        },
+        PictureStep {
+            sprite: 0x0007_0040,
+            id: i16::MAX,
+            text: Some(b"Eleven long"),
+        },
+        PictureStep {
+            sprite: 1,
+            id: i16::MIN,
+            text: None,
+        },
+    ];
+    const GAPS: [i16; 4] = [0, 4, -40, 0x7000];
+    let plain = |pictures: &[PictureStep]| PictureCase {
+        script: Script::of(&[]),
+        gap: 0,
+        picture_width: 0,
+        picture_count: 0,
+        pictures: pictures.to_vec(),
+    };
+    let mut cases = Vec::new();
+    for picture_count in 0..=PICTURE_STEPS {
+        cases.push(plain(&PICTURES[..picture_count]));
+        cases.push(plain(&PICTURES[PICTURES.len() - picture_count..]));
+    }
+    for (variant, answer) in MEASURES.into_iter().enumerate() {
+        for letter_width in LETTER_WIDTHS {
+            for picture_width in WIDTHS_ALREADY {
+                for gap in GAPS {
+                    cases.push(PictureCase {
+                        script: Script {
+                            answer,
+                            letter_width,
+                            arena_used: cycled(&[0, 10, 0x300], variant),
+                            arena_avail: cycled(&[ARENA_BYTES as u16, 5, 0x30, 0], variant),
+                            ..Script::of(&[])
+                        },
+                        gap,
+                        picture_width,
+                        picture_count: cycled(&[0, 5, i16::MAX, -2], variant),
+                        pictures: PICTURES[1..4].to_vec(),
+                    });
+                }
+            }
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in &cases {
+        oracle_input.extend(case.bytes());
+        ported_results.extend(case.ported_answer());
+    }
+    assert_matches_original("Popup_sprite", &oracle_input, &ported_results);
 }
 
 #[test]

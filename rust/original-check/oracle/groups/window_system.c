@@ -3137,6 +3137,186 @@ static void run_popup_script_cases(void)
     }
 }
 
+/* Popup_sprite
+ * The block holds UNWRITTEN_BLOCK_BYTE where nothing has been put. The oracle's int is 32
+ * bits, so the picture records it lays out are longer than the game's GAME_PICTURE_BYTES. The answer gives the block as the game lays it out: every
+ * record in the game's layout, and every place moved down by what the records before it
+ * took more.
+ * case:   what the system answers (32-bit), how much longer a text is for each letter, how
+ *         much of the block is handed out and left, the popup's gap, its pictures' width and
+ *         count (16-bit each), how many pictures to add (16-bit), then PICTURE_STEPS
+ *         pictures: the sprite (32-bit), the id (16-bit), whether there is a text (16-bit)
+ *         and the text
+ * answer: the place of each picture added (32-bit each), the places of the first and the
+ *         chosen picture (32-bit each), the pictures' width and count, how much of the
+ *         block is handed out and left (16-bit each), the block */
+#define PICTURE_STEPS 4
+#define GAME_PICTURE_BYTES 0x1c
+/* What the block holds where nothing has been put. */
+#define UNWRITTEN_BLOCK_BYTE 0x5a
+
+struct oracle_picture {
+    int id;
+    int flags;
+    char *text;
+    RECT area;
+    Sprite *sprite;
+    struct oracle_picture *next;
+    struct oracle_picture *previous;
+};
+
+#define LONGER_RECORD_BYTES ((int)sizeof(struct oracle_picture) - GAME_PICTURE_BYTES)
+
+extern struct oracle_picture *Popup_sprite(Popup *popup, Sprite *sprite, int id, char *text);
+
+struct picture_step {
+    far_ref sprite;
+    i16 id;
+    i16 has_text;
+    char text[STEP_TEXT_BYTES];
+} __attribute__((packed));
+
+struct picture_case {
+    far_ref system_answer;
+    i16 letter_width;
+    u16 arena_used;
+    u16 arena_avail;
+    i16 gap;
+    i16 picture_width;
+    i16 picture_count;
+    i16 pictures_added;
+    struct picture_step steps[PICTURE_STEPS];
+} __attribute__((packed));
+
+static struct oracle_picture *pictures_added[PICTURE_STEPS];
+static int picture_records;
+static char game_arena_block[ARENA_BYTES];
+
+static int game_offset(const char *pointer)
+{
+    int offset = (int)(pointer - arena_block);
+    int record;
+
+    for (record = 0; record < picture_records; record++)
+        if ((const char *)pictures_added[record] < pointer)
+            offset -= LONGER_RECORD_BYTES;
+    return offset;
+}
+
+static far_ref game_place(const void *pointer)
+{
+    if (pointer == 0)
+        return 0;
+    return (far_ref)game_offset(pointer) | HELD_IN_THE_BLOCK;
+}
+
+static int is_in_a_picture_record(const char *byte)
+{
+    int record;
+
+    for (record = 0; record < picture_records; record++) {
+        const char *start = (const char *)pictures_added[record];
+
+        if (byte >= start && byte < start + sizeof(struct oracle_picture))
+            return 1;
+    }
+    return 0;
+}
+
+static void put_game_bytes(int offset, const void *bytes, int count)
+{
+    __builtin_memcpy(game_arena_block + offset, bytes, count);
+}
+
+static void put_game_place(int offset, const void *pointer)
+{
+    far_ref place = game_place(pointer);
+
+    put_game_bytes(offset, &place, sizeof place);
+}
+
+static void lay_out_as_the_game(void)
+{
+    int byte;
+    int record;
+
+    __builtin_memset(game_arena_block, UNWRITTEN_BLOCK_BYTE, sizeof game_arena_block);
+    for (byte = 0; byte < ARENA_BYTES; byte++)
+        if (!is_in_a_picture_record(arena_block + byte))
+            game_arena_block[game_offset(arena_block + byte)] = arena_block[byte];
+    for (record = 0; record < picture_records; record++) {
+        struct oracle_picture *picture = pictures_added[record];
+        int start = game_offset((const char *)picture);
+        i16 id = (i16)picture->id;
+        i16 flags = (i16)picture->flags;
+
+        put_game_bytes(start, &id, sizeof id);
+        put_game_bytes(start + 2, &flags, sizeof flags);
+        put_game_place(start + 4, picture->text);
+        put_game_bytes(start + 8, &picture->area, sizeof picture->area);
+        put_game_bytes(start + 0x10, &picture->sprite, sizeof picture->sprite);
+        put_game_place(start + 0x14, picture->next);
+        put_game_place(start + 0x18, picture->previous);
+    }
+}
+
+static void run_Popup_sprite_cases(void)
+{
+    struct picture_case picture_case;
+    int step;
+
+    while (read_exactly(&picture_case, sizeof picture_case)) {
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = picture_case.system_answer;
+        width_of_a_letter = picture_case.letter_width;
+        __builtin_memset(arena_block, UNWRITTEN_BLOCK_BYTE, sizeof arena_block);
+        __builtin_memset(&popup, 0, sizeof popup);
+        popup.font = &font;
+        popup.arena.kind = POPUP_HEAP_KIND;
+        popup.arena.owns_handle = 1;
+        popup.arena.handle = POPUP_HEAP_HANDLE;
+        popup.arena.ptr = arena_block;
+        popup.arena.used = picture_case.arena_used;
+        popup.arena.size = picture_case.arena_avail;
+        popup.arena.avail = picture_case.arena_avail;
+        popup.gap_x = picture_case.gap;
+        popup.sprite_w = picture_case.picture_width;
+        popup.n_sprites = picture_case.picture_count;
+        picture_records = 0;
+        for (step = 0; step < picture_case.pictures_added; step++) {
+            struct picture_step *added = &picture_case.steps[step];
+
+            pictures_added[picture_records++] =
+                Popup_sprite(&popup, (Sprite *)added->sprite, added->id,
+                             added->has_text ? added->text : 0);
+        }
+        for (step = 0; step < picture_records; step++) {
+            far_ref place = game_place(pictures_added[step]);
+
+            write_exactly(&place, sizeof place);
+        }
+        for (; step < PICTURE_STEPS; step++) {
+            far_ref nothing = 0;
+
+            write_exactly(&nothing, sizeof nothing);
+        }
+        lay_out_as_the_game();
+        {
+            far_ref first = game_place(popup.sprites);
+            far_ref chosen = game_place(popup.first_sprite);
+
+            write_exactly(&first, sizeof first);
+            write_exactly(&chosen, sizeof chosen);
+        }
+        write_i16(popup.sprite_w);
+        write_i16(popup.n_sprites);
+        write_i16((i16)(popup.arena.used - picture_records * LONGER_RECORD_BYTES));
+        write_i16((i16)(popup.arena.avail + picture_records * LONGER_RECORD_BYTES));
+        write_exactly(game_arena_block, sizeof game_arena_block);
+        width_of_a_letter = 0;
+    }
+}
+
 /* Popup_set_heap
  * case:   how much of the popup's block is handed out, how large it is, how much is left
  *         and the size asked for (16-bit each); whether the popup owns its block, has one
@@ -4789,6 +4969,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_get_check", run_popup_script_cases },
     { "Popup_set_active", run_popup_script_cases },
     { "Popup_check", run_popup_script_cases },
+    { "Popup_sprite", run_Popup_sprite_cases },
     { "list_find_by_field6", run_popup_script_cases },
     { "clear_list_bit_1", run_popup_script_cases },
     { "clear_list_bit_2", run_popup_script_cases },
