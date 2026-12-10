@@ -409,6 +409,16 @@ pub fn set_on_size(table: &mut EventTable, handler: Handler) -> Handler {
     table.replace_handler(Event::Size, handler)
 }
 
+/// The original's `EventTable_ctor_1008_e46f`: makes a window's table with no routine for
+/// any event.
+pub fn event_table_ctor_1008_e46f(table: &mut EventTable) {
+    clear_event_table_1008_ea88(table);
+}
+
+/// The original's `EventTable_dtor_1008_e4b1`: lets go of a window's table, which holds
+/// nothing to let go of.
+pub fn event_table_dtor_1008_e4b1(_table: &mut EventTable) {}
+
 /// The original's `ClearEventTable_1008_ea88`: leaves a window with no routine for any event.
 pub fn clear_event_table_1008_ea88(table: &mut EventTable) {
     *table = EventTable::EMPTY;

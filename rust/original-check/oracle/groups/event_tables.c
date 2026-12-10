@@ -118,6 +118,12 @@ CLEARING_RUNNER(ClearEventTable_1060_6d0a)
 CLEARING_RUNNER(ClearEventTable_1060_8b2b)
 CLEARING_RUNNER(ClearEventTable_1060_acb2)
 
+/* A table made and let go of, as for a clearing. */
+extern void make_event_table(EventTable *table) __asm__("_ZN10EventTableC1Ev");
+extern void unmake_event_table(EventTable *table) __asm__("_ZN10EventTableD1Ev");
+static void run_EventTable_ctor_1008_e46f_cases(void) { run_clearing_cases(make_event_table); }
+static void run_EventTable_dtor_1008_e4b1_cases(void) { run_clearing_cases(unmake_event_table); }
+
 const struct oracle_runner event_tables_runners[] = {
     { "set_on_char", run_set_on_char_cases },
     { "set_on_close_1010_e883", run_set_on_close_1010_e883_cases },
@@ -178,6 +184,8 @@ const struct oracle_runner event_tables_runners[] = {
     { "set_on_rclick_1058_bdf0", run_set_on_rclick_1058_bdf0_cases },
     { "set_on_restore", run_set_on_restore_cases },
     { "set_on_size", run_set_on_size_cases },
+    { "EventTable_ctor_1008_e46f", run_EventTable_ctor_1008_e46f_cases },
+    { "EventTable_dtor_1008_e4b1", run_EventTable_dtor_1008_e4b1_cases },
     { "ClearEventTable_1008_ea88", run_ClearEventTable_1008_ea88_cases },
     { "ClearEventTable_1010_3036", run_ClearEventTable_1010_3036_cases },
     { "ClearEventTable_1010_f196", run_ClearEventTable_1010_f196_cases },
