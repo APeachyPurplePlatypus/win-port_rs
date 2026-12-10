@@ -3420,6 +3420,7 @@ fn game_win_resize_matches_the_original() {
                     height: PORT_SIZE.1,
                     bounds: BOUNDS_OF_UNTOUCHED_BYTES,
                     window: WindowRef(surface),
+                    ..Port::default()
                 };
                 let port_before = port;
                 let game_window = GameWindow {

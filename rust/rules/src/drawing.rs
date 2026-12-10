@@ -1,5 +1,6 @@
 //! The sizes of what the game draws with and on: fonts, drawing ports and pictures.
 
+use crate::far_pointer::FarPointer;
 use crate::screen_area::Rect;
 use crate::window_ref::WindowRef;
 
@@ -54,8 +55,18 @@ impl Fonts {
 pub struct Port {
     pub width: i16,
     pub height: i16,
+    /// How many bytes one row of the surface takes.
+    pub row_bytes: i16,
+    /// The area drawing is kept inside.
+    pub clip: Rect,
     /// All of the surface, as an area.
     pub bounds: Rect,
+    /// Where the surface's pixels are while it is locked, nought while it is not.
+    pub pixels: FarPointer,
+    /// Where the table of the surface's rows is.
+    pub rows: FarPointer,
+    /// The number of the colour table the surface's colours were last matched to.
+    pub color_seed: i16,
     /// The surface the port draws on, as the system knows it.
     pub window: WindowRef,
 }
