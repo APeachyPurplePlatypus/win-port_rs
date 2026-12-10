@@ -50,18 +50,7 @@ pub fn report_win_reports_religious(
     const ROUTINE: &str = "ReportWin_ReportsReligious";
 
     set_europe(game, nation);
-    host.set_text_color(TITLE_COLOR);
-    host.draw_text(
-        port,
-        &game.fonts.report,
-        strings(
-            &game.text_pool,
-            game.misc_words[MISC_RELIGIOUS_ADVISOR_REPORT],
-        ),
-        frame.rect.left.wrapping_add(TITLE_ACROSS),
-        frame.rect.top.wrapping_add(TITLE_DOWN),
-        TITLE_CENTRED,
-    );
+    draw_adviser_title(game, host, port, frame, MISC_RELIGIOUS_ADVISOR_REPORT);
 
     let crosses = current_nation_i16(game, CROSSES_OFFSET, ROUTINE);
     let crosses_needed = current_nation_i16(game, CROSSES_NEEDED_OFFSET, ROUTINE);
@@ -100,6 +89,25 @@ pub fn report_win_reports_religious(
             CHEAT_COUNT_ALIGNMENT,
         );
     }
+}
+
+/// Draws an adviser's report's title, the misc word given, centred at the top of the frame.
+pub(crate) fn draw_adviser_title(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    port: &Port,
+    frame: &ChildWindow,
+    misc_word: usize,
+) {
+    drawing.set_text_color(TITLE_COLOR);
+    drawing.draw_text(
+        port,
+        &game.fonts.report,
+        strings(&game.text_pool, game.misc_words[misc_word]),
+        frame.rect.left.wrapping_add(TITLE_ACROSS),
+        frame.rect.top.wrapping_add(TITLE_DOWN),
+        TITLE_CENTRED,
+    );
 }
 
 fn current_nation_i16(game: &Game, offset: usize, routine: &str) -> i16 {

@@ -6,6 +6,9 @@ pub const TRIBE_RECORD_BYTES: usize = 78;
 pub const TRIBE_COUNT: usize = 8;
 
 pub const LEVEL_OFFSET: usize = 2;
+pub const FLAGS_OFFSET: usize = 3;
+/// The flag of a tribe that has been wiped out.
+pub const DESTROYED_FLAG: u8 = 0x80;
 /// How many squares of its land the tribe has sold.
 pub const LAND_SALES_OFFSET: usize = 5;
 /// One byte per nation: the tribe's treaty with it.
@@ -42,6 +45,10 @@ impl Tribe {
 
     pub fn level(&self) -> u8 {
         self.0[LEVEL_OFFSET]
+    }
+
+    pub fn is_destroyed(&self) -> bool {
+        self.0[FLAGS_OFFSET] & DESTROYED_FLAG != 0
     }
 
     pub fn muskets(&self) -> i8 {
