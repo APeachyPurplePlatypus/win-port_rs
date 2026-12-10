@@ -272,6 +272,8 @@ pub struct Game {
     pub specialties: SpecialtyTable,
     pub fathers: FatherTable,
     pub strategies: StrategyTable,
+    /// How the computer judges each European power to stand on each body of land.
+    pub region_states: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub plans: PlanTable,
     pub pickups: PickupTable,
     pub cash_flow: CashFlow,
@@ -541,6 +543,7 @@ impl Game {
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],
             fathers: [Father::BLANK; FATHER_COUNT],
             strategies: [Plan::BLANK; STRATEGY_COUNT],
+            region_states: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
             plans: [Plan::BLANK; PLAN_COUNT],
             pickups: [Pickup::BLANK; PICKUP_COUNT],
             cash_flow: CashFlow::NOTHING,

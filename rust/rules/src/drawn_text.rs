@@ -182,7 +182,7 @@ const MISC_COLONY_ADVISOR_REPORT: usize = 51;
 const MISC_NAVAL_ADVISOR_REPORT: usize = 52;
 const MISC_SHIP: usize = 61;
 const MISC_CARGO: usize = 62;
-const MISC_LOCATION: usize = 63;
+pub(crate) const MISC_LOCATION: usize = 63;
 const MISC_DESTINATION: usize = 64;
 
 const REPORT_TITLE_DOWN: i16 = 18;
