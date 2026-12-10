@@ -3,6 +3,7 @@
 //! window, with the same values.
 
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
+use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
@@ -45,10 +46,11 @@ use colonization_rules::map_planes::MapPlanes;
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter, map_win_reposition,
-    map_win_set_zoom, map_win_show_map, map_win_show_map_all, map_win_update_terrain,
-    map_win_update_terrain_all, map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor,
-    show_map, show_map_region, update_terrain, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
+    map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
+    map_win_update_terrain, map_win_update_terrain_all, map_win_zoom_in, map_win_zoom_out,
+    recenter_map_on_cursor, show_map, show_map_region, update_terrain, MapWindowObject,
+    MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
@@ -6794,6 +6796,36 @@ fn map_win_piece_icon_draw_matches_the_original() {
     });
 }
 
+/// As for `MapWin_PieceIconDraw`, on the game's map window.
+#[test]
+fn map_draw_unit_marks_matches_the_original() {
+    const PLACES: [[i16; 2]; 3] = [[0, 0], [17, 33], [-5, 300]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [x, y] in PLACES {
+            for parts in (0..0x10).chain([-1]) {
+                for zoom in [-4, 0, 3] {
+                    cases.push(DrawnCase {
+                        numbers: [x, y, parts, zoom, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("map_draw_unit_marks", &cases, |case, game, system| {
+        let [x, y, parts, zoom, ..] = case.numbers;
+        game.map_window.port = case.port();
+        game.map_window.child = case.frame();
+        game.map_window.map.zoom = zoom;
+        let mut piece = [Sprite::EMPTY];
+        number_pictures(&mut piece, PIECE_PICTURE);
+        map_draw_unit_marks(game, system, &piece[0], x, y, parts);
+        NO_NUMBERS
+    });
+}
+
 const SPECIALTY_EXPERT_NAME_OFFSET: usize = 2;
 const MISC_FISH: usize = 177;
 const MISC_WITH: usize = 178;
@@ -7125,6 +7157,169 @@ fn a_slot_past_the_kinds_is_refused() {
         0,
         case.numbers[4],
     );
+}
+
+/// A unit's cargo as a case of the info window's row gives it.
+struct CarriedGoods {
+    slot_count: u8,
+    goods_bytes: [u8; 3],
+    amounts: [u8; 6],
+}
+
+impl CarriedGoods {
+    fn roll(dice: &mut Dice, slot_count: u8) -> Self {
+        let goods_bytes = std::array::from_fn(|_| dice.roll(0x100) as u8);
+        let amounts = std::array::from_fn(|_| dice.pick(&[0, 1, 50, 99, 100, 255]));
+        CarriedGoods {
+            slot_count,
+            goods_bytes,
+            amounts,
+        }
+    }
+
+    fn goods(&self, slot: usize) -> u8 {
+        self.goods_bytes[slot / 2] >> (4 * (slot % 2)) & 0x0f
+    }
+
+    fn to_more(&self) -> [i16; 10] {
+        let pair = |low: u8, high: u8| i16::from_le_bytes([low, high]);
+        let [first, second, third] = self.goods_bytes;
+        let mut more = [0; 10];
+        more[0] = i16::from(self.slot_count);
+        more[1] = pair(first, second);
+        more[2] = pair(third, 0);
+        for (number, amounts) in self.amounts.chunks(2).enumerate() {
+            more[3 + number] = pair(amounts[0], amounts[1]);
+        }
+        more
+    }
+
+    fn from_more(more: &[i16; 10]) -> Self {
+        let [first, second] = more[1].to_le_bytes();
+        let [third, _] = more[2].to_le_bytes();
+        let mut amounts = [0; 6];
+        for number in 0..3 {
+            amounts[2 * number..2 * number + 2].copy_from_slice(&more[3 + number].to_le_bytes());
+        }
+        CarriedGoods {
+            slot_count: more[0] as u8,
+            goods_bytes: [first, second, third],
+            amounts,
+        }
+    }
+
+    /// Whether every load's value times its amount fits 16 bits, where the oracle's 32-bit
+    /// int and the game's 16-bit one agree.
+    fn sorts_within_16_bits(&self, owner: u8, value_step: i16) -> bool {
+        (0..usize::from(self.slot_count)).all(|slot| {
+            let goods = self.goods(slot);
+            let value = match goods {
+                14 | 15 => 0,
+                8 => 1,
+                _ => i32::from(cargo_goods_value(owner & 0x0f, goods, value_step)) << 4,
+            };
+            i16::try_from(value * i32::from(self.amounts[slot])).is_ok()
+        })
+    }
+
+    fn put_into(&self, game: &mut Game, unit: usize) {
+        use colonization_rules::unit::{CARGO_COUNT_OFFSET, CARGO_OFFSET, HOLD_OFFSET};
+        let record = &mut game.units.records[unit].0;
+        record[CARGO_COUNT_OFFSET] = self.slot_count;
+        record[CARGO_OFFSET..CARGO_OFFSET + 3].copy_from_slice(&self.goods_bytes);
+        record[HOLD_OFFSET..HOLD_OFFSET + 6].copy_from_slice(&self.amounts);
+    }
+}
+
+/// What the oracle's runner makes each nation value each kind of goods at.
+fn cargo_goods_value(nation: u8, goods: u8, value_step: i16) -> u8 {
+    (i16::from(goods) * value_step + i16::from(nation)) as u8
+}
+
+/// Units using none to all six cargo slots, of random goods and amounts of nought, under
+/// and over a full load; owned by each European nation, with flags beside the owner;
+/// rows that fit the port at once, that shrink, that start past it, and ports too narrow to
+/// leave room for any row; pictures of loads
+/// as numbered, wider, and narrower to below nought; values that sort in each order.
+///
+/// Left out: loads whose value times their amount leaves 16 bits, where the oracle's
+/// 32-bit int sorts them differently from the original; owners past the European nations,
+/// whose values the port refuses to read.
+#[test]
+fn info_cargo_matches_the_original() {
+    const PLACES: [i16; 5] = [0, 150, 400, 560, -40];
+    const CASES_EACH: usize = 40;
+
+    let narrow_port = DrawnCase {
+        port_width: 10,
+        ..DrawnCase::PLAIN
+    };
+    let mut dice = Dice(0x5eed);
+    let mut cases = Vec::new();
+    for window in drawn_windows().into_iter().chain([narrow_port]) {
+        for slot_count in 0..=6 {
+            for x in PLACES {
+                for _ in 0..CASES_EACH {
+                    let cargo = CarriedGoods::roll(&mut dice, slot_count);
+                    let owner = dice.pick(&[0, 1, 2, 3, 0x83, 0x40]);
+                    let unit = dice.pick(&[0, 3]);
+                    let extra_width = dice.pick(&[0, 25, -8, 60]);
+                    let value_step = dice.pick(&[1, 3, 17]);
+                    if !cargo.sorts_within_16_bits(owner, value_step) {
+                        continue;
+                    }
+                    cases.push(DrawnCase {
+                        numbers: [unit, x, 7, i16::from(owner), extra_width, value_step],
+                        more: cargo.to_more(),
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("InfoCargo", &cases, |case, game, system| {
+        const FIRST_LOAD_PICTURE: usize = 0x17;
+        const LOAD_PICTURES: usize = 0x20;
+        let [unit, x, y, owner, extra_width, value_step] = case.numbers;
+        let cargo = CarriedGoods::from_more(&case.more);
+        cargo.put_into(game, unit as usize);
+        game.units.records[unit as usize].0[colonization_rules::unit::OWNER_AND_FLAGS_OFFSET] =
+            owner as u8;
+        for (nation, values) in game.goods_values.iter_mut().enumerate() {
+            for (goods, value) in values.iter_mut().enumerate() {
+                *value = cargo_goods_value(nation as u8, goods as u8, value_step);
+            }
+        }
+        for picture in &mut game.icon_sprites[FIRST_LOAD_PICTURE..][..LOAD_PICTURES] {
+            picture.area.right += extra_width;
+        }
+        info_cargo(game, system, &case.port(), unit, x, y);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "InfoCargo sorts 7 cargo slots, past the 6 its lists hold")]
+fn a_unit_using_seven_cargo_slots_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    game.units.records[0].0[colonization_rules::unit::CARGO_COUNT_OFFSET] = 7;
+    info_cargo(&game, &mut case.system(), &case.port(), 0, 0, 0);
+}
+
+#[test]
+#[should_panic(expected = "InfoCargo reads the goods values of nation 4, past the European ones")]
+fn cargo_of_a_nation_past_the_european_ones_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let cargo = CarriedGoods {
+        slot_count: 1,
+        goods_bytes: [1, 0, 0],
+        amounts: [10, 0, 0, 0, 0, 0],
+    };
+    cargo.put_into(&mut game, 0);
+    game.units.records[0].0[colonization_rules::unit::OWNER_AND_FLAGS_OFFSET] = 4;
+    info_cargo(&game, &mut case.system(), &case.port(), 0, 0, 0);
 }
 
 /// What a case of the construction panel gives the item the colony builds.
