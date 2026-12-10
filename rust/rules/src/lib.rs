@@ -161,6 +161,7 @@ pub mod unit_table;
 pub mod unit_turn;
 pub mod unit_type;
 pub mod village;
+pub mod vlist;
 pub mod voyage;
 pub mod window_caption;
 pub mod window_marks;
