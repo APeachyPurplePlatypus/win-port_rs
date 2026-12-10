@@ -1,16 +1,25 @@
-//! The highlight on a popup's current picture: putting it on and taking it off.
+//! The highlight on a popup's current picture: putting it on, taking it off, and moving it
+//! with the keys.
 
 use crate::control::Control;
 use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::{Drawing, WindowSystem};
-use crate::popup::Popup;
-use crate::popup_lists::{PICTURE_AREA, PICTURE_NEXT, PICTURE_PREVIOUS};
+use crate::popup::{popup_done, Popup};
+use crate::popup_lists::{PICTURE_AREA, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS};
 use crate::screen_area::Rect;
-use crate::window_system::msshow_control_1050_8459;
+use crate::window_system::{copy_all_to_screen_1050_843b, msshow_control_1050_8459};
 
 /// How far the highlight reaches past a picture's area on every side.
 const HIGHLIGHT_WIDTH: i16 = 1;
+/// The key that answers a popup with no picture.
+const CLEAR_KEY: i16 = 0xd2;
+/// The keys that move the highlight to the picture before, from the arrows and the keypad.
+const BACK_KEYS: [i16; 2] = [0xa8, 0xc0];
+/// The keys that move the highlight to the picture after, from the arrows and the keypad.
+const FORWARD_KEYS: [i16; 2] = [0xa2, 0xc1];
+/// The answer of a popup given no picture.
+const NO_PICTURE_ANSWER: i16 = -1;
 
 fn current_picture(popup: &Popup, routine: &str) -> usize {
     popup
@@ -100,13 +109,16 @@ pub fn draw_sprite_square(game: &Game, popup: &Popup, system: &mut (impl Drawing
     let picture = current_picture(popup, ROUTINE);
     let highlighted = highlighted_area(popup, picture, ROUTINE);
     system.copy_to_port(
-        &popup.window,
+        &popup.window.port,
         &popup.saved,
         &highlighted,
         &moved_to_origin(&highlighted),
     );
     system.set_text_color(game.text_color);
-    system.draw_rect(&popup.window, &picture_area(&popup.arena, picture, ROUTINE));
+    system.draw_rect(
+        &popup.window.port,
+        &picture_area(&popup.arena, picture, ROUTINE),
+    );
     show_regions_around(popup, system, picture, ROUTINE);
 }
 
@@ -119,9 +131,85 @@ pub fn redraw_sprite_square(popup: &Popup, system: &mut (impl Drawing + WindowSy
     let highlighted = highlighted_area(popup, picture, ROUTINE);
     system.copy_to_port(
         &popup.saved,
-        &popup.window,
+        &popup.window.port,
         &moved_to_origin(&highlighted),
         &highlighted,
     );
     show_regions_around(popup, system, picture, ROUTINE);
+}
+
+/// Whether the keys move the highlight: only between two pictures or more, and only on a
+/// popup with no items.
+fn keys_move_between_pictures(popup: &Popup, routine: &str) -> bool {
+    let Some(first) = popup.first_picture else {
+        return false;
+    };
+    has_link(&popup.arena, first + PICTURE_NEXT, routine) && popup.item_count == 0
+}
+
+fn choose_picture(popup: &mut Popup, picture: usize, routine: &str) {
+    popup.result = popup.arena.number_at(picture + PICTURE_ID, routine);
+    popup.current_picture = Some(picture);
+}
+
+fn picture_before(popup: &Popup, picture: usize, routine: &str) -> usize {
+    popup
+        .arena
+        .place_at(picture + PICTURE_PREVIOUS, routine)
+        .unwrap_or_else(|| panic!("{routine} steps back from a picture with none before it"))
+}
+
+/// The picture after, or the first after the last.
+fn picture_after(popup: &Popup, picture: usize, first: usize, routine: &str) -> usize {
+    popup
+        .arena
+        .place_at(picture + PICTURE_NEXT, routine)
+        .unwrap_or(first)
+}
+
+/// Moves the highlight to the picture `choose` picks from the current one, and shows the
+/// window as it is then.
+fn move_highlight(
+    game: &Game,
+    popup: &mut Popup,
+    system: &mut (impl Drawing + WindowSystem),
+    choose: impl Fn(&Popup, usize) -> usize,
+    routine: &str,
+) {
+    redraw_sprite_square(popup, system);
+    let picture = choose(popup, current_picture(popup, routine));
+    choose_picture(popup, picture, routine);
+    draw_sprite_square(game, popup, system);
+    copy_all_to_screen_1050_843b(system, &popup.window.port, &popup.window.screen);
+}
+
+/// The original's `key_click`: a key pressed in a popup. The clear key answers it with no
+/// picture; the arrow keys move the highlight between its pictures, round from the last to
+/// the first going forward.
+pub fn key_click(
+    game: &mut Game,
+    popup: &mut Popup,
+    system: &mut (impl Drawing + WindowSystem),
+    key: i16,
+) {
+    const ROUTINE: &str = "key_click";
+
+    if key == CLEAR_KEY {
+        popup.result = NO_PICTURE_ANSWER;
+        popup_done(game, popup);
+        return;
+    }
+    if !keys_move_between_pictures(popup, ROUTINE) {
+        return;
+    }
+    if BACK_KEYS.contains(&key) {
+        let choose = |popup: &Popup, current| picture_before(popup, current, ROUTINE);
+        move_highlight(game, popup, system, choose, ROUTINE);
+    } else if FORWARD_KEYS.contains(&key) {
+        let first = popup
+            .first_picture
+            .expect("the keys move only where there is a first");
+        let choose = |popup: &Popup, current| picture_after(popup, current, first, ROUTINE);
+        move_highlight(game, popup, system, choose, ROUTINE);
+    }
 }

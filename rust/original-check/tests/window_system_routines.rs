@@ -58,19 +58,19 @@ use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
-use colonization_rules::picture_highlight::{draw_sprite_square, redraw_sprite_square};
+use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
-    popup_set_font, Popup, ANSWERED_FLAG,
+    popup_set_font, Popup, PopupWindow, ANSWERED_FLAG,
 };
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
-    PICTURE_AREA, PICTURE_NEXT, PICTURE_PREVIOUS,
+    PICTURE_AREA, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS,
 };
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
@@ -9095,9 +9095,12 @@ fn highlighted_popup(case: &DrawnCase) -> Popup {
             window: WindowRef(case.surface),
             ..Port::default()
         },
-        window: Port {
-            window: WindowRef(case.window),
-            ..Port::default()
+        window: PopupWindow {
+            port: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            ..PopupWindow::default()
         },
         regions: case.more[..HIGHLIGHT_REGIONS]
             .iter()
@@ -9193,9 +9196,12 @@ fn popup_with_portrait(case: &DrawnCase) -> Popup {
     let mut portrait = [Sprite::EMPTY];
     number_pictures(&mut portrait, PORTRAIT_PICTURE);
     Popup {
-        window: Port {
-            window: WindowRef(case.window),
-            ..Port::default()
+        window: PopupWindow {
+            port: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            ..PopupWindow::default()
         },
         window_width: case.more[0],
         box_left,
@@ -9241,15 +9247,154 @@ fn popup_done_matches_the_original() {
             flags,
             ..Popup::default()
         };
-        let mut window = EventWindow {
-            running,
-            ..EventWindow::default()
-        };
+        popup.window.events.running = running;
         game.modal_window = WindowRef(modal_window as u16 as u32);
-        popup_done(game, &mut popup, &mut window);
+        popup_done(game, &mut popup);
         (
-            [popup.flags, window.running],
+            [popup.flags, popup.window.events.running],
             game.modal_window.0.to_le_bytes().to_vec(),
         )
     });
+}
+
+const KEYED_PICTURE_IDS: [i16; 5] = [3, 1, 5, 2, 4];
+const KEYED_PICTURE_SPACING: i16 = 0x20;
+const KEYED_PICTURE_TOP: i16 = 5;
+const KEYED_PICTURE_SIZE: i16 = 0x18;
+const FIRST_KEYED_PICTURE: usize = 0x10;
+const KEYED_PICTURE_BYTES: usize = 0x20;
+const KEYED_ARENA_BYTES: usize = 0x100;
+const SAVED_SURFACE: u32 = 0x5afe;
+const MODAL_WINDOW: u32 = 0x4d2;
+const KEYED_WINDOW_HEIGHT: i16 = 0x1e0;
+/// Every key the routine tells apart, and some it does not.
+const POPUP_KEYS: [i16; 8] = [0xd2, BACK_KEY, 0xc0, 0xa2, 0xc1, 0xd3, 0x41, 0];
+const BACK_KEY: i16 = 0xa8;
+
+fn keyed_picture_place(picture: usize) -> usize {
+    FIRST_KEYED_PICTURE + picture * KEYED_PICTURE_BYTES
+}
+
+/// Answers are kept where the highlight's regions are: before a move, the picture the
+/// answer counts and its neighbours; after it, those of the picture moved to.
+fn key_case(dice: &mut Dice, number: usize) -> DrawnCase {
+    let count = dice.roll(KEYED_PICTURE_IDS.len() as u32 + 1) as i16;
+    let mut case = highlight_case(dice);
+    case.numbers = [
+        1 + dice.roll(HIGHLIGHT_REGIONS as u32 - 1) as i16,
+        POPUP_KEYS[number % POPUP_KEYS.len()],
+        count,
+        dice.roll(count.max(1) as u32) as i16,
+        dice.pick(&[0, 0, 0, 1, 3]),
+        dice.pick(&[0, 0x41, -7]),
+    ];
+    case
+}
+
+fn put_number(memory: &mut [u8], place: usize, number: i16) {
+    memory[place..place + 2].copy_from_slice(&number.to_le_bytes());
+}
+
+/// The popup's block, holding its pictures as `Popup_sprite` links them.
+fn keyed_memory(case: &DrawnCase) -> Vec<u8> {
+    let [_, _, count, _, _, first_left] = case.numbers;
+    let count = count as usize;
+    let mut memory = vec![0; KEYED_ARENA_BYTES];
+    for (picture, &id) in KEYED_PICTURE_IDS.iter().enumerate().take(count) {
+        let place = keyed_picture_place(picture);
+        let left = first_left + picture as i16 * KEYED_PICTURE_SPACING;
+        put_number(&mut memory, place + PICTURE_ID, id);
+        let edges = [
+            left,
+            KEYED_PICTURE_TOP,
+            left + KEYED_PICTURE_SIZE,
+            KEYED_PICTURE_TOP + KEYED_PICTURE_SIZE,
+        ];
+        for (index, edge) in edges.into_iter().enumerate() {
+            put_number(&mut memory, place + PICTURE_AREA + 2 * index, edge);
+        }
+        let next = (picture + 1 < count).then(|| keyed_picture_place(picture + 1));
+        let previous = keyed_picture_place(if picture > 0 { picture - 1 } else { count - 1 });
+        place_in(&mut memory, place + PICTURE_NEXT, next);
+        place_in(&mut memory, place + PICTURE_PREVIOUS, Some(previous));
+    }
+    memory
+}
+
+fn keyed_popup(case: &DrawnCase) -> Popup {
+    let [answer, _, count, current, item_count, _] = case.numbers;
+    let has_pictures = count > 0;
+    let mut popup = Popup {
+        result: answer,
+        item_count,
+        first_picture: has_pictures.then(|| keyed_picture_place(0)),
+        current_picture: has_pictures.then(|| keyed_picture_place(current as usize)),
+        arena: Heap::locked_over(keyed_memory(case)),
+        saved: Port {
+            window: WindowRef(SAVED_SURFACE),
+            ..Port::default()
+        },
+        regions: case.more[..HIGHLIGHT_REGIONS]
+            .iter()
+            .map(|&system_window| Control {
+                system_window,
+                ..Control::default()
+            })
+            .collect(),
+        ..Popup::default()
+    };
+    popup.window.port = Port {
+        bounds: Rect {
+            left: 0,
+            top: 0,
+            right: case.port_width,
+            bottom: KEYED_WINDOW_HEIGHT,
+        },
+        ..case.port()
+    };
+    popup.window.screen.window = WindowRef(case.window);
+    popup.window.events.running = 1;
+    popup
+}
+
+fn current_picture_number(popup: &Popup) -> i16 {
+    popup.current_picture.map_or(-1, |place| {
+        ((place - FIRST_KEYED_PICTURE) / KEYED_PICTURE_BYTES) as i16
+    })
+}
+
+#[test]
+fn key_click_matches_the_original() {
+    const CASES: usize = 2400;
+
+    let mut dice = Dice(0x2dcb);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|number| key_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original("key_click", &cases, |case, game, system| {
+        game.text_color = case.more[TEXT_COLOR_NUMBER] as u8;
+        game.modal_window = WindowRef(MODAL_WINDOW);
+        let mut popup = keyed_popup(case);
+        key_click(game, &mut popup, system, case.numbers[1]);
+        let mut more = popup.flags.to_le_bytes().to_vec();
+        more.extend(popup.window.events.running.to_le_bytes());
+        more.extend(game.modal_window.0.to_le_bytes());
+        ([popup.result, current_picture_number(&popup)], more)
+    });
+}
+
+#[test]
+#[should_panic(expected = "key_click steps back from a picture with none before it")]
+fn stepping_back_from_a_picture_with_none_before_it_is_refused() {
+    let case = DrawnCase {
+        numbers: [1, BACK_KEY, 2, 0, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut memory = keyed_memory(&case);
+    place_in(&mut memory, keyed_picture_place(0) + PICTURE_PREVIOUS, None);
+    let mut popup = Popup {
+        arena: Heap::locked_over(memory),
+        ..keyed_popup(&case)
+    };
+    key_click(&mut case.game(), &mut popup, &mut case.system(), BACK_KEY);
 }

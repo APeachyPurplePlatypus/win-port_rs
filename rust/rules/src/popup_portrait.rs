@@ -79,5 +79,5 @@ pub fn popup_draw_dude(game: &Game, popup: &Popup, host: &mut impl Drawing) {
         return;
     };
     let (x, y) = point_of(place, popup);
-    host.draw_sprite(&popup.portrait, &popup.window, x, y);
+    host.draw_sprite(&popup.portrait, &popup.window.port, x, y);
 }

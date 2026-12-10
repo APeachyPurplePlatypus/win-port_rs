@@ -350,3 +350,4 @@ RedrawSpriteSquare
 DrawSpriteSquare
 Popup_DrawDude
 popup_done
+key_click

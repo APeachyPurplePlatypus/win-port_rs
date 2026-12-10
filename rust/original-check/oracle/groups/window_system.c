@@ -4172,12 +4172,22 @@ __attribute__((weak)) void InflateRect(RECT *area, int across, int down)
     area->bottom += down;
 }
 
-static void set_up_highlighted_popup(void)
+/* The popup's regions and the colour of the game's text, from the case's more numbers. */
+static void set_up_popup_regions(void)
 {
     int region;
 
-    __builtin_memset(&popup, 0, sizeof popup);
     __builtin_memset(highlight_regions, 0, sizeof highlight_regions);
+    for (region = 0; region < HIGHLIGHT_REGIONS; region++)
+        highlight_regions[region].hwnd = drawn.more[region];
+    popup.regions = highlight_regions;
+    g_cur_dialog = &popup;
+    g_text_colour = (unsigned char)drawn.more[HIGHLIGHT_REGIONS];
+}
+
+static void set_up_highlighted_popup(void)
+{
+    __builtin_memset(&popup, 0, sizeof popup);
     __builtin_memset(&highlighted_picture, 0, sizeof highlighted_picture);
     popup.port.win = (void *)drawn.surface;
     highlighted_window.win = (void *)drawn.window;
@@ -4192,11 +4202,7 @@ static void set_up_highlighted_popup(void)
     if (drawn.numbers[5] & PICTURE_AFTER)
         highlighted_picture.next = &neighbouring_picture;
     popup.cur_sprite = (struct PopupSprite *)&highlighted_picture;
-    for (region = 0; region < HIGHLIGHT_REGIONS; region++)
-        highlight_regions[region].hwnd = drawn.more[region];
-    popup.regions = highlight_regions;
-    g_cur_dialog = &popup;
-    g_text_colour = (unsigned char)drawn.more[HIGHLIGHT_REGIONS];
+    set_up_popup_regions();
 }
 
 static void draw_DrawSpriteSquare(void)
@@ -4205,6 +4211,80 @@ static void draw_DrawSpriteSquare(void)
     DrawSpriteSquare();
 }
 static void run_DrawSpriteSquare_cases(void) { run_drawn_cases(draw_DrawSpriteSquare); }
+
+/* key_click
+ * The popup's window is the window drawn on, its port's bounds the port's width across and
+ * KEYED_WINDOW_HEIGHT down; its modal loop runs, and MODAL_WINDOW is the modal window. Its saved port is on SAVED_SURFACE. It has as many pictures as the case
+ * says, linked as Popup_sprite links them, picture k with the id KEYED_PICTURE_IDS[k] and
+ * an area KEYED_PICTURE_SPACING across from the one before.
+ * numbers: the popup's answer; the key; how many pictures; which is current; how many
+ *          items the popup has; how far across the first picture's area starts
+ * more: as for DrawSpriteSquare
+ * answer: the popup's answer and which picture is current, -1 for none; before them, the
+ *         popup's flags, whether its loop runs (16-bit each) and the modal window (32-bit) */
+#define KEYED_PICTURES 5
+#define KEYED_PICTURE_SPACING 0x20
+#define KEYED_PICTURE_TOP 5
+#define KEYED_PICTURE_SIZE 0x18
+#define SAVED_SURFACE 0x5afe
+#define MODAL_WINDOW 0x4d2
+#define KEYED_WINDOW_HEIGHT 0x1e0
+
+extern void key_click(int key);
+
+static struct oracle_picture keyed_pictures[KEYED_PICTURES];
+static const i16 keyed_picture_ids[KEYED_PICTURES] = {3, 1, 5, 2, 4};
+
+static void set_up_keyed_pictures(int count, int current, int first_left)
+{
+    int k;
+
+    __builtin_memset(keyed_pictures, 0, sizeof keyed_pictures);
+    for (k = 0; k < count; k++) {
+        struct oracle_picture *picture = &keyed_pictures[k];
+
+        picture->id = keyed_picture_ids[k];
+        picture->area.left = first_left + k * KEYED_PICTURE_SPACING;
+        picture->area.top = KEYED_PICTURE_TOP;
+        picture->area.right = picture->area.left + KEYED_PICTURE_SIZE;
+        picture->area.bottom = KEYED_PICTURE_TOP + KEYED_PICTURE_SIZE;
+        picture->next = k + 1 < count ? &keyed_pictures[k + 1] : 0;
+        picture->previous = k > 0 ? &keyed_pictures[k - 1] : &keyed_pictures[count - 1];
+    }
+    if (count > 0) {
+        popup.sprites = (struct PopupSprite *)&keyed_pictures[0];
+        popup.first_sprite = popup.sprites;
+        popup.cur_sprite = (struct PopupSprite *)&keyed_pictures[current];
+    }
+}
+
+static void draw_key_click(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    GRPort *port = (GRPort *)drawn_window;
+    struct oracle_picture *current;
+    far_ref modal_window;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    SetRect(&port->bounds, 0, 0, drawn.port_width, KEYED_WINDOW_HEIGHT);
+    popup.win = drawn_window;
+    popup.port.win = (void *)SAVED_SURFACE;
+    popup.result = drawn.numbers[0];
+    popup.n_items = drawn.numbers[4];
+    window->running = 1;
+    g_modal_win = (EventWin *)MODAL_WINDOW;
+    set_up_keyed_pictures(drawn.numbers[2], drawn.numbers[3], drawn.numbers[5]);
+    set_up_popup_regions();
+    key_click(drawn.numbers[1]);
+    current = (struct oracle_picture *)popup.cur_sprite;
+    modal_window = (far_ref)g_modal_win;
+    write_i16(popup.flags);
+    write_i16(window->running);
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.result;
+    second_drawn_result = current != 0 ? (i16)(current - keyed_pictures) : -1;
+}
+static void run_key_click_cases(void) { run_drawn_cases(draw_key_click); }
 
 /* Popup_DrawDude
  * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
@@ -5326,6 +5406,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_OpeningMouse", run_Opening_OpeningMouse_cases },
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
+    { "key_click", run_key_click_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
     { "popup_done", run_popup_done_cases },
     { "PopGuy", run_PopGuy_cases },

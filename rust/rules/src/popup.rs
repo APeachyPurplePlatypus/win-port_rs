@@ -7,7 +7,7 @@ use crate::event_table::Handler;
 use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::WindowSystem;
-use crate::window_ref::{event_win_end_modal, EventWindow};
+use crate::window_ref::{event_win_end_modal, EventWindow, Screen};
 use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -63,8 +63,7 @@ pub struct Popup {
     pub picture_width: i16,
     pub on_click: Handler,
     pub draw_sprite: Handler,
-    /// The popup's window, as a port to draw on.
-    pub window: Port,
+    pub window: PopupWindow,
     /// How wide the popup's window is.
     pub window_width: i16,
     /// Where in the window the popup's box of text starts, and how wide it is.
@@ -80,6 +79,15 @@ pub struct Popup {
     /// The block the popup keeps its texts and lists in.
     pub arena: Heap,
     pub extra_button_labels: [Option<usize>; EXTRA_BUTTON_LIMIT],
+}
+
+/// The window object a popup is shown in: the port it draws on, the system's window it
+/// shows on, and its modal loop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PopupWindow {
+    pub port: Port,
+    pub screen: Screen,
+    pub events: EventWindow,
 }
 
 /// How many buttons a popup may have besides its own.
@@ -172,9 +180,9 @@ pub fn popup_set_on_click(popup: &mut Popup, handler: Handler) {
 
 /// The original's `popup_done`: marks the current popup as answered and ends the modal loop
 /// of its window.
-pub fn popup_done(game: &mut Game, popup: &mut Popup, window: &mut EventWindow) {
+pub fn popup_done(game: &mut Game, popup: &mut Popup) {
     popup.flags |= ANSWERED_FLAG;
-    event_win_end_modal(game, window);
+    event_win_end_modal(game, &mut popup.window.events);
 }
 
 /// The original's `Popup_set_result`: sets the answer a popup gives.
