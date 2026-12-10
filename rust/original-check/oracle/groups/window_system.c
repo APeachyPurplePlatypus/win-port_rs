@@ -4192,6 +4192,32 @@ static void draw_Popup_DrawDude(void)
 }
 static void run_Popup_DrawDude_cases(void) { run_drawn_cases(draw_Popup_DrawDude); }
 
+/* popup_done
+ * The popup is current, and its window is the window drawn on.
+ * numbers: the popup's flags; whether its window's modal loop runs; the modal window
+ * answer: the popup's flags and whether the loop runs afterwards; before them, the modal
+ *         window afterwards (32-bit) */
+extern void popup_done(void);
+
+static void draw_popup_done(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    far_ref modal_window;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    popup.flags = drawn.numbers[0];
+    popup.win = drawn_window;
+    window->running = drawn.numbers[1];
+    g_modal_win = (EventWin *)(far_ref)(u16)drawn.numbers[2];
+    g_cur_dialog = &popup;
+    popup_done();
+    modal_window = (far_ref)g_modal_win;
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.flags;
+    second_drawn_result = window->running;
+}
+static void run_popup_done_cases(void) { run_drawn_cases(draw_popup_done); }
+
 static void draw_RedrawSpriteSquare(void)
 {
     set_up_highlighted_popup();
@@ -5256,6 +5282,7 @@ const struct oracle_runner window_system_runners[] = {
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
+    { "popup_done", run_popup_done_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

@@ -349,3 +349,4 @@ Popup_sprite
 RedrawSpriteSquare
 DrawSpriteSquare
 Popup_DrawDude
+popup_done

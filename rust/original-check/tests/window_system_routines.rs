@@ -63,8 +63,8 @@ use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
-    popup_button_x_size, popup_button_y_size, popup_edit_y_size, popup_item_y_size, popup_set_font,
-    Popup,
+    popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
+    popup_set_font, Popup, ANSWERED_FLAG,
 };
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
@@ -9163,5 +9163,39 @@ fn popup_draw_dude_matches_the_original() {
             [case.numbers[0], case.numbers[1], case.numbers[2]];
         popup_draw_dude(game, &popup_with_portrait(case), system);
         NO_NUMBERS
+    });
+}
+
+#[test]
+fn popup_done_matches_the_original() {
+    const FLAGS: [i16; 6] = [0, ANSWERED_FLAG, 1, 0x3ff, -1, 0x7bff];
+
+    let cases: Vec<DrawnCase> = FLAGS
+        .iter()
+        .flat_map(|&flags| {
+            [0, 1, -1].into_iter().flat_map(move |running| {
+                [0, 0x4d2].map(|modal_window| DrawnCase {
+                    numbers: [flags, running, modal_window, 0, 0, 0],
+                    ..DrawnCase::PLAIN
+                })
+            })
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("popup_done", &cases, |case, game, _system| {
+        let [flags, running, modal_window, ..] = case.numbers;
+        let mut popup = Popup {
+            flags,
+            ..Popup::default()
+        };
+        let mut window = EventWindow {
+            running,
+            ..EventWindow::default()
+        };
+        game.modal_window = WindowRef(modal_window as u16 as u32);
+        popup_done(game, &mut popup, &mut window);
+        (
+            [popup.flags, window.running],
+            game.modal_window.0.to_le_bytes().to_vec(),
+        )
     });
 }
