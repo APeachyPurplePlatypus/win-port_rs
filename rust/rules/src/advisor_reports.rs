@@ -1,21 +1,23 @@
 //! The reports of the advisers that the report window shows for a European power.
 
 use crate::current::set_europe;
-use crate::drawing::{sprite_width_1058_c203, Port};
+use crate::drawing::{port_width_1058_be8e, sprite_width_1058_c203, Port};
 use crate::drawn_icons::{draw_icon_row, icon};
 use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
 use crate::icon_row::IconRowPlace;
+use crate::market::GOODS_KIND_COUNT;
 use crate::nation::{Nation, CROSSES_NEEDED_OFFSET, CROSSES_OFFSET};
 use crate::record::{field_position, table_byte, table_i16};
 use crate::route::{
     dest_name, get_num_orders, get_order, set_route, StopOrders, STOP_COUNT_OFFSET,
 };
-use crate::screen_area::rect_width_1058_bd2d;
+use crate::screen_area::{rect_width_1058_bd2d, Rect};
 use crate::text::{append_text, period_string, say_number, strings, terminated_text};
 use crate::window_object::ChildWindow;
 
 const MISC_RELIGIOUS_ADVISOR_REPORT: usize = 30;
+const MISC_ECONOMIC_ADVISOR_REPORT: usize = 50;
 
 const TITLE_COLOR: u8 = 10;
 const TITLE_ACROSS: i16 = 320;
@@ -201,4 +203,105 @@ fn draw_ordered_goods(
         drawing.draw_sprite(picture, port, frame.rect.left.wrapping_add(across), down);
         across = across.wrapping_add(half_room);
     }
+}
+
+const ECONOMY_COLOR: u8 = 0xf9;
+const ECONOMY_TITLE_DOWN: i16 = 18;
+const FIRST_GOODS_COLUMN_ACROSS: i16 = 150;
+const GOODS_COLUMN_WIDTH: i16 = 30;
+/// How far left of each column its rule is drawn.
+const COLUMN_RULE_INSET: i16 = 3;
+const COLUMN_RULE_TOP: i16 = 40;
+const COLUMN_RULE_BOTTOM: i16 = 412;
+const GOODS_PICTURE_INDENT: i16 = 13;
+const GOODS_PICTURE_DOWN: i16 = 40;
+const GOODS_PICTURE_SCALE: (i16, i16) = (7, 8);
+const FULL_SCALE: (i16, i16) = (1, 1);
+const ROW_RULES: i16 = 18;
+const FIRST_ROW_RULE_DOWN: i16 = 72;
+const ROW_HEIGHT: i16 = 20;
+const ROW_RULE_LEFT: i16 = 2;
+const ROW_RULE_RIGHT: i16 = 630;
+
+/// The original's `ReportWin_EconReport3`: makes the power current and draws the grid of
+/// the economic adviser's report: its title, a column for each kind of goods headed by
+/// the goods' picture, and the rules between its rows.
+pub fn report_win_econ_report3(
+    game: &mut Game,
+    drawing: &mut impl Drawing,
+    port: &Port,
+    frame: &ChildWindow,
+    nation: i16,
+) {
+    set_europe(game, nation);
+    drawing.set_text_color(ECONOMY_COLOR);
+    drawing.draw_text(
+        port,
+        &game.fonts.report,
+        strings(
+            &game.text_pool,
+            game.misc_words[MISC_ECONOMIC_ADVISOR_REPORT],
+        ),
+        port_width_1058_be8e(port) / 2,
+        frame.rect.top.wrapping_add(ECONOMY_TITLE_DOWN),
+        TITLE_CENTRED,
+    );
+    drawing.set_text_color(ECONOMY_COLOR);
+    let mut column_across = FIRST_GOODS_COLUMN_ACROSS;
+    draw_column_rule(drawing, port, frame, column_across);
+    drawing.set_sprite_scale(GOODS_PICTURE_SCALE.0, GOODS_PICTURE_SCALE.1);
+    for goods in 0..GOODS_KIND_COUNT as i16 {
+        let picture = icon(
+            game,
+            ICON_GOODS.wrapping_add(goods),
+            "ReportWin_EconReport3",
+        );
+        drawing.draw_sprite(
+            picture,
+            port,
+            frame
+                .rect
+                .left
+                .wrapping_add(column_across)
+                .wrapping_add(GOODS_PICTURE_INDENT),
+            frame.rect.top.wrapping_add(GOODS_PICTURE_DOWN),
+        );
+        column_across = column_across.wrapping_add(GOODS_COLUMN_WIDTH);
+        draw_column_rule(drawing, port, frame, column_across);
+    }
+    drawing.set_sprite_scale(FULL_SCALE.0, FULL_SCALE.1);
+    for row in 0..ROW_RULES {
+        let down = frame
+            .rect
+            .top
+            .wrapping_add(row.wrapping_mul(ROW_HEIGHT))
+            .wrapping_add(FIRST_ROW_RULE_DOWN);
+        let rule = Rect {
+            left: frame.rect.left.wrapping_add(ROW_RULE_LEFT),
+            top: down,
+            right: frame.rect.left.wrapping_add(ROW_RULE_RIGHT),
+            bottom: down,
+        };
+        drawing.draw_line(port, &rule);
+    }
+}
+
+fn draw_column_rule(
+    drawing: &mut impl Drawing,
+    port: &Port,
+    frame: &ChildWindow,
+    column_across: i16,
+) {
+    let across = frame
+        .rect
+        .left
+        .wrapping_add(column_across)
+        .wrapping_sub(COLUMN_RULE_INSET);
+    let rule = Rect {
+        left: across,
+        top: frame.rect.top.wrapping_add(COLUMN_RULE_TOP),
+        right: across,
+        bottom: frame.rect.top.wrapping_add(COLUMN_RULE_BOTTOM),
+    };
+    drawing.draw_line(port, &rule);
 }

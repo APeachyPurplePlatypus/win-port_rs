@@ -3867,7 +3867,19 @@ static void draw_PediaWin_FillListArea(void)
 }
 static void run_PediaWin_FillListArea_cases(void) { run_drawn_cases(draw_PediaWin_FillListArea); }
 
-/* numbers: the power, the crosses it has and needs, the game's flags, whether counts are
+#define MISC_WORDS 221
+
+/* Misc word k names stored text k % STORED_TEXTS, so that each report's title differs. */
+static void number_the_misc_words(void)
+{
+    int word;
+
+    for (word = 0; word < MISC_WORDS; word++)
+        g_misc_words[word] = word % STORED_TEXTS;
+}
+
+/* Misc words are numbered as number_the_misc_words does.
+ * numbers: the power, the crosses it has and needs, the game's flags, whether counts are
  *          drawn over rows before.
  * answer's numbers: whether counts are drawn over rows afterwards. */
 static void draw_ReportWin_ReportsReligious(void)
@@ -3878,10 +3890,20 @@ static void draw_ReportWin_ReportsReligious(void)
     nation->need = drawn.numbers[2];
     g_game.game_flags = drawn.numbers[3];
     g_draw_labels = drawn.numbers[4];
+    number_the_misc_words();
     ReportWin_ReportsReligious((ReportWin *)drawn_window, drawn.numbers[0]);
     drawn_result = g_draw_labels;
 }
 static void run_ReportWin_ReportsReligious_cases(void) { run_drawn_cases(draw_ReportWin_ReportsReligious); }
+
+/* Misc words are numbered as number_the_misc_words does.
+ * numbers: the power. */
+static void draw_ReportWin_EconReport3(void)
+{
+    number_the_misc_words();
+    ReportWin_EconReport3((ReportWin *)drawn_window, drawn.numbers[0]);
+}
+static void run_ReportWin_EconReport3_cases(void) { run_drawn_cases(draw_ReportWin_EconReport3); }
 
 /* numbers: the popup's three colours, its text's, its other and its highlight; then the
  * two things asked for. */
@@ -6750,6 +6772,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_DrawTitle", run_PediaWin_DrawTitle_cases },
     { "PediaWin_FillListArea", run_PediaWin_FillListArea_cases },
     { "ReportWin_ReportsReligious", run_ReportWin_ReportsReligious_cases },
+    { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
     { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },

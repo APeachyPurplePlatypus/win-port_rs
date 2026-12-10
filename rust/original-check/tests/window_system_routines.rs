@@ -2,7 +2,9 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
-use colonization_rules::advisor_reports::{report_win_reports_religious, report_win_trade_route1};
+use colonization_rules::advisor_reports::{
+    report_win_econ_report3, report_win_reports_religious, report_win_trade_route1,
+};
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::MapWindow;
@@ -6186,6 +6188,14 @@ fn cursor_place(entries: &PediaEntries) -> i16 {
     -1
 }
 
+/// Matches `number_the_misc_words` in the oracle: misc word k names stored text
+/// k % `STORED_TEXTS`, so that each report's title differs.
+fn number_the_misc_words(game: &mut Game) {
+    for (word, text) in game.misc_words.iter_mut().enumerate() {
+        *text = word as i16 % STORED_TEXTS;
+    }
+}
+
 /// Each power; rows of crosses empty, short, long and over-full; the cheat menu shown and
 /// not; counts drawn over rows before and not.
 ///
@@ -6223,10 +6233,33 @@ fn report_win_reports_religious_matches_the_original() {
             game.header.0[HEADER_GAME_FLAGS_OFFSET..][..2]
                 .copy_from_slice(&game_flags.to_le_bytes());
             game.draw_labels = draw_labels;
+            number_the_misc_words(game);
             report_win_reports_religious(game, system, &case.port(), &case.frame(), nation);
             [game.draw_labels, 0]
         },
     );
+}
+
+/// Each power, and one past them, in both windows and ports of either width.
+#[test]
+fn report_win_econ_report3_matches_the_original() {
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for port_width in PORT_WIDTHS {
+            for nation in [0i16, 1, 2, 3, 4] {
+                cases.push(DrawnCase {
+                    port_width,
+                    numbers: [nation, 0, 0, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("ReportWin_EconReport3", &cases, |case, game, system| {
+        number_the_misc_words(game);
+        report_win_econ_report3(game, system, &case.port(), &case.frame(), case.numbers[0]);
+        NO_NUMBERS
+    });
 }
 
 /// Three colours that differ, one of more than a byte; each thing asked for, alone,
