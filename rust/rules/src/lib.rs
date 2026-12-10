@@ -12,6 +12,7 @@ pub mod button_setup;
 pub mod byte_order;
 pub mod calendar;
 pub mod cargo;
+pub mod carried_goods_row;
 pub mod cash_flow;
 pub mod check_marks;
 pub mod child_window;

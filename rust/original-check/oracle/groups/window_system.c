@@ -4894,6 +4894,46 @@ static void draw_map_draw_unit_marks(void)
 }
 static void run_map_draw_unit_marks_cases(void) { run_drawn_cases(draw_map_draw_unit_marks); }
 
+/* InfoCargo
+ * Each nation values each kind of goods at the kind's number times the case's step, plus
+ * the nation's number. The pictures of loads are made wider than they are numbered by the
+ * same amount.
+ * numbers: the unit; where the row is drawn, across and down; the unit's byte of owner
+ *          and flags; how much wider the pictures of loads are; the step of the values
+ * more: how many cargo slots the unit uses; its three bytes of goods, two to a number,
+ *       the first in the low byte; its six amounts, likewise */
+#define VALUED_NATIONS 4
+#define VALUED_GOODS 16
+#define FIRST_LOAD_PICTURE 0x17
+#define LOAD_PICTURES 0x20
+
+extern void InfoCargo(GRPort *port, int u, int x, int y);
+__attribute__((weak)) unsigned char g_goods_value[VALUED_NATIONS][VALUED_GOODS];
+
+static void draw_InfoCargo(void)
+{
+    Unit *unit = &g_units[drawn.numbers[0]];
+    int byte;
+    int nation;
+    int goods;
+    int picture;
+
+    __builtin_memset(unit, 0, sizeof *unit);
+    unit->flags = (unsigned char)drawn.numbers[3];
+    unit->cargo_count = (unsigned char)drawn.more[0];
+    for (byte = 0; byte < 3; byte++)
+        unit->cargo[byte] = (unsigned char)(drawn.more[1 + byte / 2] >> (8 * (byte % 2)));
+    for (byte = 0; byte < 6; byte++)
+        unit->hold.amount[byte] = (unsigned char)(drawn.more[3 + byte / 2] >> (8 * (byte % 2)));
+    for (nation = 0; nation < VALUED_NATIONS; nation++)
+        for (goods = 0; goods < VALUED_GOODS; goods++)
+            g_goods_value[nation][goods] = (unsigned char)(goods * drawn.numbers[5] + nation);
+    for (picture = FIRST_LOAD_PICTURE; picture < FIRST_LOAD_PICTURE + LOAD_PICTURES; picture++)
+        g_icon_sprites[picture].area.right += drawn.numbers[4];
+    InfoCargo((GRPort *)drawn_window, drawn.numbers[0], drawn.numbers[1], drawn.numbers[2]);
+}
+static void run_InfoCargo_cases(void) { run_drawn_cases(draw_InfoCargo); }
+
 #define GOODS_NAMES 20
 #define SPECIALTIES 28
 
@@ -5897,6 +5937,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
     { "MapWin_PieceIconDraw", run_MapWin_PieceIconDraw_cases },
     { "map_draw_unit_marks", run_map_draw_unit_marks_cases },
+    { "InfoCargo", run_InfoCargo_cases },
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
