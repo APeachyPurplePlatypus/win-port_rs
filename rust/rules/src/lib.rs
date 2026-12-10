@@ -143,6 +143,7 @@ pub mod sound;
 pub mod sprite_sheet;
 pub mod stack;
 pub mod strategy;
+pub mod system_objects;
 pub mod system_resources;
 pub mod teaching;
 pub mod terrain;

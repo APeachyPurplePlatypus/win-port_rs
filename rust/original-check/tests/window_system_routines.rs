@@ -6,7 +6,7 @@ use colonization_rules::advisor_reports::{
     report_win_econ_report2, report_win_econ_report3, report_win_reports_religious,
     report_win_trade_route1,
 };
-use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
+use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
@@ -96,7 +96,9 @@ use colonization_rules::popup_lists::{
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
-use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
+use colonization_rules::prefs_file::{
+    game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
+};
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{Rect, ScreenBox};
@@ -108,6 +110,7 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
+use colonization_rules::system_objects::*;
 use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
@@ -249,6 +252,11 @@ enum SystemCall {
     CopySpriteOntoAt,
     InitSpriteSized,
     DrawRaisedRect,
+    TypeFont,
+    TextHeight,
+    ReleaseFont,
+    DestroyCursor,
+    DestroyMenu,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -579,6 +587,33 @@ impl WindowSystem for NotingSystem {
     fn line_height(&mut self, font: i16) -> i16 {
         self.note(SystemCall::LineHeight, WindowRef::NONE).numbers[0] = font;
         self.answer as i16
+    }
+
+    /// Matches the oracle's stand-in: the font made is the low half of the answer.
+    fn type_font(&mut self, kind: i16, height: i16) -> i16 {
+        let noted = self.note(SystemCall::TypeFont, WindowRef::NONE);
+        noted.numbers[0] = kind;
+        noted.numbers[1] = height;
+        self.answer as i16
+    }
+
+    /// Matches the oracle's stand-in: the height is the high half of the answer.
+    fn text_height(&mut self, font: i16) -> i16 {
+        self.note(SystemCall::TextHeight, WindowRef::NONE).numbers[0] = font;
+        (self.answer >> 16) as i16
+    }
+
+    fn release_font(&mut self, font: i16) {
+        self.note(SystemCall::ReleaseFont, WindowRef::NONE).numbers[0] = font;
+    }
+
+    fn destroy_cursor(&mut self, cursor: i16) {
+        self.note(SystemCall::DestroyCursor, WindowRef::NONE)
+            .numbers[0] = cursor;
+    }
+
+    fn destroy_menu(&mut self, menu: i16) {
+        self.note(SystemCall::DestroyMenu, WindowRef::NONE).numbers[0] = menu;
     }
 
     fn desktop_size(&mut self) -> Rect {
@@ -2874,7 +2909,8 @@ fn game_prefs_default_matches_the_original() {
     assert_matches_original("GamePrefs_Default", &oracle_input, &ported_results);
 }
 
-/// Answers for the calls on files: a file that does not open, files that open and are
+/// For the loader and the constructor that loads. Answers for the calls on files: a file
+/// that does not open, files that open and are
 /// not as long as the preferences, one that is just that long once the answer is cut to
 /// the 16 bits the opening is answered with, and one that is just that long. Each with
 /// the desktop the bytes read were saved on, desktops that differ from it in width alone
@@ -2891,45 +2927,61 @@ fn game_prefs_load_prefs_matches_the_original() {
         DESKTOPS[0],
     ];
 
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
-    for file_answer in FILE_ANSWERS {
-        for desktop in desktops {
-            oracle_input.extend(file_answer.to_le_bytes());
-            extend_with_edges(&mut oracle_input, desktop);
-            let mut system = quiet_system();
-            system.desktop = desktop;
-            system.files.answer = file_answer;
-            let mut prefs = patterned_prefs();
-            game_prefs_load_prefs(&mut system, &mut prefs);
-            extend_with_prefs(&mut ported_results, &prefs);
-            system.files.extend_with_noted(&mut ported_results);
-            extend_with_calls(&mut ported_results, &system);
+    type Loader = fn(&mut NotingSystem, &mut GamePrefs);
+    const LOADERS: [(&str, Loader); 2] = [
+        ("GamePrefs_LoadPrefs", game_prefs_load_prefs),
+        ("GamePrefs_ctor", game_prefs_ctor),
+    ];
+
+    for (routine, load) in LOADERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for file_answer in FILE_ANSWERS {
+            for desktop in desktops {
+                oracle_input.extend(file_answer.to_le_bytes());
+                extend_with_edges(&mut oracle_input, desktop);
+                let mut system = quiet_system();
+                system.desktop = desktop;
+                system.files.answer = file_answer;
+                let mut prefs = patterned_prefs();
+                load(&mut system, &mut prefs);
+                extend_with_prefs(&mut ported_results, &prefs);
+                system.files.extend_with_noted(&mut ported_results);
+                extend_with_calls(&mut ported_results, &system);
+            }
         }
+        assert_matches_original(routine, &oracle_input, &ported_results);
     }
-    assert_matches_original("GamePrefs_LoadPrefs", &oracle_input, &ported_results);
 }
 
-/// Answers for the calls on files: nought, one, all bits set and one that is not nought
-/// only past 16 bits. The file is written and closed whatever the system answers.
+/// For the saver and the destructor that saves. Answers for the calls on files: nought,
+/// one, all bits set and one that is not nought only past 16 bits. The file is written and closed whatever the system answers.
 #[test]
 fn game_prefs_save_prefs_matches_the_original() {
     const FILE_ANSWERS: [i32; 4] = [0, 1, -1, 0x0001_0000];
 
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
-    for file_answer in FILE_ANSWERS {
-        oracle_input.extend(file_answer.to_le_bytes());
-        extend_with_edges(&mut oracle_input, DESKTOPS[0]);
-        let mut system = quiet_system();
-        system.files.answer = file_answer;
-        let mut prefs = patterned_prefs();
-        game_prefs_save_prefs(&mut system, &mut prefs);
-        extend_with_prefs(&mut ported_results, &prefs);
-        system.files.extend_with_noted(&mut ported_results);
-        extend_with_calls(&mut ported_results, &system);
+    type Saver = fn(&mut NotingSystem, &mut GamePrefs);
+    const SAVERS: [(&str, Saver); 2] = [
+        ("GamePrefs_SavePrefs", game_prefs_save_prefs),
+        ("GamePrefs_dtor", game_prefs_dtor),
+    ];
+
+    for (routine, save) in SAVERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for file_answer in FILE_ANSWERS {
+            oracle_input.extend(file_answer.to_le_bytes());
+            extend_with_edges(&mut oracle_input, DESKTOPS[0]);
+            let mut system = quiet_system();
+            system.files.answer = file_answer;
+            let mut prefs = patterned_prefs();
+            save(&mut system, &mut prefs);
+            extend_with_prefs(&mut ported_results, &prefs);
+            system.files.extend_with_noted(&mut ported_results);
+            extend_with_calls(&mut ported_results, &system);
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
     }
-    assert_matches_original("GamePrefs_SavePrefs", &oracle_input, &ported_results);
 }
 
 /// The oracle notes only the first bytes the preferences are saved in; the rest are those
@@ -3351,6 +3403,50 @@ fn win_hide_1050_6e73_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("win_hide_1050_6e73", &oracle_input, &ported_results);
+}
+
+/// As for `win_hide_1050_6e73`, with the backdrop's event being handled and not.
+#[test]
+fn hide_owner_window_matches_the_original() {
+    const SHOWN_HALF_BEFORE: i16 = 0x0102;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (window, surface, answer) in game_window_cases() {
+        for is_event_handled in [true, false] {
+            for number in [window, surface, answer] {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            oracle_input.push(u8::from(is_event_handled));
+            let mut game = Game::blank();
+            game.event_window = if is_event_handled {
+                EVENT_WINDOW
+            } else {
+                WindowRef::NONE
+            };
+            let mut system = noting_system(answer);
+            let screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer::NONE,
+                disabled: 0,
+            };
+            let mut port = Port {
+                window: WindowRef(surface),
+                ..Port::default()
+            };
+            let mut backdrop = BackdropWindow {
+                shown_half: SHOWN_HALF_BEFORE,
+            };
+            let given_back =
+                hide_owner_window(&game, &mut system, &mut backdrop, &mut port, &screen);
+            ported_results.extend(given_back.to_le_bytes());
+            ported_results.extend(backdrop.shown_half.to_le_bytes());
+            ported_results.extend(screen.window.0.to_le_bytes());
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("hide_owner_window", &oracle_input, &ported_results);
 }
 
 fn noting_system(answer: u32) -> NotingSystem {
@@ -6463,6 +6559,161 @@ fn report_win_econ_report2_matches_the_original() {
             (numbers, Vec::new())
         },
     );
+}
+
+/// Matches `oracle/groups/window_system.c`: how much of an object that holds something
+/// the system made a case gives.
+const OBJECT_BYTES: usize = 4;
+
+/// A case of making or letting go of such an object: its bytes before, the kind and the
+/// height of a font asked for, and what the system answers.
+struct ObjectCase {
+    before: [u8; OBJECT_BYTES],
+    kind: i16,
+    height: i16,
+    answer: u32,
+}
+
+/// Objects holding nothing, something, and a handle with its high bit set; fonts of a
+/// kind and height that are nought and that are not; answers with each half nought and
+/// not.
+fn object_cases() -> Vec<ObjectCase> {
+    const BEFORE: [[u8; OBJECT_BYTES]; 5] = [
+        [0; OBJECT_BYTES],
+        [0x5a; OBJECT_BYTES],
+        [0x34, 0x12, 0x78, 0x56],
+        [0, 0, 9, 0],
+        [0x01, 0x80, 0xff, 0xff],
+    ];
+    const ASKED: [(i16, i16); 3] = [(0, 0), (3, 14), (-1, 0x7fff)];
+    const ANSWERS: [u32; 3] = [0, 0x000c_0123, 0xfff1_8001];
+
+    let mut cases = Vec::new();
+    for before in BEFORE {
+        for (kind, height) in ASKED {
+            for answer in ANSWERS {
+                cases.push(ObjectCase {
+                    before,
+                    kind,
+                    height,
+                    answer,
+                });
+            }
+        }
+    }
+    cases
+}
+
+/// Compares what `make_or_unmake` leaves in an object and has the system do with the
+/// original routine, for each case: the object's bytes go in and come out as `bytes_of`
+/// and `object_of` say.
+fn assert_object_matches<Object>(
+    routine: &str,
+    object_of: impl Fn(&[u8; OBJECT_BYTES]) -> Object,
+    bytes_of: impl Fn(&Object, &mut [u8; OBJECT_BYTES]),
+    make_or_unmake: impl Fn(&mut NotingSystem, &mut Object, &ObjectCase),
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in object_cases() {
+        oracle_input.extend(case.before);
+        oracle_input.extend(case.kind.to_le_bytes());
+        oracle_input.extend(case.height.to_le_bytes());
+        oracle_input.extend(case.answer.to_le_bytes());
+        let mut system = noting_system(case.answer);
+        let mut object = object_of(&case.before);
+        make_or_unmake(&mut system, &mut object, &case);
+        let mut after = case.before;
+        bytes_of(&object, &mut after);
+        ported_results.extend(after);
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+fn halves_of(bytes: &[u8; OBJECT_BYTES]) -> (i16, i16) {
+    (
+        i16::from_le_bytes([bytes[0], bytes[1]]),
+        i16::from_le_bytes([bytes[2], bytes[3]]),
+    )
+}
+
+fn put_halves(bytes: &mut [u8; OBJECT_BYTES], first: i16, second: i16) {
+    bytes[..2].copy_from_slice(&first.to_le_bytes());
+    bytes[2..].copy_from_slice(&second.to_le_bytes());
+}
+
+fn font_of(bytes: &[u8; OBJECT_BYTES]) -> Font {
+    let (handle, height) = halves_of(bytes);
+    Font { handle, height }
+}
+
+fn font_bytes(font: &Font, bytes: &mut [u8; OBJECT_BYTES]) {
+    put_halves(bytes, font.handle, font.height);
+}
+
+fn cursor_of(bytes: &[u8; OBJECT_BYTES]) -> Cursor {
+    let (handle, id) = halves_of(bytes);
+    Cursor { handle, id }
+}
+
+fn cursor_bytes(cursor: &Cursor, bytes: &mut [u8; OBJECT_BYTES]) {
+    put_halves(bytes, cursor.handle, cursor.id);
+}
+
+fn menu_of(bytes: &[u8; OBJECT_BYTES]) -> Menu {
+    Menu {
+        handle: halves_of(bytes).0,
+    }
+}
+
+fn menu_bytes(menu: &Menu, bytes: &mut [u8; OBJECT_BYTES]) {
+    bytes[..2].copy_from_slice(&menu.handle.to_le_bytes());
+}
+
+#[test]
+fn each_font_object_is_made_and_let_go_of_as_in_the_original() {
+    assert_object_matches("Font_ctor_1008_d478", font_of, font_bytes, |_, font, _| {
+        font_ctor_1008_d478(font)
+    });
+    assert_object_matches(
+        "Font_ctor_1008_d9c4",
+        font_of,
+        font_bytes,
+        |system, font, case| font_ctor_1008_d9c4(system, font, case.kind, case.height),
+    );
+    assert_object_matches(
+        "Font_dtor_1008_d4b5",
+        font_of,
+        font_bytes,
+        |system, font, _| font_dtor_1008_d4b5(system, font),
+    );
+}
+
+#[test]
+fn each_pointer_object_is_made_and_let_go_of_as_in_the_original() {
+    assert_object_matches(
+        "CursorClass_ctor",
+        cursor_of,
+        cursor_bytes,
+        |_, cursor, _| cursor_class_ctor(cursor),
+    );
+    assert_object_matches(
+        "CursorClass_dtor",
+        cursor_of,
+        cursor_bytes,
+        |system, cursor, _| cursor_class_dtor(system, cursor),
+    );
+}
+
+#[test]
+fn each_menu_object_is_made_and_let_go_of_as_in_the_original() {
+    assert_object_matches("MenuClass_ctor", menu_of, menu_bytes, |_, menu, _| {
+        menu_class_ctor(menu)
+    });
+    assert_object_matches("MenuClass_dtor", menu_of, menu_bytes, |system, menu, _| {
+        menu_class_dtor(system, menu)
+    });
 }
 
 /// Three colours that differ, one of more than a byte; each thing asked for, alone,

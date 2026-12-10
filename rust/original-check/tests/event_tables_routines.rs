@@ -191,16 +191,26 @@ fn each_setter_matches_the_original() {
     }
 }
 
+fn assert_tables_left_as_the_original(routine: &str, change: Clearing) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for mut table in tables() {
+        extend_with_table(&mut oracle_input, &table);
+        change(&mut table);
+        extend_with_table(&mut ported_results, &table);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
 #[test]
 fn each_clearing_matches_the_original() {
     for (routine, clear) in CLEARINGS {
-        let mut oracle_input = Vec::new();
-        let mut ported_results = Vec::new();
-        for mut table in tables() {
-            extend_with_table(&mut oracle_input, &table);
-            clear(&mut table);
-            extend_with_table(&mut ported_results, &table);
-        }
-        assert_matches_original(routine, &oracle_input, &ported_results);
+        assert_tables_left_as_the_original(routine, clear);
     }
+}
+
+#[test]
+fn an_event_table_is_made_and_let_go_of_as_in_the_original() {
+    assert_tables_left_as_the_original("EventTable_ctor_1008_e46f", event_table_ctor_1008_e46f);
+    assert_tables_left_as_the_original("EventTable_dtor_1008_e4b1", event_table_dtor_1008_e4b1);
 }

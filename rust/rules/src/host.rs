@@ -89,6 +89,16 @@ pub trait WindowSystem {
     /// original.
     fn text_length(&mut self, font: i16, text: &[u8]) -> i16;
     fn line_height(&mut self, font: i16) -> i16;
+    /// Makes a font of one of the game's kinds at a height, and gives its handle.
+    fn type_font(&mut self, kind: i16, height: i16) -> i16;
+    /// How tall the letters of a font are.
+    fn text_height(&mut self, font: i16) -> i16;
+    /// Lets go of a font the system made.
+    fn release_font(&mut self, font: i16);
+    /// Lets go of a mouse pointer the system made.
+    fn destroy_cursor(&mut self, cursor: i16);
+    /// Lets go of a menu the system made.
+    fn destroy_menu(&mut self, menu: i16);
     fn desktop_size(&mut self) -> Rect;
     /// Not nought while the left mouse button is held down.
     fn is_left_button_down(&mut self) -> i16;

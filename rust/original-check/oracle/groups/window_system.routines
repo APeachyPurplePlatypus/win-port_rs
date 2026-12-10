@@ -310,6 +310,7 @@ listbox_get_text_1050_8d5d
 obj_forward_and_count
 ctl_sel_text
 win_hide_1050_6e73
+hide_owner_window
 PediaWin_OnOKClick
 GRPort_Init_wh_1008_d6e7
 GRPort_Init_wh_1010_ee8c
