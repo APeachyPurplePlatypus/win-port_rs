@@ -79,6 +79,7 @@ pub mod line_reading;
 pub mod list_window;
 pub mod make_list;
 pub mod map;
+pub mod map_colonies;
 pub mod map_file;
 pub mod map_making;
 pub mod map_pictures;

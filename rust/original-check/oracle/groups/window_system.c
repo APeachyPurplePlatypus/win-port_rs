@@ -5549,6 +5549,102 @@ static void draw_FortDraw(void)
 }
 static void run_FortDraw_cases(void) { run_drawn_cases(draw_FortDraw); }
 
+/* DrawColonies and DrawColoniesRegion
+ * Each case is followed by COLONY_SLOTS colonies, each its column, row, owner, status,
+ * population, fortification bits and the population seen by the four powers, a byte each;
+ * then the sites of a map COLONY_MAP_COLUMNS wide and COLONY_MAP_ROWS high. Colonies are
+ * named by their slot.
+ * numbers: how many colonies there are; the first column and row of the part of the map
+ *          drawn, and its columns and rows; the map window's zoom
+ * more:    the first and last column and the first and last row the main window shows;
+ *          the width and height of a square; the view nation; whether the whole map is
+ *          shown; the map's zoom; the text colour
+ * answer:  the populations seen, each byte weighted by its place, summed */
+#define COLONY_SLOTS 6
+#define COLONY_SLOT_BYTES 10
+#define COLONY_MAP_COLUMNS 6
+#define COLONY_MAP_ROWS 6
+static const char *const SLOT_NAMES[COLONY_SLOTS] = {
+    "Jamestown", "Plymouth", "Boston", "Saint Augustine de Flor", "", "Quebec",
+};
+
+static struct {
+    unsigned char colonies[COLONY_SLOTS][COLONY_SLOT_BYTES];
+    unsigned char sites[COLONY_MAP_COLUMNS * COLONY_MAP_ROWS];
+} colonies_given;
+
+extern void DrawColonies(GRPort *port);
+extern void DrawColoniesRegion(int x0, int y0, int w, int h);
+
+static void set_up_drawn_colonies(void)
+{
+    int slot;
+
+    read_exactly(&colonies_given, sizeof colonies_given);
+    for (slot = 0; slot < COLONY_SLOTS; slot++) {
+        Colony *colony = &g_colonies[slot];
+        const unsigned char *given_slot = colonies_given.colonies[slot];
+
+        __builtin_memset(colony, 0, sizeof *colony);
+        __builtin_strcpy(colony->name, SLOT_NAMES[slot]);
+        colony->x = given_slot[0];
+        colony->y = given_slot[1];
+        colony->nation = given_slot[2];
+        colony->status = given_slot[3];
+        colony->pop = (signed char)given_slot[4];
+        colony->flags[0] = (signed char)given_slot[5];
+        __builtin_memcpy(colony->hist_pop, given_slot + 6, 4);
+    }
+    g_map_size.w = COLONY_MAP_COLUMNS;
+    g_map_size.h = COLONY_MAP_ROWS;
+    g_plane3 = colonies_given.sites;
+    g_game.colony_count = drawn.numbers[0];
+    g_map_window.zoom = drawn.numbers[5];
+    g_view_x0 = drawn.more[0];
+    g_view_x1 = drawn.more[1];
+    g_view_y0 = drawn.more[2];
+    g_view_y1 = drawn.more[3];
+    g_tile_w = drawn.more[4];
+    g_tile_h = drawn.more[5];
+    g_game.view_nation = drawn.more[6];
+    g_game.reveal_all = drawn.more[7];
+    g_game.game_flags = 0;
+    g_game.player_nation = 0;
+    g_game.mother_country_idx = 0;
+    g_zoom = drawn.more[8];
+    g_text_colour = (unsigned char)drawn.more[9];
+    __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+    g_map_port.win = (void *)MAP_PORT_SURFACE;
+}
+
+static i16 weighted_populations_seen(void)
+{
+    unsigned short sum = 0;
+    int slot;
+    int nation;
+
+    for (slot = 0; slot < COLONY_SLOTS; slot++)
+        for (nation = 0; nation < 4; nation++)
+            sum += (unsigned char)g_colonies[slot].hist_pop[nation] * (slot * 4 + nation + 1);
+    return (i16)sum;
+}
+
+static void draw_DrawColonies(void)
+{
+    set_up_drawn_colonies();
+    DrawColonies((GRPort *)drawn_window);
+    drawn_result = weighted_populations_seen();
+}
+static void run_DrawColonies_cases(void) { run_drawn_cases(draw_DrawColonies); }
+
+static void draw_DrawColoniesRegion(void)
+{
+    set_up_drawn_colonies();
+    DrawColoniesRegion(drawn.numbers[1], drawn.numbers[2], drawn.numbers[3], drawn.numbers[4]);
+    drawn_result = weighted_populations_seen();
+}
+static void run_DrawColoniesRegion_cases(void) { run_drawn_cases(draw_DrawColoniesRegion); }
+
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
  * more: as ColChild_DrawTitleBar's
@@ -6468,6 +6564,8 @@ const struct oracle_runner window_system_runners[] = {
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },
     { "game_win_set_text_1010_e756", run_game_win_set_text_1010_e756_cases },
     { "game_win_set_text_1038_dffc", run_game_win_set_text_1038_dffc_cases },
+    { "DrawColonies", run_DrawColonies_cases },
+    { "DrawColoniesRegion", run_DrawColoniesRegion_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
