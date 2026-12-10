@@ -7,7 +7,8 @@ use crate::colony::{
 };
 use crate::colony_facts::colony_has_building;
 use crate::drawing::{Font, Port, Sprite};
-use crate::game::{Game, ICON_SPRITE_COUNT};
+use crate::drawn_icons::icon;
+use crate::game::Game;
 use crate::host::Drawing;
 use crate::record::{field_position, table_byte, table_byte_mut};
 use crate::text::{terminated_text, write_decimal, LONGEST_NUMBER_BYTES};
@@ -69,7 +70,7 @@ pub fn fort_draw(
     let owner = colony_byte(game, colony, NATION_OFFSET);
     let level = fortification_level(game, colony);
     drawing.copy_sprite_onto(
-        icon_sprite(game, FIRST_COLONY_PICTURE + level as i16),
+        icon(game, FIRST_COLONY_PICTURE + level as i16, ROUTINE),
         &mut picture,
     );
     let population = population_seen(game, colony, owner);
@@ -80,7 +81,7 @@ pub fn fort_draw(
         x
     };
     let (flag_across, flag_down) = FLAG_PLACES[level];
-    let flag = icon_sprite(game, flag_picture(game, owner));
+    let flag = icon(game, flag_picture(game, owner), ROUTINE);
     drawing.copy_sprite_onto_at(flag, &mut picture, flag_across, flag_down);
     drawing.set_sprite_scale(zoom, EIGHTHS);
     drawing.draw_sprite(&picture, port, across, y);
@@ -115,15 +116,6 @@ fn fortification_level(game: &Game, colony: i16) -> usize {
         .into_iter()
         .filter(|fortification| colony_has_building(game, colony, *fortification) != 0)
         .count()
-}
-
-fn icon_sprite(game: &Game, number: i16) -> &Sprite {
-    let picture = usize::try_from(number).ok();
-    picture
-        .and_then(|picture| game.icon_sprites.get(picture))
-        .unwrap_or_else(|| {
-            panic!("{ROUTINE} draws picture {number} of the {ICON_SPRITE_COUNT} icons")
-        })
 }
 
 /// The population the viewing nation knows the colony to have, noting one as seen where

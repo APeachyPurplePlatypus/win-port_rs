@@ -5549,6 +5549,96 @@ static void draw_FortDraw(void)
 }
 static void run_FortDraw_cases(void) { run_drawn_cases(draw_FortDraw); }
 
+/* A child window's caption is set over the title it had.
+ * numbers: as ColChild_DrawTitleBar's; which caption
+ * more: as ColChild_DrawTitleBar's
+ * answer: the window's title buffer, each byte weighted by its place, summed */
+static const char *const CAPTIONS[] = {
+    "", "Area Map", "Colony of Jamestown",
+    "A caption of 127 bytes, the most a child window keeps with the zero byte that ends it, "
+    "stands in for the longest the game sets.",
+};
+
+extern void win_set_caption_1048_d48b(ColChild *window, char *caption);
+extern void set_window_caption(ColChild *window, char *caption);
+extern void win_set_caption_1008_cf0f(char *window, char *caption);
+
+static i16 weighted_title(const ColChild *child)
+{
+    unsigned short sum = 0;
+    int place;
+
+    for (place = 0; place < (int)sizeof child->title; place++)
+        sum += (unsigned char)child->title[place] * (place + 1);
+    return (i16)sum;
+}
+
+#define CAPTION_RUNNER(routine, window_type)                                                  \
+    static void draw_##routine(void)                                                          \
+    {                                                                                         \
+        ColChild *child = (ColChild *)drawn_window;                                           \
+        int edge;                                                                             \
+                                                                                              \
+        ((GRPort *)drawn_window)->h = drawn.numbers[0];                                       \
+        child->tile_w = drawn.numbers[1];                                                     \
+        child->tile_h = drawn.numbers[2];                                                     \
+        __builtin_memset(child->title, 0, sizeof child->title);                               \
+        __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);                   \
+        for (edge = 0; edge < 4; edge++)                                                      \
+            given.desktop[edge] = drawn.more[edge];                                           \
+        given.pair[0] = drawn.more[4];                                                        \
+        given.pair[1] = drawn.more[5];                                                        \
+        number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);                      \
+        routine((window_type)drawn_window, (char *)CAPTIONS[drawn.numbers[4]]);               \
+        drawn_result = weighted_title(child);                                                 \
+    }                                                                                         \
+    static void run_##routine##_cases(void) { run_drawn_cases(draw_##routine); }
+
+CAPTION_RUNNER(win_set_caption_1048_d48b, ColChild *)
+CAPTION_RUNNER(set_window_caption, ColChild *)
+CAPTION_RUNNER(win_set_caption_1008_cf0f, char *)
+
+/* EuropeWin_DrawTransitUnit
+ * The unit drawn is set up as for PieceDraw; the window's client area is the case's inside.
+ * Then come: the ship's number in the rows; where the lane starts; how many quarter-size
+ * ships the rows hold; the gap between full-size ships; the outline colour; the power whose
+ * Europe the screen shows | the goods in the unit's first hold<<8; the left of every row
+ * picture's area, which can be past its right.
+ * answer: the ship's number in the rows after it is counted */
+struct transit_unit_case {
+    i16 ship_number;
+    i16 lane_x;
+    i16 quarter_size_ships;
+    i16 full_size_gap;
+    i16 outline;
+    i16 nation_and_goods;
+    i16 picture_left;
+};
+
+static void draw_EuropeWin_DrawTransitUnit(void)
+{
+    struct transit_unit_case transit;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    int ship_number;
+    int picture;
+
+    read_exactly(&transit, sizeof transit);
+    put_piece_case();
+    for (picture = 0; picture < ROW_PICTURES; picture++)
+        g_icon_sprites[picture].area.left = transit.picture_left;
+    g_units[0].cargo[0] = (unsigned char)high_byte(transit.nation_and_goods);
+    *shown_nation = low_byte(transit.nation_and_goods);
+    ship_number = transit.ship_number;
+    EuropeWin_DrawTransitUnit((void *)drawn_window, 0, transit.lane_x,
+                              transit.quarter_size_ships, transit.full_size_gap, &ship_number,
+                              transit.outline);
+    drawn_result = (i16)ship_number;
+}
+static void run_EuropeWin_DrawTransitUnit_cases(void)
+{
+    run_drawn_cases(draw_EuropeWin_DrawTransitUnit);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -6369,6 +6459,10 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },
+    { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
+    { "set_window_caption", run_set_window_caption_cases },
+    { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },
+    { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },

@@ -81,3 +81,6 @@ ColonyWin_DrawColonists
 ColChild_DrawTitleBar
 ColChild_DrawNonClient
 FortDraw
+win_set_caption_1048_d48b
+set_window_caption
+EuropeWin_DrawTransitUnit

@@ -360,3 +360,4 @@ map_draw_unit_marks
 InfoCargo
 PieceDraw
 PieceDraw_noport
+win_set_caption_1008_cf0f

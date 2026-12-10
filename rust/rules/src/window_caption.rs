@@ -1,0 +1,77 @@
+//! A child window's title, set in the system, kept in the window's own copy, and drawn on
+//! its title bar.
+
+use crate::drawing::Port;
+use crate::game::Game;
+use crate::host::{Drawing, WindowSystem};
+use crate::text::{append_text, TERMINATOR};
+use crate::title_bar::col_child_draw_title_bar;
+use crate::window_object::ChildWindow;
+use crate::window_ref::Screen;
+use crate::window_system::{
+    msset_win_title_of_1008_dbb3, msset_win_title_of_1058_c555, win_set_title,
+};
+
+/// How many bytes a child window keeps its title in, its end included.
+pub const CHILD_TITLE_BYTES: usize = 0x80;
+
+/// A child window, with the title it keeps.
+pub struct TitledWindow<'window> {
+    pub port: &'window Port,
+    pub screen: &'window Screen,
+    pub child: &'window ChildWindow,
+    pub title: &'window mut [u8; CHILD_TITLE_BYTES],
+}
+
+/// The original's `win_set_caption_1048_d48b`: gives a child window a new title, given
+/// without the zero byte that ends it in the original.
+pub fn win_set_caption_1048_d48b(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    caption: &[u8],
+) {
+    win_set_title(host, window.screen, caption);
+    keep_and_draw_title(game, host, window, caption, "win_set_caption_1048_d48b");
+}
+
+/// The original's `set_window_caption`: as `win_set_caption_1048_d48b` does.
+pub fn set_window_caption(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    caption: &[u8],
+) {
+    msset_win_title_of_1058_c555(host, window.screen, caption);
+    keep_and_draw_title(game, host, window, caption, "set_window_caption");
+}
+
+/// The original's `win_set_caption_1008_cf0f`: as `win_set_caption_1048_d48b` does.
+pub fn win_set_caption_1008_cf0f(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    caption: &[u8],
+) {
+    msset_win_title_of_1008_dbb3(host, window.screen, caption);
+    keep_and_draw_title(game, host, window, caption, "win_set_caption_1008_cf0f");
+}
+
+fn keep_and_draw_title(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    caption: &[u8],
+    routine: &str,
+) {
+    window.title[0] = TERMINATOR;
+    append_text(window.title, caption, routine);
+    col_child_draw_title_bar(
+        game,
+        host,
+        window.port,
+        window.screen,
+        window.child,
+        window.title,
+    );
+}
