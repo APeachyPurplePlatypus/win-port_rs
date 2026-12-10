@@ -72,6 +72,7 @@ use colonization_rules::popup_lists::{
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
     PICTURE_AREA, PICTURE_NEXT, PICTURE_PREVIOUS,
 };
+use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::screen_area::{Rect, ScreenBox};
@@ -9103,4 +9104,64 @@ fn a_popup_without_a_current_picture_is_refused() {
         ..highlighted_popup(&case)
     };
     redraw_sprite_square(&popup, &mut case.system());
+}
+
+const PORTRAIT_PICTURE: i16 = 0x900;
+/// Every number each kind of portrait tells apart, and some past them.
+const PORTRAIT_NUMBERS: [i16; 12] = [NO_PORTRAIT, 0, 1, 2, 3, 4, 5, 6, 8, 9, 0x7f, -2];
+
+fn portrait_case(dice: &mut Dice) -> DrawnCase {
+    let mut more = [0; 10];
+    more[0] = dice.pick(&[0, 1, 0x1c1, -0x81, 0x7fff]);
+    let often_none = |dice: &mut Dice| {
+        if dice.one_in(3) {
+            dice.pick(&PORTRAIT_NUMBERS)
+        } else {
+            NO_PORTRAIT
+        }
+    };
+    DrawnCase {
+        numbers: [
+            often_none(dice),
+            often_none(dice),
+            dice.pick(&PORTRAIT_NUMBERS),
+            dice.pick(&[0, 0x31, -0x20]),
+            dice.pick(&[0, 0x47, -5]),
+            dice.pick(&[0, 0x103, -1]),
+        ],
+        more,
+        ..DrawnCase::PLAIN
+    }
+}
+
+fn popup_with_portrait(case: &DrawnCase) -> Popup {
+    let [_, _, _, box_left, box_top, box_width] = case.numbers;
+    let mut portrait = [Sprite::EMPTY];
+    number_pictures(&mut portrait, PORTRAIT_PICTURE);
+    Popup {
+        window: Port {
+            window: WindowRef(case.window),
+            ..Port::default()
+        },
+        window_width: case.more[0],
+        box_left,
+        box_top,
+        box_width,
+        portrait: portrait[0],
+        ..Popup::default()
+    }
+}
+
+#[test]
+fn popup_draw_dude_matches_the_original() {
+    const CASES: usize = 2000;
+
+    let mut dice = Dice(0x5e);
+    let cases: Vec<DrawnCase> = (0..CASES).map(|_| portrait_case(&mut dice)).collect();
+    assert_drawn_as_the_original("Popup_DrawDude", &cases, |case, game, system| {
+        [game.popup_figure, game.popup_nation, game.popup_tribe] =
+            [case.numbers[0], case.numbers[1], case.numbers[2]];
+        popup_draw_dude(game, &popup_with_portrait(case), system);
+        NO_NUMBERS
+    });
 }

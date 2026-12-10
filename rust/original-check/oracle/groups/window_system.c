@@ -4163,6 +4163,35 @@ static void draw_DrawSpriteSquare(void)
 }
 static void run_DrawSpriteSquare_cases(void) { run_drawn_cases(draw_DrawSpriteSquare); }
 
+/* Popup_DrawDude
+ * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
+ * numbers: whose portrait it is, of the game's figures, the powers and the tribes; where
+ *          the box of text starts, across and down, and how wide it is
+ * more: how wide the window is */
+#define PORTRAIT_PICTURE 0x900
+
+extern void Popup_DrawDude(Popup *popup);
+extern int g_popup_dude;
+extern int g_popup_nation;
+extern int g_popup_tribe;
+
+static void draw_Popup_DrawDude(void)
+{
+    __builtin_memset(&popup, 0, sizeof popup);
+    highlighted_window.win = (void *)drawn.window;
+    popup.win = &highlighted_window;
+    number_pictures(&popup.portrait, 1, PORTRAIT_PICTURE);
+    g_popup_dude = drawn.numbers[0];
+    g_popup_nation = drawn.numbers[1];
+    g_popup_tribe = drawn.numbers[2];
+    popup.box_x = drawn.numbers[3];
+    popup.box_y = drawn.numbers[4];
+    popup.box_w = drawn.numbers[5];
+    popup.win_w = drawn.more[0];
+    Popup_DrawDude(&popup);
+}
+static void run_Popup_DrawDude_cases(void) { run_drawn_cases(draw_Popup_DrawDude); }
+
 static void draw_RedrawSpriteSquare(void)
 {
     set_up_highlighted_popup();
@@ -5226,6 +5255,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
+    { "Popup_DrawDude", run_Popup_DrawDude_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

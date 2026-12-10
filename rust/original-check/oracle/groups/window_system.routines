@@ -348,3 +348,4 @@ Sprite_InitStruct
 Popup_sprite
 RedrawSpriteSquare
 DrawSpriteSquare
+Popup_DrawDude

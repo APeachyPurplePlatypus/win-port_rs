@@ -2,7 +2,7 @@
 
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
 use crate::control::Control;
-use crate::drawing::{Font, Port};
+use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
 use crate::heap::Heap;
 use crate::host::WindowSystem;
@@ -63,6 +63,14 @@ pub struct Popup {
     pub draw_sprite: Handler,
     /// The popup's window, as a port to draw on.
     pub window: Port,
+    /// How wide the popup's window is.
+    pub window_width: i16,
+    /// Where in the window the popup's box of text starts, and how wide it is.
+    pub box_left: i16,
+    pub box_top: i16,
+    pub box_width: i16,
+    /// The picture of whoever the popup speaks for.
+    pub portrait: Sprite,
     /// Where the popup keeps parts of its window, such as what lies under the highlight.
     pub saved: Port,
     /// The regions that take clicks on the popup's pictures, in the pictures' order.

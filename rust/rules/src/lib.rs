@@ -105,6 +105,7 @@ pub mod placement_handlers;
 pub mod plane_buffer;
 pub mod popup;
 pub mod popup_lists;
+pub mod popup_portrait;
 pub mod port;
 pub mod port_setup;
 pub mod portrait_row;

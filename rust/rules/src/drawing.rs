@@ -54,7 +54,7 @@ pub struct Port {
 }
 
 /// A picture: the bounds it was cut from, and the area of it that is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sprite {
     pub bounds: Rect,
     pub area: Rect,
