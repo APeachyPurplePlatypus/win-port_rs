@@ -9287,7 +9287,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 229] = [
+const THUNKS: [(&str, Thunk); 230] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9628,6 +9628,11 @@ const THUNKS: [(&str, Thunk); 229] = [
     ("DialogWin_dtor_1008_e575", |system, objects, _| {
         let mut table = EventTable::EMPTY;
         dialog_win_dtor_1008_e575(system, &mut objects.screen, &mut table);
+        nothing()
+    }),
+    ("GameWin_dtor_1008_d965", |system, objects, _| {
+        let mut table = EventTable::EMPTY;
+        game_win_dtor_1008_d965(system, &mut objects.port, &mut objects.screen, &mut table);
         nothing()
     }),
     ("dialog_dispose_window_1020_af04", |system, objects, _| {

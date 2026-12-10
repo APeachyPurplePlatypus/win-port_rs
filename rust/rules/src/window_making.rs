@@ -5,7 +5,7 @@ use crate::event_table::{
     event_table_ctor_1008_e46f, event_table_dtor_1008_e4b1, EventTable, Handler,
 };
 use crate::far_pointer::FarPointer;
-use crate::host::WindowSystem;
+use crate::host::{Drawing, WindowSystem};
 use crate::port_making::grport_ctor;
 use crate::window_object::{DialogWindow, GameWindow};
 use crate::window_ref::{EventWindow, Screen, WindowRef};
@@ -103,4 +103,16 @@ pub fn game_win_ctor_1008_d8ee(
     grport_ctor(port);
     dialog_win_ctor_1008_e502(screen, table, events, dialog);
     game_window.relayout = Handler::NONE;
+}
+
+/// The original's `GameWin_dtor_1008_d965`: lets go of a game window object, closing its
+/// window, then of its drawing port.
+pub fn game_win_dtor_1008_d965(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &mut Port,
+    screen: &mut Screen,
+    table: &mut EventTable,
+) {
+    dialog_win_dtor_1008_e575(host, screen, table);
+    host.dispose_port(port);
 }

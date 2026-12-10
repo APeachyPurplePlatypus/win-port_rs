@@ -2616,19 +2616,16 @@ __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int firs
     return 1;
 }
 
-/* A drawing port of a routine's own comes to be, without size or surface, and ceases to
- * be, which is noted with the surface it has then. */
-__attribute__((weak)) void port_made(GRPort *port) __asm__("_ZN6GRPortC1Ev");
-__attribute__((weak)) void port_made(GRPort *port)
-{
-    __builtin_memset(port, 0, sizeof *port);
-}
-
+/* A drawing port ceases to be, which is noted with the surface it has then. (It comes to
+ * be through the original GRPort_ctor.) */
 __attribute__((weak)) void port_disposed(GRPort *port) __asm__("_ZN6GRPortD1Ev");
 __attribute__((weak)) void port_disposed(GRPort *port)
 {
     note_call(DISPOSE_PORT, port->win);
 }
+/* The same, as a part of a larger object ceasing to be. */
+extern void part_port_disposed(GRPort *port) __asm__("_ZN6GRPortD2Ev")
+    __attribute__((weak, alias("_ZN6GRPortD1Ev")));
 
 /* The system makes a button that shows pictures: noted with the two pictures and whether
  * to show it as the three numbers, with the corner as the left and top of the area and
@@ -6814,6 +6811,18 @@ static void run_DialogWin_dtor_1008_e575_cases(void)
         write_system_answer(0);
     }
 }
+/* GameWin_dtor_1008_d965: as a system case, on the game window, whose dialog window is
+ * the window object and is put back where the answer is written from. */
+extern void unmake_game_window(void *window) __asm__("_ZN7GameWinD1Ev");
+static void run_GameWin_dtor_1008_d965_cases(void)
+{
+    while (read_system_case()) {
+        *(DialogWin *)game_window.dialog = window_object;
+        unmake_game_window(&game_window);
+        window_object = *(DialogWin *)game_window.dialog;
+        write_system_answer(0);
+    }
+}
 
 /* Screen_ctor, EventWin_ctor_1008_d500, DialogWin_ctor_1008_e502: making the parts of a
  * dialog window object, every byte of which held the same byte before.
@@ -7349,6 +7358,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Screen_dtor", run_Screen_dtor_cases },
     { "EventWin_dtor_1008_d632", run_EventWin_dtor_1008_d632_cases },
     { "DialogWin_dtor_1008_e575", run_DialogWin_dtor_1008_e575_cases },
+    { "GameWin_dtor_1008_d965", run_GameWin_dtor_1008_d965_cases },
     { "Screen_ctor", run_Screen_ctor_cases },
     { "EventWin_ctor_1008_d500", run_EventWin_ctor_1008_d500_cases },
     { "DialogWin_ctor_1008_e502", run_DialogWin_ctor_1008_e502_cases },
