@@ -3967,6 +3967,87 @@ static void draw_map_draw_square(void)
 }
 static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
 
+/* Opening_DoMonsters, Opening_UnDoMonsters
+ * Each case is followed by MONSTER_EVENTS events of the opening's creatures (time, count and
+ * kind, 16-bit each) and its MONSTER_SLOTS slots (shown, a byte left as given, frame and
+ * count). The opening's port is the case's surface, and each table of its creatures'
+ * pictures is numbered from its own base.
+ * numbers: the step of the scroll.
+ * Written before what is drawn: the slots. */
+#define MONSTER_EVENTS 8
+#define MONSTER_SLOTS 7
+
+/* The opening screen's object as the game lays it out, with only the fields the two
+ * routines use named. Opening is a C++ class, so the C runner cannot name it. */
+#define OPENING_BYTES 0x1e88
+
+static struct {
+    char before_port1[0xc4];
+    GRPort port1;
+    char before_monster_events[0x54a - 0xea];
+    AnimEvent *monster_events;
+    char before_monster1[0x7cc - 0x54e];
+    Sprite monster1[0xd];
+    char before_monster2[0x102c - 0x96c];
+    Sprite monster2[0x10];
+    Sprite monster3[0xe];
+    Sprite monster4[0x16];
+    char ship_state0[0x17ac - 0x16ac];
+    Sprite timed_monster[8];
+    Sprite monster5[0xb];
+    Sprite monster6[0xd];
+    char before_monster_slots[0x1e4c - 0x1bac];
+    MonsterSlot monster_slots[MONSTER_SLOTS];
+    char before_scroll[0x1e78 - 0x1e76];
+    i16 scroll;
+    char after_scroll[OPENING_BYTES - 0x1e7a];
+} __attribute__((packed)) opening;
+
+_Static_assert(sizeof opening == OPENING_BYTES, "the opening is not the game's size");
+_Static_assert(__builtin_offsetof(__typeof__(opening), monster_slots) == 0x1e4c,
+               "the opening's monster slots are not where the game has them");
+
+extern void Opening_DoMonsters(void *opening);
+extern void Opening_UnDoMonsters(void *opening);
+
+static struct {
+    AnimEvent events[MONSTER_EVENTS];
+    MonsterSlot slots[MONSTER_SLOTS];
+} __attribute__((packed)) monsters;
+
+static void set_up_opening(void)
+{
+    read_exactly(&monsters, sizeof monsters);
+    __builtin_memset(&opening, 0, sizeof opening);
+    opening.port1.win = (void *)drawn.surface;
+    opening.monster_events = monsters.events;
+    __builtin_memcpy(opening.monster_slots, monsters.slots, sizeof monsters.slots);
+    opening.scroll = drawn.numbers[0];
+    number_pictures(opening.timed_monster, 8, 0x100);
+    number_pictures(opening.monster1, 0xd, 0x200);
+    number_pictures(opening.monster2, 0x10, 0x300);
+    number_pictures(opening.monster3, 0xe, 0x400);
+    number_pictures(opening.monster4, 0x16, 0x500);
+    number_pictures(opening.monster5, 0xb, 0x600);
+    number_pictures(opening.monster6, 0xd, 0x700);
+}
+
+static void draw_Opening_DoMonsters(void)
+{
+    set_up_opening();
+    Opening_DoMonsters(&opening);
+    write_exactly(opening.monster_slots, sizeof opening.monster_slots);
+}
+static void run_Opening_DoMonsters_cases(void) { run_drawn_cases(draw_Opening_DoMonsters); }
+
+static void draw_Opening_UnDoMonsters(void)
+{
+    set_up_opening();
+    Opening_UnDoMonsters(&opening);
+    write_exactly(opening.monster_slots, sizeof opening.monster_slots);
+}
+static void run_Opening_UnDoMonsters_cases(void) { run_drawn_cases(draw_Opening_UnDoMonsters); }
+
 /* ColonyWin_build_list_add
  * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
  * each building is named by the stored text of its number and each unit type by the one
@@ -5018,6 +5099,8 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_neighbor_sprite", run_draw_neighbor_sprite_cases },
     { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
     { "map_draw_square", run_map_draw_square_cases },
+    { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
+    { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

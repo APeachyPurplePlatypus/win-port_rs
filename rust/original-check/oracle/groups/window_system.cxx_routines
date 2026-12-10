@@ -69,3 +69,5 @@ ColonyWin_build_list_add
 map_draw_square
 Sprite_ctor
 Sprite_dtor
+Opening_DoMonsters
+Opening_UnDoMonsters
