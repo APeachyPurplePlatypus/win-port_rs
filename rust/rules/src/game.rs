@@ -46,6 +46,7 @@ use crate::nation_words::{
 };
 use crate::native_trade::VillagePrices;
 use crate::orders_menu::ORDER_COUNT;
+use crate::pedia_entries::PEDIA_WORD_COUNT;
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
 use crate::production_row::ProductionRow;
 use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
@@ -377,6 +378,10 @@ pub struct Game {
     pub tribe_region_strengths: [[u8; REGION_COUNT]; TRIBE_COUNT],
     /// The number of the stored text that names each kind of goods.
     pub goods_name_words: [i16; GOODS_NAME_WORD_COUNT],
+    /// How many of `pedia_words` name an article of the encyclopedia.
+    pub pedia_count: i16,
+    /// The stored text naming each of the encyclopedia's articles on the game's concepts.
+    pub pedia_words: [i16; PEDIA_WORD_COUNT],
     /// The options of the debug menu, one bit each.
     pub debug_options: i16,
     pub colony_mode: u8,
@@ -618,6 +623,8 @@ impl Game {
             tribe_populations: [0; TRIBE_COUNT],
             tribe_region_strengths: [[0; REGION_COUNT]; TRIBE_COUNT],
             goods_name_words: [0; GOODS_NAME_WORD_COUNT],
+            pedia_count: 0,
+            pedia_words: [0; PEDIA_WORD_COUNT],
             debug_options: 0,
             colony_mode: 0,
             panel_mode: 0,

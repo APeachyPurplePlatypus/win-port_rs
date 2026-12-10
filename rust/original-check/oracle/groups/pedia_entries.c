@@ -142,6 +142,15 @@ __attribute__((weak)) char *STRCPY(char *destination, char *source)
     return destination;
 }
 
+__attribute__((weak)) int STRCMP(const char *one, const char *other)
+{
+    while (*one != 0 && *one == *other) {
+        one++;
+        other++;
+    }
+    return (unsigned char)*one - (unsigned char)*other;
+}
+
 /* The run-time library's comparison ignoring case, as the C port's host gives it: letters
  * folded to small ones, bytes compared as unsigned. The cases leave out every difference
  * this choice would decide. */
@@ -200,7 +209,80 @@ static void run_PediaWin_SortEntries_cases(void)
     }
 }
 
+#define FILLED_GOODS 16
+#define FILLED_UNIT_TYPES 0x17
+#define FILLED_TERRAIN_KINDS 0x1d
+#define FILLED_SPECIALTIES 0x1c
+#define FILLED_BUILDINGS 0x2a
+#define FILLED_FATHERS 25
+#define FILLED_CONCEPTS 30
+#define STALE_NAME 0
+#define STALE_GROUP 9
+
+/* case:   POOL_BYTES bytes of stored texts; the number of texts, the group listed, the
+ *         wanted place, the chosen place before, how many concepts there are and how many
+ *         entries are listed before (16-bit each); the name of each goods, unit type, terrain kind, speciality, building,
+ *         founding father and concept the routine reads (16-bit each)
+ * answer: the count, the chosen place (16-bit each), the listed entries from the head
+ *         (16-bit each field), and the DISPLAY_NAME_BYTES bytes of the name kept last */
+static void run_PediaWin_FillStringList_cases(void)
+{
+    static PediaWin window;
+    static char pool[POOL_BYTES];
+    struct {
+        i16 text_count, group, wanted, chosen, concepts, stale_entries;
+        i16 goods[FILLED_GOODS];
+        i16 unit_types[FILLED_UNIT_TYPES];
+        i16 terrain_kinds[FILLED_TERRAIN_KINDS];
+        i16 specialties[FILLED_SPECIALTIES];
+        i16 buildings[FILLED_BUILDINGS];
+        i16 fathers[FILLED_FATHERS];
+        i16 concepts_named[FILLED_CONCEPTS];
+    } given;
+    const struct list_item *item;
+    int entry;
+
+    while (read_exactly(pool, sizeof pool) && read_exactly(&given, sizeof given)) {
+        g_text_pool.ptr = pool;
+        g_text_count = given.text_count;
+        g_str_null[0] = 0;
+        for (entry = 0; entry < DISPLAY_NAME_BYTES; entry++)
+            g_display_name_buf[entry] = 0;
+        for (entry = 0; entry < FILLED_GOODS; entry++)
+            g_goods_name_word[entry] = given.goods[entry];
+        for (entry = 0; entry < FILLED_UNIT_TYPES; entry++)
+            g_unit_types[entry].name = given.unit_types[entry];
+        for (entry = 0; entry < FILLED_TERRAIN_KINDS; entry++)
+            g_terrain_rows[entry].name = given.terrain_kinds[entry];
+        for (entry = 0; entry < FILLED_SPECIALTIES; entry++)
+            g_spec_recs[entry].name = given.specialties[entry];
+        for (entry = 0; entry < FILLED_BUILDINGS; entry++)
+            g_buildings[entry].name = given.buildings[entry];
+        for (entry = 0; entry < FILLED_FATHERS; entry++)
+            g_fathers[entry].name = given.fathers[entry];
+        for (entry = 0; entry < FILLED_CONCEPTS; entry++)
+            g_pedia_word[entry] = given.concepts_named[entry];
+        g_pedia_count = given.concepts;
+        construct_list((VList *)window.list);
+        window.kind = given.group;
+        window.wanted = given.wanted;
+        window.sel = given.chosen;
+        for (entry = 0; entry < given.stale_entries; entry++)
+            PediaWin_AddString(&window, STALE_NAME, STALE_GROUP, entry);
+        PediaWin_FillStringList(&window);
+        write_i16(window.count);
+        write_i16(window.sel);
+        item = (const struct list_item *)((const VList *)window.list)->first;
+        for (; item != 0; item = item->next)
+            write_exactly(item->value, sizeof(PediaEntry));
+        write_exactly(g_display_name_buf, DISPLAY_NAME_BYTES);
+        PediaWin_EmptyStringList(&window);
+        destroy_list((VList *)window.list);
+    }
+}
+
 const struct oracle_runner pedia_entries_runners[] = {
+    { "PediaWin_FillStringList", run_PediaWin_FillStringList_cases },
     { "PediaWin_SortEntries", run_PediaWin_SortEntries_cases },
     { "PediaEntries", run_entry_cases },
 };

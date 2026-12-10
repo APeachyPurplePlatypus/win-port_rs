@@ -66,6 +66,8 @@ use colonization_rules::opening_monsters::*;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
+use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
+use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
 use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
@@ -6121,6 +6123,65 @@ fn pedia_win_draw_title_matches_the_original() {
         pedia_win_draw_title(game, system, &case.port(), &case.frame(), &window);
         NO_NUMBERS
     });
+}
+
+/// Lists of none, one, an odd and an even number of entries, short of a page and over
+/// several; every page from before the first to past the last; names with and without the
+/// word for a forest after them.
+#[test]
+fn pedia_win_fill_list_area_matches_the_original() {
+    const ENTRY_COUNTS: [i16; 7] = [0, 1, 7, 16, 17, 30, 41];
+    const PAGES: [i16; 6] = [-1, 0, 1, 2, 3, 4];
+    const FIRST_NAMES: [i16; 2] = [0, 61];
+    const GROUPS: [i16; 2] = [0, 2];
+    const FOREST_WORD: i16 = 33;
+    const FOREST_FEATURE_WORD: usize = 0;
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for entry_count in ENTRY_COUNTS {
+            for page in PAGES {
+                for first_name in FIRST_NAMES {
+                    for group in GROUPS {
+                        cases.push(DrawnCase {
+                            numbers: [entry_count, page, first_name, group, FOREST_WORD, 0],
+                            ..window
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_FillListArea", &cases, |case, game, system| {
+        let [entry_count, page, first_name, group, forest_word, _] = case.numbers;
+        let mut entries = PediaEntries::new();
+        for entry in 0..entry_count {
+            let name = (entry * 7 + first_name) % STORED_TEXTS;
+            pedia_win_add_string(&mut entries, name, group, entry);
+        }
+        entries.page = page;
+        game.feature_words[FOREST_FEATURE_WORD] = forest_word;
+        pedia_win_fill_list_area(game, system, &case.port(), &case.frame(), &mut entries);
+        let name_length = game.display_name.iter().position(|&byte| byte == 0);
+        [
+            cursor_place(&entries),
+            name_length.expect("the name kept ends") as i16,
+        ]
+    });
+}
+
+fn cursor_place(entries: &PediaEntries) -> i16 {
+    let list = &entries.list;
+    let mut item = list.first;
+    let mut place = 0;
+    while let Some(item_ref) = item {
+        if list.cur == item {
+            return place;
+        }
+        place += 1;
+        item = list.item(item_ref).next;
+    }
+    -1
 }
 
 /// Three colours that differ, one of more than a byte; each thing asked for, alone,

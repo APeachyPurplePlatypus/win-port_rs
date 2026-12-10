@@ -2,11 +2,19 @@
 
 use std::cmp::Ordering;
 
+use crate::building::{self, Building};
+use crate::colonist::{self, Specialty};
+use crate::fathers::{self, Father, FATHER_COUNT};
 use crate::game::Game;
-use crate::named_lines::{pedia_win_pedia_name, PediaEntry};
+use crate::market::GOODS_KIND_COUNT;
+use crate::named_lines::{pedia_win_pedia_name, PediaEntry, DISPLAY_NAME_BYTES};
+use crate::record::{field_position, table_i16, Record};
+use crate::terrain::{self, TerrainFacts};
+use crate::text::{say_string, terminated_text};
+use crate::unit_type::{self, UnitType};
 use crate::vlist::{
-    vlist_add_1060_693c, vlist_ctor, vlist_dtor, vlist_head_1060_68db, vlist_next_1060_68fb,
-    vlist_remove, VList,
+    vlist_add_1060_693c, vlist_count, vlist_ctor, vlist_dtor, vlist_head_1060_68db,
+    vlist_next_1060_68fb, vlist_remove, VList,
 };
 
 /// Where the encyclopedia keeps one of its entries.
@@ -23,16 +31,38 @@ pub struct PediaEntries {
     pub chosen: i16,
     /// How many entries the window counts as listed.
     pub count: i16,
+    /// The place in its group of the entry to choose once the list is filled; -1 for none.
+    pub wanted: i16,
+    /// The page of the index shown, counted from 1.
+    pub page: i16,
+}
+
+/// The place `chosen` holds while no entry is chosen.
+pub const NONE_CHOSEN: i16 = -1;
+/// The place `wanted` holds while no entry is wanted.
+pub const NONE_WANTED: i16 = -1;
+/// The page the index opens on.
+pub const FIRST_PAGE: i16 = 1;
+/// How many words name the encyclopedia's articles on the game's concepts.
+pub const PEDIA_WORD_COUNT: usize = 30;
+
+impl Default for PediaEntries {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PediaEntries {
-    /// The encyclopedia's entries before any is listed.
-    pub fn new(chosen: i16, count: i16) -> Self {
+    /// The encyclopedia's entries before any is listed: none chosen and none wanted, on
+    /// the index's first page.
+    pub fn new() -> Self {
         Self {
             made: Vec::new(),
             list: linked_list_pedia_entry_ctor(),
-            chosen,
-            count,
+            chosen: NONE_CHOSEN,
+            count: 0,
+            wanted: NONE_WANTED,
+            page: FIRST_PAGE,
         }
     }
 
@@ -131,6 +161,126 @@ pub fn pedia_win_empty_string_list(entries: &mut PediaEntries) {
         vlist_remove(&mut entries.list);
     }
     entries.count = 0;
+}
+
+const GOODS_GROUP: i16 = 0;
+const UNIT_GROUP: i16 = 1;
+const TERRAIN_GROUP: i16 = 2;
+const SPECIALTY_GROUP: i16 = 3;
+const BUILDING_GROUP: i16 = 4;
+const FATHER_GROUP: i16 = 5;
+const CONCEPT_GROUP: i16 = 6;
+
+const LISTED_UNIT_TYPES: i16 = 0x17;
+const LISTED_TERRAIN_KINDS: i16 = 0x1d;
+/// The terrain kinds that are not shown: the eight in the middle of the table.
+const UNLISTED_TERRAIN_KINDS: std::ops::Range<i16> = 0x10..0x18;
+const LISTED_SPECIALTIES: i16 = 0x1c;
+const UNLISTED_SPECIALTY: i16 = 0x12;
+const LISTED_BUILDINGS: i16 = 0x2a;
+const UNLISTED_BUILDINGS: [i16; 2] = [0x1e, 0x1f];
+
+/// The original's `PediaWin_FillStringList`: lists the entries of a group anew, sorted by
+/// name, and chooses the wanted entry where there is one.
+///
+/// Panics where the wanted entry is not in the list, which the original reads through a
+/// null pointer (B78).
+pub fn pedia_win_fill_string_list(game: &mut Game, entries: &mut PediaEntries, group: i16) {
+    pedia_win_empty_string_list(entries);
+    for (index, name) in names_of_group(game, group) {
+        pedia_win_add_string(entries, name, group, index);
+    }
+    entries.count = vlist_count(&mut entries.list);
+    pedia_win_sort_entries(game, entries);
+    if entries.wanted != NONE_WANTED {
+        choose_wanted_entry(entries);
+    }
+}
+
+/// Each entry of a group the encyclopedia lists: its place in the group and the stored
+/// text of its name.
+fn names_of_group(game: &Game, group: i16) -> Vec<(i16, i16)> {
+    const ROUTINE: &str = "PediaWin_FillStringList";
+
+    let named_in = |places: std::ops::Range<i16>, name_of: &dyn Fn(i16) -> i16| {
+        places
+            .map(|place| (place, name_of(place)))
+            .collect::<Vec<_>>()
+    };
+    match group {
+        GOODS_GROUP => named_in(0..GOODS_KIND_COUNT as i16, &|goods| {
+            game.goods_name_words[goods as usize]
+        }),
+        UNIT_GROUP => named_in(0..LISTED_UNIT_TYPES, &|kind| {
+            name_in::<UnitType>(&game.unit_types, kind, unit_type::NAME_OFFSET, ROUTINE)
+        }),
+        TERRAIN_GROUP => named_in(0..LISTED_TERRAIN_KINDS, &|kind| {
+            name_in::<TerrainFacts>(&game.terrain_facts, kind, terrain::NAME_OFFSET, ROUTINE)
+        })
+        .into_iter()
+        .filter(|(kind, _)| !UNLISTED_TERRAIN_KINDS.contains(kind))
+        .collect(),
+        SPECIALTY_GROUP => named_in(0..LISTED_SPECIALTIES, &|specialty| {
+            name_in::<Specialty>(&game.specialties, specialty, colonist::NAME_OFFSET, ROUTINE)
+        })
+        .into_iter()
+        .filter(|&(specialty, _)| specialty != UNLISTED_SPECIALTY)
+        .collect(),
+        BUILDING_GROUP => building_names(game, ROUTINE),
+        FATHER_GROUP => named_in(0..FATHER_COUNT as i16, &|father| {
+            name_in::<Father>(&game.fathers, father, fathers::NAME_OFFSET, ROUTINE)
+        }),
+        CONCEPT_GROUP => named_in(0..game.pedia_count.max(0), &|concept| {
+            *game.pedia_words.get(concept as usize).unwrap_or_else(|| {
+                panic!("{ROUTINE} reads word {concept} of a table that holds {PEDIA_WORD_COUNT}")
+            })
+        }),
+        _ => Vec::new(),
+    }
+}
+
+fn name_in<R: Record>(table: &[R], index: i16, name_offset: usize, routine: &str) -> i16 {
+    table_i16(table, field_position::<R>(index, name_offset), routine)
+}
+
+/// The buildings, each listed once for all the levels that show the same name as the one
+/// before it, less the two that are not shown.
+fn building_names(game: &Game, routine: &str) -> Vec<(i16, i16)> {
+    let mut listed = Vec::new();
+    let mut name_before = [0u8; DISPLAY_NAME_BYTES];
+    for building in 0..LISTED_BUILDINGS {
+        let name = name_in::<Building>(&game.buildings, building, building::NAME_OFFSET, routine);
+        let mut shown = [0u8; DISPLAY_NAME_BYTES];
+        say_string(&mut shown, &game.text_pool, name);
+        let is_the_name_before =
+            terminated_text(&shown, 0, routine) == terminated_text(&name_before, 0, routine);
+        if is_the_name_before || UNLISTED_BUILDINGS.contains(&building) {
+            continue;
+        }
+        listed.push((building, name));
+        name_before = shown;
+    }
+    listed
+}
+
+/// Chooses the first listed entry whose place in its group is the one wanted.
+fn choose_wanted_entry(entries: &mut PediaEntries) {
+    let mut place = 0;
+    loop {
+        let Some(entry) = pedia_win_entry(entries, place) else {
+            // BUG(1995) B78: the original reads the place of a null entry past the list's end.
+            panic!(
+                "PediaWin_FillStringList reads the entry past the end of the list for the \
+                 wanted place {}",
+                entries.wanted
+            );
+        };
+        if entries.entry(entry).index == entries.wanted {
+            entries.chosen = place;
+            return;
+        }
+        place += 1;
+    }
 }
 
 /// The original's `PediaWin_SortEntries`: puts the entries in the order of the names the

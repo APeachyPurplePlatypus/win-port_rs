@@ -1,11 +1,12 @@
-//! Checks the list of entries the encyclopedia shows, and its sorting, against the original.
+//! Checks the list of entries the encyclopedia shows, its filling and its sorting, against the
+//! original.
 
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
 use colonization_rules::pedia_entries::{
     linked_list_pedia_entry_ctor, linked_list_pedia_entry_dtor, pedia_win_add_string,
-    pedia_win_current_entry, pedia_win_empty_string_list, pedia_win_entry, pedia_win_sort_entries,
-    PediaEntries, PediaEntryRef,
+    pedia_win_current_entry, pedia_win_empty_string_list, pedia_win_entry,
+    pedia_win_fill_string_list, pedia_win_sort_entries, PediaEntries, PediaEntryRef,
 };
 use colonization_rules::text::TextPool;
 use original_check::assert_matches_original;
@@ -14,7 +15,6 @@ const ENTRY_STEPS: usize = 24;
 const WALKED_ENTRIES: usize = 32;
 const SCRIPTS: usize = 3_000;
 const NO_PLACE: i16 = -1;
-const NONE_CHOSEN: i16 = -1;
 /// Places and counts reach a little either side of the lists a script makes, which hold
 /// at most `ENTRY_STEPS` entries.
 const SMALLEST_PLACE: i16 = -3;
@@ -143,7 +143,7 @@ fn pedia_entries_match_the_original() {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     for _ in 0..SCRIPTS {
-        let mut entries = PediaEntries::new(NONE_CHOSEN, 0);
+        let mut entries = PediaEntries::new();
         for script_step in script(&mut dice) {
             put_number_into(&mut oracle_input, script_step.step as i16);
             for number in script_step.numbers {
@@ -207,7 +207,7 @@ fn sorted_entry(dice: &mut Dice) -> [i16; 3] {
 }
 
 fn sorted(game: &mut Game, listed: &[[i16; 3]]) -> PediaEntries {
-    let mut entries = PediaEntries::new(NONE_CHOSEN, 0);
+    let mut entries = PediaEntries::new();
     for &[name, category, index] in listed {
         pedia_win_add_string(&mut entries, name, category, index);
     }
@@ -288,9 +288,214 @@ fn a_name_differing_first_by_a_character_past_0x7f_is_refused() {
 #[should_panic(expected = "PediaWin_SortEntries counts 3 entries and lists 2")]
 fn a_count_above_the_entries_listed_is_refused() {
     let mut game = game_with_texts(b"a\0", 0);
-    let mut entries = PediaEntries::new(NONE_CHOSEN, 0);
+    let mut entries = PediaEntries::new();
     pedia_win_add_string(&mut entries, 0, 0, 0);
     pedia_win_add_string(&mut entries, 0, 0, 0);
     entries.count = 3;
     pedia_win_sort_entries(&mut game, &mut entries);
+}
+
+const FILL_CASES: usize = 2_000;
+const FILLED_GOODS: usize = 16;
+const FILLED_UNIT_TYPES: usize = 0x17;
+const FILLED_TERRAIN_KINDS: usize = 0x1d;
+const FILLED_SPECIALTIES: usize = 0x1c;
+const FILLED_BUILDINGS: usize = 0x2a;
+const FILLED_FATHERS: usize = 25;
+const FILLED_CONCEPTS: usize = 30;
+/// The groups of entries, and one on each side of them, which lists nothing.
+const SMALLEST_GROUP: i16 = -1;
+const GROUP_SPREAD: u32 = 9;
+const NO_ENTRY_WANTED: i16 = -1;
+
+/// The names of every table the encyclopedia lists, in the order the oracle reads them.
+struct GroupNames {
+    goods: [i16; FILLED_GOODS],
+    unit_types: [i16; FILLED_UNIT_TYPES],
+    terrain_kinds: [i16; FILLED_TERRAIN_KINDS],
+    specialties: [i16; FILLED_SPECIALTIES],
+    buildings: [i16; FILLED_BUILDINGS],
+    fathers: [i16; FILLED_FATHERS],
+    concepts: [i16; FILLED_CONCEPTS],
+}
+
+impl GroupNames {
+    /// Names drawn from the stored texts; a third of the buildings show the name of the one
+    /// before them, as the levels of one building do.
+    fn drawn(dice: &mut Dice) -> Self {
+        let mut text = || dice.roll(STORED_TEXTS as u32) as i16;
+        let goods = std::array::from_fn(|_| text());
+        let unit_types = std::array::from_fn(|_| text());
+        let terrain_kinds = std::array::from_fn(|_| text());
+        let specialties = std::array::from_fn(|_| text());
+        let fathers = std::array::from_fn(|_| text());
+        let concepts = std::array::from_fn(|_| text());
+        let mut buildings = [0; FILLED_BUILDINGS];
+        for building in 0..FILLED_BUILDINGS {
+            let repeats_the_one_before = building > 0 && dice.roll(3) == 0;
+            buildings[building] = if repeats_the_one_before {
+                buildings[building - 1]
+            } else {
+                dice.roll(STORED_TEXTS as u32) as i16
+            };
+        }
+        Self {
+            goods,
+            unit_types,
+            terrain_kinds,
+            specialties,
+            buildings,
+            fathers,
+            concepts,
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = i16> + '_ {
+        self.goods
+            .iter()
+            .chain(&self.unit_types)
+            .chain(&self.terrain_kinds)
+            .chain(&self.specialties)
+            .chain(&self.buildings)
+            .chain(&self.fathers)
+            .chain(&self.concepts)
+            .copied()
+    }
+
+    fn put_into(&self, game: &mut Game) {
+        game.goods_name_words[..FILLED_GOODS].copy_from_slice(&self.goods);
+        let name_bytes = |name: &i16| name.to_le_bytes();
+        for (record, name) in game.unit_types.iter_mut().zip(&self.unit_types) {
+            record.0[..2].copy_from_slice(&name_bytes(name));
+        }
+        for (record, name) in game.terrain_facts.iter_mut().zip(&self.terrain_kinds) {
+            record.0[..2].copy_from_slice(&name_bytes(name));
+        }
+        for (record, name) in game.specialties.iter_mut().zip(&self.specialties) {
+            record.0[..2].copy_from_slice(&name_bytes(name));
+        }
+        for (record, name) in game.buildings.iter_mut().zip(&self.buildings) {
+            record.0[..2].copy_from_slice(&name_bytes(name));
+        }
+        for (record, name) in game.fathers.iter_mut().zip(&self.fathers) {
+            record.0[..2].copy_from_slice(&name_bytes(name));
+        }
+        game.pedia_words = self.concepts;
+    }
+}
+
+fn filled(
+    game: &mut Game,
+    group: i16,
+    wanted: i16,
+    chosen: i16,
+    stale_entries: i16,
+) -> PediaEntries {
+    let mut entries = PediaEntries::new();
+    for place in 0..stale_entries {
+        pedia_win_add_string(&mut entries, STALE_NAME, STALE_GROUP, place);
+    }
+    entries.wanted = wanted;
+    entries.chosen = chosen;
+    pedia_win_fill_string_list(game, &mut entries, group);
+    entries
+}
+
+fn put_listed_entries_into(results: &mut Vec<u8>, entries: &PediaEntries) {
+    let mut entry = entries.list.first;
+    while let Some(item) = entry {
+        let held = entries.entry(
+            entries
+                .list
+                .item(item)
+                .value
+                .expect("each item holds an entry"),
+        );
+        for number in [held.name, held.category, held.index] {
+            put_number_into(results, number);
+        }
+        entry = entries.list.item(item).next;
+    }
+}
+
+/// No entry wanted a quarter of the time; otherwise the place of an entry the group lists.
+fn wanted_entry(dice: &mut Dice, game: &Game, group: i16) -> i16 {
+    let listed = filled(
+        &mut game.clone(),
+        group,
+        NO_ENTRY_WANTED,
+        NONE_CHOSEN_BEFORE,
+        0,
+    );
+    if listed.count == 0 || dice.roll(4) == 0 {
+        return NO_ENTRY_WANTED;
+    }
+    let place = dice.roll(listed.count as u32) as i16;
+    let mut probe = listed;
+    let entry = pedia_win_entry(&mut probe, place).expect("a place below the count is listed");
+    probe.entry(entry).index
+}
+
+const NONE_CHOSEN_BEFORE: i16 = -1;
+/// Entries listed before the list is filled, which filling it lets go of.
+const STALE_NAME: i16 = 0;
+const STALE_GROUP: i16 = 9;
+const MOST_STALE_ENTRIES: u32 = 3;
+
+/// Every group and one on each side; all numbers of concepts and some past either end;
+/// buildings that repeat the name of the one before; an entry wanted or not; none to three
+/// entries listed before.
+///
+/// Left out: a wanted entry the group does not list, which the original reads through a
+/// null pointer and the port refuses (B78), and more concepts than the table holds, which
+/// the original reads past it and the port refuses.
+#[test]
+fn pedia_win_fill_string_list_matches_the_original() {
+    let mut dice = Dice(0xf111);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for _ in 0..FILL_CASES {
+        let pool = stored_texts(&mut dice);
+        let group = SMALLEST_GROUP + dice.roll(GROUP_SPREAD) as i16;
+        let concepts = dice.roll(FILLED_CONCEPTS as u32 + 3) as i16 - 2;
+        let chosen = dice.place();
+        let names = GroupNames::drawn(&mut dice);
+        let mut game = game_with_texts(&pool, 0);
+        names.put_into(&mut game);
+        game.pedia_count = concepts;
+        let wanted = wanted_entry(&mut dice, &game, group);
+        let stale_entries = dice.roll(MOST_STALE_ENTRIES + 1) as i16;
+
+        oracle_input.extend_from_slice(&pool);
+        for number in [STORED_TEXTS, group, wanted, chosen, concepts, stale_entries]
+            .into_iter()
+            .chain(names.all())
+        {
+            put_number_into(&mut oracle_input, number);
+        }
+
+        let entries = filled(&mut game, group, wanted, chosen, stale_entries);
+        put_number_into(&mut ported_results, entries.count);
+        put_number_into(&mut ported_results, entries.chosen);
+        put_listed_entries_into(&mut ported_results, &entries);
+        ported_results.extend_from_slice(&game.display_name);
+    }
+    assert_matches_original("PediaWin_FillStringList", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(
+    expected = "PediaWin_FillStringList reads the entry past the end of the list for the wanted place 99"
+)]
+fn a_wanted_entry_the_group_does_not_list_is_refused() {
+    let mut game = game_with_texts(b"a\0", 0);
+    filled(&mut game, 0, 99, NONE_CHOSEN_BEFORE, 0);
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_FillStringList reads word 30 of a table that holds 30")]
+fn more_concepts_than_the_table_holds_are_refused() {
+    let mut game = game_with_texts(b"a\0", 0);
+    game.pedia_count = 31;
+    filled(&mut game, 6, NO_ENTRY_WANTED, NONE_CHOSEN_BEFORE, 0);
 }
