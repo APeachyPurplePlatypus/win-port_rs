@@ -90,29 +90,37 @@ pub fn dialog_win_dtor_1008_e575(
     event_win_dtor_1008_d632(system, screen, table);
 }
 
+/// The parts of a game window object: its drawing port, then the parts of its dialog
+/// window, then its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameWindowParts {
+    pub port: Port,
+    pub screen: Screen,
+    pub table: EventTable,
+    pub events: EventWindow,
+    pub dialog: DialogWindow,
+    pub game: GameWindow,
+}
+
 /// The original's `GameWin_ctor_1008_d8ee`: a game window object with a drawing port of no
 /// size, no controls and no routine to lay it out.
-pub fn game_win_ctor_1008_d8ee(
-    port: &mut Port,
-    screen: &mut Screen,
-    table: &mut EventTable,
-    events: &mut EventWindow,
-    dialog: &mut DialogWindow,
-    game_window: &mut GameWindow,
-) {
-    grport_ctor(port);
-    dialog_win_ctor_1008_e502(screen, table, events, dialog);
-    game_window.relayout = Handler::NONE;
+pub fn game_win_ctor_1008_d8ee(window: &mut GameWindowParts) {
+    grport_ctor(&mut window.port);
+    dialog_win_ctor_1008_e502(
+        &mut window.screen,
+        &mut window.table,
+        &mut window.events,
+        &mut window.dialog,
+    );
+    window.game.relayout = Handler::NONE;
 }
 
 /// The original's `GameWin_dtor_1008_d965`: lets go of a game window object, closing its
 /// window, then of its drawing port.
 pub fn game_win_dtor_1008_d965(
     host: &mut (impl Drawing + WindowSystem),
-    port: &mut Port,
-    screen: &mut Screen,
-    table: &mut EventTable,
+    window: &mut GameWindowParts,
 ) {
-    dialog_win_dtor_1008_e575(host, screen, table);
-    host.dispose_port(port);
+    dialog_win_dtor_1008_e575(host, &mut window.screen, &mut window.table);
+    host.dispose_port(&mut window.port);
 }
