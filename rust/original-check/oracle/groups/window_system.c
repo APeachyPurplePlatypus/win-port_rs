@@ -5645,6 +5645,20 @@ static void draw_DrawColoniesRegion(void)
 }
 static void run_DrawColoniesRegion_cases(void) { run_drawn_cases(draw_DrawColoniesRegion); }
 
+/* draw_colonies_view: as DrawColoniesRegion, over the part of the map the main window shows,
+ * of numbers[3] columns and numbers[4] rows. */
+extern void draw_colonies_view(void);
+
+static void draw_draw_colonies_view(void)
+{
+    set_up_drawn_colonies();
+    g_view_w = drawn.numbers[3];
+    g_view_h = drawn.numbers[4];
+    draw_colonies_view();
+    drawn_result = weighted_populations_seen();
+}
+static void run_draw_colonies_view_cases(void) { run_drawn_cases(draw_draw_colonies_view); }
+
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
  * more: as ColChild_DrawTitleBar's
@@ -6694,6 +6708,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_DrawTitle", run_EuropeWin_DrawTitle_cases },
     { "ColonyWin_DrawTitle", run_ColonyWin_DrawTitle_cases },
     { "DrawColoniesRegion", run_DrawColoniesRegion_cases },
+    { "draw_colonies_view", run_draw_colonies_view_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },

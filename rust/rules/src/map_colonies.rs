@@ -107,3 +107,17 @@ fn place_on_port(view: &MapView, column: i16, row: i16) -> (i16, i16) {
         .wrapping_mul(view.square_height);
     (across, down)
 }
+
+/// The original's `draw_colonies_view`: draws the colonies in all of the part of the map
+/// the main window shows, as `draw_colonies_region` does.
+pub fn draw_colonies_view(game: &mut Game, drawing: &mut impl Drawing) {
+    let view = game.view;
+    draw_colonies_region(
+        game,
+        drawing,
+        view.first_column,
+        view.first_row,
+        view.columns,
+        view.rows,
+    );
+}

@@ -363,3 +363,4 @@ PieceDraw_noport
 win_set_caption_1008_cf0f
 DrawColonies
 DrawColoniesRegion
+draw_colonies_view

@@ -41,7 +41,7 @@ use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
-use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region};
+use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
@@ -11534,6 +11534,17 @@ fn draw_colonies_region_matches_the_original() {
         ([weighted_populations_seen(game), 0], Vec::new())
     };
     assert_drawn_with_more_as_the_original("DrawColoniesRegion", &colonies_cases(), draw);
+}
+
+#[test]
+fn draw_colonies_view_matches_the_original() {
+    let draw = |case: &ColoniesCase, game: &mut Game, system: &mut NotingSystem| {
+        set_up_drawn_colonies(case, game);
+        [game.view.columns, game.view.rows] = [case.drawn.numbers[3], case.drawn.numbers[4]];
+        draw_colonies_view(game, system);
+        ([weighted_populations_seen(game), 0], Vec::new())
+    };
+    assert_drawn_with_more_as_the_original("draw_colonies_view", &colonies_cases(), draw);
 }
 
 /// Matches `oracle/groups/window_system.c`.
