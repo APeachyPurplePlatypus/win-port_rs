@@ -269,6 +269,8 @@ pub trait Drawing {
     fn change_sprite_color(&mut self, sprite: &mut Sprite, from: u8, to: u8);
     /// Sets the point of a picture that lands on the place it is drawn at.
     fn set_hot_spot(&mut self, sprite: &mut Sprite, x: i16, y: i16);
+    /// The area of a drawing port that what is drawn on it is kept inside.
+    fn clip(&mut self, port: &Port) -> Rect;
 }
 
 /// The maker of the controls that the system draws and runs itself.
