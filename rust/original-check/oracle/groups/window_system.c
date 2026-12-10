@@ -3986,7 +3986,11 @@ static struct {
     GRPort port1;
     char before_monster_events[0x54a - 0xea];
     AnimEvent *monster_events;
-    char before_monster1[0x7cc - 0x54e];
+    i16 frame;
+    i16 state;
+    char before_skip[0x56a - 0x552];
+    char skip;
+    char before_monster1[0x7cc - 0x56b];
     Sprite monster1[0xd];
     char before_monster2[0x102c - 0x96c];
     Sprite monster2[0x10];
@@ -3998,7 +4002,8 @@ static struct {
     Sprite monster6[0xd];
     char before_monster_slots[0x1e4c - 0x1bac];
     MonsterSlot monster_slots[MONSTER_SLOTS];
-    char before_scroll[0x1e78 - 0x1e76];
+    char sequence_done;
+    char before_scroll;
     i16 scroll;
     char before_ship_sprite[0x1e7e - 0x1e7a];
     Sprite *ship_sprite;
@@ -4013,6 +4018,8 @@ _Static_assert(__builtin_offsetof(__typeof__(opening), monster_slots) == 0x1e4c,
                "the opening's monster slots are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
                "the opening's note of its tune is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), skip) == 0x56a,
+               "the opening's note of a skip is not where the game has it");
 
 extern void Opening_DoMonsters(void *opening);
 extern void Opening_UnDoMonsters(void *opening);
@@ -4075,7 +4082,7 @@ extern i16 last_track_played;
 
 static Sprite ship;
 
-static void draw_Opening_RefreshUpdatePort(void)
+static void set_up_refreshed_opening(void)
 {
     __builtin_memset(&opening, 0, sizeof opening);
     ((GRPort *)&opening)->win = (void *)drawn.window;
@@ -4091,15 +4098,51 @@ static void draw_Opening_RefreshUpdatePort(void)
     g_cd_wrong_disc = 0;
     tracks_played = 0;
     last_track_played = 0;
-    Opening_RefreshUpdatePort(&opening);
+}
+
+static void write_tracks_played(void)
+{
     write_i16(tracks_played);
     drawn_result = last_track_played;
     second_drawn_result = g_cd_is_game_disc;
+}
+
+static void draw_Opening_RefreshUpdatePort(void)
+{
+    set_up_refreshed_opening();
+    Opening_RefreshUpdatePort(&opening);
+    write_tracks_played();
 }
 static void run_Opening_RefreshUpdatePort_cases(void)
 {
     run_drawn_cases(draw_Opening_RefreshUpdatePort);
 }
+
+/* Opening_OpeningKeys, Opening_OpeningMouse
+ * As for Opening_RefreshUpdatePort, the opening being the game's.
+ * more: the opening's state
+ * answer: as for Opening_RefreshUpdatePort, with whether the opening is skipped and
+ *         whether it has ended written after how many tracks were played */
+extern void Opening_OpeningKeys(void);
+extern void Opening_OpeningMouse(void);
+__attribute__((weak)) void *g_opening;
+
+static void answer_the_opening(void (*answer)(void))
+{
+    set_up_refreshed_opening();
+    opening.state = drawn.more[0];
+    g_opening = &opening;
+    answer();
+    write_tracks_played();
+    write_exactly(&opening.skip, 1);
+    write_exactly(&opening.sequence_done, 1);
+}
+
+static void draw_Opening_OpeningKeys(void) { answer_the_opening(Opening_OpeningKeys); }
+static void run_Opening_OpeningKeys_cases(void) { run_drawn_cases(draw_Opening_OpeningKeys); }
+
+static void draw_Opening_OpeningMouse(void) { answer_the_opening(Opening_OpeningMouse); }
+static void run_Opening_OpeningMouse_cases(void) { run_drawn_cases(draw_Opening_OpeningMouse); }
 
 /* DrawSpriteSquare, RedrawSpriteSquare
  * The popup is current. It was drawn on the case's surface and its window is on the case's
@@ -4129,12 +4172,22 @@ __attribute__((weak)) void InflateRect(RECT *area, int across, int down)
     area->bottom += down;
 }
 
-static void set_up_highlighted_popup(void)
+/* The popup's regions and the colour of the game's text, from the case's more numbers. */
+static void set_up_popup_regions(void)
 {
     int region;
 
-    __builtin_memset(&popup, 0, sizeof popup);
     __builtin_memset(highlight_regions, 0, sizeof highlight_regions);
+    for (region = 0; region < HIGHLIGHT_REGIONS; region++)
+        highlight_regions[region].hwnd = drawn.more[region];
+    popup.regions = highlight_regions;
+    g_cur_dialog = &popup;
+    g_text_colour = (unsigned char)drawn.more[HIGHLIGHT_REGIONS];
+}
+
+static void set_up_highlighted_popup(void)
+{
+    __builtin_memset(&popup, 0, sizeof popup);
     __builtin_memset(&highlighted_picture, 0, sizeof highlighted_picture);
     popup.port.win = (void *)drawn.surface;
     highlighted_window.win = (void *)drawn.window;
@@ -4149,11 +4202,7 @@ static void set_up_highlighted_popup(void)
     if (drawn.numbers[5] & PICTURE_AFTER)
         highlighted_picture.next = &neighbouring_picture;
     popup.cur_sprite = (struct PopupSprite *)&highlighted_picture;
-    for (region = 0; region < HIGHLIGHT_REGIONS; region++)
-        highlight_regions[region].hwnd = drawn.more[region];
-    popup.regions = highlight_regions;
-    g_cur_dialog = &popup;
-    g_text_colour = (unsigned char)drawn.more[HIGHLIGHT_REGIONS];
+    set_up_popup_regions();
 }
 
 static void draw_DrawSpriteSquare(void)
@@ -4162,6 +4211,179 @@ static void draw_DrawSpriteSquare(void)
     DrawSpriteSquare();
 }
 static void run_DrawSpriteSquare_cases(void) { run_drawn_cases(draw_DrawSpriteSquare); }
+
+/* key_click
+ * The popup's window is the window drawn on, its port's bounds the port's width across and
+ * KEYED_WINDOW_HEIGHT down; its modal loop runs, and MODAL_WINDOW is the modal window. Its saved port is on SAVED_SURFACE. It has as many pictures as the case
+ * says, linked as Popup_sprite links them, picture k with the id KEYED_PICTURE_IDS[k] and
+ * an area KEYED_PICTURE_SPACING across from the one before.
+ * numbers: the popup's answer; the key; how many pictures; which is current; how many
+ *          items the popup has; how far across the first picture's area starts
+ * more: as for DrawSpriteSquare
+ * answer: the popup's answer and which picture is current, -1 for none; before them, the
+ *         popup's flags, whether its loop runs (16-bit each) and the modal window (32-bit) */
+#define KEYED_PICTURES 5
+#define KEYED_PICTURE_SPACING 0x20
+#define KEYED_PICTURE_TOP 5
+#define KEYED_PICTURE_SIZE 0x18
+#define SAVED_SURFACE 0x5afe
+#define MODAL_WINDOW 0x4d2
+#define KEYED_WINDOW_HEIGHT 0x1e0
+
+extern void key_click(int key);
+
+static struct oracle_picture keyed_pictures[KEYED_PICTURES];
+static const i16 keyed_picture_ids[KEYED_PICTURES] = {3, 1, 5, 2, 4};
+
+static void set_up_keyed_pictures(int count, int current, int first_left)
+{
+    int k;
+
+    __builtin_memset(keyed_pictures, 0, sizeof keyed_pictures);
+    for (k = 0; k < count; k++) {
+        struct oracle_picture *picture = &keyed_pictures[k];
+
+        picture->id = keyed_picture_ids[k];
+        picture->area.left = first_left + k * KEYED_PICTURE_SPACING;
+        picture->area.top = KEYED_PICTURE_TOP;
+        picture->area.right = picture->area.left + KEYED_PICTURE_SIZE;
+        picture->area.bottom = KEYED_PICTURE_TOP + KEYED_PICTURE_SIZE;
+        picture->next = k + 1 < count ? &keyed_pictures[k + 1] : 0;
+        picture->previous = k > 0 ? &keyed_pictures[k - 1] : &keyed_pictures[count - 1];
+    }
+    if (count > 0) {
+        popup.sprites = (struct PopupSprite *)&keyed_pictures[0];
+        popup.first_sprite = popup.sprites;
+        popup.cur_sprite = (struct PopupSprite *)&keyed_pictures[current];
+    }
+}
+
+static void draw_key_click(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    GRPort *port = (GRPort *)drawn_window;
+    struct oracle_picture *current;
+    far_ref modal_window;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    SetRect(&port->bounds, 0, 0, drawn.port_width, KEYED_WINDOW_HEIGHT);
+    popup.win = drawn_window;
+    popup.port.win = (void *)SAVED_SURFACE;
+    popup.result = drawn.numbers[0];
+    popup.n_items = drawn.numbers[4];
+    window->running = 1;
+    g_modal_win = (EventWin *)MODAL_WINDOW;
+    set_up_keyed_pictures(drawn.numbers[2], drawn.numbers[3], drawn.numbers[5]);
+    set_up_popup_regions();
+    key_click(drawn.numbers[1]);
+    current = (struct oracle_picture *)popup.cur_sprite;
+    modal_window = (far_ref)g_modal_win;
+    write_i16(popup.flags);
+    write_i16(window->running);
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.result;
+    second_drawn_result = current != 0 ? (i16)(current - keyed_pictures) : -1;
+}
+static void run_key_click_cases(void) { run_drawn_cases(draw_key_click); }
+
+/* radio_double_click
+ * The popup's window is the window drawn on, its modal loop runs, and MODAL_WINDOW is the
+ * modal window. Its items are linked in turn, item k with the id CLICKED_ITEM_IDS[k].
+ * numbers: how many items; the position clicked; whether the popup is current; its answer
+ * answer: the popup's answer and flags; before them, whether its loop runs (16-bit) and the
+ *         modal window (32-bit) */
+#define CLICKED_ITEMS 5
+
+extern void radio_double_click(int unused, int position);
+
+static PopupItem clicked_items[CLICKED_ITEMS];
+static const i16 clicked_item_ids[CLICKED_ITEMS] = {7, -1, 0, 0x7fff, 2};
+
+static void draw_radio_double_click(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    int count = drawn.numbers[0];
+    far_ref modal_window;
+    int k;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    __builtin_memset(clicked_items, 0, sizeof clicked_items);
+    for (k = 0; k < count; k++) {
+        clicked_items[k].id = clicked_item_ids[k];
+        clicked_items[k].next = k + 1 < count ? &clicked_items[k + 1] : 0;
+    }
+    popup.items = count > 0 ? (struct PopupItem *)&clicked_items[0] : 0;
+    popup.win = drawn_window;
+    popup.result = drawn.numbers[3];
+    window->running = 1;
+    g_modal_win = (EventWin *)MODAL_WINDOW;
+    g_cur_dialog = drawn.numbers[2] ? &popup : 0;
+    radio_double_click(0, drawn.numbers[1]);
+    modal_window = (far_ref)g_modal_win;
+    write_i16(window->running);
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.result;
+    second_drawn_result = popup.flags;
+}
+static void run_radio_double_click_cases(void) { run_drawn_cases(draw_radio_double_click); }
+
+/* button_click
+ * As for radio_double_click, the popup's items being as many as it says it has, up to
+ * CLICKED_ITEMS, or UNCOUNTED_ITEMS where it says it has none; its radio buttons choose
+ * the case's item.
+ * numbers: the button's id; how many of its own buttons the popup has; how many pictures
+ *          and items it has; its flags; the item its radio buttons choose
+ * more: what each of its BUTTON_SLOTS own buttons does; whether the popup is current;
+ *       whether it has radio buttons; its answer; the other button it was answered with
+ * answer: the popup's answer and flags; before them, the other button it was answered
+ *         with, whether its loop runs (16-bit each) and the modal window (32-bit) */
+#define BUTTON_SLOTS 6
+#define UNCOUNTED_ITEMS 3
+
+extern void button_click(int id);
+
+static SRadioSet clicked_radios;
+
+static void draw_button_click(void)
+{
+    EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    int count = drawn.numbers[3] == 0               ? UNCOUNTED_ITEMS
+                : drawn.numbers[3] < CLICKED_ITEMS ? drawn.numbers[3]
+                                                   : CLICKED_ITEMS;
+    far_ref modal_window;
+    int k;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    __builtin_memset(clicked_items, 0, sizeof clicked_items);
+    for (k = 0; k < count; k++) {
+        clicked_items[k].id = clicked_item_ids[k];
+        clicked_items[k].next = k + 1 < count ? &clicked_items[k + 1] : 0;
+    }
+    popup.items = count > 0 ? (struct PopupItem *)&clicked_items[0] : 0;
+    popup.n_buttons = drawn.numbers[1];
+    popup.n_sprites = drawn.numbers[2];
+    popup.n_items = drawn.numbers[3];
+    popup.flags = drawn.numbers[4];
+    __builtin_memset(&clicked_radios, 0, sizeof clicked_radios);
+    clicked_radios.cur_item = drawn.numbers[5];
+    for (k = 0; k < BUTTON_SLOTS; k++)
+        popup.btn[k].cmd = drawn.more[k];
+    popup.radios = drawn.more[BUTTON_SLOTS + 1] ? &clicked_radios : 0;
+    popup.result = drawn.more[BUTTON_SLOTS + 2];
+    popup.extra_button = drawn.more[BUTTON_SLOTS + 3];
+    popup.win = drawn_window;
+    window->running = 1;
+    g_modal_win = (EventWin *)MODAL_WINDOW;
+    g_cur_dialog = drawn.more[BUTTON_SLOTS] ? &popup : 0;
+    button_click(drawn.numbers[0]);
+    modal_window = (far_ref)g_modal_win;
+    write_i16(popup.extra_button);
+    write_i16(window->running);
+    write_exactly(&modal_window, sizeof modal_window);
+    drawn_result = popup.result;
+    second_drawn_result = popup.flags;
+}
+static void run_button_click_cases(void) { run_drawn_cases(draw_button_click); }
 
 /* Popup_DrawDude
  * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
@@ -5279,8 +5501,13 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
+    { "Opening_OpeningKeys", run_Opening_OpeningKeys_cases },
+    { "Opening_OpeningMouse", run_Opening_OpeningMouse_cases },
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
+    { "key_click", run_key_click_cases },
+    { "radio_double_click", run_radio_double_click_cases },
+    { "button_click", run_button_click_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
     { "popup_done", run_popup_done_cases },
     { "PopGuy", run_PopGuy_cases },

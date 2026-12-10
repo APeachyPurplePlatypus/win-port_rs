@@ -58,19 +58,20 @@ use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
-use colonization_rules::picture_highlight::{draw_sprite_square, redraw_sprite_square};
+use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
-    popup_set_font, Popup, ANSWERED_FLAG,
+    popup_set_font, Popup, PopupWindow, ANSWERED_FLAG, BUTTON_SLOTS,
 };
+use colonization_rules::popup_clicks::{button_click, radio_double_click};
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
-    PICTURE_AREA, PICTURE_NEXT, PICTURE_PREVIOUS,
+    ITEM_ID, ITEM_NEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS,
 };
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
@@ -8656,6 +8657,9 @@ fn blank_opening() -> Opening {
         monster4: [Sprite::EMPTY; MONSTER4_FRAMES],
         monster5: [Sprite::EMPTY; MONSTER5_FRAMES],
         monster6: [Sprite::EMPTY; MONSTER6_FRAMES],
+        state: 0,
+        skip: 0,
+        sequence_done: 0,
         ship_sprite: None,
         ship_x: 0,
         ship_y: 0,
@@ -8960,17 +8964,68 @@ fn opening_refresh_update_port_matches_the_original() {
         "Opening_RefreshUpdatePort",
         &cases,
         |case, game, system| {
-            game.background_music_on = case.numbers[5];
-            game.is_game_disc_in_drive = true;
-            game.is_other_disc_in_drive = false;
+            set_up_the_disc(game, case);
             opening_refresh_update_port(game, &opening_to_refresh(case), system);
-            let (tracks_played, last_track) = take_tracks_played(system);
-            (
-                [last_track, i16::from(game.is_game_disc_in_drive)],
-                tracks_played.to_le_bytes().to_vec(),
-            )
+            answer_with_tracks_played(game, system)
         },
     );
+}
+
+/// The game's disc is in the drive and no other is; tunes are played as the case says.
+fn set_up_the_disc(game: &mut Game, case: &DrawnCase) {
+    game.background_music_on = case.numbers[5];
+    game.is_game_disc_in_drive = true;
+    game.is_other_disc_in_drive = false;
+}
+
+fn answer_with_tracks_played(game: &Game, system: &mut NotingSystem) -> ([i16; 2], Vec<u8>) {
+    let (tracks_played, last_track) = take_tracks_played(system);
+    (
+        [last_track, i16::from(game.is_game_disc_in_drive)],
+        tracks_played.to_le_bytes().to_vec(),
+    )
+}
+
+type OpeningAnswer = fn(&mut Game, &mut Opening, &mut NotingSystem);
+
+const OPENING_STATES: [i16; 7] = [NOT_STARTED, 0, 1, 2, 3, LAST_SCENE, 5];
+
+fn assert_opening_answered_as_the_original(routine: &str, answer: OpeningAnswer) {
+    const CASES: usize = 700;
+
+    let mut dice = Dice(routine.len() as u32);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|number| {
+            let mut case = refresh_case(&mut dice, number);
+            case.more[0] = OPENING_STATES[number % OPENING_STATES.len()];
+            case
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+        set_up_the_disc(game, case);
+        let mut opening = Opening {
+            state: case.more[0],
+            ..opening_to_refresh(case)
+        };
+        answer(game, &mut opening, system);
+        let (numbers, mut more) = answer_with_tracks_played(game, system);
+        more.extend([opening.skip as u8, opening.sequence_done as u8]);
+        (numbers, more)
+    });
+}
+
+#[test]
+fn opening_opening_keys_matches_the_original() {
+    assert_opening_answered_as_the_original("Opening_OpeningKeys", |game, opening, system| {
+        opening_opening_keys(game, opening, system)
+    });
+}
+
+#[test]
+fn opening_opening_mouse_matches_the_original() {
+    assert_opening_answered_as_the_original("Opening_OpeningMouse", |game, opening, system| {
+        opening_opening_mouse(game, opening, system)
+    });
 }
 
 const HIGHLIGHT_REGIONS: usize = 8;
@@ -9041,9 +9096,12 @@ fn highlighted_popup(case: &DrawnCase) -> Popup {
             window: WindowRef(case.surface),
             ..Port::default()
         },
-        window: Port {
-            window: WindowRef(case.window),
-            ..Port::default()
+        window: PopupWindow {
+            port: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            ..PopupWindow::default()
         },
         regions: case.more[..HIGHLIGHT_REGIONS]
             .iter()
@@ -9139,9 +9197,12 @@ fn popup_with_portrait(case: &DrawnCase) -> Popup {
     let mut portrait = [Sprite::EMPTY];
     number_pictures(&mut portrait, PORTRAIT_PICTURE);
     Popup {
-        window: Port {
-            window: WindowRef(case.window),
-            ..Port::default()
+        window: PopupWindow {
+            port: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            ..PopupWindow::default()
         },
         window_width: case.more[0],
         box_left,
@@ -9187,15 +9248,314 @@ fn popup_done_matches_the_original() {
             flags,
             ..Popup::default()
         };
-        let mut window = EventWindow {
-            running,
-            ..EventWindow::default()
-        };
+        popup.window.events.running = running;
         game.modal_window = WindowRef(modal_window as u16 as u32);
-        popup_done(game, &mut popup, &mut window);
+        popup_done(game, &mut popup);
         (
-            [popup.flags, window.running],
+            [popup.flags, popup.window.events.running],
             game.modal_window.0.to_le_bytes().to_vec(),
         )
     });
+}
+
+const KEYED_PICTURE_IDS: [i16; 5] = [3, 1, 5, 2, 4];
+const KEYED_PICTURE_SPACING: i16 = 0x20;
+const KEYED_PICTURE_TOP: i16 = 5;
+const KEYED_PICTURE_SIZE: i16 = 0x18;
+const FIRST_KEYED_PICTURE: usize = 0x10;
+const KEYED_PICTURE_BYTES: usize = 0x20;
+const KEYED_ARENA_BYTES: usize = 0x100;
+const SAVED_SURFACE: u32 = 0x5afe;
+const MODAL_WINDOW: u32 = 0x4d2;
+const KEYED_WINDOW_HEIGHT: i16 = 0x1e0;
+/// Every key the routine tells apart, and some it does not.
+const POPUP_KEYS: [i16; 8] = [0xd2, BACK_KEY, 0xc0, 0xa2, 0xc1, 0xd3, 0x41, 0];
+const BACK_KEY: i16 = 0xa8;
+
+fn keyed_picture_place(picture: usize) -> usize {
+    FIRST_KEYED_PICTURE + picture * KEYED_PICTURE_BYTES
+}
+
+/// Answers are kept where the highlight's regions are: before a move, the picture the
+/// answer counts and its neighbours; after it, those of the picture moved to.
+fn key_case(dice: &mut Dice, number: usize) -> DrawnCase {
+    let count = dice.roll(KEYED_PICTURE_IDS.len() as u32 + 1) as i16;
+    let mut case = highlight_case(dice);
+    case.numbers = [
+        1 + dice.roll(HIGHLIGHT_REGIONS as u32 - 1) as i16,
+        POPUP_KEYS[number % POPUP_KEYS.len()],
+        count,
+        dice.roll(count.max(1) as u32) as i16,
+        dice.pick(&[0, 0, 0, 1, 3]),
+        dice.pick(&[0, 0x41, -7]),
+    ];
+    case
+}
+
+fn put_number(memory: &mut [u8], place: usize, number: i16) {
+    memory[place..place + 2].copy_from_slice(&number.to_le_bytes());
+}
+
+/// The popup's block, holding its pictures as `Popup_sprite` links them.
+fn keyed_memory(case: &DrawnCase) -> Vec<u8> {
+    let [_, _, count, _, _, first_left] = case.numbers;
+    let count = count as usize;
+    let mut memory = vec![0; KEYED_ARENA_BYTES];
+    for (picture, &id) in KEYED_PICTURE_IDS.iter().enumerate().take(count) {
+        let place = keyed_picture_place(picture);
+        let left = first_left + picture as i16 * KEYED_PICTURE_SPACING;
+        put_number(&mut memory, place + PICTURE_ID, id);
+        let edges = [
+            left,
+            KEYED_PICTURE_TOP,
+            left + KEYED_PICTURE_SIZE,
+            KEYED_PICTURE_TOP + KEYED_PICTURE_SIZE,
+        ];
+        for (index, edge) in edges.into_iter().enumerate() {
+            put_number(&mut memory, place + PICTURE_AREA + 2 * index, edge);
+        }
+        let next = (picture + 1 < count).then(|| keyed_picture_place(picture + 1));
+        let previous = keyed_picture_place(if picture > 0 { picture - 1 } else { count - 1 });
+        place_in(&mut memory, place + PICTURE_NEXT, next);
+        place_in(&mut memory, place + PICTURE_PREVIOUS, Some(previous));
+    }
+    memory
+}
+
+fn keyed_popup(case: &DrawnCase) -> Popup {
+    let [answer, _, count, current, item_count, _] = case.numbers;
+    let has_pictures = count > 0;
+    let mut popup = Popup {
+        result: answer,
+        item_count,
+        first_picture: has_pictures.then(|| keyed_picture_place(0)),
+        current_picture: has_pictures.then(|| keyed_picture_place(current as usize)),
+        arena: Heap::locked_over(keyed_memory(case)),
+        saved: Port {
+            window: WindowRef(SAVED_SURFACE),
+            ..Port::default()
+        },
+        regions: case.more[..HIGHLIGHT_REGIONS]
+            .iter()
+            .map(|&system_window| Control {
+                system_window,
+                ..Control::default()
+            })
+            .collect(),
+        ..Popup::default()
+    };
+    popup.window.port = Port {
+        bounds: Rect {
+            left: 0,
+            top: 0,
+            right: case.port_width,
+            bottom: KEYED_WINDOW_HEIGHT,
+        },
+        ..case.port()
+    };
+    popup.window.screen.window = WindowRef(case.window);
+    popup.window.events.running = 1;
+    popup
+}
+
+fn current_picture_number(popup: &Popup) -> i16 {
+    popup.current_picture.map_or(-1, |place| {
+        ((place - FIRST_KEYED_PICTURE) / KEYED_PICTURE_BYTES) as i16
+    })
+}
+
+#[test]
+fn key_click_matches_the_original() {
+    const CASES: usize = 2400;
+
+    let mut dice = Dice(0x2dcb);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|number| key_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original("key_click", &cases, |case, game, system| {
+        game.text_color = case.more[TEXT_COLOR_NUMBER] as u8;
+        game.modal_window = WindowRef(MODAL_WINDOW);
+        let mut popup = keyed_popup(case);
+        key_click(game, &mut popup, system, case.numbers[1]);
+        let mut more = popup.flags.to_le_bytes().to_vec();
+        more.extend(popup.window.events.running.to_le_bytes());
+        more.extend(game.modal_window.0.to_le_bytes());
+        ([popup.result, current_picture_number(&popup)], more)
+    });
+}
+
+#[test]
+#[should_panic(expected = "key_click steps back from a picture with none before it")]
+fn stepping_back_from_a_picture_with_none_before_it_is_refused() {
+    let case = DrawnCase {
+        numbers: [1, BACK_KEY, 2, 0, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut memory = keyed_memory(&case);
+    place_in(&mut memory, keyed_picture_place(0) + PICTURE_PREVIOUS, None);
+    let mut popup = Popup {
+        arena: Heap::locked_over(memory),
+        ..keyed_popup(&case)
+    };
+    key_click(&mut case.game(), &mut popup, &mut case.system(), BACK_KEY);
+}
+
+const CLICKED_ITEM_IDS: [i16; 5] = [7, -1, 0, 0x7fff, 2];
+const FIRST_CLICKED_ITEM: usize = 0x10;
+const CLICKED_ITEM_BYTES: usize = 0x12;
+const CLICKED_ARENA_BYTES: usize = 0x80;
+
+fn clicked_item_place(item: usize) -> usize {
+    FIRST_CLICKED_ITEM + item * CLICKED_ITEM_BYTES
+}
+
+fn clicked_popup(case: &DrawnCase) -> Popup {
+    let [count, _, _, answer, ..] = case.numbers;
+    let count = count as usize;
+    let mut memory = vec![0; CLICKED_ARENA_BYTES];
+    for (item, &id) in CLICKED_ITEM_IDS.iter().enumerate().take(count) {
+        let place = clicked_item_place(item);
+        put_number(&mut memory, place + ITEM_ID, id);
+        let next = (item + 1 < count).then(|| clicked_item_place(item + 1));
+        place_in(&mut memory, place + ITEM_NEXT, next);
+    }
+    let mut popup = Popup {
+        result: answer,
+        first_item: (count > 0).then(|| clicked_item_place(0)),
+        arena: Heap::locked_over(memory),
+        ..Popup::default()
+    };
+    popup.window.events.running = 1;
+    popup
+}
+
+#[test]
+fn radio_double_click_matches_the_original() {
+    let cases: Vec<DrawnCase> = (0..=CLICKED_ITEM_IDS.len() as i16)
+        .flat_map(|count| {
+            (-2..=6).flat_map(move |position| {
+                [0, 1].map(|is_current| DrawnCase {
+                    numbers: [count, position, is_current, 0x2a, 0, 0],
+                    ..DrawnCase::PLAIN
+                })
+            })
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("radio_double_click", &cases, |case, game, _| {
+        let [_, position, is_current, ..] = case.numbers;
+        game.modal_window = WindowRef(MODAL_WINDOW);
+        let mut popup = clicked_popup(case);
+        radio_double_click(game, (is_current != 0).then_some(&mut popup), position);
+        let mut more = popup.window.events.running.to_le_bytes().to_vec();
+        more.extend(game.modal_window.0.to_le_bytes());
+        ([popup.result, popup.flags], more)
+    });
+}
+
+const FIRST_POPUP_BUTTON_ID: i16 = 100;
+/// How many items a popup that says it has none is given all the same.
+const UNCOUNTED_ITEMS: i16 = 3;
+const IS_CURRENT_NUMBER: usize = BUTTON_SLOTS;
+const HAS_RADIOS_NUMBER: usize = BUTTON_SLOTS + 1;
+const ANSWER_NUMBER: usize = BUTTON_SLOTS + 2;
+const EXTRA_BUTTON_NUMBER: usize = BUTTON_SLOTS + 3;
+/// The flags the routine tells apart: none, check boxes, a list, both, help asked for.
+const BUTTON_POPUP_FLAGS: [i16; 5] = [0, 4, 0x1000, 0x1004, 0x80];
+
+/// The button pressed is one of the popup's own, a slot it has room for, or one past them.
+fn button_case(dice: &mut Dice) -> DrawnCase {
+    let button_count = dice.roll(BUTTON_SLOTS as u32 + 1) as i16;
+    let slot = dice.roll(BUTTON_SLOTS as u32 + 2) as i16;
+    let mut more = [0; 10];
+    for command in more.iter_mut().take(BUTTON_SLOTS) {
+        *command = dice.pick(&[0, 1, 2, 3, -1]);
+    }
+    more[IS_CURRENT_NUMBER] = dice.pick(&[1, 1, 1, 0]);
+    more[HAS_RADIOS_NUMBER] = 1;
+    more[ANSWER_NUMBER] = dice.pick(&[0x2a, -1, 0]);
+    more[EXTRA_BUTTON_NUMBER] = dice.pick(&[0, 2]);
+    DrawnCase {
+        numbers: [
+            FIRST_POPUP_BUTTON_ID + slot,
+            button_count,
+            dice.pick(&[0, 1, 2, 5]),
+            dice.pick(&[0, 0, 1, 3, 5, 7]),
+            dice.pick(&BUTTON_POPUP_FLAGS),
+            dice.pick(&[-1, 0, 1, 2, 4, 6]),
+        ],
+        more,
+        ..DrawnCase::PLAIN
+    }
+}
+
+fn button_popup(case: &DrawnCase) -> Popup {
+    let [_, button_count, picture_count, item_count, flags, chosen_item] = case.numbers;
+    let listed_items = if item_count == 0 {
+        UNCOUNTED_ITEMS
+    } else {
+        item_count.clamp(0, CLICKED_ITEM_IDS.len() as i16)
+    };
+    let listed = DrawnCase {
+        numbers: [listed_items, 0, 0, case.more[ANSWER_NUMBER], 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut popup = clicked_popup(&listed);
+    popup.button_count = button_count;
+    popup.picture_count = picture_count;
+    popup.item_count = item_count;
+    popup.flags = flags;
+    for (slot, button) in popup.buttons.iter_mut().enumerate() {
+        button.command = case.more[slot];
+    }
+    popup.radios = (case.more[HAS_RADIOS_NUMBER] != 0).then(|| RadioSet {
+        current_item: chosen_item,
+        ..RadioSet::default()
+    });
+    popup.extra_button_chosen = case.more[EXTRA_BUTTON_NUMBER];
+    popup
+}
+
+#[test]
+fn button_click_matches_the_original() {
+    const CASES: usize = 3000;
+
+    let mut dice = Dice(0x64);
+    let cases: Vec<DrawnCase> = (0..CASES).map(|_| button_case(&mut dice)).collect();
+    assert_drawn_with_more_as_the_original("button_click", &cases, |case, game, _| {
+        game.modal_window = WindowRef(MODAL_WINDOW);
+        let mut popup = button_popup(case);
+        let is_current = case.more[IS_CURRENT_NUMBER] != 0;
+        button_click(game, is_current.then_some(&mut popup), case.numbers[0]);
+        let mut more = popup.extra_button_chosen.to_le_bytes().to_vec();
+        more.extend(popup.window.events.running.to_le_bytes());
+        more.extend(game.modal_window.0.to_le_bytes());
+        ([popup.result, popup.flags], more)
+    });
+}
+
+#[test]
+#[should_panic(expected = "button_click reads button slot -1 of 6")]
+fn a_button_before_the_popup_s_first_is_refused() {
+    let mut case = button_case(&mut Dice(1));
+    case.numbers[0] = FIRST_POPUP_BUTTON_ID - 1;
+    case.numbers[1] = 1;
+    button_click(
+        &mut case.game(),
+        Some(&mut button_popup(&case)),
+        case.numbers[0],
+    );
+}
+
+#[test]
+#[should_panic(expected = "button_click reads the radio buttons of a popup with none")]
+fn a_popup_choosing_by_radio_without_radio_buttons_is_refused() {
+    let mut case = button_case(&mut Dice(1));
+    case.numbers = [FIRST_POPUP_BUTTON_ID, 1, 0, 1, 0, 0];
+    case.more[0] = 0;
+    case.more[HAS_RADIOS_NUMBER] = 0;
+    button_click(
+        &mut case.game(),
+        Some(&mut button_popup(&case)),
+        case.numbers[0],
+    );
 }

@@ -1,13 +1,13 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
-use crate::control::Control;
+use crate::control::{Control, RadioSet};
 use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
 use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::WindowSystem;
-use crate::window_ref::{event_win_end_modal, EventWindow};
+use crate::window_ref::{event_win_end_modal, EventWindow, Screen};
 use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -18,6 +18,13 @@ pub struct Popup {
     pub item_count: i16,
     /// How many buttons the popup has besides its own.
     pub extra_button_count: i16,
+    /// How many of its own buttons the popup has, and what each does.
+    pub button_count: i16,
+    pub buttons: [ButtonSlot; BUTTON_SLOTS],
+    /// Which of the buttons besides its own was pressed, counted from 1.
+    pub extra_button_chosen: i16,
+    /// The buttons that choose one of the popup's items, where it has them.
+    pub radios: Option<RadioSet>,
     pub columns: i16,
     pub flags: i16,
     pub list_width: i16,
@@ -63,8 +70,7 @@ pub struct Popup {
     pub picture_width: i16,
     pub on_click: Handler,
     pub draw_sprite: Handler,
-    /// The popup's window, as a port to draw on.
-    pub window: Port,
+    pub window: PopupWindow,
     /// How wide the popup's window is.
     pub window_width: i16,
     /// Where in the window the popup's box of text starts, and how wide it is.
@@ -82,11 +88,30 @@ pub struct Popup {
     pub extra_button_labels: [Option<usize>; EXTRA_BUTTON_LIMIT],
 }
 
+/// The window object a popup is shown in: the port it draws on, the system's window it
+/// shows on, and its modal loop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PopupWindow {
+    pub port: Port,
+    pub screen: Screen,
+    pub events: EventWindow,
+}
+
+/// One of a popup's own buttons: what it does, and where it is across.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonSlot {
+    pub command: i16,
+    pub x: i16,
+}
+
+/// How many of its own buttons a popup has room for.
+pub const BUTTON_SLOTS: usize = 6;
+
 /// How many buttons a popup may have besides its own.
 pub const EXTRA_BUTTON_LIMIT: usize = 3;
 
 /// Set in a popup's flags for one that offers help.
-const HELP_FLAG: i16 = 0x80;
+pub(crate) const HELP_FLAG: i16 = 0x80;
 /// Set in a popup's flags once it has its answer, which ends its wait for one.
 pub const ANSWERED_FLAG: i16 = 0x400;
 
@@ -172,9 +197,9 @@ pub fn popup_set_on_click(popup: &mut Popup, handler: Handler) {
 
 /// The original's `popup_done`: marks the current popup as answered and ends the modal loop
 /// of its window.
-pub fn popup_done(game: &mut Game, popup: &mut Popup, window: &mut EventWindow) {
+pub fn popup_done(game: &mut Game, popup: &mut Popup) {
     popup.flags |= ANSWERED_FLAG;
-    event_win_end_modal(game, window);
+    event_win_end_modal(game, &mut popup.window.events);
 }
 
 /// The original's `Popup_set_result`: sets the answer a popup gives.

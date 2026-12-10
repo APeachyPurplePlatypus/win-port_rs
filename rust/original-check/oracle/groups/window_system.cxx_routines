@@ -72,3 +72,5 @@ Sprite_dtor
 Opening_DoMonsters
 Opening_UnDoMonsters
 Opening_RefreshUpdatePort
+Opening_OpeningKeys
+Opening_OpeningMouse
