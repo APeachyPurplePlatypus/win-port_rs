@@ -1,10 +1,11 @@
 //! The window that shows a picture behind a screen of the game.
 
 use crate::drawing::Port;
+use crate::game::Game;
 use crate::game_window::game_win_resize_port;
 use crate::host::{Drawing, WindowSystem};
 use crate::screen_area::Rect;
-use crate::window_ref::Screen;
+use crate::window_ref::{Screen, WindowRef};
 use crate::window_system::mshide_window_of_1050_8cd8;
 
 /// What the backdrop window keeps besides what every game window does.
@@ -36,4 +37,19 @@ pub fn win_hide_1050_6e73(
     mshide_window_of_1050_8cd8(host, screen);
     game_win_resize_port(host, port, screen, &HIDDEN_AREA);
     backdrop.shown_half = HIDDEN;
+}
+
+/// The original's `hide_owner_window`: hides the backdrop window while its event is being
+/// handled, and gives nought.
+pub fn hide_owner_window(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    backdrop: &mut BackdropWindow,
+    port: &mut Port,
+    screen: &Screen,
+) -> i16 {
+    if game.event_window != WindowRef::NONE {
+        win_hide_1050_6e73(host, backdrop, port, screen);
+    }
+    0
 }

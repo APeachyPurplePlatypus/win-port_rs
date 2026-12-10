@@ -6,7 +6,7 @@ use colonization_rules::advisor_reports::{
     report_win_econ_report2, report_win_econ_report3, report_win_reports_religious,
     report_win_trade_route1,
 };
-use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
+use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::MapWindow;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
@@ -3351,6 +3351,50 @@ fn win_hide_1050_6e73_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("win_hide_1050_6e73", &oracle_input, &ported_results);
+}
+
+/// As for `win_hide_1050_6e73`, with the backdrop's event being handled and not.
+#[test]
+fn hide_owner_window_matches_the_original() {
+    const SHOWN_HALF_BEFORE: i16 = 0x0102;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (window, surface, answer) in game_window_cases() {
+        for is_event_handled in [true, false] {
+            for number in [window, surface, answer] {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            oracle_input.push(u8::from(is_event_handled));
+            let mut game = Game::blank();
+            game.event_window = if is_event_handled {
+                EVENT_WINDOW
+            } else {
+                WindowRef::NONE
+            };
+            let mut system = noting_system(answer);
+            let screen = Screen {
+                window: WindowRef(window),
+                color_table: FarPointer::NONE,
+                disabled: 0,
+            };
+            let mut port = Port {
+                window: WindowRef(surface),
+                ..Port::default()
+            };
+            let mut backdrop = BackdropWindow {
+                shown_half: SHOWN_HALF_BEFORE,
+            };
+            let given_back =
+                hide_owner_window(&game, &mut system, &mut backdrop, &mut port, &screen);
+            ported_results.extend(given_back.to_le_bytes());
+            ported_results.extend(backdrop.shown_half.to_le_bytes());
+            ported_results.extend(screen.window.0.to_le_bytes());
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("hide_owner_window", &oracle_input, &ported_results);
 }
 
 fn noting_system(answer: u32) -> NotingSystem {

@@ -2142,6 +2142,29 @@ static void run_win_hide_1050_6e73_cases(void)
     }
 }
 
+/* case:   as for a game window, then whether the backdrop's event is being handled (one
+ *         byte)
+ * answer: what the routine gives and which half the backdrop shows afterwards (16-bit
+ *         each); then as for win_hide_1050_6e73 */
+extern int hide_owner_window(void);
+static void run_hide_owner_window_cases(void)
+{
+    struct game_window_case window_given;
+    BackdropWin *backdrop = (BackdropWin *)game_window_object;
+    char is_event_handled;
+
+    while (read_game_window_case(&window_given) && read_exactly(&is_event_handled, 1)) {
+        backdrop->shown_half = SHOWN_HALF_BEFORE;
+        ((BackdropWin *)game_window_object_before)->shown_half = SHOWN_HALF_BEFORE;
+        g_current_window = is_event_handled ? (void *)(game_window_object + PORT_DIALOG_BASE) : 0;
+        write_i16(hide_owner_window());
+        g_current_window = 0;
+        write_i16(backdrop->shown_half);
+        backdrop->shown_half = SHOWN_HALF_BEFORE;
+        write_game_window_answer();
+    }
+}
+
 /* The control a case sets up, of whichever kind. */
 static union {
     DlgControl control;
@@ -6967,6 +6990,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GamePrefs_SavePrefs", run_GamePrefs_SavePrefs_cases },
     { "ctl_sel_text", run_ctl_sel_text_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
+    { "hide_owner_window", run_hide_owner_window_cases },
     { "PediaWin_OnOKClick", run_PediaWin_OnOKClick_cases },
     { "win_release_1010_eb42", run_win_release_1010_eb42_cases },
     { "win_release_1020_ac61", run_win_release_1020_ac61_cases },
