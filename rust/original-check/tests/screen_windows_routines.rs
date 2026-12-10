@@ -153,6 +153,14 @@ fn area_bytes(area: &Rect) -> impl Iterator<Item = u8> {
 }
 
 impl Drawing for NotedCopies {
+    fn set_clip(&mut self, _: &Port, _: &Rect) {
+        panic!("no routine checked here clips a drawing port");
+    }
+
+    fn reset_clip(&mut self, _: &Port) {
+        panic!("no routine checked here clips a drawing port");
+    }
+
     fn init_port(&mut self, _: &mut Port, _: Option<&Rect>) -> i16 {
         panic!("no routine checked here makes a drawing port anew");
     }

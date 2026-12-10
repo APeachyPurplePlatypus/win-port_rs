@@ -402,6 +402,8 @@ pub struct Game {
     pub popup_figure: i16,
     pub popup_nation: i16,
     pub popup_tribe: i16,
+    /// The picture a popup's box is tiled with.
+    pub background_tile: Sprite,
     /// What each kind of goods is counted as worth to each European power.
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
@@ -615,6 +617,7 @@ impl Game {
             popup_figure: 0,
             popup_nation: 0,
             popup_tribe: 0,
+            background_tile: Sprite::EMPTY,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),
