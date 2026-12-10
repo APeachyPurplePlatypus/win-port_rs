@@ -148,6 +148,41 @@ KEYBOARD_NAV_RUNNER(set_keyboard_nav_1048_deb3)
 KEYBOARD_NAV_RUNNER(set_keyboard_nav_1058_b992)
 KEYBOARD_NAV_RUNNER(set_keyboard_nav_1060_615c)
 
+/* link_derived_to_ctl: LINKED_CONTROLS controls belong to one dialog window.
+ * case:   which control is linked, then which is the window's OK button before, -1 for
+ *         none (one byte each)
+ * answer: which control is the OK button afterwards, -1 for none of them; whether the rest
+ *         of the window is as it was (one byte each) */
+#define LINKED_CONTROLS 3
+
+static void run_link_derived_to_ctl_cases(void)
+{
+    static DialogWin window, window_before;
+    static DlgControl controls[LINKED_CONTROLS];
+    signed char bytes[2];
+    signed char ok_button;
+    unsigned char is_rest_unchanged;
+    int which;
+
+    while (read_exactly(bytes, sizeof bytes)) {
+        fill_with_pattern(&window, sizeof window, 23);
+        fill_with_pattern(controls, sizeof controls, 29);
+        for (which = 0; which < LINKED_CONTROLS; which++)
+            controls[which].win = &window;
+        window.ok_btn = bytes[1] < 0 ? 0 : &controls[bytes[1]];
+        window_before = window;
+        link_derived_to_ctl(&controls[bytes[0]]);
+        ok_button = -1;
+        for (which = 0; which < LINKED_CONTROLS; which++)
+            if (window.ok_btn == &controls[which])
+                ok_button = which;
+        window_before.ok_btn = window.ok_btn;
+        is_rest_unchanged = __builtin_memcmp(&window, &window_before, sizeof window) == 0;
+        write_exactly(&ok_button, 1);
+        write_exactly(&is_rest_unchanged, 1);
+    }
+}
+
 /* case: the routine the object calls, then the routine the setter is given (32-bit each)
  * answer: the routine the object calls afterwards (32-bit) */
 #define ONE_HANDLER_RUNNER(routine, object_type, handler_field) \
@@ -234,6 +269,7 @@ const struct oracle_runner window_objects_runners[] = {
     { "set_min_track_size_1060_6175", run_set_min_track_size_1060_6175_cases },
     { "set_command_handler_1038_e1ba", run_set_command_handler_1038_e1ba_cases },
     { "set_command_handler_1048_e176", run_set_command_handler_1048_e176_cases },
+    { "link_derived_to_ctl", run_link_derived_to_ctl_cases },
     { "set_keyboard_nav_1010_eb29", run_set_keyboard_nav_1010_eb29_cases },
     { "set_keyboard_nav_1038_e047", run_set_keyboard_nav_1038_e047_cases },
     { "set_keyboard_nav_1048_deb3", run_set_keyboard_nav_1048_deb3_cases },

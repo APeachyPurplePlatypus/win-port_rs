@@ -1527,6 +1527,7 @@ fn chained_window(
     let dialog = DialogWindow {
         first_control: address_of_chained_control(first),
         keyboard_nav,
+        ..DialogWindow::default()
     };
     ChainedWindow {
         case_bytes,
@@ -2127,6 +2128,7 @@ fn the_mini_window_click_routines_match_the_original() {
                             let mini_window_dialog = DialogWindow {
                                 first_control: address_of_chained_control(Some(0)),
                                 keyboard_nav: 1,
+                                ..DialogWindow::default()
                             };
                             let mut system = NotingSystem {
                                 calls: Vec::new(),
@@ -2810,6 +2812,7 @@ fn assert_placement_handler_matches(
                                 dialog: DialogWindow {
                                     first_control: address_of_chained_control(Some(0)),
                                     keyboard_nav,
+                                    ..DialogWindow::default()
                                 },
                                 child: ChildWindow {
                                     saves_placement: is_kept,

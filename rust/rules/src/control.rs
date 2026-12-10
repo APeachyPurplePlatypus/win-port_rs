@@ -5,6 +5,7 @@ use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::host::WindowSystem;
 use crate::screen_area::Rect;
+use crate::window_object::DialogWindow;
 use crate::window_ref::WindowRef;
 
 /// What every control keeps.
@@ -130,6 +131,12 @@ pub fn ctl_window_1060_ab51(control: &Control) -> WindowRef {
 /// The original's `ctl_window_1050_948e`: the window the control belongs to.
 pub fn ctl_window_1050_948e(control: &Control) -> WindowRef {
     control.window
+}
+
+/// The original's `link_derived_to_ctl`: makes a control the OK button of the window it
+/// belongs to, `dialog`.
+pub fn link_derived_to_ctl(dialog: &mut DialogWindow, control_address: FarPointer) {
+    dialog.ok_button = control_address;
 }
 
 /// The original's `get_initial_focus`: whether the control takes the keyboard when its window

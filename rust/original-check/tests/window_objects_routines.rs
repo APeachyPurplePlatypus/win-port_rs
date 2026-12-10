@@ -1,6 +1,7 @@
 //! What the game's window objects keep besides which window they are is read and changed
 //! as in the original.
 
+use colonization_rules::control::link_derived_to_ctl;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game_brains::{get_w_6, GameBrains};
@@ -312,4 +313,42 @@ fn each_number_getter_matches_the_original() {
             ..GamePrefs::EMPTY
         })
     });
+}
+
+/// Each of three controls linked, over each of them as the OK button before, and none.
+#[test]
+fn link_derived_to_ctl_matches_the_original() {
+    const LINKED_CONTROLS: i8 = 3;
+    const NO_CONTROL: i8 = -1;
+    let address_of = |control: i8| FarPointer(0x1050_7000 + 0x20 * control as u32);
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for linked in 0..LINKED_CONTROLS {
+        for ok_before in NO_CONTROL..LINKED_CONTROLS {
+            oracle_input.extend([linked as u8, ok_before as u8]);
+            let ok_button_before = if ok_before == NO_CONTROL {
+                FarPointer::NONE
+            } else {
+                address_of(ok_before)
+            };
+            let mut window = DialogWindow {
+                ok_button: ok_button_before,
+                ..DialogWindow::default()
+            };
+            link_derived_to_ctl(&mut window, address_of(linked));
+            let ok_after = (0..LINKED_CONTROLS)
+                .find(|&control| window.ok_button == address_of(control))
+                .unwrap_or(NO_CONTROL);
+            let is_rest_unchanged = DialogWindow {
+                ok_button: ok_button_before,
+                ..window
+            } == DialogWindow {
+                ok_button: ok_button_before,
+                ..DialogWindow::default()
+            };
+            ported_results.extend([ok_after as u8, u8::from(is_rest_unchanged)]);
+        }
+    }
+    assert_matches_original("link_derived_to_ctl", &oracle_input, &ported_results);
 }
