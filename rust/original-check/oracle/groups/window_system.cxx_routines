@@ -99,3 +99,4 @@ GamePrefs_ctor
 GamePrefs_dtor
 EuropeWin_DrawLandUnit
 ColChild_OnSize
+ColChild_DrawAll

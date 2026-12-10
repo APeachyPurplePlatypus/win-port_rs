@@ -1,12 +1,15 @@
 //! What moving, resizing and minimising a window notes in the preferences.
 
+use crate::control::{ctl_move, Control};
 use crate::control_chain::Controls;
-use crate::drawing::{port_height_1048_d86c, port_width_1048_d853, Port};
+use crate::drawing::{port_height_1048_d86c, port_width_1048_d4f6, port_width_1048_d853, Port};
 use crate::game::Game;
 use crate::host::{Drawing, Handlers, WindowSystem};
 use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b, Rect};
-use crate::title_bar::col_child_draw_title_bar;
-use crate::window_object::{call_handler_slot_1894, win_minimize_of, ChildWindow, DialogWindow};
+use crate::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
+use crate::window_object::{
+    call_handler_slot_1894, call_repaint_handler, win_minimize_of, ChildWindow, DialogWindow,
+};
 use crate::window_placement::game_prefs_get_window;
 use crate::window_ref::{Screen, WindowRef};
 use crate::window_system::{
@@ -87,16 +90,48 @@ pub fn col_child_on_size(
     size_code: i16,
 ) {
     assert_an_event_is_handled(game, "ColChild_OnSize");
+    lay_out_client_area(port, child);
+    col_child_draw_title_bar(game, host, port, screen, child, title);
+    call_handler_slot_1894(host, child, size_code);
+    msdo_all_tasks_1048_d701(host);
+    note_child_placement(game, host, screen, child);
+}
+
+/// The original's `ColChild_DrawAll`: a child window lays its client area out again
+/// inside its frame, moves its title button to the right of its title bar, draws its frame
+/// and title bar, has its paint routine draw the client area, and has the preferences note
+/// its state and, unless it is an icon, where in its parent it is now. The original finds
+/// the window as the one whose event is being handled.
+///
+/// Panics while no event is being handled, where the original reads through no window.
+pub fn col_child_draw_all(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + Handlers),
+    port: &Port,
+    screen: &Screen,
+    child: &mut ChildWindow,
+    title_button: &Control,
+    title: &[u8],
+) {
+    assert_an_event_is_handled(game, "ColChild_DrawAll");
+    lay_out_client_area(port, child);
+    let button_left = port_width_1048_d4f6(port).wrapping_sub(TITLE_BUTTON_FROM_RIGHT);
+    ctl_move(host, title_button, button_left, 0);
+    col_child_draw_non_client(game, host, port, child, title);
+    // The original names the window whose event is handled once more: the same window.
+    call_repaint_handler(host, child);
+    note_child_placement(game, host, screen, child);
+}
+
+const TITLE_BUTTON_FROM_RIGHT: i16 = 0x20;
+
+fn lay_out_client_area(port: &Port, child: &mut ChildWindow) {
     child.rect = Rect {
         left: CLIENT_LEFT,
         top: CLIENT_TOP,
         right: port_width_1048_d853(port).wrapping_sub(CLIENT_MARGIN),
         bottom: port_height_1048_d86c(port).wrapping_sub(CLIENT_MARGIN),
     };
-    col_child_draw_title_bar(game, host, port, screen, child, title);
-    call_handler_slot_1894(host, child, size_code);
-    msdo_all_tasks_1048_d701(host);
-    note_child_placement(game, host, screen, child);
 }
 
 /// Where a child window's client area starts inside its frame, and how far in from the

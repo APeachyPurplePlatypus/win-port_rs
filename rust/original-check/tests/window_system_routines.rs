@@ -79,7 +79,8 @@ use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
 use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
-    col_child_min_button, col_child_on_move, col_child_on_size, main_win_on_move, main_win_on_size,
+    col_child_draw_all, col_child_min_button, col_child_on_move, col_child_on_size,
+    main_win_on_move, main_win_on_size,
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
@@ -11896,19 +11897,31 @@ fn col_child_draw_title_bar_matches_the_original() {
 const WINDOWS_PLACED_FOR_SIZE_CASES: [i16; 3] = [5, 1, 9];
 const PARENT_OF_SIZED_WINDOW: (i16, i16) = (600, 400);
 
-fn draw_on_size_case(
+/// The parts of a child window whose event is handled, set up as `handle_sized_child_event`
+/// in the oracle does.
+struct SizedChild {
+    port: Port,
+    child: ChildWindow,
+    title_button: Control,
+    title: [u8; TITLE_BYTES_OF_A_CHILD],
+}
+
+fn handle_sized_child_event(
     case: &DrawnCase,
     game: &mut Game,
     system: &mut NotingSystem,
+    handle_event: impl FnOnce(&mut Game, &mut NotingSystem, &mut SizedChild),
 ) -> ([i16; 2], Vec<u8>) {
     let (port, mut child, title) = put_title_bar_case_into(game, system, case);
-    let [.., size_code, kept_flags] = case.numbers;
+    let [.., button_window, kept_flags] = case.numbers;
     let [.., maximized, kept_under, parent_left, parent_top] = case.more;
-    child.resize = if low_byte(kept_flags) != 0 {
-        RESIZE_HANDLER
+    let (resize, repaint) = if low_byte(kept_flags) != 0 {
+        (RESIZE_HANDLER, REPAINT_HANDLER)
     } else {
-        Handler::NONE
+        (Handler::NONE, Handler::NONE)
     };
+    child.resize = resize;
+    child.repaint = repaint;
     child.saves_placement = high_byte(kept_flags) as i8;
     child.placement_window = kept_under;
     game.prefs = patterned_prefs();
@@ -11927,28 +11940,29 @@ fn draw_on_size_case(
         PARENT_OF_SIZED_WINDOW.1,
     ));
     game.event_window = WINDOW_OF_THE_EVENT;
-    col_child_on_size(
-        game,
-        system,
-        &port,
-        &case.screen(),
-        &mut child,
-        &title,
-        size_code,
-    );
+    let mut sized = SizedChild {
+        port,
+        child,
+        title_button: Control {
+            system_window: button_window,
+            ..Control::default()
+        },
+        title,
+    };
+    handle_event(game, system, &mut sized);
     let mut more_answer = Vec::new();
-    extend_with_edges(&mut more_answer, child.rect);
+    extend_with_edges(&mut more_answer, sized.child.rect);
     extend_with_prefs(&mut more_answer, &game.prefs);
     (NO_NUMBERS, more_answer)
 }
 
-/// Ports of each width and height, a title bar of tiles and of none; the window with a
-/// routine for a new size and without; its placement found first, second or third, or not
-/// found, and kept or not; the window an icon, maximized, neither, or both; parents in
-/// different places. The system's answer for a text's length is also its answer for the
-/// window being an icon.
-#[test]
-fn col_child_on_size_matches_the_original() {
+/// The cases of a child window's size change: ports of each width and height, a title bar
+/// and frame of tiles and of none; the window with routines for a new size and to paint
+/// itself and without; its placement found first, second or third, or not found, and kept
+/// or not; the window an icon, maximized, neither, or both; parents in different places.
+/// The system's answer for a text's length is also its answer for the window being an
+/// icon.
+fn sized_child_cases() -> Vec<DrawnCase> {
     const WIDTHS: [i16; 4] = [640, 333, 0, -41];
     const HEIGHTS: [i16; 3] = [0, 200, -5];
     const KEPT_UNDER: [i16; 4] = [5, 1, 9, 4];
@@ -11959,10 +11973,10 @@ fn col_child_on_size_matches_the_original() {
         for port_width in WIDTHS {
             for height in HEIGHTS {
                 for kept_under in KEPT_UNDER {
-                    for has_resize in [0, 1] {
+                    for has_handlers in [0, 1] {
                         let is_kept = dice.pick(&[0, 1, 0xff]);
-                        let tile_width = dice.pick(&[16, 32, 300]);
-                        let tile_height = dice.pick(&[0, 15, 16]);
+                        let tile_width = dice.pick(&[32, 50, 300]);
+                        let tile_height = dice.pick(&[32, 60, 481]);
                         let title = dice.pick(&[0, 1, 2]);
                         let size_code = dice.pick(&[0, 1, 2, -1]);
                         cases.push(DrawnCase {
@@ -11973,7 +11987,7 @@ fn col_child_on_size_matches_the_original() {
                                 tile_height,
                                 title,
                                 size_code,
-                                byte_pair(has_resize, is_kept),
+                                byte_pair(has_handlers, is_kept),
                             ],
                             more: [
                                 0,
@@ -11994,7 +12008,74 @@ fn col_child_on_size_matches_the_original() {
             }
         }
     }
-    assert_drawn_with_more_as_the_original("ColChild_OnSize", &cases, draw_on_size_case);
+    cases
+}
+
+fn draw_on_size_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let size_code = case.numbers[4];
+    handle_sized_child_event(case, game, system, |game, system, sized| {
+        col_child_on_size(
+            game,
+            system,
+            &sized.port,
+            &case.screen(),
+            &mut sized.child,
+            &sized.title,
+            size_code,
+        );
+    })
+}
+
+#[test]
+fn col_child_on_size_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_OnSize",
+        &sized_child_cases(),
+        draw_on_size_case,
+    );
+}
+
+#[test]
+fn col_child_draw_all_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DrawAll",
+        &sized_child_cases(),
+        |case, game, system| {
+            handle_sized_child_event(case, game, system, |game, system, sized| {
+                col_child_draw_all(
+                    game,
+                    system,
+                    &sized.port,
+                    &case.screen(),
+                    &mut sized.child,
+                    &sized.title_button,
+                    &sized.title,
+                );
+            })
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_DrawAll reads the window whose event is handled")]
+fn col_child_draw_all_refuses_to_run_with_no_event_handled() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut system = case.system();
+    let (port, mut child, title) = put_title_bar_case_into(&mut game, &mut system, &case);
+    col_child_draw_all(
+        &mut game,
+        &mut system,
+        &port,
+        &case.screen(),
+        &mut child,
+        &Control::default(),
+        &title,
+    );
 }
 
 #[test]
