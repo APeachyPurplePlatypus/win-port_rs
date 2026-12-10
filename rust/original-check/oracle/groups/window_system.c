@@ -144,6 +144,7 @@ enum system_call {
     RELEASE_SCROLL_BAR,
     RELEASE_EDIT_BOX,
     RELEASE_LIST_BOX,
+    RELEASE_IMAGE_BUTTON,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6828,6 +6829,41 @@ extern void unmake_debug_window(void *window) __asm__("_ZN8DebugWinD1Ev");
 GAME_WINDOW_ENDING_RUNNER(GameWin_dtor_1008_d965, unmake_game_window)
 GAME_WINDOW_ENDING_RUNNER(DebugWin_dtor, unmake_debug_window)
 
+/* An image button's pictures, whose surfaces the notes of their letting go show. */
+#define RELEASED_PICTURE_SURFACE 0x0b0b0001
+#define PRESSED_PICTURE_SURFACE 0x0b0b0002
+static ColChild child_window_object;
+
+/* ColChild_dtor_1008_e972: as a system case, on a child window object whose game window
+ * is the game window's above, and whose button that makes it small has the first number
+ * given as its handle, is the first control of the window when the second number given
+ * is not nought and in no window otherwise, and has the third number given as its id.
+ * The answer's number is whether the button is still the window's first control. */
+#define MINIMIZE_BUTTON_KIND 6
+extern void unmake_child_window(void *window) __asm__("_ZN8ColChildD1Ev");
+static void run_ColChild_dtor_1008_e972_cases(void)
+{
+    GameWin *window = (GameWin *)child_window_object.gamewin;
+    DialogWin *dialog = (DialogWin *)window->dialog;
+    SImageButton *button = (SImageButton *)child_window_object.btn;
+
+    while (read_system_case()) {
+        __builtin_memset(&child_window_object, 0, sizeof child_window_object);
+        *window = game_window;
+        *dialog = window_object;
+        dialog->first_ctl = (struct DlgControl *)button;
+        button->kind = MINIMIZE_BUTTON_KIND;
+        button->id = given.numbers[2];
+        button->hwnd = given.numbers[0];
+        button->win = given.numbers[1] != 0 ? (void *)dialog : 0;
+        ((GRPort *)button->up)->win = (void *)RELEASED_PICTURE_SURFACE;
+        ((GRPort *)button->down)->win = (void *)PRESSED_PICTURE_SURFACE;
+        unmake_child_window(&child_window_object);
+        window_object = *dialog;
+        write_system_answer(window_object.first_ctl == (struct DlgControl *)button);
+    }
+}
+
 /* SuperWin_dtor: as a system case, on a window object that shows a picture over the
  * desktop, whose game window is the game window's above, whose window as large as the
  * desktop is the long number given, and whose mark of being open is the first number
@@ -6948,6 +6984,50 @@ static void write_game_window_parts(GameWin *window, unsigned char before)
     }
 GAME_WINDOW_MAKING_RUNNER(GameWin_ctor_1008_d8ee, make_game_window)
 GAME_WINDOW_MAKING_RUNNER(DebugWin_ctor, make_debug_window)
+
+/* ColChild_ctor_1008_e67b: making a child window object, every byte of which held the same
+ * byte before.
+ * case:   that byte
+ * answer: the game window's parts as above; whether the window has a message of its own
+ *         and of which kind (one byte each); the button that makes it small, each of its
+ *         pictures without the pointer to its class's routines; how many of the object's
+ *         other bytes changed (16-bit) */
+extern void make_child_window(void *window) __asm__("_ZN8ColChildC1Ev");
+
+static void write_image_button(const SImageButton *button)
+{
+    const GRPort *released = (const GRPort *)button->up;
+    const GRPort *pressed = (const GRPort *)button->down;
+
+    write_exactly(button, sizeof(DlgControl));
+    write_exactly(&button->on_click, sizeof button->on_click + sizeof button->on_rclick);
+    write_exactly((const char *)released + sizeof released->vptr,
+                  sizeof *released - sizeof released->vptr);
+    write_exactly((const char *)pressed + sizeof pressed->vptr,
+                  sizeof *pressed - sizeof pressed->vptr);
+    write_exactly(&button->ctable, sizeof button->ctable);
+    write_exactly(&button->reinit_faces, sizeof button->reinit_faces + sizeof button->pad_73);
+}
+
+static void run_ColChild_ctor_1008_e67b_cases(void)
+{
+    const int own_fields_start = __builtin_offsetof(ColChild, title);
+    const int button_start = __builtin_offsetof(ColChild, btn);
+    const int fields_after_kind = __builtin_offsetof(ColChild, dropped);
+    unsigned char before;
+
+    while (read_exactly(&before, 1)) {
+        __builtin_memset(&child_window_object, before, sizeof child_window_object);
+        make_child_window(&child_window_object);
+        write_game_window_parts((GameWin *)child_window_object.gamewin, before);
+        write_exactly(&child_window_object.active, sizeof child_window_object.active + sizeof child_window_object.kind);
+        write_image_button((const SImageButton *)child_window_object.btn);
+        write_i16(bytes_unlike((char *)&child_window_object + own_fields_start,
+                               button_start - own_fields_start, before)
+                  + bytes_unlike((char *)&child_window_object + fields_after_kind,
+                                 sizeof child_window_object - fields_after_kind, before));
+    }
+}
 
 /* SuperWin_ctor_1020_ac8d: making a window object that shows a picture over the desktop,
  * every byte of which held the same byte before.
@@ -7245,7 +7325,7 @@ OBJECT_RUNNER(MenuClass_dtor, unmake_menu((MenuClass *)object))
  * answer: how many calls on the system were made (one byte) and the calls; the window's
  *         first control and the control after each afterwards (one byte each, -1 for
  *         none) */
-#define LARGEST_CONTROL_BYTES 64
+#define LARGEST_CONTROL_BYTES 128
 struct control_ending_case {
     signed char first;
     signed char next[CHAINED_CONTROLS];
@@ -7283,6 +7363,7 @@ __attribute__((weak)) void MSDisposeRegion(unsigned h) { note_call(DISPOSE_REGIO
 __attribute__((weak)) void empty_1070_5d24(short h) { note_call(RELEASE_SCROLL_BAR, 0)->numbers[0] = h; }
 __attribute__((weak)) void empty_1070_5a82(short h) { note_call(RELEASE_EDIT_BOX, 0)->numbers[0] = h; }
 __attribute__((weak)) void listbox_release(unsigned h) { note_call(RELEASE_LIST_BOX, 0)->numbers[0] = h; }
+__attribute__((weak)) void image_button_release(unsigned h) { note_call(RELEASE_IMAGE_BUTTON, 0)->numbers[0] = h; }
 
 extern void end_control(void *control) __asm__("_ZN10DlgControlD1Ev");
 extern void end_button(void *control) __asm__("_ZN7SButtonD1Ev");
@@ -7291,6 +7372,16 @@ extern void end_region(void *control) __asm__("_ZN7SRegionD1Ev");
 extern void end_scroll_bar(void *control) __asm__("_ZN10SScrollBarD1Ev");
 extern void end_edit_box(void *control) __asm__("_ZN8SEditBoxD1Ev");
 extern void end_list_box(void *control) __asm__("_ZN8SListBoxD1Ev");
+extern void end_image_button_itself(void *control) __asm__("_ZN12SImageButtonD1Ev");
+
+static void end_image_button(void *control)
+{
+    SImageButton *button = control;
+
+    ((GRPort *)button->up)->win = (void *)RELEASED_PICTURE_SURFACE;
+    ((GRPort *)button->down)->win = (void *)PRESSED_PICTURE_SURFACE;
+    end_image_button_itself(control);
+}
 
 #define CONTROL_ENDING_RUNNER(routine, end) \
     static void run_##routine##_cases(void) \
@@ -7329,6 +7420,7 @@ CONTROL_ENDING_RUNNER(SRegion_dtor_1008_ea2c, end_region)
 CONTROL_ENDING_RUNNER(SScrollBar_dtor, end_scroll_bar)
 CONTROL_ENDING_RUNNER(SEditBox_dtor_1050_8171, end_edit_box)
 CONTROL_ENDING_RUNNER(SListBox_dtor, end_list_box)
+CONTROL_ENDING_RUNNER(SImageButton_dtor_1008_e8ee, end_image_button)
 
 const struct oracle_runner window_system_runners[] = {
     { "Font_ctor_1008_d478", run_Font_ctor_1008_d478_cases },
@@ -7435,6 +7527,33 @@ const struct oracle_runner window_system_runners[] = {
     { "SuperWin_ctor_1038_879e", run_SuperWin_ctor_1020_ac8d_cases },
     { "SuperWin_ctor_1060_6068", run_SuperWin_ctor_1020_ac8d_cases },
     { "SuperWin_dtor", run_SuperWin_dtor_cases },
+    { "ColChild_ctor_1008_e67b", run_ColChild_ctor_1008_e67b_cases },
+    { "ColChild_dtor_1008_e972", run_ColChild_dtor_1008_e972_cases },
+    /* Each module's copy of a control's, a font's or a child window's constructor or
+     * destructor: the C port links one, compiled from the same source as every copy. */
+    { "DlgControl_dtor_1030_f0a2", run_DlgControl_dtor_1008_ec94_cases },
+    { "DlgControl_dtor_1040_b177", run_DlgControl_dtor_1008_ec94_cases },
+    { "DlgControl_dtor_1048_edb3", run_DlgControl_dtor_1008_ec94_cases },
+    { "DlgControl_dtor_1050_92a3", run_DlgControl_dtor_1008_ec94_cases },
+    { "DlgControl_dtor_1058_c46c", run_DlgControl_dtor_1008_ec94_cases },
+    { "DlgControl_dtor_1068_e376", run_DlgControl_dtor_1008_ec94_cases },
+    { "SButton_dtor_1030_ee2d", run_SButton_dtor_1008_e9d0_cases },
+    { "SButton_dtor_1040_ad2b", run_SButton_dtor_1008_e9d0_cases },
+    { "SButton_dtor_1048_eaee", run_SButton_dtor_1008_e9d0_cases },
+    { "SButton_dtor_1050_81cd", run_SButton_dtor_1008_e9d0_cases },
+    { "SButton_dtor_1058_bbb9", run_SButton_dtor_1008_e9d0_cases },
+    { "SButton_dtor_1068_d9c9", run_SButton_dtor_1008_e9d0_cases },
+    { "SEditBox_dtor_1068_e0de", run_SEditBox_dtor_1050_8171_cases },
+    { "SImageButton_dtor_1048_ea6a", run_SImageButton_dtor_1008_e8ee_cases },
+    { "SRegion_dtor_1050_8285", run_SRegion_dtor_1008_ea2c_cases },
+    { "Font_ctor_1060_a8b0", run_Font_ctor_1008_d478_cases },
+    { "Font_ctor_1068_dd36", run_Font_ctor_1008_d478_cases },
+    { "Font_ctor_1050_7f9b", run_Font_ctor_1008_d9c4_cases },
+    { "Font_dtor_1050_7ff9", run_Font_dtor_1008_d4b5_cases },
+    { "Font_dtor_1060_a8ed", run_Font_dtor_1008_d4b5_cases },
+    { "Font_dtor_1068_dd73", run_Font_dtor_1008_d4b5_cases },
+    { "ColChild_ctor_1048_e93b", run_ColChild_ctor_1008_e67b_cases },
+    { "ColChild_dtor_1048_eb4a", run_ColChild_dtor_1008_e972_cases },
     { "Screen_ctor", run_Screen_ctor_cases },
     { "EventWin_ctor_1008_d500", run_EventWin_ctor_1008_d500_cases },
     { "DialogWin_ctor_1008_e502", run_DialogWin_ctor_1008_e502_cases },
@@ -7520,6 +7639,7 @@ const struct oracle_runner window_system_runners[] = {
     { "SScrollBar_dtor", run_SScrollBar_dtor_cases },
     { "SEditBox_dtor_1050_8171", run_SEditBox_dtor_1050_8171_cases },
     { "SListBox_dtor", run_SListBox_dtor_cases },
+    { "SImageButton_dtor_1008_e8ee", run_SImageButton_dtor_1008_e8ee_cases },
     { "dialog_dispose_window_1020_af04", run_dialog_dispose_window_1020_af04_cases },
     { "dialog_dispose_window_1040_b09c", run_dialog_dispose_window_1040_b09c_cases },
     { "dialog_dispose_window_1048_e895", run_dialog_dispose_window_1048_e895_cases },

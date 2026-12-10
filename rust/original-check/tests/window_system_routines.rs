@@ -8,7 +8,9 @@ use colonization_rules::advisor_reports::{
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
-use colonization_rules::child_window::{map_win_win_pos2_map_pos, MapWindow, PointedSquare};
+use colonization_rules::child_window::{
+    map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
+};
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
@@ -23,6 +25,7 @@ use colonization_rules::control::{
 use colonization_rules::control_chain::{
     controls_invalidate, dialog_win_set_default_control_focus, Controls,
 };
+use colonization_rules::control_copies::*;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
@@ -120,6 +123,7 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
+use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
@@ -146,6 +150,7 @@ use colonization_rules::window_placement::{
 use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
+use original_check::controls::{filled_control, image_button_bytes};
 use original_check::drawing_ports::{filled_port, port_bytes};
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -282,6 +287,7 @@ enum SystemCall {
     ReleaseScrollBar,
     ReleaseEditBox,
     ReleaseListBox,
+    ReleaseImageButton,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -674,6 +680,11 @@ impl WindowSystem for NotingSystem {
 
     fn release_list_box(&mut self, control_window: i16) {
         self.note(SystemCall::ReleaseListBox, WindowRef::NONE)
+            .numbers[0] = control_window;
+    }
+
+    fn release_image_button(&mut self, control_window: i16) {
+        self.note(SystemCall::ReleaseImageButton, WindowRef::NONE)
             .numbers[0] = control_window;
     }
 
@@ -1297,6 +1308,10 @@ fn area(area: Rect) -> Outcome {
 
 type Thunk = fn(&mut NotingSystem, &mut Objects, &Given) -> Outcome;
 
+/// Where the button that makes a child window small is, and its kind.
+const MINIMIZE_BUTTON_ADDRESS: u32 = 0x1060_4000;
+const MINIMIZE_BUTTON_KIND: i16 = 6;
+
 /// Lets go of the game window whose drawing port and window object the objects hold.
 fn end_game_window(
     system: &mut NotingSystem,
@@ -1307,6 +1322,48 @@ fn end_game_window(
     end(system, &mut window);
     keep_game_window(objects, &window);
     nothing()
+}
+
+type ChildWindowEnding = fn(&mut NotingSystem, &mut Controls, &mut ChildWindowParts, FarPointer);
+
+/// Lets go of a child window whose game window the objects hold, and whose button that makes
+/// it small has the first number given as its handle, is in the window when the second
+/// number given is not nought, and has the third number given as its id.
+fn end_child_window(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    given: &Given,
+    end: ChildWindowEnding,
+) -> Outcome {
+    let button_address = FarPointer(MINIMIZE_BUTTON_ADDRESS);
+    let mut window = ChildWindowParts {
+        window: game_window_of(objects),
+        frame: ChildWindow::default(),
+        message: OwnMessage::BLANK,
+        minimize_button: image_button_to_end(),
+    };
+    window.window.dialog.first_control = button_address;
+    let is_in_window = given.numbers[1] != 0;
+    let mut controls = Controls::default();
+    controls.keep_at(
+        button_address,
+        Control {
+            kind: MINIMIZE_BUTTON_KIND,
+            id: given.numbers[2],
+            window: if is_in_window {
+                WindowRef(WINDOW_OBJECT_ADDRESS)
+            } else {
+                WindowRef::NONE
+            },
+            system_window: given.numbers[0],
+            ..Control::default()
+        },
+    );
+    end(system, &mut controls, &mut window, button_address);
+    keep_game_window(objects, &window.window);
+    number(i16::from(
+        window.window.dialog.first_control == button_address,
+    ))
 }
 
 /// The game window whose drawing port and window object the objects hold.
@@ -4326,6 +4383,7 @@ impl Default for ImageButtonBefore {
             on_right_click: Handler(0x5a5a_5a5a),
             colors: FarPointer(0x5a5a_5a5a),
             remakes_faces: true,
+            ..ImageButton::default()
         })
     }
 }
@@ -7061,6 +7119,36 @@ fn each_font_object_is_made_and_let_go_of_as_in_the_original() {
         font_bytes,
         |system, font, _| font_dtor_1008_d4b5(system, font),
     );
+    assert_object_matches("Font_ctor_1060_a8b0", font_of, font_bytes, |_, font, _| {
+        font_ctor_1060_a8b0(font)
+    });
+    assert_object_matches("Font_ctor_1068_dd36", font_of, font_bytes, |_, font, _| {
+        font_ctor_1068_dd36(font)
+    });
+    assert_object_matches(
+        "Font_ctor_1050_7f9b",
+        font_of,
+        font_bytes,
+        |system, font, case| font_ctor_1050_7f9b(system, font, case.kind, case.height),
+    );
+    assert_object_matches(
+        "Font_dtor_1050_7ff9",
+        font_of,
+        font_bytes,
+        |system, font, _| font_dtor_1050_7ff9(system, font),
+    );
+    assert_object_matches(
+        "Font_dtor_1060_a8ed",
+        font_of,
+        font_bytes,
+        |system, font, _| font_dtor_1060_a8ed(system, font),
+    );
+    assert_object_matches(
+        "Font_dtor_1068_dd73",
+        font_of,
+        font_bytes,
+        |system, font, _| font_dtor_1068_dd73(system, font),
+    );
     assert_object_matches(
         "game_font_set_1008_cfe5",
         font_of,
@@ -9318,7 +9406,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 268] = [
+const THUNKS: [(&str, Thunk); 270] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9666,6 +9754,16 @@ const THUNKS: [(&str, Thunk); 268] = [
     }),
     ("DebugWin_dtor", |system, objects, _| {
         end_game_window(system, objects, debug_win_dtor)
+    }),
+    ("ColChild_dtor_1008_e972", |system, objects, given| {
+        end_child_window(system, objects, given, |s, c, w, a| {
+            col_child_dtor_1008_e972(s, c, w, a)
+        })
+    }),
+    ("ColChild_dtor_1048_eb4a", |system, objects, given| {
+        end_child_window(system, objects, given, |s, c, w, a| {
+            col_child_dtor_1048_eb4a(s, c, w, a)
+        })
     }),
     ("SuperWin_dtor", |system, objects, given| {
         let mut game = Game::blank();
@@ -14415,6 +14513,7 @@ fn game_window_bytes(window: &GameWindowParts) -> Vec<u8> {
 const BYTES_BEFORE_MAKING: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
 type MakeGameWindow = fn(&mut GameWindowParts);
 type MakeSuperWindow = fn(&mut SuperWindowParts);
+type MakeChildWindow = fn(&mut ChildWindowParts, &mut Control);
 
 /// Every byte of the object the same before, as for the parts of a dialog window.
 #[test]
@@ -14443,6 +14542,52 @@ fn each_maker_of_a_game_window_object_matches_the_original() {
             let mut window = game_window_of_all_bytes(byte);
             make(&mut window);
             ported_results.extend(game_window_bytes(&window));
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// Every byte of the object the same before, as for a game window object.
+#[test]
+fn each_copy_of_col_child_ctor_matches_the_original() {
+    const OTHER_BYTES_CHANGED: i16 = 0;
+    let makers: [(&str, MakeChildWindow); 2] = [
+        ("ColChild_ctor_1008_e67b", col_child_ctor_1008_e67b),
+        ("ColChild_ctor_1048_e93b", col_child_ctor_1048_e93b),
+    ];
+    for (routine, make) in makers {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for byte in BYTES_BEFORE_MAKING {
+            oracle_input.push(byte);
+            let mut minimize_control = filled_control(byte);
+            let mut window = ChildWindowParts {
+                window: game_window_of_all_bytes(byte),
+                frame: ChildWindow::default(),
+                message: OwnMessage {
+                    is_active: true,
+                    kind: byte,
+                    ..OwnMessage::BLANK
+                },
+                minimize_button: ImageButton {
+                    on_click: Handler(u32::from_le_bytes([byte; 4])),
+                    on_right_click: Handler(u32::from_le_bytes([byte; 4])),
+                    released_face: filled_port(byte),
+                    pressed_face: filled_port(byte),
+                    colors: FarPointer(u32::from_le_bytes([byte; 4])),
+                    remakes_faces: true,
+                },
+            };
+            make(&mut window, &mut minimize_control);
+            ported_results.extend(game_window_bytes(&window.window));
+            ported_results.push(u8::from(window.message.is_active));
+            ported_results.push(window.message.kind);
+            ported_results.extend(image_button_bytes(
+                &minimize_control,
+                &window.minimize_button,
+                byte,
+            ));
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
@@ -14587,6 +14732,23 @@ fn control_endings(chains: &[Vec<usize>]) -> Vec<ControlEndingCase> {
     cases
 }
 
+/// Matches `oracle/groups/window_system.c`: the surfaces of an image button's pictures.
+const RELEASED_PICTURE_SURFACE: u32 = 0x0b0b_0001;
+const PRESSED_PICTURE_SURFACE: u32 = 0x0b0b_0002;
+
+/// An image button whose pictures show which is let go of when.
+fn image_button_to_end() -> ImageButton {
+    let picture_on = |surface| Port {
+        window: WindowRef(surface),
+        ..Port::default()
+    };
+    ImageButton {
+        released_face: picture_on(RELEASED_PICTURE_SURFACE),
+        pressed_face: picture_on(PRESSED_PICTURE_SURFACE),
+        ..ImageButton::default()
+    }
+}
+
 #[test]
 fn each_control_destructor_matches_the_original() {
     let every_chain = every_chain();
@@ -14596,7 +14758,7 @@ fn each_control_destructor_matches_the_original() {
         .step_by(3)
         .cloned()
         .collect();
-    let endings: [(&str, ControlEnding, &[Vec<usize>]); 7] = [
+    let endings: [(&str, ControlEnding, &[Vec<usize>]); 23] = [
         (
             "DlgControl_dtor_1008_ec94",
             |s, c, w, a| dlg_control_dtor_1008_ec94(s, c, w, a),
@@ -14630,6 +14792,86 @@ fn each_control_destructor_matches_the_original() {
         (
             "SListBox_dtor",
             |s, c, w, a| slist_box_dtor(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SImageButton_dtor_1008_e8ee",
+            |s, c, w, a| simage_button_dtor_1008_e8ee(s, c, w, a, &mut image_button_to_end()),
+            &some_chains,
+        ),
+        (
+            "DlgControl_dtor_1030_f0a2",
+            |s, c, w, a| dlg_control_dtor_1030_f0a2(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "DlgControl_dtor_1040_b177",
+            |s, c, w, a| dlg_control_dtor_1040_b177(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "DlgControl_dtor_1048_edb3",
+            |s, c, w, a| dlg_control_dtor_1048_edb3(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "DlgControl_dtor_1050_92a3",
+            |s, c, w, a| dlg_control_dtor_1050_92a3(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "DlgControl_dtor_1058_c46c",
+            |s, c, w, a| dlg_control_dtor_1058_c46c(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "DlgControl_dtor_1068_e376",
+            |s, c, w, a| dlg_control_dtor_1068_e376(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SButton_dtor_1030_ee2d",
+            |s, c, w, a| sbutton_dtor_1030_ee2d(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SButton_dtor_1040_ad2b",
+            |s, c, w, a| sbutton_dtor_1040_ad2b(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SButton_dtor_1048_eaee",
+            |s, c, w, a| sbutton_dtor_1048_eaee(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SButton_dtor_1050_81cd",
+            |s, c, w, a| sbutton_dtor_1050_81cd(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SButton_dtor_1058_bbb9",
+            |s, c, w, a| sbutton_dtor_1058_bbb9(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SButton_dtor_1068_d9c9",
+            |s, c, w, a| sbutton_dtor_1068_d9c9(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SEditBox_dtor_1068_e0de",
+            |s, c, w, a| sedit_box_dtor_1068_e0de(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SImageButton_dtor_1048_ea6a",
+            |s, c, w, a| simage_button_dtor_1048_ea6a(s, c, w, a, &mut image_button_to_end()),
+            &some_chains,
+        ),
+        (
+            "SRegion_dtor_1050_8285",
+            |s, c, w, a| sregion_dtor_1050_8285(s, c, w, a),
             &some_chains,
         ),
     ];

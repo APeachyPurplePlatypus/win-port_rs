@@ -7,6 +7,7 @@ use colonization_rules::message_arguments::MessageArguments;
 use colonization_rules::nation::{
     NationText, NationTextTable, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
 };
+use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::{
     resource_file_ctor_1008_cf5a, resource_file_dtor_1008_cfa3, ResourceFile,
 };
@@ -134,7 +135,7 @@ const FILE_HANDLE_BEFORE: i16 = 0x5a5a;
 /// gives its handle afterwards; one let go of has the case's resource for its handle.
 type ResourceRoutine = fn(&mut NotingResources, &mut Given) -> u32;
 
-const ROUTINES: [(&str, ResourceRoutine); 16] = [
+const ROUTINES: [(&str, ResourceRoutine); 20] = [
     ("ResourceFile_ctor_1008_cf5a", |resources, given| {
         let mut file = ResourceFile {
             handle: FILE_HANDLE_BEFORE,
@@ -147,6 +148,34 @@ const ROUTINES: [(&str, ResourceRoutine); 16] = [
             handle: given.resource.0 as i16,
         };
         resource_file_dtor_1008_cfa3(resources, &file);
+        u32::from(file.handle as u16)
+    }),
+    ("ResourceFile_ctor_1010_281e", |resources, given| {
+        let mut file = ResourceFile {
+            handle: FILE_HANDLE_BEFORE,
+        };
+        resource_file_ctor_1010_281e(resources, &mut file, &given.name);
+        u32::from(file.handle as u16)
+    }),
+    ("ResourceFile_ctor_1060_8409", |resources, given| {
+        let mut file = ResourceFile {
+            handle: FILE_HANDLE_BEFORE,
+        };
+        resource_file_ctor_1060_8409(resources, &mut file, &given.name);
+        u32::from(file.handle as u16)
+    }),
+    ("ResourceFile_dtor_1010_2867", |resources, given| {
+        let file = ResourceFile {
+            handle: given.resource.0 as i16,
+        };
+        resource_file_dtor_1010_2867(resources, &file);
+        u32::from(file.handle as u16)
+    }),
+    ("ResourceFile_dtor_1060_8452", |resources, given| {
+        let file = ResourceFile {
+            handle: given.resource.0 as i16,
+        };
+        resource_file_dtor_1060_8452(resources, &file);
         u32::from(file.handle as u16)
     }),
     ("MSGetResource_1010_2d16", |resources, given| {

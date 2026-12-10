@@ -4,7 +4,7 @@
 //! The original compiled these into every module that makes or lets go of a window object,
 //! each from the same source, so each copy does what the first does.
 
-use crate::event_table::EventTable;
+use crate::event_table::{event_table_ctor_1008_e46f, event_table_dtor_1008_e4b1, EventTable};
 use crate::host::{Drawing, WindowSystem};
 use crate::window_making::{
     dialog_win_ctor_1008_e502, dialog_win_dtor_1008_e575, event_win_ctor_1008_d500,
@@ -611,4 +611,124 @@ pub fn game_win_dtor_1068_d6cb(
     window: &mut GameWindowParts,
 ) {
     game_win_dtor_1008_d965(host, window);
+}
+
+/// The original's `EventTable_ctor_1010_2e09`: module 1010's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1010_2e09(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1010_f11f`: module 1010's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1010_f11f(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1020_b127`: module 1020's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1020_b127(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1030_f2dd`: module 1030's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1030_f2dd(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1038_8bd9`: module 1038's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1038_8bd9(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1040_b3eb`: module 1040's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1040_b3eb(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1048_ee5a`: module 1048's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1048_ee5a(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1050_963c`: module 1050's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1050_963c(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1058_c82f`: module 1058's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1058_c82f(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1060_6ca7`: module 1060's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1060_6ca7(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1060_8a29`: module 1060's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1060_8a29(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_ctor_1068_e690`: module 1068's copy of [`event_table_ctor_1008_e46f`].
+pub fn event_table_ctor_1068_e690(table: &mut EventTable) {
+    event_table_ctor_1008_e46f(table);
+}
+
+/// The original's `EventTable_dtor_1010_2e4b`: module 1010's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1010_2e4b(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1010_f0eb`: module 1010's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1010_f0eb(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1020_b19e`: module 1020's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1020_b19e(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1030_f31f`: module 1030's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1030_f31f(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1038_8ff8`: module 1038's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1038_8ff8(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1040_b42d`: module 1040's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1040_b42d(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1048_ee26`: module 1048's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1048_ee26(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1050_9518`: module 1050's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1050_9518(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1058_c871`: module 1058's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1058_c871(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1060_70a2`: module 1060's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1060_70a2(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1060_8a6b`: module 1060's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1060_8a6b(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
+}
+
+/// The original's `EventTable_dtor_1068_e6d2`: module 1068's copy of [`event_table_dtor_1008_e4b1`].
+pub fn event_table_dtor_1068_e6d2(table: &mut EventTable) {
+    event_table_dtor_1008_e4b1(table);
 }

@@ -1,5 +1,6 @@
 //! Runs original routines through the oracle program that this crate's build script compiles.
 
+pub mod controls;
 pub mod drawing_ports;
 
 use std::io::Write;

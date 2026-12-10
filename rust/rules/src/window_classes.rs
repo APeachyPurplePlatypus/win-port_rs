@@ -1,7 +1,13 @@
 //! Making and letting go of the window objects of the game's own classes, each made of the
 //! parts every window object has and parts of its own.
 
+use crate::child_window::OwnMessage;
+use crate::control::{Control, ImageButton};
+use crate::control_chain::Controls;
+use crate::control_making::simage_button_ctor_1008_e6e9;
+use crate::control_release::simage_button_dtor_1008_e8ee;
 use crate::event_table::EventTable;
+use crate::far_pointer::FarPointer;
 use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
 use crate::window_making::{game_win_ctor_1008_d8ee, game_win_dtor_1008_d965, GameWindowParts};
@@ -10,6 +16,7 @@ use crate::window_making_copies::{
     event_win_dtor_1050_9013, game_win_ctor_1020_aa4a, game_win_ctor_1038_89a6,
     game_win_ctor_1060_69df, game_win_dtor_1050_8044,
 };
+use crate::window_object::ChildWindow;
 use crate::window_ref::{EventWindow, Screen};
 
 /// The original's `DebugWin_ctor`: a window object for the debugging window, which has
@@ -81,4 +88,59 @@ pub fn super_win_dtor(
         &mut window.backdrop_table,
     );
     game_win_dtor_1050_8044(host, &mut window.window);
+}
+
+/// The parts of a child window object: the map, a colony, Europe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChildWindowParts {
+    pub window: GameWindowParts,
+    pub frame: ChildWindow,
+    pub message: OwnMessage,
+    /// The button that makes the window small, but for the control every kind starts with,
+    /// which is kept with the other controls.
+    pub minimize_button: ImageButton,
+}
+
+/// The original's `ColChild_ctor_1008_e67b`: a child window object with no message of its
+/// own, and a button to make it small that is not set up yet.
+pub fn col_child_ctor_1008_e67b(window: &mut ChildWindowParts, minimize_control: &mut Control) {
+    game_win_ctor_1008_d8ee(&mut window.window);
+    simage_button_ctor_1008_e6e9(minimize_control, &mut window.minimize_button);
+    window.message.is_active = false;
+    window.message.kind = 0;
+}
+
+/// The original's `ColChild_dtor_1008_e972`: lets go of a child window object: of the
+/// button that makes it small, whose control is at `minimize_control`, then of the game
+/// window.
+pub fn col_child_dtor_1008_e972(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChildWindowParts,
+    minimize_control: FarPointer,
+) {
+    // The button is only ever set up in the child window itself.
+    simage_button_dtor_1008_e8ee(
+        host,
+        controls,
+        &mut window.window.dialog,
+        minimize_control,
+        &mut window.minimize_button,
+    );
+    game_win_dtor_1008_d965(host, &mut window.window);
+}
+
+/// The original's `ColChild_ctor_1048_e93b`: module 1048's copy of [`col_child_ctor_1008_e67b`].
+pub fn col_child_ctor_1048_e93b(window: &mut ChildWindowParts, minimize_control: &mut Control) {
+    col_child_ctor_1008_e67b(window, minimize_control);
+}
+
+/// The original's `ColChild_dtor_1048_eb4a`: module 1048's copy of [`col_child_dtor_1008_e972`].
+pub fn col_child_dtor_1048_eb4a(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChildWindowParts,
+    minimize_control: FarPointer,
+) {
+    col_child_dtor_1008_e972(host, controls, window, minimize_control);
 }

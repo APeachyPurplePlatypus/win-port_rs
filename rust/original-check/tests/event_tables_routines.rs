@@ -2,6 +2,7 @@
 //! the original.
 
 use colonization_rules::event_table::*;
+use colonization_rules::window_making_copies::*;
 use original_check::assert_matches_original;
 
 type Setter = fn(&mut EventTable, Handler) -> Handler;
@@ -213,4 +214,28 @@ fn each_clearing_matches_the_original() {
 fn an_event_table_is_made_and_let_go_of_as_in_the_original() {
     assert_tables_left_as_the_original("EventTable_ctor_1008_e46f", event_table_ctor_1008_e46f);
     assert_tables_left_as_the_original("EventTable_dtor_1008_e4b1", event_table_dtor_1008_e4b1);
+    assert_tables_left_as_the_original("EventTable_ctor_1010_2e09", event_table_ctor_1010_2e09);
+    assert_tables_left_as_the_original("EventTable_ctor_1010_f11f", event_table_ctor_1010_f11f);
+    assert_tables_left_as_the_original("EventTable_ctor_1020_b127", event_table_ctor_1020_b127);
+    assert_tables_left_as_the_original("EventTable_ctor_1030_f2dd", event_table_ctor_1030_f2dd);
+    assert_tables_left_as_the_original("EventTable_ctor_1038_8bd9", event_table_ctor_1038_8bd9);
+    assert_tables_left_as_the_original("EventTable_ctor_1040_b3eb", event_table_ctor_1040_b3eb);
+    assert_tables_left_as_the_original("EventTable_ctor_1048_ee5a", event_table_ctor_1048_ee5a);
+    assert_tables_left_as_the_original("EventTable_ctor_1050_963c", event_table_ctor_1050_963c);
+    assert_tables_left_as_the_original("EventTable_ctor_1058_c82f", event_table_ctor_1058_c82f);
+    assert_tables_left_as_the_original("EventTable_ctor_1060_6ca7", event_table_ctor_1060_6ca7);
+    assert_tables_left_as_the_original("EventTable_ctor_1060_8a29", event_table_ctor_1060_8a29);
+    assert_tables_left_as_the_original("EventTable_ctor_1068_e690", event_table_ctor_1068_e690);
+    assert_tables_left_as_the_original("EventTable_dtor_1010_2e4b", event_table_dtor_1010_2e4b);
+    assert_tables_left_as_the_original("EventTable_dtor_1010_f0eb", event_table_dtor_1010_f0eb);
+    assert_tables_left_as_the_original("EventTable_dtor_1020_b19e", event_table_dtor_1020_b19e);
+    assert_tables_left_as_the_original("EventTable_dtor_1030_f31f", event_table_dtor_1030_f31f);
+    assert_tables_left_as_the_original("EventTable_dtor_1038_8ff8", event_table_dtor_1038_8ff8);
+    assert_tables_left_as_the_original("EventTable_dtor_1040_b42d", event_table_dtor_1040_b42d);
+    assert_tables_left_as_the_original("EventTable_dtor_1048_ee26", event_table_dtor_1048_ee26);
+    assert_tables_left_as_the_original("EventTable_dtor_1050_9518", event_table_dtor_1050_9518);
+    assert_tables_left_as_the_original("EventTable_dtor_1058_c871", event_table_dtor_1058_c871);
+    assert_tables_left_as_the_original("EventTable_dtor_1060_70a2", event_table_dtor_1060_70a2);
+    assert_tables_left_as_the_original("EventTable_dtor_1060_8a6b", event_table_dtor_1060_8a6b);
+    assert_tables_left_as_the_original("EventTable_dtor_1068_e6d2", event_table_dtor_1068_e6d2);
 }
