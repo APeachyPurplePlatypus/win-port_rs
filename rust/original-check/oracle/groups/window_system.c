@@ -3137,6 +3137,106 @@ static void run_popup_script_cases(void)
     }
 }
 
+/* Popup_StringPourCalculate */
+
+#define POURED_LINE_SLOTS 64
+/* What each slot holds before the routine runs: a text far into the block, and a number. */
+#define STALE_TEXT_PLACE 0x7ff
+#define STALE_NUMBER 0x5a5a
+
+extern int Popup_StringPourCalculate(Popup *popup);
+
+/* The C library's, as the game's own. */
+__attribute__((weak)) char *STRCHR(const char *text, int wanted)
+{
+    for (;; text++) {
+        if (*text == (char)wanted)
+            return (char *)text;
+        if (*text == 0)
+            return 0;
+    }
+}
+
+__attribute__((weak)) unsigned STRLEN(const char *text)
+{
+    return (unsigned)letters_of(text);
+}
+
+/* case: a script of lines, as for the scripts above; then the flags each line is given,
+ *       in the order of the lines, the left and top of the popup's text and its width
+ *       (16-bit each) */
+struct pour_layout {
+    i16 line_flags[SCRIPT_STEPS];
+    i16 text_x;
+    i16 text_y;
+    i16 width;
+};
+
+static void fill_poured_slots(void)
+{
+    int slot;
+
+    for (slot = 0; slot < POURED_LINE_SLOTS; slot++) {
+        popup.line[slot] = arena_block + STALE_TEXT_PLACE;
+        popup.len[slot] = STALE_NUMBER;
+        popup.line_x[slot] = STALE_NUMBER;
+        popup.line_y[slot] = STALE_NUMBER;
+    }
+}
+
+static void flag_the_lines(const struct pour_layout *layout)
+{
+    PopupLine *line = popup.lines;
+    int count = 0;
+
+    for (; line != 0 && count < SCRIPT_STEPS; line = line->next, count++)
+        line->flags = layout->line_flags[count];
+}
+
+/* Writes each slot's text as a place in the block (32-bit each), then each slot's length,
+ * each slot's across and each slot's down (16-bit each). */
+static void write_poured_slots(void)
+{
+    int slot;
+
+    for (slot = 0; slot < POURED_LINE_SLOTS; slot++)
+        write_place(popup.line[slot]);
+    for (slot = 0; slot < POURED_LINE_SLOTS; slot++)
+        write_i16(popup.len[slot]);
+    for (slot = 0; slot < POURED_LINE_SLOTS; slot++)
+        write_i16(popup.line_x[slot]);
+    for (slot = 0; slot < POURED_LINE_SLOTS; slot++)
+        write_i16(popup.line_y[slot]);
+}
+
+/* answer: the height given (16-bit), the slots as write_poured_slots writes them, how many
+ *         calls on the system were made (one byte) and the first NOTED_CALLS of them, then
+ *         the popup as write_scripted_popup writes it */
+static void run_string_pour_calculate_cases(void)
+{
+    struct popup_script script;
+    struct pour_layout layout;
+    int step;
+
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        flag_the_lines(&layout);
+        popup.text_x = layout.text_x;
+        popup.text_y = layout.text_y;
+        popup.width = layout.width;
+        fill_poured_slots();
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        write_i16(Popup_StringPourCalculate(&popup));
+        write_poured_slots();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        write_scripted_popup();
+        width_of_a_letter = 0;
+    }
+}
+
 /* Popup_sprite
  * The block holds UNWRITTEN_BLOCK_BYTE where nothing has been put. The oracle's int is 32
  * bits, so the picture records it lays out are longer than the game's GAME_PICTURE_BYTES. The answer gives the block as the game lays it out: every
@@ -5439,6 +5539,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_item", run_popup_script_cases },
     { "Popup_find_item", run_popup_script_cases },
     { "Popup_string", run_popup_script_cases },
+    { "Popup_StringPourCalculate", run_string_pour_calculate_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },
     { "Popup_edit", run_popup_script_cases },

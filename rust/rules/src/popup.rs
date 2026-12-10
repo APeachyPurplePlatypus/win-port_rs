@@ -47,6 +47,11 @@ pub struct Popup {
     /// How wide the widest item is.
     pub item_width: i16,
     pub width: i16,
+    /// Where the popup's text starts: across, then down.
+    pub text_left: i16,
+    pub text_top: i16,
+    /// The lines the popup's text is laid out into, as they are shown.
+    pub poured_lines: PouredLines,
     /// How wide the widest box for typing in is, with its label.
     pub edit_width: i16,
     /// The font the popup writes with.
@@ -95,6 +100,29 @@ pub struct PopupWindow {
     pub port: Port,
     pub screen: Screen,
     pub events: EventWindow,
+}
+
+/// One line of a popup's text as it is shown: where in the popup's block its letters
+/// start, how many there are, and where it is shown, across then down. No text marks the
+/// slot after the last line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PouredLine {
+    pub text: Option<usize>,
+    pub length: i16,
+    pub x: i16,
+    pub y: i16,
+}
+
+/// How many lines of its text a popup has room for, as they are shown.
+pub const POURED_LINE_SLOTS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PouredLines(pub [PouredLine; POURED_LINE_SLOTS]);
+
+impl Default for PouredLines {
+    fn default() -> PouredLines {
+        PouredLines([PouredLine::default(); POURED_LINE_SLOTS])
+    }
 }
 
 /// One of a popup's own buttons: what it does, and where it is across.

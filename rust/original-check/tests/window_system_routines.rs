@@ -64,17 +64,20 @@ use colonization_rules::placement_handlers::{
 };
 use colonization_rules::popup::{
     popup_button_x_size, popup_button_y_size, popup_done, popup_edit_y_size, popup_item_y_size,
-    popup_set_font, Popup, PopupWindow, ANSWERED_FLAG, BUTTON_SLOTS,
+    popup_set_font, Popup, PopupWindow, PouredLine, PouredLines, ANSWERED_FLAG, BUTTON_SLOTS,
+    POURED_LINE_SLOTS,
 };
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
-    ITEM_ID, ITEM_NEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS,
+    ITEM_ID, ITEM_NEXT, LINE_FLAGS, LINE_NEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT,
+    PICTURE_PREVIOUS,
 };
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
+use colonization_rules::poured_text::popup_string_pour_calculate;
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
@@ -4686,6 +4689,229 @@ fn popup_item_matches_the_original() {
         }
     }
     assert_scripts_match("Popup_item", &scripts);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const STALE_TEXT_PLACE: usize = 0x7ff;
+const STALE_NUMBER: i16 = 0x5a5a;
+const STALE_POURED_LINE: PouredLine = PouredLine {
+    text: Some(STALE_TEXT_PLACE),
+    length: STALE_NUMBER,
+    x: STALE_NUMBER,
+    y: STALE_NUMBER,
+};
+const WHOLE_LINE_FLAGS: i16 = 3;
+const SPACE: u8 = b' ';
+const POUR_RIGHT_MARGIN: i16 = 6;
+
+/// A popup given lines of text, each line then given its flags, and where its text
+/// starts and how wide it is.
+struct PourCase {
+    script: Script,
+    line_flags: [i16; SCRIPT_STEPS],
+    text_left: i16,
+    text_top: i16,
+    width: i16,
+}
+
+impl PourCase {
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        extend_with_script(&mut bytes, &self.script);
+        for number in self
+            .line_flags
+            .into_iter()
+            .chain([self.text_left, self.text_top, self.width])
+        {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn lines(&self) -> impl Iterator<Item = (&'static [u8], i16)> + '_ {
+        self.script
+            .steps
+            .iter()
+            .zip(self.line_flags)
+            .map(|(step, flags)| match step {
+                Step::AddLine(text) => (*text, flags),
+                _ => panic!("a pour case is given only lines"),
+            })
+    }
+
+    /// Whether the original would never end: some word of a wrapped line, or the empty
+    /// text of a wrapped line without words, is wider than the room on a whole line.
+    /// Every text grows with its letters here, so a word that fits alone fits wherever
+    /// it starts a line.
+    fn never_ends(&self) -> bool {
+        let room = self.width - POUR_RIGHT_MARGIN;
+        let measure =
+            |letters: usize| self.script.answer as i16 + self.script.letter_width * letters as i16;
+        self.lines()
+            .filter(|&(_, flags)| flags & WHOLE_LINE_FLAGS == 0)
+            .any(|(text, _)| {
+                let mut words = text
+                    .split(|&letter| letter == SPACE)
+                    .filter(|w| !w.is_empty());
+                let has_words = text.iter().any(|&letter| letter != SPACE);
+                let empty_is_too_wide = !has_words && measure(0) > room;
+                empty_is_too_wide || words.any(|word| measure(word.len()) > room)
+            })
+    }
+}
+
+fn place_held_at(memory: &[u8], place: usize) -> Option<usize> {
+    let offset = u16::from_le_bytes([memory[place], memory[place + 1]]);
+    let segment = u16::from_le_bytes([memory[place + 2], memory[place + 3]]);
+    (segment != 0).then_some(usize::from(offset))
+}
+
+fn flag_the_lines(popup: &mut Popup, line_flags: &[i16]) {
+    let mut line = popup.first_line;
+    let memory = popup
+        .arena
+        .memory
+        .as_mut()
+        .expect("a scripted popup has a block");
+    for &flags in line_flags {
+        let Some(place) = line else { break };
+        memory[place + LINE_FLAGS..place + LINE_FLAGS + 2].copy_from_slice(&flags.to_le_bytes());
+        line = place_held_at(memory, place + LINE_NEXT);
+    }
+}
+
+fn poured_popup(case: &PourCase, system: &mut NotingSystem) -> Popup {
+    let font = Font {
+        handle: 0,
+        height: 0,
+    };
+    let mut popup = scripted_popup(&case.script);
+    for &step in &case.script.steps {
+        run_step(system, &mut popup, &font, step);
+    }
+    flag_the_lines(&mut popup, &case.line_flags);
+    popup.text_left = case.text_left;
+    popup.text_top = case.text_top;
+    popup.width = case.width;
+    popup.poured_lines = PouredLines([STALE_POURED_LINE; POURED_LINE_SLOTS]);
+    system.calls.clear();
+    popup
+}
+
+fn poured_answer(case: &PourCase) -> Vec<u8> {
+    let mut system = script_system(&case.script);
+    let mut popup = poured_popup(case, &mut system);
+    let height = popup_string_pour_calculate(&mut system, &mut popup);
+    let slots = popup.poured_lines.0;
+    let mut bytes = height.to_le_bytes().to_vec();
+    for slot in slots {
+        bytes.extend(held_place_bytes(slot.text));
+    }
+    for numbers in [
+        slots.map(|slot| slot.length),
+        slots.map(|slot| slot.x),
+        slots.map(|slot| slot.y),
+    ] {
+        for number in numbers {
+            bytes.extend(number.to_le_bytes());
+        }
+    }
+    extend_with_calls(&mut bytes, &system);
+    bytes.extend(scripted_popup_answer(&popup));
+    bytes
+}
+
+/// Texts of a line: words of every length, spaces before, after and between them, one
+/// word too long to wrap, and none at all.
+const POURED_TEXTS: [&[u8]; 11] = [
+    b"one two",
+    b"a b c d e f",
+    b"",
+    b"  lead in",
+    b"trail  ",
+    b"ab  cd   ef",
+    b"Eleven-long",
+    b"x",
+    b"wide words",
+    b"   ",
+    b"go on to it",
+];
+/// Every pair of the two flags that show a line whole, with other flags beside them.
+const POURED_LINE_FLAGS: [i16; 8] = [0, 1, 2, 3, 4, -4, -1, 0x10];
+
+/// Measures below nought, as the system's 16-bit answer gives them.
+const NEGATIVE_THREE: u32 = 0xfffd;
+const NEGATIVE_NINE: u32 = 0xfff7;
+
+/// Widths, letter widths and measures stay small, so the oracle's 32-bit arithmetic
+/// and the original's 16-bit arithmetic agree; letter widths are not below nought, so
+/// whether a case never ends can be told from its words alone.
+#[test]
+fn popup_string_pour_calculate_matches_the_original() {
+    let mut dice = Dice(0x9017);
+    let mut cases = Vec::new();
+    while cases.len() < 3000 {
+        let line_count = dice.roll(SCRIPT_STEPS as u32 + 1) as usize;
+        let steps: Vec<Step> = (0..line_count)
+            .map(|_| Step::AddLine(dice.pick(&POURED_TEXTS)))
+            .collect();
+        let mut line_flags = [0; SCRIPT_STEPS];
+        for flags in &mut line_flags {
+            *flags = if dice.one_in(2) {
+                0
+            } else {
+                dice.pick(&POURED_LINE_FLAGS)
+            };
+        }
+        let case = PourCase {
+            script: Script {
+                answer: dice.pick(&[0, 1, 4, 9, NEGATIVE_THREE, NEGATIVE_NINE]),
+                letter_width: dice.pick(&[0, 1, 2, 3, 5, 8]),
+                ..Script::of(&steps)
+            },
+            line_flags,
+            text_left: dice.pick(&[0, 5, -3, 100]),
+            text_top: dice.pick(&[0, 7, -20, 200]),
+            width: dice.pick(&[-10, 0, 6, 7, 10, 12, 16, 20, 25, 33, 50, 100, 400]),
+        };
+        if !case.never_ends() {
+            cases.push(case);
+        }
+    }
+    let oracle_input: Vec<u8> = cases.iter().flat_map(PourCase::bytes).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(poured_answer).collect();
+    assert_matches_original("Popup_StringPourCalculate", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "Popup_StringPourCalculate never ends: a word is wider than the popup")]
+fn popup_string_pour_calculate_refuses_a_word_wider_than_the_popup() {
+    let case = PourCase {
+        script: Script {
+            letter_width: 4,
+            ..Script::of(&[Step::AddLine(b"a b"), Step::AddLine(b"too-wide")])
+        },
+        line_flags: [0; SCRIPT_STEPS],
+        text_left: 0,
+        text_top: 0,
+        width: 30,
+    };
+    assert!(case.never_ends());
+    poured_answer(&case);
+}
+
+#[test]
+#[should_panic(expected = "Popup_StringPourCalculate pours line 64 of 64")]
+fn popup_string_pour_calculate_refuses_more_lines_than_it_has_slots() {
+    let mut system = script_system(&Script::of(&[]));
+    let mut popup = scripted_popup(&Script::of(&[]));
+    for _ in 0..POURED_LINE_SLOTS {
+        popup_string(&mut popup, b"x");
+    }
+    popup.width = 100;
+    let all_whole = [WHOLE_LINE_FLAGS; POURED_LINE_SLOTS];
+    flag_the_lines(&mut popup, &all_whole);
+    popup_string_pour_calculate(&mut system, &mut popup);
 }
 
 /// Matches `oracle/groups/window_system.c`.

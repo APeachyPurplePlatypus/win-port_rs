@@ -233,6 +233,7 @@ Popup_set_font
 Popup_item
 Popup_find_item
 Popup_string
+Popup_StringPourCalculate
 Popup_set_title
 Popup_button
 Popup_edit
