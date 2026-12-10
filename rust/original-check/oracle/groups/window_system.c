@@ -3821,6 +3821,52 @@ static void draw_PediaWin_DrawTitle(void)
 }
 static void run_PediaWin_DrawTitle_cases(void) { run_drawn_cases(draw_PediaWin_DrawTitle); }
 
+#define FOREST_FEATURE_WORD 0
+
+extern void construct_index_list(VList *list) __asm__("_ZN5VListC1Ev");
+extern void destroy_index_list(VList *list) __asm__("_ZN5VListD1Ev");
+extern void PediaWin_FillListArea(PediaWin *w);
+
+/* The place of the list's cursor among its items, or -1 where it is on none. */
+static i16 index_cursor_place(const VList *list)
+{
+    long item = list->first;
+    i16 place;
+
+    for (place = 0; item != 0; place++) {
+        if (item == list->cur)
+            return place;
+        item = (long)((void **)item)[1];
+    }
+    return -1;
+}
+
+/* Entry k is named by text (k * 7 + the first name) % 64, is in the group given and has
+ * place k in it.
+ * numbers: how many entries are listed, the page shown, the first name, the group, the
+ *          word for a forest.
+ * answer's numbers: where the list's cursor is left, and the length of the name kept. */
+static void draw_PediaWin_FillListArea(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int entry;
+
+    construct_index_list(list);
+    for (entry = 0; entry < drawn.numbers[0]; entry++)
+        PediaWin_AddString(window, (entry * 7 + drawn.numbers[2]) % STORED_TEXTS,
+                           drawn.numbers[3], entry);
+    window->page = drawn.numbers[1];
+    g_feature_words[FOREST_FEATURE_WORD] = drawn.numbers[4];
+    g_display_name_buf[0] = 0;
+    PediaWin_FillListArea(window);
+    drawn_result = index_cursor_place(list);
+    second_drawn_result = (i16)__builtin_strlen(g_display_name_buf);
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_FillListArea_cases(void) { run_drawn_cases(draw_PediaWin_FillListArea); }
+
 /* numbers: the popup's three colours, its text's, its other and its highlight; then the
  * two things asked for. */
 static void draw_Popup_do_colors(void)
@@ -6654,6 +6700,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_ColonyReportTop", run_ReportWin_ColonyReportTop_cases },
     { "ReportWin_ShipReportTop", run_ReportWin_ShipReportTop_cases },
     { "PediaWin_DrawTitle", run_PediaWin_DrawTitle_cases },
+    { "PediaWin_FillListArea", run_PediaWin_FillListArea_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },
     { "InfoTerrain2", run_InfoTerrain2_cases },

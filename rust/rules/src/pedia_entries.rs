@@ -33,12 +33,16 @@ pub struct PediaEntries {
     pub count: i16,
     /// The place in its group of the entry to choose once the list is filled; -1 for none.
     pub wanted: i16,
+    /// The page of the index shown, counted from 1.
+    pub page: i16,
 }
 
 /// The place `chosen` holds while no entry is chosen.
 pub const NONE_CHOSEN: i16 = -1;
 /// The place `wanted` holds while no entry is wanted.
 pub const NONE_WANTED: i16 = -1;
+/// The page the index opens on.
+pub const FIRST_PAGE: i16 = 1;
 /// How many words name the encyclopedia's articles on the game's concepts.
 pub const PEDIA_WORD_COUNT: usize = 30;
 
@@ -49,7 +53,8 @@ impl Default for PediaEntries {
 }
 
 impl PediaEntries {
-    /// The encyclopedia's entries before any is listed: none chosen and none wanted.
+    /// The encyclopedia's entries before any is listed: none chosen and none wanted, on
+    /// the index's first page.
     pub fn new() -> Self {
         Self {
             made: Vec::new(),
@@ -57,6 +62,7 @@ impl PediaEntries {
             chosen: NONE_CHOSEN,
             count: 0,
             wanted: NONE_WANTED,
+            page: FIRST_PAGE,
         }
     }
 
