@@ -3237,6 +3237,72 @@ static void run_string_pour_calculate_cases(void)
     }
 }
 
+/* Popup_StringPourDraw
+ * The popup's lines are laid out by Popup_StringPourCalculate first, and drawn on a port
+ * whose surface is POURED_SURFACE. */
+
+#define POURED_SURFACE 0x5c00
+
+extern void Popup_StringPourDraw(Popup *popup);
+
+/* case: a case of Popup_StringPourCalculate; then the text colour, the highlight colour,
+ *       the left and top of the popup's box, and how many letters are added to the length
+ *       of every line laid out (16-bit each) */
+struct pour_drawing {
+    i16 text_color;
+    i16 hilite_color;
+    i16 box_x;
+    i16 box_y;
+    i16 added_length;
+};
+
+static GRPort poured_port;
+
+static void lengthen_poured_lines(int added_length)
+{
+    int slot;
+
+    for (slot = 0; slot < POURED_LINE_SLOTS && popup.line[slot] != 0; slot++)
+        popup.len[slot] += added_length;
+}
+
+/* answer: how many calls on the system the drawing made (one byte) and the first
+ *         NOTED_CALLS of them, then the popup as write_scripted_popup writes it */
+static void run_string_pour_draw_cases(void)
+{
+    struct popup_script script;
+    struct pour_layout layout;
+    struct pour_drawing drawing;
+    int step;
+
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)
+           && read_exactly(&drawing, sizeof drawing)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        flag_the_lines(&layout);
+        popup.text_x = layout.text_x;
+        popup.text_y = layout.text_y;
+        popup.width = layout.width;
+        fill_poured_slots();
+        Popup_StringPourCalculate(&popup);
+        lengthen_poured_lines(drawing.added_length);
+        popup.text_color = drawing.text_color;
+        popup.hilite_color = drawing.hilite_color;
+        popup.box_x = drawing.box_x;
+        popup.box_y = drawing.box_y;
+        __builtin_memset(&poured_port, 0, sizeof poured_port);
+        poured_port.win = (void *)POURED_SURFACE;
+        popup.win = &poured_port;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        Popup_StringPourDraw(&popup);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        write_scripted_popup();
+        width_of_a_letter = 0;
+    }
+}
+
 /* Popup_sprite
  * The block holds UNWRITTEN_BLOCK_BYTE where nothing has been put. The oracle's int is 32
  * bits, so the picture records it lays out are longer than the game's GAME_PICTURE_BYTES. The answer gives the block as the game lays it out: every
@@ -5540,6 +5606,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_find_item", run_popup_script_cases },
     { "Popup_string", run_popup_script_cases },
     { "Popup_StringPourCalculate", run_string_pour_calculate_cases },
+    { "Popup_StringPourDraw", run_string_pour_draw_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },
     { "Popup_edit", run_popup_script_cases },

@@ -72,12 +72,12 @@ use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
-    ITEM_ID, ITEM_NEXT, LINE_FLAGS, LINE_NEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT,
+    ITEM_ID, ITEM_NEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT,
     PICTURE_PREVIOUS,
 };
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
-use colonization_rules::poured_text::popup_string_pour_calculate;
+use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::screen_area::{Rect, ScreenBox};
 use colonization_rules::screen_windows::{
@@ -4849,11 +4849,20 @@ const NEGATIVE_NINE: u32 = 0xfff7;
 #[test]
 fn popup_string_pour_calculate_matches_the_original() {
     let mut dice = Dice(0x9017);
-    let mut cases = Vec::new();
-    while cases.len() < 3000 {
+    let cases: Vec<PourCase> = (0..3000)
+        .map(|_| random_pour_case(&mut dice, &POURED_TEXTS))
+        .collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(PourCase::bytes).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(poured_answer).collect();
+    assert_matches_original("Popup_StringPourCalculate", &oracle_input, &ported_results);
+}
+
+/// A popup of up to six lines of the given texts that the original lays out to an end.
+fn random_pour_case(dice: &mut Dice, texts: &[&'static [u8]]) -> PourCase {
+    loop {
         let line_count = dice.roll(SCRIPT_STEPS as u32 + 1) as usize;
         let steps: Vec<Step> = (0..line_count)
-            .map(|_| Step::AddLine(dice.pick(&POURED_TEXTS)))
+            .map(|_| Step::AddLine(dice.pick(texts)))
             .collect();
         let mut line_flags = [0; SCRIPT_STEPS];
         for flags in &mut line_flags {
@@ -4875,12 +4884,140 @@ fn popup_string_pour_calculate_matches_the_original() {
             width: dice.pick(&[-10, 0, 6, 7, 10, 12, 16, 20, 25, 33, 50, 100, 400]),
         };
         if !case.never_ends() {
-            cases.push(case);
+            return case;
         }
     }
-    let oracle_input: Vec<u8> = cases.iter().flat_map(PourCase::bytes).collect();
-    let ported_results: Vec<u8> = cases.iter().flat_map(poured_answer).collect();
-    assert_matches_original("Popup_StringPourCalculate", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const POURED_SURFACE: u32 = 0x5c00;
+
+/// A popup laid out as for `Popup_StringPourCalculate`, then given its colours and the
+/// place of its box.
+struct PourDrawCase {
+    pour: PourCase,
+    text_color: i16,
+    highlight_color: i16,
+    box_left: i16,
+    box_top: i16,
+    /// Letters added to the length of every line laid out, so that a line can run on past
+    /// the ending of its text.
+    added_length: i16,
+}
+
+impl PourDrawCase {
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = self.pour.bytes();
+        for number in [
+            self.text_color,
+            self.highlight_color,
+            self.box_left,
+            self.box_top,
+            self.added_length,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+}
+
+fn poured_drawing_answer(case: &PourDrawCase) -> Vec<u8> {
+    let mut system = script_system(&case.pour.script);
+    let mut popup = poured_popup(&case.pour, &mut system);
+    popup_string_pour_calculate(&mut system, &mut popup);
+    for line in &mut popup.poured_lines.0 {
+        if line.text.is_none() {
+            break;
+        }
+        line.length += case.added_length;
+    }
+    popup.text_color = case.text_color;
+    popup.highlight_color = case.highlight_color;
+    popup.box_left = case.box_left;
+    popup.box_top = case.box_top;
+    popup.window.port.window = WindowRef(POURED_SURFACE);
+    system.calls.clear();
+    popup_string_pour_draw(&mut system, &mut popup);
+    let mut bytes = Vec::new();
+    extend_with_calls(&mut bytes, &system);
+    bytes.extend(scripted_popup_answer(&popup));
+    bytes
+}
+
+/// Texts with the marks that switch colours and stop a line: at the start, the end and
+/// between words, alone, doubled, and in lines that wrap.
+const MARKED_TEXTS: [&[u8]; 14] = [
+    b"a {b} c",
+    b"{x}",
+    b"go|no more",
+    b"}{ ab",
+    b"|",
+    b"pay {9} now",
+    b"{one} two|",
+    b"a b|c d e",
+    b"{{x}}",
+    b"x}",
+    b"one two",
+    b"",
+    b"wide {word}",
+    b"ab | cd ef",
+];
+
+const STOP_MARK: u8 = b'|';
+
+/// A line stopped by a `|` leaves a zero at its end. Lines are run on past the ending of
+/// their text only where none has one: the zero would then land on a place the block
+/// holds, which the oracle holds as a 32-bit pointer and the port as its place in the
+/// block, so the two could not be compared.
+#[test]
+fn popup_string_pour_draw_matches_the_original() {
+    let mut dice = Dice(0xd7a3);
+    let cases: Vec<PourDrawCase> = (0..3000)
+        .map(|_| {
+            let pour = random_pour_case(&mut dice, &MARKED_TEXTS);
+            let can_run_on = !pour.lines().any(|(text, _)| text.contains(&STOP_MARK));
+            PourDrawCase {
+                text_color: dice.pick(&[0, 7, 0xff, 0x1234]),
+                highlight_color: dice.pick(&[0, 15, 0x80, -2]),
+                box_left: dice.pick(&[0, 9, -4, 300]),
+                box_top: dice.pick(&[0, 11, -6, 250]),
+                added_length: if can_run_on && dice.one_in(3) {
+                    dice.pick(&[1, 2, 5])
+                } else {
+                    0
+                },
+                pour,
+            }
+        })
+        .collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(PourDrawCase::bytes).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(poured_drawing_answer).collect();
+    assert_matches_original("Popup_StringPourDraw", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "Popup_StringPourDraw reads line 64 of 64")]
+fn popup_string_pour_draw_refuses_to_read_past_the_slots() {
+    let mut system = script_system(&Script::of(&[Step::AddLine(b"x")]));
+    let mut popup = poured_popup(
+        &PourCase {
+            script: Script::of(&[Step::AddLine(b"x")]),
+            line_flags: [0; SCRIPT_STEPS],
+            text_left: 0,
+            text_top: 0,
+            width: 100,
+        },
+        &mut system,
+    );
+    let first_line = popup.first_line.expect("the popup has a line");
+    let text = place_held_at(popup.arena.memory.as_ref().unwrap(), first_line + LINE_TEXT);
+    popup.poured_lines = PouredLines(
+        [PouredLine {
+            text,
+            ..PouredLine::default()
+        }; POURED_LINE_SLOTS],
+    );
+    popup_string_pour_draw(&mut system, &mut popup);
 }
 
 #[test]
