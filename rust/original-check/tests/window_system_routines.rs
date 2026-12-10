@@ -11431,6 +11431,24 @@ fn win_set_caption_1008_cf0f_matches_the_original() {
 }
 
 #[test]
+fn game_win_set_text_1010_e756_matches_the_original() {
+    assert_drawn_as_the_original(
+        "game_win_set_text_1010_e756",
+        &caption_cases(),
+        |case, game, system| draw_caption_case(game_win_set_text_1010_e756, case, game, system),
+    );
+}
+
+#[test]
+fn game_win_set_text_1038_dffc_matches_the_original() {
+    assert_drawn_as_the_original(
+        "game_win_set_text_1038_dffc",
+        &caption_cases(),
+        |case, game, system| draw_caption_case(game_win_set_text_1038_dffc, case, game, system),
+    );
+}
+
+#[test]
 #[should_panic(
     expected = "win_set_caption_1048_d48b would write byte 128 of a line buffer that holds 128"
 )]

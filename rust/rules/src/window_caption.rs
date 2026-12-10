@@ -9,7 +9,8 @@ use crate::title_bar::col_child_draw_title_bar;
 use crate::window_object::ChildWindow;
 use crate::window_ref::Screen;
 use crate::window_system::{
-    msset_win_title_of_1008_dbb3, msset_win_title_of_1058_c555, win_set_title,
+    msset_win_title_of_1008_dbb3, msset_win_title_of_1010_edd2, msset_win_title_of_1038_e517,
+    msset_win_title_of_1058_c555, win_set_title,
 };
 
 /// How many bytes a child window keeps its title in, its end included.
@@ -55,6 +56,28 @@ pub fn win_set_caption_1008_cf0f(
 ) {
     msset_win_title_of_1008_dbb3(host, window.screen, caption);
     keep_and_draw_title(game, host, window, caption, "win_set_caption_1008_cf0f");
+}
+
+/// The original's `game_win_set_text_1010_e756`: as `win_set_caption_1048_d48b` does.
+pub fn game_win_set_text_1010_e756(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    caption: &[u8],
+) {
+    msset_win_title_of_1010_edd2(host, window.screen, caption);
+    keep_and_draw_title(game, host, window, caption, "game_win_set_text_1010_e756");
+}
+
+/// The original's `game_win_set_text_1038_dffc`: as `win_set_caption_1048_d48b` does.
+pub fn game_win_set_text_1038_dffc(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    caption: &[u8],
+) {
+    msset_win_title_of_1038_e517(host, window.screen, caption);
+    keep_and_draw_title(game, host, window, caption, "game_win_set_text_1038_dffc");
 }
 
 fn keep_and_draw_title(

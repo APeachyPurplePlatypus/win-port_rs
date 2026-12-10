@@ -5562,6 +5562,8 @@ static const char *const CAPTIONS[] = {
 extern void win_set_caption_1048_d48b(ColChild *window, char *caption);
 extern void set_window_caption(ColChild *window, char *caption);
 extern void win_set_caption_1008_cf0f(char *window, char *caption);
+extern void game_win_set_text_1010_e756(ColChild *window, char *caption);
+extern void game_win_set_text_1038_dffc(ColChild *window, char *caption);
 
 static i16 weighted_title(const ColChild *child)
 {
@@ -5597,6 +5599,8 @@ static i16 weighted_title(const ColChild *child)
 CAPTION_RUNNER(win_set_caption_1048_d48b, ColChild *)
 CAPTION_RUNNER(set_window_caption, ColChild *)
 CAPTION_RUNNER(win_set_caption_1008_cf0f, char *)
+CAPTION_RUNNER(game_win_set_text_1010_e756, ColChild *)
+CAPTION_RUNNER(game_win_set_text_1038_dffc, ColChild *)
 
 /* EuropeWin_DrawTransitUnit
  * The unit drawn is set up as for PieceDraw; the window's client area is the case's inside.
@@ -6462,6 +6466,8 @@ const struct oracle_runner window_system_runners[] = {
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },
+    { "game_win_set_text_1010_e756", run_game_win_set_text_1010_e756_cases },
+    { "game_win_set_text_1038_dffc", run_game_win_set_text_1038_dffc_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
