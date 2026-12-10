@@ -5,60 +5,13 @@
 //! afterwards are compared. The pointer to the port's class routines is left out: the port
 //! calls each class's routines by name, and the C port sets that pointer to a tag of its own.
 
-use colonization_rules::drawing::Port;
-use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::port_making::{grport_ctor, grport_init_struct};
 use colonization_rules::screen_area::Rect;
-use colonization_rules::window_ref::WindowRef;
 use original_check::assert_matches_original;
+use original_check::drawing_ports::{area_bytes, filled_port, port_bytes};
 
 /// Nought, all ones and between.
 const BYTES_BEFORE: [u8; 3] = [0, 0x5a, 0xff];
-
-fn filled_port(byte: u8) -> Port {
-    let word = i16::from_le_bytes([byte; 2]);
-    let long = u32::from_le_bytes([byte; 4]);
-    let area = Rect {
-        left: word,
-        top: word,
-        right: word,
-        bottom: word,
-    };
-    Port {
-        width: word,
-        height: word,
-        row_bytes: word,
-        clip: area,
-        bounds: area,
-        pixels: FarPointer(long),
-        rows: FarPointer(long),
-        color_seed: word,
-        window: WindowRef(long),
-    }
-}
-
-fn area_bytes(area: &Rect) -> Vec<u8> {
-    [area.left, area.top, area.right, area.bottom]
-        .iter()
-        .flat_map(|edge| edge.to_le_bytes())
-        .collect()
-}
-
-/// The port's fields after the pointer to its class's routines, in the order and at the
-/// widths of the original's class.
-fn port_bytes(port: &Port) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend(port.width.to_le_bytes());
-    bytes.extend(port.height.to_le_bytes());
-    bytes.extend(port.row_bytes.to_le_bytes());
-    bytes.extend(area_bytes(&port.clip));
-    bytes.extend(area_bytes(&port.bounds));
-    bytes.extend(port.pixels.0.to_le_bytes());
-    bytes.extend(port.rows.0.to_le_bytes());
-    bytes.extend(port.color_seed.to_le_bytes());
-    bytes.extend(port.window.0.to_le_bytes());
-    bytes
-}
 
 /// No area, and areas whose edges are each at the ends of what 16 bits hold and between,
 /// so that the width and height wrap both ways.

@@ -143,6 +143,7 @@ use colonization_rules::window_placement::{
 use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
+use original_check::drawing_ports::{filled_port, port_bytes};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// Matches `oracle/groups/window_system.c`.
@@ -13985,4 +13986,35 @@ fn each_part_of_a_dialog_window_object_is_made_as_in_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Every byte of the object the same before, as for the parts of a dialog window.
+#[test]
+fn game_win_ctor_1008_d8ee_matches_the_original() {
+    const BYTES_BEFORE: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
+    const UNKEPT_BYTES_CHANGED: i16 = 0;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE {
+        oracle_input.push(byte);
+        let mut port = filled_port(byte);
+        let mut parts = DialogWindowParts::all_bytes(byte);
+        let mut game_window = GameWindow {
+            relayout: Handler(u32::from_le_bytes([byte; 4])),
+        };
+        game_win_ctor_1008_d8ee(
+            &mut port,
+            &mut parts.screen,
+            &mut parts.table,
+            &mut parts.events,
+            &mut parts.dialog,
+            &mut game_window,
+        );
+        ported_results.extend(port_bytes(&port));
+        ported_results.extend(parts.bytes());
+        ported_results.extend(UNKEPT_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(game_window.relayout.0.to_le_bytes());
+    }
+    assert_matches_original("GameWin_ctor_1008_d8ee", &oracle_input, &ported_results);
 }

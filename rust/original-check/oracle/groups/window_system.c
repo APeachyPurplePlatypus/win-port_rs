@@ -6827,9 +6827,8 @@ static int bytes_unlike(const void *bytes, int count, unsigned char like)
     return unlike;
 }
 
-static void write_window_parts(unsigned char before)
+static void write_window_parts(DialogWin *w, unsigned char before)
 {
-    DialogWin *w = &window_object;
 
     write_exactly(&w->style, sizeof w->style);
     write_exactly(&w->ctable, sizeof w->ctable);
@@ -6860,12 +6859,33 @@ static void write_window_parts(unsigned char before)
         while (read_exactly(&before, 1)) { \
             __builtin_memset(&window_object, before, sizeof window_object); \
             make(&window_object); \
-            write_window_parts(before); \
+            write_window_parts(&window_object, before); \
         } \
     }
 WINDOW_PARTS_RUNNER(Screen_ctor, make_screen)
 WINDOW_PARTS_RUNNER(EventWin_ctor_1008_d500, make_event_window)
 WINDOW_PARTS_RUNNER(DialogWin_ctor_1008_e502, make_dialog_window)
+
+/* GameWin_ctor_1008_d8ee: making a game window object, every byte of which held the same
+ * byte before.
+ * case:   that byte
+ * answer: the drawing port's bytes after the pointer to its class's routines, which the C
+ *         port sets to a tag of its own; the dialog window's parts as above; the routine
+ *         that lays the window out (32-bit) */
+extern void make_game_window(void *window) __asm__("_ZN7GameWinC1Ev");
+static void run_GameWin_ctor_1008_d8ee_cases(void)
+{
+    unsigned char before;
+    GRPort *port = (GRPort *)game_window.port;
+
+    while (read_exactly(&before, 1)) {
+        __builtin_memset(&game_window, before, sizeof game_window);
+        make_game_window(&game_window);
+        write_exactly((char *)port + sizeof port->vptr, sizeof *port - sizeof port->vptr);
+        write_window_parts((DialogWin *)game_window.dialog, before);
+        write_exactly(&game_window.relayout, sizeof game_window.relayout);
+    }
+}
 WINDOW_RUNNER(dialog_dispose_window_1020_af04)
 WINDOW_RUNNER(dialog_dispose_window_1040_b09c)
 WINDOW_RUNNER(dialog_dispose_window_1048_e895)
@@ -7232,6 +7252,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Screen_ctor", run_Screen_ctor_cases },
     { "EventWin_ctor_1008_d500", run_EventWin_ctor_1008_d500_cases },
     { "DialogWin_ctor_1008_e502", run_DialogWin_ctor_1008_e502_cases },
+    { "GameWin_ctor_1008_d8ee", run_GameWin_ctor_1008_d8ee_cases },
     { "dialog_dispose_window_1020_af04", run_dialog_dispose_window_1020_af04_cases },
     { "dialog_dispose_window_1040_b09c", run_dialog_dispose_window_1040_b09c_cases },
     { "dialog_dispose_window_1048_e895", run_dialog_dispose_window_1048_e895_cases },
