@@ -20,7 +20,9 @@ use colonization_rules::control::{
     msset_eblimit, msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control,
     EditBox, ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
 };
-use colonization_rules::control_chain::{dialog_win_set_default_control_focus, Controls};
+use colonization_rules::control_chain::{
+    controls_invalidate, dialog_win_set_default_control_focus, Controls,
+};
 use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
@@ -1350,6 +1352,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
 const CHAINED_CONTROLS: usize = 3;
 const CHAIN_ADDRESS: u32 = 0x1060_4000;
 const CONTROL_SPACING: u32 = 0x20;
+const FIRST_CHAINED_HANDLE: i16 = 0x2a0;
 
 fn address_of_chained_control(which: Option<usize>) -> FarPointer {
     which.map_or(FarPointer::NONE, |which| {
@@ -1422,6 +1425,7 @@ fn assert_focus_matches(routine: &str, ported_routine: FocusRoutine) {
                         Control {
                             next: address_of_chained_control(next_of(which)),
                             initial_focus: initial_focus_of(which),
+                            system_window: FIRST_CHAINED_HANDLE + which as i16,
                             ..Control::default()
                         },
                     );
@@ -3892,6 +3896,29 @@ fn sedit_box_init_matches_the_original() {
                 case.area.bottom,
                 case.area.right,
                 case.text,
+            )
+        },
+        |edit_box| edit_box.0.on_change.0.to_le_bytes().to_vec(),
+    );
+}
+
+/// As for `SEditBox_Init`, with each number the system is given for whether to show the
+/// box.
+#[test]
+fn edit_box_create_matches_the_original() {
+    assert_control_setup_matches(
+        "edit_box_create",
+        |controls, system, place, edit_box: &mut EditBoxBefore, case| {
+            edit_box_create(
+                controls,
+                system,
+                place,
+                &mut edit_box.0,
+                case.id,
+                (case.area.left, case.area.bottom),
+                case.area.right,
+                case.text,
+                case.number,
             )
         },
         |edit_box| edit_box.0.on_change.0.to_le_bytes().to_vec(),
@@ -8613,7 +8640,10 @@ fn a_power_before_the_first_is_refused() {
     );
 }
 
-const FOCUS_ROUTINES: [(&str, FocusRoutine); 32] = [
+const FOCUS_ROUTINES: [(&str, FocusRoutine); 33] = [
+    ("controls_invalidate", |system, controls, _, window| {
+        controls_invalidate(system, controls, window)
+    }),
     (
         "DialogWin_SetDefaultControlFocus",
         dialog_win_set_default_control_focus,

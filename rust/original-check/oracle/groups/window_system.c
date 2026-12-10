@@ -899,10 +899,11 @@ static void write_system_answer(long result)
  *         whether the keys move between its controls (one byte); which of the
  *         CHAINED_CONTROLS controls is its first, which comes after each, and for each
  *         whether it takes the keyboard when the window opens (one byte each; -1 for no
- *         control)
+ *         control). Control k's handle in the system is FIRST_CHAINED_HANDLE + k.
  * answer: as for a system case; a call that gives the keyboard to a control is noted with
  *         the window object's window and which control it was given */
 #define CHAINED_CONTROLS 3
+#define FIRST_CHAINED_HANDLE 0x2a0
 
 struct focus_case {
     far_ref window;
@@ -943,6 +944,7 @@ static int read_focus_case(void)
         fill_with_pattern(&chained[which], sizeof chained[which], 41 + which);
         chained[which].next = chained_control(focus.next[which]);
         chained[which].initial_focus = focus.initial_focus[which];
+        chained[which].hwnd = FIRST_CHAINED_HANDLE + which;
     }
     __builtin_memset(&button, 0, sizeof button);
     __builtin_memset(noted, 0, sizeof noted);
@@ -2344,6 +2346,23 @@ static void run_edit_box_init_1060_a9bc_cases(void)
     while (read_control_case(&control_given)) {
         edit_box_init_1060_a9bc(&set_up.edit_box, &set_up_window, control_given.id,
                                 &control_given.area, control_given.text, control_given.number);
+        write_control_answer();
+    }
+}
+
+/* case:   as SEditBox_Init's, with the one more number what the routine is given last
+ * answer of its own: the box's routine (32-bit) */
+extern void edit_box_create(SEditBox *edit, void *win, int id, int x, int y, int w, void *text,
+                            int style);
+static void run_edit_box_create_cases(void)
+{
+    struct control_case control_given;
+
+    while (read_control_case(&control_given)) {
+        edit_box_create(&set_up.edit_box, &set_up_window, control_given.id,
+                        control_given.area.left, control_given.area.bottom,
+                        control_given.area.right, control_given.text, control_given.number);
+        write_routine(set_up.edit_box.on_change);
         write_control_answer();
     }
 }
@@ -6452,6 +6471,7 @@ GAME_WINDOW_RUNNER(copy_all_to_screen_1050_843b)
 GAME_WINDOW_RUNNER(copy_all_to_screen_1058_c1bf)
 GAME_WINDOW_RUNNER(copy_all_to_screen_1060_610c)
 GAME_WINDOW_RUNNER(copy_all_to_screen_1060_ae72)
+FOCUS_RUNNER(controls_invalidate)
 FOCUS_RUNNER(win_show_and_focus_1008_dbda)
 FOCUS_RUNNER(win_show_and_focus_1010_2e7f)
 FOCUS_RUNNER(win_show_and_focus_1010_e4ff)
@@ -6725,6 +6745,7 @@ const struct oracle_runner window_system_runners[] = {
     { "copy_all_to_screen_1058_c1bf", run_copy_all_to_screen_1058_c1bf_cases },
     { "copy_all_to_screen_1060_610c", run_copy_all_to_screen_1060_610c_cases },
     { "copy_all_to_screen_1060_ae72", run_copy_all_to_screen_1060_ae72_cases },
+    { "controls_invalidate", run_controls_invalidate_cases },
     { "win_show_and_focus_1008_dbda", run_win_show_and_focus_1008_dbda_cases },
     { "win_show_and_focus_1010_2e7f", run_win_show_and_focus_1010_2e7f_cases },
     { "win_show_and_focus_1010_e4ff", run_win_show_and_focus_1010_e4ff_cases },
@@ -6938,6 +6959,7 @@ const struct oracle_runner window_system_runners[] = {
     { "image_button_init_1060_645c", run_image_button_init_1060_645c_cases },
     { "GameWin_Resize", run_GameWin_Resize_cases },
     { "SEditBox_Init", run_SEditBox_Init_cases },
+    { "edit_box_create", run_edit_box_create_cases },
     { "radioset_init", run_radioset_init_cases },
     { "listbox_get_text_1050_8d5d", run_listbox_get_text_1050_8d5d_cases },
     { "obj_forward_and_count", run_obj_forward_and_count_cases },

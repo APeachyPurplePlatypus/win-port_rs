@@ -181,6 +181,7 @@ copy_all_to_screen_1050_843b
 copy_all_to_screen_1058_c1bf
 copy_all_to_screen_1060_610c
 copy_all_to_screen_1060_ae72
+controls_invalidate
 win_show_and_focus_1008_dbda
 win_show_and_focus_1010_2e7f
 win_show_and_focus_1010_e4ff
@@ -300,6 +301,7 @@ sregion_init_1048_dfb0
 sregion_init_1050_894a
 checkbox_init
 edit_box_init_1060_a95b
+edit_box_create
 edit_box_init_1060_a9bc
 listbox_init
 SEditBox_Init
