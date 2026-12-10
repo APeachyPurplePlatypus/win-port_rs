@@ -43,10 +43,10 @@ use colonization_rules::map_planes::MapPlanes;
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_draw_cursor, map_win_recenter, map_win_reposition, map_win_set_zoom, map_win_show_map,
-    map_win_show_map_all, map_win_update_terrain, map_win_update_terrain_all, map_win_zoom_in,
-    map_win_zoom_out, recenter_map_on_cursor, show_map, show_map_region, update_terrain,
-    MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter, map_win_reposition,
+    map_win_set_zoom, map_win_show_map, map_win_show_map_all, map_win_update_terrain,
+    map_win_update_terrain_all, map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor,
+    show_map, show_map_region, update_terrain, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
@@ -6740,6 +6740,51 @@ fn map_win_draw_cursor_matches_the_original() {
             &map_window,
             column,
             row,
+        );
+        NO_NUMBERS
+    });
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PIECE_PICTURE: i16 = 0x930;
+
+/// Every pair of parts, with the flags beside them that the routine does not read, at
+/// places across and down the frame and past it, at every zoom.
+#[test]
+fn map_win_piece_icon_draw_matches_the_original() {
+    const PLACES: [[i16; 2]; 4] = [[0, 0], [17, 33], [-5, 300], [0x7ff0, -0x7ff0]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [x, y] in PLACES {
+            for parts in (0..0x20).chain([-1, 0x7ff6]) {
+                for zoom in [-4, -1, 0, 3, 4, 9] {
+                    cases.push(DrawnCase {
+                        numbers: [x, y, parts, zoom, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("MapWin_PieceIconDraw", &cases, |case, game, system| {
+        let [x, y, parts, zoom, ..] = case.numbers;
+        let map_window = MapWindow {
+            zoom,
+            ..MapWindow::default()
+        };
+        let mut piece = [Sprite::EMPTY];
+        number_pictures(&mut piece, PIECE_PICTURE);
+        map_win_piece_icon_draw(
+            game,
+            system,
+            &case.port(),
+            &case.frame(),
+            &map_window,
+            &piece[0],
+            x,
+            y,
+            parts,
         );
         NO_NUMBERS
     });

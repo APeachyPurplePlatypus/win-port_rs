@@ -5,7 +5,10 @@ use crate::child_window::{
     map_win_get_zoom, map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, EIGHTHS_AT_NO_ZOOM,
     EIGHTHS_IN_A_WHOLE,
 };
-use crate::drawing::Port;
+use crate::drawing::{Port, Sprite};
+use crate::drawn_icons::{
+    DARK_SHADOW_COLOR, SHADOW_OFFSET, WITH_DARK_SHADOW, WITH_PICTURE, WITH_SHADOW,
+};
 use crate::game::Game;
 use crate::game_window::game_win_redraw;
 use crate::host::{Drawing, Handlers, WindowSystem};
@@ -433,6 +436,53 @@ pub fn map_win_update_terrain(
     };
     map_win_conform_to_view_window(frame, &mut area);
     show_backdrop_area(game, drawing, window_port, frame, &area);
+}
+
+/// Set in the parts of a piece drawn on the map to draw its shadow to the right as well.
+const WITH_RIGHT_SHADOW: i16 = 8;
+/// The scale at which pictures are drawn at the size they are stored at.
+const WHOLE_SIZE: i16 = 1;
+
+/// The original's `MapWin_PieceIconDraw`: draws a picture on the map window at the size
+/// its zoom draws squares, kept inside the window's frame: its shape two pixels to the
+/// right and to the left as shadows, then the picture, each only where `parts` asks for
+/// it. The shadows are in the colour boxes are filled with, or a dark one where that is
+/// asked for.
+#[allow(clippy::too_many_arguments)]
+pub fn map_win_piece_icon_draw(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    window_port: &Port,
+    frame: &ChildWindow,
+    map_window: &MapWindow,
+    sprite: &Sprite,
+    x: i16,
+    y: i16,
+    parts: i16,
+) {
+    let eighths = map_window.zoom.wrapping_add(EIGHTHS_AT_NO_ZOOM);
+    drawing.set_sprite_scale(eighths, EIGHTHS_IN_A_WHOLE);
+    drawing.set_clip(window_port, &frame.rect);
+    let across = frame.rect.left.wrapping_add(x);
+    let down = frame.rect.top.wrapping_add(y);
+    let shadow_color = if parts & WITH_DARK_SHADOW != 0 {
+        DARK_SHADOW_COLOR
+    } else {
+        game.draw_color
+    };
+    if parts & WITH_RIGHT_SHADOW != 0 {
+        let shadow_across = across.wrapping_add(SHADOW_OFFSET);
+        drawing.draw_sprite_shape(sprite, window_port, shadow_across, down, shadow_color);
+    }
+    if parts & WITH_SHADOW != 0 {
+        let shadow_across = across.wrapping_sub(SHADOW_OFFSET);
+        drawing.draw_sprite_shape(sprite, window_port, shadow_across, down, shadow_color);
+    }
+    if parts & WITH_PICTURE != 0 {
+        drawing.draw_sprite(sprite, window_port, across, down);
+    }
+    drawing.reset_clip(window_port);
+    drawing.set_sprite_scale(WHOLE_SIZE, WHOLE_SIZE);
 }
 
 const ICON_CURSOR: usize = 19;

@@ -4855,6 +4855,25 @@ static void draw_MapWin_DrawCursor(void)
 }
 static void run_MapWin_DrawCursor_cases(void) { run_drawn_cases(draw_MapWin_DrawCursor); }
 
+/* MapWin_PieceIconDraw
+ * The picture drawn is PIECE_PICTURE.
+ * numbers: where the picture is drawn in the window's frame, across and down; the parts
+ *          drawn; how far the map is zoomed */
+#define PIECE_PICTURE 0x930
+
+extern void MapWin_PieceIconDraw(MapWin *window, Sprite *sprite, int x, int y, int flags);
+
+static void draw_MapWin_PieceIconDraw(void)
+{
+    Sprite piece;
+
+    number_pictures(&piece, 1, PIECE_PICTURE);
+    ((MapWin *)drawn_window)->zoom = drawn.numbers[3];
+    MapWin_PieceIconDraw((MapWin *)drawn_window, &piece, drawn.numbers[0], drawn.numbers[1],
+                         drawn.numbers[2]);
+}
+static void run_MapWin_PieceIconDraw_cases(void) { run_drawn_cases(draw_MapWin_PieceIconDraw); }
+
 #define GOODS_NAMES 20
 #define SPECIALTIES 28
 
@@ -5737,6 +5756,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_UpdateTerrain", run_MapWin_UpdateTerrain_cases },
     { "MapWin_UpdateTerrain_all", run_MapWin_UpdateTerrain_all_cases },
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
+    { "MapWin_PieceIconDraw", run_MapWin_PieceIconDraw_cases },
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },

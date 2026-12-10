@@ -34,6 +34,7 @@ EuropeWin_Close
 ColonyWin_Close
 EuropeWin_DrawMarket
 MapWin_DrawCursor
+MapWin_PieceIconDraw
 MapWin_UpdateTerrain
 MapWin_UpdateTerrain_all
 ColonyWin_DrawMarket
