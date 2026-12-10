@@ -96,7 +96,9 @@ use colonization_rules::popup_lists::{
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
-use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
+use colonization_rules::prefs_file::{
+    game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
+};
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{Rect, ScreenBox};
@@ -2907,7 +2909,8 @@ fn game_prefs_default_matches_the_original() {
     assert_matches_original("GamePrefs_Default", &oracle_input, &ported_results);
 }
 
-/// Answers for the calls on files: a file that does not open, files that open and are
+/// For the loader and the constructor that loads. Answers for the calls on files: a file
+/// that does not open, files that open and are
 /// not as long as the preferences, one that is just that long once the answer is cut to
 /// the 16 bits the opening is answered with, and one that is just that long. Each with
 /// the desktop the bytes read were saved on, desktops that differ from it in width alone
@@ -2924,45 +2927,61 @@ fn game_prefs_load_prefs_matches_the_original() {
         DESKTOPS[0],
     ];
 
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
-    for file_answer in FILE_ANSWERS {
-        for desktop in desktops {
-            oracle_input.extend(file_answer.to_le_bytes());
-            extend_with_edges(&mut oracle_input, desktop);
-            let mut system = quiet_system();
-            system.desktop = desktop;
-            system.files.answer = file_answer;
-            let mut prefs = patterned_prefs();
-            game_prefs_load_prefs(&mut system, &mut prefs);
-            extend_with_prefs(&mut ported_results, &prefs);
-            system.files.extend_with_noted(&mut ported_results);
-            extend_with_calls(&mut ported_results, &system);
+    type Loader = fn(&mut NotingSystem, &mut GamePrefs);
+    const LOADERS: [(&str, Loader); 2] = [
+        ("GamePrefs_LoadPrefs", game_prefs_load_prefs),
+        ("GamePrefs_ctor", game_prefs_ctor),
+    ];
+
+    for (routine, load) in LOADERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for file_answer in FILE_ANSWERS {
+            for desktop in desktops {
+                oracle_input.extend(file_answer.to_le_bytes());
+                extend_with_edges(&mut oracle_input, desktop);
+                let mut system = quiet_system();
+                system.desktop = desktop;
+                system.files.answer = file_answer;
+                let mut prefs = patterned_prefs();
+                load(&mut system, &mut prefs);
+                extend_with_prefs(&mut ported_results, &prefs);
+                system.files.extend_with_noted(&mut ported_results);
+                extend_with_calls(&mut ported_results, &system);
+            }
         }
+        assert_matches_original(routine, &oracle_input, &ported_results);
     }
-    assert_matches_original("GamePrefs_LoadPrefs", &oracle_input, &ported_results);
 }
 
-/// Answers for the calls on files: nought, one, all bits set and one that is not nought
-/// only past 16 bits. The file is written and closed whatever the system answers.
+/// For the saver and the destructor that saves. Answers for the calls on files: nought,
+/// one, all bits set and one that is not nought only past 16 bits. The file is written and closed whatever the system answers.
 #[test]
 fn game_prefs_save_prefs_matches_the_original() {
     const FILE_ANSWERS: [i32; 4] = [0, 1, -1, 0x0001_0000];
 
-    let mut oracle_input = Vec::new();
-    let mut ported_results = Vec::new();
-    for file_answer in FILE_ANSWERS {
-        oracle_input.extend(file_answer.to_le_bytes());
-        extend_with_edges(&mut oracle_input, DESKTOPS[0]);
-        let mut system = quiet_system();
-        system.files.answer = file_answer;
-        let mut prefs = patterned_prefs();
-        game_prefs_save_prefs(&mut system, &mut prefs);
-        extend_with_prefs(&mut ported_results, &prefs);
-        system.files.extend_with_noted(&mut ported_results);
-        extend_with_calls(&mut ported_results, &system);
+    type Saver = fn(&mut NotingSystem, &mut GamePrefs);
+    const SAVERS: [(&str, Saver); 2] = [
+        ("GamePrefs_SavePrefs", game_prefs_save_prefs),
+        ("GamePrefs_dtor", game_prefs_dtor),
+    ];
+
+    for (routine, save) in SAVERS {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for file_answer in FILE_ANSWERS {
+            oracle_input.extend(file_answer.to_le_bytes());
+            extend_with_edges(&mut oracle_input, DESKTOPS[0]);
+            let mut system = quiet_system();
+            system.files.answer = file_answer;
+            let mut prefs = patterned_prefs();
+            save(&mut system, &mut prefs);
+            extend_with_prefs(&mut ported_results, &prefs);
+            system.files.extend_with_noted(&mut ported_results);
+            extend_with_calls(&mut ported_results, &system);
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
     }
-    assert_matches_original("GamePrefs_SavePrefs", &oracle_input, &ported_results);
 }
 
 /// The oracle notes only the first bytes the preferences are saved in; the rest are those

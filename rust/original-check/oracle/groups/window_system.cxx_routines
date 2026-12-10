@@ -95,3 +95,5 @@ Font_ctor_1008_d9c4
 Font_dtor_1008_d4b5
 MenuClass_ctor
 MenuClass_dtor
+GamePrefs_ctor
+GamePrefs_dtor

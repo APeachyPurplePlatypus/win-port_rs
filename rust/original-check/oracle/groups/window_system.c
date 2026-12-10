@@ -1430,7 +1430,7 @@ extern void write_file_calls_noted(void);
  *         desktop (16-bit each)
  * answer: the preferences' bytes afterwards; the calls on files as the files group notes
  *         them; how many other calls were made on the system (one byte) and the calls */
-static void run_GamePrefs_LoadPrefs_cases(void)
+static void run_prefs_load_cases(void (*load)(GamePrefs *prefs))
 {
     static GamePrefs prefs;
     struct {
@@ -1444,7 +1444,7 @@ static void run_GamePrefs_LoadPrefs_cases(void)
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         answer_file_calls_with(load_given.file_answer);
-        GamePrefs_LoadPrefs(&prefs);
+        load(&prefs);
         write_exactly(&prefs, sizeof prefs);
         write_file_calls_noted();
         write_exactly(&calls_made, 1);
@@ -1453,7 +1453,7 @@ static void run_GamePrefs_LoadPrefs_cases(void)
 }
 
 /* As for GamePrefs_LoadPrefs; the desktop is not asked for. */
-static void run_GamePrefs_SavePrefs_cases(void)
+static void run_prefs_save_cases(void (*save)(GamePrefs *prefs))
 {
     static GamePrefs prefs;
     struct {
@@ -1466,13 +1466,22 @@ static void run_GamePrefs_SavePrefs_cases(void)
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         answer_file_calls_with(save_given.file_answer);
-        GamePrefs_SavePrefs(&prefs);
+        save(&prefs);
         write_exactly(&prefs, sizeof prefs);
         write_file_calls_noted();
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
 }
+
+/* The preferences are loaded when they are made and saved when they are let go of. */
+extern void make_prefs(GamePrefs *prefs) __asm__("_ZN9GamePrefsC1Ev");
+extern void unmake_prefs(GamePrefs *prefs) __asm__("_ZN9GamePrefsD1Ev");
+
+static void run_GamePrefs_LoadPrefs_cases(void) { run_prefs_load_cases(GamePrefs_LoadPrefs); }
+static void run_GamePrefs_ctor_cases(void) { run_prefs_load_cases(make_prefs); }
+static void run_GamePrefs_SavePrefs_cases(void) { run_prefs_save_cases(GamePrefs_SavePrefs); }
+static void run_GamePrefs_dtor_cases(void) { run_prefs_save_cases(unmake_prefs); }
 
 static void run_GamePrefs_Default_cases(void)
 {
@@ -7069,6 +7078,8 @@ const struct oracle_runner window_system_runners[] = {
     { "obj_forward_and_count", run_obj_forward_and_count_cases },
     { "GamePrefs_LoadPrefs", run_GamePrefs_LoadPrefs_cases },
     { "GamePrefs_SavePrefs", run_GamePrefs_SavePrefs_cases },
+    { "GamePrefs_ctor", run_GamePrefs_ctor_cases },
+    { "GamePrefs_dtor", run_GamePrefs_dtor_cases },
     { "ctl_sel_text", run_ctl_sel_text_cases },
     { "win_hide_1050_6e73", run_win_hide_1050_6e73_cases },
     { "hide_owner_window", run_hide_owner_window_cases },

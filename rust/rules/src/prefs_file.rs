@@ -51,3 +51,15 @@ pub fn game_prefs_save_prefs(files: &mut impl FileSystem, prefs: &mut GamePrefs)
     write_file_1040_aa36(files, &file, &prefs.to_bytes());
     disk_file_dtor(files, &mut file);
 }
+
+/// The original's `GamePrefs_ctor`: makes the preferences by loading them, as
+/// [`game_prefs_load_prefs`] does.
+pub fn game_prefs_ctor(host: &mut (impl FileSystem + WindowSystem), prefs: &mut GamePrefs) {
+    game_prefs_load_prefs(host, prefs);
+}
+
+/// The original's `GamePrefs_dtor`: lets go of the preferences by saving them, as
+/// [`game_prefs_save_prefs`] does.
+pub fn game_prefs_dtor(files: &mut impl FileSystem, prefs: &mut GamePrefs) {
+    game_prefs_save_prefs(files, prefs);
+}
