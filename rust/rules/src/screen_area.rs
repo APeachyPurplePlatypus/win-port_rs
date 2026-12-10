@@ -425,6 +425,14 @@ pub fn europe_mouse_area(x: i16, y: i16) -> i16 {
     europe_area::NOWHERE
 }
 
+/// The original's `europe_area_hit_region`: meant to say which of seven parts of the
+/// Europe screen the pointer is in, but it asks a routine that answers nothing about each.
+/// Nothing in the game calls it.
+pub fn europe_area_hit_region() -> i16 {
+    // BUG(1995) B82: each part is tested by an empty routine's answer, taken as nought.
+    europe_area::NOWHERE
+}
+
 /// What `colony_mouse_area` answers for each part of the colony screen.
 pub mod colony_area {
     pub const COLONISTS: i16 = 0;

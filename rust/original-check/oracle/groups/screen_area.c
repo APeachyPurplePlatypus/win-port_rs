@@ -200,7 +200,19 @@ static void run_named_part_cases(int (*area_of)(int, int))
 static void run_EuropeMouseArea_cases(void) { run_named_part_cases(EuropeMouseArea); }
 static void run_ColonyMouseArea_cases(void) { run_named_part_cases(ColonyMouseArea); }
 
+/* europe_area_hit_region: given nothing; each byte of the input asks once.
+ * answer: the part of the screen the routine names (16-bit) */
+extern int europe_area_hit_region(void);
+static void run_europe_area_hit_region_cases(void)
+{
+    char ask;
+
+    while (read_exactly(&ask, 1))
+        write_i16(europe_area_hit_region());
+}
+
 const struct oracle_runner screen_area_runners[] = {
+    { "europe_area_hit_region", run_europe_area_hit_region_cases },
     { "EuropeMouseArea", run_EuropeMouseArea_cases },
     { "ColonyMouseArea", run_ColonyMouseArea_cases },
     { "inUnitsBox", run_inUnitsBox_cases },
