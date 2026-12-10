@@ -396,6 +396,14 @@ pub struct Game {
     pub bordered_window: EventWindow,
     /// The pictures of units, buildings and goods the screens draw in rows.
     pub icon_sprites: [Sprite; ICON_SPRITE_COUNT],
+    /// The flags a unit's picture carries, one for each letter of its state.
+    pub flag_art: [Sprite; FLAG_ART_COUNT],
+    /// The flag a unit's picture is drawn with, in its nation's colour.
+    pub flag_sprite: Sprite,
+    /// A unit's picture with its flag, as it was last put together.
+    pub icon_sprite: Sprite,
+    /// Where a unit's picture is put together with its flag.
+    pub icon_port: Port,
     pub fonts: Fonts,
     /// The colour the windows fill their boxes with.
     pub draw_color: u8,
@@ -488,6 +496,7 @@ pub struct Game {
 
 /// How many pictures the original keeps for drawing in rows.
 pub const ICON_SPRITE_COUNT: usize = 0x84;
+pub const FLAG_ART_COUNT: usize = 0x12;
 
 impl Game {
     /// A game with every record zeroed, as the original's data is before a game is set up.
@@ -620,6 +629,10 @@ impl Game {
             is_bordered_window_dismissed: false,
             bordered_window: EventWindow::NOT_RUNNING,
             icon_sprites: [Sprite::EMPTY; ICON_SPRITE_COUNT],
+            flag_art: [Sprite::EMPTY; FLAG_ART_COUNT],
+            flag_sprite: Sprite::EMPTY,
+            icon_sprite: Sprite::EMPTY,
+            icon_port: Port::default(),
             fonts: Fonts::UNLOADED,
             draw_color: 0,
             text_color: 0,
