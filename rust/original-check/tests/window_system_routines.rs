@@ -11335,7 +11335,7 @@ fn fort_draw_matches_the_original() {
 }
 
 #[test]
-#[should_panic(expected = "FortDraw draws picture 132 of the 132 icons")]
+#[should_panic(expected = "FortDraw draws picture 132 of the row pictures")]
 fn an_owner_past_the_flags_is_refused() {
     let case = DrawnCase {
         numbers: [8, 0, 13, 0, 0, 0],
