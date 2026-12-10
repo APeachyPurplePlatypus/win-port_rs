@@ -73,6 +73,7 @@ fn window_and_controls(chain: &Chain) -> (DialogWindow, Controls) {
             system_window: 77,
             next: address_of(chain.next[number]),
             initial_focus: 1,
+            ..Control::default()
         };
         controls.keep_at(address_of(number as i8), control);
     }

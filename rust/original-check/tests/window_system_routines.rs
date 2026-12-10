@@ -3733,7 +3733,10 @@ fn obj_forward_and_count_matches_the_original() {
                     system_window: handle,
                     ..Control::default()
                 };
-                let mut list_box = ListBox { count };
+                let mut list_box = ListBox {
+                    count,
+                    ..ListBox::default()
+                };
                 obj_forward_and_count(&mut system, &control, &mut list_box, text);
                 ported_results.extend(list_box.count.to_le_bytes());
                 extend_with_calls(&mut ported_results, &system);
@@ -4145,6 +4148,7 @@ impl Default for EditBoxBefore {
     fn default() -> EditBoxBefore {
         EditBoxBefore(EditBox {
             on_change: Handler(0x5a5a_5a5a),
+            ..EditBox::default()
         })
     }
 }
@@ -4388,7 +4392,10 @@ struct ListBoxBefore(ListBox);
 
 impl Default for ListBoxBefore {
     fn default() -> ListBoxBefore {
-        ListBoxBefore(ListBox { count: 0x5a5a })
+        ListBoxBefore(ListBox {
+            count: 0x5a5a,
+            ..ListBox::default()
+        })
     }
 }
 
