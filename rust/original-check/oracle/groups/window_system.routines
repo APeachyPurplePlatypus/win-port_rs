@@ -346,3 +346,4 @@ draw_neighbor_sprite
 draw_tile_with_overlays
 Sprite_InitStruct
 Popup_sprite
+RedrawSpriteSquare

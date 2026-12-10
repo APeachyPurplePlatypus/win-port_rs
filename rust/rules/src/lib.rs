@@ -98,6 +98,7 @@ pub mod orders_menu;
 pub mod ownership;
 pub mod pedia_window;
 pub mod pickup;
+pub mod picture_highlight;
 pub mod pioneer;
 pub mod placeholders;
 pub mod placement_handlers;

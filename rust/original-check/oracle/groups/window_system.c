@@ -4101,6 +4101,60 @@ static void run_Opening_RefreshUpdatePort_cases(void)
     run_drawn_cases(draw_Opening_RefreshUpdatePort);
 }
 
+/* RedrawSpriteSquare
+ * The popup is current. It was drawn on the case's surface and its window is on the case's
+ * window. Its current picture has a neighbour before it, after it, both or neither, which
+ * is the same other picture.
+ * numbers: the popup's answer; the four edges of the current picture's area; whether it
+ *          has a picture before it (1) and after it (2)
+ * more: the system's windows of the popup's HIGHLIGHT_REGIONS regions */
+#define HIGHLIGHT_REGIONS 8
+#define PICTURE_BEFORE 1
+#define PICTURE_AFTER 2
+
+extern void RedrawSpriteSquare(void);
+
+static SRegion highlight_regions[HIGHLIGHT_REGIONS];
+static struct oracle_picture highlighted_picture;
+static struct oracle_picture neighbouring_picture;
+static GRPort highlighted_window;
+
+__attribute__((weak)) void InflateRect(RECT *area, int across, int down)
+{
+    area->left -= across;
+    area->right += across;
+    area->top -= down;
+    area->bottom += down;
+}
+
+static void draw_RedrawSpriteSquare(void)
+{
+    int region;
+
+    __builtin_memset(&popup, 0, sizeof popup);
+    __builtin_memset(highlight_regions, 0, sizeof highlight_regions);
+    __builtin_memset(&highlighted_picture, 0, sizeof highlighted_picture);
+    popup.port.win = (void *)drawn.surface;
+    highlighted_window.win = (void *)drawn.window;
+    popup.win = &highlighted_window;
+    popup.result = drawn.numbers[0];
+    highlighted_picture.area.left = drawn.numbers[1];
+    highlighted_picture.area.top = drawn.numbers[2];
+    highlighted_picture.area.right = drawn.numbers[3];
+    highlighted_picture.area.bottom = drawn.numbers[4];
+    if (drawn.numbers[5] & PICTURE_BEFORE)
+        highlighted_picture.previous = &neighbouring_picture;
+    if (drawn.numbers[5] & PICTURE_AFTER)
+        highlighted_picture.next = &neighbouring_picture;
+    popup.cur_sprite = (struct PopupSprite *)&highlighted_picture;
+    for (region = 0; region < HIGHLIGHT_REGIONS; region++)
+        highlight_regions[region].hwnd = drawn.more[region];
+    popup.regions = highlight_regions;
+    g_cur_dialog = &popup;
+    RedrawSpriteSquare();
+}
+static void run_RedrawSpriteSquare_cases(void) { run_drawn_cases(draw_RedrawSpriteSquare); }
+
 /* ColonyWin_build_list_add
  * The first CONSTRUCTION_COLONIES colonies, the buildings and the unit types hold patterns;
  * each building is named by the stored text of its number and each unit type by the one
@@ -5155,6 +5209,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
+    { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "PopGuy", run_PopGuy_cases },
     { "DrawIconRow", run_DrawIconRow_cases },
     { "DrawMultiIconRow", run_DrawMultiIconRow_cases },

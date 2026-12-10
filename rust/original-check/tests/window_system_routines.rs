@@ -27,7 +27,7 @@ use colonization_rules::game::Game;
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
-use colonization_rules::heap::{held_place_bytes, Heap};
+use colonization_rules::heap::{held_place_bytes, Heap, HELD_PLACE_BYTES};
 use colonization_rules::host::{
     CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
@@ -58,6 +58,7 @@ use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
 use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
+use colonization_rules::picture_highlight::redraw_sprite_square;
 use colonization_rules::placement_handlers::{
     col_child_min_button, col_child_on_move, main_win_on_move, main_win_on_size,
 };
@@ -69,6 +70,7 @@ use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
+    PICTURE_AREA, PICTURE_NEXT, PICTURE_PREVIOUS,
 };
 use colonization_rules::port_setup::*;
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
@@ -8968,4 +8970,121 @@ fn opening_refresh_update_port_matches_the_original() {
             )
         },
     );
+}
+
+const HIGHLIGHT_REGIONS: usize = 8;
+const HIGHLIGHTED_PICTURE: usize = 0x10;
+const NEIGHBOURING_PICTURE: usize = 0x40;
+const HIGHLIGHT_ARENA_BYTES: usize = 0x80;
+const PICTURE_BEFORE: i16 = 1;
+const PICTURE_AFTER: i16 = 2;
+
+/// The highlighted picture's answer is kept within the regions the popup has: its region,
+/// and the one after it where there is a picture after it.
+fn highlight_case(dice: &mut Dice) -> DrawnCase {
+    let neighbours = dice.roll(4) as i16;
+    let last_answer = if neighbours & PICTURE_AFTER != 0 {
+        HIGHLIGHT_REGIONS - 1
+    } else {
+        HIGHLIGHT_REGIONS
+    };
+    let left = dice.pick(&[0, 7, 0x100, -3]);
+    let top = dice.pick(&[0, 9, 0x80, -1]);
+    let mut more = [0; 10];
+    for region in more.iter_mut().take(HIGHLIGHT_REGIONS) {
+        *region = dice.pick(&[0, 0x31, 0x77, -2]);
+    }
+    DrawnCase {
+        numbers: [
+            1 + dice.roll(last_answer as u32) as i16,
+            left,
+            top,
+            left + dice.pick(&[0, 1, 0x20, 0x41]),
+            top + dice.pick(&[0, 1, 0x20, 0x41]),
+            neighbours,
+        ],
+        more,
+        ..DrawnCase::PLAIN
+    }
+}
+
+fn place_in(memory: &mut [u8], place: usize, held: Option<usize>) {
+    memory[place..place + HELD_PLACE_BYTES].copy_from_slice(&held_place_bytes(held));
+}
+
+fn highlighted_popup(case: &DrawnCase) -> Popup {
+    let [answer, left, top, right, bottom, neighbours] = case.numbers;
+    let mut memory = vec![0; HIGHLIGHT_ARENA_BYTES];
+    for (index, edge) in [left, top, right, bottom].into_iter().enumerate() {
+        let place = HIGHLIGHTED_PICTURE + PICTURE_AREA + 2 * index;
+        memory[place..place + 2].copy_from_slice(&edge.to_le_bytes());
+    }
+    let neighbour = |bit: i16| (neighbours & bit != 0).then_some(NEIGHBOURING_PICTURE);
+    place_in(
+        &mut memory,
+        HIGHLIGHTED_PICTURE + PICTURE_PREVIOUS,
+        neighbour(PICTURE_BEFORE),
+    );
+    place_in(
+        &mut memory,
+        HIGHLIGHTED_PICTURE + PICTURE_NEXT,
+        neighbour(PICTURE_AFTER),
+    );
+    Popup {
+        result: answer,
+        current_picture: Some(HIGHLIGHTED_PICTURE),
+        arena: Heap::locked_over(memory),
+        drawn: Port {
+            window: WindowRef(case.surface),
+            ..Port::default()
+        },
+        window: Port {
+            window: WindowRef(case.window),
+            ..Port::default()
+        },
+        regions: case.more[..HIGHLIGHT_REGIONS]
+            .iter()
+            .map(|&system_window| Control {
+                system_window,
+                ..Control::default()
+            })
+            .collect(),
+        ..Popup::default()
+    }
+}
+
+#[test]
+fn redraw_sprite_square_matches_the_original() {
+    const CASES: usize = 1000;
+
+    let mut dice = Dice(0x2f30);
+    let cases: Vec<DrawnCase> = (0..CASES).map(|_| highlight_case(&mut dice)).collect();
+    assert_drawn_as_the_original("RedrawSpriteSquare", &cases, |case, _game, system| {
+        redraw_sprite_square(&highlighted_popup(case), system);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "RedrawSpriteSquare shows the region of picture 0 of 8")]
+fn a_popup_answer_before_its_first_region_is_refused() {
+    let case = DrawnCase {
+        numbers: [0, 0, 0, 1, 1, 0],
+        ..DrawnCase::PLAIN
+    };
+    redraw_sprite_square(&highlighted_popup(&case), &mut case.system());
+}
+
+#[test]
+#[should_panic(expected = "RedrawSpriteSquare is given a popup with no current picture")]
+fn a_popup_without_a_current_picture_is_refused() {
+    let case = DrawnCase {
+        numbers: [1, 0, 0, 1, 1, 0],
+        ..DrawnCase::PLAIN
+    };
+    let popup = Popup {
+        current_picture: None,
+        ..highlighted_popup(&case)
+    };
+    redraw_sprite_square(&popup, &mut case.system());
 }

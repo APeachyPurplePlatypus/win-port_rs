@@ -134,6 +134,7 @@ pub fn popup_item(
 pub const PICTURE_ID: usize = 0;
 pub const PICTURE_FLAGS: usize = 2;
 pub const PICTURE_TEXT: usize = 4;
+pub const PICTURE_AREA: usize = 8;
 pub const PICTURE_SPRITE: usize = 0x10;
 pub const PICTURE_NEXT: usize = 0x14;
 pub const PICTURE_PREVIOUS: usize = 0x18;

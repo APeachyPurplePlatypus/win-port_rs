@@ -1,7 +1,8 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
-use crate::drawing::Font;
+use crate::control::Control;
+use crate::drawing::{Font, Port};
 use crate::event_table::Handler;
 use crate::heap::Heap;
 use crate::host::WindowSystem;
@@ -53,11 +54,19 @@ pub struct Popup {
     /// The first of the popup's pictures, whose previous is the last, and the chosen one.
     pub first_picture: Option<usize>,
     pub chosen_picture: Option<usize>,
+    /// The picture the highlight is on.
+    pub current_picture: Option<usize>,
     pub picture_count: i16,
     /// How wide the widest picture is, with its text.
     pub picture_width: i16,
     pub on_click: Handler,
     pub draw_sprite: Handler,
+    /// The popup's window, as a port to draw on.
+    pub window: Port,
+    /// The popup as it was drawn before any highlight, kept to draw it again from.
+    pub drawn: Port,
+    /// The regions that take clicks on the popup's pictures, in the pictures' order.
+    pub regions: Vec<Control>,
     /// The block the popup keeps its texts and lists in.
     pub arena: Heap,
     pub extra_button_labels: [Option<usize>; EXTRA_BUTTON_LIMIT],
