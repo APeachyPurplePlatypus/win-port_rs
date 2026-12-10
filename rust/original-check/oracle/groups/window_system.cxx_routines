@@ -112,3 +112,10 @@ DialogWin_ctor_1008_e502
 DialogWin_dtor_1008_e575
 GameWin_ctor_1008_d8ee
 GRPort_ctor
+DlgControl_dtor_1008_ec94
+SButton_dtor_1008_e9d0
+SCheckBox_dtor
+SRegion_dtor_1008_ea2c
+SScrollBar_dtor
+SEditBox_dtor_1050_8171
+SListBox_dtor

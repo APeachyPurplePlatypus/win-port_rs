@@ -23,6 +23,7 @@ use colonization_rules::control::{
 use colonization_rules::control_chain::{
     controls_invalidate, dialog_win_set_default_control_focus, Controls,
 };
+use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
@@ -272,6 +273,13 @@ enum SystemCall {
     AppendMenuItem,
     AppendSubMenuItem,
     DeleteMenuItemById,
+    CloseControl,
+    DisposeButton,
+    DisposeCheckBox,
+    DisposeRegion,
+    ReleaseScrollBar,
+    ReleaseEditBox,
+    ReleaseListBox,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -629,6 +637,42 @@ impl WindowSystem for NotingSystem {
 
     fn destroy_menu(&mut self, menu: i16) {
         self.note(SystemCall::DestroyMenu, WindowRef::NONE).numbers[0] = menu;
+    }
+
+    fn close_control(&mut self, kind: i16, control_window: i16) {
+        let noted = self.note(SystemCall::CloseControl, WindowRef::NONE);
+        noted.numbers[0] = kind;
+        noted.numbers[1] = control_window;
+    }
+
+    fn dispose_button(&mut self, control_window: i16) {
+        self.note(SystemCall::DisposeButton, WindowRef::NONE)
+            .numbers[0] = control_window;
+    }
+
+    fn dispose_check_box(&mut self, control_window: i16) {
+        self.note(SystemCall::DisposeCheckBox, WindowRef::NONE)
+            .numbers[0] = control_window;
+    }
+
+    fn dispose_region(&mut self, control_window: i16) {
+        self.note(SystemCall::DisposeRegion, WindowRef::NONE)
+            .numbers[0] = control_window;
+    }
+
+    fn release_scroll_bar(&mut self, control_window: i16) {
+        self.note(SystemCall::ReleaseScrollBar, WindowRef::NONE)
+            .numbers[0] = control_window;
+    }
+
+    fn release_edit_box(&mut self, control_window: i16) {
+        self.note(SystemCall::ReleaseEditBox, WindowRef::NONE)
+            .numbers[0] = control_window;
+    }
+
+    fn release_list_box(&mut self, control_window: i16) {
+        self.note(SystemCall::ReleaseListBox, WindowRef::NONE)
+            .numbers[0] = control_window;
     }
 
     fn desktop_size(&mut self) -> Rect {
@@ -14017,4 +14061,171 @@ fn game_win_ctor_1008_d8ee_matches_the_original() {
         ported_results.extend(game_window.relayout.0.to_le_bytes());
     }
     assert_matches_original("GameWin_ctor_1008_d8ee", &oracle_input, &ported_results);
+}
+
+/// Where the window object a control may be in is, as far as the controls know.
+const WINDOW_OBJECT_ADDRESS: u32 = 0x1060_3000;
+
+type ControlEnding = fn(&mut NotingSystem, &mut Controls, &mut DialogWindow, FarPointer);
+
+/// A control let go of: the chain of the window object it may be in, each control's id,
+/// which control it is, whether it is in the window, and its kind and handle.
+struct ControlEndingCase {
+    chain: Vec<usize>,
+    ids: [i16; CHAINED_CONTROLS],
+    ended: usize,
+    is_in_window: bool,
+    kind: i16,
+    handle: i16,
+}
+
+impl ControlEndingCase {
+    fn case_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![chain_byte(self.chain.first().copied())];
+        bytes.extend((0..CHAINED_CONTROLS).map(|which| chain_byte(self.next_of(which))));
+        for id in self.ids {
+            bytes.extend(id.to_le_bytes());
+        }
+        bytes.push(self.ended as u8);
+        bytes.push(u8::from(self.is_in_window));
+        bytes.extend(self.kind.to_le_bytes());
+        bytes.extend(self.handle.to_le_bytes());
+        bytes
+    }
+
+    fn next_of(&self, which: usize) -> Option<usize> {
+        let place = self.chain.iter().position(|&chained| chained == which)?;
+        self.chain.get(place + 1).copied()
+    }
+
+    fn window_and_controls(&self) -> (DialogWindow, Controls) {
+        let window = DialogWindow {
+            first_control: address_of_chained_control(self.chain.first().copied()),
+            ..DialogWindow::default()
+        };
+        let mut controls = Controls::default();
+        for which in 0..CHAINED_CONTROLS {
+            let mut control = Control {
+                id: self.ids[which],
+                next: address_of_chained_control(self.next_of(which)),
+                ..Control::default()
+            };
+            if which == self.ended {
+                control.window = if self.is_in_window {
+                    WindowRef(WINDOW_OBJECT_ADDRESS)
+                } else {
+                    WindowRef::NONE
+                };
+                control.kind = self.kind;
+                control.system_window = self.handle;
+            }
+            controls.keep_at(address_of_chained_control(Some(which)), control);
+        }
+        (window, controls)
+    }
+}
+
+fn chain_bytes_of(window: &DialogWindow, controls: &Controls) -> Vec<u8> {
+    let number_of = |address: FarPointer| {
+        (address != FarPointer::NONE).then(|| chained_control_at(address) as usize)
+    };
+    let mut bytes = vec![chain_byte(number_of(window.first_control))];
+    for which in 0..CHAINED_CONTROLS {
+        let control = controls
+            .get(address_of_chained_control(Some(which)))
+            .expect("every chained control is kept");
+        bytes.push(chain_byte(number_of(control.next)));
+    }
+    bytes
+}
+
+/// Each control of each chain let go of, in the window or not, with ids that differ and
+/// ids that repeat; kinds that the system closes and the radio set, which it does not;
+/// handles of no window, and of windows at the ends of what 16 bits hold. Every chain for
+/// the control every kind starts with, a few for each kind.
+fn control_endings(chains: &[Vec<usize>]) -> Vec<ControlEndingCase> {
+    const IDS: [[i16; CHAINED_CONTROLS]; 2] = [[1, 2, 3], [5, 5, 5]];
+    const KINDS_AND_HANDLES: [(i16, i16); 4] = [(6, 0x2a5), (3, 0), (0, -1), (2, i16::MAX)];
+    let mut cases = Vec::new();
+    for chain in chains {
+        for ids in IDS {
+            for ended in 0..CHAINED_CONTROLS {
+                for is_in_window in [false, true] {
+                    for (kind, handle) in KINDS_AND_HANDLES {
+                        cases.push(ControlEndingCase {
+                            chain: chain.clone(),
+                            ids,
+                            ended,
+                            is_in_window,
+                            kind,
+                            handle,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn each_control_destructor_matches_the_original() {
+    let every_chain = every_chain();
+    let some_chains: Vec<Vec<usize>> = every_chain
+        .iter()
+        .filter(|chain| chain.len() != 1)
+        .step_by(3)
+        .cloned()
+        .collect();
+    let endings: [(&str, ControlEnding, &[Vec<usize>]); 7] = [
+        (
+            "DlgControl_dtor_1008_ec94",
+            |s, c, w, a| dlg_control_dtor_1008_ec94(s, c, w, a),
+            &every_chain,
+        ),
+        (
+            "SButton_dtor_1008_e9d0",
+            |s, c, w, a| sbutton_dtor_1008_e9d0(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SCheckBox_dtor",
+            |s, c, w, a| scheck_box_dtor(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SRegion_dtor_1008_ea2c",
+            |s, c, w, a| sregion_dtor_1008_ea2c(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SScrollBar_dtor",
+            |s, c, w, a| sscroll_bar_dtor(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SEditBox_dtor_1050_8171",
+            |s, c, w, a| sedit_box_dtor_1050_8171(s, c, w, a),
+            &some_chains,
+        ),
+        (
+            "SListBox_dtor",
+            |s, c, w, a| slist_box_dtor(s, c, w, a),
+            &some_chains,
+        ),
+    ];
+    for (routine, end, chains) in endings {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for case in control_endings(chains) {
+            oracle_input.extend(case.case_bytes());
+            let (mut window, mut controls) = case.window_and_controls();
+            let mut system = noting_system(0);
+            let ended = address_of_chained_control(Some(case.ended));
+            end(&mut system, &mut controls, &mut window, ended);
+            extend_with_calls(&mut ported_results, &system);
+            ported_results.extend(chain_bytes_of(&window, &controls));
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }
