@@ -444,6 +444,10 @@ pub struct Game {
     pub scenery_seed: i16,
     /// The one of the current colony's people picked on the colony screen.
     pub selected_colonist: i16,
+    /// The colonist the colony screen's row of people has picked while its panel shows them.
+    pub row_colonist: i16,
+    /// Non-zero while a scout visits the colony rather than its owner.
+    pub scout_visit: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
     pub job_popup_active: i16,
     /// How many colonists stand on the current colony's square, shown after its people.
@@ -645,6 +649,8 @@ impl Game {
             foreign_owner: 0,
             scenery_seed: 0,
             selected_colonist: 0,
+            row_colonist: 0,
+            scout_visit: 0,
             colony_square_colonists: 0,
             portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
