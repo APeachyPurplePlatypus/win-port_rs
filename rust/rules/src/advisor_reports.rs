@@ -1,6 +1,8 @@
 //! The reports of the advisers that the report window shows for a European power.
 
-use crate::current::set_europe;
+use crate::cash_flow::stock_of_current_colony;
+use crate::colony;
+use crate::current::{set_colony, set_europe};
 use crate::drawing::{port_width_1058_be8e, sprite_width_1058_c203, Port};
 use crate::drawn_icons::{draw_icon_row, icon};
 use crate::game::Game;
@@ -13,8 +15,11 @@ use crate::route::{
     dest_name, get_num_orders, get_order, set_route, StopOrders, STOP_COUNT_OFFSET,
 };
 use crate::screen_area::{rect_width_1058_bd2d, Rect};
-use crate::text::{append_text, period_string, say_number, strings, terminated_text};
-use crate::window_object::ChildWindow;
+use crate::text::{
+    append_text, period_string, say_number, say_string, space_string, strings, terminated_text,
+};
+use crate::window_object::{ChildWindow, ReportWindow};
+use crate::window_system::{ctl_flag_clear, ctl_flag_set};
 
 const MISC_RELIGIOUS_ADVISOR_REPORT: usize = 30;
 const MISC_ECONOMIC_ADVISOR_REPORT: usize = 50;
@@ -304,4 +309,210 @@ fn draw_column_rule(
         bottom: frame.rect.top.wrapping_add(COLUMN_RULE_BOTTOM),
     };
     drawing.draw_line(port, &rule);
+}
+
+const COLONIES_PER_PAGE: i16 = 17;
+const BUTTON_STRIP_HEIGHT: i16 = 40;
+const COLONY_NAME_COLOR: u8 = 0xfc;
+const COLONY_NAME_ACROSS: i16 = 2;
+const FIRST_COLONY_ROW_DOWN: i16 = 79;
+const COLONY_ROW_HEIGHT: i16 = 20;
+const ROW_TEXT_DOWN: i16 = 2;
+const ROW_TEXT_ALIGNMENT: i16 = 1;
+const FIRST_STOCK_ACROSS: i16 = 145;
+/// How far right a stock is moved for each digit it has fewer than four.
+const MISSING_DIGIT_SHIFT: i16 = 4;
+const STOCKED_GOODS_KINDS: i16 = 16;
+const NOTHING_STOCKED_COLOR: u8 = 0;
+const SOME_STOCKED_COLOR: u8 = 12;
+const MUCH_STOCKED_COLOR: u8 = 0xfc;
+const THOUSANDS_STOCKED_COLOR: u8 = 0xff;
+/// The least stocks of two, three and four digits.
+const TEN: i16 = 10;
+const HUNDRED: i16 = 100;
+const THOUSAND: i16 = 1000;
+const MISC_THOUSANDS: usize = 57;
+const STOCK_TEXT_BYTES: usize = 0x50;
+
+/// The original's `ReportWin_EconReport2`: shows the page of the economic adviser's
+/// report the report window is on: the buttons to turn the page, a raised strip along the
+/// bottom, the grid, and a row for each of the power's colonies on the page, with its
+/// name and what it has in stock of each kind of goods. A page that starts at or past the
+/// power's last colony is turned back and shown again.
+pub fn report_win_econ_report2(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    frame: &ChildWindow,
+    report: &mut ReportWindow,
+    nation: i16,
+) {
+    loop {
+        let last_colony_place = show_econ_report_page(game, host, port, frame, report, nation);
+        if first_colony_place_of_page(report.page) < last_colony_place {
+            return;
+        }
+        report.page = report.page.wrapping_sub(1);
+    }
+}
+
+/// Shows one page of the report, and gives the place of the power's last colony among
+/// its colonies, -1 when it has none.
+fn show_econ_report_page(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    frame: &ChildWindow,
+    report: &mut ReportWindow,
+    nation: i16,
+) -> i16 {
+    offer_page_turns(game, host, report, nation);
+    let button_strip = Rect {
+        top: frame.rect.bottom.wrapping_sub(BUTTON_STRIP_HEIGHT),
+        ..frame.rect
+    };
+    host.draw_raised_rect(port, &button_strip);
+    report_win_econ_report3(game, host, port, frame, nation);
+
+    let mut row_down = FIRST_COLONY_ROW_DOWN;
+    let mut colony_place: i16 = -1;
+    for colony in 0..game.header.colony_count() {
+        if !make_current_if_of_power(game, colony, nation) {
+            continue;
+        }
+        colony_place = colony_place.wrapping_add(1);
+        if !is_on_page(colony_place, report.page) {
+            continue;
+        }
+        draw_colony_stock_row(game, host, port, frame, row_down);
+        row_down = row_down.wrapping_add(COLONY_ROW_HEIGHT);
+    }
+    colony_place
+}
+
+/// Lets the Next button be pressed only while the power has colonies enough for a page
+/// past this one, and always lets the Previous button be pressed.
+fn offer_page_turns(
+    game: &mut Game,
+    system: &mut impl WindowSystem,
+    report: &mut ReportWindow,
+    nation: i16,
+) {
+    let mut colonies_of_power: i16 = 0;
+    for colony in 0..game.header.colony_count() {
+        if make_current_if_of_power(game, colony, nation) {
+            colonies_of_power = colonies_of_power.wrapping_add(1);
+        }
+    }
+    // BUG(1995) B79: the Next button waits for seventeen colonies past the page's first, and a page lists eighteen.
+    if colonies_of_power / COLONIES_PER_PAGE > report.page {
+        ctl_flag_set(system, &mut report.next);
+    } else {
+        ctl_flag_clear(system, &mut report.next);
+    }
+    ctl_flag_set(system, &mut report.previous);
+}
+
+fn make_current_if_of_power(game: &mut Game, colony: i16, nation: i16) -> bool {
+    set_colony(game, colony);
+    game.colonies[game.current.colony_record].nation() == nation as u8
+}
+
+fn first_colony_place_of_page(page: i16) -> i16 {
+    page.wrapping_mul(COLONIES_PER_PAGE)
+        .wrapping_sub(COLONIES_PER_PAGE)
+}
+
+// BUG(1995) B79: a page lists the places from its first to the next page's first, both included.
+fn is_on_page(colony_place: i16, page: i16) -> bool {
+    let next_page_first = page.wrapping_mul(COLONIES_PER_PAGE);
+    (first_colony_place_of_page(page)..=next_page_first).contains(&colony_place)
+}
+
+/// Draws the current colony's name and its stock of each kind of goods in a row
+/// `row_down` from the frame's top.
+fn draw_colony_stock_row(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    port: &Port,
+    frame: &ChildWindow,
+    row_down: i16,
+) {
+    const ROUTINE: &str = "ReportWin_EconReport2";
+
+    let text_down = frame
+        .rect
+        .top
+        .wrapping_add(row_down)
+        .wrapping_add(ROW_TEXT_DOWN);
+    let colony_record = &game.colonies[game.current.colony_record];
+    drawing.set_text_color(COLONY_NAME_COLOR);
+    drawing.draw_text(
+        port,
+        &game.fonts.heading,
+        terminated_text(&colony_record.0, colony::NAME_OFFSET, ROUTINE),
+        frame.rect.left.wrapping_add(COLONY_NAME_ACROSS),
+        text_down,
+        ROW_TEXT_ALIGNMENT,
+    );
+    let mut column_across = FIRST_STOCK_ACROSS;
+    for goods in 0..STOCKED_GOODS_KINDS {
+        let stock = stock_of_current_colony(game, goods, ROUTINE);
+        let figure = stock_figure(game, stock);
+        drawing.set_text_color(figure.color);
+        drawing.draw_text(
+            port,
+            &game.fonts.number,
+            terminated_text(&figure.text, 0, ROUTINE),
+            frame
+                .rect
+                .left
+                .wrapping_add(column_across)
+                .wrapping_add(figure.shift),
+            text_down,
+            ROW_TEXT_ALIGNMENT,
+        );
+        column_across = column_across.wrapping_add(GOODS_COLUMN_WIDTH);
+    }
+}
+
+/// How a stock is written in its column: the figure, its colour, and how far right of
+/// the column it starts.
+struct StockFigure {
+    text: [u8; STOCK_TEXT_BYTES],
+    color: u8,
+    shift: i16,
+}
+
+/// A stock of a thousand or more is written in thousands; a smaller one in full, moved
+/// right for each digit it lacks so that the figures line up on the right.
+fn stock_figure(game: &Game, stock: i16) -> StockFigure {
+    let mut text = [0; STOCK_TEXT_BYTES];
+    if stock >= THOUSAND {
+        say_number(&mut text, stock / THOUSAND);
+        space_string(&mut text);
+        say_string(&mut text, &game.text_pool, game.misc_words[MISC_THOUSANDS]);
+        return StockFigure {
+            text,
+            color: THOUSANDS_STOCKED_COLOR,
+            shift: MISSING_DIGIT_SHIFT,
+        };
+    }
+    say_number(&mut text, stock);
+    let digits_lacking = [THOUSAND, HUNDRED, TEN]
+        .into_iter()
+        .filter(|&least| stock < least)
+        .count() as i16;
+    let color = if stock >= HUNDRED {
+        MUCH_STOCKED_COLOR
+    } else if stock != 0 {
+        SOME_STOCKED_COLOR
+    } else {
+        NOTHING_STOCKED_COLOR
+    };
+    StockFigure {
+        text,
+        color,
+        shift: digits_lacking * MISSING_DIGIT_SHIFT,
+    }
 }

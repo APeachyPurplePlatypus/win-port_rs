@@ -128,6 +128,7 @@ enum system_call {
     GET_CLIP,
     COPY_SPRITE_ONTO_AT,
     INIT_SPRITE_SIZED,
+    DRAW_RAISED_RECT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -191,11 +192,21 @@ __attribute__((weak)) MainWin g_main_win;
 /* The menus FreezeMenus greys commands of. */
 __attribute__((weak)) MenuClass g_menu_owner;
 
+/* A runner whose routine makes more calls than are noted may note only those from
+ * first_call_noted on, up to as many as are noted, and count only those. */
+static int noting_a_stretch;
+static int first_call_noted;
+static int calls_passed_over;
+
 static struct noted_call *note_call(enum system_call call, void *window)
 {
     static struct noted_call beyond_the_notes;
     struct noted_call *note = calls_made < NOTED_CALLS ? &noted[calls_made] : &beyond_the_notes;
 
+    if (noting_a_stretch && (calls_passed_over < first_call_noted || calls_made >= NOTED_CALLS)) {
+        calls_passed_over++;
+        return &beyond_the_notes;
+    }
     calls_made++;
     note->call = call;
     note->window = (far_ref)window;
@@ -3590,6 +3601,7 @@ __attribute__((weak)) Font g_info_font_large;
 __attribute__((weak)) Font g_font_tiny;
 __attribute__((weak)) Font g_report_font_small;
 __attribute__((weak)) Font g_title_font;
+__attribute__((weak)) Font g_number_font;
 
 static i16 music_time_known;
 static i16 music_minutes;
@@ -3746,6 +3758,8 @@ static void run_drawn_cases(void (*draw)(void))
         g_report_font_small.height = drawn.font_height;
         g_title_font.hfont = drawn.font_handle + 7;
         g_title_font.height = drawn.font_height;
+        g_number_font.hfont = drawn.font_handle + 8;
+        g_number_font.height = drawn.font_height;
         g_draw_color = (unsigned char)drawn.fill_color;
         given.system_answer = (far_ref)drawn.text_length;
         width_of_a_letter = drawn.letter_width;
@@ -3904,6 +3918,61 @@ static void draw_ReportWin_EconReport3(void)
     ReportWin_EconReport3((ReportWin *)drawn_window, drawn.numbers[0]);
 }
 static void run_ReportWin_EconReport3_cases(void) { run_drawn_cases(draw_ReportWin_EconReport3); }
+
+#define ECON_COLONIES 48
+#define STOCKED_GOODS 16
+
+/* Noted for the port's surface, with the area given. */
+__attribute__((weak)) void GRPort_DrawRaisedRect(GRPort *port, RECT *area)
+{
+    note_area(note_call(DRAW_RAISED_RECT, port->win), area);
+}
+
+/* What the report window's two buttons are pressed through. */
+static SButton econ_previous;
+static SButton econ_next;
+
+/* Colony k is named by the letters 'a' + k % 26 and 'A' + k / 26. Misc words are
+ * numbered as number_the_misc_words does.
+ * numbers: the power, the page shown, the colonies there are, the handles of the
+ *          Previous and Next buttons' windows.
+ * more: the first call noted (see note_call).
+ * more after the case: for each of ECON_COLONIES colonies, its power (one byte) and its
+ *          stock of each of STOCKED_GOODS kinds of goods.
+ * answer's numbers: the page shown afterwards; whether the Previous and the Next button
+ *          can be pressed afterwards, a byte each, Previous in the low one. */
+static void draw_ReportWin_EconReport2(void)
+{
+    ReportWin *report = (ReportWin *)drawn_window;
+    int colony;
+
+    for (colony = 0; colony < ECON_COLONIES; colony++) {
+        __builtin_memset(&g_colonies[colony], 0, sizeof g_colonies[colony]);
+        g_colonies[colony].name[0] = 'a' + colony % 26;
+        g_colonies[colony].name[1] = 'A' + colony / 26;
+        read_exactly(&g_colonies[colony].nation, 1);
+        read_exactly(g_colonies[colony].stock, sizeof g_colonies[colony].stock);
+    }
+    number_the_misc_words();
+    g_game.colony_count = drawn.numbers[2];
+    report->page = drawn.numbers[1];
+    __builtin_memset(&econ_previous, 0, sizeof econ_previous);
+    __builtin_memset(&econ_next, 0, sizeof econ_next);
+    econ_previous.hwnd = drawn.numbers[3];
+    econ_previous.enabled = UNTOUCHED_BYTE;
+    econ_next.hwnd = drawn.numbers[4];
+    econ_next.enabled = UNTOUCHED_BYTE;
+    report->prev = &econ_previous;
+    report->next = &econ_next;
+    noting_a_stretch = 1;
+    first_call_noted = drawn.more[0];
+    calls_passed_over = 0;
+    ReportWin_EconReport2(report, drawn.numbers[0]);
+    noting_a_stretch = 0;
+    drawn_result = report->page;
+    second_drawn_result = (i16)((econ_previous.enabled & 0xff) | (econ_next.enabled & 0xff) << 8);
+}
+static void run_ReportWin_EconReport2_cases(void) { run_drawn_cases(draw_ReportWin_EconReport2); }
 
 /* numbers: the popup's three colours, its text's, its other and its highlight; then the
  * two things asked for. */
@@ -6772,6 +6841,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_DrawTitle", run_PediaWin_DrawTitle_cases },
     { "PediaWin_FillListArea", run_PediaWin_FillListArea_cases },
     { "ReportWin_ReportsReligious", run_ReportWin_ReportsReligious_cases },
+    { "ReportWin_EconReport2", run_ReportWin_EconReport2_cases },
     { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
     { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },

@@ -3,7 +3,8 @@
 //! window, with the same values.
 
 use colonization_rules::advisor_reports::{
-    report_win_econ_report3, report_win_reports_religious, report_win_trade_route1,
+    report_win_econ_report2, report_win_econ_report3, report_win_reports_religious,
+    report_win_trade_route1,
 };
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
@@ -118,7 +119,7 @@ use colonization_rules::window_object::{
     win_clamp_client_size, win_client_height_1048_e5aa, win_client_width_1048_e585,
     win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
     win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
-    win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu,
+    win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu, ReportWindow,
 };
 use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
@@ -245,6 +246,7 @@ enum SystemCall {
     GetClip,
     CopySpriteOntoAt,
     InitSpriteSized,
+    DrawRaisedRect,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -849,6 +851,10 @@ impl Drawing for NotingSystem {
 
     fn draw_rect(&mut self, port: &Port, area: &Rect) {
         self.note(SystemCall::DrawRect, port.window).area = Some(*area);
+    }
+
+    fn draw_raised_rect(&mut self, port: &Port, area: &Rect) {
+        self.note(SystemCall::DrawRaisedRect, port.window).area = Some(*area);
     }
 
     fn set_clip(&mut self, port: &Port, area: &Rect) {
@@ -5803,6 +5809,7 @@ impl DrawnCase {
             tiny: font_with(self.font_handle + 5),
             report_small: font_with(self.font_handle + 6),
             title: font_with(self.font_handle + 7),
+            number: font_with(self.font_handle + 8),
         };
         game.draw_color = self.fill_color as u8;
         for (number, picture) in game.icon_sprites.iter_mut().enumerate() {
@@ -6260,6 +6267,175 @@ fn report_win_econ_report3_matches_the_original() {
         report_win_econ_report3(game, system, &case.port(), &case.frame(), case.numbers[0]);
         NO_NUMBERS
     });
+}
+
+/// Matches `oracle/groups/window_system.c`: the colonies an economy report case gives.
+const ECON_COLONIES: usize = 48;
+const STOCKED_GOODS: usize = 16;
+const UNTOUCHED_BUTTON: i16 = 0x5a;
+
+/// A colony as an economy report case gives it: its power and its stock of each kind of
+/// goods.
+#[derive(Clone, Copy)]
+struct EconColony {
+    power: u8,
+    stock: [i16; STOCKED_GOODS],
+}
+
+struct EconReportCase {
+    drawn: DrawnCase,
+    colonies: [EconColony; ECON_COLONIES],
+}
+
+impl DrawnCaseWithMore for EconReportCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for colony in &self.colonies {
+            bytes.push(colony.power);
+            bytes.extend(colony.stock.iter().flat_map(|amount| amount.to_le_bytes()));
+        }
+        bytes
+    }
+}
+
+/// A stock of no digits' worth, of one, two, three and four or five digits, or below
+/// nought.
+fn drawn_stock(dice: &mut Dice) -> i16 {
+    match dice.roll(6) {
+        0 => 0,
+        1 => 1 + dice.roll(9) as i16,
+        2 => 10 + dice.roll(90) as i16,
+        3 => 100 + dice.roll(900) as i16,
+        4 => 1000 + dice.roll(31_000) as i16,
+        _ => -(1 + dice.roll(2000) as i16),
+    }
+}
+
+/// Colonies of which those up to `of_the_power` belong to `power` when `all_the_power`,
+/// and otherwise each belongs to it one time in two.
+fn drawn_econ_colonies(
+    dice: &mut Dice,
+    power: u8,
+    all_the_power: bool,
+) -> [EconColony; ECON_COLONIES] {
+    std::array::from_fn(|_| {
+        let is_the_power = all_the_power || dice.one_in(2);
+        EconColony {
+            power: if is_the_power {
+                power
+            } else {
+                (power + 1 + dice.roll(4) as u8) % 5
+            },
+            stock: std::array::from_fn(|_| drawn_stock(dice)),
+        }
+    })
+}
+
+/// Draws an economy report case with the port: the report as it ends, the calls made,
+/// and the page and buttons as the oracle's runner gives them.
+fn draw_econ_report2(
+    case: &EconReportCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    use colonization_rules::colony::{NAME_OFFSET, NATION_OFFSET, STOCK_OFFSET};
+    const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+
+    for (number, (record, given)) in game.colonies.iter_mut().zip(&case.colonies).enumerate() {
+        let colony = &mut record.0;
+        colony.fill(0);
+        colony[NAME_OFFSET] = b'a' + (number % 26) as u8;
+        colony[NAME_OFFSET + 1] = b'A' + (number / 26) as u8;
+        colony[NATION_OFFSET] = given.power;
+        for (goods, amount) in given.stock.iter().enumerate() {
+            colony[STOCK_OFFSET + 2 * goods..][..2].copy_from_slice(&amount.to_le_bytes());
+        }
+    }
+    number_the_misc_words(game);
+    let [power, page, colony_count, previous_window, next_window, _] = case.drawn.numbers;
+    game.header.0[HEADER_COLONY_COUNT_OFFSET..][..2].copy_from_slice(&colony_count.to_le_bytes());
+    let mut report = ReportWindow {
+        page,
+        previous: Button {
+            system_window: previous_window,
+            enabled: UNTOUCHED_BUTTON,
+            ..Button::default()
+        },
+        next: Button {
+            system_window: next_window,
+            enabled: UNTOUCHED_BUTTON,
+            ..Button::default()
+        },
+        ..ReportWindow::default()
+    };
+    let drawn = &case.drawn;
+    report_win_econ_report2(
+        game,
+        system,
+        &drawn.port(),
+        &drawn.frame(),
+        &mut report,
+        power,
+    );
+    let buttons = (report.previous.enabled & 0xff) | (report.next.enabled & 0xff) << 8;
+    [report.page, buttons]
+}
+
+/// Each power; no colonies, one, a page's worth and the counts either side of one and two
+/// pages, all the power's or mixed with others'; each page from the main report's to one
+/// past the last; stocks of every number of digits and below nought. Each case is
+/// compared a stretch of calls at a time, until a stretch the port leaves short.
+///
+/// Left out: a power given with more than a byte, which the original compares by its low
+/// byte alone and makes current whole.
+#[test]
+fn report_win_econ_report2_matches_the_original() {
+    const COLONY_COUNTS: [i16; 10] = [0, 1, 5, 17, 18, 19, 34, 35, 36, 48];
+    const PAGES: [i16; 4] = [0, 1, 2, 3];
+
+    let mut dice = Dice(0xec02);
+    let mut cases = Vec::new();
+    for (count_number, colony_count) in COLONY_COUNTS.into_iter().enumerate() {
+        for page in PAGES {
+            for all_the_power in [true, false] {
+                let window = drawn_windows()[count_number % 2];
+                let power = dice.roll(4) as i16;
+                let mut case = EconReportCase {
+                    drawn: DrawnCase {
+                        numbers: [power, page, colony_count, 0x31, 0x47, 0],
+                        ..window
+                    },
+                    colonies: drawn_econ_colonies(&mut dice, power as u8, all_the_power),
+                };
+                let mut game = case.drawn.game();
+                let mut system = case.drawn.system();
+                draw_econ_report2(&case, &mut game, &mut system);
+                let calls_made = system.calls.len();
+                for first_call_noted in (0..=calls_made).step_by(NOTED_CALLS) {
+                    case.drawn.more[0] = first_call_noted as i16;
+                    cases.push(EconReportCase {
+                        drawn: case.drawn,
+                        colonies: case.colonies,
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original(
+        "ReportWin_EconReport2",
+        &cases,
+        |case, game, system| {
+            let numbers = draw_econ_report2(case, game, system);
+            let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            (numbers, Vec::new())
+        },
+    );
 }
 
 /// Three colours that differ, one of more than a byte; each thing asked for, alone,

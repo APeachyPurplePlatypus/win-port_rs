@@ -284,7 +284,12 @@ fn assert_number_getter_matches(routine: &str, number_kept: impl Fn(i16) -> i16)
 #[test]
 fn each_number_getter_matches_the_original() {
     assert_number_getter_matches("get_w_0", |handle| get_w_0(&Menu { handle }));
-    assert_number_getter_matches("get_w_77a", |kind| get_w_77a(&ReportWindow { kind }));
+    assert_number_getter_matches("get_w_77a", |kind| {
+        get_w_77a(&ReportWindow {
+            kind,
+            ..ReportWindow::default()
+        })
+    });
     assert_number_getter_matches("get_w_6", |awaiting_human| {
         get_w_6(&GameBrains {
             first_number: !awaiting_human,

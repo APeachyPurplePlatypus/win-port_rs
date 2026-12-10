@@ -1,7 +1,7 @@
 //! What the game's window objects keep besides which window they are: the colours they
 //! draw with, the sizes they may be dragged to, and the routines they call.
 
-use crate::control::{ctl_move, range_is_at_least, Control};
+use crate::control::{ctl_move, range_is_at_least, Button, Control};
 use crate::drawing::{port_height_1048_d7c5, port_width_1048_d4f6, Port};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
@@ -72,6 +72,10 @@ pub struct Cursor {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReportWindow {
     pub kind: i16,
+    /// The page of a report that runs over more than one.
+    pub page: i16,
+    pub previous: Button,
+    pub next: Button,
 }
 
 /// The original's `get_ctable_1010_ee6f`: the colours a window object draws with.

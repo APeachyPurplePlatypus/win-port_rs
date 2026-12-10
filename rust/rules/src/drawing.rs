@@ -31,6 +31,7 @@ pub struct Fonts {
     pub tiny: Font,
     /// The font of a child window's title bar.
     pub title: Font,
+    pub number: Font,
 }
 
 impl Fonts {
@@ -44,6 +45,7 @@ impl Fonts {
         info_large: Font::UNLOADED,
         tiny: Font::UNLOADED,
         title: Font::UNLOADED,
+        number: Font::UNLOADED,
     };
 }
 
