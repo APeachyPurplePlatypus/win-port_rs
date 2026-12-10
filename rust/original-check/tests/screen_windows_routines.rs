@@ -193,6 +193,26 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here cuts a picture out of a drawing port");
     }
 
+    fn sprite_scale(&mut self) -> (i16, i16) {
+        panic!("no routine checked here asks the scale pictures are drawn at");
+    }
+
+    fn fill_port(&mut self, _: &Port, _: i16) {
+        panic!("no routine checked here fills a whole drawing port");
+    }
+
+    fn copy_sprite_onto(&mut self, _: &Sprite, _: &mut Sprite) {
+        panic!("no routine checked here puts one picture over another");
+    }
+
+    fn change_sprite_color(&mut self, _: &mut Sprite, _: u8, _: u8) {
+        panic!("no routine checked here changes a picture's colours");
+    }
+
+    fn set_hot_spot(&mut self, _: &mut Sprite, _: i16, _: i16) {
+        panic!("no routine checked here sets a picture's hot spot");
+    }
+
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
         panic!("no routine checked here copies onto a window");
     }

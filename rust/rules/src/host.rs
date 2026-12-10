@@ -258,6 +258,17 @@ pub trait Drawing {
         width: i16,
         height: i16,
     );
+    /// The size pictures are drawn at now, as a numerator and a denominator.
+    fn sprite_scale(&mut self) -> (i16, i16);
+    /// Fills all of a drawing port with one colour.
+    fn fill_port(&mut self, port: &Port, color: i16);
+    /// Puts one picture over another at its origin: the other keeps its pixels where the
+    /// picture is see-through, and its area grows to hold both.
+    fn copy_sprite_onto(&mut self, from: &Sprite, onto: &mut Sprite);
+    /// Changes every pixel of one colour in a picture into another colour.
+    fn change_sprite_color(&mut self, sprite: &mut Sprite, from: u8, to: u8);
+    /// Sets the point of a picture that lands on the place it is drawn at.
+    fn set_hot_spot(&mut self, sprite: &mut Sprite, x: i16, y: i16);
 }
 
 /// The maker of the controls that the system draws and runs itself.

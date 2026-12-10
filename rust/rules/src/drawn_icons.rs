@@ -10,7 +10,7 @@ use crate::icon_row::{compute_icon_row, IconRowPlace};
 use crate::production_row::MOST_ROW_ENTRIES;
 use crate::screen_area::Rect;
 
-fn icon<'a>(game: &'a Game, picture: i16, routine: &str) -> &'a Sprite {
+pub(crate) fn icon<'a>(game: &'a Game, picture: i16, routine: &str) -> &'a Sprite {
     usize::try_from(picture)
         .ok()
         .and_then(|picture| game.icon_sprites.get(picture))

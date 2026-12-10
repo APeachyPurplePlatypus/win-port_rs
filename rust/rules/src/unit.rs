@@ -24,6 +24,7 @@ pub const CARGO_OFFSET: usize = 13;
 /// a native unit's turn stamp.
 pub const HOLD_OFFSET: usize = 16;
 const TOOLS_OFFSET: usize = HOLD_OFFSET + 5;
+const COUNTER_OFFSET: usize = 22;
 pub const SPECIALTY_OFFSET: usize = 23;
 /// The byte whose low half `get_unit_route` reads as a trade route: the specialty byte.
 pub const ROUTE_OFFSET: usize = SPECIALTY_OFFSET;
@@ -49,10 +50,14 @@ impl UnitKind {
     pub const CONTINENTAL_CAVALRY: UnitKind = UnitKind(7);
     pub const CAVALRY: UnitKind = UnitKind(8);
     pub const CONTINENTAL_ARMY: UnitKind = UnitKind(9);
+    pub const TREASURE_TRAIN: UnitKind = UnitKind(10);
     pub const ARTILLERY: UnitKind = UnitKind(11);
+    pub const WAGON_TRAIN: UnitKind = UnitKind(12);
     pub const FIRST_SHIP: UnitKind = UnitKind(13);
     pub const GALLEON: UnitKind = UnitKind(15);
     pub const PRIVATEER: UnitKind = UnitKind(16);
+    pub const FRIGATE: UnitKind = UnitKind(17);
+    pub const MAN_O_WAR: UnitKind = UnitKind(18);
     pub const LAST_SHIP: UnitKind = UnitKind(18);
     pub const ARMED_BRAVES: UnitKind = UnitKind(20);
     pub const MOUNTED_BRAVES: UnitKind = UnitKind(21);
@@ -177,6 +182,10 @@ impl Unit {
         self.0[ORDERS_OFFSET] = orders.0;
     }
 
+    pub fn mission(&self) -> i8 {
+        self.0[MISSION_OFFSET] as i8
+    }
+
     pub fn set_mission(&mut self, mission: i8) {
         self.0[MISSION_OFFSET] = mission as u8;
     }
@@ -200,6 +209,11 @@ impl Unit {
 
     pub fn set_tools(&mut self, tools: u8) {
         self.0[TOOLS_OFFSET] = tools;
+    }
+
+    /// A count kept with the unit: for a damaged one, how far its repair has come.
+    pub fn counter(&self) -> u8 {
+        self.0[COUNTER_OFFSET]
     }
 
     pub fn specialty(&self) -> Specialty {

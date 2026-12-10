@@ -120,6 +120,11 @@ enum system_call {
     PLAY_CD_TRACK,
     SET_CLIP,
     RESET_CLIP,
+    GET_SPRITE_SCALE,
+    FILL_PORT,
+    COPY_SPRITE_ONTO,
+    CHANGE_SPRITE_COLOR,
+    SET_HOT_SPOT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -5252,6 +5257,161 @@ static void run_ColonyWin_DrawColonists_cases(void)
     run_drawn_cases(draw_ColonyWin_DrawColonists);
 }
 
+__attribute__((weak)) Sprite g_flag_art[0x12];
+__attribute__((weak)) Sprite g_flag_sprite;
+__attribute__((weak)) Sprite g_icon_sprite;
+__attribute__((weak)) GRPort g_icon_port;
+
+/* The system answers the scale pictures are drawn at with the case's pair. */
+__attribute__((weak)) void GetGlobalSpriteScale(int *numerator, int *denominator)
+{
+    note_call(GET_SPRITE_SCALE, 0);
+    *numerator = given.pair[0];
+    *denominator = given.pair[1];
+}
+
+__attribute__((weak)) void GRPort_FillColor_all(GRPort *port, int color)
+{
+    note_call(FILL_PORT, port->win)->numbers[0] = color;
+}
+
+/* Pictures are told apart by their numbers, the left of their bounds; the system's own
+ * work on their pixels is not imitated. */
+__attribute__((weak)) void Sprite_CopyTo(Sprite *from, Sprite *onto)
+{
+    struct noted_call *note = note_call(COPY_SPRITE_ONTO, 0);
+
+    note->numbers[0] = onto->bounds.left;
+    note->long_number = (far_ref)from->bounds.left;
+}
+
+__attribute__((weak)) void Sprite_ChangeColor(Sprite *sprite, unsigned char from, unsigned char to)
+{
+    struct noted_call *note = note_call(CHANGE_SPRITE_COLOR, 0);
+
+    note->numbers[0] = from;
+    note->numbers[1] = to;
+    note->long_number = (far_ref)sprite->bounds.left;
+}
+
+__attribute__((weak)) void Sprite_SetHotSpot(Sprite *sprite, int x, int y)
+{
+    struct noted_call *note = note_call(SET_HOT_SPOT, 0);
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note->long_number = (far_ref)sprite->bounds.left;
+}
+
+#define FIRST_FLAG_NUMBER 0x100
+#define FLAG_SPRITE_NUMBER 0x200
+#define ICON_SPRITE_NUMBER 0x201
+#define ICON_PORT_SURFACE 0x5050
+#define UNIT_KINDS 24
+#define FLAGS 0x12
+#define NO_SECOND_UNIT 0
+#define SECOND_UNIT_BELOW 1
+#define SECOND_UNIT_ABOVE 2
+static const char ORDER_LETTERS[13] = "-SFTGLBPRX+W7";
+
+/* case:   numbers: [kind | owner byte<<8, orders | mission<<8, flags,
+ *                   PieceDraw's mode or the map window's zoom,
+ *                   cargo count | counter<<8, x | y<<8] of the unit drawn, unit 0
+ *         more:    [condition | defence of every kind<<8, view nation,
+ *                   reveal all | control of every power<<8, game flags, debug flags,
+ *                   scale numerator, scale denominator,
+ *                   second unit's kind | where it is<<8, second unit's owner byte,
+ *                   map width | height<<8]
+ * answer: none of the numbers; the calls */
+static void put_piece_case(void)
+{
+    Unit *drawn_unit = &g_units[0];
+    Unit *second_unit = &g_units[1];
+    int second_place = high_byte(drawn.more[7]);
+    int kind;
+    int nation;
+    int flag;
+
+    for (kind = 0; kind < UNIT_KINDS; kind++) {
+        g_unit_types[kind].icon = (unsigned char)kind;
+        g_unit_types[kind].defence = (unsigned char)high_byte(drawn.more[0]);
+    }
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++) {
+        g_nation_colour[nation] = (unsigned char)(0x20 + nation);
+        g_nation_text[nation].control = (signed char)high_byte(drawn.more[2]);
+    }
+    for (nation = 0; nation < 8; nation++)
+        g_tribe_colour[nation] = (unsigned char)(0x40 + nation);
+    __builtin_memcpy(g_order_letter, ORDER_LETTERS, sizeof ORDER_LETTERS);
+    for (flag = 0; flag < FLAGS; flag++) {
+        __builtin_memset(&g_flag_art[flag], 0, sizeof g_flag_art[flag]);
+        g_flag_art[flag].bounds.left = FIRST_FLAG_NUMBER + flag;
+    }
+    __builtin_memset(&g_flag_sprite, 0, sizeof g_flag_sprite);
+    g_flag_sprite.bounds.left = FLAG_SPRITE_NUMBER;
+    __builtin_memset(&g_icon_sprite, 0, sizeof g_icon_sprite);
+    g_icon_sprite.bounds.left = ICON_SPRITE_NUMBER;
+    g_icon_port.win = (void *)ICON_PORT_SURFACE;
+
+    g_game.view_nation = drawn.more[1];
+    g_game.reveal_all = low_byte(drawn.more[2]);
+    g_game.game_flags = drawn.more[3];
+    g_debug_flags = drawn.more[4];
+    given.pair[0] = drawn.more[5];
+    given.pair[1] = drawn.more[6];
+    g_map_size.w = low_byte(drawn.more[9]);
+    g_map_size.h = high_byte(drawn.more[9]);
+
+    __builtin_memset(drawn_unit, 0, sizeof *drawn_unit);
+    drawn_unit->type = (unsigned char)low_byte(drawn.numbers[0]);
+    drawn_unit->flags = (unsigned char)high_byte(drawn.numbers[0]);
+    drawn_unit->orders = (unsigned char)low_byte(drawn.numbers[1]);
+    drawn_unit->mission = (signed char)high_byte(drawn.numbers[1]);
+    drawn_unit->cargo_count = (unsigned char)low_byte(drawn.numbers[4]);
+    drawn_unit->counter = (unsigned char)high_byte(drawn.numbers[4]);
+    drawn_unit->x = (unsigned char)low_byte(drawn.numbers[5]);
+    drawn_unit->y = (unsigned char)high_byte(drawn.numbers[5]);
+    drawn_unit->flags2 = (unsigned char)low_byte(drawn.more[0]);
+    drawn_unit->link = -1;
+    drawn_unit->link2 = -1;
+    *second_unit = *drawn_unit;
+    second_unit->type = (unsigned char)low_byte(drawn.more[7]);
+    second_unit->flags = (unsigned char)drawn.more[8];
+    if (second_place == SECOND_UNIT_BELOW) {
+        drawn_unit->link2 = 1;
+        second_unit->link = 0;
+    }
+    if (second_place == SECOND_UNIT_ABOVE) {
+        drawn_unit->link = 1;
+        second_unit->link2 = 0;
+    }
+}
+
+static void draw_PieceDraw(void)
+{
+    put_piece_case();
+    PieceDraw((GRPort *)drawn_window, 0, drawn.numbers[2], drawn.inside[0], drawn.inside[1], 0,
+              drawn.numbers[3]);
+}
+static void run_PieceDraw_cases(void)
+{
+    run_drawn_cases(draw_PieceDraw);
+}
+
+#define PIECE_WITH_BOYCOTT 100
+
+static void draw_PieceDraw_noport(void)
+{
+    put_piece_case();
+    __builtin_memcpy(&g_map_window, drawn_window, sizeof g_map_window);
+    g_map_window.zoom = drawn.numbers[3];
+    PieceDraw_noport(0, drawn.numbers[2], drawn.inside[0], drawn.inside[1], 0, PIECE_WITH_BOYCOTT);
+}
+static void run_PieceDraw_noport_cases(void)
+{
+    run_drawn_cases(draw_PieceDraw_noport);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -6067,6 +6227,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
     { "ColonyWin_DrawColonists", run_ColonyWin_DrawColonists_cases },
+    { "PieceDraw", run_PieceDraw_cases },
+    { "PieceDraw_noport", run_PieceDraw_noport_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },

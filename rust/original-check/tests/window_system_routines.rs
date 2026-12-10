@@ -57,6 +57,7 @@ use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::nation::NationControl;
 use colonization_rules::opening::*;
 use colonization_rules::opening_monsters::*;
 use colonization_rules::orders_menu::{
@@ -95,6 +96,8 @@ use colonization_rules::screen_windows::{
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::text::TextPool;
+use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
+use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
@@ -222,6 +225,11 @@ enum SystemCall {
     PlayCdTrack,
     SetClip,
     ResetClip,
+    GetSpriteScale,
+    FillPort,
+    CopySpriteOnto,
+    ChangeSpriteColor,
+    SetHotSpot,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -840,6 +848,36 @@ impl Drawing for NotingSystem {
         let noted = self.note(SystemCall::SetSpriteScale, WindowRef::NONE);
         noted.numbers[0] = numerator;
         noted.numbers[1] = denominator;
+    }
+
+    /// Matches the oracle's stand-in: the scale is the pair.
+    fn sprite_scale(&mut self) -> (i16, i16) {
+        self.note(SystemCall::GetSpriteScale, WindowRef::NONE);
+        self.pair
+    }
+
+    fn fill_port(&mut self, port: &Port, color: i16) {
+        self.note(SystemCall::FillPort, port.window).numbers[0] = color;
+    }
+
+    /// Matches the oracle's stand-in: pictures are told apart by the left of their
+    /// bounds, and their pixels are left alone.
+    fn copy_sprite_onto(&mut self, from: &Sprite, onto: &mut Sprite) {
+        let noted = self.note(SystemCall::CopySpriteOnto, WindowRef::NONE);
+        noted.numbers[0] = onto.bounds.left;
+        noted.long_number = from.bounds.left as u32;
+    }
+
+    fn change_sprite_color(&mut self, sprite: &mut Sprite, from: u8, to: u8) {
+        let noted = self.note(SystemCall::ChangeSpriteColor, WindowRef::NONE);
+        noted.numbers = [i16::from(from), i16::from(to), 0];
+        noted.long_number = sprite.bounds.left as u32;
+    }
+
+    fn set_hot_spot(&mut self, sprite: &mut Sprite, x: i16, y: i16) {
+        let noted = self.note(SystemCall::SetHotSpot, WindowRef::NONE);
+        noted.numbers = [x, y, 0];
+        noted.long_number = sprite.bounds.left as u32;
     }
 
     fn set_text_color(&mut self, color: u8) {
@@ -10761,4 +10799,221 @@ fn a_popup_choosing_by_radio_without_radio_buttons_is_refused() {
         Some(&mut button_popup(&case)),
         case.numbers[0],
     );
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const FIRST_FLAG_NUMBER: i16 = 0x100;
+const FLAG_SPRITE_NUMBER: i16 = 0x200;
+const ICON_SPRITE_NUMBER: i16 = 0x201;
+const ICON_PORT_SURFACE: WindowRef = WindowRef(0x5050);
+const PIECE_ORDER_LETTERS: &[u8; 13] = b"-SFTGLBPRX+W7";
+const SECOND_UNIT_BELOW: i16 = 1;
+const SECOND_UNIT_ABOVE: i16 = 2;
+const UNIT_CONDITION_OFFSET: usize = 4;
+const UNIT_TYPE_ICON_OFFSET: usize = 2;
+const UNIT_TYPE_DEFENCE_OFFSET: usize = 5;
+const UNIT_COUNTER_OFFSET: usize = 22;
+const HEADER_GAME_FLAGS_OFFSET: usize = 2;
+const HEADER_VIEW_NATION_OFFSET: usize = 22;
+const HEADER_REVEAL_ALL_OFFSET: usize = 34;
+
+/// Sets up the game as the oracle's runner for `PieceDraw` does from a case.
+fn put_piece_case_into(game: &mut Game, system: &mut NotingSystem, case: &DrawnCase) {
+    let (numbers, more) = (case.numbers, case.more);
+    for (kind, unit_type) in game.unit_types.iter_mut().enumerate() {
+        unit_type.0[UNIT_TYPE_ICON_OFFSET] = kind as u8;
+        unit_type.0[UNIT_TYPE_DEFENCE_OFFSET] = high_byte(more[0]) as u8;
+    }
+    for (nation, nation_text) in game.nation_texts.iter_mut().enumerate() {
+        game.nation_colours[nation] = 0x20 + nation as u8;
+        nation_text.set_control(NationControl(high_byte(more[2]) as i8));
+    }
+    for (tribe, colour) in game.data_tables.tribe_colours.iter_mut().enumerate() {
+        *colour = 0x40 + tribe as u8;
+    }
+    game.data_tables.order_letters = *PIECE_ORDER_LETTERS;
+    for (art, flag) in game.flag_art.iter_mut().zip(FIRST_FLAG_NUMBER..) {
+        *art = Sprite::EMPTY;
+        art.bounds.left = flag;
+    }
+    game.flag_sprite = Sprite::EMPTY;
+    game.flag_sprite.bounds.left = FLAG_SPRITE_NUMBER;
+    game.icon_sprite = Sprite::EMPTY;
+    game.icon_sprite.bounds.left = ICON_SPRITE_NUMBER;
+    game.icon_port.window = ICON_PORT_SURFACE;
+
+    let header = &mut game.header.0;
+    header[HEADER_VIEW_NATION_OFFSET..][..2].copy_from_slice(&more[1].to_le_bytes());
+    header[HEADER_REVEAL_ALL_OFFSET..][..2].copy_from_slice(&low_byte(more[2]).to_le_bytes());
+    header[HEADER_GAME_FLAGS_OFFSET..][..2].copy_from_slice(&more[3].to_le_bytes());
+    game.debug_options = more[4];
+    system.pair = (more[5], more[6]);
+    game.map_size = MapSize {
+        width: low_byte(more[9]),
+        height: high_byte(more[9]),
+    };
+
+    let mut drawn_unit = Unit::BLANK;
+    drawn_unit.set_kind(UnitKind(low_byte(numbers[0]) as u8));
+    drawn_unit.0[OWNER_AND_FLAGS_OFFSET] = high_byte(numbers[0]) as u8;
+    drawn_unit.set_orders(Orders(low_byte(numbers[1]) as u8));
+    drawn_unit.set_mission(high_byte(numbers[1]) as i8);
+    drawn_unit.set_cargo_count(low_byte(numbers[4]) as u8);
+    drawn_unit.0[UNIT_COUNTER_OFFSET] = high_byte(numbers[4]) as u8;
+    drawn_unit.set_position(low_byte(numbers[5]) as u8, high_byte(numbers[5]) as u8);
+    drawn_unit.0[UNIT_CONDITION_OFFSET] = low_byte(more[0]) as u8;
+    drawn_unit.set_unit_above(-1);
+    drawn_unit.set_unit_below(-1);
+    let mut second_unit = drawn_unit;
+    second_unit.set_kind(UnitKind(low_byte(more[7]) as u8));
+    second_unit.0[OWNER_AND_FLAGS_OFFSET] = more[8] as u8;
+    match high_byte(more[7]) {
+        SECOND_UNIT_BELOW => {
+            drawn_unit.set_unit_below(1);
+            second_unit.set_unit_above(0);
+        }
+        SECOND_UNIT_ABOVE => {
+            drawn_unit.set_unit_above(1);
+            second_unit.set_unit_below(0);
+        }
+        _ => {}
+    }
+    game.units.records[0] = drawn_unit;
+    game.units.records[1] = second_unit;
+}
+
+fn draw_piece_case(case: &DrawnCase, game: &mut Game, system: &mut NotingSystem) -> [i16; 2] {
+    put_piece_case_into(game, system, case);
+    piece_draw(
+        game,
+        system,
+        &case.port(),
+        0,
+        case.numbers[2],
+        case.inside[0],
+        case.inside[1],
+        case.numbers[3],
+    );
+    NO_NUMBERS
+}
+
+fn draw_piece_noport_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    put_piece_case_into(game, system, case);
+    game.map_window.port = case.port();
+    game.map_window.child = case.frame();
+    game.map_window.map.zoom = case.numbers[3];
+    piece_draw_noport(
+        game,
+        system,
+        0,
+        case.numbers[2],
+        case.inside[0],
+        case.inside[1],
+    );
+    NO_NUMBERS
+}
+
+/// Kinds, nations past the four powers, orders and the debug flags are each tried beside
+/// everything else. Nations past the eight tribes and orders past the thirteen letters are
+/// left out: the original reads past its tables for them, and the port refuses them.
+fn piece_cases() -> Vec<DrawnCase> {
+    const CASES_EACH: usize = 1000;
+    const MAP: i16 = 40 | 70 << 8;
+
+    let mut dice = Dice(0x91ec);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let kind = dice.pick(&[
+                0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 22,
+            ]);
+            let nation = dice.roll(12) as i16;
+            let owner = nation | dice.pick(&[0, 0, 0x10, 0xa0]);
+            let mission = dice.pick(&[0, b'S' as i16, b'7' as i16, b'E' as i16, 0x7f, -1, -0x80]);
+            let place = dice.pick(&[(0, 0), (1, 1), (5, 7), (39, 69), (38, 68), (40, 3)]);
+            let numbers = [
+                byte_pair(kind, owner),
+                byte_pair(dice.roll(13) as i16, mission),
+                dice.pick(&[0, 0x40, 0x80, 0xc0, 0x20, 0x60]),
+                dice.pick(&[0, 0x64, 0x63]),
+                byte_pair(
+                    dice.pick(&[0, 1, 3, 6, 9, 0xd0]),
+                    dice.pick(&[0, 1, 3, 5, 9, 20]),
+                ),
+                byte_pair(place.0, place.1),
+            ];
+            let scale = dice.pick(&[(1, 1), (3, 4), (7, 8)]);
+            let more = [
+                byte_pair(
+                    dice.pick(&[0, 0, 0x80, 0x7f, 0xff]),
+                    dice.pick(&[0, 1, 2, 5, 8, 20, 30]),
+                ),
+                dice.pick(&[0, 1, 3, 5, nation, -1]),
+                byte_pair(dice.pick(&[0, 1]), dice.pick(&[0, 1, 2])),
+                dice.pick(&[0, 0x2000, 0x20, 0x2001]),
+                dice.pick(&[0, 8, 7, 0xff]),
+                scale.0,
+                scale.1,
+                byte_pair(dice.pick(&[13, 14, 15, 16, 1]), dice.pick(&[0, 1, 2])),
+                dice.roll(12) as i16 | dice.pick(&[0, 0x30]),
+                MAP,
+            ];
+            cases.push(DrawnCase {
+                numbers,
+                more,
+                ..window
+            });
+        }
+    }
+    cases
+}
+
+#[test]
+fn piece_draw_matches_the_original() {
+    assert_drawn_as_the_original("PieceDraw", &piece_cases(), draw_piece_case);
+}
+
+/// The fourth number is the map window's zoom here.
+#[test]
+fn piece_draw_noport_matches_the_original() {
+    let zoomed_cases: Vec<DrawnCase> = piece_cases()
+        .iter()
+        .zip([-4, 0, 3].into_iter().cycle())
+        .map(|(case, zoom)| {
+            let mut numbers = case.numbers;
+            numbers[3] = zoom;
+            DrawnCase { numbers, ..*case }
+        })
+        .collect();
+    assert_drawn_as_the_original("PieceDraw_noport", &zoomed_cases, draw_piece_noport_case);
+}
+
+#[test]
+#[should_panic(expected = "PieceDraw reads the colour of nation 12, past the 8 tribes")]
+fn a_nation_past_the_tribes_is_refused() {
+    let case = DrawnCase {
+        numbers: [byte_pair(1, 12), 0, 0, 0, 0, 0],
+        more: [0, 0, 0, 0, 0, 1, 1, 0, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    let mut system = case.system();
+    draw_piece_case(&case, &mut game, &mut system);
+}
+
+#[test]
+#[should_panic(expected = "PieceDraw reads the letter of orders 13, past the 13 there are")]
+fn orders_past_the_letters_are_refused() {
+    let case = DrawnCase {
+        numbers: [byte_pair(1, 0), 13, 0, 0, 0, 0],
+        more: [0, 0, 0, 0, 0, 1, 1, 0, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    let mut system = case.system();
+    draw_piece_case(&case, &mut game, &mut system);
 }
