@@ -45,10 +45,11 @@ use colonization_rules::map_planes::MapPlanes;
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
-    map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter, map_win_reposition,
-    map_win_set_zoom, map_win_show_map, map_win_show_map_all, map_win_update_terrain,
-    map_win_update_terrain_all, map_win_zoom_in, map_win_zoom_out, recenter_map_on_cursor,
-    show_map, show_map_region, update_terrain, MapWindowObject, MapWindowParts, MAP_WINDOW_OBJECT,
+    map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
+    map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
+    map_win_update_terrain, map_win_update_terrain_all, map_win_zoom_in, map_win_zoom_out,
+    recenter_map_on_cursor, show_map, show_map_region, update_terrain, MapWindowObject,
+    MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
@@ -6790,6 +6791,36 @@ fn map_win_piece_icon_draw_matches_the_original() {
             y,
             parts,
         );
+        NO_NUMBERS
+    });
+}
+
+/// As for `MapWin_PieceIconDraw`, on the game's map window.
+#[test]
+fn map_draw_unit_marks_matches_the_original() {
+    const PLACES: [[i16; 2]; 3] = [[0, 0], [17, 33], [-5, 300]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [x, y] in PLACES {
+            for parts in (0..0x10).chain([-1]) {
+                for zoom in [-4, 0, 3] {
+                    cases.push(DrawnCase {
+                        numbers: [x, y, parts, zoom, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("map_draw_unit_marks", &cases, |case, game, system| {
+        let [x, y, parts, zoom, ..] = case.numbers;
+        game.map_window.port = case.port();
+        game.map_window.child = case.frame();
+        game.map_window.map.zoom = zoom;
+        let mut piece = [Sprite::EMPTY];
+        number_pictures(&mut piece, PIECE_PICTURE);
+        map_draw_unit_marks(game, system, &piece[0], x, y, parts);
         NO_NUMBERS
     });
 }

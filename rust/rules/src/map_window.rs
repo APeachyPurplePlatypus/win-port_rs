@@ -485,6 +485,30 @@ pub fn map_win_piece_icon_draw(
     drawing.set_sprite_scale(WHOLE_SIZE, WHOLE_SIZE);
 }
 
+/// The original's `map_draw_unit_marks`: [`map_win_piece_icon_draw`] on the game's map
+/// window.
+pub fn map_draw_unit_marks(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    sprite: &Sprite,
+    x: i16,
+    y: i16,
+    parts: i16,
+) {
+    let map_window = &game.map_window;
+    map_win_piece_icon_draw(
+        game,
+        drawing,
+        &map_window.port,
+        &map_window.child,
+        &map_window.map,
+        sprite,
+        x,
+        y,
+        parts,
+    );
+}
+
 const ICON_CURSOR: usize = 19;
 
 /// The original's `MapWin_DrawCursor`: draws the cursor on a square of the map, at the

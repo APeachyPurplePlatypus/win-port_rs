@@ -4878,6 +4878,22 @@ static void draw_MapWin_PieceIconDraw(void)
 }
 static void run_MapWin_PieceIconDraw_cases(void) { run_drawn_cases(draw_MapWin_PieceIconDraw); }
 
+/* map_draw_unit_marks
+ * The game's map window is the case's window. The picture drawn is PIECE_PICTURE.
+ * numbers: as for MapWin_PieceIconDraw */
+extern void map_draw_unit_marks(void *sprite, int x, int y, int flags);
+
+static void draw_map_draw_unit_marks(void)
+{
+    Sprite piece;
+
+    number_pictures(&piece, 1, PIECE_PICTURE);
+    __builtin_memcpy(&g_map_window, drawn_window, sizeof g_map_window);
+    g_map_window.zoom = drawn.numbers[3];
+    map_draw_unit_marks(&piece, drawn.numbers[0], drawn.numbers[1], drawn.numbers[2]);
+}
+static void run_map_draw_unit_marks_cases(void) { run_drawn_cases(draw_map_draw_unit_marks); }
+
 #define GOODS_NAMES 20
 #define SPECIALTIES 28
 
@@ -5880,6 +5896,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_UpdateTerrain_all", run_MapWin_UpdateTerrain_all_cases },
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
     { "MapWin_PieceIconDraw", run_MapWin_PieceIconDraw_cases },
+    { "map_draw_unit_marks", run_map_draw_unit_marks_cases },
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
