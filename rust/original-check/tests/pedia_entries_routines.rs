@@ -1,10 +1,13 @@
-//! Checks the list of entries the encyclopedia shows against the original's, step by step.
+//! Checks the list of entries the encyclopedia shows, and its sorting, against the original.
 
+use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
 use colonization_rules::pedia_entries::{
     linked_list_pedia_entry_ctor, linked_list_pedia_entry_dtor, pedia_win_add_string,
-    pedia_win_current_entry, pedia_win_empty_string_list, pedia_win_entry, PediaEntries,
-    PediaEntryRef,
+    pedia_win_current_entry, pedia_win_empty_string_list, pedia_win_entry, pedia_win_sort_entries,
+    PediaEntries, PediaEntryRef,
 };
+use colonization_rules::text::TextPool;
 use original_check::assert_matches_original;
 
 const ENTRY_STEPS: usize = 24;
@@ -152,4 +155,142 @@ fn pedia_entries_match_the_original() {
         }
     }
     assert_matches_original("PediaEntries", &oracle_input, &ported_results);
+}
+
+const SORTED_ENTRIES: usize = 12;
+const POOL_BYTES: usize = 160;
+const SORT_CASES: usize = 3_000;
+const STORED_TEXTS: i16 = 14;
+const LONGEST_NAME: u32 = 7;
+const FEATURE_FOREST: usize = 0;
+const TERRAIN_CATEGORY: i16 = 2;
+/// The characters names are made of: letters of both cases, and the space, apostrophe,
+/// hyphen and digit that come before every letter in either case.
+const NAME_CHARACTERS: &[u8] = b"AaBbcCdE ' -7";
+
+fn stored_texts(dice: &mut Dice) -> [u8; POOL_BYTES] {
+    let mut pool = [0u8; POOL_BYTES];
+    let mut end = 0;
+    for _ in 0..STORED_TEXTS {
+        for _ in 0..dice.roll(LONGEST_NAME + 1) {
+            pool[end] = NAME_CHARACTERS[dice.roll(NAME_CHARACTERS.len() as u32) as usize];
+            end += 1;
+        }
+        end += 1;
+    }
+    pool
+}
+
+fn game_with_texts(pool: &[u8], forest_word: i16) -> Game {
+    let mut game = Game::blank();
+    game.text_pool = TextPool {
+        heap: Heap::locked_over(pool.to_vec()),
+        count: STORED_TEXTS,
+        ..TextPool::empty()
+    };
+    game.feature_words[FEATURE_FOREST] = forest_word;
+    game
+}
+
+/// An entry named by any stored text; a third are forested kinds of terrain, named with
+/// the word for a forest after them.
+fn sorted_entry(dice: &mut Dice) -> [i16; 3] {
+    let name = dice.roll(STORED_TEXTS as u32) as i16;
+    let is_forested = dice.roll(3) == 0;
+    let category = if is_forested {
+        TERRAIN_CATEGORY
+    } else {
+        dice.roll(5) as i16
+    };
+    let index = 6 + dice.roll(12) as i16;
+    [name, category, index]
+}
+
+fn sorted(game: &mut Game, listed: &[[i16; 3]]) -> PediaEntries {
+    let mut entries = PediaEntries::new(NONE_CHOSEN, 0);
+    for &[name, category, index] in listed {
+        pedia_win_add_string(&mut entries, name, category, index);
+    }
+    entries.count = listed.len() as i16;
+    pedia_win_sort_entries(game, &mut entries);
+    entries
+}
+
+/// Lists of none to twelve entries, named by texts that tie, that end inside one another
+/// and that differ only in case.
+///
+/// Left out: names that differ first by a character whose order the original's
+/// comparison is not known for, which the port refuses, as the test after this one shows.
+#[test]
+fn pedia_win_sort_entries_matches_the_original() {
+    let mut dice = Dice(0x50_47);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for _ in 0..SORT_CASES {
+        let pool = stored_texts(&mut dice);
+        let forest_word = dice.roll(STORED_TEXTS as u32) as i16;
+        let listed_count = dice.roll(SORTED_ENTRIES as u32 + 1) as usize;
+        let given: [[i16; 3]; SORTED_ENTRIES] = std::array::from_fn(|_| sorted_entry(&mut dice));
+
+        oracle_input.extend_from_slice(&pool);
+        for number in [STORED_TEXTS, forest_word, listed_count as i16] {
+            put_number_into(&mut oracle_input, number);
+        }
+        for number in given.as_flattened() {
+            put_number_into(&mut oracle_input, *number);
+        }
+
+        let mut game = game_with_texts(&pool, forest_word);
+        let entries = sorted(&mut game, &given[..listed_count]);
+        let mut entry = entries.list.first;
+        while let Some(item) = entry {
+            let held = entries.entry(
+                entries
+                    .list
+                    .item(item)
+                    .value
+                    .expect("each item holds an entry"),
+            );
+            for number in [held.name, held.category, held.index] {
+                put_number_into(&mut ported_results, number);
+            }
+            entry = entries.list.item(item).next;
+        }
+        ported_results.extend_from_slice(&game.display_name);
+    }
+    assert_matches_original("PediaWin_SortEntries", &oracle_input, &ported_results);
+}
+
+fn sorted_names(names: &[&[u8]]) {
+    let pool: Vec<u8> = names
+        .iter()
+        .flat_map(|name| name.iter().copied().chain([0]))
+        .collect();
+    let mut game = game_with_texts(&pool, 0);
+    game.text_pool.count = names.len() as i16;
+    let listed: Vec<[i16; 3]> = (0..names.len() as i16).map(|name| [name, 0, 0]).collect();
+    sorted(&mut game, &listed);
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_SortEntries compares bytes 0x5f and 0x61")]
+fn a_name_differing_first_by_a_character_between_the_cases_is_refused() {
+    sorted_names(&[b"Ca", b"C_"]);
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_SortEntries compares bytes 0xe9 and 0x00")]
+fn a_name_differing_first_by_a_character_past_0x7f_is_refused() {
+    sorted_names(&[b"Ca", b"Ca\xe9"]);
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_SortEntries counts 3 entries and lists 2")]
+fn a_count_above_the_entries_listed_is_refused() {
+    let mut game = game_with_texts(b"a\0", 0);
+    let mut entries = PediaEntries::new(NONE_CHOSEN, 0);
+    pedia_win_add_string(&mut entries, 0, 0, 0);
+    pedia_win_add_string(&mut entries, 0, 0, 0);
+    entries.count = 3;
+    pedia_win_sort_entries(&mut game, &mut entries);
 }

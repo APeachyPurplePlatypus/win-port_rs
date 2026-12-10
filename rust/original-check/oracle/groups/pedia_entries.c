@@ -6,6 +6,7 @@
 #include "oracle_support.h"
 #include "classes.h"
 #include "records.h"
+#include "labels.h"
 
 #define ENTRY_STEPS 24
 #define WALKED_ENTRIES 32
@@ -122,7 +123,85 @@ static void run_entry_cases(void)
     }
 }
 
+#define SORTED_ENTRIES 12
+#define POOL_BYTES 160
+#define DISPLAY_NAME_BYTES 80
+
+extern void *malloc(unsigned size);
+__attribute__((weak)) void *allocate_entries(unsigned size) __asm__("_Znaj");
+void *allocate_entries(unsigned size) { return malloc(size); }
+/* The check a modern compiler adds to `new[]`, which the oracle's counts never fail. */
+__attribute__((weak)) void __cxa_throw_bad_array_new_length(void) {}
+
+__attribute__((weak)) char *STRCPY(char *destination, char *source)
+{
+    char *end = destination;
+
+    while ((*end++ = *source++) != 0)
+        ;
+    return destination;
+}
+
+/* The run-time library's comparison ignoring case, as the C port's host gives it: letters
+ * folded to small ones, bytes compared as unsigned. The cases leave out every difference
+ * this choice would decide. */
+__attribute__((weak)) int STRICMP(char *one, char *other)
+{
+    for (;;) {
+        int one_byte = (unsigned char)*one++;
+        int other_byte = (unsigned char)*other++;
+
+        if (one_byte >= 'A' && one_byte <= 'Z')
+            one_byte += 'a' - 'A';
+        if (other_byte >= 'A' && other_byte <= 'Z')
+            other_byte += 'a' - 'A';
+        if (one_byte != other_byte || one_byte == 0)
+            return one_byte - other_byte;
+    }
+}
+
+/* case:   POOL_BYTES bytes of stored texts; the number of texts, the word for a forest and
+ *         how many entries are listed (16-bit each); SORTED_ENTRIES entries, each a name,
+ *         a group and a place (16-bit each), of which the first are listed
+ * answer: the listed entries after sorting, from the head (16-bit each field), and the
+ *         DISPLAY_NAME_BYTES bytes of the name kept last */
+static void run_PediaWin_SortEntries_cases(void)
+{
+    static PediaWin window;
+    static char pool[POOL_BYTES];
+    struct {
+        i16 text_count;
+        i16 forest_word;
+        i16 listed;
+        i16 entries[SORTED_ENTRIES][3];
+    } given;
+    const struct list_item *item;
+    int entry;
+
+    while (read_exactly(pool, sizeof pool) && read_exactly(&given, sizeof given)) {
+        g_text_pool.ptr = pool;
+        g_text_count = given.text_count;
+        g_str_null[0] = 0;
+        g_feature_words[FEATURE_FOREST] = given.forest_word;
+        for (entry = 0; entry < DISPLAY_NAME_BYTES; entry++)
+            g_display_name_buf[entry] = 0;
+        construct_list((VList *)window.list);
+        for (entry = 0; entry < given.listed; entry++)
+            PediaWin_AddString(&window, given.entries[entry][0], given.entries[entry][1],
+                               given.entries[entry][2]);
+        window.count = given.listed;
+        PediaWin_SortEntries(&window);
+        item = (const struct list_item *)((const VList *)window.list)->first;
+        for (; item != 0; item = item->next)
+            write_exactly(item->value, sizeof(PediaEntry));
+        write_exactly(g_display_name_buf, DISPLAY_NAME_BYTES);
+        PediaWin_EmptyStringList(&window);
+        destroy_list((VList *)window.list);
+    }
+}
+
 const struct oracle_runner pedia_entries_runners[] = {
+    { "PediaWin_SortEntries", run_PediaWin_SortEntries_cases },
     { "PediaEntries", run_entry_cases },
 };
 const unsigned pedia_entries_runner_count =

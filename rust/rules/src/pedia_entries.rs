@@ -1,6 +1,9 @@
 //! The entries the encyclopedia lists, and which of them is chosen.
 
-use crate::named_lines::PediaEntry;
+use std::cmp::Ordering;
+
+use crate::game::Game;
+use crate::named_lines::{pedia_win_pedia_name, PediaEntry};
 use crate::vlist::{
     vlist_add_1060_693c, vlist_ctor, vlist_dtor, vlist_head_1060_68db, vlist_next_1060_68fb,
     vlist_remove, VList,
@@ -52,6 +55,13 @@ impl PediaEntries {
     fn make(&mut self, entry: PediaEntry) -> PediaEntryRef {
         self.made.push(Some(entry));
         PediaEntryRef(self.made.len() - 1)
+    }
+
+    fn swap(&mut self, one: PediaEntryRef, other: PediaEntryRef) {
+        let one_entry = *self.entry(one);
+        let other_entry = *self.entry(other);
+        self.made[one.0] = Some(other_entry);
+        self.made[other.0] = Some(one_entry);
     }
 
     fn let_go_of(&mut self, entry: PediaEntryRef) {
@@ -121,4 +131,91 @@ pub fn pedia_win_empty_string_list(entries: &mut PediaEntries) {
         vlist_remove(&mut entries.list);
     }
     entries.count = 0;
+}
+
+/// The original's `PediaWin_SortEntries`: puts the entries in the order of the names the
+/// encyclopedia shows for them, ignoring case. It sorts by choosing, for each place, the
+/// first entry of least name from there on, and swaps what two entries hold rather than
+/// moving them in the list. The name of the last entry it compares stays in
+/// `game.display_name`.
+///
+/// Panics where the list holds other than `count` entries, which the original would read
+/// or write past the room it makes for them, and where two names differ first by a
+/// character whose order the original's comparison is not known for.
+pub fn pedia_win_sort_entries(game: &mut Game, entries: &mut PediaEntries) {
+    const ROUTINE: &str = "PediaWin_SortEntries";
+
+    let listed = listed_entries(entries);
+    if usize::try_from(entries.count) != Ok(listed.len()) {
+        panic!(
+            "{ROUTINE} counts {} entries and lists {}",
+            entries.count,
+            listed.len()
+        );
+    }
+    for (place, &entry_at_place) in listed.iter().enumerate() {
+        let mut least = entry_at_place;
+        for &candidate in &listed[place + 1..] {
+            let least_name = pedia_win_pedia_name(game, entries.entry(least)).to_vec();
+            let candidate_name = pedia_win_pedia_name(game, entries.entry(candidate));
+            if compare_ignoring_case(candidate_name, &least_name, ROUTINE) == Ordering::Less {
+                least = candidate;
+            }
+        }
+        if least != entry_at_place {
+            entries.swap(entry_at_place, least);
+        }
+    }
+}
+
+fn listed_entries(entries: &mut PediaEntries) -> Vec<PediaEntryRef> {
+    let mut listed = Vec::new();
+    let mut entry = vlist_head_1060_68db(&mut entries.list);
+    while let Some(listed_entry) = entry {
+        listed.push(listed_entry);
+        entry = vlist_next_1060_68fb(&mut entries.list);
+    }
+    listed
+}
+
+/// The order of two names as the original's run-time library gives it, ignoring the case
+/// of letters. Its comparison folds letters to one case and compares bytes as numbers;
+/// which case, and whether bytes past 0x7f count as negative, is not known, so a first
+/// difference that either would decide is refused.
+fn compare_ignoring_case(one: &[u8], other: &[u8], routine: &str) -> Ordering {
+    let ended = std::iter::once(0);
+    for (one_byte, other_byte) in one
+        .iter()
+        .copied()
+        .chain(ended.clone())
+        .zip(other.iter().copied().chain(ended))
+    {
+        let order = one_byte
+            .to_ascii_lowercase()
+            .cmp(&other_byte.to_ascii_lowercase());
+        if order == Ordering::Equal {
+            continue;
+        }
+        if has_unknown_order(one_byte, other_byte) {
+            panic!(
+                "{routine} compares bytes {one_byte:#04x} and {other_byte:#04x}, whose order \
+                 the original's comparison is not known for"
+            );
+        }
+        return order;
+    }
+    Ordering::Equal
+}
+
+/// Whether two bytes would be ordered differently by a comparison that folds letters to
+/// capitals than by one that folds them to small letters, or by one that counts bytes past
+/// 0x7f as negative than by one that does not.
+fn has_unknown_order(one: u8, other: u8) -> bool {
+    const BETWEEN_THE_CASES: std::ops::RangeInclusive<u8> = b'['..=b'`';
+    let is_between_cases_against_a_letter = |between: u8, letter: u8| {
+        BETWEEN_THE_CASES.contains(&between) && letter.is_ascii_alphabetic()
+    };
+    one.is_ascii() != other.is_ascii()
+        || is_between_cases_against_a_letter(one, other)
+        || is_between_cases_against_a_letter(other, one)
 }
