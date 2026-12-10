@@ -17,6 +17,7 @@ pub mod cash_flow;
 pub mod check_marks;
 pub mod child_window;
 pub mod colonist;
+pub mod colonists_panel;
 pub mod colony;
 pub mod colony_facts;
 pub mod colony_fields;

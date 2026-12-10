@@ -5,6 +5,7 @@
 use colonization_rules::backdrop_window::{win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::MapWindow;
+use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
@@ -2137,6 +2138,7 @@ fn close_europe(game: &mut Game, system: &mut NotingSystem, _screen: &Screen) ->
 fn close_colony(game: &mut Game, system: &mut NotingSystem, screen: &Screen) -> i16 {
     let mut colony_window = ColonyWindow {
         colony: SHOWN_BEFORE,
+        panel: 0,
     };
     colony_win_done(game, system, &mut colony_window, screen);
     colony_window.colony
@@ -2214,6 +2216,7 @@ fn ask_europe_to_close(game: &mut Game, system: &mut NotingSystem, _: &Screen) -
 fn ask_colony_to_close(game: &mut Game, system: &mut NotingSystem, screen: &Screen) -> (i16, i16) {
     let mut colony_window = ColonyWindow {
         colony: SHOWN_BEFORE,
+        panel: 0,
     };
     let answer = colony_win_close(game, system, &mut colony_window, screen);
     (answer, colony_window.colony)
@@ -6987,7 +6990,7 @@ fn colony_win_draw_market_matches_the_original() {
             picture: &picture,
             shown_at: &frame.rect,
         };
-        let window = ColonyWindow { colony };
+        let window = ColonyWindow { colony, panel: 0 };
         colony_win_draw_market(
             game,
             system,
@@ -7123,7 +7126,7 @@ fn colony_win_draw_individual_matches_the_original() {
         game.slot_spans = PROGRAM_SLOT_SPANS;
         game.selected_colonist = chosen;
         game.text_color = SELECTION_TEXT_COLOUR;
-        let window = ColonyWindow { colony };
+        let window = ColonyWindow { colony, panel: 0 };
         colony_win_draw_individual(
             game,
             system,
@@ -7151,7 +7154,10 @@ fn a_slot_past_the_kinds_is_refused() {
         &mut case.system(),
         &case.port(),
         &case.frame().rect,
-        &ColonyWindow { colony: 0 },
+        &ColonyWindow {
+            colony: 0,
+            panel: 0,
+        },
         0,
         0,
         0,
@@ -7322,6 +7328,227 @@ fn cargo_of_a_nation_past_the_european_ones_is_refused() {
     info_cargo(&game, &mut case.system(), &case.port(), 0, 0, 0);
 }
 
+/// How many specialities the oracle's runner cycles the colony's people through.
+const SPECIALITY_KINDS: i16 = 29;
+
+fn high_byte(number: i16) -> i16 {
+    i16::from((number >> 8) as i8)
+}
+
+fn low_byte(number: i16) -> i16 {
+    i16::from(number as i8)
+}
+
+fn byte_pair(low: i16, high: i16) -> i16 {
+    i16::from_le_bytes([low as u8, high as u8])
+}
+
+/// The colony, its people and its tallies as a case of the colony screen's panel of
+/// people gives them, as `oracle/groups/window_system.c` says.
+fn put_colonists_case_into(game: &mut Game, case: &DrawnCase) {
+    use colonization_rules::colony::{BELLS_OFFSET, NATION_OFFSET};
+    use colonization_rules::nation::NationControl;
+    use colonization_rules::unit::{UnitKind, SPECIALTY_OFFSET};
+    const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+    const HEADER_DIFFICULTY_OFFSET: usize = 38;
+    const BELLS_FOR_ALL: i32 = 100;
+    const SQUARE_UNIT_KIND: u8 = 1;
+    const FOOD: usize = 0;
+    const CROSSES: usize = 17;
+    const BELLS_MADE: usize = 18;
+
+    let colony = case.numbers[0] as usize;
+    let more = case.more;
+    let colony_count = more[0] & 0xff;
+    game.header.0[HEADER_COLONY_COUNT_OFFSET..HEADER_COLONY_COUNT_OFFSET + 2]
+        .copy_from_slice(&colony_count.to_le_bytes());
+    game.header.0[HEADER_DIFFICULTY_OFFSET] = high_byte(more[0]) as u8;
+
+    let inside = low_byte(more[1]);
+    let on_square = high_byte(more[1]);
+    let speciality_of = |person: i16| (more[2] & 0xff) + person * high_byte(more[2]);
+    let record = &mut game.colonies[colony];
+    record.set_population(inside as i8);
+    for person in 0..inside {
+        let job = if person % 3 == 2 { more[3] as u8 } else { 0 };
+        record.0[JOBS_OFFSET + person as usize] = job;
+        record.0[SPECIALTIES_OFFSET + person as usize] =
+            (speciality_of(person) % SPECIALITY_KINDS) as u8;
+    }
+    record.0[NATION_OFFSET] = high_byte(more[3]) as u8;
+    record.0[BELLS_OFFSET..BELLS_OFFSET + 4].copy_from_slice(&i32::from(more[5]).to_le_bytes());
+    record.set_bells_for_full_support(BELLS_FOR_ALL);
+
+    game.colony_square_colonists = on_square;
+    game.colony_square_first_unit = if on_square > 0 { 0 } else { -1 };
+    game.unit_type_jobs[usize::from(SQUARE_UNIT_KIND)].0[0] = 0;
+    for unit in 0..on_square {
+        let record = &mut game.units.records[unit as usize];
+        record.set_kind(UnitKind(SQUARE_UNIT_KIND));
+        record.0[SPECIALTY_OFFSET] = (speciality_of(inside + unit) % SPECIALITY_KINDS) as u8;
+        record.set_unit_below(if unit + 1 < on_square { unit + 1 } else { -1 });
+    }
+    for nation_text in game.nation_texts.iter_mut() {
+        nation_text.set_control(NationControl(low_byte(more[4]) as i8));
+    }
+    game.fish_food = high_byte(more[4]) as u8;
+    game.cash_flow.production[FOOD] = more[6];
+    game.cash_flow.consumption[FOOD] = more[7];
+    game.cash_flow.deficit[FOOD] = more[8];
+    game.cash_flow.production[CROSSES] = more[9] & 0xff;
+    game.cash_flow.production[BELLS_MADE] = i16::from(high_byte(more[9]) as u8);
+
+    game.scout_visit = high_byte(case.numbers[1]);
+    game.selected_colonist = case.numbers[2];
+    game.row_colonist = low_byte(case.numbers[3]);
+    game.text_color = high_byte(case.numbers[3]) as u8;
+    game.show_icon_counts = high_byte(case.numbers[5]) as u8;
+    game.panel_mode = low_byte(case.numbers[4]);
+    game.panel_toggle = high_byte(case.numbers[4]);
+    game.portrait_gap = 0;
+}
+
+/// Random colonies of none, one and many people inside, some with colonists on their
+/// square, of each speciality and of jobs that show a colonist and those that show a
+/// tool; rows that fit at once, rows squeezed until portraits overlap, and crowds of fifty
+/// and more, whose people past the colony's list of jobs have the bytes that follow it; each colonist
+/// picked on the screen and in the panel's row, in each panel mode, with a scout visiting
+/// and not; food eaten and left over with fish and without, food short, crosses and
+/// bells, counted and not; shares of rebels from none to all, at each difficulty, for
+/// owners played by a person, by the computer, and past the European nations; the panel
+/// copied and not.
+///
+/// Left out: soldiers and dragoons, whose pictures depend on the units on the square;
+/// colonies past the count, whose people the original looks for in the first colony.
+#[test]
+fn colony_win_draw_colonists_matches_the_original() {
+    const CASES_EACH: usize = 600;
+
+    let mut dice = Dice(0xc010);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let colony = dice.pick(&[0, 1, 3]);
+            let colony_count = colony + dice.pick(&[1, 2]);
+            let difficulty = dice.roll(5) as i16;
+            let is_crowded = dice.one_in(6);
+            let (inside, on_square, first_speciality, speciality_step) = if is_crowded {
+                (
+                    dice.pick(&[49, 50]),
+                    dice.pick(&[0, 12]),
+                    dice.pick(&[0, 5, 8]),
+                    dice.pick(&[0, 1, 7]),
+                )
+            } else {
+                (
+                    dice.pick(&[0, 1, 3, 8, 16, 24, -1]),
+                    dice.pick(&[0, 0, 1, 3]),
+                    dice.roll(29) as i16,
+                    dice.pick(&[0, 1, 5, 7]),
+                )
+            };
+            let (food_made, food_eaten) = if is_crowded {
+                (dice.pick(&[0, 8]), dice.pick(&[0, 6]))
+            } else {
+                (dice.pick(&[0, 8, 14, 30]), dice.pick(&[0, 6, 10, 20]))
+            };
+            let job = dice.pick(&[0, 5, 20, 22, 25]);
+            let owner = dice.pick(&[0, 1, 3, 4, 7]);
+            let control = dice.pick(&[0, 0, 1, 2]);
+            let fish = dice.pick(&[0, 4, 12]);
+            let bells = dice.pick(&[0, 30, 50, 99, 100, 150, -20]);
+            let more = [
+                byte_pair(colony_count, difficulty),
+                byte_pair(inside, on_square),
+                byte_pair(first_speciality, speciality_step),
+                byte_pair(job, owner),
+                byte_pair(control, fish),
+                bells,
+                food_made,
+                food_eaten,
+                dice.pick(&[0, 0, 5, -3]),
+                byte_pair(dice.pick(&[0, 3]), dice.pick(&[0, 4])),
+            ];
+            let numbers = [
+                colony,
+                byte_pair(dice.pick(&[0, 1]), dice.pick(&[0, 0, 1, 2])),
+                dice.pick(&[-1, 0, 2, 5]),
+                byte_pair(dice.pick(&[-1, 1, 4]), dice.pick(&[0, 0x4b])),
+                byte_pair(dice.pick(&[0, 1, 2]), dice.pick(&[0, 1])),
+                byte_pair(dice.pick(&[0, 1]), dice.pick(&[0, 1])),
+            ];
+            cases.push(DrawnCase {
+                numbers,
+                more,
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("ColonyWin_DrawColonists", &cases, |case, game, system| {
+        put_colonists_case_into(game, case);
+        let port = case.port();
+        let picture = picture_port_of(case);
+        let frame = case.frame();
+        let colony_screen = ScreenPicture {
+            window_port: &port,
+            picture: &picture,
+            shown_at: &frame.rect,
+        };
+        let window = ColonyWindow {
+            colony: case.numbers[0],
+            panel: low_byte(case.numbers[5]),
+        };
+        let redraw = low_byte(case.numbers[1]) != 0;
+        colony_win_draw_colonists(
+            game,
+            system,
+            &colony_screen,
+            &case.screen(),
+            &window,
+            redraw,
+        );
+        [
+            byte_pair(i16::from(game.portrait_gap), game.draw_labels),
+            game.current.colony_record as i16,
+        ]
+    });
+}
+
+#[test]
+#[should_panic(
+    expected = "ColonyWin_DrawColonists never ends: no gap fits a row of 1 portraits 300 wide"
+)]
+fn a_portrait_wider_than_the_row_is_refused() {
+    const PLAIN_COLONIST_PICTURE: usize = 0x52;
+    let case = DrawnCase {
+        more: [1, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    put_colonists_case_into(&mut game, &case);
+    game.icon_sprites[PLAIN_COLONIST_PICTURE].area.right = 300;
+    let port = case.port();
+    let picture = picture_port_of(&case);
+    let frame = case.frame();
+    let colony_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    let window = ColonyWindow {
+        colony: 0,
+        panel: 0,
+    };
+    colony_win_draw_colonists(
+        &mut game,
+        &mut case.system(),
+        &colony_screen,
+        &case.screen(),
+        &window,
+        false,
+    );
+}
+
 /// What a case of the construction panel gives the item the colony builds.
 struct ItemRecord {
     hammers: i16,
@@ -7449,7 +7676,7 @@ fn colony_win_draw_production_matches_the_original() {
             system,
             &case.port(),
             &case.frame().rect,
-            &ColonyWindow { colony },
+            &ColonyWindow { colony, panel: 0 },
         );
         [
             game.current.colony_requested,
@@ -7470,7 +7697,10 @@ fn a_hammer_one_less_than_nought_wide_is_refused() {
         &mut case.system(),
         &case.port(),
         &case.frame().rect,
-        &ColonyWindow { colony: 0 },
+        &ColonyWindow {
+            colony: 0,
+            panel: 0,
+        },
     );
 }
 
@@ -7734,7 +7964,7 @@ fn colony_win_draw_make_list_matches_the_original() {
         game.cash_flow.production[5] = lumber_cut;
         game.cash_flow.consumption[5] = lumber_used;
         game.cash_flow.production[16] = hammers;
-        let window = ColonyWindow { colony };
+        let window = ColonyWindow { colony, panel: 0 };
         colony_win_draw_make_list(game, system, &case.port(), &case.frame().rect, &window);
         [game.current.colony_requested, game.draw_labels]
     });
@@ -9780,6 +10010,7 @@ impl ConstructionCase {
         let game = self.game();
         let colony_window = ColonyWindow {
             colony: self.colony,
+            panel: 0,
         };
         for item in self.items {
             colony_win_build_list_add(&game, &mut system, &colony_window, &mut popup, item);

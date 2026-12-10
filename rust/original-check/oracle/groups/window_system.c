@@ -5128,6 +5128,130 @@ static void run_ColonyWin_DrawProduction_cases(void)
     run_drawn_cases(draw_ColonyWin_DrawProduction);
 }
 
+/* ColonyWin_DrawColonists
+ * The colony screen names its colony as for ColonyWin_DrawMarket, and shows its picture
+ * as there. Its panel number lies PANEL_BEFORE_COLONY bytes before the colony's number.
+ * The colony's people inside have specialities in steps from the first, modulo
+ * SPECIALITY_KINDS, and every third the case's job; the colonists on its square are the
+ * first units, each above the next, of a unit kind whose job is nought, with the
+ * specialities that follow. The colony needs BELLS_FOR_ALL bells for all to back
+ * independence.
+ * numbers: the colony; whether the panel is copied to the window, and in the high byte
+ *          whether a scout visits; the colonist picked on the screen; the one picked in
+ *          the panel's row, and in the high byte the highlight colour; the panel's mode,
+ *          and in the high byte its toggle; the screen's panel, and in the high byte
+ *          whether the counts of icons are shown
+ * more: how many colonies there are, and the difficulty; the people inside, and the
+ *       colonists on the square; the first speciality and the step; the job of every
+ *       third person and the colony's owner; the control of every European nation and
+ *       the fish caught; the colony's bells; the food made, eaten and short of; the
+ *       crosses, and the bells made
+ * answer's numbers: the gap between portraits, and in the high byte whether icons are
+ * labelled afterwards; the record that is current. */
+#define PANEL_BEFORE_COLONY 8
+#define SPECIALITY_KINDS 29
+#define BELLS_FOR_ALL 100
+#define SQUARE_UNIT_KIND 1
+#define EUROPEAN_NATIONS 4
+#define FOOD 0
+#define CROSSES 17
+#define BELLS_MADE 18
+#define TALLIES 20
+
+extern void ColonyWin_DrawColonists(void *window, int redraw);
+__attribute__((weak)) int g_tile_colonists;
+__attribute__((weak)) int g_row_colonist;
+__attribute__((weak)) int g_scout_visit;
+__attribute__((weak)) signed char g_portrait_gap;
+__attribute__((weak)) unsigned char g_fish_food;
+__attribute__((weak)) int g_panel_mode;
+__attribute__((weak)) int g_panel_toggle;
+__attribute__((weak)) int g_tile_first_unit;
+
+static int low_byte(int number) { return (signed char)number; }
+static int high_byte(int number) { return (signed char)(number >> 8); }
+
+static int speciality_of(int person)
+{
+    return ((unsigned char)drawn.more[2] + person * high_byte(drawn.more[2])) % SPECIALITY_KINDS;
+}
+
+static void put_people_into(Colony *colony)
+{
+    int inside = low_byte(drawn.more[1]);
+    int on_square = high_byte(drawn.more[1]);
+    int person;
+    int unit;
+
+    colony->pop = (signed char)inside;
+    for (person = 0; person < inside; person++) {
+        colony->jobs[person] = person % 3 == 2 ? (unsigned char)drawn.more[3] : 0;
+        colony->spec[person] = (unsigned char)speciality_of(person);
+    }
+    g_tile_colonists = on_square;
+    g_tile_first_unit = on_square > 0 ? 0 : -1;
+    g_unit_type_class[SQUARE_UNIT_KIND] = 0;
+    for (unit = 0; unit < on_square; unit++) {
+        __builtin_memset(&g_units[unit], 0, sizeof g_units[unit]);
+        g_units[unit].type = SQUARE_UNIT_KIND;
+        g_units[unit].spec = (char)speciality_of(inside + unit);
+        g_units[unit].link2 = unit + 1 < on_square ? unit + 1 : -1;
+    }
+}
+
+static void draw_ColonyWin_DrawColonists(void)
+{
+    Colony *colony = &g_colonies[drawn.numbers[0]];
+    int number_place = colony_number_place();
+    int nation;
+    int tally;
+
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+    *(i16 *)(drawn_window + number_place - PANEL_BEFORE_COLONY) = low_byte(drawn.numbers[5]);
+    g_show_icon_counts = (unsigned char)high_byte(drawn.numbers[5]);
+
+    g_game.colony_count = (unsigned char)drawn.more[0];
+    g_game.difficulty = (unsigned char)high_byte(drawn.more[0]);
+    __builtin_memset(&g_colonies[0], 0, sizeof g_colonies[0]);
+    __builtin_memset(colony, 0, sizeof *colony);
+    put_people_into(colony);
+    colony->nation = (unsigned char)high_byte(drawn.more[3]);
+    colony->bells = drawn.more[5];
+    colony->bells_cap = BELLS_FOR_ALL;
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++)
+        g_nation_text[nation].control = (signed char)low_byte(drawn.more[4]);
+    g_fish_food = (unsigned char)high_byte(drawn.more[4]);
+    for (tally = 0; tally < TALLIES; tally++) {
+        g_prod[tally] = 0;
+        g_consumption[tally] = 0;
+        g_deficit[tally] = 0;
+    }
+    g_prod[FOOD] = drawn.more[6];
+    g_consumption[FOOD] = drawn.more[7];
+    g_deficit[FOOD] = drawn.more[8];
+    g_prod[CROSSES] = (unsigned char)drawn.more[9];
+    g_prod[BELLS_MADE] = (unsigned char)high_byte(drawn.more[9]);
+
+    g_scout_visit = high_byte(drawn.numbers[1]);
+    g_selected_colonist = drawn.numbers[2];
+    g_row_colonist = low_byte(drawn.numbers[3]);
+    g_text_colour = (unsigned char)high_byte(drawn.numbers[3]);
+    g_panel_mode = low_byte(drawn.numbers[4]);
+    g_panel_toggle = high_byte(drawn.numbers[4]);
+    g_portrait_gap = 0;
+    ColonyWin_DrawColonists((void *)drawn_window, low_byte(drawn.numbers[1]));
+    drawn_result = (i16)((unsigned char)g_portrait_gap | g_draw_labels << 8);
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawColonists_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DrawColonists);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -5942,6 +6066,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
+    { "ColonyWin_DrawColonists", run_ColonyWin_DrawColonists_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },

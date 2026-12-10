@@ -39,7 +39,7 @@ pub const POPULATION_SEEN_OFFSET: usize = 186;
 /// One byte for each European power: how far it last saw the colony's first line of
 /// buildings built up.
 pub const BUILDINGS_SEEN_OFFSET: usize = 190;
-const BELLS_OFFSET: usize = 194;
+pub const BELLS_OFFSET: usize = 194;
 const BELLS_FOR_FULL_SUPPORT_OFFSET: usize = 198;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

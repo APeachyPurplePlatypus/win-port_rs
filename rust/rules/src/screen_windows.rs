@@ -41,6 +41,8 @@ pub struct EuropeWindow {
 pub struct ColonyWindow {
     /// The colony the screen shows.
     pub colony: i16,
+    /// Non-zero while the screen's panel shows the colony's people.
+    pub panel: i16,
 }
 
 /// The original's `EuropeWin_Done`: the Europe screen shows no power's Europe any more,

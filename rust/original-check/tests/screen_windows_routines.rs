@@ -63,7 +63,7 @@ type WordRoutine = fn(&mut Game, i16, &mut OwnMessage, i16);
 
 const WORD_ROUTINES: [(&str, WordRoutine); 2] = [
     ("ColonyWin_ColonyMessage", |game, colony, message, word| {
-        colony_win_colony_message(game, &ColonyWindow { colony }, message, word)
+        colony_win_colony_message(game, &ColonyWindow { colony, panel: 0 }, message, word)
     }),
     ("EuropeWin_EuropeMessage", |game, nation, message, word| {
         europe_win_europe_message(game, &EuropeWindow { nation }, message, word)
@@ -122,7 +122,15 @@ fn the_screens_messages_match_the_original() {
 fn a_colony_screen_word_past_the_table_is_refused() {
     let mut game = game_with_stored_texts();
     let mut message = own_message(b"");
-    colony_win_colony_message(&mut game, &ColonyWindow { colony: 0 }, &mut message, 19);
+    colony_win_colony_message(
+        &mut game,
+        &ColonyWindow {
+            colony: 0,
+            panel: 0,
+        },
+        &mut message,
+        19,
+    );
 }
 
 #[test]
