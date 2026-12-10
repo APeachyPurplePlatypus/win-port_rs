@@ -38,6 +38,7 @@ MapWin_PieceIconDraw
 MapWin_UpdateTerrain
 MapWin_UpdateTerrain_all
 ColonyWin_DrawMarket
+ColonyWin_DrawIndividual
 ColonyWin_DrawMakeList
 ColChild_Center
 Customize_DrawIt
