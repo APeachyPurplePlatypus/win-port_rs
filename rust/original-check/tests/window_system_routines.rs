@@ -91,6 +91,7 @@ use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_
 use colonization_rules::prefs_file::{game_prefs_load_prefs, game_prefs_save_prefs};
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::screen_area::{Rect, ScreenBox};
+use colonization_rules::screen_titles::europe_win_draw_title;
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
     europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
@@ -11634,6 +11635,122 @@ fn game_win_set_text_1038_dffc_matches_the_original() {
         &caption_cases(),
         |case, game, system| draw_caption_case(game_win_set_text_1038_dffc, case, game, system),
     );
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const FIRST_HOME_PORT_TEXT: i16 = 0x10;
+const FIRST_COUNTRY_TEXT: i16 = 0x14;
+const FIRST_SEASON_TEXT: i16 = 0x18;
+const FIRST_COLONY_TITLE_TEXT: i16 = 0x20;
+const HEADER_YEAR_OFFSET: usize = 10;
+const HEADER_SEASON_OFFSET: usize = 12;
+
+fn draw_europe_title_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    use colonization_rules::nation::{GOLD_OFFSET, TAX_OFFSET};
+
+    let [.., message_timer, nation] = case.numbers;
+    let [.., season_and_tax, year, gold_low, gold_high] = case.more;
+    let words = &mut game.data_words;
+    words.home_ports = std::array::from_fn(|power| FIRST_HOME_PORT_TEXT + power as i16);
+    game.nation_names = std::array::from_fn(|power| FIRST_COUNTRY_TEXT + power as i16);
+    words.seasons = std::array::from_fn(|season| FIRST_SEASON_TEXT + season as i16);
+    words.colony_titles = std::array::from_fn(|title| FIRST_COLONY_TITLE_TEXT + title as i16);
+    let header = &mut game.header.0;
+    let season = low_byte(season_and_tax);
+    header[HEADER_SEASON_OFFSET..][..2].copy_from_slice(&season.to_le_bytes());
+    header[HEADER_YEAR_OFFSET..][..2].copy_from_slice(&year.to_le_bytes());
+    let record = &mut game.nations[nation as usize].0;
+    record[TAX_OFFSET] = high_byte(season_and_tax) as u8;
+    record[GOLD_OFFSET..][..2].copy_from_slice(&gold_low.to_le_bytes());
+    record[GOLD_OFFSET + 2..][..2].copy_from_slice(&gold_high.to_le_bytes());
+
+    let (port, mut child, mut title) = put_title_bar_case_into(game, system, case);
+    child.message_timer = message_timer;
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.screen(),
+        child: &child,
+        title: &mut title,
+    };
+    europe_win_draw_title(game, system, window, &EuropeWindow { nation });
+    let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
+        sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
+    });
+    [weighted_title as i16, 0]
+}
+
+/// The four powers in both seasons, with taxes, years and gold of every size and sign the
+/// title writes, on bars that show a message and bars that do not.
+#[test]
+fn europe_win_draw_title_matches_the_original() {
+    const CASES_EACH: usize = 1500;
+
+    let mut dice = Dice(0xe7a1);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let scale = dice.pick(&[(1, 1), (3, 4)]);
+            let gold = dice.pick(&[0, 7, 1000, 65_535, 65_536, 999_999, -1, -70_000]);
+            let numbers = [
+                dice.pick(&[0, 200]),
+                dice.pick(&[10, 16, 32]),
+                dice.pick(&[15, 16]),
+                dice.roll(TITLE_BAR_TITLES.len() as u32) as i16,
+                dice.pick(&[-1, -1, -1, 0, 3]),
+                dice.roll(4) as i16,
+            ];
+            let more = [
+                0,
+                0,
+                640,
+                480,
+                scale.0,
+                scale.1,
+                byte_pair(
+                    dice.roll(2) as i16,
+                    dice.pick(&[0, 1, 9, 70, 127, -1, -128]),
+                ),
+                dice.pick(&[1492, 1600, 1850, 0, -5, 32_767]),
+                gold as i16,
+                (gold >> 16) as i16,
+            ];
+            cases.push(DrawnCase {
+                port_width: dice.pick(&[640, 333, 0]),
+                numbers,
+                more,
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("EuropeWin_DrawTitle", &cases, draw_europe_title_case);
+}
+
+/// The original reads the words beside the four powers' for a power past them.
+#[test]
+#[should_panic(expected = "EuropeWin_DrawTitle reads word 4 of a table that holds 4")]
+fn a_power_past_the_four_is_refused() {
+    let case = DrawnCase {
+        numbers: [0, 16, 16, 0, -1, 0],
+        more: [0, 0, 640, 480, 1, 1, 0, 1600, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    let mut system = case.system();
+    let (port, child, mut title) = put_title_bar_case_into(&mut game, &mut system, &case);
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.screen(),
+        child: &ChildWindow {
+            message_timer: -1,
+            ..child
+        },
+        title: &mut title,
+    };
+    europe_win_draw_title(&mut game, &mut system, window, &EuropeWindow { nation: 4 });
 }
 
 #[test]

@@ -5671,22 +5671,29 @@ static i16 weighted_title(const ColChild *child)
     return (i16)sum;
 }
 
+static ColChild *set_up_titled_child(void)
+{
+    ColChild *child = (ColChild *)drawn_window;
+    int edge;
+
+    ((GRPort *)drawn_window)->h = drawn.numbers[0];
+    child->tile_w = drawn.numbers[1];
+    child->tile_h = drawn.numbers[2];
+    __builtin_memset(child->title, 0, sizeof child->title);
+    __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);
+    for (edge = 0; edge < 4; edge++)
+        given.desktop[edge] = drawn.more[edge];
+    given.pair[0] = drawn.more[4];
+    given.pair[1] = drawn.more[5];
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    return child;
+}
+
 #define CAPTION_RUNNER(routine, window_type)                                                  \
     static void draw_##routine(void)                                                          \
     {                                                                                         \
-        ColChild *child = (ColChild *)drawn_window;                                           \
-        int edge;                                                                             \
+        ColChild *child = set_up_titled_child();                                              \
                                                                                               \
-        ((GRPort *)drawn_window)->h = drawn.numbers[0];                                       \
-        child->tile_w = drawn.numbers[1];                                                     \
-        child->tile_h = drawn.numbers[2];                                                     \
-        __builtin_memset(child->title, 0, sizeof child->title);                               \
-        __builtin_strcpy(child->title, TITLE_BAR_TITLES[drawn.numbers[3]]);                   \
-        for (edge = 0; edge < 4; edge++)                                                      \
-            given.desktop[edge] = drawn.more[edge];                                           \
-        given.pair[0] = drawn.more[4];                                                        \
-        given.pair[1] = drawn.more[5];                                                        \
-        number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);                      \
         routine((window_type)drawn_window, (char *)CAPTIONS[drawn.numbers[4]]);               \
         drawn_result = weighted_title(child);                                                 \
     }                                                                                         \
@@ -5697,6 +5704,49 @@ CAPTION_RUNNER(set_window_caption, ColChild *)
 CAPTION_RUNNER(win_set_caption_1008_cf0f, char *)
 CAPTION_RUNNER(game_win_set_text_1010_e756, ColChild *)
 CAPTION_RUNNER(game_win_set_text_1038_dffc, ColChild *)
+
+/* EuropeWin_DrawTitle
+ * Every power's port is text 0x10 on, its country text 0x14 on, the seasons are texts 0x18
+ * and 0x19, and the colony screen's titles texts 0x20 on.
+ * numbers: as ColChild_DrawTitleBar's; the title bar's message timer; the power shown
+ * more:    as ColChild_DrawTitleBar's; the season | the tax rate<<8; the year; the gold, its
+ *          low and high halves
+ * answer:  the window's title buffer, each byte weighted by its place, summed */
+#define FIRST_HOME_PORT_TEXT 0x10
+#define FIRST_COUNTRY_TEXT 0x14
+#define FIRST_SEASON_TEXT 0x18
+#define FIRST_COLONY_TITLE_TEXT 0x20
+#define COLONY_TITLES 10
+
+extern void EuropeWin_DrawTitle(void *window);
+
+static void draw_EuropeWin_DrawTitle(void)
+{
+    ColChild *child = set_up_titled_child();
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    Nation *nation;
+    int index;
+
+    for (index = 0; index < 4; index++) {
+        g_nation_name_word[index] = FIRST_HOME_PORT_TEXT + index;
+        g_nation_name[index] = FIRST_COUNTRY_TEXT + index;
+    }
+    g_season_word[0] = FIRST_SEASON_TEXT;
+    g_season_word[1] = FIRST_SEASON_TEXT + 1;
+    for (index = 0; index < COLONY_TITLES; index++)
+        g_ctitle_word[index] = FIRST_COLONY_TITLE_TEXT + index;
+    child->msg_timer = drawn.numbers[4];
+    *shown_nation = drawn.numbers[5];
+    g_game.season = low_byte(drawn.more[6]);
+    g_game.year = drawn.more[7];
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    nation = &g_nations[drawn.numbers[5]];
+    nation->tax = (signed char)high_byte(drawn.more[6]);
+    nation->gold = (long)(unsigned short)drawn.more[8] | (long)drawn.more[9] << 16;
+    EuropeWin_DrawTitle((void *)drawn_window);
+    drawn_result = weighted_title(child);
+}
+static void run_EuropeWin_DrawTitle_cases(void) { run_drawn_cases(draw_EuropeWin_DrawTitle); }
 
 /* EuropeWin_DrawTransitUnit
  * The unit drawn is set up as for PieceDraw; the window's client area is the case's inside.
@@ -6565,6 +6615,7 @@ const struct oracle_runner window_system_runners[] = {
     { "game_win_set_text_1010_e756", run_game_win_set_text_1010_e756_cases },
     { "game_win_set_text_1038_dffc", run_game_win_set_text_1038_dffc_cases },
     { "DrawColonies", run_DrawColonies_cases },
+    { "EuropeWin_DrawTitle", run_EuropeWin_DrawTitle_cases },
     { "DrawColoniesRegion", run_DrawColoniesRegion_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },

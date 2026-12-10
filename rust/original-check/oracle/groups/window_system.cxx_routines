@@ -86,3 +86,4 @@ set_window_caption
 EuropeWin_DrawTransitUnit
 game_win_set_text_1010_e756
 game_win_set_text_1038_dffc
+EuropeWin_DrawTitle
