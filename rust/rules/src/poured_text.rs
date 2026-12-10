@@ -1,11 +1,13 @@
-//! Laying a popup's lines of text out as the lines it shows, word-wrapped to its width.
+//! A popup's lines of text, laid out as the lines it shows, word-wrapped to its width, and
+//! drawn from that layout.
 
-use crate::host::WindowSystem;
+use crate::host::{Drawing, WindowSystem};
 use crate::popup::{Popup, PouredLine, POURED_LINE_SLOTS};
 use crate::popup_lists::{LINE_FLAGS, LINE_NEXT, LINE_TEXT};
 use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
 const ROUTINE: &str = "Popup_StringPourCalculate";
+const DRAWER: &str = "Popup_StringPourDraw";
 /// A line with either of these flags is shown whole on a line of its own.
 const WHOLE_LINE_FLAGS: i16 = 3;
 /// A whole line with this flag is centred in the popup's width.
@@ -18,6 +20,13 @@ const RIGHT_MARGIN: i16 = 6;
 const TEXT_DROP: i16 = 3;
 const SPACE: u8 = b' ';
 const END_OF_TEXT: u8 = 0;
+/// Marks in a line's text: the rest is drawn in the highlight colour, in the text colour,
+/// or not at all.
+const HIGHLIGHT_MARK: u8 = b'{';
+const PLAIN_MARK: u8 = b'}';
+const STOP_MARK: u8 = b'|';
+/// How `draw_text` is asked to place each piece of a line.
+const PIECE_ALIGNMENT: i16 = 5;
 
 /// Where the next piece of text goes, and how much room has been used.
 struct Pouring {
@@ -225,4 +234,124 @@ fn text_from(popup: &Popup, place: usize) -> &[u8] {
         .position(|&letter| letter == END_OF_TEXT)
         .unwrap_or_else(|| panic!("{ROUTINE} reads a text with no ending"));
     &rest[..length]
+}
+
+/// The original's `Popup_StringPourDraw`: draws the lines the popup's text was laid out
+/// into, each at its place in the popup's box. A `{` in a line switches to the highlight
+/// colour and a `}` back to the text colour, and a `|` leaves the rest of the line
+/// undrawn. The width the marks would have taken is taken back from where the next line
+/// starts, for as long as the lines stay on one row.
+pub fn popup_string_pour_draw(host: &mut (impl WindowSystem + Drawing), popup: &mut Popup) {
+    let mark_width = msget_text_length_1050_8391(host, &popup.font, &[HIGHLIGHT_MARK]);
+    let mut marks_width: i16 = 0;
+    let mut previous_y = popup.poured_lines.0[0].y;
+    for slot in 0.. {
+        // BUG(1995) B73: the original reads on past the last slot.
+        let line = *popup
+            .poured_lines
+            .0
+            .get(slot)
+            .unwrap_or_else(|| panic!("{DRAWER} reads line {slot} of {POURED_LINE_SLOTS}"));
+        let Some(text) = line.text else { break };
+        let mut x = line.x;
+        if line.y == previous_y {
+            x = x.wrapping_sub(marks_width);
+        } else {
+            marks_width = 0;
+        }
+        previous_y = line.y;
+        let end = line_end(text, line.length);
+        let letters = letters_before(popup, text, end);
+        let mut pieces = MarkedPieces {
+            host: &mut *host,
+            popup,
+            x,
+            y: line.y,
+            mark_width,
+            marks_width: &mut marks_width,
+        };
+        let is_stopped = pieces.draw(letters);
+        if is_stopped {
+            // BUG(1995) B75: the zero put at the line's end to draw it is left there.
+            let ending = popup.arena.locked_memory_mut(DRAWER).get_mut(end);
+            *ending.unwrap_or_else(|| panic!("{DRAWER} writes past the end of a heap's block")) =
+                END_OF_TEXT;
+        }
+    }
+}
+
+/// What drawing the pieces of one line needs.
+struct MarkedPieces<'a, H> {
+    host: &'a mut H,
+    popup: &'a Popup,
+    x: i16,
+    y: i16,
+    mark_width: i16,
+    marks_width: &'a mut i16,
+}
+
+impl<H: WindowSystem + Drawing> MarkedPieces<'_, H> {
+    /// Draws the line's letters a piece between marks at a time, and gives whether a
+    /// `|` stopped it.
+    fn draw(&mut self, mut letters: &[u8]) -> bool {
+        while let Some(&first) = letters.first() {
+            match first {
+                HIGHLIGHT_MARK => self.switch_color(self.popup.highlight_color),
+                PLAIN_MARK => self.switch_color(self.popup.text_color),
+                STOP_MARK => return true,
+                _ => {
+                    let piece_length = 1 + letters[1..]
+                        .iter()
+                        .position(|&letter| is_mark(letter))
+                        .unwrap_or(letters.len() - 1);
+                    self.draw_piece(&letters[..piece_length]);
+                    letters = &letters[piece_length..];
+                    continue;
+                }
+            }
+            letters = &letters[1..];
+        }
+        false
+    }
+
+    fn switch_color(&mut self, color: i16) {
+        self.host.set_text_color(color as u8);
+        *self.marks_width = self.marks_width.wrapping_add(self.mark_width);
+    }
+
+    fn draw_piece(&mut self, piece: &[u8]) {
+        let popup = self.popup;
+        self.host.draw_text(
+            &popup.window.port,
+            &popup.font,
+            piece,
+            popup.box_left.wrapping_add(self.x),
+            popup.box_top.wrapping_add(self.y),
+            PIECE_ALIGNMENT,
+        );
+        let piece_width = msget_text_length_1050_8391(self.host, &popup.font, piece);
+        self.x = self.x.wrapping_add(piece_width);
+    }
+}
+
+fn is_mark(letter: u8) -> bool {
+    matches!(letter, HIGHLIGHT_MARK | PLAIN_MARK | STOP_MARK)
+}
+
+fn line_end(text: usize, length: i16) -> usize {
+    text.checked_add_signed(isize::from(length))
+        .unwrap_or_else(|| panic!("{DRAWER} draws a line of {length} letters before its block"))
+}
+
+/// The letters of the text at `place` up to `end`, or up to an ending before it.
+fn letters_before(popup: &Popup, place: usize, end: usize) -> &[u8] {
+    let memory = popup.arena.locked_memory(DRAWER);
+    let letters = memory
+        .get(place..end)
+        .unwrap_or_else(|| panic!("{DRAWER} reads past the end of a heap's block"));
+    let length = letters
+        .iter()
+        .position(|&letter| letter == END_OF_TEXT)
+        .unwrap_or(letters.len());
+    &letters[..length]
 }
