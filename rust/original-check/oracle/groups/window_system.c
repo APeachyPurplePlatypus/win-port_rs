@@ -6217,6 +6217,34 @@ static void run_EuropeWin_DrawTransitUnit_cases(void)
     run_drawn_cases(draw_EuropeWin_DrawTransitUnit);
 }
 
+/* EuropeWin_DrawLandUnit
+ * The unit drawn is set up as for PieceDraw; the window's client area is the case's inside.
+ * Then come: the unit's number on the docks; where the rows start; the outline colour; the
+ * power whose Europe the screen shows | the goods in the unit's first hold<<8.
+ * answer: the unit's number on the docks after it is counted */
+struct land_unit_case {
+    i16 unit_number;
+    i16 row_x;
+    i16 outline;
+    i16 nation_and_goods;
+};
+
+static void draw_EuropeWin_DrawLandUnit(void)
+{
+    struct land_unit_case land;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    int unit_number;
+
+    read_exactly(&land, sizeof land);
+    put_piece_case();
+    g_units[0].cargo[0] = (unsigned char)high_byte(land.nation_and_goods);
+    *shown_nation = low_byte(land.nation_and_goods);
+    unit_number = land.unit_number;
+    EuropeWin_DrawLandUnit((void *)drawn_window, 0, land.row_x, &unit_number, land.outline);
+    drawn_result = (i16)unit_number;
+}
+static void run_EuropeWin_DrawLandUnit_cases(void) { run_drawn_cases(draw_EuropeWin_DrawLandUnit); }
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -7145,6 +7173,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawColoniesRegion", run_DrawColoniesRegion_cases },
     { "draw_colonies_view", run_draw_colonies_view_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
+    { "EuropeWin_DrawLandUnit", run_EuropeWin_DrawLandUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },

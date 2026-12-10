@@ -97,3 +97,4 @@ MenuClass_ctor
 MenuClass_dtor
 GamePrefs_ctor
 GamePrefs_dtor
+EuropeWin_DrawLandUnit

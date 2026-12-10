@@ -26,6 +26,7 @@ use colonization_rules::control_chain::{
 use colonization_rules::control_setups::*;
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
+use colonization_rules::dock_units::europe_win_draw_land_unit;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
@@ -12901,6 +12902,91 @@ fn a_caption_past_the_title_buffer_is_refused() {
         title: &mut title,
     };
     win_set_caption_1048_d48b(&game, &mut system, window, &[b'A'; TITLE_BYTES_OF_A_CHILD]);
+}
+
+/// A unit on the docks: the drawn case sets the unit up as for `PieceDraw`, and the rest
+/// follows it.
+struct LandUnitCase {
+    drawn: DrawnCase,
+    unit_number: i16,
+    row_x: i16,
+    outline: i16,
+    nation: u8,
+    first_goods: u8,
+}
+
+impl DrawnCaseWithMore for LandUnitCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        [
+            self.unit_number,
+            self.row_x,
+            self.outline,
+            byte_pair(i16::from(self.nation), i16::from(self.first_goods)),
+        ]
+        .iter()
+        .flat_map(|number| number.to_le_bytes())
+        .collect()
+    }
+}
+
+fn draw_land_unit_case(
+    case: &LandUnitCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::unit::CARGO_OFFSET;
+
+    put_piece_case_into(game, system, &case.drawn);
+    game.units.records[0].0[CARGO_OFFSET] = case.first_goods;
+    let window = EuropeWindow {
+        nation: i16::from(case.nation),
+    };
+    let view = EuropeView {
+        port: &case.drawn.port(),
+        frame: &case.drawn.frame().rect,
+        window: &window,
+    };
+    let mut unit_number = case.unit_number;
+    europe_win_draw_land_unit(
+        game,
+        system,
+        &view,
+        0,
+        case.row_x,
+        &mut unit_number,
+        case.outline,
+    );
+    ([unit_number, 0], Vec::new())
+}
+
+/// Unit numbers reach both rows and past the last, and the number before the first;
+/// units are ships and others, with cargo and without; outlines are drawn and not; the
+/// windows' left and top edges differ, so the goods' misplaced top shows.
+#[test]
+fn europe_win_draw_land_unit_matches_the_original() {
+    let mut dice = Dice(0x1a4d);
+    let cases: Vec<LandUnitCase> = piece_cases()
+        .iter()
+        .map(|drawn| {
+            let mut numbers = drawn.numbers;
+            let kind = dice.pick(&[0, 4, 12, 13, 15, 18, 19]);
+            numbers[0] = byte_pair(kind, high_byte(numbers[0]));
+            numbers[4] = byte_pair(dice.pick(&[0, 1, 2, 6]), high_byte(numbers[4]));
+            LandUnitCase {
+                drawn: DrawnCase { numbers, ..*drawn },
+                unit_number: dice.pick(&[-1, 0, 1, 2, 3, 4, 7, 8, 9, 20]),
+                row_x: dice.pick(&[0, 40, 200, -3]),
+                outline: dice.pick(&[-1, 0, 7, -0x8000]),
+                nation: dice.roll(4) as u8,
+                first_goods: dice.pick(&[0, 0x21, 0x0f, 0xf3]),
+            }
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("EuropeWin_DrawLandUnit", &cases, draw_land_unit_case);
 }
 
 /// A unit of a row of ships: the drawn case sets the unit up as for `PieceDraw`, and the

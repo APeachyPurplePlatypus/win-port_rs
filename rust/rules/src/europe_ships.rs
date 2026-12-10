@@ -119,7 +119,9 @@ pub fn europe_win_draw_transit_unit(
     }
 }
 
-fn draw_piece(
+/// Draws a unit's picture with its flag at a place on the Europe screen, marked where the
+/// unit is damaged.
+pub(crate) fn draw_piece(
     game: &mut Game,
     drawing: &mut impl Drawing,
     view: &EuropeView,
