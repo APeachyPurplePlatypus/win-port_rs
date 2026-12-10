@@ -5598,6 +5598,47 @@ CAPTION_RUNNER(win_set_caption_1048_d48b, ColChild *)
 CAPTION_RUNNER(set_window_caption, ColChild *)
 CAPTION_RUNNER(win_set_caption_1008_cf0f, char *)
 
+/* EuropeWin_DrawTransitUnit
+ * The unit drawn is set up as for PieceDraw; the window's client area is the case's inside.
+ * Then come: the ship's number in the rows; where the lane starts; how many quarter-size
+ * ships the rows hold; the gap between full-size ships; the outline colour; the power whose
+ * Europe the screen shows | the goods in the unit's first hold<<8; the left of every row
+ * picture's area, which can be past its right.
+ * answer: the ship's number in the rows after it is counted */
+struct transit_unit_case {
+    i16 ship_number;
+    i16 lane_x;
+    i16 quarter_size_ships;
+    i16 full_size_gap;
+    i16 outline;
+    i16 nation_and_goods;
+    i16 picture_left;
+};
+
+static void draw_EuropeWin_DrawTransitUnit(void)
+{
+    struct transit_unit_case transit;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    int ship_number;
+    int picture;
+
+    read_exactly(&transit, sizeof transit);
+    put_piece_case();
+    for (picture = 0; picture < ROW_PICTURES; picture++)
+        g_icon_sprites[picture].area.left = transit.picture_left;
+    g_units[0].cargo[0] = (unsigned char)high_byte(transit.nation_and_goods);
+    *shown_nation = low_byte(transit.nation_and_goods);
+    ship_number = transit.ship_number;
+    EuropeWin_DrawTransitUnit((void *)drawn_window, 0, transit.lane_x,
+                              transit.quarter_size_ships, transit.full_size_gap, &ship_number,
+                              transit.outline);
+    drawn_result = (i16)ship_number;
+}
+static void run_EuropeWin_DrawTransitUnit_cases(void)
+{
+    run_drawn_cases(draw_EuropeWin_DrawTransitUnit);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -6421,6 +6462,7 @@ const struct oracle_runner window_system_runners[] = {
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },
+    { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },

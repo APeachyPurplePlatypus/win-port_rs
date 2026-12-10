@@ -25,6 +25,7 @@ use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
+use colonization_rules::europe_ships::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::files::DiskFile;
@@ -11445,4 +11446,106 @@ fn a_caption_past_the_title_buffer_is_refused() {
         title: &mut title,
     };
     win_set_caption_1048_d48b(&game, &mut system, window, &[b'A'; TITLE_BYTES_OF_A_CHILD]);
+}
+
+/// A unit of a row of ships: the drawn case sets the unit up as for `PieceDraw`, and the
+/// rest follows it.
+struct TransitUnitCase {
+    drawn: DrawnCase,
+    ship_number: i16,
+    row: ShipRow,
+    outline: i16,
+    nation: u8,
+    first_goods: u8,
+    /// The left of every row picture's area, which can be past its right.
+    picture_left: i16,
+}
+
+impl DrawnCaseWithMore for TransitUnitCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        [
+            self.ship_number,
+            self.row.lane_x,
+            self.row.quarter_size_ship_count,
+            self.row.full_size_gap,
+            self.outline,
+            byte_pair(i16::from(self.nation), i16::from(self.first_goods)),
+            self.picture_left,
+        ]
+        .iter()
+        .flat_map(|number| number.to_le_bytes())
+        .collect()
+    }
+}
+
+fn draw_transit_unit_case(
+    case: &TransitUnitCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::unit::CARGO_OFFSET;
+
+    put_piece_case_into(game, system, &case.drawn);
+    game.units.records[0].0[CARGO_OFFSET] = case.first_goods;
+    for picture in game.icon_sprites.iter_mut() {
+        picture.area.left = case.picture_left;
+    }
+    let window = EuropeWindow {
+        nation: i16::from(case.nation),
+    };
+    let view = EuropeView {
+        port: &case.drawn.port(),
+        frame: &case.drawn.frame().rect,
+        window: &window,
+    };
+    let mut ship_number = case.ship_number;
+    europe_win_draw_transit_unit(
+        game,
+        system,
+        &view,
+        0,
+        &case.row,
+        &mut ship_number,
+        case.outline,
+    );
+    ([ship_number, 0], Vec::new())
+}
+
+/// Ship numbers reach every row and past the last; units are ships and others, with cargo
+/// and without; the gap is either side of the one that hides cargo; and pictures are as wide
+/// as the drawn cases make them, or of a negative width, odd and even.
+#[test]
+fn europe_win_draw_transit_unit_matches_the_original() {
+    let mut dice = Dice(0x7a51);
+    let cases: Vec<TransitUnitCase> = piece_cases()
+        .iter()
+        .map(|drawn| {
+            let mut numbers = drawn.numbers;
+            let kind = dice.pick(&[0, 4, 13, 14, 15, 16, 17, 18, 19]);
+            numbers[0] = byte_pair(kind, high_byte(numbers[0]));
+            numbers[4] = byte_pair(dice.pick(&[0, 1, 2, 6]), high_byte(numbers[4]));
+            TransitUnitCase {
+                drawn: DrawnCase { numbers, ..*drawn },
+                ship_number: dice.pick(&[0, 1, 3, 4, 5, 11, 12, 13, 15, 16, 20]),
+                row: ShipRow {
+                    lane_x: dice.pick(&[0, 40, 200, -3]),
+                    quarter_size_ship_count: dice.pick(&[0, 2, 4]),
+                    full_size_gap: dice.pick(&[-1, 0, 1, 2, 3, 6]),
+                },
+                outline: dice.pick(&[-1, 0, 7, -0x8000]),
+                nation: dice.roll(4) as u8,
+                first_goods: dice.pick(&[0, 0x21, 0x0f, 0xf3]),
+                picture_left: dice.pick(&[0, 0, 15, 20]),
+            }
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original(
+        "EuropeWin_DrawTransitUnit",
+        &cases,
+        draw_transit_unit_case,
+    );
 }
