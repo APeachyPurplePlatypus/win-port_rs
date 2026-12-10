@@ -215,6 +215,9 @@ pub trait Drawing {
     fn frame_info_rect(&mut self, port: &Port, area: &Rect, depth: i16, light: i16, dark: i16);
     /// Draws the outline of an area on a drawing port.
     fn draw_rect(&mut self, port: &Port, area: &Rect);
+    /// Draws the outline of an area on a drawing port with a raised edge inside it, and
+    /// leaves the colour lines are drawn in as it was.
+    fn draw_raised_rect(&mut self, port: &Port, area: &Rect);
     /// Keeps what is drawn on a drawing port inside an area, until the clip is reset.
     fn set_clip(&mut self, port: &Port, area: &Rect);
     /// Lets what is drawn on a drawing port reach all of it again.

@@ -157,6 +157,21 @@ pub fn find_control(controls: &Controls, window: &DialogWindow) -> FarPointer {
     FarPointer::NONE
 }
 
+/// The original's `controls_invalidate`: asks for each of the window's controls to be
+/// painted.
+pub fn controls_invalidate(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    window: &DialogWindow,
+) {
+    let mut address = window.first_control;
+    while address != FarPointer::NONE {
+        let control = controls.at(address, "controls_invalidate");
+        system.invalidate_control(control.system_window);
+        address = ctl_next_1060_abe3(control);
+    }
+}
+
 /// The original's `controls_unlink_all`: goes along the window's chain and, for each
 /// control it comes to, takes the first control with that control's id out of the chain.
 pub fn controls_unlink_all(controls: &mut Controls, window: &mut DialogWindow) {

@@ -273,6 +273,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here draws an outline");
     }
 
+    fn draw_raised_rect(&mut self, _: &Port, _: &Rect) {
+        panic!("no routine checked here draws a raised outline");
+    }
+
     fn set_sprite_scale(&mut self, _: i16, _: i16) {
         panic!("no routine checked here changes the size pictures are drawn at");
     }

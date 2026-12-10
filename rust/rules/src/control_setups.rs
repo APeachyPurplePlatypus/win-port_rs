@@ -258,13 +258,36 @@ pub fn sedit_box_init(
     text: &[u8],
 ) {
     edit_box.on_change = Handler::NONE;
-    let area = Rect {
+    let area = one_line_edit_box_area(x, y, width);
+    edit_box_init_1060_a95b(controls, host, place, id, &area, text);
+}
+
+/// The original's `edit_box_create`: as [`sedit_box_init`], with the number the system is
+/// given for whether to show the box passed in, as [`edit_box_init_1060_a9bc`] takes it.
+#[allow(clippy::too_many_arguments)]
+pub fn edit_box_create(
+    controls: &mut Controls,
+    host: &mut (impl SystemControls + WindowSystem),
+    place: ControlPlace,
+    edit_box: &mut EditBox,
+    id: i16,
+    (x, y): (i16, i16),
+    width: i16,
+    text: &[u8],
+    shown: i16,
+) {
+    edit_box.on_change = Handler::NONE;
+    let area = one_line_edit_box_area(x, y, width);
+    edit_box_init_1060_a9bc(controls, host, place, id, &area, text, shown);
+}
+
+fn one_line_edit_box_area(x: i16, y: i16, width: i16) -> Rect {
+    Rect {
         left: x,
         top: y,
         right: x.wrapping_add(width),
         bottom: y.wrapping_add(ONE_LINE_EDIT_BOX_HEIGHT),
-    };
-    edit_box_init_1060_a95b(controls, host, place, id, &area, text);
+    }
 }
 
 /// The original's `radioset_init`: sets a set of buttons of which one is picked up as a
