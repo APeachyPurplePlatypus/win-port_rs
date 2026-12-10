@@ -8,6 +8,7 @@ use colonization_rules::child_window::MapWindow;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
+use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
@@ -232,6 +233,8 @@ enum SystemCall {
     ChangeSpriteColor,
     SetHotSpot,
     GetClip,
+    CopySpriteOntoAt,
+    InitSpriteSized,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -869,6 +872,22 @@ impl Drawing for NotingSystem {
         noted.numbers[0] = onto.bounds.left;
         noted.long_number = from.bounds.left as u32;
     }
+
+    fn copy_sprite_onto_at(&mut self, from: &Sprite, onto: &mut Sprite, x: i16, y: i16) {
+        let noted = self.note(SystemCall::CopySpriteOntoAt, WindowRef::NONE);
+        noted.numbers = [onto.bounds.left, x, y];
+        noted.long_number = from.bounds.left as u32;
+    }
+
+    fn init_sprite_sized(&mut self, sprite: &mut Sprite, width: i16, height: i16, color: u8) {
+        let noted = self.note(SystemCall::InitSpriteSized, WindowRef::NONE);
+        noted.numbers = [width, height, i16::from(color)];
+        noted.long_number = sprite.bounds.left as u32;
+    }
+
+    /// Matches the oracle, where the original's own destructor finds no memory to let go
+    /// of: the stand-in for making a picture gives it none.
+    fn dispose_sprite(&mut self, _: &mut Sprite) {}
 
     fn change_sprite_color(&mut self, sprite: &mut Sprite, from: u8, to: u8) {
         let noted = self.note(SystemCall::ChangeSpriteColor, WindowRef::NONE);
@@ -11187,4 +11206,130 @@ fn a_frame_of_tiles_without_height_is_refused() {
     let mut game = case.game();
     let mut system = case.system();
     draw_frame_case(&case, &mut game, &mut system);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const FORT_COLONY: i16 = 1;
+const FORT_NAMES: [&[u8]; 3] = [b"", b"Jamestown", b"Saint Augustine de Flor"];
+const MAP_PORT_SURFACE: WindowRef = WindowRef(0x6060);
+const LAST_SEEN_LEVELS: [u8; 4] = [2, 3, 4, 5];
+const HEADER_PLAYER_NATION_OFFSET: usize = 24;
+const HEADER_MOTHER_COUNTRY_OFFSET: usize = 82;
+
+fn draw_fort_case(case: &DrawnCase, game: &mut Game, system: &mut NotingSystem) -> [i16; 2] {
+    use colonization_rules::colony::*;
+
+    let (numbers, more) = (case.numbers, case.more);
+    let colony = &mut game.colonies[FORT_COLONY as usize].0;
+    colony.fill(0);
+    let name = FORT_NAMES[more[9] as usize];
+    colony[NAME_OFFSET..][..name.len()].copy_from_slice(name);
+    colony[NATION_OFFSET] = low_byte(numbers[2]) as u8;
+    colony[STATUS_OFFSET] = high_byte(numbers[2]) as u8;
+    colony[POPULATION_OFFSET] = low_byte(numbers[3]) as u8;
+    colony[BUILDING_BITS_OFFSET] = high_byte(numbers[3]) as u8;
+    colony[POPULATION_SEEN_OFFSET..][..2].copy_from_slice(&numbers[4].to_le_bytes());
+    colony[POPULATION_SEEN_OFFSET + 2..][..2].copy_from_slice(&numbers[5].to_le_bytes());
+    colony[BUILDINGS_SEEN_OFFSET..][..4].copy_from_slice(&LAST_SEEN_LEVELS);
+
+    let header = &mut game.header.0;
+    for (offset, value) in [
+        (HEADER_VIEW_NATION_OFFSET, more[0]),
+        (HEADER_REVEAL_ALL_OFFSET, more[1]),
+        (HEADER_GAME_FLAGS_OFFSET, more[2]),
+        (HEADER_PLAYER_NATION_OFFSET, more[3]),
+        (HEADER_MOTHER_COUNTRY_OFFSET, more[4]),
+    ] {
+        header[offset..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    game.map_zoom = more[5];
+    game.view.square_width = more[6];
+    game.view.square_height = more[7];
+    game.text_color = more[8] as u8;
+    game.map_drawing.port = Port {
+        window: MAP_PORT_SURFACE,
+        ..Port::default()
+    };
+
+    fort_draw(
+        game,
+        system,
+        &case.port(),
+        FORT_COLONY,
+        case.inside[0],
+        case.inside[1],
+        numbers[0],
+        low_byte(numbers[1]) != 0,
+        high_byte(numbers[1]) != 0,
+    );
+    let seen = &game.colonies[FORT_COLONY as usize].0[POPULATION_SEEN_OFFSET..];
+    [
+        i16::from_le_bytes([seen[0], seen[1]]),
+        i16::from_le_bytes([seen[2], seen[3]]),
+    ]
+}
+
+/// Owners past the thirteen flags are left out: the original reads past its pictures for
+/// them, and the port refuses them. Viewers are the four powers, whose last sight of the
+/// colony is kept.
+#[test]
+fn fort_draw_matches_the_original() {
+    const CASES_EACH: usize = 3000;
+
+    let mut dice = Dice(0x5f07);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let power = |dice: &mut Dice| dice.roll(4) as i16;
+            let any_nation = dice.roll(13) as i16;
+            let owner = dice.pick(&[0, 1, 2, 3, any_nation]);
+            let seen = |dice: &mut Dice| dice.pick(&[0, 0, 3, 0x80, 0xff]);
+            let square = dice.pick(&[16, 8, 32, 7]);
+            let numbers = [
+                dice.pick(&[-1, 0, 3, 4, 5, 6, 8, 9, 10, 12, 13, 99, 100, 101]),
+                byte_pair(dice.pick(&[0, 1, 0x40]), dice.pick(&[0, 1, 0x80])),
+                byte_pair(owner, dice.pick(&[0, 2, 4, 6, 0xfb, 0xff])),
+                byte_pair(
+                    dice.pick(&[0, 1, 9, 127, -1, -128]),
+                    dice.pick(&[0, 1, 2, 3, 4, 7, 8, 0xff]),
+                ),
+                byte_pair(seen(&mut dice), seen(&mut dice)),
+                byte_pair(seen(&mut dice), seen(&mut dice)),
+            ];
+            let [viewer, player, mother_country] = [(); 3].map(|_| {
+                let any_power = power(&mut dice);
+                dice.pick(&[any_power, owner])
+            });
+            let more = [
+                viewer,
+                dice.pick(&[0, 0, 1, 0x100]),
+                dice.pick(&[0, 1, 0x2001, 0x2000]),
+                player,
+                mother_country,
+                dice.pick(&[-1, 0, 1, 2, 3, 15, 16, 17]),
+                dice.pick(&[square, -square, 0]),
+                dice.pick(&[square, 5, -3]),
+                dice.roll(0x100) as i16,
+                dice.roll(3) as i16,
+            ];
+            cases.push(DrawnCase {
+                numbers,
+                more,
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("FortDraw", &cases, draw_fort_case);
+}
+
+#[test]
+#[should_panic(expected = "FortDraw draws picture 132 of the 132 icons")]
+fn an_owner_past_the_flags_is_refused() {
+    let case = DrawnCase {
+        numbers: [8, 0, 13, 0, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let mut game = case.game();
+    let mut system = case.system();
+    draw_fort_case(&case, &mut game, &mut system);
 }
