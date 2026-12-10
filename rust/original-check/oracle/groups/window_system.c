@@ -6754,6 +6754,15 @@ NUMBER_RUNNER(MSWaitTicks_1020_a9c5)
 NUMBER_RUNNER(MSWaitTicks_1038_8927)
 NUMBER_RUNNER(MSWaitTicks_1038_e2f1)
 WINDOW_RUNNER(dialog_dispose_window_1010_ef10)
+/* Screen_dtor: as a system case, on the window object's Screen. */
+extern void unmake_screen(void *screen) __asm__("_ZN6ScreenD1Ev");
+static void run_Screen_dtor_cases(void)
+{
+    while (read_system_case()) {
+        unmake_screen(THE_WINDOW);
+        write_system_answer(0);
+    }
+}
 WINDOW_RUNNER(dialog_dispose_window_1020_af04)
 WINDOW_RUNNER(dialog_dispose_window_1040_b09c)
 WINDOW_RUNNER(dialog_dispose_window_1048_e895)
@@ -7114,6 +7123,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MSWaitTicks_1038_8927", run_MSWaitTicks_1038_8927_cases },
     { "MSWaitTicks_1038_e2f1", run_MSWaitTicks_1038_e2f1_cases },
     { "dialog_dispose_window_1010_ef10", run_dialog_dispose_window_1010_ef10_cases },
+    { "Screen_dtor", run_Screen_dtor_cases },
     { "dialog_dispose_window_1020_af04", run_dialog_dispose_window_1020_af04_cases },
     { "dialog_dispose_window_1040_b09c", run_dialog_dispose_window_1040_b09c_cases },
     { "dialog_dispose_window_1048_e895", run_dialog_dispose_window_1048_e895_cases },

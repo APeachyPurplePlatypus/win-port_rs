@@ -104,3 +104,4 @@ MapWin_RightMouseClick
 MapWin_LeftMouseDown
 MapWin_TrackMouse
 europe_redraw_status
+Screen_dtor

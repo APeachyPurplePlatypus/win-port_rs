@@ -487,6 +487,12 @@ pub fn dialog_dispose_window_1010_ef10(system: &mut impl WindowSystem, screen: &
     screen.window = system.dispose_window(screen.window);
 }
 
+/// The original's `Screen_dtor`: closes a window object's window as the object ceases to
+/// be, as `dialog_dispose_window_1010_ef10` does.
+pub fn screen_dtor(system: &mut impl WindowSystem, screen: &mut Screen) {
+    dialog_dispose_window_1010_ef10(system, screen);
+}
+
 /// The original's `dialog_dispose_window_1020_af04`: closes a window object's window, and
 /// keeps in its place what the system gives back.
 pub fn dialog_dispose_window_1020_af04(system: &mut impl WindowSystem, screen: &mut Screen) {
