@@ -171,6 +171,14 @@ impl Resources for DataFile {
         let text = self.text_numbered(place.0);
         into.copy_from_slice(&text[..into.len()]);
     }
+
+    fn open_resource_file(&mut self, _name: &[u8]) -> i16 {
+        panic!("no routine checked here opens a file of resources")
+    }
+
+    fn close_resource_file(&mut self, _file: i16) {
+        panic!("no routine checked here closes a file of resources")
+    }
 }
 
 /// Numbers in each base the reader takes, past a byte, below nought and at the ends of 16

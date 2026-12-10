@@ -403,4 +403,8 @@ pub trait Resources {
     fn resource_size(&mut self, resource: ResourceRef) -> u32;
     /// Copies the bytes that start at a place the system gave into the game's own.
     fn copy_resource_bytes(&mut self, place: FarPointer, into: &mut [u8]);
+    /// Opens a file of resources by its name, and gives its handle.
+    fn open_resource_file(&mut self, name: &[u8]) -> i16;
+    /// Closes a file of resources the system opened.
+    fn close_resource_file(&mut self, file: i16);
 }
