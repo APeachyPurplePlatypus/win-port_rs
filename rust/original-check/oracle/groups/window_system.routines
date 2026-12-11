@@ -402,3 +402,5 @@ GenerateTerrainMapRegion
 GenerateTerrainMap
 SuperWin_GoAway
 SRadioSet_Show
+ColChild_InitCWin_nc
+ColChild_InitCWin_style

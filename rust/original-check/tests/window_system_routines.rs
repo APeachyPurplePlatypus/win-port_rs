@@ -12,9 +12,10 @@ use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
 use colonization_rules::child_window_making::{
-    col_child_init_cwin_nc_parent, col_child_init_cwin_style_nc,
-    col_child_init_cwin_style_ncparent, ChildWindowLook, NewChildWindow, COL_CHILD_DRAW_ALL,
-    COL_CHILD_MIN_BUTTON, COL_CHILD_ON_MOVE, COL_CHILD_ON_SIZE,
+    col_child_init_cwin, col_child_init_cwin_nc, col_child_init_cwin_nc_parent,
+    col_child_init_cwin_style, col_child_init_cwin_style_nc, col_child_init_cwin_style_ncparent,
+    ChildWindowLook, NewChildWindow, COL_CHILD_DRAW_ALL, COL_CHILD_MIN_BUTTON, COL_CHILD_ON_MOVE,
+    COL_CHILD_ON_SIZE,
 };
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
@@ -2153,6 +2154,36 @@ fn col_child_init_cwin_style_nc_matches_the_original() {
         "ColChild_InitCWin_style_nc",
         |game, system, controls, child, look, _| {
             col_child_init_cwin_style_nc(game, system, controls, child, look);
+        },
+    );
+}
+
+#[test]
+fn col_child_init_cwin_matches_the_original() {
+    assert_child_making_matches(
+        "ColChild_InitCWin",
+        |game, system, controls, child, look, _| {
+            col_child_init_cwin(game, system, controls, child, look);
+        },
+    );
+}
+
+#[test]
+fn col_child_init_cwin_nc_matches_the_original() {
+    assert_child_making_matches(
+        "ColChild_InitCWin_nc",
+        |game, system, controls, child, look, _| {
+            col_child_init_cwin_nc(game, system, controls, child, look);
+        },
+    );
+}
+
+#[test]
+fn col_child_init_cwin_style_matches_the_original() {
+    assert_child_making_matches(
+        "ColChild_InitCWin_style",
+        |game, system, controls, child, look, _| {
+            col_child_init_cwin_style(game, system, controls, child, look);
         },
     );
 }

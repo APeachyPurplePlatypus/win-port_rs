@@ -8612,6 +8612,12 @@ extern void ColChild_InitCWin_nc_parent(ColChild *o, char *title, int which, int
 extern void ColChild_InitCWin_style_ncparent(ColChild *o, char *title, int which, int x, int y,
                                              int w, int h, int style, char save, char noclose,
                                              void *parent);
+extern void ColChild_InitCWin(ColChild *o, char *title, int which, int x, int y, int w, int h,
+                              char save);
+extern void ColChild_InitCWin_nc(ColChild *o, char *title, int which, int x, int y, int w, int h,
+                                 int save, int noclose);
+extern void ColChild_InitCWin_style(ColChild *o, char *title, int which, int x, int y, int w,
+                                    int h, int style, int save);
 static void write_flag(int flag)
 {
     unsigned char byte = flag != 0;
@@ -8666,6 +8672,30 @@ static void make_with_parent(ColChild *child, Screen *parent)
                                 child_given.place[0], child_given.place[1],
                                 child_given.place[2], child_given.place[3], child_given.save,
                                 child_given.noclose, parent);
+}
+
+static void make_plainly(ColChild *child, Screen *parent)
+{
+    (void)parent;
+    ColChild_InitCWin(child, child_given.title, child_given.which, child_given.place[0],
+                      child_given.place[1], child_given.place[2], child_given.place[3],
+                      child_given.save);
+}
+
+static void make_without_style(ColChild *child, Screen *parent)
+{
+    (void)parent;
+    ColChild_InitCWin_nc(child, child_given.title, child_given.which, child_given.place[0],
+                         child_given.place[1], child_given.place[2], child_given.place[3],
+                         child_given.save, child_given.noclose);
+}
+
+static void make_with_button(ColChild *child, Screen *parent)
+{
+    (void)parent;
+    ColChild_InitCWin_style(child, child_given.title, child_given.which, child_given.place[0],
+                            child_given.place[1], child_given.place[2], child_given.place[3],
+                            child_given.style, child_given.save);
 }
 
 static void run_child_making_cases(child_maker make)
@@ -8743,6 +8773,12 @@ static void run_ColChild_InitCWin_nc_parent_cases(void)
 {
     run_child_making_cases(make_with_parent);
 }
+
+static void run_ColChild_InitCWin_cases(void) { run_child_making_cases(make_plainly); }
+
+static void run_ColChild_InitCWin_nc_cases(void) { run_child_making_cases(make_without_style); }
+
+static void run_ColChild_InitCWin_style_cases(void) { run_child_making_cases(make_with_button); }
 
 /* MainWin_DefaultDesktop: as a system case, on the main screen's windows, every byte of
  * which is nought but what follows. The main window's window is the window given. The
@@ -9790,6 +9826,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_InitCWin_style_ncparent", run_ColChild_InitCWin_style_ncparent_cases },
     { "ColChild_InitCWin_style_nc", run_ColChild_InitCWin_style_nc_cases },
     { "ColChild_InitCWin_nc_parent", run_ColChild_InitCWin_nc_parent_cases },
+    { "ColChild_InitCWin", run_ColChild_InitCWin_cases },
+    { "ColChild_InitCWin_nc", run_ColChild_InitCWin_nc_cases },
+    { "ColChild_InitCWin_style", run_ColChild_InitCWin_style_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
