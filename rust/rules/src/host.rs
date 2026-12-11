@@ -393,6 +393,11 @@ pub trait SystemControls {
     /// Where the memory of a handle of the system is, while it is held there; nowhere for
     /// no handle.
     fn lock_memory(&mut self, handle: i16) -> FarPointer;
+    /// Lets go of the hold on the memory of a handle of the system.
+    fn unlock_memory(&mut self, handle: i16);
+    /// Lets go of a set of `count` buttons of which one is picked, kept in the memory of
+    /// `handle`.
+    fn dispose_radio_buttons(&mut self, count: i16, handle: i16);
 }
 
 /// The player of the music on the game's disc.

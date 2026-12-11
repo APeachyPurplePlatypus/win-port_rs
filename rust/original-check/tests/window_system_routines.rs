@@ -142,6 +142,7 @@ use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::super_window::{super_win_execute, super_win_go_away};
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
+use colonization_rules::terrain_square::generate_terrain;
 use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
@@ -321,6 +322,7 @@ enum SystemCall {
     OpenCurtain,
     CurtainUncovers,
     FillGamePalette,
+    DisposeRadioButtons,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -402,6 +404,8 @@ struct NotingSystem {
     files: NotedFileCalls,
     /// How often the disc was stopped.
     cd_closings: i16,
+    /// How often the hold on memory was let go of.
+    memory_unlocks: u8,
 }
 
 /// The calls on files as `oracle/groups/files.c` notes them: which was the last, how many
@@ -1314,6 +1318,19 @@ impl SystemControls for NotingSystem {
         FarPointer(LOCKED_MEMORY_BASE | u32::from(handle as u16))
     }
 
+    /// Matches the heap group's stand-in: counted.
+    fn unlock_memory(&mut self, _: i16) {
+        self.memory_unlocks += 1;
+    }
+
+    /// Matches the oracle's stand-in: the handle, the count, and how often memory was let
+    /// go of before.
+    fn dispose_radio_buttons(&mut self, count: i16, handle: i16) {
+        let memory_unlocks = self.memory_unlocks;
+        self.note(SystemCall::DisposeRadioButtons, WindowRef::NONE)
+            .numbers = [handle, count, i16::from(memory_unlocks)];
+    }
+
     fn init_region(&mut self, area: &Rect, region: FarPointer) -> u16 {
         self.note_control_made(SystemCall::InitRegion, area, region, 0);
         self.answer as u16
@@ -2089,6 +2106,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 memory_locks: 0,
                 files: NotedFileCalls::default(),
                 cd_closings: 0,
+                memory_unlocks: 0,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -2500,6 +2518,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
+                    memory_unlocks: 0,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -2595,6 +2614,7 @@ fn map_win_show_map_matches_the_original() {
                             memory_locks: 0,
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
+                            memory_unlocks: 0,
                         };
                         map_win_show_map(
                             &mut system,
@@ -2720,6 +2740,7 @@ fn show_map_region_matches_the_original() {
                                 memory_locks: 0,
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
+                                memory_unlocks: 0,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -2878,6 +2899,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 memory_locks: 0,
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
+                                memory_unlocks: 0,
                             };
                             ported_routine(
                                 &mut game,
@@ -2957,6 +2979,7 @@ fn the_scroll_page_routines_match_the_original() {
                         memory_locks: 0,
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
+                        memory_unlocks: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -3021,6 +3044,7 @@ fn set_bar_page_matches_the_original() {
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
+                    memory_unlocks: 0,
                 };
                 let control = Control {
                     system_window: handle,
@@ -3108,6 +3132,7 @@ fn the_closing_screens_match_the_original() {
                         memory_locks: 0,
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
+                        memory_unlocks: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -3194,6 +3219,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             memory_locks: 0,
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
+                            memory_unlocks: 0,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -3268,6 +3294,7 @@ fn win_clamp_client_size_matches_the_original() {
                         memory_locks: 0,
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
+                        memory_unlocks: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -3345,6 +3372,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
+                    memory_unlocks: 0,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -3581,6 +3609,7 @@ fn assert_placement_handler_matches(
                                 memory_locks: 0,
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
+                                memory_unlocks: 0,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -3642,6 +3671,7 @@ fn quiet_system() -> NotingSystem {
         memory_locks: 0,
         files: NotedFileCalls::default(),
         cd_closings: 0,
+        memory_unlocks: 0,
     }
 }
 
@@ -4290,6 +4320,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         memory_locks: 0,
         files: NotedFileCalls::default(),
         cd_closings: 0,
+        memory_unlocks: 0,
     }
 }
 
@@ -5367,6 +5398,7 @@ fn the_ok_clicks_match_the_original() {
                             memory_locks: 0,
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
+                            memory_unlocks: 0,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -5433,6 +5465,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
+                    memory_unlocks: 0,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -5724,6 +5757,7 @@ fn script_system(script: &Script) -> NotingSystem {
         memory_locks: 0,
         files: NotedFileCalls::default(),
         cd_closings: 0,
+        memory_unlocks: 0,
     }
 }
 
@@ -6883,6 +6917,7 @@ impl DrawnCase {
             memory_locks: 0,
             files: NotedFileCalls::default(),
             cd_closings: 0,
+            memory_unlocks: 0,
         }
     }
 
@@ -11427,6 +11462,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         memory_locks: 0,
         files: NotedFileCalls::default(),
         cd_closings: 0,
+        memory_unlocks: 0,
     };
     list_hide_items(&mut system, &list);
 }
@@ -12278,7 +12314,13 @@ fn set_up_map_window_of_the_region(case: &DrawnCase, game: &mut Game) {
         },
         ..MapWindowObject::default()
     };
-    let seams = (0..REGION_SEAM_BYTES)
+    game.seam_block = Some(region_seam_block());
+}
+
+/// Matches `oracle/groups/window_system.c`: each place holds its own number modulo the
+/// kinds, or none where that is past the overlays.
+fn region_seam_block() -> Vec<u8> {
+    (0..REGION_SEAM_BYTES)
         .map(|place| {
             let overlay = place % REGION_OVERLAY_KINDS;
             if overlay < OVERLAY_SPRITE_COUNT {
@@ -12287,8 +12329,52 @@ fn set_up_map_window_of_the_region(case: &DrawnCase, game: &mut Game) {
                 NO_OVERLAY
             }
         })
+        .collect()
+}
+
+fn tile_square_state(game: &Game) -> Vec<u8> {
+    let squares = &game.drawn_squares;
+    let around = &squares.tile_surroundings;
+    let mut state = vec![
+        around.terrain,
+        around.terrain_class,
+        around.land_neighbours,
+        around.land_mask,
+    ];
+    state.extend(around.corner_bits);
+    for position in [squares.tile_terrain_position, squares.tile_feature_position] {
+        state.extend((position as i16).to_le_bytes());
+    }
+    state
+}
+
+/// Squares of small maps as for map_draw_square, each drawn onto the case's window at the
+/// place the case gives, at each size of square.
+#[test]
+fn generate_terrain_matches_the_original() {
+    const CASES: usize = 1500;
+
+    let mut dice = Dice(0x6e7e);
+    let cases: Vec<MapSquareCase> = (0..CASES)
+        .map(|number| map_square_case(&mut dice, number))
         .collect();
-    game.seam_block = Some(seams);
+    assert_drawn_with_more_as_the_original("GenerateTerrain", &cases, |case, game, system| {
+        set_up_drawn_map(case, game);
+        game.seam_block = Some(region_seam_block());
+        let [_, _, _, across, down, _] = case.drawn.numbers;
+        let [_, _, column, row, _, _, _, _, size, _] = case.drawn.more;
+        generate_terrain(
+            game,
+            system,
+            &case.drawn.port(),
+            column,
+            row,
+            across,
+            down,
+            size,
+        );
+        (NO_NUMBERS, tile_square_state(game))
+    });
 }
 
 fn drawn_region_state(game: &Game) -> Vec<u8> {
@@ -16901,6 +16987,37 @@ fn each_control_destructor_matches_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Each control ending of some chains, for sets of no buttons, of some and of as many as 16
+/// bits hold, with no memory and with memory at handles at both ends of what 16 bits hold.
+#[test]
+fn radio_set_destructor_matches_the_original() {
+    const ROUTINE: &str = "SRadioSet_dtor_1050_80a3";
+    const COUNTS_AND_HANDLES: [(i16, i16); 5] =
+        [(3, 0), (0, 7), (5, 1), (i16::MAX, -1), (-2, i16::MAX)];
+    let some_chains: Vec<Vec<usize>> = every_chain().into_iter().step_by(4).collect();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in control_endings(&some_chains) {
+        for (count, items_handle) in COUNTS_AND_HANDLES {
+            oracle_input.extend(case.case_bytes());
+            oracle_input.extend(count.to_le_bytes());
+            oracle_input.extend(items_handle.to_le_bytes());
+            let (mut window, mut controls) = case.window_and_controls();
+            let mut system = noting_system(0);
+            let ended = address_of_chained_control(Some(case.ended));
+            let radios = RadioSet {
+                count,
+                items_handle,
+                ..RadioSet::default()
+            };
+            sradio_set_dtor_1050_80a3(&mut system, &mut controls, &mut window, ended, &radios);
+            extend_with_calls(&mut ported_results, &system);
+            ported_results.extend(chain_bytes_of(&window, &controls));
+        }
+    }
+    assert_matches_original(ROUTINE, &oracle_input, &ported_results);
 }
 
 /// Match `oracle/groups/window_system.c`.

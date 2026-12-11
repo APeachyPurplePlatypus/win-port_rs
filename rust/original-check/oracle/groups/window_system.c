@@ -152,6 +152,7 @@ enum system_call {
     OPEN_CURTAIN,
     CURTAIN_UNCOVERS,
     FILL_GAME_PALETTE,
+    DISPOSE_RADIO_BUTTONS,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -4698,6 +4699,45 @@ static void draw_map_draw_square(void)
 }
 static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
 
+/* GenerateTerrain
+ * Each case is followed by a map as for map_draw_square, drawn on the case's window. The
+ * seam block is the region's, as for GenerateTerrainMapRegion.
+ * numbers: as for map_draw_square, where the square is drawn being where the picture goes.
+ * more: as for map_draw_square, the width of a square being the size of the square drawn;
+ *       the overlays are unused.
+ * Written before what is drawn: the square's terrain and class bytes, the land around it
+ * as the scan of its coast leaves it, and where in the terrain and feature planes the
+ * square is. */
+extern unsigned char g_tile_terrain;
+extern unsigned char g_tile_terrain_class;
+extern unsigned char g_tile_land_neighbours;
+extern unsigned char g_tile_land_mask;
+extern unsigned char g_tile_corner_bits[];
+extern unsigned char *g_tile_map_loc;
+extern unsigned char *g_tile_feature_loc;
+
+static void set_up_seam_block_of_the_region(void);
+
+static void draw_GenerateTerrain(void)
+{
+    set_up_drawn_map_square();
+    set_up_drawn_map();
+    set_up_seam_block_of_the_region();
+    g_tile_terrain = g_tile_terrain_class = 0;
+    g_tile_land_neighbours = g_tile_land_mask = 0;
+    __builtin_memset(g_tile_corner_bits, 0, 4);
+    g_tile_map_loc = g_tile_feature_loc = 0;
+    GenerateTerrain((GRPort *)drawn_window, g_draw_x, g_draw_y, g_draw_px, g_draw_py, g_tile_w);
+    write_exactly(&g_tile_terrain, 1);
+    write_exactly(&g_tile_terrain_class, 1);
+    write_exactly(&g_tile_land_neighbours, 1);
+    write_exactly(&g_tile_land_mask, 1);
+    write_exactly(g_tile_corner_bits, 4);
+    write_i16((i16)(g_tile_map_loc - drawn_map[0]));
+    write_i16((i16)(g_tile_feature_loc - drawn_map[1]));
+}
+static void run_GenerateTerrain_cases(void) { run_drawn_cases(draw_GenerateTerrain); }
+
 /* The surface of a picture a window is drawn from, told from the window's own. */
 #define PICTURE_SURFACE_MARK 0x11110000u
 
@@ -4735,19 +4775,24 @@ static void set_up_map_window_of_the_region(void)
     g_map_window.zoom = drawn.more[6];
 }
 
-static void set_up_drawn_region(void)
+static void set_up_seam_block_of_the_region(void)
 {
     int place;
 
-    set_up_drawn_map_square();
-    set_up_drawn_map();
-    set_up_map_window_of_the_region();
     for (place = 0; place < REGION_SEAM_BYTES; place++) {
         int overlay = place % REGION_OVERLAY_KINDS;
         seam_block_of_the_region[place] = overlay < OVERLAY_PICTURES ? overlay : NO_OVERLAY;
     }
     memory_by_handle[REGION_SEAM_HANDLE] = seam_block_of_the_region;
     g_seam_handle = REGION_SEAM_HANDLE;
+}
+
+static void set_up_drawn_region(void)
+{
+    set_up_drawn_map_square();
+    set_up_drawn_map();
+    set_up_map_window_of_the_region();
+    set_up_seam_block_of_the_region();
 }
 
 static void write_drawn_region(void)
@@ -8984,6 +9029,19 @@ __attribute__((weak)) void empty_1070_5a82(short h) { note_call(RELEASE_EDIT_BOX
 __attribute__((weak)) void listbox_release(unsigned h) { note_call(RELEASE_LIST_BOX, 0)->numbers[0] = h; }
 __attribute__((weak)) void image_button_release(unsigned h) { note_call(RELEASE_IMAGE_BUTTON, 0)->numbers[0] = h; }
 
+/* The heap group's count of the memory let go of, noted with the buttons to show which
+ * comes first. */
+extern unsigned char unlocks_asked;
+
+__attribute__((weak)) void MSDisposeRadio(int count, unsigned h)
+{
+    struct noted_call *note = note_call(DISPOSE_RADIO_BUTTONS, 0);
+
+    note->numbers[0] = (i16)h;
+    note->numbers[1] = (i16)count;
+    note->numbers[2] = unlocks_asked;
+}
+
 extern void end_control(void *control) __asm__("_ZN10DlgControlD1Ev");
 extern void end_button(void *control) __asm__("_ZN7SButtonD1Ev");
 extern void end_check_box(void *control) __asm__("_ZN9SCheckBoxD1Ev");
@@ -8992,6 +9050,7 @@ extern void end_scroll_bar(void *control) __asm__("_ZN10SScrollBarD1Ev");
 extern void end_edit_box(void *control) __asm__("_ZN8SEditBoxD1Ev");
 extern void end_list_box(void *control) __asm__("_ZN8SListBoxD1Ev");
 extern void end_image_button_itself(void *control) __asm__("_ZN12SImageButtonD1Ev");
+extern void end_radio_set_itself(void *control) __asm__("_ZN9SRadioSetD1Ev");
 
 static void end_image_button(void *control)
 {
@@ -9000,6 +9059,21 @@ static void end_image_button(void *control)
     ((GRPort *)button->up)->win = (void *)RELEASED_PICTURE_SURFACE;
     ((GRPort *)button->down)->win = (void *)PRESSED_PICTURE_SURFACE;
     end_image_button_itself(control);
+}
+
+/* case, after the control's: how many buttons the set has and the handle of their memory
+ *       (16-bit each) */
+static void end_radio_set(void *control)
+{
+    SRadioSet *radios = control;
+    i16 count_and_memory[2];
+
+    _Static_assert(sizeof(SRadioSet) <= LARGEST_CONTROL_BYTES, "a radio set fits its place");
+    read_exactly(count_and_memory, sizeof count_and_memory);
+    radios->count = count_and_memory[0];
+    radios->hmem = count_and_memory[1];
+    unlocks_asked = 0;
+    end_radio_set_itself(control);
 }
 
 #define CONTROL_ENDING_RUNNER(routine, end) \
@@ -9040,6 +9114,7 @@ CONTROL_ENDING_RUNNER(SScrollBar_dtor, end_scroll_bar)
 CONTROL_ENDING_RUNNER(SEditBox_dtor_1050_8171, end_edit_box)
 CONTROL_ENDING_RUNNER(SListBox_dtor, end_list_box)
 CONTROL_ENDING_RUNNER(SImageButton_dtor_1008_e8ee, end_image_button)
+CONTROL_ENDING_RUNNER(SRadioSet_dtor_1050_80a3, end_radio_set)
 
 const struct oracle_runner window_system_runners[] = {
     { "Font_ctor_1008_d478", run_Font_ctor_1008_d478_cases },
@@ -9290,6 +9365,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DlgControl_dtor_1008_ec94", run_DlgControl_dtor_1008_ec94_cases },
     { "SButton_dtor_1008_e9d0", run_SButton_dtor_1008_e9d0_cases },
     { "SCheckBox_dtor", run_SCheckBox_dtor_cases },
+    { "SRadioSet_dtor_1050_80a3", run_SRadioSet_dtor_1050_80a3_cases },
     { "SRegion_dtor_1008_ea2c", run_SRegion_dtor_1008_ea2c_cases },
     { "SScrollBar_dtor", run_SScrollBar_dtor_cases },
     { "SEditBox_dtor_1050_8171", run_SEditBox_dtor_1050_8171_cases },
@@ -9551,6 +9627,7 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
     { "GenerateTerrainTile", run_GenerateTerrainTile_cases },
     { "map_draw_square", run_map_draw_square_cases },
+    { "GenerateTerrain", run_GenerateTerrain_cases },
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },

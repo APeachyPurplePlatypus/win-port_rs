@@ -1,13 +1,15 @@
 //! Letting go of the controls of a dialog window.
 
-use crate::control::{Control, ImageButton};
+use crate::control::{Control, ImageButton, RadioSet};
 use crate::control_chain::{dialog_win_remove_control, Controls};
+use crate::control_copies::dlg_control_dtor_1050_92a3;
 use crate::far_pointer::FarPointer;
-use crate::host::{Drawing, WindowSystem};
+use crate::host::{Drawing, SystemControls, WindowSystem};
 use crate::window_object::DialogWindow;
 use crate::window_ref::WindowRef;
 
 const NO_CONTROL_WINDOW: i16 = 0;
+const NO_MEMORY: i16 = 0;
 
 /// The original's `DlgControl_dtor_1008_ec94`: takes the control at `control` out of the
 /// chain of `window`, the dialog window it is in, if it is in one; leaves it with nothing
@@ -27,6 +29,22 @@ pub fn dlg_control_dtor_1008_ec94(
     unlinked.next = FarPointer::NONE;
     controls.keep_at(control, unlinked);
     system.close_control(unlinked.kind, unlinked.system_window);
+}
+
+/// The original's `SRadioSet_dtor_1050_80a3`: lets go of the set of buttons `radios`,
+/// the control at `control`, and of the memory its buttons are kept in where it holds some.
+pub fn sradio_set_dtor_1050_80a3(
+    system: &mut (impl WindowSystem + SystemControls),
+    controls: &mut Controls,
+    window: &mut DialogWindow,
+    control: FarPointer,
+    radios: &RadioSet,
+) {
+    if radios.items_handle != NO_MEMORY {
+        system.unlock_memory(radios.items_handle);
+        system.dispose_radio_buttons(radios.count, radios.items_handle);
+    }
+    dlg_control_dtor_1050_92a3(system, controls, window, control);
 }
 
 /// The original's `SButton_dtor_1008_e9d0`: lets go of a push button.

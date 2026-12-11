@@ -69,6 +69,7 @@ win_release_1058_bca9
 win_release_1060_659e
 ColonyWin_build_list_add
 map_draw_square
+GenerateTerrain
 Sprite_ctor
 Sprite_dtor
 Opening_DoMonsters
@@ -160,6 +161,7 @@ SScrollBar_dtor
 SEditBox_dtor_1050_8171
 SListBox_dtor
 SImageButton_dtor_1008_e8ee
+SRadioSet_dtor_1050_80a3
 ReportWin_TradeRoute2
 ColonyWin_DrawATree
 DrawKingo

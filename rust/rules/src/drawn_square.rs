@@ -258,6 +258,22 @@ fn offset_of_step(game: &Game, column_step: i8, row_step: i8) -> i32 {
     i32::from(column_step) + i32::from(rows_up) + i32::from(rows_down)
 }
 
+/// The terrain byte of the square one step from the one the single-square maker is on, read
+/// as the scans of the coast read their neighbours.
+pub(crate) fn terrain_a_step_from_tile_square(
+    game: &Game,
+    column_step: i8,
+    row_step: i8,
+    routine: &str,
+) -> u8 {
+    byte_beside(
+        &game.map.terrain,
+        game.drawn_squares.tile_terrain_position,
+        offset_of_step(game, column_step, row_step),
+        routine,
+    )
+}
+
 /// The terrain byte of the square one step from the one the region maker is on, read as
 /// the scans of the coast read their neighbours.
 pub(crate) fn terrain_a_step_from_region_square(
