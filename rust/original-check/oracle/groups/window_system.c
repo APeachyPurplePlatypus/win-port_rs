@@ -4545,6 +4545,37 @@ static void run_draw_tile_with_overlays_cases(void)
     run_drawn_cases(draw_draw_tile_with_overlays);
 }
 
+/* GenerateTerrainTile
+ * The seam block has the handle TILE_SEAM_HANDLE and holds TILE_SEAM_BYTES bytes, the one at
+ * each place being tile_seams at that place modulo their count.
+ * numbers: the ground; where it is drawn, across and down; the square's column and row;
+ *          how many columns the map has */
+#define TILE_SEAM_HANDLE 9
+#define TILE_SEAM_BYTES 64
+#define TILE_SEAM_KINDS 8
+
+extern void GenerateTerrainTile(GRPort *dst, unsigned char kind, int x, int y, int col,
+                                int row);
+
+static const signed char tile_seams[TILE_SEAM_KINDS] = { -1, 0, 0x2b, 5, -128, 17, -2, 30 };
+static unsigned char seam_block_of_tiles[TILE_SEAM_BYTES];
+
+static void draw_GenerateTerrainTile(void)
+{
+    int place;
+
+    set_up_drawn_map_square();
+    for (place = 0; place < TILE_SEAM_BYTES; place++)
+        seam_block_of_tiles[place] = (unsigned char)tile_seams[place % TILE_SEAM_KINDS];
+    memory_by_handle[TILE_SEAM_HANDLE] = seam_block_of_tiles;
+    g_seam_handle = TILE_SEAM_HANDLE;
+    g_map_size.w = drawn.numbers[5];
+    GenerateTerrainTile((GRPort *)drawn_window, (unsigned char)drawn.numbers[0],
+                        drawn.numbers[1], drawn.numbers[2], drawn.numbers[3],
+                        drawn.numbers[4]);
+}
+static void run_GenerateTerrainTile_cases(void) { run_drawn_cases(draw_GenerateTerrainTile); }
+
 /* map_draw_square
  * Each case is followed by a map DRAWN_MAP_COLUMNS squares wide and DRAWN_MAP_ROWS high: its
  * planes of terrain, features, continents and sites, a byte for each square. Every kind of
@@ -9071,6 +9102,7 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_terrain_sprite", run_draw_terrain_sprite_cases },
     { "draw_neighbor_sprite", run_draw_neighbor_sprite_cases },
     { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
+    { "GenerateTerrainTile", run_GenerateTerrainTile_cases },
     { "map_draw_square", run_map_draw_square_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },

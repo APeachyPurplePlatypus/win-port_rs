@@ -149,24 +149,41 @@ pub fn draw_neighbor_sprite(game: &Game, host: &mut impl Drawing) {
     draw_on_square(game, host, picture);
 }
 
-fn square_overlays(game: &Game) -> [i8; OVERLAYS_PER_SQUARE] {
-    const ROUTINE: &str = "draw_tile_with_overlays";
-
+/// The overlay numbers of the square whose start in the seam block is given.
+fn overlays_at(game: &Game, start: usize, routine: &str) -> [i8; OVERLAYS_PER_SQUARE] {
     let seams = game
         .seam_block
         .as_deref()
-        .unwrap_or_else(|| panic!("{ROUTINE} reads the seam block before there is one"));
-    let start = game.map_drawing.overlay_position;
+        .unwrap_or_else(|| panic!("{routine} reads the seam block before there is one"));
     let bytes = seams
         .get(start..start + OVERLAYS_PER_SQUARE)
         .unwrap_or_else(|| {
             panic!(
-                "{ROUTINE} reads bytes {start} to {} of a seam block of {}",
+                "{routine} reads bytes {start} to {} of a seam block of {}",
                 start + OVERLAYS_PER_SQUARE - 1,
                 seams.len()
             )
         });
     std::array::from_fn(|overlay| bytes[overlay] as i8)
+}
+
+fn draw_overlays(
+    game: &Game,
+    overlays: [i8; OVERLAYS_PER_SQUARE],
+    routine: &str,
+    mut draw: impl FnMut(&Sprite),
+) {
+    for overlay in overlays {
+        let Ok(overlay) = usize::try_from(overlay) else {
+            continue;
+        };
+        draw(picture_in(
+            &game.map_art.overlays,
+            overlay,
+            routine,
+            "overlay",
+        ));
+    }
 }
 
 /// The original's `draw_tile_with_overlays`: draws a ground on the map square being drawn,
@@ -177,11 +194,41 @@ pub fn draw_tile_with_overlays(game: &Game, host: &mut impl Drawing, kind: u8) {
 
     let ground = picture_in(&game.map_art.bases, usize::from(kind), ROUTINE, "ground");
     draw_on_square(game, host, ground);
-    for overlay in square_overlays(game) {
-        let Ok(overlay) = usize::try_from(overlay) else {
-            continue;
-        };
-        let picture = picture_in(&game.map_art.overlays, overlay, ROUTINE, "overlay");
-        draw_on_square(game, host, picture);
-    }
+    let overlays = overlays_at(game, game.map_drawing.overlay_position, ROUTINE);
+    draw_overlays(game, overlays, ROUTINE, |picture| {
+        draw_on_square(game, host, picture)
+    });
+}
+
+/// The original's `GenerateTerrainTile`: draws a ground at a place in a port, then each of
+/// the overlays the seam block names for a square of the map; a number below nought names
+/// none.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_terrain_tile(
+    game: &Game,
+    host: &mut impl Drawing,
+    port: &Port,
+    kind: u8,
+    x: i16,
+    y: i16,
+    column: i16,
+    row: i16,
+) {
+    const ROUTINE: &str = "GenerateTerrainTile";
+
+    let ground = picture_in(&game.map_art.bases, usize::from(kind), ROUTINE, "ground");
+    host.draw_sprite(ground, port, x, y);
+    let overlays = overlays_at(game, square_seams_start(game, column, row), ROUTINE);
+    draw_overlays(game, overlays, ROUTINE, |picture| {
+        host.draw_sprite(picture, port, x, y);
+    });
+}
+
+/// Where a square's overlay numbers start in the seam block. The original adds the column's
+/// and the row's start to a pointer at 16 bits, so the place is whatever that sum wraps to.
+fn square_seams_start(game: &Game, column: i16, row: i16) -> usize {
+    let sides = OVERLAYS_PER_SQUARE as i16;
+    let column_start = column.wrapping_mul(sides);
+    let row_start = game.map_size.width.wrapping_mul(sides).wrapping_mul(row);
+    usize::from((column_start as u16).wrapping_add(row_start as u16))
 }

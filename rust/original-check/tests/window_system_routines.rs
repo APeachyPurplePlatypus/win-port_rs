@@ -64,7 +64,7 @@ use colonization_rules::map_clicks::{
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
-    MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
+    generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
 };
 use colonization_rules::map_planes::MapPlanes;
 use colonization_rules::map_square::map_draw_square;
@@ -11807,6 +11807,61 @@ fn draw_tile_with_overlays_matches_the_original() {
         draw_tile_with_overlays(game, system, case.numbers[0] as u8);
         NO_NUMBERS
     });
+}
+
+/// Matches `oracle/groups/window_system.c`: the seam block the tiles are drawn from.
+const TILE_SEAM_BYTES: usize = 64;
+const TILE_SEAMS: [i8; 8] = [-1, 0, 0x2b, 5, -128, 17, -2, 30];
+
+/// The first, a middle and the last ground; at places of nought, inside and below nought;
+/// squares of each column and row of maps two and three columns wide, whose overlays are
+/// none, some and all, the first and the last.
+#[test]
+fn generate_terrain_tile_matches_the_original() {
+    const GROUNDS: [i16; 3] = [0, 0x11, 0x1a];
+    const PLACES: [[i16; 2]; 3] = [[0, 0], [64, 32], [-5, -40]];
+    const MAP_WIDTHS: [i16; 2] = [2, 3];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for ground in GROUNDS {
+            for [x, y] in PLACES {
+                for width in MAP_WIDTHS {
+                    let rows = TILE_SEAM_BYTES as i16 / (OVERLAYS_PER_SQUARE as i16 * width);
+                    for row in 0..rows {
+                        for column in 0..width {
+                            cases.push(DrawnCase {
+                                numbers: [ground, x, y, column, row, width],
+                                ..window
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("GenerateTerrainTile", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let [ground, x, y, column, row, width] = case.numbers;
+        let seams = (0..TILE_SEAM_BYTES)
+            .map(|place| TILE_SEAMS[place % TILE_SEAMS.len()] as u8)
+            .collect();
+        game.seam_block = Some(seams);
+        game.map_size.width = width;
+        let port = case.port();
+        generate_terrain_tile(game, system, &port, ground as u8, x, y, column, row);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "GenerateTerrainTile reads bytes 64 to 67 of a seam block of 64")]
+fn a_tile_past_the_seam_block_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    game.seam_block = Some(vec![0xff; TILE_SEAM_BYTES]);
+    game.map_size.width = 2;
+    generate_terrain_tile(&game, &mut case.system(), &case.port(), 0, 0, 0, 0, 8);
 }
 
 #[test]
