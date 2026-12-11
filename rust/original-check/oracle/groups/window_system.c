@@ -8960,6 +8960,21 @@ static void run_child_making_cases(child_maker make)
  *         on the system (one byte) and the calls */
 #define PEDIA_LIST_SURFACE 0x0b0b0008
 extern void PediaWin_Init(PediaWin *o, int flag, EventWin *parent);
+extern void PediaWin_Init_default(void *o);
+
+typedef void (*pedia_maker)(PediaWin *pedia, int modal, Screen *parent);
+
+static void make_pedia(PediaWin *pedia, int modal, Screen *parent)
+{
+    PediaWin_Init(pedia, modal, (EventWin *)parent);
+}
+
+static void make_pedia_by_default(PediaWin *pedia, int modal, Screen *parent)
+{
+    (void)modal;
+    (void)parent;
+    PediaWin_Init_default(pedia);
+}
 
 static int which_control(void *control, PediaWin *pedia)
 {
@@ -8970,7 +8985,7 @@ static int which_control(void *control, PediaWin *pedia)
     return 0;
 }
 
-static void run_PediaWin_Init_cases(void)
+static void run_pedia_making_cases(pedia_maker make)
 {
     static char pedia_bytes[SCREEN_OBJECT_BYTES];
     static Screen parent;
@@ -9012,7 +9027,7 @@ static void run_PediaWin_Init_cases(void)
         given.system_answer = pedia_given.answer;
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        PediaWin_Init(pedia, pedia_given.modal, (EventWin *)&parent);
+        make(pedia, pedia_given.modal, &parent);
         write_i16(pedia->category);
         write_i16(pedia->kind);
         write_i16(pedia->sel);
@@ -9041,6 +9056,10 @@ static void run_PediaWin_Init_cases(void)
     game_window_initialised = 0;
     object_initialised = &initialised_screen;
 }
+
+static void run_PediaWin_Init_cases(void) { run_pedia_making_cases(make_pedia); }
+
+static void run_PediaWin_Init_default_cases(void) { run_pedia_making_cases(make_pedia_by_default); }
 
 static void run_ColChild_InitCWin_style_ncparent_cases(void)
 {
@@ -10117,6 +10136,7 @@ const struct oracle_runner window_system_runners[] = {
     { "init_and_set_1060_a1f6", run_init_and_set_1060_a1f6_cases },
     { "SuperWin_Init", run_SuperWin_Init_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
+    { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },

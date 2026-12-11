@@ -44,6 +44,7 @@ const HIDDEN_AREA: Rect = Rect {
 };
 const NO_CATEGORY: i16 = -1;
 const NO_KIND: i16 = -1;
+const NOT_MODAL: i8 = 0;
 
 /// Where the original keeps [`pedia_win_on_okclick`].
 pub const PEDIA_WIN_ON_OKCLICK: Handler = Handler(0x1060_2b6b);
@@ -137,6 +138,17 @@ pub fn pedia_win_init(
         &CLOSE_BUTTON_LOOK,
     );
     set_control_action_1060_6584(&mut object.close_button, PEDIA_WIN_ON_OKCLICK);
+}
+
+/// The original's `PediaWin_Init_default`: sets the encyclopedia's window up as
+/// `pedia_win_init` does, as a child window of the main window.
+pub fn pedia_win_init_default(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + SystemControls),
+    controls: &mut Controls,
+    pedia: NewPediaWindow,
+) {
+    pedia_win_init(game, host, controls, pedia, NOT_MODAL, None);
 }
 
 fn show_no_entries(object: &mut PediaWindowObject, modal: i8) {

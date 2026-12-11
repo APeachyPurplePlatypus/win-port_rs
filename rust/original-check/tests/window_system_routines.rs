@@ -106,8 +106,8 @@ use colonization_rules::orders_menu::{
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{
-    pedia_win_done, pedia_win_init, pedia_win_on_okclick, NewPediaWindow, PediaWindowParts,
-    PEDIA_WIN_ON_OKCLICK,
+    pedia_win_done, pedia_win_init, pedia_win_init_default, pedia_win_on_okclick, NewPediaWindow,
+    PediaWindowParts, PEDIA_WIN_ON_OKCLICK,
 };
 use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
@@ -2019,6 +2019,9 @@ fn pedia_control_number(control: FarPointer) -> u8 {
     }
 }
 
+type MakePedia =
+    fn(&mut Game, &mut NotingSystem, &mut Controls, NewPediaWindow, i8, Option<&Screen>);
+
 /// The encyclopedia's window set up with what a case gives.
 struct PediaMaking {
     window: u32,
@@ -2046,8 +2049,8 @@ impl PediaMaking {
         bytes.extend(self.answer.to_le_bytes());
     }
 
-    /// Sets the window up as the oracle's runner does, and gives its answer.
-    fn ported_answer(&self) -> Vec<u8> {
+    /// Sets the window up with `make` as the oracle's runner does, and gives its answer.
+    fn ported_answer(&self, make: MakePedia) -> Vec<u8> {
         const UNTOUCHED: u8 = 0x5a;
         let untouched_word = i16::from_le_bytes([UNTOUCHED; 2]);
         let mut game = Game::blank();
@@ -2095,7 +2098,7 @@ impl PediaMaking {
         system.desktop = self.desktop;
         system.pair = self.picture;
         let mut controls = Controls::default();
-        pedia_win_init(
+        make(
             &mut game,
             &mut system,
             &mut controls,
@@ -2159,8 +2162,7 @@ impl PediaMaking {
 /// Windows opened to be answered first and not, among windows, main windows and parents
 /// that are and are not none, ports of different widths, drawing colours at the ends of a
 /// byte, and system answers that do and do not make what is asked.
-#[test]
-fn pedia_win_init_matches_the_original() {
+fn assert_pedia_making_matches(routine: &str, make: MakePedia) {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     let mut variant = 0;
@@ -2180,11 +2182,26 @@ fn pedia_win_init_matches_the_original() {
                     answer,
                 };
                 making.extend_case(&mut oracle_input);
-                ported_results.extend(making.ported_answer());
+                ported_results.extend(making.ported_answer(make));
             }
         }
     }
-    assert_matches_original("PediaWin_Init", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn pedia_win_init_matches_the_original() {
+    assert_pedia_making_matches("PediaWin_Init", pedia_win_init);
+}
+
+#[test]
+fn pedia_win_init_default_matches_the_original() {
+    assert_pedia_making_matches(
+        "PediaWin_Init_default",
+        |game, system, controls, pedia, _, _| {
+            pedia_win_init_default(game, system, controls, pedia);
+        },
+    );
 }
 
 type MakeChild = fn(
