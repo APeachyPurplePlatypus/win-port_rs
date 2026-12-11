@@ -30,6 +30,8 @@ const HIDDEN_FLAG_COLOR: u8 = 0;
 /// Where the unit stands in the scratch port, and how much of the port is cut out.
 const UNIT_ACROSS: i16 = 0x10;
 const PIECE_SIZE: i16 = 0x20;
+const FLAG_WIDTH: i16 = 12;
+const FLAG_HEIGHT: i16 = 13;
 
 /// A part `draw_sprite_with_shadow` does not draw: these pictures get no shadow.
 const NO_PART: i16 = 8;
@@ -42,6 +44,18 @@ const BOYCOTT_DOWN: i16 = 4;
 const HIDDEN_LETTER: u8 = b'X';
 const UNKNOWN_MISSION_LETTER: u8 = b'E';
 const LONG_REPAIR_LETTER: u8 = b'+';
+
+/// The original's `PieceInit`: makes the flag a unit's picture is drawn with, in the
+/// scratch port's background colour, and the port the picture is put together in.
+pub fn piece_init(game: &mut Game, host: &mut impl Drawing) {
+    host.init_sprite_sized(
+        &mut game.flag_sprite,
+        FLAG_WIDTH,
+        FLAG_HEIGHT,
+        SCRATCH_BACKGROUND,
+    );
+    host.init_port_sized(&mut game.icon_port, PIECE_SIZE, PIECE_SIZE);
+}
 /// From this many turns on, a repair is shown as `+` rather than its count.
 const LONG_REPAIR_TURNS: i16 = 10;
 /// A mission byte from this value on is shown as `E`.

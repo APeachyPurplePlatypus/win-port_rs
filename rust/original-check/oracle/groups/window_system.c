@@ -5310,6 +5310,33 @@ static void draw_GenerateTerrainMap(void)
 }
 static void run_GenerateTerrainMap_cases(void) { run_drawn_cases(draw_GenerateTerrainMap); }
 
+/* PieceInit: as a system case, the flag's picture marked with the first number and the
+ * port a unit's picture is put together in drawing on the window object's window. */
+extern void PieceInit(void);
+
+static void piece_init_over_the_case(void)
+{
+    g_flag_sprite.bounds.left = given.numbers[0];
+    g_icon_port.win = (void *)given.window;
+    PieceInit();
+}
+GIVING_NOTHING_RUNNER(piece_init_over_the_case)
+
+/* redraw_map_in_mode
+ * As for GenerateTerrainMap, the mode being the first number and the mode before the
+ * second. Written before what is drawn: as for GenerateTerrainMap, then the mode after. */
+extern void redraw_map_in_mode(int nation, int mode);
+
+static void draw_redraw_map_in_mode(void)
+{
+    set_up_drawn_region();
+    g_redraw_mode = drawn.numbers[1];
+    redraw_map_in_mode(drawn.numbers[4], drawn.numbers[0]);
+    write_drawn_region();
+    write_i16(g_redraw_mode);
+}
+static void run_redraw_map_in_mode_cases(void) { run_drawn_cases(draw_redraw_map_in_mode); }
+
 /* MapWin_RevealHiddenTerrain
  * As for GenerateTerrainMapRegion, of which only the nation and the map mode are used, and
  * the game's map window is the case's window with the frame and zoom given. The map's
@@ -10838,6 +10865,8 @@ const struct oracle_runner window_system_runners[] = {
     { "GRPort_Init_wh_1060_65fc", run_GRPort_Init_wh_1060_65fc_cases },
     { "GRPort_Init_wh_1060_88c7", run_GRPort_Init_wh_1060_88c7_cases },
     { "HallOfFame", run_HallOfFame_cases },
+    { "redraw_map_in_mode", run_redraw_map_in_mode_cases },
+    { "PieceInit", run_piece_init_over_the_case_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },
     { "hall_of_fame_with_entry", run_hall_of_fame_with_entry_cases },
 };

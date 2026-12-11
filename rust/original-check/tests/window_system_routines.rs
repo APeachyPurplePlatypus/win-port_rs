@@ -85,7 +85,9 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::MapPlanes;
-use colonization_rules::map_region::{generate_terrain_map, generate_terrain_map_region};
+use colonization_rules::map_region::{
+    generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
+};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -168,7 +170,7 @@ use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
-use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
+use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::vlist::VList;
 use colonization_rules::window_caption::*;
@@ -13765,6 +13767,34 @@ fn generate_terrain_map_matches_the_original() {
         set_up_map_window_of_the_region(&case.drawn, game);
         generate_terrain_map(game, system, case.drawn.numbers[4]);
         (NO_NUMBERS, drawn_region_state(game))
+    });
+}
+
+#[test]
+fn piece_init_matches_the_original() {
+    let thunk: Thunk = |system, objects, given| {
+        let mut game = Game::blank();
+        game.flag_sprite.bounds.left = given.numbers[0];
+        game.icon_port.window = objects.screen.window;
+        piece_init(&mut game, system);
+        nothing()
+    };
+    assert_thunk_matches("PieceInit", thunk);
+}
+
+/// The map window's whole view, as for GenerateTerrainMap, drawn in the mode and from the
+/// mode before that the first two numbers of each case give.
+#[test]
+fn redraw_map_in_mode_matches_the_original() {
+    let cases = map_view_cases(0x4b7);
+    assert_drawn_with_more_as_the_original("redraw_map_in_mode", &cases, |case, game, system| {
+        set_up_drawn_map(case, game);
+        set_up_map_window_of_the_region(&case.drawn, game);
+        game.redraw_mode = case.drawn.numbers[1];
+        redraw_map_in_mode(game, system, case.drawn.numbers[4], case.drawn.numbers[0]);
+        let mut state = drawn_region_state(game);
+        state.extend(game.redraw_mode.to_le_bytes());
+        (NO_NUMBERS, state)
     });
 }
 

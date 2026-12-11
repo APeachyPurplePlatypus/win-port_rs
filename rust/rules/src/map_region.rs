@@ -137,3 +137,13 @@ pub fn generate_terrain_map(game: &mut Game, host: &mut impl Drawing, nation: i1
         nation,
     );
 }
+
+/// The original's `redraw_map_in_mode`: draws every square the map window shows, as the
+/// nation given has seen them, with the map's mode of drawing again set to `mode` while it
+/// does, and nought after.
+pub fn redraw_map_in_mode(game: &mut Game, host: &mut impl Drawing, nation: i16, mode: i16) {
+    const NO_REDRAW_MODE: i16 = 0;
+    game.redraw_mode = mode;
+    generate_terrain_map(game, host, nation);
+    game.redraw_mode = NO_REDRAW_MODE;
+}
