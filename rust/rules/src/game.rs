@@ -69,7 +69,7 @@ use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, U
 use crate::window_making::{EventWindowParts, GameWindowParts};
 use crate::window_object::Cursor;
 use crate::window_placement::GamePrefs;
-use crate::window_ref::{EventWindow, Screen, WindowRef};
+use crate::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 
 pub const GAME_HEADER_BYTES: usize = 142;
 pub const CURSOR_COUNT: usize = 15;
@@ -401,6 +401,9 @@ pub struct Game {
     pub cursors: [Cursor; CURSOR_COUNT],
     pub modal_window: WindowRef,
     pub popup_parent: WindowRef,
+    /// The game's own table of colours, which the system's palette for it is made for when
+    /// the game starts.
+    pub game_palette: ColorTable,
     pub backdrop_window: WindowRef,
     /// The window object `backdrop_window` points to, made with `new` while it is open.
     pub backdrop: Option<EventWindowParts>,
@@ -678,6 +681,7 @@ impl Game {
             cursors: [Cursor::default(); CURSOR_COUNT],
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
+            game_palette: ColorTable::default(),
             backdrop_window: WindowRef::NONE,
             backdrop: None,
             colony_label: None,

@@ -156,6 +156,11 @@ enum system_call {
     IS_RIGHT_BUTTON_DOWN,
     CREATE_WINDOW,
     ATTACH_OBJECT,
+    CREATE_FILM_WINDOW,
+    SUBCLASS_WINDOW,
+    HIDE_MENU_BAR,
+    SUBCLASS_DIALOG,
+    SUBCLASS_PORT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -630,10 +635,10 @@ static Screen initialised_screen;
 #define NOT_THE_INITIALISED_SCREEN 0xffffffffu
 
 /* The place is noted as the area's edges: across, down, wide and high. */
-__attribute__((weak)) MSWin *create_MSWindowClass_window(char *title, unsigned flag_word, int x,
-                                                         int y, int w, int h, MSWin *parent)
+static MSWin *note_window_made(enum system_call call, char *title, unsigned flag_word, int x,
+                               int y, int w, int h, MSWin *parent)
 {
-    struct noted_call *note = note_call(CREATE_WINDOW, parent);
+    struct noted_call *note = note_call(call, parent);
 
     note->numbers[0] = flag_word;
     note_text(note, title);
@@ -645,10 +650,60 @@ __attribute__((weak)) MSWin *create_MSWindowClass_window(char *title, unsigned f
     return (MSWin *)given.system_answer;
 }
 
+__attribute__((weak)) MSWin *create_MSWindowClass_window(char *title, unsigned flag_word, int x,
+                                                         int y, int w, int h, MSWin *parent)
+{
+    return note_window_made(CREATE_WINDOW, title, flag_word, x, y, w, h, parent);
+}
+
+__attribute__((weak)) MSWin *create_MSMovieClass_window(char *title, unsigned flag_word, int x,
+                                                        int y, int w, int h, MSWin *parent)
+{
+    return note_window_made(CREATE_FILM_WINDOW, title, flag_word, x, y, w, h, parent);
+}
+
+/* The window object a runner has a window made for, which is at INITIALISED_SCREEN_AT. */
+static void *object_initialised = &initialised_screen;
+
+/* The window that covers the desktop, which OpenBackdrop makes with `new`. */
+extern EventWin *g_backdrop_win;
+#define BACKDROP_OBJECT_AT 0x81000000u
+
+/* The game window object a runner has a window made for, also at INITIALISED_SCREEN_AT,
+ * whose dialog part is object_initialised; none outside such a runner. */
+static char *game_window_initialised;
+
+static far_ref where_object_is(void *object)
+{
+    if (game_window_initialised != 0 && object == game_window_initialised)
+        return INITIALISED_SCREEN_AT;
+    if (game_window_initialised != 0 && object == object_initialised)
+        return INITIALISED_SCREEN_AT + PORT_DIALOG_BASE;
+    if (object == object_initialised)
+        return INITIALISED_SCREEN_AT;
+    if (object != 0 && object == (void *)g_backdrop_win)
+        return BACKDROP_OBJECT_AT;
+    return NOT_THE_INITIALISED_SCREEN;
+}
+
 __attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
 {
-    note_call(ATTACH_OBJECT, window)->long_number =
-        object == &initialised_screen ? INITIALISED_SCREEN_AT : NOT_THE_INITIALISED_SCREEN;
+    note_call(ATTACH_OBJECT, window)->long_number = where_object_is(object);
+}
+
+__attribute__((weak)) void subclass_control_1070_67dd(void *object, MSWin *window)
+{
+    note_call(SUBCLASS_WINDOW, window)->long_number = where_object_is(object);
+}
+
+__attribute__((weak)) void subclass_control_1070_8f26(void *object, MSWin *window)
+{
+    note_call(SUBCLASS_DIALOG, window)->long_number = where_object_is(object);
+}
+
+__attribute__((weak)) void subclass_control_1070_a0e2(void *object, MSWin *window)
+{
+    note_call(SUBCLASS_PORT, window)->long_number = where_object_is(object);
 }
 
 __attribute__((weak)) void win_set_icon_1078_2832(MSWin *window, int icon)
@@ -2157,58 +2212,171 @@ static void run_popup_get_first_edit_text_cases(void)
 
 /* case:   the window object's window (32-bit); the style (16-bit); the title in TITLE_BYTES
  *         bytes ended by a zero byte; the place across, down, wide and high and the handle
- *         of the palette (16-bit each); the window the system makes (32-bit)
+ *         of the palette (16-bit each); the window the system makes and the window of the
+ *         object that owns the new one (32-bit each)
  * answer: the object's window and style (32-bit, 16-bit); where its table of colours is
  *         (32-bit, nought when it is the table given); how many other bytes of the object
  *         changed (16-bit); how many calls were made on the system (one byte) and the calls */
-static void run_Screen_Init_cases(void)
-{
-    static CTable colors;
-    struct {
-        far_ref window;
-        i16 style;
-        char title[TITLE_BYTES];
-        i16 place[4];
-        u16 palette;
-        far_ref window_made;
-    } __attribute__((packed)) init_given;
-    Screen screen_before;
-    far_ref table_kept;
-    far_ref window_kept;
-    i16 style_kept;
-    int position;
-    int changed_bytes;
+static struct {
+    far_ref window;
+    i16 style;
+    char title[TITLE_BYTES];
+    i16 place[4];
+    u16 palette;
+    far_ref window_made;
+    far_ref owner_window;
+} __attribute__((packed)) init_given;
+static CTable init_colors;
+static Screen init_owner;
+static Screen init_screen_before;
 
-    while (read_exactly(&init_given, sizeof init_given)) {
-        __builtin_memset(&initialised_screen, UNTOUCHED_BYTE, sizeof initialised_screen);
-        initialised_screen.win = (void *)init_given.window;
-        screen_before = initialised_screen;
-        fill_with_pattern(&colors, sizeof colors, 54);
-        colors.hpal = init_given.palette;
-        given.system_answer = init_given.window_made;
-        __builtin_memset(noted, 0, sizeof noted);
-        calls_made = 0;
-        Screen_Init(&initialised_screen, init_given.title, init_given.style, init_given.place[0],
-                    init_given.place[1], init_given.place[2], init_given.place[3], &colors);
-        window_kept = (far_ref)initialised_screen.win;
-        style_kept = initialised_screen.style;
-        table_kept =
-            initialised_screen.ctable == (void *)&colors ? 0 : (far_ref)initialised_screen.ctable;
-        initialised_screen.win = screen_before.win;
-        initialised_screen.style = screen_before.style;
-        initialised_screen.ctable = screen_before.ctable;
-        changed_bytes = 0;
-        for (position = 0; position < (int)sizeof initialised_screen; position++)
-            changed_bytes +=
-                ((char *)&initialised_screen)[position] != ((char *)&screen_before)[position];
-        write_exactly(&window_kept, sizeof window_kept);
-        write_i16(style_kept);
-        write_exactly(&table_kept, sizeof table_kept);
-        write_i16(changed_bytes);
-        write_exactly(&calls_made, 1);
-        write_exactly(noted, sizeof noted);
-    }
+static int read_window_making_case(void)
+{
+    if (!read_exactly(&init_given, sizeof init_given))
+        return 0;
+    __builtin_memset(&initialised_screen, UNTOUCHED_BYTE, sizeof initialised_screen);
+    initialised_screen.win = (void *)init_given.window;
+    init_screen_before = initialised_screen;
+    fill_with_pattern(&init_owner, sizeof init_owner, 55);
+    init_owner.win = (void *)init_given.owner_window;
+    fill_with_pattern(&init_colors, sizeof init_colors, 54);
+    init_colors.hpal = init_given.palette;
+    given.system_answer = init_given.window_made;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
 }
+
+static void write_window_making_answer(void)
+{
+    far_ref window_kept = (far_ref)initialised_screen.win;
+    i16 style_kept = initialised_screen.style;
+    far_ref table_kept = initialised_screen.ctable == (void *)&init_colors
+                             ? 0
+                             : (far_ref)initialised_screen.ctable;
+    int position;
+    int changed_bytes = 0;
+
+    initialised_screen.win = init_screen_before.win;
+    initialised_screen.style = init_screen_before.style;
+    initialised_screen.ctable = init_screen_before.ctable;
+    for (position = 0; position < (int)sizeof initialised_screen; position++)
+        changed_bytes +=
+            ((char *)&initialised_screen)[position] != ((char *)&init_screen_before)[position];
+    write_exactly(&window_kept, sizeof window_kept);
+    write_i16(style_kept);
+    write_exactly(&table_kept, sizeof table_kept);
+    write_i16(changed_bytes);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+#define WINDOW_MAKING_ARGUMENTS                                                                \
+    &initialised_screen, init_given.title, init_given.style, init_given.place[0],              \
+        init_given.place[1], init_given.place[2], init_given.place[3]
+#define WINDOW_MAKING_RUNNER(routine, ...)                                                     \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        while (read_window_making_case()) {                                                    \
+            routine(WINDOW_MAKING_ARGUMENTS __VA_ARGS__);                                      \
+            write_window_making_answer();                                                      \
+        }                                                                                      \
+    }
+
+WINDOW_MAKING_RUNNER(Screen_Init, , &init_colors)
+WINDOW_MAKING_RUNNER(build_window_owned, , &init_colors, &init_owner)
+WINDOW_MAKING_RUNNER(build_movie_window_1060_a56b)
+WINDOW_MAKING_RUNNER(build_movie_window_1060_a5ef, , &init_owner)
+
+/* case:   as for WINDOW_MAKING_RUNNER
+ * answer: as for WINDOW_MAKING_RUNNER, of the window object's Screen part; then how many
+ *         bytes of its EventTable part are not nought (16-bit), and how many of its other
+ *         bytes changed (16-bit) */
+static EventWin initialised_event_window;
+
+/* Writes the answer for a window object of `size` bytes whose Screen part is at
+ * `screen_at`, and which held `before` before its window was made. */
+static void write_made_object_answer(char *object, char *before, int size, int screen_at)
+{
+    int table_at = screen_at + PORT_SCREEN_DSIZE;
+    int table_end = table_at + (int)sizeof(EventTable);
+    int position;
+    int table_bytes_left = 0;
+    int changed_bytes = 0;
+
+    __builtin_memcpy(&initialised_screen, object + screen_at, sizeof initialised_screen);
+    write_window_making_answer();
+    for (position = table_at; position < table_end; position++)
+        table_bytes_left += object[position] != 0;
+    for (position = 0; position < size; position++) {
+        if (position >= screen_at && position < table_end)
+            continue;
+        changed_bytes += object[position] != before[position];
+    }
+    write_i16(table_bytes_left);
+    write_i16(changed_bytes);
+}
+
+static char made_object_before[sizeof(GameWin)];
+
+#define EVENT_WINDOW_MAKING_RUNNER(routine, ...)                                               \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        object_initialised = &initialised_event_window;                                        \
+        while (read_window_making_case()) {                                                    \
+            __builtin_memset(&initialised_event_window, UNTOUCHED_BYTE,                        \
+                             sizeof initialised_event_window);                                 \
+            __builtin_memcpy(&initialised_event_window, &initialised_screen,                   \
+                             sizeof initialised_screen);                                       \
+            __builtin_memcpy(made_object_before, &initialised_event_window,                    \
+                             sizeof initialised_event_window);                                 \
+            routine((char *)&initialised_event_window, init_given.title, init_given.style,      \
+                    init_given.place[0], init_given.place[1], init_given.place[2],             \
+                    init_given.place[3], &init_colors __VA_ARGS__);                            \
+            write_made_object_answer((char *)&initialised_event_window, made_object_before,    \
+                                     sizeof initialised_event_window, 0);                      \
+        }                                                                                      \
+        object_initialised = &initialised_screen;                                              \
+    }
+
+/* case:   as for WINDOW_MAKING_RUNNER
+ * answer: as for EVENT_WINDOW_MAKING_RUNNER, of the game window object's dialog part, with
+ *         the bytes of its other parts counted among its other bytes. Its drawing port's
+ *         surface is GAME_WINDOW_SURFACE. */
+#define GAME_WINDOW_SURFACE 0x0d0d0002
+static GameWin initialised_game_window;
+
+#define GAME_WINDOW_MAKING_RUNNER(routine, ...)                                                \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        char *dialog_part = (char *)&initialised_game_window + PORT_DIALOG_BASE;               \
+                                                                                               \
+        game_window_initialised = (char *)&initialised_game_window;                            \
+        object_initialised = dialog_part;                                                      \
+        while (read_window_making_case()) {                                                    \
+            __builtin_memset(&initialised_game_window, UNTOUCHED_BYTE,                         \
+                             sizeof initialised_game_window);                                  \
+            ((GRPort *)initialised_game_window.port)->win = (void *)GAME_WINDOW_SURFACE;       \
+            __builtin_memcpy(dialog_part, &initialised_screen, sizeof initialised_screen);     \
+            __builtin_memcpy(made_object_before, &initialised_game_window,                     \
+                             sizeof initialised_game_window);                                  \
+            routine(&initialised_game_window, init_given.title, init_given.style,              \
+                    init_given.place[0], init_given.place[1], init_given.place[2],             \
+                    init_given.place[3], &init_colors __VA_ARGS__);                            \
+            write_made_object_answer((char *)&initialised_game_window, made_object_before,     \
+                                     sizeof initialised_game_window, PORT_DIALOG_BASE);        \
+        }                                                                                      \
+        game_window_initialised = 0;                                                           \
+        object_initialised = &initialised_screen;                                              \
+    }
+
+GAME_WINDOW_MAKING_RUNNER(GameWin_Init, , &init_owner)
+GAME_WINDOW_MAKING_RUNNER(build_window_with_port)
+
+EVENT_WINDOW_MAKING_RUNNER(EventWin_Init)
+EVENT_WINDOW_MAKING_RUNNER(build_window_1060_9e96, , &init_owner)
+EVENT_WINDOW_MAKING_RUNNER(build_window_1060_983a)
+EVENT_WINDOW_MAKING_RUNNER(build_window_1060_98d7, , &init_owner)
 
 /* case:   the window object's window and where its table of colours is afterwards
  *         (32-bit each); the handle of the palette of those colours (16-bit)
@@ -3054,6 +3222,7 @@ static void run_EuropeWin_Close_cases(void) { run_close_cases(ask_europe_to_clos
 static void run_ColonyWin_Close_cases(void) { run_close_cases(ask_colony_to_close); }
 
 __attribute__((weak)) void MSShowMenuBar(void) { note_call(SHOW_MENU_BAR, 0); }
+__attribute__((weak)) void MSHideMenuBar(void) { note_call(HIDE_MENU_BAR, 0); }
 
 /* The screen is clicked on its OK button, being the window whose event is handled or not.
  * case:   the modal window (32-bit); whether the screen's modal loop runs, whether the
@@ -8392,6 +8561,149 @@ static void run_CloseBackdrop_cases(void)
     }
 }
 
+/* OpenBackdrop: as a system case, with a window covering the desktop already, at a mark,
+ * when the first number given is not nought, and with the game's colours under the handle
+ * given. The answer's number is one when a backdrop other than the mark is pointed to,
+ * plus two when popups open over it, plus four when its window draws with the game's
+ * colours. The window the system makes is the answer. */
+#define OPEN_BACKDROP_MARK 0x10607a00
+extern void OpenBackdrop(void);
+
+static void run_OpenBackdrop_cases(void)
+{
+    while (read_system_case()) {
+        g_backdrop_win = given.numbers[0] != 0 ? (EventWin *)OPEN_BACKDROP_MARK : 0;
+        g_popup_owner = (EventWin *)POPUP_PARENT_MARK;
+        g_game_palette.hpal = given.handle;
+        OpenBackdrop();
+        if (g_backdrop_win == (EventWin *)OPEN_BACKDROP_MARK) {
+            write_system_answer(2 * (g_popup_owner == g_backdrop_win));
+            continue;
+        }
+        write_system_answer((g_backdrop_win != 0) + 2 * (g_popup_owner == g_backdrop_win)
+                            + 4 * (g_backdrop_win->ctable == (void *)&g_game_palette));
+    }
+}
+
+/* ColChild_InitCWin_style_ncparent: a child window, every byte of it untouched but for
+ * its dialog part's window and its drawing port's width, is made with the preferences
+ * holding their pattern, the first PLACED_WINDOWS placements for the windows given.
+ * case:   the dialog part's window, the main window's and the parent's (32-bit each);
+ *         whether a parent is given (one byte); the title in TITLE_BYTES bytes ended by a
+ *         zero byte; the number the placement is kept under, the place and the inside's
+ *         size, and the style (16-bit each); whether the placement is kept and whether the
+ *         window has no button that makes it small (one byte each); the drawing port's
+ *         width, and how many placements are in use and the windows of the first
+ *         PLACED_WINDOWS (16-bit each); the four edges of the parent's size, and the
+ *         picture's width and height (16-bit each); what the system answers (32-bit)
+ * answer: the preferences' bytes; the child's number, whether it is kept and has no button
+ *         (16-bit, one byte each), its message timer and queue (16-bit each), its title in
+ *         0x80 bytes, its tile size and inside (16-bit each); whether it lays itself out,
+ *         answers moving, answers resizing and has its button answer a click with the
+ *         child's routines (one byte each); its window and style (32-bit, 16-bit), whether
+ *         it draws with the game's colours and has its button first among its controls (one
+ *         byte each); the button's kind, id and handle (16-bit each), whether it is in the
+ *         child (one byte) and its area (16-bit each); how many calls were made on the
+ *         system (one byte) and the calls */
+extern void ColChild_InitCWin_style_ncparent(ColChild *o, char *title, int which, int x, int y,
+                                             int w, int h, int style, char save, char noclose,
+                                             void *parent);
+static void write_flag(int flag)
+{
+    unsigned char byte = flag != 0;
+
+    write_exactly(&byte, 1);
+}
+
+#define CHILD_GAME_PALETTE 0x0b21
+
+static void run_ColChild_InitCWin_style_ncparent_cases(void)
+{
+    static char child_bytes[SCREEN_OBJECT_BYTES];
+    static Screen parent;
+    struct {
+        far_ref window;
+        far_ref main_window;
+        far_ref parent_window;
+        signed char has_parent;
+        char title[TITLE_BYTES];
+        i16 which;
+        i16 place[4];
+        i16 style;
+        signed char save;
+        signed char noclose;
+        i16 port_width;
+        i16 count;
+        i16 placed[PLACED_WINDOWS];
+        i16 parent_size[4];
+        i16 picture[2];
+        far_ref answer;
+    } __attribute__((packed)) child_given;
+    ColChild *child = (ColChild *)child_bytes;
+    DialogWin *dialog = (DialogWin *)(child_bytes + PORT_DIALOG_BASE);
+    EventTable *table = (EventTable *)(child_bytes + PORT_DIALOG_BASE + PORT_SCREEN_DSIZE);
+    DlgControl *button = (DlgControl *)&child->btn;
+    int entry;
+
+    game_window_initialised = child_bytes;
+    object_initialised = dialog;
+    while (read_exactly(&child_given, sizeof child_given)) {
+        fill_with_pattern(&g_prefs_root, sizeof g_prefs_root, PREFS_SALT);
+        g_prefs_root.count = child_given.count;
+        for (entry = 0; entry < MOST_PLACEMENTS; entry++)
+            g_prefs_root.windows[entry].id =
+                entry < PLACED_WINDOWS ? child_given.placed[entry] : UNPLACED_WINDOW + entry;
+        __builtin_memset(child_bytes, UNTOUCHED_BYTE, sizeof child_bytes);
+        dialog->win = (void *)child_given.window;
+        dialog->first_ctl = 0;
+        ((GRPort *)child_bytes)->w = child_given.port_width;
+        g_game_palette.hpal = CHILD_GAME_PALETTE;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)child_given.main_window;
+        __builtin_memset(&parent, UNTOUCHED_BYTE, sizeof parent);
+        parent.win = (void *)child_given.parent_window;
+        __builtin_memcpy(given.desktop, child_given.parent_size, sizeof given.desktop);
+        picture_given.width = child_given.picture[0];
+        picture_given.height = child_given.picture[1];
+        given.system_answer = child_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ColChild_InitCWin_style_ncparent(child, child_given.title, child_given.which,
+                                         child_given.place[0], child_given.place[1],
+                                         child_given.place[2], child_given.place[3],
+                                         child_given.style, child_given.save,
+                                         child_given.noclose,
+                                         child_given.has_parent ? &parent : 0);
+        write_exactly(&g_prefs_root, sizeof g_prefs_root);
+        write_i16(child->which);
+        write_exactly(&child->save_flag, 1);
+        write_exactly(&child->noclose, 1);
+        write_i16(child->msg_timer);
+        write_i16(child->queued);
+        write_exactly(child->title, sizeof child->title);
+        write_i16(child->tile_w);
+        write_i16(child->tile_h);
+        write_exactly(&child->rect, sizeof child->rect);
+        write_flag(((GameWin *)child)->relayout == (void *)ColChild_DrawAll);
+        write_flag(table->on_move == (void *)ColChild_OnMove);
+        write_flag(table->on_size == (void *)ColChild_OnSize);
+        write_flag(((SImageButton *)child->btn)->on_click == (intptr_t)ColChild_MinButton);
+        write_exactly(&dialog->win, sizeof(far_ref));
+        write_i16(dialog->style);
+        write_flag(dialog->ctable == (void *)&g_game_palette);
+        write_flag(dialog->first_ctl == button);
+        write_i16(button->kind);
+        write_i16(button->id);
+        write_i16(button->hwnd);
+        write_flag(button->win == (void *)dialog);
+        write_exactly(&button->rect, sizeof button->rect);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+}
+
 /* MainWin_DefaultDesktop: as a system case, on the main screen's windows, every byte of
  * which is nought but what follows. The main window's window is the window given. The
  * report shows a report, runs as a modal window when the long number given's low byte is
@@ -9434,6 +9746,8 @@ const struct oracle_runner window_system_runners[] = {
     { "label_remove_label", run_label_remove_label_cases },
     { "europe_remove_label", run_europe_remove_label_cases },
     { "CloseBackdrop", run_CloseBackdrop_cases },
+    { "OpenBackdrop", run_OpenBackdrop_cases },
+    { "ColChild_InitCWin_style_ncparent", run_ColChild_InitCWin_style_ncparent_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
@@ -9895,6 +10209,15 @@ const struct oracle_runner window_system_runners[] = {
     { "popup_get_first_edit_text", run_popup_get_first_edit_text_cases },
     { "screen_set_ctable", run_screen_set_ctable_cases },
     { "Screen_Init", run_Screen_Init_cases },
+    { "build_window_owned", run_build_window_owned_cases },
+    { "build_movie_window_1060_a56b", run_build_movie_window_1060_a56b_cases },
+    { "build_movie_window_1060_a5ef", run_build_movie_window_1060_a5ef_cases },
+    { "EventWin_Init", run_EventWin_Init_cases },
+    { "build_window_1060_9e96", run_build_window_1060_9e96_cases },
+    { "build_window_1060_983a", run_build_window_1060_983a_cases },
+    { "build_window_1060_98d7", run_build_window_1060_98d7_cases },
+    { "GameWin_Init", run_GameWin_Init_cases },
+    { "build_window_with_port", run_build_window_with_port_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
     { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },

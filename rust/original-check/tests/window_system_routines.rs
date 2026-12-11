@@ -11,6 +11,10 @@ use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
+use colonization_rules::child_window_making::{
+    col_child_init_cwin_style_ncparent, ChildWindowLook, NewChildWindow, COL_CHILD_DRAW_ALL,
+    COL_CHILD_MIN_BUTTON, COL_CHILD_ON_MOVE, COL_CHILD_ON_SIZE,
+};
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
@@ -30,7 +34,7 @@ use colonization_rules::control_copies::*;
 use colonization_rules::control_look::ControlLook;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
-use colonization_rules::desktop_backdrop::close_backdrop;
+use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
 use colonization_rules::dock_units::europe_win_draw_land_unit;
@@ -40,7 +44,7 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::europe_ships::*;
-use colonization_rules::event_table::{EventTable, Handler, EVENT_COUNT};
+use colonization_rules::event_table::{Event, EventTable, Handler, EVENT_COUNT};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{Game, GAME_HEADER_BYTES};
@@ -50,7 +54,8 @@ use colonization_rules::game_window::{
 use colonization_rules::heap::{held_place_bytes, Heap, HELD_PLACE_BYTES};
 use colonization_rules::hidden_terrain::map_win_reveal_hidden_terrain;
 use colonization_rules::host::{
-    CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
+    CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowKind,
+    WindowSystem,
 };
 use colonization_rules::icon_drag::{col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag};
 use colonization_rules::icon_row::IconRowPlace;
@@ -156,6 +161,7 @@ use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
 use colonization_rules::window_making_copies::*;
 use colonization_rules::window_object::{
+    build_movie_window_1060_a56b, build_movie_window_1060_a5ef, build_window_owned,
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
     menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture, screen_init,
@@ -327,6 +333,11 @@ enum SystemCall {
     IsRightButtonDown,
     CreateWindow,
     AttachObject,
+    CreateFilmWindow,
+    SubclassWindow,
+    HideMenuBar,
+    SubclassDialog,
+    SubclassPort,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -660,12 +671,17 @@ impl WindowSystem for NotingSystem {
     /// Matches the oracle's stand-in, which notes the place as the edges of an area.
     fn create_window(
         &mut self,
+        kind: WindowKind,
         title: &[u8],
         style: i16,
         place: &ScreenBox,
         parent: WindowRef,
     ) -> WindowRef {
-        let noted = self.note_text(SystemCall::CreateWindow, parent, title);
+        let call = match kind {
+            WindowKind::Drawn => SystemCall::CreateWindow,
+            WindowKind::Film => SystemCall::CreateFilmWindow,
+        };
+        let noted = self.note_text(call, parent, title);
         noted.numbers[0] = style;
         noted.area = Some(Rect {
             left: place.x,
@@ -678,6 +694,18 @@ impl WindowSystem for NotingSystem {
 
     fn attach_object(&mut self, window: WindowRef, object: WindowRef) {
         self.note(SystemCall::AttachObject, window).long_number = object.0;
+    }
+
+    fn subclass_window(&mut self, window: WindowRef, object: WindowRef) {
+        self.note(SystemCall::SubclassWindow, window).long_number = object.0;
+    }
+
+    fn subclass_dialog(&mut self, window: WindowRef, object: WindowRef) {
+        self.note(SystemCall::SubclassDialog, window).long_number = object.0;
+    }
+
+    fn subclass_port(&mut self, window: WindowRef, object: WindowRef) {
+        self.note(SystemCall::SubclassPort, window).long_number = object.0;
     }
 
     fn set_window_icon(&mut self, window: WindowRef, icon: i16) {
@@ -898,6 +926,10 @@ impl WindowSystem for NotingSystem {
 
     fn set_window_menu(&mut self, window: WindowRef, menu: i16) {
         self.note(SystemCall::SetWindowMenu, window).numbers[0] = menu;
+    }
+
+    fn hide_menu_bar(&mut self) {
+        self.note(SystemCall::HideMenuBar, WindowRef::NONE);
     }
 
     fn show_menu_bar(&mut self) {
@@ -1828,6 +1860,305 @@ fn close_desktop_backdrop(
     let is_backdrop_kept = game.backdrop_window != WindowRef::NONE;
     let is_over_main_window = game.popup_parent == MAIN_WINDOW_OBJECT;
     number(i16::from(is_backdrop_kept) + 2 * i16::from(is_over_main_window))
+}
+
+/// Matches `oracle/groups/window_system.c`: the backdrop already open.
+const OPEN_BACKDROP_MARK: WindowRef = WindowRef(0x1060_7a00);
+
+/// A backdrop is already open when the first number given is not nought; the game's colours
+/// are under the handle given, which the menu object holds.
+fn open_desktop_backdrop(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    given: &Given,
+) -> Outcome {
+    let mut game = Game::blank();
+    if given.numbers[0] != 0 {
+        game.backdrop_window = OPEN_BACKDROP_MARK;
+    }
+    game.popup_parent = WindowRef(POPUP_PARENT_MARK);
+    game.game_palette = ColorTable {
+        palette: objects.menu.handle as u16,
+    };
+    open_backdrop(&mut game, system);
+    let is_over_backdrop = game.popup_parent == game.backdrop_window;
+    if game.backdrop_window == OPEN_BACKDROP_MARK {
+        return number(2 * i16::from(is_over_backdrop));
+    }
+    let backdrop = game.backdrop.expect("a backdrop is opened");
+    let draws_with_game_colors = backdrop.screen.color_table == GAME_PALETTE_AT;
+    number(
+        i16::from(game.backdrop_window != WindowRef::NONE)
+            + 2 * i16::from(is_over_backdrop)
+            + 4 * i16::from(draws_with_game_colors),
+    )
+}
+
+/// Matches `oracle/groups/window_system.c`: the handle of the game's own colours.
+const CHILD_GAME_PALETTE: u16 = 0x0b21;
+
+/// A child window made with what a case gives.
+struct ChildMaking {
+    window: u32,
+    main_window: u32,
+    parent_window: Option<u32>,
+    title: &'static [u8],
+    placement_window: i16,
+    place: ScreenBox,
+    style: i16,
+    saves_placement: i8,
+    without_minimize_button: i8,
+    port_width: i16,
+    count: i16,
+    placed: [i16; PLACED_WINDOWS],
+    parent_size: Rect,
+    picture: (i16, i16),
+    answer: u32,
+}
+
+impl ChildMaking {
+    fn extend_case(&self, bytes: &mut Vec<u8>) {
+        let mut title_bytes = [0u8; TITLE_BYTES];
+        title_bytes[..self.title.len()].copy_from_slice(self.title);
+        bytes.extend(self.window.to_le_bytes());
+        bytes.extend(self.main_window.to_le_bytes());
+        bytes.extend(self.parent_window.unwrap_or(0).to_le_bytes());
+        bytes.push(u8::from(self.parent_window.is_some()));
+        bytes.extend(title_bytes);
+        for number in [
+            self.placement_window,
+            self.place.x,
+            self.place.y,
+            self.place.width,
+            self.place.height,
+            self.style,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.push(self.saves_placement as u8);
+        bytes.push(self.without_minimize_button as u8);
+        bytes.extend(self.port_width.to_le_bytes());
+        bytes.extend(self.count.to_le_bytes());
+        for number in self.placed {
+            bytes.extend(number.to_le_bytes());
+        }
+        extend_with_edges(bytes, self.parent_size);
+        bytes.extend(self.picture.0.to_le_bytes());
+        bytes.extend(self.picture.1.to_le_bytes());
+        bytes.extend(self.answer.to_le_bytes());
+    }
+
+    /// Makes the child window as the oracle's runner does, and gives its answer.
+    fn ported_answer(&self) -> Vec<u8> {
+        const UNTOUCHED: u8 = 0x5a;
+        let button_address = FarPointer(MINIMIZE_BUTTON_ADDRESS);
+        let mut game = Game::blank();
+        game.prefs = patterned_prefs();
+        game.prefs.count = self.count;
+        for (entry, placement) in game.prefs.placements.iter_mut().enumerate() {
+            placement.window = self
+                .placed
+                .get(entry)
+                .copied()
+                .unwrap_or(UNPLACED_WINDOW + entry as i16);
+        }
+        game.main_window = Screen {
+            window: WindowRef(self.main_window),
+            ..Screen::default()
+        };
+        game.game_palette = ColorTable {
+            palette: CHILD_GAME_PALETTE,
+        };
+        let mut parts = ChildWindowParts {
+            window: game_window_of_all_bytes(UNTOUCHED),
+            frame: ChildWindow::default(),
+            message: OwnMessage::BLANK,
+            minimize_button: ImageButton::default(),
+        };
+        parts.window.screen.window = WindowRef(self.window);
+        parts.window.dialog.first_control = FarPointer::NONE;
+        parts.window.port.width = self.port_width;
+        let mut title = [UNTOUCHED; CHILD_TITLE_BYTES];
+        let parent = self.parent_window.map(|window| Screen {
+            window: WindowRef(window),
+            ..Screen::default()
+        });
+        let mut system = noting_system(self.answer);
+        system.desktop = self.parent_size;
+        system.pair = self.picture;
+        let mut controls = Controls::default();
+        col_child_init_cwin_style_ncparent(
+            &mut game,
+            &mut system,
+            &mut controls,
+            NewChildWindow {
+                parts: &mut parts,
+                title: &mut title,
+                address: INITIALISED_SCREEN_AT,
+                minimize_button_address: button_address,
+            },
+            &ChildWindowLook {
+                title: self.title,
+                placement_window: self.placement_window,
+                place: self.place,
+                style: self.style,
+                saves_placement: self.saves_placement,
+                without_minimize_button: self.without_minimize_button,
+            },
+            parent.as_ref(),
+        );
+
+        let frame = &parts.frame;
+        let screen = &parts.window.screen;
+        let untouched_word = i16::from_le_bytes([UNTOUCHED; 2]);
+        let untouched_button = Control {
+            kind: untouched_word,
+            id: untouched_word,
+            system_window: untouched_word,
+            area: Rect {
+                left: untouched_word,
+                top: untouched_word,
+                right: untouched_word,
+                bottom: untouched_word,
+            },
+            ..Control::default()
+        };
+        let button = controls
+            .get(button_address)
+            .copied()
+            .unwrap_or(untouched_button);
+        let mut bytes = Vec::new();
+        extend_with_prefs(&mut bytes, &game.prefs);
+        bytes.extend(frame.placement_window.to_le_bytes());
+        bytes.push(frame.saves_placement as u8);
+        bytes.push(frame.without_minimize_button as u8);
+        bytes.extend(frame.message_timer.to_le_bytes());
+        bytes.extend(frame.queued_messages.to_le_bytes());
+        bytes.extend(title);
+        bytes.extend(frame.tile_width.to_le_bytes());
+        bytes.extend(frame.tile_height.to_le_bytes());
+        extend_with_edges(&mut bytes, frame.rect);
+        let table = &parts.window.table.handlers;
+        bytes.push(u8::from(parts.window.game.relayout == COL_CHILD_DRAW_ALL));
+        bytes.push(u8::from(table[Event::Move as usize] == COL_CHILD_ON_MOVE));
+        bytes.push(u8::from(table[Event::Size as usize] == COL_CHILD_ON_SIZE));
+        bytes.push(u8::from(
+            parts.minimize_button.on_click == COL_CHILD_MIN_BUTTON,
+        ));
+        bytes.extend(screen.window.0.to_le_bytes());
+        bytes.extend(screen.style.to_le_bytes());
+        bytes.push(u8::from(screen.color_table == GAME_PALETTE_AT));
+        bytes.push(u8::from(
+            parts.window.dialog.first_control == button_address,
+        ));
+        bytes.extend(button.kind.to_le_bytes());
+        bytes.extend(button.id.to_le_bytes());
+        bytes.extend(button.system_window.to_le_bytes());
+        bytes.push(u8::from(
+            button.window == WindowRef(INITIALISED_SCREEN_AT.0 + 0x26),
+        ));
+        extend_with_edges(&mut bytes, button.area);
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// Each window, among them none, with and without a parent and a button that makes it
+/// small, with either byte that says there is none; placements kept and not, with either
+/// byte that says they are, for a window placed first, placed later and not placed;
+/// titles empty, long and short; styles that add nothing, a bit and every bit; ports and
+/// pictures of a few widths.
+///
+/// Left out: titles that do not fit the window's copy, where the original writes past it,
+/// and places whose frame passes 16 bits, which the oracle's wider `int` would not wrap.
+#[test]
+fn col_child_init_cwin_style_ncparent_matches_the_original() {
+    const WITHOUT_BUTTON_BYTES: [i8; 3] = [0, 1, -1];
+    const KEPT_BYTES: [i8; 3] = [0, 1, -1];
+    const PLACEMENTS: [(i16, [i16; PLACED_WINDOWS]); 3] =
+        [(0, [5, 1, 5]), (3, [1, 5, 1]), (3, [9, 9, 9])];
+    const STYLES: [i16; 3] = [0, 0x10, -1];
+    const PLACES: [ScreenBox; 2] = [
+        ScreenBox {
+            x: 10,
+            y: 20,
+            width: 300,
+            height: 200,
+        },
+        ScreenBox {
+            x: -1,
+            y: -1,
+            width: 0,
+            height: 0,
+        },
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for window in WINDOWS {
+        for has_parent in [false, true] {
+            for without_minimize_button in WITHOUT_BUTTON_BYTES {
+                for saves_placement in KEPT_BYTES {
+                    for (count, placed) in PLACEMENTS {
+                        variant += 1;
+                        let making = ChildMaking {
+                            window,
+                            main_window: 0x1060_7c00,
+                            parent_window: has_parent.then_some(cycled(&WINDOWS, variant + 1)),
+                            title: cycled(&TITLES, variant),
+                            placement_window: 5,
+                            place: cycled(&PLACES, variant),
+                            style: cycled(&STYLES, variant),
+                            saves_placement,
+                            without_minimize_button,
+                            port_width: cycled(&[0x5a5a, 0x150, 0], variant),
+                            count,
+                            placed,
+                            parent_size: cycled(&DESKTOPS, variant),
+                            picture: cycled(&[(16, 24), (0, 0)], variant),
+                            answer: cycled(&ANSWERS, variant),
+                        };
+                        making.extend_case(&mut oracle_input);
+                        ported_results.extend(making.ported_answer());
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original(
+        "ColChild_InitCWin_style_ncparent",
+        &oracle_input,
+        &ported_results,
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_InitCWin_style_ncparent")]
+fn a_child_title_past_its_copy_is_refused() {
+    let making = ChildMaking {
+        window: 0,
+        main_window: 0,
+        parent_window: None,
+        title: &[b'a'; CHILD_TITLE_BYTES],
+        placement_window: 5,
+        place: ScreenBox {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        },
+        style: 0,
+        saves_placement: 0,
+        without_minimize_button: 1,
+        port_width: 0,
+        count: 0,
+        placed: [0; PLACED_WINDOWS],
+        parent_size: Rect::default(),
+        picture: (0, 0),
+        answer: 0,
+    };
+    making.ported_answer();
 }
 
 /// Where the colony window's controls are, in the order the object holds them.
@@ -4559,12 +4890,39 @@ fn obj_forward_and_count_matches_the_original() {
 /// is kept.
 const INITIALISED_SCREEN_AT: WindowRef = WindowRef(0x1060_a4d4);
 
+/// What a routine that makes a window object's window is given besides the system.
+struct WindowBuilding<'a> {
+    screen: &'a mut Screen,
+    table: &'a mut EventTable,
+    making: &'a WindowMaking<'a>,
+    colors: &'a ColorTable,
+    owner: &'a Screen,
+}
+
+/// Matches `oracle/groups/window_system.c`: where the table of colours given is kept.
+const BUILDING_COLORS_AT: FarPointer = FarPointer(0x1060_5000);
+
 /// Each window, among them none, with styles, titles, places and palettes at the ends of
-/// what 16 bits hold and between, and windows made that are and are not none.
-#[test]
-fn screen_init_matches_the_original() {
-    const COLORS_AT: FarPointer = FarPointer(0x1060_5000);
+/// what 16 bits hold and between, windows made that are and are not none, and owners with
+/// and without a window.
+fn assert_window_building_matches(routine: &str, build: fn(&mut NotingSystem, WindowBuilding)) {
+    assert_window_building_reports(routine, build, Reported::Screen);
+}
+
+/// Which parts of the window object a routine that makes its window is checked on.
+#[derive(PartialEq)]
+enum Reported {
+    Screen,
+    ScreenAndEventTable,
+}
+
+fn assert_window_building_reports(
+    routine: &str,
+    build: fn(&mut NotingSystem, WindowBuilding),
+    reported: Reported,
+) {
     const OTHER_BYTES_CHANGED: i16 = 0;
+    const UNTOUCHED_HANDLER: Handler = Handler(0x5a5a_5a5a);
     const PLACES: [ScreenBox; 3] = [
         ScreenBox {
             x: 0,
@@ -4596,6 +4954,7 @@ fn screen_init_matches_the_original() {
                 let place = cycled(&PLACES, variant);
                 let palette = cycled(&[0u16, 0x0b21, 0xffff], variant + 1);
                 let window_made = cycled(&ANSWERS, variant + 2);
+                let owner_window = cycled(&WINDOWS, variant + 1);
                 let mut title_bytes = [0u8; TITLE_BYTES];
                 title_bytes[..title.len()].copy_from_slice(title);
                 oracle_input.extend(window.to_le_bytes());
@@ -4606,6 +4965,7 @@ fn screen_init_matches_the_original() {
                 }
                 oracle_input.extend(palette.to_le_bytes());
                 oracle_input.extend(window_made.to_le_bytes());
+                oracle_input.extend(owner_window.to_le_bytes());
 
                 let mut system = noting_system(window_made);
                 let mut screen = Screen {
@@ -4616,18 +4976,26 @@ fn screen_init_matches_the_original() {
                     unread_word: 0x5a5a,
                 };
                 let screen_before = screen;
-                let making = WindowMaking {
-                    title,
-                    style,
-                    place,
+                let owner = Screen {
+                    window: WindowRef(owner_window),
+                    ..screen_before
                 };
-                screen_init(
+                let mut table = EventTable {
+                    handlers: [UNTOUCHED_HANDLER; EVENT_COUNT],
+                };
+                build(
                     &mut system,
-                    &mut screen,
-                    INITIALISED_SCREEN_AT,
-                    &making,
-                    COLORS_AT,
-                    &ColorTable { palette },
+                    WindowBuilding {
+                        screen: &mut screen,
+                        table: &mut table,
+                        making: &WindowMaking {
+                            title,
+                            style,
+                            place,
+                        },
+                        colors: &ColorTable { palette },
+                        owner: &owner,
+                    },
                 );
                 assert_eq!(
                     screen,
@@ -4638,7 +5006,7 @@ fn screen_init_matches_the_original() {
                         ..screen_before
                     }
                 );
-                let table_kept = if screen.color_table == COLORS_AT {
+                let table_kept = if screen.color_table == BUILDING_COLORS_AT {
                     0
                 } else {
                     screen.color_table.0
@@ -4648,10 +5016,215 @@ fn screen_init_matches_the_original() {
                 ported_results.extend(table_kept.to_le_bytes());
                 ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
                 extend_with_calls(&mut ported_results, &system);
+                if reported == Reported::ScreenAndEventTable {
+                    let table_bytes_left = table
+                        .handlers
+                        .iter()
+                        .flat_map(|handler| handler.0.to_le_bytes())
+                        .filter(|byte| *byte != 0)
+                        .count() as i16;
+                    ported_results.extend(table_bytes_left.to_le_bytes());
+                    ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+                }
             }
         }
     }
-    assert_matches_original("Screen_Init", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn screen_init_matches_the_original() {
+    assert_window_building_matches("Screen_Init", |system, built| {
+        screen_init(
+            system,
+            built.screen,
+            INITIALISED_SCREEN_AT,
+            built.making,
+            BUILDING_COLORS_AT,
+            built.colors,
+        );
+    });
+}
+
+#[test]
+fn build_window_owned_matches_the_original() {
+    assert_window_building_matches("build_window_owned", |system, built| {
+        build_window_owned(
+            system,
+            built.screen,
+            INITIALISED_SCREEN_AT,
+            built.making,
+            BUILDING_COLORS_AT,
+            built.colors,
+            built.owner,
+        );
+    });
+}
+
+#[test]
+fn event_win_init_matches_the_original() {
+    assert_window_building_reports(
+        "EventWin_Init",
+        |system, built| {
+            event_win_init(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_1060_9e96_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_1060_9e96",
+        |system, built| {
+            build_window_1060_9e96(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+                built.owner,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_1060_983a_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_1060_983a",
+        |system, built| {
+            build_window_1060_983a(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_1060_98d7_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_1060_98d7",
+        |system, built| {
+            build_window_1060_98d7(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+                built.owner,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: the surface of the game window's drawing port.
+const GAME_WINDOW_SURFACE: WindowRef = WindowRef(0x0d0d_0002);
+
+/// Makes a game window's window with `make` over the screen and event table built, every
+/// other byte of the object untouched, and checks that only those two parts change.
+fn make_game_window(built: WindowBuilding, make: impl FnOnce(&mut GameWindowParts)) {
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+    let mut window = game_window_of_all_bytes(UNTOUCHED_BYTE);
+    window.port.window = GAME_WINDOW_SURFACE;
+    window.screen = *built.screen;
+    window.table = *built.table;
+    let before = window;
+    make(&mut window);
+    assert_eq!(
+        window,
+        GameWindowParts {
+            screen: window.screen,
+            table: window.table,
+            ..before
+        }
+    );
+    *built.screen = window.screen;
+    *built.table = window.table;
+}
+
+#[test]
+fn game_win_init_matches_the_original() {
+    assert_window_building_reports(
+        "GameWin_Init",
+        |system, built| {
+            let (making, colors, owner) = (built.making, built.colors, built.owner);
+            make_game_window(built, |window| {
+                game_win_init(
+                    system,
+                    window,
+                    INITIALISED_SCREEN_AT,
+                    making,
+                    BUILDING_COLORS_AT,
+                    colors,
+                    owner,
+                );
+            });
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_with_port_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_with_port",
+        |system, built| {
+            let (making, colors) = (built.making, built.colors);
+            make_game_window(built, |window| {
+                build_window_with_port(
+                    system,
+                    window,
+                    INITIALISED_SCREEN_AT,
+                    making,
+                    BUILDING_COLORS_AT,
+                    colors,
+                );
+            });
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_movie_window_1060_a56b_matches_the_original() {
+    assert_window_building_matches("build_movie_window_1060_a56b", |system, built| {
+        build_movie_window_1060_a56b(system, built.screen, INITIALISED_SCREEN_AT, built.making);
+    });
+}
+
+#[test]
+fn build_movie_window_1060_a5ef_matches_the_original() {
+    assert_window_building_matches("build_movie_window_1060_a5ef", |system, built| {
+        build_movie_window_1060_a5ef(
+            system,
+            built.screen,
+            INITIALISED_SCREEN_AT,
+            built.making,
+            built.owner,
+        );
+    });
 }
 
 /// Each window with palettes at the ends of what 16 bits hold and between.
@@ -10250,7 +10823,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 292] = [
+const THUNKS: [(&str, Thunk); 293] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10695,6 +11268,7 @@ const THUNKS: [(&str, Thunk); 292] = [
     ("label_remove_label", remove_colony_label),
     ("europe_remove_label", remove_europe_label),
     ("CloseBackdrop", close_desktop_backdrop),
+    ("OpenBackdrop", open_desktop_backdrop),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {
