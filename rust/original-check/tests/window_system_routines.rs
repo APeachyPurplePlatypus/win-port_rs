@@ -4980,7 +4980,7 @@ enum Reported {
 
 fn assert_window_building_reports(
     routine: &str,
-    build: fn(&mut NotingSystem, WindowBuilding),
+    build: impl Fn(&mut NotingSystem, WindowBuilding),
     reported: Reported,
 ) {
     const OTHER_BYTES_CHANGED: i16 = 0;
@@ -5219,25 +5219,29 @@ fn build_window_1060_98d7_matches_the_original() {
 /// Matches `oracle/groups/window_system.c`: the handle of the menu a window is given.
 const MADE_WINDOW_MENU: Menu = Menu { handle: 0x0e1e };
 
-#[test]
-fn init_and_set_1060_9e4d_matches_the_original() {
+/// What a routine that makes an event window object's window and gives it a menu is given
+/// besides the system.
+struct MenuMaking<'a, 'b> {
+    window: &'a mut EventWindowParts,
+    built: &'a WindowBuilding<'b>,
+}
+
+/// As `assert_window_building_reports` checks, for an event window object given a menu.
+fn assert_menu_making_matches(routine: &str, make: fn(&mut NotingSystem, MenuMaking)) {
     assert_window_building_reports(
-        "init_and_set_1060_9e4d",
+        routine,
         |system, built| {
             let mut window = EventWindowParts {
                 screen: *built.screen,
                 table: *built.table,
                 events: *built.events,
             };
-            init_and_set_1060_9e4d(
+            make(
                 system,
-                &mut window,
-                INITIALISED_SCREEN_AT,
-                built.making,
-                BUILDING_COLORS_AT,
-                built.colors,
-                FarPointer(MENU_OBJECT_MARK),
-                &MADE_WINDOW_MENU,
+                MenuMaking {
+                    window: &mut window,
+                    built: &built,
+                },
             );
             *built.screen = window.screen;
             *built.table = window.table;
@@ -5245,6 +5249,72 @@ fn init_and_set_1060_9e4d_matches_the_original() {
         },
         Reported::ScreenEventTableAndMenu,
     );
+}
+
+#[test]
+fn init_and_set_1060_9e4d_matches_the_original() {
+    assert_menu_making_matches("init_and_set_1060_9e4d", |system, made| {
+        init_and_set_1060_9e4d(
+            system,
+            made.window,
+            INITIALISED_SCREEN_AT,
+            made.built.making,
+            BUILDING_COLORS_AT,
+            made.built.colors,
+            FarPointer(MENU_OBJECT_MARK),
+            &MADE_WINDOW_MENU,
+        );
+    });
+}
+
+#[test]
+fn init_and_set_1060_988e_matches_the_original() {
+    assert_menu_making_matches("init_and_set_1060_988e", |system, made| {
+        init_and_set_1060_988e(
+            system,
+            made.window,
+            INITIALISED_SCREEN_AT,
+            made.built.making,
+            BUILDING_COLORS_AT,
+            made.built.colors,
+            FarPointer(MENU_OBJECT_MARK),
+            &MADE_WINDOW_MENU,
+        );
+    });
+}
+
+#[test]
+fn init_and_set_1060_9931_matches_the_original() {
+    assert_menu_making_matches("init_and_set_1060_9931", |system, made| {
+        init_and_set_1060_9931(
+            system,
+            made.window,
+            INITIALISED_SCREEN_AT,
+            made.built.making,
+            BUILDING_COLORS_AT,
+            made.built.colors,
+            made.built.owner,
+            FarPointer(MENU_OBJECT_MARK),
+            &MADE_WINDOW_MENU,
+        );
+    });
+}
+
+#[test]
+fn init_and_set_1060_9f01_matches_the_original() {
+    assert_menu_making_matches("init_and_set_1060_9f01", |system, made| {
+        init_and_set_1060_9f01(
+            system,
+            made.window,
+            INITIALISED_SCREEN_AT,
+            made.built.making,
+            BUILDING_COLORS_AT,
+            made.built.colors,
+            made.built.owner,
+            FarPointer(MENU_OBJECT_MARK),
+            &MADE_WINDOW_MENU,
+        );
+    });
 }
 
 /// Matches `oracle/groups/window_system.c`: the surface of the game window's drawing port.
@@ -5311,6 +5381,30 @@ fn init_and_set_1060_a11e_matches_the_original() {
                     making,
                     BUILDING_COLORS_AT,
                     colors,
+                    FarPointer(MENU_OBJECT_MARK),
+                    &MADE_WINDOW_MENU,
+                );
+            });
+        },
+        Reported::ScreenEventTableAndMenu,
+    );
+}
+
+#[test]
+fn init_and_set_1060_a1f6_matches_the_original() {
+    assert_window_building_reports(
+        "init_and_set_1060_a1f6",
+        |system, built| {
+            let (making, colors, owner) = (built.making, built.colors, built.owner);
+            make_game_window(built, |window| {
+                init_and_set_1060_a1f6(
+                    system,
+                    window,
+                    INITIALISED_SCREEN_AT,
+                    making,
+                    BUILDING_COLORS_AT,
+                    colors,
+                    owner,
                     FarPointer(MENU_OBJECT_MARK),
                     &MADE_WINDOW_MENU,
                 );

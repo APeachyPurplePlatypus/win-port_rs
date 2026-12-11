@@ -125,6 +125,103 @@ pub fn init_and_set_1060_9e4d(
     );
 }
 
+/// The original's `init_and_set_1060_988e`: as `build_window_1060_983a` does, then gives
+/// the window the menu kept at `menu_object`.
+#[allow(clippy::too_many_arguments)]
+pub fn init_and_set_1060_988e(
+    system: &mut impl WindowSystem,
+    window: &mut EventWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    menu_object: FarPointer,
+    menu: &Menu,
+) {
+    build_window_1060_983a(
+        system,
+        &mut window.screen,
+        &mut window.table,
+        object,
+        making,
+        colors_at,
+        colors,
+    );
+    eventwin_set_menu(
+        system,
+        &window.screen,
+        &mut window.events,
+        menu_object,
+        menu,
+    );
+}
+
+/// The original's `init_and_set_1060_9931`: as `build_window_1060_98d7` does, then gives
+/// the window the menu kept at `menu_object`.
+#[allow(clippy::too_many_arguments)]
+pub fn init_and_set_1060_9931(
+    system: &mut impl WindowSystem,
+    window: &mut EventWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    owner: &Screen,
+    menu_object: FarPointer,
+    menu: &Menu,
+) {
+    build_window_1060_98d7(
+        system,
+        &mut window.screen,
+        &mut window.table,
+        object,
+        making,
+        colors_at,
+        colors,
+        owner,
+    );
+    eventwin_set_menu(
+        system,
+        &window.screen,
+        &mut window.events,
+        menu_object,
+        menu,
+    );
+}
+
+/// The original's `init_and_set_1060_9f01`: as `build_window_1060_9e96` does, then gives
+/// the window the menu kept at `menu_object`.
+#[allow(clippy::too_many_arguments)]
+pub fn init_and_set_1060_9f01(
+    system: &mut impl WindowSystem,
+    window: &mut EventWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    owner: &Screen,
+    menu_object: FarPointer,
+    menu: &Menu,
+) {
+    build_window_1060_9e96(
+        system,
+        &mut window.screen,
+        &mut window.table,
+        object,
+        making,
+        colors_at,
+        colors,
+        owner,
+    );
+    eventwin_set_menu(
+        system,
+        &window.screen,
+        &mut window.events,
+        menu_object,
+        menu,
+    );
+}
+
 /// The original's `build_window_1060_9e96`: as `event_win_init` does, with the new window
 /// inside the window of the object `owner`.
 #[allow(clippy::too_many_arguments)]
@@ -223,6 +320,24 @@ pub fn build_window_with_port(
         colors,
     );
     give_port_to_window(host, window, object, making, colors_at);
+}
+
+/// The original's `init_and_set_1060_a1f6`: as `game_win_init` does, then gives the
+/// window the menu kept at `menu_object`.
+#[allow(clippy::too_many_arguments)]
+pub fn init_and_set_1060_a1f6(
+    host: &mut (impl WindowSystem + Drawing),
+    window: &mut GameWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    owner: &Screen,
+    menu_object: FarPointer,
+    menu: &Menu,
+) {
+    game_win_init(host, window, object, making, colors_at, colors, owner);
+    eventwin_set_menu(host, &window.screen, &mut window.events, menu_object, menu);
 }
 
 /// The original's `init_and_set_1060_a11e`: as `build_window_with_port` does, then gives
