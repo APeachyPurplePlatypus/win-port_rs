@@ -113,6 +113,7 @@ use colonization_rules::prefs_file::{
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
+use colonization_rules::screen_labels::{europe_remove_label, label_remove_label};
 use colonization_rules::screen_titles::{
     colony_win_draw_title, colony_window_draw_status, europe_redraw_status, europe_win_draw_title,
 };
@@ -143,7 +144,8 @@ use colonization_rules::window_object::{
     win_clamp_client_size, win_client_height_1048_e5aa, win_client_width_1048_e585,
     win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
     win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
-    win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu, ReportWindow,
+    win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu, ReportButtons,
+    ReportWindow,
 };
 use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
@@ -1459,6 +1461,129 @@ fn end_europe_window(system: &mut NotingSystem, objects: &mut Objects, given: &G
     europe_win_dtor(system, &mut controls, &mut window, &addresses);
     keep_game_window(objects, &window.child.window);
     first_control_among(window.child.window.dialog.first_control, &order)
+}
+
+/// Where a report window's controls are: the button that makes it small, the close button,
+/// and the buttons a report makes with `new`.
+const REPORT_MINIMIZE_BUTTON: FarPointer = FarPointer(MINIMIZE_BUTTON_ADDRESS);
+const REPORT_CLOSE_BUTTON: FarPointer = FarPointer(0x1060_4100);
+const REPORT_MADE_BUTTONS: ReportButtons = ReportButtons {
+    previous: FarPointer(0x1060_4200),
+    next: FarPointer(0x1060_4300),
+    extra: FarPointer(0x1060_4400),
+};
+
+/// A report window to let go of, whose made buttons are those whose bit, counted from the
+/// lowest for the first, is set in the objects' handle, with the order of its controls.
+fn report_window_to_end(
+    objects: &Objects,
+    given: &Given,
+) -> (ReportWindowParts, Controls, Vec<FarPointer>) {
+    let handle = objects.button.system_window;
+    let made_or_none = |place: u32, address: FarPointer| {
+        if handle & (1 << place) != 0 {
+            address
+        } else {
+            FarPointer::NONE
+        }
+    };
+    let made_buttons = ReportButtons {
+        previous: made_or_none(0, REPORT_MADE_BUTTONS.previous),
+        next: made_or_none(1, REPORT_MADE_BUTTONS.next),
+        extra: made_or_none(2, REPORT_MADE_BUTTONS.extra),
+    };
+    let order: Vec<FarPointer> = [REPORT_MINIMIZE_BUTTON, REPORT_CLOSE_BUTTON]
+        .into_iter()
+        .chain(made_buttons.in_order())
+        .filter(|address| *address != FarPointer::NONE)
+        .collect();
+    let (child, controls) = child_window_with_controls_to_end(objects, given, &order);
+    let window = ReportWindowParts {
+        child,
+        close_button: image_button_to_end(),
+        report: ReportWindow {
+            made_buttons,
+            ..ReportWindow::default()
+        },
+    };
+    (window, controls, order)
+}
+
+fn end_report_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let (mut window, mut controls, order) = report_window_to_end(objects, given);
+    report_win_dtor(
+        system,
+        &mut controls,
+        &mut window,
+        REPORT_MINIMIZE_BUTTON,
+        REPORT_CLOSE_BUTTON,
+    );
+    keep_game_window(objects, &window.child.window);
+    first_control_among(window.child.window.dialog.first_control, &order)
+}
+
+/// Matches `oracle/groups/window_system.c`: the report a closed report window showed, and
+/// the mark of the window whose modal loop runs.
+const REPORT_SHOWN: i16 = 4;
+const MODAL_WINDOW_MARK: u32 = 0x1060_7700;
+
+/// A report window as [`report_window_to_end`] makes it, showing a report, whose modal loop
+/// runs, and which runs as a modal window when the long number's low byte is not nought.
+fn close_report_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let (mut window, mut controls, order) = report_window_to_end(objects, given);
+    window.report.is_modal = given.long_number as u8;
+    window.report.kind = REPORT_SHOWN;
+    window.child.window.events.running = 1;
+    let mut game = Game::blank();
+    game.modal_window = WindowRef(MODAL_WINDOW_MARK);
+    report_win_done(&mut game, system, &mut controls, &mut window);
+    keep_game_window(objects, &window.child.window);
+    let still_running = u32::from(window.child.window.events.running != 0);
+    let still_made: u32 = (window.report.made_buttons.in_order().iter())
+        .enumerate()
+        .filter(|(_, button)| **button != FarPointer::NONE)
+        .map(|(place, _)| 2 << place)
+        .sum();
+    let first = first_control_among(window.child.window.dialog.first_control, &order).result;
+    Outcome {
+        result: (game.modal_window.0 + still_running + still_made) as i32,
+        pair: (first as i16, window.report.kind),
+    }
+}
+
+/// A screen's label as the oracle makes it: a copy of the objects' game window when the
+/// first number given is not nought, and none otherwise.
+fn label_made_as_given(objects: &Objects, given: &Given) -> Option<GameWindowParts> {
+    (given.numbers[0] != 0).then(|| game_window_of(objects))
+}
+
+/// What is named last in the high word, over whether a label is still there.
+fn label_answer(named_last: i16, label: &Option<GameWindowParts>) -> i32 {
+    ((u32::from(named_last as u16) << 16) | u32::from(label.is_some())) as i32
+}
+
+fn remove_colony_label(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let mut game = Game::blank();
+    game.colony_label = label_made_as_given(objects, given);
+    game.labelled_building = given.numbers[1];
+    game.labelled_goods = given.numbers[2];
+    game.labelled_cell = given.long_number as i16;
+    label_remove_label(&mut game, system);
+    Outcome {
+        result: label_answer(game.labelled_cell, &game.colony_label),
+        pair: (game.labelled_building, game.labelled_goods),
+    }
+}
+
+fn remove_europe_label(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let mut game = Game::blank();
+    game.europe_label = label_made_as_given(objects, given);
+    game.europe_labelled = given.numbers[1];
+    europe_remove_label(&mut game, system);
+    Outcome {
+        result: label_answer(0, &game.europe_label),
+        pair: (game.europe_labelled, 0),
+    }
 }
 
 /// Where the colony window's controls are, in the order the object holds them.
@@ -9684,7 +9809,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 280] = [
+const THUNKS: [(&str, Thunk); 284] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10071,6 +10196,10 @@ const THUNKS: [(&str, Thunk); 280] = [
     ("ColonyWin_dtor", end_colony_window),
     ("CDControlWin_dtor", end_music_panel),
     ("PediaWin_dtor", end_pedia_window),
+    ("ReportWin_dtor", end_report_window),
+    ("ReportWin_Done", close_report_window),
+    ("label_remove_label", remove_colony_label),
+    ("europe_remove_label", remove_europe_label),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {
@@ -15122,6 +15251,7 @@ fn report_win_ctor_matches_the_original() {
         let mut window = ReportWindowParts {
             child,
             close_button: filled_image_button(byte),
+            report: ReportWindow::default(),
         };
         report_win_ctor(&mut window, &mut minimize_control, &mut close_control);
         ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));

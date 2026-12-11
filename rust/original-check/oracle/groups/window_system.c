@@ -7426,6 +7426,146 @@ CHILD_WINDOW_MAKING_RUNNER(ReportWin_ctor, report_window_object, make_report_win
                            REPORT_WINDOW_CLOSE_BUTTON, sizeof(SImageButton),
                            write_report_window_parts)
 
+/* ReportWin_dtor: as EuropeWin_dtor, for a report window, whose controls in the order the
+ * object holds them are the button that makes it small, its close button, and those of the
+ * three buttons a report makes with `new` whose bit, counted from the lowest for the first,
+ * is set in the handle given; the others are null.
+ *
+ * ReportWin_Done: as ReportWin_dtor, for closing a report that shows a report, whose modal
+ * loop runs, that runs as a modal window when the long number given's low byte is not
+ * nought, and while the window whose modal loop runs is marked. The answer's number is
+ * that window's mark afterwards, plus one when the report's loop still runs, plus two, four
+ * and eight for each of its made buttons still pointed to; its pair is which control is
+ * first afterwards, as for ReportWin_dtor, and the report shown afterwards. */
+#define REPORT_MADE_BUTTONS 3
+#define REPORT_WINDOW_CONTROLS (2 + REPORT_MADE_BUTTONS)
+#define REPORT_SHOWN 4
+#define MODAL_WINDOW_MARK 0x10607700
+extern void unmake_report_window(void *window) __asm__("_ZN9ReportWinD1Ev");
+extern void ReportWin_Done(ReportWin *w);
+
+static ReportWin *const report_window = (ReportWin *)report_window_object;
+
+static void **report_made_button(int place)
+{
+    void **made[REPORT_MADE_BUTTONS] = {
+        &report_window->prev, &report_window->next, &report_window->extra_btn
+    };
+    return made[place];
+}
+
+/* Sets the report window to be let go of as above, and gives how many controls it has. */
+static int set_report_window_to_end(DlgControl **controls)
+{
+    ColChild *child = (ColChild *)report_window_object;
+    SImageButton *close_button =
+        (SImageButton *)(report_window_object + REPORT_WINDOW_CLOSE_BUTTON);
+    SButton *button;
+    int count = 2;
+    int place;
+
+    set_child_window_to_end(child, sizeof report_window_object);
+    controls[0] = (DlgControl *)child->btn;
+    controls[1] = (DlgControl *)close_button;
+    for (place = 0; place < REPORT_MADE_BUTTONS; place++) {
+        if ((given.handle & (1 << place)) == 0)
+            continue;
+        button = __builtin_malloc(sizeof *button);
+        __builtin_memset(button, 0, sizeof *button);
+        *report_made_button(place) = button;
+        controls[count++] = (DlgControl *)button;
+    }
+    link_controls_to_end(controls, count);
+    give_image_button_picture_surfaces(close_button);
+    return count;
+}
+
+static void run_ReportWin_dtor_cases(void)
+{
+    DlgControl *controls[REPORT_WINDOW_CONTROLS];
+    int count;
+
+    while (read_system_case()) {
+        count = set_report_window_to_end(controls);
+        unmake_report_window(report_window_object);
+        write_system_answer(
+            first_control_ended((ColChild *)report_window_object, controls, count));
+    }
+}
+
+static void run_ReportWin_Done_cases(void)
+{
+    ColChild *child = (ColChild *)report_window_object;
+    DialogWin *dialog = (DialogWin *)((GameWin *)child->gamewin)->dialog;
+    DlgControl *controls[REPORT_WINDOW_CONTROLS];
+    far_ref marks;
+    int count;
+    int place;
+
+    while (read_system_case()) {
+        count = set_report_window_to_end(controls);
+        report_window->modal = (unsigned char)given.long_number;
+        report_window->kind = REPORT_SHOWN;
+        dialog->running = 1;
+        g_modal_win = (EventWin *)MODAL_WINDOW_MARK;
+        ReportWin_Done(report_window);
+        marks = (far_ref)g_modal_win + (dialog->running != 0);
+        for (place = 0; place < REPORT_MADE_BUTTONS; place++)
+            if (*report_made_button(place) != 0)
+                marks += 2 << place;
+        write_system_answer_with_pair(marks, first_control_ended(child, controls, count),
+                                      report_window->kind);
+    }
+}
+
+/* label_remove_label, europe_remove_label: as a system case, on the colony screen's and the
+ * Europe screen's label, which is a copy of the game window above made with `new` when the
+ * first number given is not nought and none otherwise. The colony screen's label names the
+ * second and third numbers given and the long number's low word, the Europe screen's the
+ * second number. The answer's number is the high word of what is named last afterwards over
+ * whether a label is still pointed to, and its pair what is named first afterwards. */
+extern void label_remove_label(void);
+extern void europe_remove_label(void);
+
+static GameWin *label_made_as_given(void)
+{
+    GameWin *label;
+
+    if (given.numbers[0] == 0)
+        return 0;
+    label = __builtin_malloc(sizeof *label);
+    *label = game_window;
+    return label;
+}
+
+static long label_answer(i16 named_last, const GameWin *label)
+{
+    return ((long)(unsigned short)named_last << 16) | (label != 0);
+}
+
+static void run_label_remove_label_cases(void)
+{
+    while (read_system_case()) {
+        g_colony_popup = label_made_as_given();
+        g_labelled_building = given.numbers[1];
+        g_labelled_goods = given.numbers[2];
+        g_labelled_cell = (i16)given.long_number;
+        label_remove_label();
+        write_system_answer_with_pair(label_answer(g_labelled_cell, g_colony_popup),
+                                      g_labelled_building, g_labelled_goods);
+    }
+}
+
+static void run_europe_remove_label_cases(void)
+{
+    while (read_system_case()) {
+        g_europe_popup = label_made_as_given();
+        g_europe_popup_id = given.numbers[1];
+        europe_remove_label();
+        write_system_answer_with_pair(label_answer(0, g_europe_popup), g_europe_popup_id, 0);
+    }
+}
+
 /* LogWindow_ctor, LogWindow_dtor: making and letting go of the sink for warnings, every
  * byte of which held the same byte before.
  * case:   that byte
@@ -8139,6 +8279,10 @@ const struct oracle_runner window_system_runners[] = {
     { "LogWindow_ctor", run_LogWindow_ctor_cases },
     { "LogWindow_dtor", run_LogWindow_dtor_cases },
     { "ReportWin_ctor", run_ReportWin_ctor_cases },
+    { "ReportWin_dtor", run_ReportWin_dtor_cases },
+    { "ReportWin_Done", run_ReportWin_Done_cases },
+    { "label_remove_label", run_label_remove_label_cases },
+    { "europe_remove_label", run_europe_remove_label_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
     { "PediaWin_dtor", run_PediaWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },

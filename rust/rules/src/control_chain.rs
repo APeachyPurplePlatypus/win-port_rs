@@ -22,6 +22,11 @@ impl Controls {
         self.by_address.insert(address.0, control);
     }
 
+    /// Forgets the control at `address`, as freeing a control made with `new` does.
+    pub fn let_go_of(&mut self, address: FarPointer) {
+        self.by_address.remove(&address.0);
+    }
+
     /// The control at `address`, if one is kept there.
     pub fn get(&self, address: FarPointer) -> Option<&Control> {
         self.by_address.get(&address.0)

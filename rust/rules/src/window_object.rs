@@ -78,8 +78,29 @@ pub struct ReportWindow {
     pub kind: i16,
     /// The page of a report that runs over more than one.
     pub page: i16,
+    /// Not nought while the report runs as a modal window.
+    pub is_modal: u8,
     pub previous: Button,
     pub next: Button,
+    pub made_buttons: ReportButtons,
+}
+
+/// What a report window shows when it shows no report.
+pub const NO_REPORT: i16 = -1;
+
+/// Where the buttons a report made with `new` are, nought for one it has not made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReportButtons {
+    pub previous: FarPointer,
+    pub next: FarPointer,
+    pub extra: FarPointer,
+}
+
+impl ReportButtons {
+    /// The buttons in the order the report holds them.
+    pub fn in_order(&self) -> [FarPointer; 3] {
+        [self.previous, self.next, self.extra]
+    }
 }
 
 /// The original's `get_ctable_1010_ee6f`: the colours a window object draws with.

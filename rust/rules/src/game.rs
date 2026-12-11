@@ -64,6 +64,7 @@ use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
+use crate::window_making::GameWindowParts;
 use crate::window_object::Cursor;
 use crate::window_placement::GamePrefs;
 use crate::window_ref::{EventWindow, Screen, WindowRef};
@@ -388,6 +389,19 @@ pub struct Game {
     pub modal_window: WindowRef,
     pub popup_parent: WindowRef,
     pub backdrop_window: WindowRef,
+    /// The window that names what the mouse points at on the colony screen, made with `new`
+    /// while it shows.
+    pub colony_label: Option<GameWindowParts>,
+    /// The building, the kind of goods and the square the colony screen's label names, -1
+    /// for none.
+    pub labelled_building: i16,
+    pub labelled_goods: i16,
+    pub labelled_cell: i16,
+    /// The window that names what the mouse points at on the Europe screen, made with `new`
+    /// while it shows.
+    pub europe_label: Option<GameWindowParts>,
+    /// What the Europe screen's label names, -1 for nothing.
+    pub europe_labelled: i16,
     pub map_window_message: OwnMessage,
     pub colony_window_message: OwnMessage,
     /// The number of the stored text for each word of the colony screen's messages.
@@ -646,6 +660,12 @@ impl Game {
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
             backdrop_window: WindowRef::NONE,
+            colony_label: None,
+            labelled_building: 0,
+            labelled_goods: 0,
+            labelled_cell: 0,
+            europe_label: None,
+            europe_labelled: 0,
             map_window_message: OwnMessage::BLANK,
             colony_window_message: OwnMessage::BLANK,
             colony_message_words: [0; COLONY_MESSAGE_WORD_COUNT],

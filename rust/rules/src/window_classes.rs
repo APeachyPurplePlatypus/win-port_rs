@@ -6,7 +6,7 @@ use crate::control::{Button, Control, ImageButton, ScrollBar};
 use crate::control_chain::Controls;
 use crate::control_copies::{
     sbutton_ctor_1030_edda, sbutton_ctor_1048_ea17, sbutton_dtor_1030_ee2d, sbutton_dtor_1048_eaee,
-    simage_button_ctor_1048_e9a9, simage_button_dtor_1048_ea6a,
+    sbutton_dtor_1058_bbb9, simage_button_ctor_1048_e9a9, simage_button_dtor_1048_ea6a,
 };
 use crate::control_making::{
     sbutton_ctor_1008_e799, simage_button_ctor_1008_e6e9, sregion_ctor_1008_e757, sscroll_bar_ctor,
@@ -33,8 +33,11 @@ use crate::window_making_copies::{
     game_win_ctor_1038_89a6, game_win_ctor_1060_69df, game_win_dtor_1030_ee89,
     game_win_dtor_1050_8044,
 };
-use crate::window_object::{ChildWindow, Menu};
-use crate::window_ref::{EventWindow, Screen};
+use crate::window_object::{
+    ChildWindow, DialogWindow, Menu, ReportButtons, ReportWindow, NO_REPORT,
+};
+use crate::window_ref::{event_win_end_modal, EventWindow, Screen};
+use crate::window_release::win_release_1058_bca9;
 
 /// The original's `DebugWin_ctor`: a window object for the debugging window, which has
 /// nothing besides a game window's parts.
@@ -547,12 +550,13 @@ pub fn cdcontrol_win_dtor(
     col_child_dtor_1048_eb4a(host, controls, &mut window.child, addresses.minimize);
 }
 
-/// The parts of a report window's object: a child window's and its image button that closes
-/// the report.
+/// The parts of a report window's object: a child window's, its image button that closes
+/// the report, and the report's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReportWindowParts {
     pub child: ChildWindowParts,
     pub close_button: ImageButton,
+    pub report: ReportWindow,
 }
 
 /// The original's `ReportWin_ctor`: a child window object for a report.
@@ -563,6 +567,78 @@ pub fn report_win_ctor(
 ) {
     col_child_ctor_1008_e67b(&mut window.child, minimize_control);
     simage_button_ctor_1008_e6e9(close_control, &mut window.close_button);
+}
+
+/// The original's `ReportWin_dtor`: deletes the buttons the report made, then lets go of its
+/// close button and of the child window.
+pub fn report_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ReportWindowParts,
+    minimize_control: FarPointer,
+    close_control: FarPointer,
+) {
+    let dialog = &mut window.child.window.dialog;
+    delete_made_buttons(
+        host,
+        controls,
+        dialog,
+        &window.report.made_buttons,
+        sbutton_dtor_1008_e9d0,
+    );
+    simage_button_dtor_1008_e8ee(
+        host,
+        controls,
+        dialog,
+        close_control,
+        &mut window.close_button,
+    );
+    col_child_dtor_1008_e972(host, controls, &mut window.child, minimize_control);
+}
+
+/// The original's `ReportWin_Done`: closes a report: ends its modal loop if it runs as a
+/// modal window and has the system dispose of its window otherwise, marks it as showing no
+/// report, and deletes the buttons it made.
+pub fn report_win_done(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ReportWindowParts,
+) {
+    let parts = &mut window.child.window;
+    let report = &mut window.report;
+    if report.is_modal != 0 {
+        event_win_end_modal(game, &mut parts.events);
+    }
+    report.kind = NO_REPORT;
+    if report.is_modal == 0 {
+        win_release_1058_bca9(host, &mut parts.port, &mut parts.screen);
+    }
+    delete_made_buttons(
+        host,
+        controls,
+        &mut parts.dialog,
+        &report.made_buttons,
+        sbutton_dtor_1058_bbb9,
+    );
+    report.made_buttons = ReportButtons::default();
+}
+
+/// Lets go of each button a report made with `new`, in the order the report holds them,
+/// with the given copy of the button's destructor, and frees it.
+fn delete_made_buttons<System: WindowSystem>(
+    system: &mut System,
+    controls: &mut Controls,
+    window: &mut DialogWindow,
+    made_buttons: &ReportButtons,
+    end_button: fn(&mut System, &mut Controls, &mut DialogWindow, FarPointer),
+) {
+    for button in made_buttons.in_order() {
+        if button != FarPointer::NONE {
+            end_button(system, controls, window, button);
+            controls.let_go_of(button);
+        }
+    }
 }
 
 /// The game's sink for warnings: an object of one word that nothing reads or writes.
