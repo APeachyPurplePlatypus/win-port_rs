@@ -107,6 +107,40 @@ pub fn build_window_1060_9e96(
     hand_messages_to_object(system, screen, table, object);
 }
 
+/// The original's `build_window_1060_983a`: as `event_win_init` does, then has the window's
+/// messages pass through the handler of a dialog's messages.
+pub fn build_window_1060_983a(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    table: &mut EventTable,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+) {
+    event_win_init(system, screen, table, object, making, colors_at, colors);
+    system.subclass_dialog(get_win_1060_ab6e(screen), object);
+}
+
+/// The original's `build_window_1060_98d7`: as `build_window_1060_9e96` does, then has the
+/// window's messages pass through the handler of a dialog's messages.
+#[allow(clippy::too_many_arguments)]
+pub fn build_window_1060_98d7(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    table: &mut EventTable,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    owner: &Screen,
+) {
+    build_window_1060_9e96(
+        system, screen, table, object, making, colors_at, colors, owner,
+    );
+    system.subclass_dialog(get_win_1060_ab6e(screen), object);
+}
+
 fn hand_messages_to_object(
     system: &mut impl WindowSystem,
     screen: &Screen,

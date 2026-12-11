@@ -92,6 +92,9 @@ pub trait WindowSystem {
     /// Has a window's messages pass through the game's own handler of a window object's
     /// messages, to the window object the original keeps at `object`.
     fn subclass_window(&mut self, window: WindowRef, object: WindowRef);
+    /// Has a window's messages pass through the game's own handler of a dialog's messages,
+    /// to the window object the original keeps at `object`.
+    fn subclass_dialog(&mut self, window: WindowRef, object: WindowRef);
     fn set_window_icon(&mut self, window: WindowRef, icon: i16);
     /// Sets how much of the top of a window the mouse drags it by.
     fn set_drag_height(&mut self, window: WindowRef, drag_height: i16);

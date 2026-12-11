@@ -159,6 +159,7 @@ enum system_call {
     CREATE_FILM_WINDOW,
     SUBCLASS_WINDOW,
     HIDE_MENU_BAR,
+    SUBCLASS_DIALOG,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -684,6 +685,11 @@ __attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
 __attribute__((weak)) void subclass_control_1070_67dd(void *object, MSWin *window)
 {
     note_call(SUBCLASS_WINDOW, window)->long_number = where_object_is(object);
+}
+
+__attribute__((weak)) void subclass_control_1070_8f26(void *object, MSWin *window)
+{
+    note_call(SUBCLASS_DIALOG, window)->long_number = where_object_is(object);
 }
 
 __attribute__((weak)) void win_set_icon_1078_2832(MSWin *window, int icon)
@@ -2313,6 +2319,8 @@ static void write_event_window_answer(void)
 
 EVENT_WINDOW_MAKING_RUNNER(EventWin_Init)
 EVENT_WINDOW_MAKING_RUNNER(build_window_1060_9e96, , &init_owner)
+EVENT_WINDOW_MAKING_RUNNER(build_window_1060_983a)
+EVENT_WINDOW_MAKING_RUNNER(build_window_1060_98d7, , &init_owner)
 
 /* case:   the window object's window and where its table of colours is afterwards
  *         (32-bit each); the handle of the palette of those colours (16-bit)
@@ -10030,6 +10038,8 @@ const struct oracle_runner window_system_runners[] = {
     { "build_movie_window_1060_a5ef", run_build_movie_window_1060_a5ef_cases },
     { "EventWin_Init", run_EventWin_Init_cases },
     { "build_window_1060_9e96", run_build_window_1060_9e96_cases },
+    { "build_window_1060_983a", run_build_window_1060_983a_cases },
+    { "build_window_1060_98d7", run_build_window_1060_98d7_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
     { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },

@@ -332,6 +332,7 @@ enum SystemCall {
     CreateFilmWindow,
     SubclassWindow,
     HideMenuBar,
+    SubclassDialog,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -692,6 +693,10 @@ impl WindowSystem for NotingSystem {
 
     fn subclass_window(&mut self, window: WindowRef, object: WindowRef) {
         self.note(SystemCall::SubclassWindow, window).long_number = object.0;
+    }
+
+    fn subclass_dialog(&mut self, window: WindowRef, object: WindowRef) {
+        self.note(SystemCall::SubclassDialog, window).long_number = object.0;
     }
 
     fn set_window_icon(&mut self, window: WindowRef, icon: i16) {
@@ -4805,6 +4810,45 @@ fn build_window_1060_9e96_matches_the_original() {
         "build_window_1060_9e96",
         |system, built| {
             build_window_1060_9e96(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+                built.owner,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_1060_983a_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_1060_983a",
+        |system, built| {
+            build_window_1060_983a(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_1060_98d7_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_1060_98d7",
+        |system, built| {
+            build_window_1060_98d7(
                 system,
                 built.screen,
                 built.table,

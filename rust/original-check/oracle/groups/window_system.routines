@@ -301,6 +301,8 @@ build_movie_window_1060_a56b
 build_movie_window_1060_a5ef
 EventWin_Init
 build_window_1060_9e96
+build_window_1060_983a
+build_window_1060_98d7
 sprite_extract_from_sheet
 scrollbar_init
 sregion_init_1010_e8bc
