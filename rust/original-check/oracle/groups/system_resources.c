@@ -388,6 +388,114 @@ static void run_text_open_cases(void)
     }
 }
 
+/* load_string_resource and load_string
+ * case:   the list's number and the string's (16-bit each); the resource the system finds,
+ *         nought for none (32-bit); the list's STRING_LIST_BYTES bytes, which holding the
+ *         resource in place gives
+ * answer: the STRING_BYTES bytes the string is put in, every one UNTOUCHED_STRING_BYTE
+ *         before, though load_string clears the first; the calls logged; the call noted */
+#define STRING_LIST_BYTES 64
+#define STRING_BYTES 256
+#define UNTOUCHED_STRING_BYTE 0x5a
+
+extern void load_string_resource(unsigned char *string, int list, int index);
+extern char *load_string(int list, int index);
+
+static struct {
+    i16 list;
+    i16 index;
+    unsigned int found;
+    unsigned char list_bytes[STRING_LIST_BYTES];
+} __attribute__((packed)) string_given;
+
+static int read_string_case(unsigned char *string)
+{
+    if (!read_exactly(&string_given, sizeof string_given))
+        return 0;
+    __builtin_memset(&call_log, 0, sizeof call_log);
+    __builtin_memset(&noted, 0, sizeof noted);
+    __builtin_memcpy(g_restype_strn, "STRN", sizeof g_restype_strn);
+    system_answer = string_given.found;
+    lock_answer_differs = 1;
+    lock_answer = (unsigned int)string_given.list_bytes;
+    __builtin_memset(string, UNTOUCHED_STRING_BYTE, STRING_BYTES);
+    return 1;
+}
+
+static void write_string_answer(const unsigned char *string)
+{
+    lock_answer_differs = 0;
+    write_exactly(string, STRING_BYTES);
+    write_exactly(&call_log, sizeof call_log);
+    write_exactly(&noted, sizeof noted);
+}
+
+static void run_load_string_resource_cases(void)
+{
+    static unsigned char string[STRING_BYTES];
+
+    while (read_string_case(string)) {
+        load_string_resource(string, string_given.list, string_given.index);
+        write_string_answer(string);
+    }
+}
+
+static void run_load_string_cases(void)
+{
+    while (read_string_case((unsigned char *)g_strbuf)) {
+        load_string(string_given.list, string_given.index);
+        write_string_answer((unsigned char *)g_strbuf);
+    }
+}
+
+/* copy_text_resource
+ * case:   the name in LOGGED_NAME_BYTES bytes ended by a zero byte; the resource the system
+ *         finds, nought for none (32-bit); how many bytes to copy (16-bit); the text's
+ *         RESOURCE_TEXT_BYTES bytes, which holding the resource in place gives
+ * answer: what the routine gives (16-bit); the RESOURCE_TEXT_BYTES bytes copied into,
+ *         every one UNTOUCHED_STRING_BYTE before; the calls logged; the call noted */
+extern int copy_text_resource(char *name, char *into, int count);
+
+/* The routine copies the name into bytes of its own as far as its zero byte, and the
+ * system's stand-in notes more of them: what lies past the zero byte is the routine's
+ * stack, which is set to nought here. */
+static void clear_the_noted_name_past_its_end(void)
+{
+    int position = 0;
+
+    while (position < NAME_BYTES && noted.name[position] != 0)
+        position++;
+    for (; position < NAME_BYTES; position++)
+        noted.name[position] = 0;
+}
+
+static void run_copy_text_resource_cases(void)
+{
+    struct {
+        char name[LOGGED_NAME_BYTES];
+        unsigned int found;
+        i16 count;
+        char text[RESOURCE_TEXT_BYTES];
+    } __attribute__((packed)) copy_given;
+    static char into[RESOURCE_TEXT_BYTES];
+
+    while (read_exactly(&copy_given, sizeof copy_given)) {
+        __builtin_memset(&call_log, 0, sizeof call_log);
+        __builtin_memset(&noted, 0, sizeof noted);
+        __builtin_memcpy(g_restype_text_copy, "TEXT", sizeof g_restype_text_copy);
+        system_answer = copy_given.found;
+        lock_answer_differs = 1;
+        lock_answer = (unsigned int)copy_given.text;
+        __builtin_memset(into, UNTOUCHED_STRING_BYTE, sizeof into);
+        write_i16(copy_text_resource(copy_given.name, into, copy_given.count));
+        lock_answer_differs = 0;
+        clear_the_noted_name_past_its_end();
+        write_exactly(into, sizeof into);
+        write_exactly(&call_log, sizeof call_log);
+        write_exactly(&noted, sizeof noted);
+    }
+}
+
 #define NAME_SLOTS_BYTES (7 * 80)
 #define GREAT_NAME_BYTES 24
 
@@ -599,6 +707,9 @@ const struct oracle_runner system_resources_runners[] = {
     { "text_search", run_text_search_cases },
     { "great", run_great_cases },
     { "text_open", run_text_open_cases },
+    { "load_string_resource", run_load_string_resource_cases },
+    { "load_string", run_load_string_cases },
+    { "copy_text_resource", run_copy_text_resource_cases },
     { "ResourceFile_ctor_1008_cf5a", run_ResourceFile_ctor_1008_cf5a_cases },
     { "ResourceFile_dtor_1008_cfa3", run_ResourceFile_dtor_1008_cfa3_cases },
     /* Each module's copy: the C port links one, compiled from the same source as every

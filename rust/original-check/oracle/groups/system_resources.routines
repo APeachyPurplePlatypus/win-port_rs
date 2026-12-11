@@ -18,3 +18,6 @@ MSReleaseResource_1040_a9d8
 MSReleaseResource_1050_8e1e
 get_colony_name
 load_popup_labels
+load_string_resource
+load_string
+copy_text_resource

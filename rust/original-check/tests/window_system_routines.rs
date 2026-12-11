@@ -56,7 +56,9 @@ use colonization_rules::game::{Game, GAME_HEADER_BYTES};
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
-use colonization_rules::hall_of_fame::{hall_of_fame, FameEntry, FAME_ENTRY_BYTES};
+use colonization_rules::hall_of_fame::{
+    hall_of_fame, hall_of_fame_with_entry, show_hall_of_fame, FameEntry, FAME_ENTRY_BYTES,
+};
 use colonization_rules::heap::{held_place_bytes, Heap, HELD_PLACE_BYTES};
 use colonization_rules::hidden_terrain::map_win_reveal_hidden_terrain;
 use colonization_rules::host::{
@@ -19221,7 +19223,7 @@ impl FameShowing {
         game
     }
 
-    fn ported_answer(&self) -> Vec<u8> {
+    fn ported_answer(&self, show_fame: ShowFame) -> Vec<u8> {
         let mut game = self.game();
         let mut system = noting_system(self.answer);
         system.desktop = Rect::default();
@@ -19236,7 +19238,7 @@ impl FameShowing {
             }),
             ..NotedFileCalls::default()
         };
-        hall_of_fame(
+        show_fame(
             &mut game,
             &mut system,
             &Controls::default(),
@@ -19262,8 +19264,9 @@ impl FameShowing {
 /// to be shown, with `show` both one and below nought. The table is never shown over a
 /// backdrop that is not open, where the original reads through a null pointer; and no
 /// game in it is of a tribe, as only a European power's games are put there.
-#[test]
-fn hall_of_fame_matches_the_original() {
+type ShowFame = fn(&mut Game, &mut NotingSystem, &Controls, Option<&FameEntry>, i8);
+
+fn assert_fame_shown_as_the_original(routine: &str, show_fame: ShowFame) {
     const FILE_ANSWERS: [i32; 5] = [1, 0x101, 2, 0, 0x100];
     const OWNERS: [(i8, bool); 4] = [(0, false), (0, true), (1, true), (-1, true)];
     let files = fame_files();
@@ -19290,10 +19293,34 @@ fn hall_of_fame_matches_the_original() {
                         answer: cycled(&[1, 2, 3], variant),
                     };
                     showing.extend_case(&mut oracle_input);
-                    ported_results.extend(showing.ported_answer());
+                    ported_results.extend(showing.ported_answer(show_fame));
                 }
             }
         }
     }
-    assert_matches_original("HallOfFame", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn hall_of_fame_matches_the_original() {
+    assert_fame_shown_as_the_original("HallOfFame", hall_of_fame);
+}
+
+/// The cases of `HallOfFame`, of which the routine is given nothing.
+#[test]
+fn show_hall_of_fame_matches_the_original() {
+    assert_fame_shown_as_the_original("ShowHallOfFame", |game, system, controls, _, _| {
+        show_hall_of_fame(game, system, controls);
+    });
+}
+
+/// The cases of `HallOfFame`, of which the routine is given only the entry.
+#[test]
+fn hall_of_fame_with_entry_matches_the_original() {
+    assert_fame_shown_as_the_original(
+        "hall_of_fame_with_entry",
+        |game, system, controls, entry, _| {
+            hall_of_fame_with_entry(game, system, controls, entry);
+        },
+    );
 }

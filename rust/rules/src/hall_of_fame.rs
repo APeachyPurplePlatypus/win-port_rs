@@ -188,6 +188,30 @@ pub fn hall_of_fame(
     disk_file_dtor(host, &mut file);
 }
 
+/// The `show` that has [`hall_of_fame`] open its window over the backdrop only where one
+/// is open.
+const OVER_THE_BACKDROP_IF_OPEN: i8 = 0;
+
+/// The original's `ShowHallOfFame`: shows the table of the best games, adding none.
+pub fn show_hall_of_fame(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + FileSystem + Resources),
+    controls: &Controls,
+) {
+    hall_of_fame(game, host, controls, None, OVER_THE_BACKDROP_IF_OPEN);
+}
+
+/// The original's `hall_of_fame_with_entry`: puts `entry`, where there is one, in the
+/// table of the best games and shows the table.
+pub fn hall_of_fame_with_entry(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + FileSystem + Resources),
+    controls: &Controls,
+    entry: Option<&FameEntry>,
+) {
+    hall_of_fame(game, host, controls, entry, OVER_THE_BACKDROP_IF_OPEN);
+}
+
 fn new_window() -> GameWindowParts {
     let mut window = GameWindowParts {
         port: Port::default(),

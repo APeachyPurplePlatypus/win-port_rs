@@ -9077,7 +9077,8 @@ static void run_PediaWin_Init_cases(void) { run_pedia_making_cases(make_pedia); 
 
 static void run_PediaWin_Init_default_cases(void) { run_pedia_making_cases(make_pedia_by_default); }
 
-/* HallOfFame
+/* HallOfFame, and ShowHallOfFame and hall_of_fame_with_entry, which are given only the
+ * entry, or nothing, of each case.
  * case:   what the system answers each call on files (32-bit); the number of the read that
  *         fails, -1 for none (16-bit), and whether it fills its bytes all the same (one
  *         byte); the file's FAME_FILE_BYTES bytes; whether an entry is
@@ -9107,6 +9108,23 @@ static void run_PediaWin_Init_default_cases(void) { run_pedia_making_cases(make_
 #define FAME_INDEPENDENT_TEXTS "INDEPENDENT\0Republica\nFreeState\nUnion\nLiberty\n\0"
 
 extern void HallOfFame(FameEntry *entry, char show);
+extern void ShowHallOfFame(void);
+extern void hall_of_fame_with_entry(FameEntry *entry);
+
+typedef void (*fame_shower)(FameEntry *entry, char show);
+
+static void show_fame_with_no_entry(FameEntry *entry, char show)
+{
+    (void)entry;
+    (void)show;
+    ShowHallOfFame();
+}
+
+static void show_fame_with_entry(FameEntry *entry, char show)
+{
+    (void)show;
+    hall_of_fame_with_entry(entry);
+}
 extern void serve_named_texts(const char *texts);
 extern void note_written_bytes_as(const unsigned char *bytes);
 extern void fill_the_failing_read(int fills);
@@ -9140,7 +9158,7 @@ static void clear_what_the_stack_held(unsigned char *written)
     }
 }
 
-static void run_HallOfFame_cases(void)
+static void run_fame_cases(fame_shower show_fame)
 {
     static EventWin backdrop;
     static unsigned char written[FAME_FILE_BYTES];
@@ -9201,7 +9219,7 @@ static void run_HallOfFame_cases(void)
         collect_writes_into(written, sizeof written);
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        HallOfFame(fame_given.has_entry ? &entry : 0, fame_given.show);
+        show_fame(fame_given.has_entry ? &entry : 0, fame_given.show);
         written_count = (i32)collected_write_count();
         collect_writes_into(0, 0);
         serve_reads_from(0, 0);
@@ -9224,6 +9242,10 @@ static void run_HallOfFame_cases(void)
     serve_named_texts(0);
     g_backdrop_win = 0;
 }
+
+static void run_HallOfFame_cases(void) { run_fame_cases(HallOfFame); }
+static void run_ShowHallOfFame_cases(void) { run_fame_cases(show_fame_with_no_entry); }
+static void run_hall_of_fame_with_entry_cases(void) { run_fame_cases(show_fame_with_entry); }
 
 static void run_ColChild_InitCWin_style_ncparent_cases(void)
 {
@@ -10816,6 +10838,8 @@ const struct oracle_runner window_system_runners[] = {
     { "GRPort_Init_wh_1060_65fc", run_GRPort_Init_wh_1060_65fc_cases },
     { "GRPort_Init_wh_1060_88c7", run_GRPort_Init_wh_1060_88c7_cases },
     { "HallOfFame", run_HallOfFame_cases },
+    { "ShowHallOfFame", run_ShowHallOfFame_cases },
+    { "hall_of_fame_with_entry", run_hall_of_fame_with_entry_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];
