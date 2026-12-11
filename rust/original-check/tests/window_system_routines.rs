@@ -9,7 +9,7 @@ use colonization_rules::advisor_reports::{
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
-    map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
+    map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
@@ -67,7 +67,7 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::MapPlanes;
-use colonization_rules::map_region::generate_terrain_map_region;
+use colonization_rules::map_region::{generate_terrain_map, generate_terrain_map_region};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -12098,7 +12098,7 @@ const REGION_STARTS: [i16; 10] = [-1, 0, 1, 1, 2, 2, 3, 3, 4, 5];
 fn map_region_case(dice: &mut Dice, number: usize) -> MapSquareCase {
     let mut case = map_square_case(dice, number);
     let zoom = dice.pick(&[-4, -2, 0, 2]);
-    let square_size = (zoom + 8) * 4;
+    let square_size = square_size_at(zoom);
     let map_mode = case.drawn.numbers[5];
     case.drawn.numbers = [
         dice.pick(&REGION_STARTS),
@@ -12111,16 +12111,24 @@ fn map_region_case(dice: &mut Dice, number: usize) -> MapSquareCase {
     let more = &mut case.drawn.more;
     more[2] = dice.roll(8) as i16 - 1;
     more[3] = dice.roll(8) as i16 - 1;
-    more[4] = frame_side(dice, square_size);
-    more[5] = frame_side(dice, square_size);
+    more[4] = frame_side(dice, square_size, DRAWN_MAP_COLUMNS - 1);
+    more[5] = frame_side(dice, square_size, DRAWN_MAP_ROWS - 1);
     more[6] = zoom;
     case
 }
 
-/// A side of the map window's frame of at least a pixel, half the time one that shows all
-/// the squares inside the map's border.
-fn frame_side(dice: &mut Dice, square_size: i16) -> i16 {
-    let widest = (DRAWN_MAP_COLUMNS - 1) * square_size;
+/// The side of a square on the map at a zoom, in pixels.
+fn square_size_at(zoom: i16) -> i16 {
+    map_win_tile_size(&MapWindow {
+        zoom,
+        ..MapWindow::default()
+    })
+}
+
+/// A side of the map window's frame of at least a pixel, half the time one that shows as
+/// many squares as are asked for at most.
+fn frame_side(dice: &mut Dice, square_size: i16, most_squares: i16) -> i16 {
+    let widest = most_squares * square_size;
     if dice.one_in(2) {
         widest - dice.roll(square_size as u32) as i16
     } else {
@@ -12213,6 +12221,32 @@ fn generate_terrain_map_region_matches_the_original() {
             (NO_NUMBERS, drawn_region_state(game))
         },
     );
+}
+
+/// The map window's whole view, of up to three squares each way so that what it draws
+/// stays within the calls compared, for each nation of the regions.
+#[test]
+fn generate_terrain_map_matches_the_original() {
+    const CASES: usize = 1000;
+    const MOST_SQUARES_SHOWN: i16 = 3;
+
+    let mut dice = Dice(0x3a9);
+    let cases: Vec<MapSquareCase> = (0..CASES)
+        .map(|number| {
+            let mut case = map_region_case(&mut dice, number);
+            let more = &mut case.drawn.more;
+            let square_size = square_size_at(more[6]);
+            more[4] = frame_side(&mut dice, square_size, MOST_SQUARES_SHOWN);
+            more[5] = frame_side(&mut dice, square_size, MOST_SQUARES_SHOWN);
+            case
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("GenerateTerrainMap", &cases, |case, game, system| {
+        set_up_drawn_map(case, game);
+        set_up_map_window_of_the_region(&case.drawn, game);
+        generate_terrain_map(game, system, case.drawn.numbers[4]);
+        (NO_NUMBERS, drawn_region_state(game))
+    });
 }
 
 /// Matches `oracle/groups/window_system.c`.

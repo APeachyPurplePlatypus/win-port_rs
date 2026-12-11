@@ -121,3 +121,19 @@ fn seams_position(map_width: i16, column: i16, row: i16) -> usize {
     let row_start = map_width.wrapping_mul(row) << 2;
     usize::from((column_start as u16).wrapping_add(row_start as u16))
 }
+
+/// The original's `GenerateTerrainMap`: draws every square the map window shows, as the
+/// nation given has seen them.
+pub fn generate_terrain_map(game: &mut Game, host: &mut impl Drawing, nation: i16) {
+    compute_view_parameters(game);
+    let view = game.view;
+    generate_terrain_map_region(
+        game,
+        host,
+        view.first_column,
+        view.first_row,
+        view.columns,
+        view.rows,
+        nation,
+    );
+}

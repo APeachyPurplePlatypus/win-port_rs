@@ -4694,7 +4694,7 @@ static void set_up_map_window_of_the_region(void)
     g_map_window.zoom = drawn.more[6];
 }
 
-static void draw_GenerateTerrainMapRegion(void)
+static void set_up_drawn_region(void)
 {
     int place;
 
@@ -4707,8 +4707,10 @@ static void draw_GenerateTerrainMapRegion(void)
     }
     memory_by_handle[REGION_SEAM_HANDLE] = seam_block_of_the_region;
     g_seam_handle = REGION_SEAM_HANDLE;
-    GenerateTerrainMapRegion(drawn.numbers[0], drawn.numbers[1], drawn.numbers[2],
-                             drawn.numbers[3], drawn.numbers[4]);
+}
+
+static void write_drawn_region(void)
+{
     write_i16(g_view_w);
     write_i16(g_view_h);
     write_i16(g_view_x0);
@@ -4735,10 +4737,30 @@ static void draw_GenerateTerrainMapRegion(void)
     write_exactly(&g_icon_dx, 1);
     write_exactly(&g_icon_dy, 1);
 }
+
+static void draw_GenerateTerrainMapRegion(void)
+{
+    set_up_drawn_region();
+    GenerateTerrainMapRegion(drawn.numbers[0], drawn.numbers[1], drawn.numbers[2],
+                             drawn.numbers[3], drawn.numbers[4]);
+    write_drawn_region();
+}
 static void run_GenerateTerrainMapRegion_cases(void)
 {
     run_drawn_cases(draw_GenerateTerrainMapRegion);
 }
+
+/* GenerateTerrainMap
+ * As for GenerateTerrainMapRegion, of which only the nation is used. */
+extern void GenerateTerrainMap(int nation);
+
+static void draw_GenerateTerrainMap(void)
+{
+    set_up_drawn_region();
+    GenerateTerrainMap(drawn.numbers[4]);
+    write_drawn_region();
+}
+static void run_GenerateTerrainMap_cases(void) { run_drawn_cases(draw_GenerateTerrainMap); }
 
 /* Opening_DoMonsters, Opening_UnDoMonsters
  * Each case is followed by MONSTER_EVENTS events of the opening's creatures (time, count and
@@ -9185,6 +9207,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrainTile", run_GenerateTerrainTile_cases },
     { "map_draw_square", run_map_draw_square_cases },
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
+    { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },
