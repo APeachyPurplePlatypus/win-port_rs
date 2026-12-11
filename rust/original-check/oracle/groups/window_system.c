@@ -9930,6 +9930,18 @@ static void run_EuropeWin_LoadEurope_cases(void)
 #define KING_NATION_NAMES 20
 
 extern void KingRoom(int scene, int mode, void *unused);
+extern void KingHowdy(void);
+
+typedef void (*king_speaker)(int scene, int mode);
+
+static void speak_in_the_kings_room(int scene, int mode) { KingRoom(scene, mode, 0); }
+
+static void greet_the_viceroy(int scene, int mode)
+{
+    (void)scene;
+    (void)mode;
+    KingHowdy();
+}
 
 static i16 sends_away_on_click_or_key(void *window)
 {
@@ -9949,7 +9961,7 @@ static void send_the_king_away_after_the_tasks_asked(struct noted_call *note)
         g_done_flag = 1;
 }
 
-static void run_KingRoom_cases(void)
+static void run_king_cases(king_speaker speak)
 {
     static EventWin backdrop;
     struct {
@@ -9994,7 +10006,7 @@ static void run_KingRoom_cases(void)
         picture_given.height = 480;
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        KingRoom(king_given.scene, king_given.mode, 0);
+        speak(king_given.scene, king_given.mode);
         write_i16((i16)g_done_flag);
         write_i16((i16)g_cd_is_game_disc);
         write_i16(player_calls_made);
@@ -10007,6 +10019,9 @@ static void run_KingRoom_cases(void)
     serve_named_texts(0);
     g_backdrop_win = 0;
 }
+static void run_KingRoom_cases(void) { run_king_cases(speak_in_the_kings_room); }
+/* KingHowdy, given the cases of KingRoom, whose scene and mode it does not read. */
+static void run_KingHowdy_cases(void) { run_king_cases(greet_the_viceroy); }
 
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
@@ -11692,6 +11707,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },
+    { "KingHowdy", run_KingHowdy_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },

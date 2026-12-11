@@ -77,7 +77,7 @@ use colonization_rules::icon_drag::{
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
-use colonization_rules::king_room::king_room;
+use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -20481,6 +20481,12 @@ fn sends_away_on_click_or_key(table: &EventTable) -> i16 {
         | i16::from(handlers[Event::KeyDownAfter as usize] == SET_DONE_FLAG_1008_B37C) << 2
 }
 
+type KingSpeaker = fn(&mut Game, &mut NotingSystem, i16, i16);
+
+fn speak_in_the_kings_room(game: &mut Game, system: &mut NotingSystem, scene: i16, mode: i16) {
+    king_room(game, system, &Controls::default(), scene, mode);
+}
+
 /// A case of KingRoom, as `oracle/groups/window_system.c` reads it.
 struct KingCase {
     scene: i16,
@@ -20542,17 +20548,11 @@ impl KingCase {
         game
     }
 
-    fn ported_answer(&self) -> Vec<u8> {
+    fn ported_answer(&self, speak: KingSpeaker) -> Vec<u8> {
         let mut game = self.game();
         let mut system = noting_system(self.answer);
         system.pair = (640, 480);
-        king_room(
-            &mut game,
-            &mut system,
-            &Controls::default(),
-            self.scene,
-            self.mode,
-        );
+        speak(&mut game, &mut system, self.scene, self.mode);
         let mut answer = Vec::new();
         for number in [
             i16::from(game.is_dialog_done),
@@ -20612,9 +20612,23 @@ fn king_room_matches_the_original() {
     let mut ported_results = Vec::new();
     for case in king_cases() {
         oracle_input.extend(case.oracle_input());
-        ported_results.extend(case.ported_answer());
+        ported_results.extend(case.ported_answer(speak_in_the_kings_room));
     }
     assert_matches_original("KingRoom", &oracle_input, &ported_results);
+}
+
+/// The cases of KingRoom, whose scene and mode KingHowdy is not given.
+#[test]
+fn king_howdy_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in king_cases() {
+        oracle_input.extend(case.oracle_input());
+        ported_results.extend(case.ported_answer(|game, system, _, _| {
+            king_howdy(game, system, &Controls::default());
+        }));
+    }
+    assert_matches_original("KingHowdy", &oracle_input, &ported_results);
 }
 
 #[test]
@@ -20624,7 +20638,7 @@ fn king_room_refuses_a_nation_past_the_european_powers() {
         nation: 4,
         ..king_cases().remove(0)
     };
-    case.ported_answer();
+    case.ported_answer(speak_in_the_kings_room);
 }
 
 /// The one call the routine makes. Which port the picture goes into is the caller's to
