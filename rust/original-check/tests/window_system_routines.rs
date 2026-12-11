@@ -99,6 +99,7 @@ use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
 use colonization_rules::map_square::map_draw_square;
+use colonization_rules::map_square_wipe::map_draw_tile_rect;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
@@ -21338,4 +21339,87 @@ fn show_work_buffer_dialog_matches_the_original() {
         }
     }
     assert_matches_original("show_work_buffer_dialog", &oracle_input, &ported_results);
+}
+
+/// Matches the runner of map_draw_tile_rect in `oracle/groups/window_system.c`.
+const TILE_WIPE_MAP_PIXELS: u32 = 0x1070_3100;
+const TILE_WIPE_MAP_ROWS: u32 = 0x1070_3200;
+const TILE_WIPE_WINDOW_PIXELS: u32 = 0x1070_3300;
+const TILE_WIPE_WINDOW_ROWS: u32 = 0x1070_3400;
+
+/// Blocks of squares at, after and before the first square shown, of no columns and no
+/// rows, at the zooms from squares of no size to squares twelve dots across, on two
+/// windows, from two random states.
+///
+/// Left out: blocks fewer than no columns or rows wide, which wipe_rows refuses; and larger
+/// squares, whose rows of dots take more calls than the oracle notes.
+#[test]
+fn map_draw_tile_rect_matches_the_original() {
+    const BLOCKS: [[i16; 6]; 6] = [
+        [0, 0, 1, 1, 0, 0],
+        [5, 9, 2, 1, 2, 3],
+        [2, 3, 0, 1, 5, 9],
+        [7, 7, 1, 0, 7, 7],
+        [10, 2, 3, 1, 8, 2],
+        [1, 1, 4, 2, 1, 0],
+    ];
+    const RANDOM_STATES: [u32; 2] = [0, 0x56da_ebe3];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for numbers in BLOCKS {
+            for zoom in -8..=-5 {
+                for random in RANDOM_STATES {
+                    let mut more = [0; 10];
+                    more[0] = zoom;
+                    more[1] = random as i16;
+                    more[2] = (random >> 16) as i16;
+                    cases.push(DrawnCase {
+                        numbers,
+                        more,
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original("map_draw_tile_rect", &cases, |case, game, system| {
+        let [column, row, columns, rows, first_column, first_row] = case.numbers;
+        game.view.first_column = first_column;
+        game.view.first_row = first_row;
+        game.map_drawing.port = Port {
+            window: WindowRef(case.surface ^ PICTURE_SURFACE_MARK),
+            pixels: FarPointer(TILE_WIPE_MAP_PIXELS),
+            rows: FarPointer(TILE_WIPE_MAP_ROWS),
+            ..Port::default()
+        };
+        game.random.state = joined_halves(case.more[1], case.more[2]) as u32;
+        let window = GameWindowParts {
+            port: Port {
+                pixels: FarPointer(TILE_WIPE_WINDOW_PIXELS),
+                rows: FarPointer(TILE_WIPE_WINDOW_ROWS),
+                ..case.port()
+            },
+            screen: case.screen(),
+            table: EventTable::EMPTY,
+            events: EventWindow::default(),
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        };
+        let map_window = MapWindow {
+            zoom: case.more[0],
+            ..MapWindow::default()
+        };
+        map_draw_tile_rect(
+            game,
+            system,
+            &window,
+            &case.frame(),
+            &map_window,
+            column,
+            row,
+            columns,
+            rows,
+        );
+        (NO_NUMBERS, game.random.state.to_le_bytes().to_vec())
+    });
 }
