@@ -295,6 +295,7 @@ ColChild_ExtractSprite
 MainWin_MenuReleaseOrders
 ctl_get_text
 screen_set_ctable
+Screen_Init
 sprite_extract_from_sheet
 scrollbar_init
 sregion_init_1010_e8bc

@@ -8,7 +8,7 @@ use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
 use crate::game::Game;
 use crate::modal_loop::ModalWindow;
-use crate::screen_area::Rect;
+use crate::screen_area::{Rect, ScreenBox};
 use crate::system_resources::{ResourceKind, ResourceRef};
 use crate::window_ref::{Screen, WindowRef};
 
@@ -67,6 +67,18 @@ pub trait WindowSystem {
     fn validate_rect(&mut self, window: WindowRef, area: Option<&Rect>);
     /// Closes a window, and gives what the original keeps in its place afterwards.
     fn dispose_window(&mut self, window: WindowRef) -> WindowRef;
+    /// Makes a window of the game's own kind, with a title given without the zero byte that
+    /// ends it in the original, in a style of the game's, over a place on the screen, inside
+    /// `parent` or none. Gives the window.
+    fn create_window(
+        &mut self,
+        title: &[u8],
+        style: i16,
+        place: &ScreenBox,
+        parent: WindowRef,
+    ) -> WindowRef;
+    /// Has a window's events go to the window object the original keeps at `object`.
+    fn attach_object(&mut self, window: WindowRef, object: WindowRef);
     fn set_window_icon(&mut self, window: WindowRef, icon: i16);
     /// Sets how much of the top of a window the mouse drags it by.
     fn set_drag_height(&mut self, window: WindowRef, drag_height: i16);
