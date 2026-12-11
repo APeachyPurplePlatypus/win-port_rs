@@ -2373,6 +2373,73 @@ static GameWin initialised_game_window;
 GAME_WINDOW_MAKING_RUNNER(GameWin_Init, , &init_owner)
 GAME_WINDOW_MAKING_RUNNER(build_window_with_port)
 
+/* case:   as for WINDOW_MAKING_RUNNER
+ * answer: as for EVENT_WINDOW_MAKING_RUNNER or GAME_WINDOW_MAKING_RUNNER, the window
+ *         object's menu object left out of its other bytes; then where that menu object is
+ *         (32-bit, MENU_OBJECT_MARK for the menu handed over). The menu's handle is
+ *         MADE_WINDOW_MENU. */
+#define MADE_WINDOW_MENU 0x0e1e
+extern void init_and_set_1060_9e4d(void *o, char *name, int style, int x, int y, int w, int h,
+                                   void *pal, void *p);
+extern void init_and_set_1060_a11e(char *o, char *name, int style, int x, int y, int w, int h,
+                                   void *pal, void *parent);
+
+static void write_menu_making_answer(char *object, int size, int screen_at)
+{
+    EventWin *events = (EventWin *)(object + screen_at);
+    EventWin *events_before = (EventWin *)(made_object_before + screen_at);
+    far_ref menu_object =
+        events->menu == (void *)&menu ? MENU_OBJECT_MARK : (far_ref)events->menu;
+
+    events->menu = events_before->menu;
+    write_made_object_answer(object, made_object_before, size, screen_at);
+    write_exactly(&menu_object, sizeof menu_object);
+}
+
+static void run_init_and_set_1060_9e4d_cases(void)
+{
+    menu.hmenu = MADE_WINDOW_MENU;
+    object_initialised = &initialised_event_window;
+    while (read_window_making_case()) {
+        __builtin_memset(&initialised_event_window, UNTOUCHED_BYTE,
+                         sizeof initialised_event_window);
+        __builtin_memcpy(&initialised_event_window, &initialised_screen,
+                         sizeof initialised_screen);
+        __builtin_memcpy(made_object_before, &initialised_event_window,
+                         sizeof initialised_event_window);
+        init_and_set_1060_9e4d(&initialised_event_window, init_given.title, init_given.style,
+                               init_given.place[0], init_given.place[1], init_given.place[2],
+                               init_given.place[3], &init_colors, &menu);
+        write_menu_making_answer((char *)&initialised_event_window,
+                                 sizeof initialised_event_window, 0);
+    }
+    object_initialised = &initialised_screen;
+}
+
+static void run_init_and_set_1060_a11e_cases(void)
+{
+    char *dialog_part = (char *)&initialised_game_window + PORT_DIALOG_BASE;
+
+    menu.hmenu = MADE_WINDOW_MENU;
+    game_window_initialised = (char *)&initialised_game_window;
+    object_initialised = dialog_part;
+    while (read_window_making_case()) {
+        __builtin_memset(&initialised_game_window, UNTOUCHED_BYTE,
+                         sizeof initialised_game_window);
+        ((GRPort *)initialised_game_window.port)->win = (void *)GAME_WINDOW_SURFACE;
+        __builtin_memcpy(dialog_part, &initialised_screen, sizeof initialised_screen);
+        __builtin_memcpy(made_object_before, &initialised_game_window,
+                         sizeof initialised_game_window);
+        init_and_set_1060_a11e((char *)&initialised_game_window, init_given.title,
+                               init_given.style, init_given.place[0], init_given.place[1],
+                               init_given.place[2], init_given.place[3], &init_colors, &menu);
+        write_menu_making_answer((char *)&initialised_game_window,
+                                 sizeof initialised_game_window, PORT_DIALOG_BASE);
+    }
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+}
+
 EVENT_WINDOW_MAKING_RUNNER(EventWin_Init)
 EVENT_WINDOW_MAKING_RUNNER(build_window_1060_9e96, , &init_owner)
 EVENT_WINDOW_MAKING_RUNNER(build_window_1060_983a)
@@ -9829,6 +9896,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_InitCWin", run_ColChild_InitCWin_cases },
     { "ColChild_InitCWin_nc", run_ColChild_InitCWin_nc_cases },
     { "ColChild_InitCWin_style", run_ColChild_InitCWin_style_cases },
+    { "init_and_set_1060_9e4d", run_init_and_set_1060_9e4d_cases },
+    { "init_and_set_1060_a11e", run_init_and_set_1060_a11e_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },

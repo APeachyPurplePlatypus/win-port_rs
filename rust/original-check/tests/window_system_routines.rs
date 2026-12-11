@@ -4954,6 +4954,7 @@ const INITIALISED_SCREEN_AT: WindowRef = WindowRef(0x1060_a4d4);
 struct WindowBuilding<'a> {
     screen: &'a mut Screen,
     table: &'a mut EventTable,
+    events: &'a mut EventWindow,
     making: &'a WindowMaking<'a>,
     colors: &'a ColorTable,
     owner: &'a Screen,
@@ -4974,6 +4975,7 @@ fn assert_window_building_matches(routine: &str, build: fn(&mut NotingSystem, Wi
 enum Reported {
     Screen,
     ScreenAndEventTable,
+    ScreenEventTableAndMenu,
 }
 
 fn assert_window_building_reports(
@@ -4982,6 +4984,7 @@ fn assert_window_building_reports(
     reported: Reported,
 ) {
     const OTHER_BYTES_CHANGED: i16 = 0;
+    const UNTOUCHED_BYTE: u8 = 0x5a;
     const UNTOUCHED_HANDLER: Handler = Handler(0x5a5a_5a5a);
     const PLACES: [ScreenBox; 3] = [
         ScreenBox {
@@ -5043,11 +5046,14 @@ fn assert_window_building_reports(
                 let mut table = EventTable {
                     handlers: [UNTOUCHED_HANDLER; EVENT_COUNT],
                 };
+                let mut events = DialogWindowParts::all_bytes(UNTOUCHED_BYTE).events;
+                let events_before = events;
                 build(
                     &mut system,
                     WindowBuilding {
                         screen: &mut screen,
                         table: &mut table,
+                        events: &mut events,
                         making: &WindowMaking {
                             title,
                             style,
@@ -5076,7 +5082,15 @@ fn assert_window_building_reports(
                 ported_results.extend(table_kept.to_le_bytes());
                 ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
                 extend_with_calls(&mut ported_results, &system);
-                if reported == Reported::ScreenAndEventTable {
+                let menu_object = events.menu;
+                assert_eq!(
+                    events,
+                    EventWindow {
+                        menu: menu_object,
+                        ..events_before
+                    }
+                );
+                if reported != Reported::Screen {
                     let table_bytes_left = table
                         .handlers
                         .iter()
@@ -5085,6 +5099,9 @@ fn assert_window_building_reports(
                         .count() as i16;
                     ported_results.extend(table_bytes_left.to_le_bytes());
                     ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+                }
+                if reported == Reported::ScreenEventTableAndMenu {
+                    ported_results.extend(menu_object.0.to_le_bytes());
                 }
             }
         }
@@ -5199,6 +5216,37 @@ fn build_window_1060_98d7_matches_the_original() {
     );
 }
 
+/// Matches `oracle/groups/window_system.c`: the handle of the menu a window is given.
+const MADE_WINDOW_MENU: Menu = Menu { handle: 0x0e1e };
+
+#[test]
+fn init_and_set_1060_9e4d_matches_the_original() {
+    assert_window_building_reports(
+        "init_and_set_1060_9e4d",
+        |system, built| {
+            let mut window = EventWindowParts {
+                screen: *built.screen,
+                table: *built.table,
+                events: *built.events,
+            };
+            init_and_set_1060_9e4d(
+                system,
+                &mut window,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+                FarPointer(MENU_OBJECT_MARK),
+                &MADE_WINDOW_MENU,
+            );
+            *built.screen = window.screen;
+            *built.table = window.table;
+            *built.events = window.events;
+        },
+        Reported::ScreenEventTableAndMenu,
+    );
+}
+
 /// Matches `oracle/groups/window_system.c`: the surface of the game window's drawing port.
 const GAME_WINDOW_SURFACE: WindowRef = WindowRef(0x0d0d_0002);
 
@@ -5210,6 +5258,7 @@ fn make_game_window(built: WindowBuilding, make: impl FnOnce(&mut GameWindowPart
     window.port.window = GAME_WINDOW_SURFACE;
     window.screen = *built.screen;
     window.table = *built.table;
+    window.events = *built.events;
     let before = window;
     make(&mut window);
     assert_eq!(
@@ -5217,11 +5266,13 @@ fn make_game_window(built: WindowBuilding, make: impl FnOnce(&mut GameWindowPart
         GameWindowParts {
             screen: window.screen,
             table: window.table,
+            events: window.events,
             ..before
         }
     );
     *built.screen = window.screen;
     *built.table = window.table;
+    *built.events = window.events;
 }
 
 #[test]
@@ -5243,6 +5294,29 @@ fn game_win_init_matches_the_original() {
             });
         },
         Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn init_and_set_1060_a11e_matches_the_original() {
+    assert_window_building_reports(
+        "init_and_set_1060_a11e",
+        |system, built| {
+            let (making, colors) = (built.making, built.colors);
+            make_game_window(built, |window| {
+                init_and_set_1060_a11e(
+                    system,
+                    window,
+                    INITIALISED_SCREEN_AT,
+                    making,
+                    BUILDING_COLORS_AT,
+                    colors,
+                    FarPointer(MENU_OBJECT_MARK),
+                    &MADE_WINDOW_MENU,
+                );
+            });
+        },
+        Reported::ScreenEventTableAndMenu,
     );
 }
 

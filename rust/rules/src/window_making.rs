@@ -9,7 +9,8 @@ use crate::far_pointer::FarPointer;
 use crate::host::{Drawing, WindowSystem};
 use crate::port_making::grport_ctor;
 use crate::window_object::{
-    build_window_owned, screen_init, DialogWindow, GameWindow, WindowMaking,
+    build_window_owned, eventwin_set_menu, screen_init, DialogWindow, GameWindow, Menu,
+    WindowMaking,
 };
 use crate::window_ref::{get_win_1060_ab6e, ColorTable, EventWindow, Screen, WindowRef};
 use crate::window_system::screen_dtor;
@@ -91,6 +92,37 @@ pub fn event_win_init(
 ) {
     screen_init(system, screen, object, making, colors_at, colors);
     hand_messages_to_object(system, screen, table, object);
+}
+
+/// The original's `init_and_set_1060_9e4d`: as `event_win_init` does, then gives the
+/// window the menu kept at `menu_object`.
+#[allow(clippy::too_many_arguments)]
+pub fn init_and_set_1060_9e4d(
+    system: &mut impl WindowSystem,
+    window: &mut EventWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    menu_object: FarPointer,
+    menu: &Menu,
+) {
+    event_win_init(
+        system,
+        &mut window.screen,
+        &mut window.table,
+        object,
+        making,
+        colors_at,
+        colors,
+    );
+    eventwin_set_menu(
+        system,
+        &window.screen,
+        &mut window.events,
+        menu_object,
+        menu,
+    );
 }
 
 /// The original's `build_window_1060_9e96`: as `event_win_init` does, with the new window
@@ -191,6 +223,23 @@ pub fn build_window_with_port(
         colors,
     );
     give_port_to_window(host, window, object, making, colors_at);
+}
+
+/// The original's `init_and_set_1060_a11e`: as `build_window_with_port` does, then gives
+/// the window the menu kept at `menu_object`.
+#[allow(clippy::too_many_arguments)]
+pub fn init_and_set_1060_a11e(
+    host: &mut (impl WindowSystem + Drawing),
+    window: &mut GameWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    menu_object: FarPointer,
+    menu: &Menu,
+) {
+    build_window_with_port(host, window, object, making, colors_at, colors);
+    eventwin_set_menu(host, &window.screen, &mut window.events, menu_object, menu);
 }
 
 /// Where the original keeps the dialog part of the game window object kept at
