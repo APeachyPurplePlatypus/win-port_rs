@@ -153,6 +153,7 @@ enum system_call {
     CURTAIN_UNCOVERS,
     FILL_GAME_PALETTE,
     DISPOSE_RADIO_BUTTONS,
+    IS_RIGHT_BUTTON_DOWN,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -372,6 +373,12 @@ static void give_size(RECT *size)
 __attribute__((weak)) int MSLButtonDown(void)
 {
     note_call(IS_LEFT_BUTTON_DOWN, 0);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int mouse_right_down_1078_2cfb(void)
+{
+    note_call(IS_RIGHT_BUTTON_DOWN, 0);
     return (i16)given.system_answer;
 }
 
@@ -8752,6 +8759,7 @@ LIST_RUNNER(list_hide_items)
 ANSWERING_RUNNER(pump_messages_syskey)
 ANSWERING_RUNNER(shift_key)
 SCREEN_ANSWERING_RUNNER(Screen_LButtonDownNow)
+ANSWERING_RUNNER(mouse_right_down_1060_a830)
 WINDOW_ANSWERING_RUNNER(MSIsWindowMaximized_of)
 WINDOW_RUNNER(MSMaximizeWindow_of)
 WINDOW_RUNNER(MSRestoreWindow_of)
@@ -9542,6 +9550,7 @@ const struct oracle_runner window_system_runners[] = {
     { "pump_messages_syskey", run_pump_messages_syskey_cases },
     { "shift_key", run_shift_key_cases },
     { "Screen_LButtonDownNow", run_Screen_LButtonDownNow_cases },
+    { "mouse_right_down_1060_a830", run_mouse_right_down_1060_a830_cases },
     { "MSIsWindowMaximized_of", run_MSIsWindowMaximized_of_cases },
     { "MSMaximizeWindow_of", run_MSMaximizeWindow_of_cases },
     { "MSRestoreWindow_of", run_MSRestoreWindow_of_cases },

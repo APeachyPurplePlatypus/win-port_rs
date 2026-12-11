@@ -127,6 +127,8 @@ pub trait WindowSystem {
     fn desktop_size(&mut self) -> Rect;
     /// Not nought while the left mouse button is held down.
     fn is_left_button_down(&mut self) -> i16;
+    /// Not nought while the right mouse button is held down.
+    fn is_right_button_down(&mut self) -> i16;
     /// Not nought for a window that fills the screen.
     fn is_window_maximized(&mut self, window: WindowRef) -> i16;
     fn maximize_window(&mut self, window: WindowRef);

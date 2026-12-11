@@ -324,6 +324,7 @@ enum SystemCall {
     CurtainUncovers,
     FillGamePalette,
     DisposeRadioButtons,
+    IsRightButtonDown,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -803,6 +804,11 @@ impl WindowSystem for NotingSystem {
 
     fn is_left_button_down(&mut self) -> i16 {
         self.note(SystemCall::IsLeftButtonDown, WindowRef::NONE);
+        self.answer as i16
+    }
+
+    fn is_right_button_down(&mut self) -> i16 {
+        self.note(SystemCall::IsRightButtonDown, WindowRef::NONE);
         self.answer as i16
     }
 
@@ -10120,7 +10126,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 291] = [
+const THUNKS: [(&str, Thunk); 292] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -11127,6 +11133,9 @@ const THUNKS: [(&str, Thunk); 291] = [
     ("shift_key", |system, _, _| number(shift_key(system))),
     ("Screen_LButtonDownNow", |system, _, _| {
         number(screen_lbutton_down_now(system))
+    }),
+    ("mouse_right_down_1060_a830", |system, _, _| {
+        number(mouse_right_down_1060_a830(system))
     }),
     ("MSIsWindowMaximized_of", |system, objects, _| {
         number(msis_window_maximized_of(system, &objects.screen))

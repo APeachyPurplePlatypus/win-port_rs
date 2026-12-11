@@ -1119,6 +1119,12 @@ pub fn screen_lbutton_down_now(system: &mut impl WindowSystem) -> i16 {
     system.is_left_button_down()
 }
 
+/// The original's `mouse_right_down_1060_a830`: whether the right mouse button is held down,
+/// as the system answers.
+pub fn mouse_right_down_1060_a830(system: &mut impl WindowSystem) -> i16 {
+    system.is_right_button_down()
+}
+
 /// The original's `MSIsWindowMaximized_of`: whether a window object's window fills the screen,
 /// as the system answers.
 pub fn msis_window_maximized_of(system: &mut impl WindowSystem, screen: &Screen) -> i16 {
