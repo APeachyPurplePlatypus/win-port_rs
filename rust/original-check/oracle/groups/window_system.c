@@ -6833,6 +6833,18 @@ GAME_WINDOW_ENDING_RUNNER(DebugWin_dtor, unmake_debug_window)
 #define RELEASED_PICTURE_SURFACE 0x0b0b0001
 #define PRESSED_PICTURE_SURFACE 0x0b0b0002
 static ColChild child_window_object;
+/* The information panel's, the map's and the small map's window objects. */
+#define STAT_WINDOW_BYTES 0x7a0
+#define STAT_WINDOW_PICTURE 0x77a
+static unsigned char stat_window_object[STAT_WINDOW_BYTES] __attribute__((aligned(4)));
+static MapWin map_window_object;
+static MiniWin mini_window_object;
+extern void make_stat_window(void *window) __asm__("_ZN7StatWinC1Ev");
+extern void unmake_stat_window(void *window) __asm__("_ZN7StatWinD1Ev");
+extern void make_map_window(void *window) __asm__("_ZN6MapWinC1Ev");
+extern void unmake_map_window(void *window) __asm__("_ZN6MapWinD1Ev");
+extern void make_mini_window(void *window) __asm__("_ZN7MiniWinC1Ev");
+extern void unmake_mini_window(void *window) __asm__("_ZN7MiniWinD1Ev");
 
 /* ColChild_dtor_1008_e972: as a system case, on a child window object whose game window
  * is the game window's above, and whose button that makes it small has the first number
@@ -6841,26 +6853,80 @@ static ColChild child_window_object;
  * The answer's number is whether the button is still the window's first control. */
 #define MINIMIZE_BUTTON_KIND 6
 extern void unmake_child_window(void *window) __asm__("_ZN8ColChildD1Ev");
+/* Sets a child window object of `object_bytes` bytes to be let go of as above. */
+static void set_child_window_to_end(ColChild *child, int object_bytes)
+{
+    GameWin *window = (GameWin *)child->gamewin;
+    DialogWin *dialog = (DialogWin *)window->dialog;
+    SImageButton *button = (SImageButton *)child->btn;
+
+    __builtin_memset(child, 0, object_bytes);
+    *window = game_window;
+    *dialog = window_object;
+    dialog->first_ctl = (struct DlgControl *)button;
+    button->kind = MINIMIZE_BUTTON_KIND;
+    button->id = given.numbers[2];
+    button->hwnd = given.numbers[0];
+    button->win = given.numbers[1] != 0 ? (void *)dialog : 0;
+    ((GRPort *)button->up)->win = (void *)RELEASED_PICTURE_SURFACE;
+    ((GRPort *)button->down)->win = (void *)PRESSED_PICTURE_SURFACE;
+}
+
+static void write_child_window_ended(ColChild *child)
+{
+    GameWin *window = (GameWin *)child->gamewin;
+    DialogWin *dialog = (DialogWin *)window->dialog;
+
+    window_object = *dialog;
+    write_system_answer(window_object.first_ctl == (struct DlgControl *)child->btn);
+}
+
 static void run_ColChild_dtor_1008_e972_cases(void)
 {
-    GameWin *window = (GameWin *)child_window_object.gamewin;
-    DialogWin *dialog = (DialogWin *)window->dialog;
-    SImageButton *button = (SImageButton *)child_window_object.btn;
+    while (read_system_case()) {
+        set_child_window_to_end(&child_window_object, sizeof child_window_object);
+        unmake_child_window(&child_window_object);
+        write_child_window_ended(&child_window_object);
+    }
+}
+
+/* StatWin_dtor, MapWin_dtor, MiniWin_dtor: as ColChild_dtor_1008_e972, for the
+ * information panel, whose picture's surface the notes of its letting go show, the map,
+ * and the small map, whose menu is the menu's above. */
+#define STAT_PICTURE_SURFACE 0x0b0b0003
+static void run_StatWin_dtor_cases(void)
+{
+    ColChild *child = (ColChild *)stat_window_object;
+    GRPort *picture = (GRPort *)(stat_window_object + STAT_WINDOW_PICTURE);
 
     while (read_system_case()) {
-        __builtin_memset(&child_window_object, 0, sizeof child_window_object);
-        *window = game_window;
-        *dialog = window_object;
-        dialog->first_ctl = (struct DlgControl *)button;
-        button->kind = MINIMIZE_BUTTON_KIND;
-        button->id = given.numbers[2];
-        button->hwnd = given.numbers[0];
-        button->win = given.numbers[1] != 0 ? (void *)dialog : 0;
-        ((GRPort *)button->up)->win = (void *)RELEASED_PICTURE_SURFACE;
-        ((GRPort *)button->down)->win = (void *)PRESSED_PICTURE_SURFACE;
-        unmake_child_window(&child_window_object);
-        window_object = *dialog;
-        write_system_answer(window_object.first_ctl == (struct DlgControl *)button);
+        set_child_window_to_end(child, sizeof stat_window_object);
+        picture->win = (void *)STAT_PICTURE_SURFACE;
+        unmake_stat_window(stat_window_object);
+        write_child_window_ended(child);
+    }
+}
+
+static void run_MapWin_dtor_cases(void)
+{
+    ColChild *child = (ColChild *)&map_window_object;
+
+    while (read_system_case()) {
+        set_child_window_to_end(child, sizeof map_window_object);
+        unmake_map_window(&map_window_object);
+        write_child_window_ended(child);
+    }
+}
+
+static void run_MiniWin_dtor_cases(void)
+{
+    ColChild *child = (ColChild *)&mini_window_object;
+
+    while (read_system_case()) {
+        set_child_window_to_end(child, sizeof mini_window_object);
+        mini_window_object.menu = menu.hmenu;
+        unmake_mini_window(&mini_window_object);
+        write_child_window_ended(child);
     }
 }
 
@@ -7009,24 +7075,191 @@ static void write_image_button(const SImageButton *button)
     write_exactly(&button->reinit_faces, sizeof button->reinit_faces + sizeof button->pad_73);
 }
 
-static void run_ColChild_ctor_1008_e67b_cases(void)
+/* Writes a child window object's parts, every byte of which held `before`: the game
+ * window's parts, whether it has a message of its own and of which kind, and the button
+ * that makes it small. */
+static void write_child_window_parts(const ColChild *child, unsigned char before)
 {
+    write_game_window_parts((GameWin *)child->gamewin, before);
+    write_exactly(&child->active, sizeof child->active + sizeof child->kind);
+    write_image_button((const SImageButton *)child->btn);
+}
+
+/* Writes how many bytes of a child window object of `object_bytes` bytes changed from
+ * `before`, besides its game window, its button that makes it small, whether it has a
+ * message and of which kind, and the `kept_bytes` bytes from `kept_start` that a class
+ * derived from it writes itself. */
+static void write_other_child_window_bytes_changed(const void *object, int object_bytes,
+                                                   unsigned char before, int kept_start,
+                                                   int kept_bytes)
+{
+    const char *bytes = (const char *)object;
     const int own_fields_start = __builtin_offsetof(ColChild, title);
     const int button_start = __builtin_offsetof(ColChild, btn);
     const int fields_after_kind = __builtin_offsetof(ColChild, dropped);
+    const int kept_end = kept_start + kept_bytes;
+
+    write_i16(bytes_unlike(bytes + own_fields_start, button_start - own_fields_start, before)
+              + bytes_unlike(bytes + fields_after_kind, kept_start - fields_after_kind, before)
+              + bytes_unlike(bytes + kept_end, object_bytes - kept_end, before));
+}
+
+/* Makes a child window object of a class, every byte of which held the same byte before,
+ * and writes its parts, the parts its class adds (by `write_added`, from the `added_bytes`
+ * bytes at `added_start`), and how many of its other bytes changed. */
+#define CHILD_WINDOW_MAKING_RUNNER(routine, object, make, added_start, added_bytes, write_added) \
+    static void run_##routine##_cases(void) \
+    { \
+        unsigned char before; \
+\
+        while (read_exactly(&before, 1)) { \
+            __builtin_memset(&object, before, sizeof object); \
+            make(&object); \
+            write_child_window_parts((const ColChild *)&object, before); \
+            write_added((const char *)&object + (added_start), added_bytes); \
+            write_other_child_window_bytes_changed(&object, sizeof object, before, \
+                                                   added_start, added_bytes); \
+        } \
+    }
+
+static void write_nothing(const void *bytes, int count)
+{
+    (void)bytes;
+    (void)count;
+}
+
+static void write_picture(const void *picture, int count)
+{
+    const GRPort *port = (const GRPort *)picture;
+
+    write_exactly((const char *)port + sizeof port->vptr, count - sizeof port->vptr);
+}
+
+CHILD_WINDOW_MAKING_RUNNER(ColChild_ctor_1008_e67b, child_window_object, make_child_window,
+                           sizeof child_window_object, 0, write_nothing)
+
+/* StatWin_ctor, MapWin_ctor, MiniWin_ctor: as ColChild_ctor_1008_e67b, for the
+ * information panel, the map and the small map. The answer adds, before the count of
+ * other bytes changed, the panel's picture without the pointer to its class's routines,
+ * and the small map's menu. */
+CHILD_WINDOW_MAKING_RUNNER(StatWin_ctor, stat_window_object, make_stat_window,
+                           STAT_WINDOW_PICTURE, sizeof(GRPort), write_picture)
+CHILD_WINDOW_MAKING_RUNNER(MapWin_ctor, map_window_object, make_map_window,
+                           sizeof map_window_object, 0, write_nothing)
+CHILD_WINDOW_MAKING_RUNNER(MiniWin_ctor, mini_window_object, make_mini_window,
+                           __builtin_offsetof(MiniWin, menu), sizeof mini_window_object.menu,
+                           write_exactly)
+
+/* SetDifficulty_ctor, SetNations_ctor, Customize_ctor: making a window object that asks
+ * the player to choose before a game, every byte of which held the same byte before.
+ * case:   that byte
+ * answer: the game window's parts as above; the buttons that accept and cancel, as the
+ *         class holds them; the picture without the pointer to its class's routines; how
+ *         many of the object's other bytes changed (16-bit)
+ *
+ * SetDifficulty_dtor, SetNations_dtor, Customize_dtor: as a system case, on such an object
+ * whose game window is the game window's above, and whose buttons, the accepting one first
+ * in the window's list of controls and then the cancelling one, are in the window when the
+ * second number given is not nought and in no window otherwise. The accepting button has
+ * the first number given as its handle and the third as its id; the cancelling one the
+ * handle given and the id after it. The answer's number is which is the window's first
+ * control afterwards: none, the accepting button, the cancelling one, or another. */
+#define SET_DIFFICULTY_BYTES 0x15e
+#define SET_DIFFICULTY_ACCEPT_BUTTON 0xf0
+#define SET_NATIONS_BYTES 0x156
+#define SET_NATIONS_ACCEPT_BUTTON 0xe8
+#define CUSTOMIZE_BYTES 0x1a4
+#define CUSTOMIZE_ACCEPT_BUTTON 0x134
+#define CHOICE_PICTURE_SURFACE 0x0b0b0004
+static unsigned char choice_window_object[CUSTOMIZE_BYTES] __attribute__((aligned(4)));
+extern void make_difficulty_window(void *window) __asm__("_ZN13SetDifficultyC1Ev");
+extern void unmake_difficulty_window(void *window) __asm__("_ZN13SetDifficultyD1Ev");
+extern void make_nations_window(void *window) __asm__("_ZN10SetNationsC1Ev");
+extern void unmake_nations_window(void *window) __asm__("_ZN10SetNationsD1Ev");
+extern void make_customize_window(void *window) __asm__("_ZN9CustomizeC1Ev");
+extern void unmake_customize_window(void *window) __asm__("_ZN9CustomizeD1Ev");
+
+static void run_choice_window_making_cases(void (*make)(void *), int object_bytes,
+                                           int accept_button)
+{
+    const int picture = accept_button + 2 * sizeof(SButton);
+    const int picture_end = picture + sizeof(GRPort);
     unsigned char before;
 
     while (read_exactly(&before, 1)) {
-        __builtin_memset(&child_window_object, before, sizeof child_window_object);
-        make_child_window(&child_window_object);
-        write_game_window_parts((GameWin *)child_window_object.gamewin, before);
-        write_exactly(&child_window_object.active, sizeof child_window_object.active + sizeof child_window_object.kind);
-        write_image_button((const SImageButton *)child_window_object.btn);
-        write_i16(bytes_unlike((char *)&child_window_object + own_fields_start,
-                               button_start - own_fields_start, before)
-                  + bytes_unlike((char *)&child_window_object + fields_after_kind,
-                                 sizeof child_window_object - fields_after_kind, before));
+        __builtin_memset(choice_window_object, before, object_bytes);
+        make(choice_window_object);
+        write_game_window_parts((GameWin *)choice_window_object, before);
+        write_exactly(choice_window_object + accept_button, 2 * sizeof(SButton));
+        write_picture(choice_window_object + picture, sizeof(GRPort));
+        write_i16(bytes_unlike(choice_window_object + sizeof(GameWin),
+                               accept_button - sizeof(GameWin), before)
+                  + bytes_unlike(choice_window_object + picture_end, object_bytes - picture_end,
+                                 before));
     }
+}
+
+static void run_choice_window_ending_cases(void (*unmake)(void *), int object_bytes,
+                                           int accept_button)
+{
+    GameWin *window = (GameWin *)choice_window_object;
+    DialogWin *dialog = (DialogWin *)window->dialog;
+    SButton *accept = (SButton *)(choice_window_object + accept_button);
+    SButton *cancel = accept + 1;
+    GRPort *picture = (GRPort *)(cancel + 1);
+    struct DlgControl *first;
+
+    while (read_system_case()) {
+        __builtin_memset(choice_window_object, 0, object_bytes);
+        *window = game_window;
+        *dialog = window_object;
+        dialog->first_ctl = (struct DlgControl *)accept;
+        accept->next = (struct DlgControl *)cancel;
+        accept->hwnd = given.numbers[0];
+        accept->id = given.numbers[2];
+        cancel->hwnd = given.handle;
+        cancel->id = given.numbers[2] + 1;
+        accept->win = cancel->win = given.numbers[1] != 0 ? (void *)dialog : 0;
+        picture->win = (void *)CHOICE_PICTURE_SURFACE;
+        unmake(choice_window_object);
+        window_object = *dialog;
+        first = window_object.first_ctl;
+        write_system_answer(first == 0                              ? 0
+                            : first == (struct DlgControl *)accept ? 1
+                            : first == (struct DlgControl *)cancel ? 2
+                                                                    : 3);
+    }
+}
+
+static void run_SetDifficulty_ctor_cases(void)
+{
+    run_choice_window_making_cases(make_difficulty_window, SET_DIFFICULTY_BYTES,
+                                   SET_DIFFICULTY_ACCEPT_BUTTON);
+}
+static void run_SetNations_ctor_cases(void)
+{
+    run_choice_window_making_cases(make_nations_window, SET_NATIONS_BYTES,
+                                   SET_NATIONS_ACCEPT_BUTTON);
+}
+static void run_Customize_ctor_cases(void)
+{
+    run_choice_window_making_cases(make_customize_window, CUSTOMIZE_BYTES,
+                                   CUSTOMIZE_ACCEPT_BUTTON);
+}
+static void run_SetDifficulty_dtor_cases(void)
+{
+    run_choice_window_ending_cases(unmake_difficulty_window, SET_DIFFICULTY_BYTES,
+                                   SET_DIFFICULTY_ACCEPT_BUTTON);
+}
+static void run_SetNations_dtor_cases(void)
+{
+    run_choice_window_ending_cases(unmake_nations_window, SET_NATIONS_BYTES,
+                                   SET_NATIONS_ACCEPT_BUTTON);
+}
+static void run_Customize_dtor_cases(void)
+{
+    run_choice_window_ending_cases(unmake_customize_window, CUSTOMIZE_BYTES,
+                                   CUSTOMIZE_ACCEPT_BUTTON);
 }
 
 /* SuperWin_ctor_1020_ac8d: making a window object that shows a picture over the desktop,
@@ -7529,6 +7762,18 @@ const struct oracle_runner window_system_runners[] = {
     { "SuperWin_dtor", run_SuperWin_dtor_cases },
     { "ColChild_ctor_1008_e67b", run_ColChild_ctor_1008_e67b_cases },
     { "ColChild_dtor_1008_e972", run_ColChild_dtor_1008_e972_cases },
+    { "MapWin_ctor", run_MapWin_ctor_cases },
+    { "MapWin_dtor", run_MapWin_dtor_cases },
+    { "MiniWin_ctor", run_MiniWin_ctor_cases },
+    { "MiniWin_dtor", run_MiniWin_dtor_cases },
+    { "StatWin_ctor", run_StatWin_ctor_cases },
+    { "StatWin_dtor", run_StatWin_dtor_cases },
+    { "Customize_ctor", run_Customize_ctor_cases },
+    { "Customize_dtor", run_Customize_dtor_cases },
+    { "SetDifficulty_ctor", run_SetDifficulty_ctor_cases },
+    { "SetDifficulty_dtor", run_SetDifficulty_dtor_cases },
+    { "SetNations_ctor", run_SetNations_ctor_cases },
+    { "SetNations_dtor", run_SetNations_dtor_cases },
     /* Each module's copy of a control's, a font's or a child window's constructor or
      * destructor: the C port links one, compiled from the same source as every copy. */
     { "DlgControl_dtor_1030_f0a2", run_DlgControl_dtor_1008_ec94_cases },
