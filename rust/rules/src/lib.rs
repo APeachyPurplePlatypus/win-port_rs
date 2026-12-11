@@ -42,6 +42,7 @@ pub mod control_release;
 pub mod control_setups;
 pub mod current;
 pub mod custom_house;
+pub mod data_files;
 pub mod data_words;
 pub mod defeat;
 pub mod desktop_backdrop;
