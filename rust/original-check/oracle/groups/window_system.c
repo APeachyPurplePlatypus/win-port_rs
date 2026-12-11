@@ -5750,12 +5750,12 @@ static i32 joined_halves(const i16 *halves)
 
 static void write_area(const RECT *area);
 
-static void draw_Opening_DoShip(void)
+/* Everything of the ship's but the numbers, on an opening already cleared. */
+static void set_up_the_ship(void)
 {
     static Point path[SHIP_PLACES];
 
     __builtin_memcpy(path, drawn.more, sizeof path);
-    __builtin_memset(&opening, 0, sizeof opening);
     ((GRPort *)&opening)->win = (void *)drawn.window;
     ((GRPort *)&opening)->w = drawn.port_width;
     ((Screen *)((char *)&opening + PORT_DIALOG_BASE))->win =
@@ -5767,12 +5767,6 @@ static void draw_Opening_DoShip(void)
     shape_ship_frames(opening.ship_state1, 0x12, STOPPING_PICTURE);
     shape_ship_frames(opening.ship_state2, 0x36, ANCHORED_PICTURE);
     number_pictures(&opening.logo, 1, LOGO_PICTURE);
-    opening.scroll = drawn.numbers[0];
-    opening.frame = drawn.numbers[1];
-    opening.state = drawn.numbers[2];
-    opening.sound_played = (char)drawn.numbers[3];
-    opening.sprite_x = drawn.numbers[4];
-    opening.sprite_y = drawn.numbers[5];
     opening.deadline = joined_halves(drawn.more + 2 * SHIP_PLACES);
     ticks_to_report = joined_halves(drawn.more + 2 * SHIP_PLACES + 2);
     generator_state = drawn.window;
@@ -5783,7 +5777,10 @@ static void draw_Opening_DoShip(void)
     g_cd_wrong_disc = 0;
     tracks_played = 0;
     last_track_played = 0;
-    Opening_DoShip(&opening);
+}
+
+static void write_the_ship(void)
+{
     write_generator_state();
     write_i16(tracks_played);
     write_i16(opening.frame);
@@ -5801,7 +5798,65 @@ static void draw_Opening_DoShip(void)
     drawn_result = last_track_played;
     second_drawn_result = g_cd_is_game_disc;
 }
+
+static void draw_Opening_DoShip(void)
+{
+    __builtin_memset(&opening, 0, sizeof opening);
+    set_up_the_ship();
+    opening.scroll = drawn.numbers[0];
+    opening.frame = drawn.numbers[1];
+    opening.state = drawn.numbers[2];
+    opening.sound_played = (char)drawn.numbers[3];
+    opening.sprite_x = drawn.numbers[4];
+    opening.sprite_y = drawn.numbers[5];
+    Opening_DoShip(&opening);
+    write_the_ship();
+}
 static void run_Opening_DoShip_cases(void) { run_drawn_cases(draw_Opening_DoShip); }
+
+/* Opening_TimerProc
+ * Each case is followed by its creatures, as for Opening_DoMonsters, and the opening is set
+ * up as for the creatures, the credits and the ship together; the credits are
+ * TICK_CREDIT_CUES and the ship stops at SHIP_STOPPED_AT.
+ * inside: whether there is an opening, then nothing the routine reads
+ * numbers: the scroll, the frame, the state, the skip asked for, the credit counted to and
+ *          whether it is shown
+ * more: as for Opening_DoShip
+ * answer: the creatures' slots; what Opening_DoShip's runner writes; then the scroll, the
+ *         skip, the credit counted to and whether it is shown (16-bit each) */
+#define SHIP_STOPPED_AT_X 0x30
+#define SHIP_STOPPED_AT_Y 0x50
+
+extern void Opening_TimerProc(void);
+extern void *g_opening;
+
+static CreditCue tick_credit_cues[CREDIT_CUES] = {
+    {0, 2}, {0x10d, 0x10f}, {3, 5}, {-1, 0x10}, {0x132, -1},
+};
+
+static void draw_Opening_TimerProc(void)
+{
+    set_up_opening();
+    set_up_the_ship();
+    opening.credit_times = tick_credit_cues;
+    number_pictures(opening.credit_banners, CREDIT_BANNERS, CREDIT_BANNER_PICTURE);
+    opening.frame = drawn.numbers[1];
+    opening.state = drawn.numbers[2];
+    opening.skip = (char)drawn.numbers[3];
+    opening.credit_index = drawn.numbers[4];
+    opening.credit_shown = (char)drawn.numbers[5];
+    opening.sprite_x = SHIP_STOPPED_AT_X;
+    opening.sprite_y = SHIP_STOPPED_AT_Y;
+    g_opening = drawn.inside[0] ? &opening : 0;
+    Opening_TimerProc();
+    write_exactly(opening.monster_slots, sizeof opening.monster_slots);
+    write_the_ship();
+    write_i16(opening.scroll);
+    write_i16(opening.skip);
+    write_i16(opening.credit_index);
+    write_i16(opening.credit_shown);
+}
+static void run_Opening_TimerProc_cases(void) { run_drawn_cases(draw_Opening_TimerProc); }
 
 /* Opening_OpeningKeys, Opening_OpeningMouse
  * As for Opening_RefreshUpdatePort, the opening being the game's.
@@ -10185,6 +10240,68 @@ static void run_KingRoom_cases(void) { run_king_cases(speak_in_the_kings_room); 
 /* KingHowdy, given the cases of KingRoom, whose scene and mode it does not read. */
 static void run_KingHowdy_cases(void) { run_king_cases(greet_the_viceroy); }
 
+/* show_work_buffer_dialog
+ * The window object the routine keeps on its stack is adopted. Each task handled is noted as
+ * for KingRoom, with whether the window's handler of its closing is
+ * work_buffer_dismiss_handler as the third number; the window is closed, through that
+ * handler, after as many tasks as the system answers. No backdrop is open.
+ * case:   the map port's width and height (16-bit each), its window and the main window's
+ *         (32-bit each), and what the system answers (32-bit)
+ * answer: whether the work buffer is sent away afterwards (16-bit); how many calls were
+ *         made on the system (one byte) and the calls */
+extern void show_work_buffer_dialog(void);
+extern int work_buffer_dismiss_handler(void);
+extern int g_work_buffer_dismissed;
+
+static void close_the_work_buffer_after_the_tasks_asked(struct noted_call *note)
+{
+    EventTable *table = (EventTable *)((char *)adopted_dialog_part + PORT_SCREEN_DSIZE);
+
+    note->numbers[0] = sends_away_on_click_or_key(adopted_dialog_part);
+    note->numbers[2] = table->on_close == (void *)work_buffer_dismiss_handler;
+    if (++tasks_handled == (int)given.system_answer)
+        work_buffer_dismiss_handler();
+}
+
+static void run_show_work_buffer_dialog_cases(void)
+{
+    struct {
+        i16 width;
+        i16 height;
+        far_ref map_window;
+        far_ref main_window;
+        u32 answer;
+    } __attribute__((packed)) buffer_given;
+
+    do_task_listener = close_the_work_buffer_after_the_tasks_asked;
+    copy_to_port_listener = note_copy_to_port;
+    adopting_a_stack_window = 1;
+    g_backdrop_win = 0;
+    while (read_exactly(&buffer_given, sizeof buffer_given)) {
+        adopted_dialog_part = 0;
+        tasks_handled = 0;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 51);
+        ((Screen *)&g_main_win)->win = (void *)buffer_given.main_window;
+        __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+        g_map_port.w = buffer_given.width;
+        g_map_port.h = buffer_given.height;
+        g_map_port.win = (void *)buffer_given.map_window;
+        g_work_buffer_dismissed = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = buffer_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        show_work_buffer_dialog();
+        write_i16((i16)g_work_buffer_dismissed);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    adopting_a_stack_window = 0;
+    adopted_dialog_part = 0;
+    do_task_listener = 0;
+    copy_to_port_listener = 0;
+}
+
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
  * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
@@ -11869,10 +11986,12 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_DoCredits", run_Opening_DoCredits_cases },
     { "Opening_UnDoCredits", run_Opening_UnDoCredits_cases },
     { "Opening_DoShip", run_Opening_DoShip_cases },
+    { "Opening_TimerProc", run_Opening_TimerProc_cases },
     { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },
     { "KingHowdy", run_KingHowdy_cases },
+    { "show_work_buffer_dialog", run_show_work_buffer_dialog_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },
