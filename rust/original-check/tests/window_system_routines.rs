@@ -7,6 +7,7 @@ use colonization_rules::advisor_reports::{
     report_win_trade_route1,
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
+use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
@@ -18,7 +19,9 @@ use colonization_rules::child_window_making::{
     COL_CHILD_ON_SIZE,
 };
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
-use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
+use colonization_rules::colony::{
+    BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
+};
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
@@ -54,7 +57,7 @@ use colonization_rules::event_table::{
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::FATHER_COUNT;
 use colonization_rules::files::DiskFile;
-use colonization_rules::game::{Game, GAME_HEADER_BYTES, WOODCUTS_SEEN_OFFSET};
+use colonization_rules::game::{Game, GAME_HEADER_BYTES, SITE_COUNT, WOODCUTS_SEEN_OFFSET};
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
@@ -154,7 +157,7 @@ use colonization_rules::route::set_dest;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
 use colonization_rules::saved_game_loading::load_game_file;
-use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
+use colonization_rules::screen_area::{in_rect, Point, Rect, ScreenBox};
 use colonization_rules::screen_labels::{europe_remove_label, label_remove_label};
 use colonization_rules::screen_titles::{
     colony_win_draw_title, colony_window_draw_status, europe_redraw_status, europe_win_draw_title,
@@ -501,12 +504,13 @@ struct NotingSystem {
     /// How wide each picture loaded from its number is, where a runner gives them a width,
     /// as the right of their area.
     picture_widths: Option<fn(i16) -> i16>,
-    /// How high each such picture is, where a runner gives them a height too: their bounds
-    /// are then as wide and as high, from the number at their left edge.
+    /// How high each such picture is, as the bottom of its area, where a runner gives them a
+    /// height too: their bounds are then as wide and as high, from the number at their left
+    /// edge.
     picture_heights: Option<fn(i16) -> i16>,
-    /// The rows a port the system makes over a width and a height is given, where a runner
-    /// gives it any.
-    sized_port_rows: Option<FarPointer>,
+    /// Whether the ports the system makes are given rows: `MADE_PORT_ROWS` over an area and
+    /// `SIZED_PORT_ROWS` over a width and a height.
+    made_ports_get_rows: bool,
     disc: DiscPlayer,
 }
 
@@ -1282,6 +1286,9 @@ impl WindowSystem for NotingSystem {
 impl Drawing for NotingSystem {
     fn init_port(&mut self, port: &mut Port, area: Option<&Rect>) -> i16 {
         self.note(SystemCall::InitPort, port.window).area = area.copied();
+        if self.made_ports_get_rows {
+            port.rows = MADE_PORT_ROWS;
+        }
         self.answer as i16
     }
 
@@ -1331,8 +1338,8 @@ impl Drawing for NotingSystem {
 
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16 {
         self.note(SystemCall::InitPortSized, port.window).numbers = [width, height, 0];
-        if let Some(rows) = self.sized_port_rows {
-            port.rows = rows;
+        if self.made_ports_get_rows {
+            port.rows = SIZED_PORT_ROWS;
         }
         self.answer as i16
     }
@@ -1451,6 +1458,7 @@ impl Drawing for NotingSystem {
             let width_of = self
                 .picture_widths
                 .expect("a runner that gives pictures a height gives them a width");
+            sprite.area.bottom = height_of(resource);
             sprite.bounds.right = resource.wrapping_add(width_of(resource));
             sprite.bounds.bottom = height_of(resource);
         }
@@ -3082,7 +3090,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 memory_unlocks: 0,
                 picture_widths: None,
                 picture_heights: None,
-                sized_port_rows: None,
+                made_ports_get_rows: false,
                 disc: DiscPlayer::default(),
             };
             let mut objects = Objects {
@@ -3498,7 +3506,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     memory_unlocks: 0,
                     picture_widths: None,
                     picture_heights: None,
-                    sized_port_rows: None,
+                    made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
                 };
                 let result = ported_routine(
@@ -3598,7 +3606,7 @@ fn map_win_show_map_matches_the_original() {
                             memory_unlocks: 0,
                             picture_widths: None,
                             picture_heights: None,
-                            sized_port_rows: None,
+                            made_ports_get_rows: false,
                             disc: DiscPlayer::default(),
                         };
                         map_win_show_map(
@@ -3728,7 +3736,7 @@ fn show_map_region_matches_the_original() {
                                 memory_unlocks: 0,
                                 picture_widths: None,
                                 picture_heights: None,
-                                sized_port_rows: None,
+                                made_ports_get_rows: false,
                                 disc: DiscPlayer::default(),
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
@@ -3891,7 +3899,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 memory_unlocks: 0,
                                 picture_widths: None,
                                 picture_heights: None,
-                                sized_port_rows: None,
+                                made_ports_get_rows: false,
                                 disc: DiscPlayer::default(),
                             };
                             ported_routine(
@@ -3975,7 +3983,7 @@ fn the_scroll_page_routines_match_the_original() {
                         memory_unlocks: 0,
                         picture_widths: None,
                         picture_heights: None,
-                        sized_port_rows: None,
+                        made_ports_get_rows: false,
                         disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
@@ -4044,7 +4052,7 @@ fn set_bar_page_matches_the_original() {
                     memory_unlocks: 0,
                     picture_widths: None,
                     picture_heights: None,
-                    sized_port_rows: None,
+                    made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
                 };
                 let control = Control {
@@ -4136,7 +4144,7 @@ fn the_closing_screens_match_the_original() {
                         memory_unlocks: 0,
                         picture_widths: None,
                         picture_heights: None,
-                        sized_port_rows: None,
+                        made_ports_get_rows: false,
                         disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
@@ -4227,7 +4235,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             memory_unlocks: 0,
                             picture_widths: None,
                             picture_heights: None,
-                            sized_port_rows: None,
+                            made_ports_get_rows: false,
                             disc: DiscPlayer::default(),
                         };
                         let screen = Screen {
@@ -4306,7 +4314,7 @@ fn win_clamp_client_size_matches_the_original() {
                         memory_unlocks: 0,
                         picture_widths: None,
                         picture_heights: None,
-                        sized_port_rows: None,
+                        made_ports_get_rows: false,
                         disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
@@ -4388,7 +4396,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     memory_unlocks: 0,
                     picture_widths: None,
                     picture_heights: None,
-                    sized_port_rows: None,
+                    made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
                 };
                 let screen = Screen {
@@ -4629,7 +4637,7 @@ fn assert_placement_handler_matches(
                                 memory_unlocks: 0,
                                 picture_widths: None,
                                 picture_heights: None,
-                                sized_port_rows: None,
+                                made_ports_get_rows: false,
                                 disc: DiscPlayer::default(),
                             };
                             handle_event(&mut game, &mut system, &placed_window);
@@ -4695,7 +4703,7 @@ fn quiet_system() -> NotingSystem {
         memory_unlocks: 0,
         picture_widths: None,
         picture_heights: None,
-        sized_port_rows: None,
+        made_ports_get_rows: false,
         disc: DiscPlayer::default(),
     }
 }
@@ -5349,7 +5357,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         memory_unlocks: 0,
         picture_widths: None,
         picture_heights: None,
-        sized_port_rows: None,
+        made_ports_get_rows: false,
         disc: DiscPlayer::default(),
     }
 }
@@ -6947,7 +6955,7 @@ fn the_ok_clicks_match_the_original() {
                             memory_unlocks: 0,
                             picture_widths: None,
                             picture_heights: None,
-                            sized_port_rows: None,
+                            made_ports_get_rows: false,
                             disc: DiscPlayer::default(),
                         };
                         let mut screen = EventWindow {
@@ -7018,7 +7026,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     memory_unlocks: 0,
                     picture_widths: None,
                     picture_heights: None,
-                    sized_port_rows: None,
+                    made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
                 };
                 let window_port = Port {
@@ -7314,7 +7322,7 @@ fn script_system(script: &Script) -> NotingSystem {
         memory_unlocks: 0,
         picture_widths: None,
         picture_heights: None,
-        sized_port_rows: None,
+        made_ports_get_rows: false,
         disc: DiscPlayer::default(),
     }
 }
@@ -8478,7 +8486,7 @@ impl DrawnCase {
             memory_unlocks: 0,
             picture_widths: None,
             picture_heights: None,
-            sized_port_rows: None,
+            made_ports_get_rows: false,
             disc: DiscPlayer::default(),
         }
     }
@@ -10498,6 +10506,132 @@ fn a_slot_past_the_kinds_is_refused() {
         0,
         0,
         case.numbers[4],
+    );
+}
+
+/// Matches the runner of ColonyWin_DoBuildingFizzle in `oracle/groups/window_system.c`.
+const DRAWN_PIXELS: FarPointer = FarPointer(0x1060_3900);
+const DRAWN_ROWS: FarPointer = FarPointer(0x1060_3a00);
+const LABELS_BEFORE: i16 = 0x77;
+
+fn building_picture_width(resource: i16) -> i16 {
+    10 + resource % 9
+}
+
+fn building_picture_height(resource: i16) -> i16 {
+    6 + resource % 4
+}
+
+fn building_of_layout(layout: i16, place: usize) -> i8 {
+    const WAREHOUSE: i8 = 15;
+    const STABLES: i8 = 17;
+    match layout {
+        1 => (SITE_COUNT - 1 - place) as i8,
+        2 if place % 2 == 1 => STABLES,
+        2 => WAREHOUSE,
+        _ => place as i8,
+    }
+}
+
+/// The building bits of the stockade, the warehouse and the stables, as the runner sets
+/// them from the case's choice of them: the byte and the bit.
+const OWNED_BUILDING_BITS: [(usize, u8); 3] = [(0, 0x01), (1, 0x80), (2, 0x02)];
+
+/// No new building, and the stockade, the warehouse, the stables, two others and one at no
+/// place; every choice of the stockade, the warehouse and the stables; places holding the
+/// buildings in order, in reverse, and only the warehouse and the stables; the icons'
+/// counts shown and not; colonies within the count and past it; and the generator starting
+/// from several states.
+#[test]
+fn colony_win_do_building_fizzle_matches_the_original() {
+    const NEW_BUILDINGS: [i16; 7] = [-1, 0, 15, 17, 5, 14, 30];
+    const COLONIES: [[i16; 2]; 3] = [[0, 1], [2, 4], [3, 2]];
+    const RANDOM_STATES: [u32; 3] = [0, 0x56da_ebe3, 0x1234_5678];
+    const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+
+    let windows = drawn_windows();
+    let mut cases = Vec::new();
+    let mut case_number = 0usize;
+    for layout in 0..3 {
+        for new_building in NEW_BUILDINGS {
+            for owned in 0..8 {
+                case_number += 1;
+                let [colony, colony_count] = COLONIES[case_number % COLONIES.len()];
+                let random = RANDOM_STATES[case_number % RANDOM_STATES.len()];
+                let mut more = [0; 10];
+                more[0] = random as i16;
+                more[1] = (random >> 16) as i16;
+                let icon_counts = (case_number % 2) as i16;
+                cases.push(DrawnCase {
+                    numbers: [
+                        colony,
+                        new_building,
+                        owned,
+                        icon_counts,
+                        colony_count,
+                        layout,
+                    ],
+                    more,
+                    ..windows[case_number % windows.len()]
+                });
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original(
+        "ColonyWin_DoBuildingFizzle",
+        &cases,
+        |case, game, system| {
+            let [colony, new_building, owned, icon_counts, colony_count, layout] = case.numbers;
+            game.header.0[HEADER_COLONY_COUNT_OFFSET..][..2]
+                .copy_from_slice(&colony_count.to_le_bytes());
+            let building_bits = &mut game.colonies[colony as usize].0[BUILDING_BITS_OFFSET..][..6];
+            building_bits.fill(0);
+            for (choice, (byte, bit)) in OWNED_BUILDING_BITS.into_iter().enumerate() {
+                if owned & (1 << choice) != 0 {
+                    building_bits[byte] |= bit;
+                }
+            }
+            game.new_building = new_building;
+            game.show_icon_counts = icon_counts as u8;
+            game.draw_labels = LABELS_BEFORE;
+            game.site_buildings = std::array::from_fn(|place| building_of_layout(layout, place));
+            game.site_places = std::array::from_fn(|place| Point {
+                x: 8 * place as i16,
+                y: 3 * place as i16 + 1,
+            });
+            game.random.state =
+                u32::from(case.more[0] as u16) | u32::from(case.more[1] as u16) << 16;
+            system.picture_widths = Some(building_picture_width);
+            system.picture_heights = Some(building_picture_height);
+            system.made_ports_get_rows = true;
+            let window = ChildWindowParts {
+                window: GameWindowParts {
+                    port: Port {
+                        pixels: DRAWN_PIXELS,
+                        rows: DRAWN_ROWS,
+                        ..case.port()
+                    },
+                    screen: case.screen(),
+                    table: EventTable::EMPTY,
+                    events: EventWindow::default(),
+                    dialog: DialogWindow::default(),
+                    game: GameWindow::default(),
+                },
+                frame: case.frame(),
+                message: OwnMessage::BLANK,
+                minimize_button: ImageButton::default(),
+            };
+            colony_win_do_building_fizzle(
+                game,
+                system,
+                &window,
+                &ColonyWindow { colony, panel: 0 },
+            );
+            (
+                [game.new_building, game.draw_labels],
+                game.random.state.to_le_bytes().to_vec(),
+            )
+        },
     );
 }
 
@@ -13029,7 +13163,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         memory_unlocks: 0,
         picture_widths: None,
         picture_heights: None,
-        sized_port_rows: None,
+        made_ports_get_rows: false,
         disc: DiscPlayer::default(),
     };
     list_hide_items(&mut system, &list);
@@ -15968,6 +16102,7 @@ fn seats_of_the_runner(fathers: [u8; FATHER_COUNT]) -> FatherSeats {
 
 /// Matches `oracle/groups/window_system.c`.
 const SIZED_PORT_ROWS: FarPointer = FarPointer(0x1060_3700);
+const MADE_PORT_ROWS: FarPointer = FarPointer(0x1060_3800);
 const NATION_FATHER_BITS_OFFSET: usize = 7;
 const FATHER_NOTE_BYTES: usize = 4;
 
@@ -16007,7 +16142,7 @@ impl FathersCase {
         system.pair = (640, 480);
         system.picture_widths = Some(father_portrait_width);
         system.picture_heights = Some(father_portrait_height);
-        system.sized_port_rows = Some(SIZED_PORT_ROWS);
+        system.made_ports_get_rows = true;
         system
     }
 }

@@ -1951,17 +1951,22 @@ static void run_ColonyWin_TimerProc_cases(void)
     }
 }
 
+/* A runner may have the ports the system makes given rows: MADE_PORT_ROWS over an area and
+ * SIZED_PORT_ROWS over a width and a height. */
+#define MADE_PORT_ROWS ((void *)0x10603800)
+#define SIZED_PORT_ROWS ((void *)0x10603700)
+static int made_ports_get_rows;
+
 /* The system makes a drawing port anew: noted with the surface the port has and the area,
- * and answered with the case's one answer. The port is left as it is. */
+ * and answered with the case's one answer. The port is left as it is, but for its rows where
+ * the runner asks for them. */
 __attribute__((weak)) int GRPort_Init(GRPort *port, void *area)
 {
     note_area(note_call(INIT_PORT, port->win), area);
+    if (made_ports_get_rows)
+        port->rows = MADE_PORT_ROWS;
     return (i16)given.system_answer;
 }
-
-/* A runner may have the ports the system makes over a width and a height given these rows. */
-#define SIZED_PORT_ROWS ((void *)0x10603700)
-static int sized_ports_get_rows;
 
 /* The system makes a drawing port anew over a width and a height: noted with the surface
  * the port has, and answered with the case's one answer. The port is left as it is, but for
@@ -1972,7 +1977,7 @@ __attribute__((weak)) int GRPort_Init_wh(void *port, int width, int height)
 
     note->numbers[0] = width;
     note->numbers[1] = height;
-    if (sized_ports_get_rows)
+    if (made_ports_get_rows)
         ((GRPort *)port)->rows = SIZED_PORT_ROWS;
     return (i16)given.system_answer;
 }
@@ -7005,8 +7010,8 @@ __attribute__((weak)) void Sprite_Init_wh(Sprite *sprite, int width, int height,
 
 /* A runner may give the pictures loaded a width, as the right of their area. */
 static int (*picture_width_of)(int resource);
-/* A runner that gives them a width may also give them a height; their bounds are then as wide
- * and as high, from the resource at their left edge. */
+/* A runner that gives them a width may also give them a height, as the bottom of their area;
+ * their bounds are then as wide and as high, from the resource at their left edge. */
 static int (*picture_height_of)(int resource);
 
 /* A picture loaded from the program's resources: noted, and marked with its resource as a
@@ -7019,6 +7024,7 @@ __attribute__((weak)) void Sprite_Init(Sprite *sprite, int resource)
     if (picture_width_of)
         sprite->area.right = picture_width_of(resource);
     if (picture_height_of) {
+        sprite->area.bottom = picture_height_of(resource);
         sprite->bounds.right = resource + picture_width_of(resource);
         sprite->bounds.bottom = picture_height_of(resource);
     }
@@ -9751,7 +9757,7 @@ static void run_congress_cases(void (*show)(int nation, int father))
     picture_width_of = father_portrait_width;
     picture_height_of = father_portrait_height;
     copy_to_port_listener = note_copy_to_port;
-    sized_ports_get_rows = 1;
+    made_ports_get_rows = 1;
     for (seat = 0; seat < FATHER_SEATS; seat++) {
         g_father_x[seat] = 24 * seat;
         g_father_y[seat] = 40 + 12 * seat;
@@ -9779,7 +9785,7 @@ static void run_congress_cases(void (*show)(int nation, int father))
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
-    sized_ports_get_rows = 0;
+    made_ports_get_rows = 0;
     copy_to_port_listener = 0;
     picture_height_of = 0;
     picture_width_of = 0;
@@ -9789,6 +9795,82 @@ static void run_congress_cases(void (*show)(int nation, int father))
 }
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
+
+/* ColonyWin_DoBuildingFizzle
+ * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
+ * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
+ * building of the case's layout, and is at (8 * i, 3 * i + 1). A building's picture is as wide
+ * and as high as building_picture_width and building_picture_height give, and the ports the
+ * system makes are given rows.
+ * numbers: the colony; the new building; which of the stockade (1), the warehouse (2) and the
+ *          stables (4) the colony has; whether the icons' counts are shown; how many colonies
+ *          there are; the layout: 0 for places holding the buildings from 0 on, 1 for from 14
+ *          down, 2 for the warehouse and the stables at every other place
+ * more:    the game's random numbers, low word first
+ * answer:  the game's random numbers after (32-bit), before the drawn answer; the drawn
+ *          answer's numbers are the new building and whether labels are drawn, after */
+#define DRAWN_PIXELS ((void *)0x10603900)
+#define DRAWN_ROWS ((void *)0x10603a00)
+#define COLONY_PLACES 15
+
+extern void ColonyWin_DoBuildingFizzle(void *window);
+
+static int building_picture_width(int resource) { return 10 + resource % 9; }
+static int building_picture_height(int resource) { return 6 + resource % 4; }
+
+static signed char building_of_layout(int layout, int place)
+{
+    if (layout == 1)
+        return COLONY_PLACES - 1 - place;
+    if (layout == 2)
+        return place % 2 ? 17 : 15;
+    return place;
+}
+
+static void draw_ColonyWin_DoBuildingFizzle(void)
+{
+    int number_place = colony_number_place();
+    int colony = drawn.numbers[0];
+    int owned = drawn.numbers[2];
+    int place;
+
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = colony;
+    ((GRPort *)drawn_window)->bits = DRAWN_PIXELS;
+    ((GRPort *)drawn_window)->rows = DRAWN_ROWS;
+    g_game.colony_count = drawn.numbers[4];
+    __builtin_memset(g_colonies[colony].flags, 0, sizeof g_colonies[colony].flags);
+    if (owned & 1)
+        g_colonies[colony].flags[0] |= 1;
+    if (owned & 2)
+        g_colonies[colony].flags[1] |= 0x80;
+    if (owned & 4)
+        g_colonies[colony].flags[2] |= 0x02;
+    g_new_building = drawn.numbers[1];
+    g_show_icon_counts = (unsigned char)drawn.numbers[3];
+    g_draw_labels = 0x77;
+    for (place = 0; place < COLONY_PLACES; place++) {
+        g_site_building[place] = building_of_layout(drawn.numbers[5], place);
+        g_site_pos[place].x = 8 * place;
+        g_site_pos[place].y = 3 * place + 1;
+    }
+    generator_state = (u32)(u16)drawn.more[0] | (u32)(u16)drawn.more[1] << 16;
+    picture_width_of = building_picture_width;
+    picture_height_of = building_picture_height;
+    made_ports_get_rows = 1;
+    ColonyWin_DoBuildingFizzle((void *)drawn_window);
+    made_ports_get_rows = 0;
+    picture_height_of = 0;
+    picture_width_of = 0;
+    write_exactly(&generator_state, 4);
+    drawn_result = (i16)g_new_building;
+    second_drawn_result = (i16)g_draw_labels;
+}
+static void run_ColonyWin_DoBuildingFizzle_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DoBuildingFizzle);
+}
 
 static void run_ShowHallOfFame_cases(void) { run_fame_cases(show_fame_with_no_entry); }
 static void run_hall_of_fame_with_entry_cases(void) { run_fame_cases(show_fame_with_entry); }
@@ -11281,6 +11363,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
+    { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
     { "ColonyWin_DrawColonists", run_ColonyWin_DrawColonists_cases },
     { "PieceDraw", run_PieceDraw_cases },

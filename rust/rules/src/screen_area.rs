@@ -7,6 +7,13 @@ pub fn in_box(x: i16, y: i16, left: i16, top: i16, width: i16, height: i16) -> b
     x > left && y > top && left.wrapping_add(width) > x && top.wrapping_add(height) > y
 }
 
+/// A place on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Point {
+    pub x: i16,
+    pub y: i16,
+}
+
 /// An area of the screen by its edges, which are inside it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {

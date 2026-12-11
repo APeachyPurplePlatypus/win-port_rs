@@ -8,6 +8,7 @@ pub mod arithmetic;
 pub mod army;
 pub mod backdrop_window;
 pub mod building;
+pub mod building_arrival;
 pub mod building_sites;
 pub mod button_setup;
 pub mod byte_order;
