@@ -431,3 +431,4 @@ map_draw_marker
 GetEventWindow
 PopupBoxDraw
 ParseFancyTextAndShow
+draw_wrapped_text

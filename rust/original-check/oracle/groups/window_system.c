@@ -4691,7 +4691,7 @@ static void run_drawn_cases(void (*draw)(void))
 /* The text is read after the case, FANCY_TEXT_BYTES of it, ended by its first nought. The
  * area is the case's inside.
  * numbers: which of the game's fonts wrapped text is measured in, in the order the game
- *          keeps them; whether the text is written. */
+ *          keeps them; whether the text is written; whether draw_wrapped_text writes it. */
 #define FANCY_TEXT_BYTES 64
 
 __attribute__((weak)) void *g_wrap_font;
@@ -4711,13 +4711,19 @@ static void draw_ParseFancyTextAndShow(void)
     area.right = drawn.inside[2];
     area.bottom = drawn.inside[3];
     g_wrap_font = fonts[drawn.numbers[0]];
-    drawn_result = ParseFancyTextAndShow((GRPort *)drawn_window, &area, text, drawn.numbers[1]);
+    if (drawn.numbers[2] != 0)
+        draw_wrapped_text(drawn_window, &area, text);
+    else
+        drawn_result =
+            ParseFancyTextAndShow((GRPort *)drawn_window, &area, text, drawn.numbers[1]);
     g_wrap_font = 0;
 }
 static void run_ParseFancyTextAndShow_cases(void)
 {
     run_drawn_cases(draw_ParseFancyTextAndShow);
 }
+/* As ParseFancyTextAndShow's, with numbers[2] not nought. */
+static void run_draw_wrapped_text_cases(void) { run_drawn_cases(draw_ParseFancyTextAndShow); }
 
 /* numbers: the count, where it is written, across and down, its colour, and whether it is
  * written on a box. The font is the small one. */
@@ -11819,6 +11825,7 @@ const struct oracle_runner window_system_runners[] = {
     { "SuperWin_Init", run_SuperWin_Init_cases },
     { "PopupBoxDraw", run_PopupBoxDraw_cases },
     { "ParseFancyTextAndShow", run_ParseFancyTextAndShow_cases },
+    { "draw_wrapped_text", run_draw_wrapped_text_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
     { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },

@@ -141,3 +141,15 @@ fn add_to(text: &mut Vec<u8>, more: &[u8], room: usize) {
     );
     text.extend_from_slice(more);
 }
+
+/// The original's `draw_wrapped_text`: writes `text` into `area` as
+/// [`parse_fancy_text_and_show`] lays it out, and does not say how far down it ends.
+pub fn draw_wrapped_text(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    area: &Rect,
+    text: &[u8],
+) {
+    parse_fancy_text_and_show(game, host, port, area, text, true);
+}

@@ -64,7 +64,7 @@ use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
     EventTable, Handler, EVENT_COUNT,
 };
-use colonization_rules::fancy_text::parse_fancy_text_and_show;
+use colonization_rules::fancy_text::{draw_wrapped_text, parse_fancy_text_and_show};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::FATHER_COUNT;
 use colonization_rules::files::DiskFile;
@@ -21895,8 +21895,7 @@ impl DrawnCaseWithMore for FancyTextCase {
 /// colour marks in and around words, indents, a word wider than its area, no text, runs of
 /// spaces and a space at the end; in areas narrow, wide, of no width and below nought;
 /// written and not, in each font.
-#[test]
-fn parse_fancy_text_and_show_matches_the_original() {
+fn fancy_text_cases(through_draw_wrapped_text: bool) -> Vec<FancyTextCase> {
     const TEXTS: [&[u8]; 10] = [
         b"Hello world",
         b"The quick brown fox jumps over the lazy dog again",
@@ -21928,7 +21927,14 @@ fn parse_fancy_text_and_show_matches_the_original() {
                 cases.push(FancyTextCase {
                     drawn: DrawnCase {
                         inside,
-                        numbers: [font, cycled(&DRAWN, variant), 0, 0, 0, 0],
+                        numbers: [
+                            font,
+                            cycled(&DRAWN, variant),
+                            i16::from(through_draw_wrapped_text),
+                            0,
+                            0,
+                            0,
+                        ],
                         text_length: cycled(&[0, 3], variant / 2),
                         ..window
                     },
@@ -21937,9 +21943,14 @@ fn parse_fancy_text_and_show_matches_the_original() {
             }
         }
     }
+    cases
+}
+
+#[test]
+fn parse_fancy_text_and_show_matches_the_original() {
     assert_drawn_with_more_as_the_original(
         "ParseFancyTextAndShow",
-        &cases,
+        &fancy_text_cases(false),
         |case, game, system| {
             let drawn = &case.drawn;
             let [font, should_draw, ..] = drawn.numbers;
@@ -21953,6 +21964,20 @@ fn parse_fancy_text_and_show_matches_the_original() {
                 should_draw != 0,
             );
             ([below, 0], Vec::new())
+        },
+    );
+}
+
+#[test]
+fn draw_wrapped_text_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "draw_wrapped_text",
+        &fancy_text_cases(true),
+        |case, game, system| {
+            let drawn = &case.drawn;
+            game.control_look.wrap_font = FONTS_AT[drawn.numbers[0] as usize];
+            draw_wrapped_text(game, system, &drawn.port(), &drawn.frame().rect, &case.text);
+            (NO_NUMBERS, Vec::new())
         },
     );
 }
