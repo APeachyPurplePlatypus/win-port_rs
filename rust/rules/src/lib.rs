@@ -221,6 +221,7 @@ pub mod unit_type;
 pub mod village;
 pub mod vlist;
 pub mod voyage;
+pub mod water_pictures;
 pub mod window_caption;
 pub mod window_classes;
 pub mod window_making;

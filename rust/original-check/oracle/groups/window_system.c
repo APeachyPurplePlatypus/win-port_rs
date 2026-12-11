@@ -167,6 +167,8 @@ enum system_call {
     GET_HOT_SPOT,
     WIPE_ROWS_PASS,
     SET_PIXEL,
+    LOCK_PORT,
+    UNLOCK_PORT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -2738,10 +2740,17 @@ __attribute__((weak)) GRPort g_sprite_sheet;
 
 /* The system cuts a picture out of a drawing port: noted with the port's surface, the
  * place, and the height and the colour left out as one long number. */
+/* Where a runner sets this, a picture cut out is marked with the place it was cut from:
+ * its bounds become the place across and down, the width and the height. */
+static int extracts_mark_pictures;
+
 __attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsigned char transparent,
                                                int x, int y, int width, int height)
 {
     struct noted_call *note = note_call(EXTRACT_SPRITE, ((GRPort *)from)->win);
+
+    if (extracts_mark_pictures)
+        SetRect(&sprite->bounds, x, y, width, height);
 
     note->numbers[0] = x;
     note->numbers[1] = y;
@@ -2791,6 +2800,11 @@ static void run_sprite_extract_from_sheet_cases(void)
 }
 
 static SScrollBar bar_set_up;
+
+/* The system holds a drawing port's surface in place, and lets it go: noted with the
+ * port's surface. The port is left as it is. */
+__attribute__((weak)) void MSLockGraf(GRPort *port) { note_call(LOCK_PORT, port->win); }
+__attribute__((weak)) void MSUnlockGraf(GRPort *port) { note_call(UNLOCK_PORT, port->win); }
 
 /* The system makes a scroll bar: noted with the area, the style, whether to show it and
  * whether it is for the bar being set up, and answered with the case's one answer. */
@@ -5251,12 +5265,26 @@ static void draw_PieceIconDraw(void)
 }
 static void run_PieceIconDraw_cases(void) { run_drawn_cases(draw_PieceIconDraw); }
 
+/* The game keeps its pictures in one table, of which the grounds and then the terrain
+ * pictures are the first two parts: a routine that counts past the grounds reaches the
+ * terrain pictures. The oracle holds them the same way. */
+#define LABEL_STRING(name) #name
+#define LABEL_OF(prefix, name) LABEL_STRING(prefix) name
+#define LABEL(name) LABEL_OF(__USER_LABEL_PREFIX__, name)
+#define PICTURE_BYTES 0x20
+_Static_assert(sizeof(Sprite) == PICTURE_BYTES, "a picture is the game's size");
+__attribute__((weak)) struct {
+    Sprite grounds[GROUND_PICTURES];
+    Sprite terrain[TERRAIN_PICTURES];
+} grounds_then_terrain_pictures __asm__(LABEL("g_art_base"));
+__asm__(".weak " LABEL("g_terrain_sprites") "\n"
+        ".set " LABEL("g_terrain_sprites") ", " LABEL("g_art_base") " + 0x360\n");
+_Static_assert(GROUND_PICTURES * PICTURE_BYTES == 0x360, "the terrain pictures follow the grounds");
+
 /* The map's pictures and where the square being drawn goes, which the oracle's globals
  * lack, and the plane of sites and the seam block the square's edges and overlays are read
  * from. */
-__attribute__((weak)) Sprite g_terrain_sprites[TERRAIN_PICTURES];
 __attribute__((weak)) Sprite g_edge_sprites[EDGE_PICTURES];
-__attribute__((weak)) Sprite g_art_base[GROUND_PICTURES];
 __attribute__((weak)) Sprite g_overlay_sprites[OVERLAY_PICTURES];
 __attribute__((weak)) GRPort g_map_port;
 __attribute__((weak)) unsigned char g_icon_dx;
@@ -5283,6 +5311,43 @@ static void number_pictures(Sprite *pictures, int count, int first_number)
         __builtin_memset(&pictures[picture], 0, sizeof pictures[picture]);
         pictures[picture].bounds.left = first_number + picture;
     }
+}
+
+/* init_water_sprites
+ * case:   the sprite sheet's surface before (32-bit); the width and the height of the
+ *         sheet's picture (16-bit each)
+ * answer: the bounds of every ground and terrain picture, each first numbered by its
+ *         place in the table and marked by where it was cut from if it was; the sheet's
+ *         bytes after its class pointer; how many calls were made on the system (one byte)
+ *         and the calls */
+extern void init_water_sprites(void);
+
+static void run_init_water_sprites_cases(void)
+{
+    struct {
+        far_ref surface;
+        i16 size[2];
+    } __attribute__((packed)) sheet_given;
+    int picture;
+
+    extracts_mark_pictures = 1;
+    while (read_exactly(&sheet_given, sizeof sheet_given)) {
+        number_pictures(g_art_base, GROUND_PICTURES + TERRAIN_PICTURES, 0);
+        __builtin_memset(&g_sprite_sheet, 0, sizeof g_sprite_sheet);
+        g_sprite_sheet.win = (void *)sheet_given.surface;
+        picture_given.width = sheet_given.size[0];
+        picture_given.height = sheet_given.size[1];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        init_water_sprites();
+        for (picture = 0; picture < GROUND_PICTURES + TERRAIN_PICTURES; picture++)
+            write_exactly(&g_art_base[picture].bounds, sizeof g_art_base[picture].bounds);
+        write_exactly((char *)&g_sprite_sheet + sizeof g_sprite_sheet.vptr,
+                      sizeof g_sprite_sheet - sizeof g_sprite_sheet.vptr);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    extracts_mark_pictures = 0;
 }
 
 /* numbers: the picture; how far the square's pictures are moved across and down within it;
@@ -12722,6 +12787,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_set_font", run_Popup_set_font_cases },
     { "Popup_clear", run_Popup_clear_cases },
     { "Popup_ctor", run_Popup_ctor_cases },
+    { "init_water_sprites", run_init_water_sprites_cases },
     { "ColonyWin_build_list_add", run_ColonyWin_build_list_add_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },
