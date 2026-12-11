@@ -1,7 +1,13 @@
 //! Marks the windows leave in the game's state for one another.
 
+use crate::event_table::Handler;
 use crate::game::Game;
 use crate::window_ref::{event_win_end_modal, EventWindow, WindowRef};
+
+/// Where the original keeps [`set_done_flag_1008_b362`], as a window names its handlers.
+pub const SET_DONE_FLAG_1008_B362: Handler = Handler(0x1008_b362);
+/// Where the original keeps [`set_done_flag_1008_b37c`], as a window names its handlers.
+pub const SET_DONE_FLAG_1008_B37C: Handler = Handler(0x1008_b37c);
 
 /// The original's `super_win_set_open`: notes that the super window is up, when told so.
 /// Told otherwise, it leaves the note as it was.

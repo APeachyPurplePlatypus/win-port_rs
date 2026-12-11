@@ -90,6 +90,7 @@ pub mod independence;
 pub mod indian_advisor_report;
 pub mod indicators;
 pub mod job_choice;
+pub mod king_room;
 pub mod leader;
 pub mod line_reading;
 pub mod list_window;

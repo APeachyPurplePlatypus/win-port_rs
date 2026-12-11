@@ -76,6 +76,7 @@ use colonization_rules::icon_drag::{
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
+use colonization_rules::king_room::king_room;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -188,6 +189,9 @@ use colonization_rules::window_caption::*;
 use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
 use colonization_rules::window_making_copies::*;
+use colonization_rules::window_marks::{
+    set_done_flag_1008_b362, SET_DONE_FLAG_1008_B362, SET_DONE_FLAG_1008_B37C,
+};
 use colonization_rules::window_object::{
     build_movie_window_1060_a56b, build_movie_window_1060_a5ef, build_window_owned,
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
@@ -662,15 +666,24 @@ impl FileSystem for NotingSystem {
     }
 }
 
-/// Matches `serve_named_texts` as the runners of HallOfFame and woodcut_show in
+/// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 2] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 6] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
         b"THE NEW WORLD\nA\n  FIRST  COLONY \nMEETING_THE NATIVES\nAB\nTHE KING DEMANDS GOLD FROM ALL\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\n",
+    ),    (
+        b"VICEROY",
+        b"His Majesty\ngreets you\nunread\nViceroy\nThe Regent\nunread\nfor the\nunread\nshall_rule\n  long  \nand wisely\n",
     ),
+    (
+        b"VICEROY2",
+        b"Their Highnesses\ngreet you\nunread\nViceroy\nThe Stadtholder\nunread\nfor the\nunread\nshall\n\nnever read\n",
+    ),
+    (b"KINGLOSE", b"Traitors\n  all  \nfall\n"),
+    (b"KINGWIN", b"Very well\nThen\nunread\nGo\nfree\n\nnever read\n"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -772,6 +785,30 @@ impl WindowSystem for NotingSystem {
         if tasks_handled == self.answer as usize {
             event_win_end_modal(game, window.events());
             game.is_modal_done = true;
+        }
+        self.answer as i16
+    }
+
+    /// Matches the oracle's runner of KingRoom: each task is noted with which of the
+    /// window's and the backdrop's handlers send the window away, and once as many tasks as
+    /// the answer says have been handled, a handler says the dialog is done.
+    fn do_dialog_task(&mut self, game: &mut Game, table: &EventTable) -> i16 {
+        let backdrop_sends_away = match game.backdrop {
+            Some(backdrop) if game.backdrop_window != WindowRef::NONE => {
+                sends_away_on_click_or_key(&backdrop.table)
+            }
+            _ => 0,
+        };
+        let noted = self.note(SystemCall::DoTask, WindowRef::NONE);
+        noted.numbers[0] = sends_away_on_click_or_key(table);
+        noted.numbers[1] = backdrop_sends_away;
+        let tasks_handled = self
+            .calls
+            .iter()
+            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
+            .count();
+        if tasks_handled == self.answer as usize {
+            set_done_flag_1008_b362(game);
         }
         self.answer as i16
     }
@@ -20421,4 +20458,162 @@ fn hall_of_fame_with_entry_matches_the_original() {
             hall_of_fame_with_entry(game, system, controls, entry);
         },
     );
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const KING_NATION_NAMES: i16 = 20;
+
+/// Which of a window's handlers of a left click, a right click and a key after it send the
+/// window away, a bit each, as the oracle's runner of KingRoom notes it.
+fn sends_away_on_click_or_key(table: &EventTable) -> i16 {
+    let handlers = table.handlers;
+    i16::from(handlers[Event::LeftClick as usize] == SET_DONE_FLAG_1008_B362)
+        | i16::from(handlers[Event::RightClick as usize] == SET_DONE_FLAG_1008_B362) << 1
+        | i16::from(handlers[Event::KeyDownAfter as usize] == SET_DONE_FLAG_1008_B37C) << 2
+}
+
+/// A case of KingRoom, as `oracle/groups/window_system.c` reads it.
+struct KingCase {
+    scene: i16,
+    mode: i16,
+    nation: i16,
+    has_backdrop: bool,
+    event_music: bool,
+    is_game_disc_in_drive: bool,
+    main_window: u32,
+    backdrop_window: u32,
+    draw_color: u8,
+    answer: u32,
+}
+
+impl KingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for number in [self.scene, self.mode, self.nation] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.push(u8::from(self.has_backdrop));
+        bytes.push(u8::from(self.event_music));
+        bytes.push(u8::from(self.is_game_disc_in_drive));
+        bytes.extend(self.main_window.to_le_bytes());
+        bytes.extend(self.backdrop_window.to_le_bytes());
+        bytes.push(self.draw_color);
+        bytes.extend(self.answer.to_le_bytes());
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = DrawnCase::PLAIN.game();
+        for (nation, name) in game.nation_names.iter_mut().enumerate() {
+            *name = KING_NATION_NAMES + nation as i16;
+        }
+        game.header.0[HEADER_PLAYER_NATION_OFFSET..HEADER_PLAYER_NATION_OFFSET + 2]
+            .copy_from_slice(&self.nation.to_le_bytes());
+        game.draw_color = self.draw_color;
+        game.is_dialog_done = true;
+        game.background_music_on = 0;
+        game.event_music_on = i16::from(self.event_music);
+        game.sound_effects_on = 0;
+        game.is_game_disc_in_drive = self.is_game_disc_in_drive;
+        game.main_window = Screen {
+            window: WindowRef(self.main_window),
+            ..Screen::default()
+        };
+        if self.has_backdrop {
+            game.backdrop_window = BACKDROP_OBJECT;
+            game.backdrop = Some(EventWindowParts {
+                screen: Screen {
+                    window: WindowRef(self.backdrop_window),
+                    ..Screen::default()
+                },
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+            });
+        }
+        game
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let mut game = self.game();
+        let mut system = noting_system(self.answer);
+        system.pair = (640, 480);
+        king_room(
+            &mut game,
+            &mut system,
+            &Controls::default(),
+            self.scene,
+            self.mode,
+        );
+        let mut answer = Vec::new();
+        for number in [
+            i16::from(game.is_dialog_done),
+            i16::from(game.is_game_disc_in_drive),
+            system.disc.player_calls,
+        ] {
+            answer.extend(number.to_le_bytes());
+        }
+        extend_with_calls(&mut answer, &system);
+        answer
+    }
+}
+
+/// The viceroy's speech, the lost war's with the mode nought, two and below nought, and the
+/// won war's with the scene nought, two and below nought, to each of the four European
+/// powers; over the main window and over a backdrop; with the music of events switched on
+/// and off, and the game's disc in the drive and not; and the window sent away after one,
+/// two and three tasks. The windows and the colour drawn with differ from case to case.
+///
+/// Left out: other nations, which KingRoom refuses. Not seen: when the sprite is let go
+/// of, of which the system notes nothing; and the backdrop's handlers set as the window
+/// opens, which only a task handled while the speech is written would call, and the runner
+/// handles none then.
+fn king_cases() -> Vec<KingCase> {
+    const SPEECHES: [(i16, i16); 7] = [(1, 1), (1, 0), (1, 2), (1, -1), (0, 1), (2, 1), (-1, 0)];
+    let mut cases = Vec::new();
+    let mut variant = 0;
+    for (scene, mode) in SPEECHES {
+        for nation in 0..4 {
+            for has_backdrop in [false, true] {
+                for (event_music, is_game_disc_in_drive) in
+                    [(false, false), (true, false), (true, true), (false, true)]
+                {
+                    variant += 1;
+                    cases.push(KingCase {
+                        scene,
+                        mode,
+                        nation,
+                        has_backdrop,
+                        event_music,
+                        is_game_disc_in_drive,
+                        main_window: cycled(&WINDOWS, variant),
+                        backdrop_window: cycled(&WINDOWS, variant + 1),
+                        draw_color: (variant * 37) as u8,
+                        answer: cycled(&[1, 2, 3], variant),
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn king_room_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in king_cases() {
+        oracle_input.extend(case.oracle_input());
+        ported_results.extend(case.ported_answer());
+    }
+    assert_matches_original("KingRoom", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "KingRoom adds the scene to a name it never set for nation 4")]
+fn king_room_refuses_a_nation_past_the_european_powers() {
+    let case = KingCase {
+        nation: 4,
+        ..king_cases().remove(0)
+    };
+    case.ported_answer();
 }

@@ -2663,6 +2663,13 @@ __attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsig
     note->long_number = (unsigned short)height | (far_ref)transparent << 16;
 }
 
+/* The original's Sprite_Extract leaves out the colour 0xff, and is noted as the above. */
+__attribute__((weak)) void Sprite_Extract(Sprite *sprite, GRPort *from, int x, int y, int width,
+                                          int height)
+{
+    Sprite_Extract_mask(sprite, from, 0xff, x, y, width, height);
+}
+
 /* case:   the surface of the sheet (32-bit); the colour left out, the place on the sheet
  *         and the width and height (16-bit each)
  * answer: how many bytes of the sprite changed (16-bit); how many calls were made on the
@@ -9796,6 +9803,108 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* KingRoom
+ * The texts served are those of woodcut_show, then KING_TEXTS. The window object the routine
+ * keeps on its stack is adopted. Each task handled is noted with which of the window's
+ * handlers of a left click, a right click and a key after it send the window away, a bit
+ * each, as the first number, and the same of the backdrop's, where one is open, as the
+ * second; the window is sent away after as many tasks as the system answers. The nations'
+ * names are the texts from KING_NATION_NAMES on, and pictures are as large as the screen.
+ * case:   the scene, the mode and the player's nation (16-bit each); whether a backdrop is
+ *         open, whether the music of events is switched on and whether the game's disc is
+ *         in the drive (one byte each); the main window's and the backdrop's windows
+ *         (32-bit each); the colour drawn with (one byte); what the system answers (32-bit)
+ * answer: whether the window was sent away, whether the game's disc is in the drive and
+ *         how many calls were made on the disc player (16-bit each); how many calls were
+ *         made on the system (one byte) and the calls */
+#define KING_TEXTS                                                                           \
+    WOODCUT_TEXTS "VICEROY\0His Majesty\ngreets you\nunread\nViceroy\nThe Regent\nunread\n"  \
+                  "for the\nunread\nshall_rule\n  long  \nand wisely\n\0"                    \
+                  "VICEROY2\0Their Highnesses\ngreet you\nunread\nViceroy\nThe Stadtholder\n"  \
+                  "unread\nfor the\nunread\nshall\n\nnever read\n\0"                          \
+                  "KINGLOSE\0Traitors\n  all  \nfall\n\0"                                     \
+                  "KINGWIN\0Very well\nThen\nunread\nGo\nfree\n\nnever read\n\0"
+#define KING_NATION_NAMES 20
+
+extern void KingRoom(int scene, int mode, void *unused);
+
+static i16 sends_away_on_click_or_key(void *window)
+{
+    EventTable *table = (EventTable *)((char *)window + PORT_SCREEN_DSIZE);
+
+    return (i16)((table->on_lclick == (void *)set_done_flag_1008_b362)
+                 | (table->on_rclick == (void *)set_done_flag_1008_b362) << 1
+                 | (table->on_keydown_after == (void *)set_done_flag_1008_b37c) << 2);
+}
+
+static void send_the_king_away_after_the_tasks_asked(struct noted_call *note)
+{
+    note->numbers[0] = sends_away_on_click_or_key(adopted_dialog_part);
+    if (g_backdrop_win != 0)
+        note->numbers[1] = sends_away_on_click_or_key(g_backdrop_win);
+    if (++tasks_handled == (int)given.system_answer)
+        g_done_flag = 1;
+}
+
+static void run_KingRoom_cases(void)
+{
+    static EventWin backdrop;
+    struct {
+        i16 scene;
+        i16 mode;
+        i16 nation;
+        signed char has_backdrop;
+        signed char event_music;
+        signed char game_disc;
+        far_ref main_window;
+        far_ref backdrop_window;
+        unsigned char draw_color;
+        u32 answer;
+    } __attribute__((packed)) king_given;
+    int nation;
+
+    store_two_letter_texts();
+    for (nation = 0; nation < 4; nation++)
+        g_nation_name[nation] = (i16)(KING_NATION_NAMES + nation);
+    serve_named_texts(KING_TEXTS);
+    do_task_listener = send_the_king_away_after_the_tasks_asked;
+    adopting_a_stack_window = 1;
+    while (read_exactly(&king_given, sizeof king_given)) {
+        adopted_dialog_part = 0;
+        tasks_handled = 0;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)king_given.main_window;
+        fill_with_pattern(&backdrop, sizeof backdrop, 48);
+        ((Screen *)&backdrop)->win = (void *)king_given.backdrop_window;
+        g_backdrop_win = king_given.has_backdrop ? &backdrop : 0;
+        g_game.player_nation = king_given.nation;
+        g_draw_color = king_given.draw_color;
+        g_done_flag = 7;
+        g_sound_music = 0;
+        g_sound_event_music = king_given.event_music;
+        g_sound_effects = 0;
+        g_cd_is_game_disc = king_given.game_disc;
+        player_calls_made = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = king_given.answer;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        KingRoom(king_given.scene, king_given.mode, 0);
+        write_i16((i16)g_done_flag);
+        write_i16((i16)g_cd_is_game_disc);
+        write_i16(player_calls_made);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    adopting_a_stack_window = 0;
+    adopted_dialog_part = 0;
+    do_task_listener = 0;
+    serve_named_texts(0);
+    g_backdrop_win = 0;
+}
+
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
  * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
@@ -11475,6 +11584,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "ShowFloor", run_ShowFloor_cases },
+    { "KingRoom", run_KingRoom_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },
