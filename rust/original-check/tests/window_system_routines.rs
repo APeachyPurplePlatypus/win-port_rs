@@ -77,7 +77,7 @@ use colonization_rules::icon_drag::{
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
-use colonization_rules::king_room::king_room;
+use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -114,7 +114,9 @@ use colonization_rules::mini_window::{
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::nation::NationControl;
 use colonization_rules::opening::*;
+use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
+use colonization_rules::opening_ship::opening_do_ship;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
@@ -14393,6 +14395,18 @@ fn blank_opening() -> Opening {
         behind_ship: Port::default(),
         behind_ship_area: Rect::default(),
         ship_area: Rect::default(),
+        credit_cues: Vec::new(),
+        credit_banners: [Sprite::EMPTY; CREDIT_BANNER_COUNT],
+        credit_index: 0,
+        credit_shown: 0,
+        ship_path: Vec::new(),
+        frame: 0,
+        ship_stopped_at: Point::default(),
+        title_deadline: 0,
+        logo: Sprite::EMPTY,
+        sailing_frames: [Sprite::EMPTY; SAILING_FRAMES],
+        stopping_frames: [Sprite::EMPTY; STOPPING_FRAMES],
+        anchored_frames: [Sprite::EMPTY; ANCHORED_FRAMES],
         monster_events: Vec::new(),
         scroll: 0,
         monster_slots: [MonsterSlot::default(); MONSTER_SLOT_COUNT],
@@ -20481,6 +20495,12 @@ fn sends_away_on_click_or_key(table: &EventTable) -> i16 {
         | i16::from(handlers[Event::KeyDownAfter as usize] == SET_DONE_FLAG_1008_B37C) << 2
 }
 
+type KingSpeaker = fn(&mut Game, &mut NotingSystem, i16, i16);
+
+fn speak_in_the_kings_room(game: &mut Game, system: &mut NotingSystem, scene: i16, mode: i16) {
+    king_room(game, system, &Controls::default(), scene, mode);
+}
+
 /// A case of KingRoom, as `oracle/groups/window_system.c` reads it.
 struct KingCase {
     scene: i16,
@@ -20542,17 +20562,11 @@ impl KingCase {
         game
     }
 
-    fn ported_answer(&self) -> Vec<u8> {
+    fn ported_answer(&self, speak: KingSpeaker) -> Vec<u8> {
         let mut game = self.game();
         let mut system = noting_system(self.answer);
         system.pair = (640, 480);
-        king_room(
-            &mut game,
-            &mut system,
-            &Controls::default(),
-            self.scene,
-            self.mode,
-        );
+        speak(&mut game, &mut system, self.scene, self.mode);
         let mut answer = Vec::new();
         for number in [
             i16::from(game.is_dialog_done),
@@ -20612,9 +20626,23 @@ fn king_room_matches_the_original() {
     let mut ported_results = Vec::new();
     for case in king_cases() {
         oracle_input.extend(case.oracle_input());
-        ported_results.extend(case.ported_answer());
+        ported_results.extend(case.ported_answer(speak_in_the_kings_room));
     }
     assert_matches_original("KingRoom", &oracle_input, &ported_results);
+}
+
+/// The cases of KingRoom, whose scene and mode KingHowdy is not given.
+#[test]
+fn king_howdy_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in king_cases() {
+        oracle_input.extend(case.oracle_input());
+        ported_results.extend(case.ported_answer(|game, system, _, _| {
+            king_howdy(game, system, &Controls::default());
+        }));
+    }
+    assert_matches_original("KingHowdy", &oracle_input, &ported_results);
 }
 
 #[test]
@@ -20624,7 +20652,7 @@ fn king_room_refuses_a_nation_past_the_european_powers() {
         nation: 4,
         ..king_cases().remove(0)
     };
-    case.ported_answer();
+    case.ported_answer(speak_in_the_kings_room);
 }
 
 /// The one call the routine makes. Which port the picture goes into is the caller's to
@@ -20752,4 +20780,334 @@ fn opening_un_do_ship_matches_the_original() {
         opening_un_do_ship(&opening, system);
         ([0, 0], Vec::new())
     });
+}
+
+/// Matches the runner of Opening_DoCredits and Opening_UnDoCredits in
+/// `oracle/groups/window_system.c`.
+const CREDIT_BANNER_PICTURE: i16 = 0x900;
+const CREDITS_SCREEN_BITS: u32 = 0x10101;
+const CREDIT_CUES: [CreditCue; 5] = [
+    CreditCue {
+        start: 0x10,
+        end: 0x30,
+    },
+    CreditCue {
+        start: 0x30,
+        end: 0x30,
+    },
+    CreditCue {
+        start: -0x20,
+        end: 0x7fff,
+    },
+    CreditCue {
+        start: END_OF_CREDITS,
+        end: 0x10,
+    },
+    CreditCue {
+        start: 0x500,
+        end: END_OF_CREDITS,
+    },
+];
+
+/// Each credit counted to, not shown, shown and with other marks, at scrolls that are and
+/// are not each credit's start and end, on two windows.
+///
+/// Left out: credits past those listed, which the routines refuse.
+fn credit_cases() -> Vec<DrawnCase> {
+    const SCROLLS: [i16; 7] = [0x10, 0x30, -0x20, 0x7fff, -1, 0x500, 0x11];
+    let mut more = [0; 10];
+    for (place, cue) in CREDIT_CUES.iter().enumerate() {
+        more[2 * place] = cue.start;
+        more[2 * place + 1] = cue.end;
+    }
+    let mut cases = Vec::new();
+    for index in 0..CREDIT_CUES.len() as i16 {
+        for shown in [0, 1, 2, -1] {
+            for scroll in SCROLLS {
+                cases.push(DrawnCase {
+                    numbers: [scroll, index, shown, 0, 0, 0],
+                    more,
+                    ..drawn_windows()[cases.len() % 2]
+                });
+            }
+        }
+    }
+    cases
+}
+
+fn assert_credits_shown_as_the_original(routine: &str, show: fn(&mut Opening, &mut NotingSystem)) {
+    assert_drawn_with_more_as_the_original(routine, &credit_cases(), |case, _, system| {
+        let mut opening = Opening {
+            window: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            screen: Screen {
+                window: WindowRef(case.window ^ CREDITS_SCREEN_BITS),
+                ..Screen::default()
+            },
+            scene: Port {
+                window: WindowRef(case.surface),
+                ..Port::default()
+            },
+            credit_cues: CREDIT_CUES.to_vec(),
+            scroll: case.numbers[0],
+            credit_index: case.numbers[1],
+            credit_shown: case.numbers[2] as i8,
+            ..blank_opening()
+        };
+        number_pictures(&mut opening.credit_banners, CREDIT_BANNER_PICTURE);
+        show(&mut opening, system);
+        (
+            [opening.credit_index, i16::from(opening.credit_shown)],
+            Vec::new(),
+        )
+    });
+}
+
+#[test]
+fn opening_do_credits_matches_the_original() {
+    assert_credits_shown_as_the_original("Opening_DoCredits", opening_do_credits);
+}
+
+#[test]
+fn opening_un_do_credits_matches_the_original() {
+    assert_credits_shown_as_the_original("Opening_UnDoCredits", opening_un_do_credits);
+}
+
+#[test]
+#[should_panic(expected = "Opening_DoCredits reads credit 5 of the 5 the game lists")]
+fn opening_do_credits_refuses_a_credit_past_those_listed() {
+    let mut opening = Opening {
+        credit_cues: CREDIT_CUES.to_vec(),
+        credit_index: 5,
+        ..blank_opening()
+    };
+    opening_do_credits(&mut opening, &mut noting_system(0));
+}
+
+/// Matches the runner of Opening_DoShip in `oracle/groups/window_system.c`.
+const SAILING_PICTURE: i16 = 0xa00;
+const STOPPING_PICTURE: i16 = 0xb00;
+const ANCHORED_PICTURE: i16 = 0xc00;
+const LOGO_PICTURE: i16 = 0xd00;
+const BEHIND_SHIP_BITS: u32 = 0x20202;
+const SHIP_PATHS: [[i16; 6]; 3] = [
+    [10, 20, 12, 22, -1, 0],
+    [0x100, 0x50, 0x102, 0x51, 0x104, 0x52],
+    [-5, 3, 7, -8, 0, 0],
+];
+
+/// Each frame is 10 to 14 wide and 6 to 8 high, with its hot spot -1 to 2 across and 0 to 2
+/// down.
+fn shape_ship_frames(frames: &mut [Sprite], first_number: i16) {
+    number_pictures(frames, first_number);
+    for (frame, sprite) in frames.iter_mut().enumerate() {
+        let frame = frame as i16;
+        sprite.bounds.right = first_number + frame + 10 + frame % 5;
+        sprite.bounds.bottom = 6 + frame % 3;
+        sprite.area.right = frame % 4 - 1;
+        sprite.area.bottom = frame % 3;
+    }
+}
+
+fn ship_case(numbers: [i16; 6], path: [i16; 6], deadline: i32, ticks: i32) -> DrawnCase {
+    let mut more = [0; 10];
+    more[..6].copy_from_slice(&path);
+    more[6] = deadline as i16;
+    more[7] = (deadline >> 16) as i16;
+    more[8] = ticks as i16;
+    more[9] = (ticks >> 16) as i16;
+    DrawnCase {
+        numbers,
+        more,
+        ..DrawnCase::PLAIN
+    }
+}
+
+/// The ship sailing in each of its frames from each place on each path that has a place
+/// before and after it to read, stopping in each of its frames and lying at anchor in each
+/// of its frames with and without the tune played, at two places; the title screen put up
+/// on two windows from two random states; and the deadline not reached, reached and passed,
+/// and states the routine does nothing in.
+///
+/// Left out: frames past those of each part of the voyage, and places on the path before
+/// the first or past the last, which the routine refuses.
+fn ship_cases() -> Vec<DrawnCase> {
+    const SCROLLS: [i16; 5] = [-1, 0, 1, 2, 3];
+    const STOPPED_AT: [[i16; 2]; 2] = [[0x20, 0x40], [-3, 0x7f00]];
+    let mut cases = Vec::new();
+    for path in SHIP_PATHS {
+        for scroll in SCROLLS {
+            for frame in 0..SAILING_FRAMES as i16 {
+                cases.push(ship_case([scroll, frame, 0, 0, 0, 0], path, 0, 0));
+            }
+        }
+    }
+    for [x, y] in STOPPED_AT {
+        for frame in 0..STOPPING_FRAMES as i16 {
+            cases.push(ship_case([0, frame, 1, 0, x, y], SHIP_PATHS[0], 0, 0));
+        }
+        for frame in 0..ANCHORED_FRAMES as i16 {
+            for sound_played in [0, 1] {
+                cases.push(ship_case(
+                    [0x500, frame, 2, sound_played, x, y],
+                    SHIP_PATHS[0],
+                    0,
+                    0,
+                ));
+            }
+        }
+    }
+    for (number, drawn) in drawn_windows().into_iter().enumerate() {
+        cases.push(DrawnCase {
+            window: drawn.window,
+            surface: drawn.surface,
+            port_width: drawn.port_width,
+            ..ship_case([0, 0, 3, 0, 0, 0], SHIP_PATHS[1], 0, 0x1234 * number as i32)
+        });
+        cases.push(DrawnCase {
+            window: 0x56da_ebe3,
+            port_width: drawn.port_width,
+            ..ship_case([0, 0, 3, 1, 0, 0], SHIP_PATHS[1], 7, 0x7000_0000)
+        });
+    }
+    for (deadline, ticks) in [
+        (100, 99),
+        (100, 100),
+        (100, 101),
+        (-5, 0x10_0000),
+        (0x10_0000, -5),
+    ] {
+        cases.push(ship_case(
+            [0, 0, 4, 0, 0, 0],
+            SHIP_PATHS[0],
+            deadline,
+            ticks,
+        ));
+    }
+    for state in [5, -1] {
+        cases.push(ship_case([0, 0, state, 0, 0, 0], SHIP_PATHS[0], 0, 0));
+    }
+    cases
+}
+
+fn opening_with_ship(case: &DrawnCase) -> Opening {
+    let [scroll, frame, state, sound_played, stopped_x, stopped_y] = case.numbers;
+    let mut opening = Opening {
+        window: Port {
+            window: WindowRef(case.window),
+            width: case.port_width,
+            ..Port::default()
+        },
+        screen: Screen {
+            window: WindowRef(case.window ^ CREDITS_SCREEN_BITS),
+            ..Screen::default()
+        },
+        scene: Port {
+            window: WindowRef(case.surface),
+            ..Port::default()
+        },
+        behind_ship: Port {
+            window: WindowRef(case.surface ^ BEHIND_SHIP_BITS),
+            ..Port::default()
+        },
+        ship_path: case.more[..6]
+            .chunks(2)
+            .map(|place| Point {
+                x: place[0],
+                y: place[1],
+            })
+            .collect(),
+        scroll,
+        frame,
+        state,
+        sound_played: sound_played != 0,
+        ship_stopped_at: Point {
+            x: stopped_x,
+            y: stopped_y,
+        },
+        title_deadline: joined_halves(case.more[6], case.more[7]),
+        ..blank_opening()
+    };
+    shape_ship_frames(&mut opening.sailing_frames, SAILING_PICTURE);
+    shape_ship_frames(&mut opening.stopping_frames, STOPPING_PICTURE);
+    shape_ship_frames(&mut opening.anchored_frames, ANCHORED_PICTURE);
+    number_pictures(std::slice::from_mut(&mut opening.logo), LOGO_PICTURE);
+    opening
+}
+
+fn joined_halves(low: i16, high: i16) -> i32 {
+    (low as u16 as u32 | (high as u16 as u32) << 16) as i32
+}
+
+fn ship_answer(game: &Game, opening: &Opening, tracks_played: i16) -> Vec<u8> {
+    let mut bytes = game.random.state.to_le_bytes().to_vec();
+    let sprite_number = opening.ship_sprite.map_or(-1, |sprite| sprite.bounds.left);
+    let mut numbers = vec![
+        tracks_played,
+        opening.frame,
+        opening.state,
+        opening.ship_x,
+        opening.ship_y,
+        opening.ship_stopped_at.x,
+        opening.ship_stopped_at.y,
+        i16::from(opening.sound_played),
+        i16::from(opening.sequence_done),
+        sprite_number,
+    ];
+    for area in [opening.behind_ship_area, opening.ship_area] {
+        numbers.extend([area.left, area.top, area.right, area.bottom]);
+    }
+    bytes.extend(numbers.into_iter().flat_map(i16::to_le_bytes));
+    bytes.extend(opening.title_deadline.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn opening_do_ship_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "Opening_DoShip",
+        &ship_cases(),
+        |case, game, system| {
+            let mut opening = opening_with_ship(case);
+            game.random.state = case.window;
+            game.background_music_on = 1;
+            game.event_music_on = 0;
+            game.sound_effects_on = 0;
+            game.is_game_disc_in_drive = true;
+            game.is_other_disc_in_drive = false;
+            let mut clock = ClockReporting {
+                ticks: joined_halves(case.more[8], case.more[9]),
+            };
+            opening_do_ship(game, &mut opening, system, &mut clock);
+            let (tracks_played, last_track) = take_tracks_played(system);
+            (
+                [last_track, i16::from(game.is_game_disc_in_drive)],
+                ship_answer(game, &opening, tracks_played),
+            )
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "Opening_DoShip reads place -1 of the 3 on the ship's path")]
+fn opening_do_ship_refuses_a_place_before_the_path() {
+    let case = ship_case([0, 0, 0, 0, 0, 0], SHIP_PATHS[0].map(|_| -1), 0, 0);
+    let mut opening = opening_with_ship(&case);
+    let mut game = case.game();
+    let mut system = case.system();
+    let mut clock = ClockReporting { ticks: 0 };
+    opening_do_ship(&mut game, &mut opening, &mut system, &mut clock);
+}
+
+#[test]
+#[should_panic(expected = "Opening_DoShip draws frame 18 of the ship's 18")]
+fn opening_do_ship_refuses_a_frame_past_the_last() {
+    let case = ship_case([0, 18, 1, 0, 0, 0], SHIP_PATHS[0], 0, 0);
+    let mut opening = opening_with_ship(&case);
+    let mut game = case.game();
+    let mut system = case.system();
+    let mut clock = ClockReporting { ticks: 0 };
+    opening_do_ship(&mut game, &mut opening, &mut system, &mut clock);
 }

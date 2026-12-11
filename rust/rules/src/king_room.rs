@@ -188,6 +188,22 @@ pub fn king_room(
     game_win_dtor_1008_d965(host, &mut window);
 }
 
+/// The original's `KingHowdy`: the king's speech that makes the player viceroy. The
+/// original also composes the speech's text name, which it hands to `KingRoom` unread.
+pub fn king_howdy(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + Resources + CdPlayer + SoundPlayer),
+    controls: &Controls,
+) {
+    king_room(
+        game,
+        host,
+        controls,
+        SCENE_OF_THE_KINGS_ROOM,
+        MODE_OF_THE_VICEROY,
+    );
+}
+
 fn speaking_nation(game: &Game) -> i16 {
     let nation = game.header.player_nation();
     assert!(

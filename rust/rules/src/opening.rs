@@ -3,8 +3,9 @@
 use crate::drawing::{Port, Sprite};
 use crate::game::Game;
 use crate::host::{CdPlayer, Drawing, SoundPlayer};
+use crate::opening_credits::CreditCue;
 use crate::opening_monsters::{MonsterEvent, MonsterSlot};
-use crate::screen_area::Rect;
+use crate::screen_area::{Point, Rect};
 use crate::sound::sound_play;
 use crate::window_ref::Screen;
 
@@ -16,6 +17,10 @@ pub const MONSTER3_FRAMES: usize = 0xe;
 pub const MONSTER4_FRAMES: usize = 0x16;
 pub const MONSTER5_FRAMES: usize = 0xb;
 pub const MONSTER6_FRAMES: usize = 0xd;
+pub const CREDIT_BANNER_COUNT: usize = 0x15;
+pub const SAILING_FRAMES: usize = 8;
+pub const STOPPING_FRAMES: usize = 0x12;
+pub const ANCHORED_FRAMES: usize = 0x36;
 
 /// The parts of the opening window that its routines use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +37,27 @@ pub struct Opening {
     pub behind_ship_area: Rect,
     /// The area of the scene the ship covered.
     pub ship_area: Rect,
+    /// When each credit comes up and goes, as the game's resource lists them, the last with
+    /// a start of [`END_OF_CREDITS`](crate::opening_credits::END_OF_CREDITS).
+    pub credit_cues: Vec<CreditCue>,
+    pub credit_banners: [Sprite; CREDIT_BANNER_COUNT],
+    /// The credit that is up, or the next to come up.
+    pub credit_index: i16,
+    /// Set while a credit is up.
+    pub credit_shown: i8,
+    /// The places the ship sails through, as the game's resource lists them, the last
+    /// with a place across below nought.
+    pub ship_path: Vec<Point>,
+    /// The frame of the ship's picture drawn next.
+    pub frame: i16,
+    /// Where the ship stops at the end of its path.
+    pub ship_stopped_at: Point,
+    /// The ticks at which the finished title screen ends the opening.
+    pub title_deadline: i32,
+    pub logo: Sprite,
+    pub sailing_frames: [Sprite; SAILING_FRAMES],
+    pub stopping_frames: [Sprite; STOPPING_FRAMES],
+    pub anchored_frames: [Sprite; ANCHORED_FRAMES],
     /// The events as the game's resource lists them, the last with a time of
     /// [`END_OF_EVENTS`](crate::opening_monsters::END_OF_EVENTS).
     pub monster_events: Vec<MonsterEvent>,
@@ -64,7 +90,7 @@ pub const NOT_STARTED: i16 = -1;
 pub const TITLE_SCREEN_SCENE: i16 = 3;
 /// The opening's state once the ship has arrived.
 pub const LAST_SCENE: i16 = 4;
-const SET: i8 = 1;
+pub(crate) const SET: i8 = 1;
 
 /// The scroll at which the title band has come fully into view.
 const SCROLL_IN_VIEW: i16 = 0x500;
@@ -85,7 +111,7 @@ const LOWER_BAND: Rect = Rect {
     right: BANDS_WIDTH,
     bottom: LOWER_BAND_BOTTOM,
 };
-const OPENING_TUNE: u16 = 0x25;
+pub(crate) const OPENING_TUNE: u16 = 0x25;
 /// How far the scene scrolls each time it pans.
 const PAN_STEP: i16 = 2;
 
