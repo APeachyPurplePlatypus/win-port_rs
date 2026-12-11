@@ -52,6 +52,7 @@ use colonization_rules::host::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
+use colonization_rules::main_screen_layout::{main_win_default_desktop, MainScreenWindows};
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_clicks::{
@@ -130,6 +131,7 @@ use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
+use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
@@ -153,7 +155,7 @@ use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
 };
 use colonization_rules::window_ref::{
-    ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT,
+    ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
@@ -298,6 +300,7 @@ enum SystemCall {
     ReleaseEditBox,
     ReleaseListBox,
     ReleaseImageButton,
+    InitButton,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -1114,6 +1117,19 @@ const TEXT_ROW_LETTER_WIDTH: i16 = 8;
 const TEXT_ROW_HEIGHT: i16 = 13;
 
 impl NotingSystem {
+    fn note_titled_control_made(
+        &mut self,
+        call: SystemCall,
+        area: &Rect,
+        made_for: FarPointer,
+        title: &[u8],
+        shown: i16,
+    ) {
+        let first_letters = &title[..title.len().min(TITLE_BYTES - 1)];
+        let noted = self.note_control_made(call, area, made_for, shown);
+        noted.title[..first_letters.len()].copy_from_slice(first_letters);
+    }
+
     fn note_control_made(
         &mut self,
         call: SystemCall,
@@ -1129,8 +1145,9 @@ impl NotingSystem {
 }
 
 impl SystemControls for NotingSystem {
-    fn init_button(&mut self, _: &Rect, _: FarPointer, _: &[u8], _: i16) -> u16 {
-        panic!("no routine checked here has the system make a button");
+    fn init_button(&mut self, area: &Rect, button: FarPointer, title: &[u8], shown: i16) -> u16 {
+        self.note_titled_control_made(SystemCall::InitButton, area, button, title, shown);
+        self.answer as u16
     }
 
     /// Matches the oracle's stand-in: the corner and the colours are noted as an area.
@@ -1188,9 +1205,7 @@ impl SystemControls for NotingSystem {
         text: &[u8],
         shown: i16,
     ) -> u16 {
-        let first_letters = &text[..text.len().min(TITLE_BYTES - 1)];
-        let noted = self.note_control_made(SystemCall::InitCheckBox, area, check_box, shown);
-        noted.title[..first_letters.len()].copy_from_slice(first_letters);
+        self.note_titled_control_made(SystemCall::InitCheckBox, area, check_box, text, shown);
         self.answer as u16
     }
 
@@ -13507,6 +13522,113 @@ fn report_win_trade_route1_matches_the_original() {
     );
 }
 
+/// ReportWin_TradeRoute2 with tiles that fit a whole number of times, with some room left,
+/// not at all, of no height where no column fits, and of a negative width; inside the
+/// plain report and one where the close button's edges wrap past 16 bits; with the close
+/// button made before and not. Tiles small enough to draw more pictures than are compared
+/// are left out.
+#[test]
+fn report_win_trade_route2_matches_the_original() {
+    const TILE_SIZES: [(i16, i16); 6] = [
+        (64, 64),
+        (100, 37),
+        (588, 388),
+        (700, 500),
+        (700, 0),
+        (-64, 64),
+    ];
+    const WRAPPING_INSIDE: [i16; 4] = [i16::MIN, i16::MIN, -32_700, -32_700];
+    const CLOSE_BUTTON_MADE_BEFORE: FarPointer = FarPointer(0x0c10_5e00);
+
+    let mut cases = Vec::new();
+    for inside in [DrawnCase::PLAIN.inside, WRAPPING_INSIDE] {
+        for (tile_width, tile_height) in TILE_SIZES {
+            for made_before in [0, 1] {
+                let mut case = DrawnCase::PLAIN;
+                case.inside = inside;
+                case.numbers[..3].copy_from_slice(&[tile_width, tile_height, made_before]);
+                cases.push(case);
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original(
+        "ReportWin_TradeRoute2",
+        &cases,
+        |case, game, system| {
+            let [tile_width, tile_height, made_before, ..] = case.numbers;
+            number_pictures(
+                std::slice::from_mut(&mut game.background_tile),
+                BACKGROUND_TILE_PICTURE,
+            );
+            game.background_tile.area.right = tile_width;
+            game.background_tile.area.bottom = tile_height;
+            let mut window = ReportWindowParts {
+                child: child_window_of_all_bytes(0).0,
+                close_button: filled_image_button(0),
+                report: ReportWindow::default(),
+            };
+            window.child.window.port = case.port();
+            window.child.frame = case.frame();
+            window.child.window.dialog.first_control = FarPointer::NONE;
+            let given_button = if made_before != 0 {
+                CLOSE_BUTTON_MADE_BEFORE
+            } else {
+                FarPointer::NONE
+            };
+            window.report.made_buttons.extra = given_button;
+            let mut controls = Controls::default();
+            report_win_trade_route2(game, system, &mut controls, &mut window);
+            let made = window.report.made_buttons.extra;
+            let made_close_button = (made != given_button).then_some(made);
+            let answer =
+                made_close_button_answer(&controls, &window.child.window.dialog, made_close_button);
+            ([0, 0], answer)
+        },
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: whether a button was made, then what it holds,
+/// or noughts where none was made.
+fn made_close_button_answer(
+    controls: &Controls,
+    dialog: &DialogWindow,
+    made: Option<FarPointer>,
+) -> Vec<u8> {
+    const MADE_CLOSE_BUTTON_NUMBERS: usize = 16;
+
+    let Some(address) = made else {
+        return vec![0; 2 * (1 + MADE_CLOSE_BUTTON_NUMBERS)];
+    };
+    let control = controls.get(address).expect("the made button is kept");
+    let button = controls.new_button(address, "the check");
+    let Rect {
+        left,
+        top,
+        right,
+        bottom,
+    } = control.area;
+    let numbers = [
+        1,
+        control.kind,
+        control.id,
+        i16::from(control.window == REPORT_WINDOW_DIALOG),
+        left,
+        top,
+        right,
+        bottom,
+        control.system_window,
+        i16::from(dialog.first_control == address),
+        i16::from(control.next == FarPointer::NONE),
+        i16::from(control.initial_focus),
+        i16::from(control.hotkey),
+        control.hotkey_position,
+        button.enabled,
+        i16::from(button.action == TRADE_ROUTE_EXTRA_CLICK),
+        button.color,
+    ];
+    numbers.into_iter().flat_map(i16::to_le_bytes).collect()
+}
+
 /// A colony as a case gives it: its column, row, owner, status, population, fortification
 /// bits and the population each power last saw.
 #[derive(Clone, Copy)]
@@ -15346,6 +15468,79 @@ fn cdcontrol_win_ctor_matches_the_original() {
 }
 
 /// Every byte of the object the same before, as for a child window object.
+/// Matches `oracle/groups/window_system.c`: each window of the main screen's own window.
+const MAIN_REPORT_WINDOW: u32 = 0x0b0c_0001;
+const MAIN_PEDIA_WINDOW: u32 = 0x0b0c_0002;
+const MAIN_MAP_WINDOW: u32 = 0x0b0c_0003;
+const MAIN_SMALL_MAP_WINDOW: u32 = 0x0b0c_0004;
+const MAIN_PANEL_WINDOW: u32 = 0x0b0c_0005;
+
+/// A game window of all nought bytes whose window object has a window of its own.
+fn main_screen_window(window: u32) -> GameWindowParts {
+    let mut parts = game_window_of_all_bytes(0);
+    parts.screen.window = WindowRef(window);
+    parts
+}
+
+/// The main window is the objects' window, and the main screen's windows are as the oracle
+/// sets them: see `set_main_screen_windows` there. Its sizes are the system's answers, kept
+/// small enough that what is worked out from them stays inside 16 bits: as tall as the
+/// game's screen, taller, and shorter.
+#[test]
+fn main_win_default_desktop_matches_the_original() {
+    const MAIN_WINDOW_SIZES: [u32; 3] = [480, 600, 400];
+    let thunk: Thunk = |system, objects, given| {
+        let mut game = Game::blank();
+        game.main_window.window = objects.screen.window;
+        game.modal_window = WindowRef(MODAL_WINDOW_MARK);
+        let mut report = ReportWindowParts {
+            child: child_window_of_all_bytes(0).0,
+            close_button: filled_image_button(0),
+            report: ReportWindow {
+                kind: REPORT_SHOWN,
+                is_modal: given.long_number as u8,
+                ..ReportWindow::default()
+            },
+        };
+        report.child.window.screen.window = WindowRef(MAIN_REPORT_WINDOW);
+        report.child.window.events.running = 1;
+        let mut pedia = PediaWindow {
+            modal: objects.screen.disabled,
+            ..PediaWindow::default()
+        };
+        let pedia_screen = Screen {
+            window: WindowRef(MAIN_PEDIA_WINDOW),
+            ..Screen::default()
+        };
+        let mut pedia_events = EventWindow::NOT_RUNNING;
+        let (mut pedia_port, mut pedia_list_port) = (Port::default(), Port::default());
+        let map = main_screen_window(MAIN_MAP_WINDOW);
+        let small_map = main_screen_window(MAIN_SMALL_MAP_WINDOW);
+        let mut panel = main_screen_window(MAIN_PANEL_WINDOW);
+        panel.port.width = given.numbers[1];
+        panel.port.height = given.numbers[2];
+        let windows = MainScreenWindows {
+            map: &map,
+            small_map: &small_map,
+            panel: &panel,
+            report: &mut report,
+            pedia: PediaWindowParts {
+                window: &mut pedia,
+                screen: &pedia_screen,
+                event_window: &mut pedia_events,
+                window_port: &mut pedia_port,
+                list_port: &mut pedia_list_port,
+            },
+        };
+        main_win_default_desktop(&mut game, system, &mut Controls::default(), windows);
+        Outcome {
+            result: game.modal_window.0 as i32,
+            pair: (report.report.kind, pedia.category),
+        }
+    };
+    assert_thunk_matches_answering("MainWin_DefaultDesktop", thunk, &MAIN_WINDOW_SIZES);
+}
+
 /// BUG(1995) B83: with no window's event handled, the original would close a report at the
 /// null pointer; the port stops.
 #[test]

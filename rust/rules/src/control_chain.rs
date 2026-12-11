@@ -3,20 +3,71 @@
 
 use std::collections::BTreeMap;
 
-use crate::control::{ctl_id_1060_abca, ctl_next_1060_abe3, get_initial_focus, Control};
+use crate::control::{ctl_id_1060_abca, ctl_next_1060_abe3, get_initial_focus, Button, Control};
 use crate::far_pointer::FarPointer;
 use crate::host::WindowSystem;
 use crate::screen_area::Rect;
 use crate::window_object::DialogWindow;
 use crate::window_ref::{Screen, WindowRef};
 
+/// The segment the port places the controls the original makes with `new` in: the
+/// original takes them from its heap, and the segments of its own data stay far below
+/// this one.
+const NEW_CONTROLS_SEGMENT: u32 = 0x8000;
+/// How far apart the controls made with `new` are placed, more than any of them takes.
+const NEW_CONTROL_STRIDE: u32 = 0x40;
+const NEW_CONTROL_PLACES: u32 = 0x1_0000 / NEW_CONTROL_STRIDE;
+
+/// Where the port places the control made with `new` at `place` among them.
+fn new_control_address(place: u32) -> FarPointer {
+    let offset = place * NEW_CONTROL_STRIDE;
+    FarPointer((NEW_CONTROLS_SEGMENT << 16) | offset)
+}
+
 /// The controls of the game's windows, each found by where the original keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Controls {
     by_address: BTreeMap<u32, Control>,
+    /// What a button made with `new` keeps after its control, by the same address.
+    new_buttons: BTreeMap<u32, Button>,
 }
 
 impl Controls {
+    /// Makes a button, as the original's `new` does, built by `construct`, and gives where
+    /// it is kept: the first place that no control made with `new` holds.
+    ///
+    /// Panics when every such place is held.
+    pub fn make_button(&mut self, construct: fn(&mut Control, &mut Button)) -> FarPointer {
+        let address = (0..NEW_CONTROL_PLACES)
+            .map(new_control_address)
+            .find(|address| self.get(*address).is_none())
+            .unwrap_or_else(|| panic!("all {NEW_CONTROL_PLACES} places for new controls are held"));
+        let mut control = Control::default();
+        let mut button = Button::default();
+        construct(&mut control, &mut button);
+        self.keep_at(address, control);
+        self.new_buttons.insert(address.0, button);
+        address
+    }
+
+    /// What the button made with `new` at `address` keeps after its control.
+    ///
+    /// Panics, naming `reader`, when no button was made there.
+    pub fn new_button(&self, address: FarPointer, reader: &str) -> Button {
+        *self.new_buttons.get(&address.0).unwrap_or_else(|| {
+            panic!(
+                "{reader} reads a button at {:#010x}, where none was made",
+                address.0
+            )
+        })
+    }
+
+    /// Keeps `button` as what the button made with `new` at `address` keeps after its
+    /// control.
+    pub fn keep_new_button(&mut self, address: FarPointer, button: Button) {
+        self.new_buttons.insert(address.0, button);
+    }
+
     /// Keeps `control` at `address`, in place of any control kept there.
     pub fn keep_at(&mut self, address: FarPointer, control: Control) {
         self.by_address.insert(address.0, control);
@@ -25,6 +76,7 @@ impl Controls {
     /// Forgets the control at `address`, as freeing a control made with `new` does.
     pub fn let_go_of(&mut self, address: FarPointer) {
         self.by_address.remove(&address.0);
+        self.new_buttons.remove(&address.0);
     }
 
     /// The control at `address`, if one is kept there.

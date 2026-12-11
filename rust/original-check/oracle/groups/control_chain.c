@@ -180,11 +180,18 @@ static struct {
     char title[TITLE_SHOWN];
 } __attribute__((packed)) button_made;
 
+/* Where another group's runner has a routine make buttons, it hears of each here and
+ * answers in place of this group. */
+unsigned (*init_button_listener)(RECT *area, SButton *made_for, const char *title, int shown);
+
 /* The system makes a push button: noted, and answered with the case's handle. */
 __attribute__((weak)) unsigned MSInitButton(RECT *area, SButton *made_for, const char *title,
                                             int shown)
 {
     int position;
+
+    if (init_button_listener != 0)
+        return init_button_listener(area, made_for, title, shown);
 
     button_made.calls++;
     button_made.area = *area;

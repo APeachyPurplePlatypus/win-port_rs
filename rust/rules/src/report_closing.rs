@@ -1,6 +1,7 @@
 //! The clicks and requests that close a report window.
 
 use crate::control_chain::Controls;
+use crate::event_table::Handler;
 use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
 use crate::window_classes::{report_win_done, ReportWindowParts};
@@ -9,6 +10,10 @@ use crate::window_system::col_child_is_small_desktop;
 
 /// What a report window answers when it is asked to close: that it may.
 const MAY_CLOSE: i16 = 1;
+
+/// Where the original keeps [`report_win_on_trade_route_extra_click`], which a button names
+/// as the routine its click calls.
+pub const TRADE_ROUTE_EXTRA_CLICK: Handler = Handler(0x1058_89ea);
 
 /// The original's `ReportWin_Close`: closes the report, when it is the window whose event is
 /// being handled, and answers that it may close.

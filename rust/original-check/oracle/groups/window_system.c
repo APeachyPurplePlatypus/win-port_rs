@@ -145,6 +145,7 @@ enum system_call {
     RELEASE_EDIT_BOX,
     RELEASE_LIST_BOX,
     RELEASE_IMAGE_BUTTON,
+    INIT_BUTTON,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6200,6 +6201,71 @@ static void draw_ReportWin_TradeRoute1(void)
 }
 static void run_ReportWin_TradeRoute1_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute1); }
 
+/* ReportWin_TradeRoute2: on a report window whose dialog part has no controls yet. The
+ * background tile is the first number given wide and the second tall, and the report has
+ * made its close button already where the third is not nought. The system's buttons are
+ * noted as its check boxes are.
+ * answer before the drawn answer (16-bit each): whether a button was made, and of it: its
+ * kind, id, whether it is the report's dialog part's, its area's edges, its handle, whether
+ * it is the first of the dialog part's controls and the last, whether it takes the keyboard
+ * first, its key, where the key's letter is, whether it is enabled, whether it calls
+ * ReportWin_OnTradeRouteExtraClick and its colour; nought for each where none was made. */
+#define CLOSE_BUTTON_MADE_BEFORE ((void *)0x0c105e00)
+#define MADE_CLOSE_BUTTON_NUMBERS 16
+
+extern unsigned (*init_button_listener)(RECT *area, SButton *made_for, const char *title,
+                                        int shown);
+extern void ReportWin_TradeRoute2(ReportWin *report);
+
+static unsigned note_button_made(RECT *area, SButton *made_for, const char *title, int shown)
+{
+    note_text(note_control_made(INIT_BUTTON, area, made_for, shown), title);
+    return (unsigned short)given.system_answer;
+}
+
+static void write_made_close_button(const SButton *button, const DialogWin *dialog)
+{
+    int number;
+
+    write_i16(button != 0);
+    if (button == 0) {
+        for (number = 0; number < MADE_CLOSE_BUTTON_NUMBERS; number++)
+            write_i16(0);
+        return;
+    }
+    write_i16(button->kind);
+    write_i16(button->id);
+    write_i16(button->win == (const char *)dialog);
+    write_exactly(&button->rect, sizeof button->rect);
+    write_i16(button->hwnd);
+    write_i16((const void *)dialog->first_ctl == button);
+    write_i16(button->next == 0);
+    write_i16(button->initial_focus);
+    write_i16(button->hotkey);
+    write_i16(button->hotkey_pos);
+    write_i16(button->enabled);
+    write_i16(button->action == (long)ReportWin_OnTradeRouteExtraClick);
+    write_i16(button->colour);
+}
+
+static void draw_ReportWin_TradeRoute2(void)
+{
+    ReportWin *report = (ReportWin *)drawn_window;
+    DialogWin *dialog = (DialogWin *)(drawn_window + PORT_DIALOG_BASE);
+    void *made_before = drawn.numbers[2] != 0 ? CLOSE_BUTTON_MADE_BEFORE : 0;
+
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    g_background_tile.area.right = drawn.numbers[0];
+    g_background_tile.area.bottom = drawn.numbers[1];
+    dialog->first_ctl = 0;
+    report->extra_btn = made_before;
+    init_button_listener = note_button_made;
+    ReportWin_TradeRoute2(report);
+    init_button_listener = 0;
+    write_made_close_button(report->extra_btn != made_before ? report->extra_btn : 0, dialog);
+}
+static void run_ReportWin_TradeRoute2_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute2); }
+
 /* draw_colonies_view: as DrawColoniesRegion, over the part of the map the main window shows,
  * of numbers[3] columns and numbers[4] rows. */
 extern void draw_colonies_view(void);
@@ -7622,6 +7688,73 @@ static void run_CloseBackdrop_cases(void)
     }
 }
 
+/* MainWin_DefaultDesktop: as a system case, on the main screen's windows, every byte of
+ * which is nought but what follows. The main window's window is the window given. The
+ * report shows a report, runs as a modal window when the long number given's low byte is
+ * not nought, and its modal loop runs; the encyclopedia is modal when the window object's
+ * byte for taking no input is not nought; the window whose modal loop runs is marked. The
+ * panel's drawing port is the second number given wide and the third tall. Each window
+ * object has a window of its own. The answer's number is the window whose modal loop runs
+ * afterwards, and its pair the report and the group of entries shown afterwards. The map
+ * window's dialog part and the map window object may be placed apart, so both hold the
+ * map's window. */
+#define MAIN_SCREEN_DIALOG_BASE 0x26
+#define MAIN_REPORT_WINDOW 0x0b0c0001
+#define MAIN_PEDIA_WINDOW 0x0b0c0002
+#define MAIN_MAP_WINDOW 0x0b0c0003
+#define MAIN_SMALL_MAP_WINDOW 0x0b0c0004
+#define MAIN_PANEL_WINDOW 0x0b0c0005
+_Static_assert(PORT_DIALOG_BASE == MAIN_SCREEN_DIALOG_BASE, "the dialog part's place");
+extern void MainWin_DefaultDesktop(MainWin *unused);
+__attribute__((weak)) ReportWin g_report_window;
+__attribute__((weak)) PediaWin main_pedia_object __asm__("g_pedia_win");
+__attribute__((weak)) MiniWin main_small_map_object __asm__("g_mini_win");
+__attribute__((weak)) unsigned char main_panel_object[STAT_WINDOW_BYTES] __asm__("g_stat_win");
+__asm__(".weak g_info_win_dlg\n.set g_info_win_dlg, g_stat_win + 0x26\n"
+        ".weak g_mini_win_dlg\n.set g_mini_win_dlg, g_mini_win + 0x26\n"
+        ".weak g_map_window_dlg\n.set g_map_window_dlg, g_map_window + 0x26\n");
+
+static DialogWin *dialog_part_of(void *window)
+{
+    return (DialogWin *)((char *)window + MAIN_SCREEN_DIALOG_BASE);
+}
+
+static void set_main_screen_windows(void)
+{
+    GRPort *panel_port = (GRPort *)main_panel_object;
+
+    __builtin_memset(&g_report_window, 0, sizeof g_report_window);
+    __builtin_memset(&main_pedia_object, 0, sizeof main_pedia_object);
+    __builtin_memset(&main_small_map_object, 0, sizeof main_small_map_object);
+    __builtin_memset(main_panel_object, 0, sizeof main_panel_object);
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+    ((Screen *)&g_main_win)->win = (void *)given.window;
+    g_report_window.kind = REPORT_SHOWN;
+    g_report_window.modal = (unsigned char)given.long_number;
+    dialog_part_of(&g_report_window)->running = 1;
+    dialog_part_of(&g_report_window)->win = (void *)MAIN_REPORT_WINDOW;
+    main_pedia_object.modal = given.disabled;
+    dialog_part_of(&main_pedia_object)->win = (void *)MAIN_PEDIA_WINDOW;
+    dialog_part_of(&g_map_window)->win = (void *)MAIN_MAP_WINDOW;
+    ((Screen *)&g_map_window_dlg)->win = (void *)MAIN_MAP_WINDOW;
+    dialog_part_of(&main_small_map_object)->win = (void *)MAIN_SMALL_MAP_WINDOW;
+    dialog_part_of(main_panel_object)->win = (void *)MAIN_PANEL_WINDOW;
+    panel_port->w = given.numbers[1];
+    panel_port->h = given.numbers[2];
+    g_modal_win = (EventWin *)MODAL_WINDOW_MARK;
+}
+
+static void run_MainWin_DefaultDesktop_cases(void)
+{
+    while (read_system_case()) {
+        set_main_screen_windows();
+        MainWin_DefaultDesktop(&g_main_win);
+        write_system_answer_with_pair((far_ref)g_modal_win, g_report_window.kind,
+                                      main_pedia_object.category);
+    }
+}
+
 /* LogWindow_ctor, LogWindow_dtor: making and letting go of the sink for warnings, every
  * byte of which held the same byte before.
  * case:   that byte
@@ -8344,6 +8477,7 @@ const struct oracle_runner window_system_runners[] = {
     { "label_remove_label", run_label_remove_label_cases },
     { "europe_remove_label", run_europe_remove_label_cases },
     { "CloseBackdrop", run_CloseBackdrop_cases },
+    { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
     { "PediaWin_dtor", run_PediaWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
@@ -8702,6 +8836,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_EconReport2", run_ReportWin_EconReport2_cases },
     { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
     { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },
+    { "ReportWin_TradeRoute2", run_ReportWin_TradeRoute2_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },
     { "InfoTerrain2", run_InfoTerrain2_cases },

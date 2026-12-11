@@ -383,3 +383,4 @@ popup_get_first_edit_text
 GRPort_InitStruct
 DialogWin_RemoveControl
 colony_window_draw_status
+MainWin_DefaultDesktop
