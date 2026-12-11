@@ -11,6 +11,10 @@ use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
+use colonization_rules::child_window_making::{
+    col_child_init_cwin_style_ncparent, ChildWindowLook, NewChildWindow, COL_CHILD_DRAW_ALL,
+    COL_CHILD_MIN_BUTTON, COL_CHILD_ON_MOVE, COL_CHILD_ON_SIZE,
+};
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
@@ -40,7 +44,7 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::europe_ships::*;
-use colonization_rules::event_table::{EventTable, Handler, EVENT_COUNT};
+use colonization_rules::event_table::{Event, EventTable, Handler, EVENT_COUNT};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{Game, GAME_HEADER_BYTES};
@@ -1888,6 +1892,273 @@ fn open_desktop_backdrop(
             + 2 * i16::from(is_over_backdrop)
             + 4 * i16::from(draws_with_game_colors),
     )
+}
+
+/// Matches `oracle/groups/window_system.c`: the handle of the game's own colours.
+const CHILD_GAME_PALETTE: u16 = 0x0b21;
+
+/// A child window made with what a case gives.
+struct ChildMaking {
+    window: u32,
+    main_window: u32,
+    parent_window: Option<u32>,
+    title: &'static [u8],
+    placement_window: i16,
+    place: ScreenBox,
+    style: i16,
+    saves_placement: i8,
+    without_minimize_button: i8,
+    port_width: i16,
+    count: i16,
+    placed: [i16; PLACED_WINDOWS],
+    parent_size: Rect,
+    picture: (i16, i16),
+    answer: u32,
+}
+
+impl ChildMaking {
+    fn extend_case(&self, bytes: &mut Vec<u8>) {
+        let mut title_bytes = [0u8; TITLE_BYTES];
+        title_bytes[..self.title.len()].copy_from_slice(self.title);
+        bytes.extend(self.window.to_le_bytes());
+        bytes.extend(self.main_window.to_le_bytes());
+        bytes.extend(self.parent_window.unwrap_or(0).to_le_bytes());
+        bytes.push(u8::from(self.parent_window.is_some()));
+        bytes.extend(title_bytes);
+        for number in [
+            self.placement_window,
+            self.place.x,
+            self.place.y,
+            self.place.width,
+            self.place.height,
+            self.style,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.push(self.saves_placement as u8);
+        bytes.push(self.without_minimize_button as u8);
+        bytes.extend(self.port_width.to_le_bytes());
+        bytes.extend(self.count.to_le_bytes());
+        for number in self.placed {
+            bytes.extend(number.to_le_bytes());
+        }
+        extend_with_edges(bytes, self.parent_size);
+        bytes.extend(self.picture.0.to_le_bytes());
+        bytes.extend(self.picture.1.to_le_bytes());
+        bytes.extend(self.answer.to_le_bytes());
+    }
+
+    /// Makes the child window as the oracle's runner does, and gives its answer.
+    fn ported_answer(&self) -> Vec<u8> {
+        const UNTOUCHED: u8 = 0x5a;
+        let button_address = FarPointer(MINIMIZE_BUTTON_ADDRESS);
+        let mut game = Game::blank();
+        game.prefs = patterned_prefs();
+        game.prefs.count = self.count;
+        for (entry, placement) in game.prefs.placements.iter_mut().enumerate() {
+            placement.window = self
+                .placed
+                .get(entry)
+                .copied()
+                .unwrap_or(UNPLACED_WINDOW + entry as i16);
+        }
+        game.main_window = Screen {
+            window: WindowRef(self.main_window),
+            ..Screen::default()
+        };
+        game.game_palette = ColorTable {
+            palette: CHILD_GAME_PALETTE,
+        };
+        let mut parts = ChildWindowParts {
+            window: game_window_of_all_bytes(UNTOUCHED),
+            frame: ChildWindow::default(),
+            message: OwnMessage::BLANK,
+            minimize_button: ImageButton::default(),
+        };
+        parts.window.screen.window = WindowRef(self.window);
+        parts.window.dialog.first_control = FarPointer::NONE;
+        parts.window.port.width = self.port_width;
+        let mut title = [UNTOUCHED; CHILD_TITLE_BYTES];
+        let parent = self.parent_window.map(|window| Screen {
+            window: WindowRef(window),
+            ..Screen::default()
+        });
+        let mut system = noting_system(self.answer);
+        system.desktop = self.parent_size;
+        system.pair = self.picture;
+        let mut controls = Controls::default();
+        col_child_init_cwin_style_ncparent(
+            &mut game,
+            &mut system,
+            &mut controls,
+            NewChildWindow {
+                parts: &mut parts,
+                title: &mut title,
+                address: INITIALISED_SCREEN_AT,
+                minimize_button_address: button_address,
+            },
+            &ChildWindowLook {
+                title: self.title,
+                placement_window: self.placement_window,
+                place: self.place,
+                style: self.style,
+                saves_placement: self.saves_placement,
+                without_minimize_button: self.without_minimize_button,
+            },
+            parent.as_ref(),
+        );
+
+        let frame = &parts.frame;
+        let screen = &parts.window.screen;
+        let untouched_word = i16::from_le_bytes([UNTOUCHED; 2]);
+        let untouched_button = Control {
+            kind: untouched_word,
+            id: untouched_word,
+            system_window: untouched_word,
+            area: Rect {
+                left: untouched_word,
+                top: untouched_word,
+                right: untouched_word,
+                bottom: untouched_word,
+            },
+            ..Control::default()
+        };
+        let button = controls
+            .get(button_address)
+            .copied()
+            .unwrap_or(untouched_button);
+        let mut bytes = Vec::new();
+        extend_with_prefs(&mut bytes, &game.prefs);
+        bytes.extend(frame.placement_window.to_le_bytes());
+        bytes.push(frame.saves_placement as u8);
+        bytes.push(frame.without_minimize_button as u8);
+        bytes.extend(frame.message_timer.to_le_bytes());
+        bytes.extend(frame.queued_messages.to_le_bytes());
+        bytes.extend(title);
+        bytes.extend(frame.tile_width.to_le_bytes());
+        bytes.extend(frame.tile_height.to_le_bytes());
+        extend_with_edges(&mut bytes, frame.rect);
+        let table = &parts.window.table.handlers;
+        bytes.push(u8::from(parts.window.game.relayout == COL_CHILD_DRAW_ALL));
+        bytes.push(u8::from(table[Event::Move as usize] == COL_CHILD_ON_MOVE));
+        bytes.push(u8::from(table[Event::Size as usize] == COL_CHILD_ON_SIZE));
+        bytes.push(u8::from(
+            parts.minimize_button.on_click == COL_CHILD_MIN_BUTTON,
+        ));
+        bytes.extend(screen.window.0.to_le_bytes());
+        bytes.extend(screen.style.to_le_bytes());
+        bytes.push(u8::from(screen.color_table == GAME_PALETTE_AT));
+        bytes.push(u8::from(
+            parts.window.dialog.first_control == button_address,
+        ));
+        bytes.extend(button.kind.to_le_bytes());
+        bytes.extend(button.id.to_le_bytes());
+        bytes.extend(button.system_window.to_le_bytes());
+        bytes.push(u8::from(
+            button.window == WindowRef(INITIALISED_SCREEN_AT.0 + 0x26),
+        ));
+        extend_with_edges(&mut bytes, button.area);
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// Each window, among them none, with and without a parent and a button that makes it
+/// small, with either byte that says there is none; placements kept and not, with either
+/// byte that says they are, for a window placed first, placed later and not placed;
+/// titles empty, long and short; styles that add nothing, a bit and every bit; ports and
+/// pictures of a few widths.
+///
+/// Left out: titles that do not fit the window's copy, where the original writes past it,
+/// and places whose frame passes 16 bits, which the oracle's wider `int` would not wrap.
+#[test]
+fn col_child_init_cwin_style_ncparent_matches_the_original() {
+    const WITHOUT_BUTTON_BYTES: [i8; 3] = [0, 1, -1];
+    const KEPT_BYTES: [i8; 3] = [0, 1, -1];
+    const PLACEMENTS: [(i16, [i16; PLACED_WINDOWS]); 3] =
+        [(0, [5, 1, 5]), (3, [1, 5, 1]), (3, [9, 9, 9])];
+    const STYLES: [i16; 3] = [0, 0x10, -1];
+    const PLACES: [ScreenBox; 2] = [
+        ScreenBox {
+            x: 10,
+            y: 20,
+            width: 300,
+            height: 200,
+        },
+        ScreenBox {
+            x: -1,
+            y: -1,
+            width: 0,
+            height: 0,
+        },
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for window in WINDOWS {
+        for has_parent in [false, true] {
+            for without_minimize_button in WITHOUT_BUTTON_BYTES {
+                for saves_placement in KEPT_BYTES {
+                    for (count, placed) in PLACEMENTS {
+                        variant += 1;
+                        let making = ChildMaking {
+                            window,
+                            main_window: 0x1060_7c00,
+                            parent_window: has_parent.then_some(cycled(&WINDOWS, variant + 1)),
+                            title: cycled(&TITLES, variant),
+                            placement_window: 5,
+                            place: cycled(&PLACES, variant),
+                            style: cycled(&STYLES, variant),
+                            saves_placement,
+                            without_minimize_button,
+                            port_width: cycled(&[0x5a5a, 0x150, 0], variant),
+                            count,
+                            placed,
+                            parent_size: cycled(&DESKTOPS, variant),
+                            picture: cycled(&[(16, 24), (0, 0)], variant),
+                            answer: cycled(&ANSWERS, variant),
+                        };
+                        making.extend_case(&mut oracle_input);
+                        ported_results.extend(making.ported_answer());
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original(
+        "ColChild_InitCWin_style_ncparent",
+        &oracle_input,
+        &ported_results,
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_InitCWin_style_ncparent")]
+fn a_child_title_past_its_copy_is_refused() {
+    let making = ChildMaking {
+        window: 0,
+        main_window: 0,
+        parent_window: None,
+        title: &[b'a'; CHILD_TITLE_BYTES],
+        placement_window: 5,
+        place: ScreenBox {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        },
+        style: 0,
+        saves_placement: 0,
+        without_minimize_button: 1,
+        port_width: 0,
+        count: 0,
+        placed: [0; PLACED_WINDOWS],
+        parent_size: Rect::default(),
+        picture: (0, 0),
+        answer: 0,
+    };
+    making.ported_answer();
 }
 
 /// Where the colony window's controls are, in the order the object holds them.

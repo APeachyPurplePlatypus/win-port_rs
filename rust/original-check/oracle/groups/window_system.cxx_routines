@@ -101,6 +101,7 @@ GamePrefs_dtor
 EuropeWin_DrawLandUnit
 ColChild_OnSize
 ColChild_DrawAll
+ColChild_InitCWin_style_ncparent
 ColChild_DragIconMUp
 ColChild_DragIconMove
 MapWin_RightMouseClick

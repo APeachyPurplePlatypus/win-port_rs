@@ -195,7 +195,7 @@ pub fn build_window_with_port(
 
 /// Where the original keeps the dialog part of the game window object kept at
 /// `game_window`: the same segment, further on in it.
-fn dialog_part_of(game_window: WindowRef) -> WindowRef {
+pub(crate) fn dialog_part_of(game_window: WindowRef) -> WindowRef {
     let segment = game_window.0 & SEGMENT_BITS;
     let offset = (game_window.0 as u16).wrapping_add(DIALOG_PART_OFFSET);
     WindowRef(segment | u32::from(offset))

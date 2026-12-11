@@ -8585,6 +8585,125 @@ static void run_OpenBackdrop_cases(void)
     }
 }
 
+/* ColChild_InitCWin_style_ncparent: a child window, every byte of it untouched but for
+ * its dialog part's window and its drawing port's width, is made with the preferences
+ * holding their pattern, the first PLACED_WINDOWS placements for the windows given.
+ * case:   the dialog part's window, the main window's and the parent's (32-bit each);
+ *         whether a parent is given (one byte); the title in TITLE_BYTES bytes ended by a
+ *         zero byte; the number the placement is kept under, the place and the inside's
+ *         size, and the style (16-bit each); whether the placement is kept and whether the
+ *         window has no button that makes it small (one byte each); the drawing port's
+ *         width, and how many placements are in use and the windows of the first
+ *         PLACED_WINDOWS (16-bit each); the four edges of the parent's size, and the
+ *         picture's width and height (16-bit each); what the system answers (32-bit)
+ * answer: the preferences' bytes; the child's number, whether it is kept and has no button
+ *         (16-bit, one byte each), its message timer and queue (16-bit each), its title in
+ *         0x80 bytes, its tile size and inside (16-bit each); whether it lays itself out,
+ *         answers moving, answers resizing and has its button answer a click with the
+ *         child's routines (one byte each); its window and style (32-bit, 16-bit), whether
+ *         it draws with the game's colours and has its button first among its controls (one
+ *         byte each); the button's kind, id and handle (16-bit each), whether it is in the
+ *         child (one byte) and its area (16-bit each); how many calls were made on the
+ *         system (one byte) and the calls */
+extern void ColChild_InitCWin_style_ncparent(ColChild *o, char *title, int which, int x, int y,
+                                             int w, int h, int style, char save, char noclose,
+                                             void *parent);
+static void write_flag(int flag)
+{
+    unsigned char byte = flag != 0;
+
+    write_exactly(&byte, 1);
+}
+
+#define CHILD_GAME_PALETTE 0x0b21
+
+static void run_ColChild_InitCWin_style_ncparent_cases(void)
+{
+    static char child_bytes[SCREEN_OBJECT_BYTES];
+    static Screen parent;
+    struct {
+        far_ref window;
+        far_ref main_window;
+        far_ref parent_window;
+        signed char has_parent;
+        char title[TITLE_BYTES];
+        i16 which;
+        i16 place[4];
+        i16 style;
+        signed char save;
+        signed char noclose;
+        i16 port_width;
+        i16 count;
+        i16 placed[PLACED_WINDOWS];
+        i16 parent_size[4];
+        i16 picture[2];
+        far_ref answer;
+    } __attribute__((packed)) child_given;
+    ColChild *child = (ColChild *)child_bytes;
+    DialogWin *dialog = (DialogWin *)(child_bytes + PORT_DIALOG_BASE);
+    EventTable *table = (EventTable *)(child_bytes + PORT_DIALOG_BASE + PORT_SCREEN_DSIZE);
+    DlgControl *button = (DlgControl *)&child->btn;
+    int entry;
+
+    game_window_initialised = child_bytes;
+    object_initialised = dialog;
+    while (read_exactly(&child_given, sizeof child_given)) {
+        fill_with_pattern(&g_prefs_root, sizeof g_prefs_root, PREFS_SALT);
+        g_prefs_root.count = child_given.count;
+        for (entry = 0; entry < MOST_PLACEMENTS; entry++)
+            g_prefs_root.windows[entry].id =
+                entry < PLACED_WINDOWS ? child_given.placed[entry] : UNPLACED_WINDOW + entry;
+        __builtin_memset(child_bytes, UNTOUCHED_BYTE, sizeof child_bytes);
+        dialog->win = (void *)child_given.window;
+        dialog->first_ctl = 0;
+        ((GRPort *)child_bytes)->w = child_given.port_width;
+        g_game_palette.hpal = CHILD_GAME_PALETTE;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)child_given.main_window;
+        __builtin_memset(&parent, UNTOUCHED_BYTE, sizeof parent);
+        parent.win = (void *)child_given.parent_window;
+        __builtin_memcpy(given.desktop, child_given.parent_size, sizeof given.desktop);
+        picture_given.width = child_given.picture[0];
+        picture_given.height = child_given.picture[1];
+        given.system_answer = child_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ColChild_InitCWin_style_ncparent(child, child_given.title, child_given.which,
+                                         child_given.place[0], child_given.place[1],
+                                         child_given.place[2], child_given.place[3],
+                                         child_given.style, child_given.save,
+                                         child_given.noclose,
+                                         child_given.has_parent ? &parent : 0);
+        write_exactly(&g_prefs_root, sizeof g_prefs_root);
+        write_i16(child->which);
+        write_exactly(&child->save_flag, 1);
+        write_exactly(&child->noclose, 1);
+        write_i16(child->msg_timer);
+        write_i16(child->queued);
+        write_exactly(child->title, sizeof child->title);
+        write_i16(child->tile_w);
+        write_i16(child->tile_h);
+        write_exactly(&child->rect, sizeof child->rect);
+        write_flag(((GameWin *)child)->relayout == (void *)ColChild_DrawAll);
+        write_flag(table->on_move == (void *)ColChild_OnMove);
+        write_flag(table->on_size == (void *)ColChild_OnSize);
+        write_flag(((SImageButton *)child->btn)->on_click == (intptr_t)ColChild_MinButton);
+        write_exactly(&dialog->win, sizeof(far_ref));
+        write_i16(dialog->style);
+        write_flag(dialog->ctable == (void *)&g_game_palette);
+        write_flag(dialog->first_ctl == button);
+        write_i16(button->kind);
+        write_i16(button->id);
+        write_i16(button->hwnd);
+        write_flag(button->win == (void *)dialog);
+        write_exactly(&button->rect, sizeof button->rect);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+}
+
 /* MainWin_DefaultDesktop: as a system case, on the main screen's windows, every byte of
  * which is nought but what follows. The main window's window is the window given. The
  * report shows a report, runs as a modal window when the long number given's low byte is
@@ -9628,6 +9747,7 @@ const struct oracle_runner window_system_runners[] = {
     { "europe_remove_label", run_europe_remove_label_cases },
     { "CloseBackdrop", run_CloseBackdrop_cases },
     { "OpenBackdrop", run_OpenBackdrop_cases },
+    { "ColChild_InitCWin_style_ncparent", run_ColChild_InitCWin_style_ncparent_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },

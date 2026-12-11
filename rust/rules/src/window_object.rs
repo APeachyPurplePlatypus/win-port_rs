@@ -53,6 +53,11 @@ pub struct ChildWindow {
     pub message_timer: i16,
     /// Not nought once a picture dragged over the window has been let go of.
     pub dropped: i16,
+    /// Not nought for a window without a button that makes it small, which may then be
+    /// inside a window other than the main one.
+    pub without_minimize_button: i8,
+    /// How many messages wait to be shown on the title bar.
+    pub queued_messages: i16,
 }
 
 /// A film being played.
