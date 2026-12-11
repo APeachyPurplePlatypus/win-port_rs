@@ -147,6 +147,8 @@ enum system_call {
     RELEASE_IMAGE_BUTTON,
     INIT_BUTTON,
     INIT_SPRITE,
+    DISABLE_PARENT,
+    ENABLE_PARENT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -245,11 +247,20 @@ __attribute__((weak)) void MSShowWindow(MSWin *window) { note_call(SHOW_WINDOW, 
 __attribute__((weak)) void MSHideWindow(MSWin *window) { note_call(HIDE_WINDOW, window); }
 __attribute__((weak)) void MSSetFocus(MSWin *window) { note_call(SET_FOCUS, window); }
 
+/* A runner may watch each task handled, to do what a handler would. */
+static void (*do_task_listener)(struct noted_call *note);
+
 __attribute__((weak)) int MSDoTask(void)
 {
-    note_call(DO_TASK, 0);
+    struct noted_call *note = note_call(DO_TASK, 0);
+
+    if (do_task_listener)
+        do_task_listener(note);
     return (i16)given.system_answer;
 }
+
+__attribute__((weak)) void disable_parent(MSWin *window) { note_call(DISABLE_PARENT, window); }
+__attribute__((weak)) void enable_parent(MSWin *window) { note_call(ENABLE_PARENT, window); }
 
 __attribute__((weak)) void MSWaitTicks(int ticks)
 {
@@ -6872,6 +6883,35 @@ WINDOW_RUNNER(MSShowWindow_of_1010_29c1)
 WINDOW_RUNNER(MSShowWindow_of_1050_8ff2)
 WINDOW_RUNNER(MSShowWindow_of_1060_8623)
 WINDOW_RUNNER(dialog_dispose_window_1050_906a)
+
+/* EventWin_Modal
+ * case:   as for a system case, the window object's being the window whose loop runs; the
+ *         system's answer is how many tasks are handled before a handler ends the loop.
+ * answer: as for a system case, the pair being whether the window's loop still runs and
+ *         whether the game has a modal window afterwards; each task noted with the game's
+ *         modal window, WINDOW_OBJECT_MARK for the window object. */
+#define WINDOW_OBJECT_MARK 0x57494e00
+
+static int tasks_handled;
+
+static void end_modal_after_the_tasks_asked(struct noted_call *note)
+{
+    note->long_number = g_modal_win == (EventWin *)&window_object ? WINDOW_OBJECT_MARK
+                                                                   : (far_ref)g_modal_win;
+    if (++tasks_handled == (int)given.system_answer)
+        EventWin_EndModal(g_modal_win);
+}
+
+static void run_EventWin_Modal_cases(void)
+{
+    do_task_listener = end_modal_after_the_tasks_asked;
+    while (read_system_case()) {
+        tasks_handled = 0;
+        EventWin_Modal((EventWin *)&window_object);
+        write_system_answer_with_pair(0, ((EventWin *)&window_object)->running, g_modal_win != 0);
+    }
+    do_task_listener = 0;
+}
 WINDOW_RUNNER(win_center_1008_dacd)
 WINDOW_RUNNER(win_center_1010_299c)
 WINDOW_RUNNER(win_center_1020_abcb)
@@ -8539,6 +8579,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MSShowWindow_of_1050_8ff2", run_MSShowWindow_of_1050_8ff2_cases },
     { "MSShowWindow_of_1060_8623", run_MSShowWindow_of_1060_8623_cases },
     { "dialog_dispose_window_1050_906a", run_dialog_dispose_window_1050_906a_cases },
+    { "EventWin_Modal", run_EventWin_Modal_cases },
     { "win_center_1008_dacd", run_win_center_1008_dacd_cases },
     { "win_center_1010_299c", run_win_center_1010_299c_cases },
     { "win_center_1020_abcb", run_win_center_1020_abcb_cases },

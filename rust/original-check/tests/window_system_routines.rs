@@ -80,6 +80,7 @@ use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::nation::NationControl;
 use colonization_rules::opening::*;
 use colonization_rules::opening_monsters::*;
@@ -159,7 +160,8 @@ use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
 };
 use colonization_rules::window_ref::{
-    ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
+    event_win_end_modal, ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT,
+    REPORT_WINDOW_DIALOG,
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
@@ -306,6 +308,8 @@ enum SystemCall {
     ReleaseImageButton,
     InitButton,
     InitSprite,
+    DisableParent,
+    EnableParent,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -517,6 +521,30 @@ impl WindowSystem for NotingSystem {
     fn do_task(&mut self) -> i16 {
         self.note(SystemCall::DoTask, WindowRef::NONE);
         self.answer as i16
+    }
+
+    /// Matches the oracle's runner of `EventWin_Modal`: each task is noted with the game's
+    /// modal window, and a handler ends the loop once as many tasks as the answer says
+    /// have been handled.
+    fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16 {
+        self.note(SystemCall::DoTask, WindowRef::NONE).long_number = game.modal_window.0;
+        let tasks_handled = self
+            .calls
+            .iter()
+            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
+            .count();
+        if tasks_handled == self.answer as usize {
+            event_win_end_modal(game, window.events());
+        }
+        self.answer as i16
+    }
+
+    fn disable_parent(&mut self, window: WindowRef) {
+        self.note(SystemCall::DisableParent, window);
+    }
+
+    fn enable_parent(&mut self, window: WindowRef) {
+        self.note(SystemCall::EnableParent, window);
     }
 
     fn flush_input(&mut self) {
@@ -11317,6 +11345,47 @@ fn popup_set_font_matches_the_original() {
         }
     };
     assert_thunk_matches_answering("Popup_set_font", thunk, &LINE_HEIGHTS);
+}
+
+/// Matches `oracle/groups/window_system.c`: what the game's modal window is noted as while
+/// it is the window object.
+const WINDOW_OBJECT_MARK: u32 = 0x5749_4e00;
+
+/// The window object of a system case, as a window whose modal loop runs.
+struct ModalObject {
+    screen: Screen,
+    events: EventWindow,
+}
+
+impl ModalWindow for ModalObject {
+    fn address(&self) -> WindowRef {
+        WindowRef(WINDOW_OBJECT_MARK)
+    }
+
+    fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    fn events(&mut self) -> &mut EventWindow {
+        &mut self.events
+    }
+}
+
+/// Each window, with loops ended after one task, two and five.
+#[test]
+fn event_win_modal_matches_the_original() {
+    const TASKS_BEFORE_THE_END: [u32; 3] = [1, 2, 5];
+    let thunk: Thunk = |system, objects, _| {
+        let mut game = Game::blank();
+        let mut window = ModalObject {
+            screen: objects.screen,
+            events: EventWindow::default(),
+        };
+        event_win_modal(&mut game, system, &mut window);
+        let has_modal_window = game.modal_window != WindowRef::NONE;
+        pair((window.events.running, i16::from(has_modal_window)))
+    };
+    assert_thunk_matches_answering("EventWin_Modal", thunk, &TASKS_BEFORE_THE_END);
 }
 
 /// Matches `oracle/groups/window_system.c`: every byte of the popup before it is cleared.

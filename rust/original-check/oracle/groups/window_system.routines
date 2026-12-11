@@ -384,3 +384,4 @@ GRPort_InitStruct
 DialogWin_RemoveControl
 colony_window_draw_status
 MainWin_DefaultDesktop
+EventWin_Modal
