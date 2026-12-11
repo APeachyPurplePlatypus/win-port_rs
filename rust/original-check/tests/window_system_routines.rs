@@ -1323,6 +1323,13 @@ impl SystemControls for NotingSystem {
         self.memory_unlocks += 1;
     }
 
+    /// Matches the oracle's set of buttons: the window of each is the set's mark times
+    /// `RADIO_MARK_STEP`, plus its place.
+    fn radio_button_window(&mut self, buttons: FarPointer, place: i16) -> i16 {
+        let mark = buttons.0.wrapping_sub(RADIO_BUTTONS_ADDRESS) as i16;
+        mark.wrapping_mul(RADIO_MARK_STEP).wrapping_add(place)
+    }
+
     /// Matches the oracle's stand-in: the handle, the count, and how often memory was let
     /// go of before.
     fn dispose_radio_buttons(&mut self, count: i16, handle: i16) {
@@ -16987,6 +16994,36 @@ fn each_control_destructor_matches_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const RADIO_SHOWN_BUTTONS: i16 = 6;
+const RADIO_MARK_STEP: i16 = 0x10;
+/// Where the port's sets of buttons are kept, as far as the test's system knows: a set's
+/// mark is how far past this its memory is.
+const RADIO_BUTTONS_ADDRESS: u32 = 0x0a0b_0000;
+
+/// Sets of fewer buttons than none, none, one and all the oracle's, in memory of several
+/// marks.
+#[test]
+fn sradio_set_show_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for count in [-1, 0, 1, 2, RADIO_SHOWN_BUTTONS] {
+        for mark in [0u8, 1, 7, 0xff] {
+            oracle_input.extend(count.to_le_bytes());
+            oracle_input.push(mark);
+            let radios = RadioSet {
+                count,
+                items: FarPointer(RADIO_BUTTONS_ADDRESS + u32::from(mark)),
+                ..RadioSet::default()
+            };
+            let mut system = noting_system(0);
+            sradio_set_show(&mut system, &radios);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("SRadioSet_Show", &oracle_input, &ported_results);
 }
 
 /// Each control ending of some chains, for sets of no buttons, of some and of as many as 16

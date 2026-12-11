@@ -398,6 +398,9 @@ pub trait SystemControls {
     /// Lets go of a set of `count` buttons of which one is picked, kept in the memory of
     /// `handle`.
     fn dispose_radio_buttons(&mut self, count: i16, handle: i16);
+    /// The handle of the window of the button at `place` of a set, read from the memory at
+    /// `buttons` that the system keeps the set's buttons in.
+    fn radio_button_window(&mut self, buttons: FarPointer, place: i16) -> i16;
 }
 
 /// The player of the music on the game's disc.
