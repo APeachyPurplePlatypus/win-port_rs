@@ -333,6 +333,7 @@ enum SystemCall {
     SubclassWindow,
     HideMenuBar,
     SubclassDialog,
+    SubclassPort,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -697,6 +698,10 @@ impl WindowSystem for NotingSystem {
 
     fn subclass_dialog(&mut self, window: WindowRef, object: WindowRef) {
         self.note(SystemCall::SubclassDialog, window).long_number = object.0;
+    }
+
+    fn subclass_port(&mut self, window: WindowRef, object: WindowRef) {
+        self.note(SystemCall::SubclassPort, window).long_number = object.0;
     }
 
     fn set_window_icon(&mut self, window: WindowRef, icon: i16) {
@@ -4858,6 +4863,74 @@ fn build_window_1060_98d7_matches_the_original() {
                 built.colors,
                 built.owner,
             );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: the surface of the game window's drawing port.
+const GAME_WINDOW_SURFACE: WindowRef = WindowRef(0x0d0d_0002);
+
+/// Makes a game window's window with `make` over the screen and event table built, every
+/// other byte of the object untouched, and checks that only those two parts change.
+fn make_game_window(built: WindowBuilding, make: impl FnOnce(&mut GameWindowParts)) {
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+    let mut window = game_window_of_all_bytes(UNTOUCHED_BYTE);
+    window.port.window = GAME_WINDOW_SURFACE;
+    window.screen = *built.screen;
+    window.table = *built.table;
+    let before = window;
+    make(&mut window);
+    assert_eq!(
+        window,
+        GameWindowParts {
+            screen: window.screen,
+            table: window.table,
+            ..before
+        }
+    );
+    *built.screen = window.screen;
+    *built.table = window.table;
+}
+
+#[test]
+fn game_win_init_matches_the_original() {
+    assert_window_building_reports(
+        "GameWin_Init",
+        |system, built| {
+            let (making, colors, owner) = (built.making, built.colors, built.owner);
+            make_game_window(built, |window| {
+                game_win_init(
+                    system,
+                    window,
+                    INITIALISED_SCREEN_AT,
+                    making,
+                    BUILDING_COLORS_AT,
+                    colors,
+                    owner,
+                );
+            });
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_with_port_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_with_port",
+        |system, built| {
+            let (making, colors) = (built.making, built.colors);
+            make_game_window(built, |window| {
+                build_window_with_port(
+                    system,
+                    window,
+                    INITIALISED_SCREEN_AT,
+                    making,
+                    BUILDING_COLORS_AT,
+                    colors,
+                );
+            });
         },
         Reported::ScreenAndEventTable,
     );

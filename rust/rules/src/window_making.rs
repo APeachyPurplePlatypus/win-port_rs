@@ -18,6 +18,9 @@ use crate::window_system::screen_dtor;
 const LARGEST_TRACK_SIZE: i16 = 0x4000;
 const SCROLL_PAGE: i16 = 1;
 const KEYS_MOVE_BETWEEN_CONTROLS: i8 = 1;
+/// How far into a game window object the original keeps its dialog part.
+const DIALOG_PART_OFFSET: u16 = 0x26;
+const SEGMENT_BITS: u32 = 0xffff_0000;
 
 /// The original's `Screen_ctor`: a window object's part that holds no window.
 pub fn screen_ctor(screen: &mut Screen) {
@@ -139,6 +142,75 @@ pub fn build_window_1060_98d7(
         system, screen, table, object, making, colors_at, colors, owner,
     );
     system.subclass_dialog(get_win_1060_ab6e(screen), object);
+}
+
+/// The original's `GameWin_Init`: makes a game window object's window as
+/// `build_window_1060_98d7` does, inside the window of the object `owner`, then makes its
+/// drawing port the window's size, in the colours kept at `colors_at`, and has the window's
+/// messages pass through the handler of a drawing port's messages. `object` is where the
+/// original keeps the game window object.
+pub fn game_win_init(
+    host: &mut (impl WindowSystem + Drawing),
+    window: &mut GameWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    owner: &Screen,
+) {
+    build_window_1060_98d7(
+        host,
+        &mut window.screen,
+        &mut window.table,
+        dialog_part_of(object),
+        making,
+        colors_at,
+        colors,
+        owner,
+    );
+    give_port_to_window(host, window, object, making, colors_at);
+}
+
+/// The original's `build_window_with_port`: as `game_win_init` does, with no owner: the
+/// window is made as `build_window_1060_983a` makes it.
+pub fn build_window_with_port(
+    host: &mut (impl WindowSystem + Drawing),
+    window: &mut GameWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+) {
+    build_window_1060_983a(
+        host,
+        &mut window.screen,
+        &mut window.table,
+        dialog_part_of(object),
+        making,
+        colors_at,
+        colors,
+    );
+    give_port_to_window(host, window, object, making, colors_at);
+}
+
+/// Where the original keeps the dialog part of the game window object kept at
+/// `game_window`: the same segment, further on in it.
+fn dialog_part_of(game_window: WindowRef) -> WindowRef {
+    let segment = game_window.0 & SEGMENT_BITS;
+    let offset = (game_window.0 as u16).wrapping_add(DIALOG_PART_OFFSET);
+    WindowRef(segment | u32::from(offset))
+}
+
+fn give_port_to_window(
+    host: &mut (impl WindowSystem + Drawing),
+    window: &mut GameWindowParts,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+) {
+    host.init_port_sized(&mut window.port, making.place.width, making.place.height);
+    host.sync_port_colors(&mut window.port, colors_at);
+    host.subclass_port(get_win_1060_ab6e(&window.screen), object);
 }
 
 fn hand_messages_to_object(

@@ -160,6 +160,7 @@ enum system_call {
     SUBCLASS_WINDOW,
     HIDE_MENU_BAR,
     SUBCLASS_DIALOG,
+    SUBCLASS_PORT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -668,8 +669,16 @@ static void *object_initialised = &initialised_screen;
 extern EventWin *g_backdrop_win;
 #define BACKDROP_OBJECT_AT 0x81000000u
 
+/* The game window object a runner has a window made for, also at INITIALISED_SCREEN_AT,
+ * whose dialog part is object_initialised; none outside such a runner. */
+static char *game_window_initialised;
+
 static far_ref where_object_is(void *object)
 {
+    if (game_window_initialised != 0 && object == game_window_initialised)
+        return INITIALISED_SCREEN_AT;
+    if (game_window_initialised != 0 && object == object_initialised)
+        return INITIALISED_SCREEN_AT + PORT_DIALOG_BASE;
     if (object == object_initialised)
         return INITIALISED_SCREEN_AT;
     if (object != 0 && object == (void *)g_backdrop_win)
@@ -690,6 +699,11 @@ __attribute__((weak)) void subclass_control_1070_67dd(void *object, MSWin *windo
 __attribute__((weak)) void subclass_control_1070_8f26(void *object, MSWin *window)
 {
     note_call(SUBCLASS_DIALOG, window)->long_number = where_object_is(object);
+}
+
+__attribute__((weak)) void subclass_control_1070_a0e2(void *object, MSWin *window)
+{
+    note_call(SUBCLASS_PORT, window)->long_number = where_object_is(object);
 }
 
 __attribute__((weak)) void win_set_icon_1078_2832(MSWin *window, int icon)
@@ -2280,25 +2294,30 @@ WINDOW_MAKING_RUNNER(build_movie_window_1060_a5ef, , &init_owner)
  *         bytes changed (16-bit) */
 static EventWin initialised_event_window;
 
-static void write_event_window_answer(void)
+/* Writes the answer for a window object of `size` bytes whose Screen part is at
+ * `screen_at`, and which held `before` before its window was made. */
+static void write_made_object_answer(char *object, char *before, int size, int screen_at)
 {
-    EventWin before;
+    int table_at = screen_at + PORT_SCREEN_DSIZE;
+    int table_end = table_at + (int)sizeof(EventTable);
     int position;
     int table_bytes_left = 0;
     int changed_bytes = 0;
 
-    __builtin_memcpy(&initialised_screen, &initialised_event_window, sizeof initialised_screen);
+    __builtin_memcpy(&initialised_screen, object + screen_at, sizeof initialised_screen);
     write_window_making_answer();
-    for (position = 0; position < (int)sizeof(EventTable); position++)
-        table_bytes_left += ((char *)&initialised_event_window)[PORT_SCREEN_DSIZE + position] != 0;
-    __builtin_memset(&before, UNTOUCHED_BYTE, sizeof before);
-    for (position = PORT_SCREEN_DSIZE + (int)sizeof(EventTable); position < (int)sizeof before;
-         position++)
-        changed_bytes +=
-            ((char *)&initialised_event_window)[position] != ((char *)&before)[position];
+    for (position = table_at; position < table_end; position++)
+        table_bytes_left += object[position] != 0;
+    for (position = 0; position < size; position++) {
+        if (position >= screen_at && position < table_end)
+            continue;
+        changed_bytes += object[position] != before[position];
+    }
     write_i16(table_bytes_left);
     write_i16(changed_bytes);
 }
+
+static char made_object_before[sizeof(GameWin)];
 
 #define EVENT_WINDOW_MAKING_RUNNER(routine, ...)                                               \
     static void run_##routine##_cases(void)                                                    \
@@ -2309,13 +2328,50 @@ static void write_event_window_answer(void)
                              sizeof initialised_event_window);                                 \
             __builtin_memcpy(&initialised_event_window, &initialised_screen,                   \
                              sizeof initialised_screen);                                       \
+            __builtin_memcpy(made_object_before, &initialised_event_window,                    \
+                             sizeof initialised_event_window);                                 \
             routine((char *)&initialised_event_window, init_given.title, init_given.style,      \
                     init_given.place[0], init_given.place[1], init_given.place[2],             \
                     init_given.place[3], &init_colors __VA_ARGS__);                            \
-            write_event_window_answer();                                                       \
+            write_made_object_answer((char *)&initialised_event_window, made_object_before,    \
+                                     sizeof initialised_event_window, 0);                      \
         }                                                                                      \
         object_initialised = &initialised_screen;                                              \
     }
+
+/* case:   as for WINDOW_MAKING_RUNNER
+ * answer: as for EVENT_WINDOW_MAKING_RUNNER, of the game window object's dialog part, with
+ *         the bytes of its other parts counted among its other bytes. Its drawing port's
+ *         surface is GAME_WINDOW_SURFACE. */
+#define GAME_WINDOW_SURFACE 0x0d0d0002
+static GameWin initialised_game_window;
+
+#define GAME_WINDOW_MAKING_RUNNER(routine, ...)                                                \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        char *dialog_part = (char *)&initialised_game_window + PORT_DIALOG_BASE;               \
+                                                                                               \
+        game_window_initialised = (char *)&initialised_game_window;                            \
+        object_initialised = dialog_part;                                                      \
+        while (read_window_making_case()) {                                                    \
+            __builtin_memset(&initialised_game_window, UNTOUCHED_BYTE,                         \
+                             sizeof initialised_game_window);                                  \
+            ((GRPort *)initialised_game_window.port)->win = (void *)GAME_WINDOW_SURFACE;       \
+            __builtin_memcpy(dialog_part, &initialised_screen, sizeof initialised_screen);     \
+            __builtin_memcpy(made_object_before, &initialised_game_window,                     \
+                             sizeof initialised_game_window);                                  \
+            routine(&initialised_game_window, init_given.title, init_given.style,              \
+                    init_given.place[0], init_given.place[1], init_given.place[2],             \
+                    init_given.place[3], &init_colors __VA_ARGS__);                            \
+            write_made_object_answer((char *)&initialised_game_window, made_object_before,     \
+                                     sizeof initialised_game_window, PORT_DIALOG_BASE);        \
+        }                                                                                      \
+        game_window_initialised = 0;                                                           \
+        object_initialised = &initialised_screen;                                              \
+    }
+
+GAME_WINDOW_MAKING_RUNNER(GameWin_Init, , &init_owner)
+GAME_WINDOW_MAKING_RUNNER(build_window_with_port)
 
 EVENT_WINDOW_MAKING_RUNNER(EventWin_Init)
 EVENT_WINDOW_MAKING_RUNNER(build_window_1060_9e96, , &init_owner)
@@ -10040,6 +10096,8 @@ const struct oracle_runner window_system_runners[] = {
     { "build_window_1060_9e96", run_build_window_1060_9e96_cases },
     { "build_window_1060_983a", run_build_window_1060_983a_cases },
     { "build_window_1060_98d7", run_build_window_1060_98d7_cases },
+    { "GameWin_Init", run_GameWin_Init_cases },
+    { "build_window_with_port", run_build_window_with_port_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
     { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },
