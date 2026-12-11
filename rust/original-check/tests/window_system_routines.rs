@@ -496,6 +496,10 @@ impl FileSystem for NotingSystem {
         self.files.note(FILE_SIZE_CALL);
         self.files.answer
     }
+
+    fn read_text_line(&mut self, _: &DiskFile, _: &mut [u8], _: i16) -> i16 {
+        unreachable!("no routine checked here reads a line of text")
+    }
 }
 
 impl NotingSystem {

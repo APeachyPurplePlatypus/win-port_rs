@@ -97,6 +97,10 @@ impl FileSystem for MapFile {
     fn file_size(&mut self, _file: &DiskFile) -> i32 {
         unreachable!("load_map_file asks no file's size")
     }
+
+    fn read_text_line(&mut self, _file: &DiskFile, _line: &mut [u8], _most: i16) -> i16 {
+        unreachable!("load_map_file reads no line of text")
+    }
 }
 
 #[derive(Clone, Copy)]

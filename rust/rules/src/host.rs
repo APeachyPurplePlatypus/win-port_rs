@@ -434,6 +434,10 @@ pub trait FileSystem {
     fn seek_file(&mut self, file: &DiskFile, offset: i32) -> i16;
     /// How many bytes the file has; 0 for a file that is not open.
     fn file_size(&mut self, file: &DiskFile) -> i32;
+    /// Reads from a file of text into `line` up to the line's end, keeping no carriage
+    /// return, at most `most` bytes, and puts a zero byte after them. Answers 0 for a file
+    /// that is not open or a read that failed.
+    fn read_text_line(&mut self, file: &DiskFile, line: &mut [u8], most: i16) -> i16;
 }
 
 /// The resources the system keeps for the game: pictures, texts and tables, each of a

@@ -108,6 +108,10 @@ impl FileSystem for CollectingFiles {
     fn file_size(&mut self, _file: &DiskFile) -> i32 {
         unreachable!("save_game asks no file's size")
     }
+
+    fn read_text_line(&mut self, _file: &DiskFile, _line: &mut [u8], _most: i16) -> i16 {
+        unreachable!("save_game reads no line of text")
+    }
 }
 
 impl TickClock for CollectingFiles {

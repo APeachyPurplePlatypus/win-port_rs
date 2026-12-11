@@ -51,3 +51,14 @@ fn put_line_byte(line: &mut [u8], position: usize, byte: u8) {
     );
     line[position] = byte;
 }
+
+/// The original's `read_text_line_1040_a89b`: reads a line of a file of text, at most
+/// `most` bytes and a zero byte after them, and answers 0 where that failed.
+pub fn read_text_line_1040_a89b(
+    files: &mut impl FileSystem,
+    file: &DiskFile,
+    line: &mut [u8],
+    most: i16,
+) -> i16 {
+    files.read_text_line(file, line, most)
+}
