@@ -177,3 +177,4 @@ load_game_file
 MainWin_ResetWindows
 ColChild_InitCWin
 PediaWin_Init
+HallOfFame

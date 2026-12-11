@@ -694,6 +694,14 @@ static char *game_window_initialised;
 static void *super_backdrop_initialised;
 #define SUPER_BACKDROP_OFFSET 0xc4
 
+/* A game window object a routine keeps on its stack, which a runner cannot point to before
+ * the routine runs: while a runner adopts one, the first window object the system is handed
+ * that is no other is taken as its dialog part, and the object, whose drawing port is its
+ * first part, is taken to be at STACK_WINDOW_AT. */
+static int adopting_a_stack_window;
+static void *adopted_dialog_part;
+#define STACK_WINDOW_AT 0x82000000u
+
 static far_ref where_object_is(void *object)
 {
     if (object != 0 && object == super_backdrop_initialised)
@@ -706,6 +714,14 @@ static far_ref where_object_is(void *object)
         return INITIALISED_SCREEN_AT;
     if (object != 0 && object == (void *)g_backdrop_win)
         return BACKDROP_OBJECT_AT;
+    if (adopting_a_stack_window && object != 0) {
+        if (adopted_dialog_part == 0)
+            adopted_dialog_part = object;
+        if (object == adopted_dialog_part)
+            return STACK_WINDOW_AT + PORT_DIALOG_BASE;
+        if ((char *)object == (char *)adopted_dialog_part - PORT_DIALOG_BASE)
+            return STACK_WINDOW_AT;
+    }
     return NOT_THE_INITIALISED_SCREEN;
 }
 
@@ -9061,6 +9077,154 @@ static void run_PediaWin_Init_cases(void) { run_pedia_making_cases(make_pedia); 
 
 static void run_PediaWin_Init_default_cases(void) { run_pedia_making_cases(make_pedia_by_default); }
 
+/* HallOfFame
+ * case:   what the system answers each call on files (32-bit); the number of the read that
+ *         fails, -1 for none (16-bit), and whether it fills its bytes all the same (one
+ *         byte); the file's FAME_FILE_BYTES bytes; whether an entry is
+ *         given (one byte) and its FAME_ENTRY_BYTES bytes; whether the table is to be shown
+ *         and whether a backdrop is open (one byte each); the main window's and the
+ *         backdrop's windows (32-bit each); the font's handle and height, and the picture's
+ *         width and height (16-bit each); what the system answers otherwise, which is also
+ *         how many tasks the modal loop handles (32-bit)
+ * answer: how many bytes were written to files (32-bit) and the first FAME_FILE_BYTES of
+ *         them; the calls on files noted. Where a place was left empty with what the
+ *         routine's stack held, the bytes it does not set are nought in both (B85). Then
+ *         how many calls were made on the system (one byte) and the calls, each task noted
+ *         with the modal window.
+ * The miscellaneous words are numbered as their place, less STORED_TEXTS while past it;
+ * the difficulty levels' words are FAME_DIFFICULTY_WORDS on, and the European adjectives
+ * FAME_ADJECTIVES on. The independent nations' names are served as FAME_INDEPENDENT_TEXTS. */
+#define FAME_ENTRY_BYTES 0x2a
+#define FAME_KEPT_GAMES 5
+#define FAME_FILE_BYTES (FAME_KEPT_GAMES * FAME_ENTRY_BYTES)
+#define FAME_NAME_BYTES 0x18
+#define FAME_NATION_AT 0x18
+#define FAME_RAW_SCORE_AT 0x24
+#define FAME_RATING_AT 0x26
+#define FAME_RANK_AT 0x28
+#define FAME_DIFFICULTY_WORDS 40
+#define FAME_ADJECTIVES 50
+#define FAME_INDEPENDENT_TEXTS "INDEPENDENT\0Republica\nFreeState\nUnion\nLiberty\n\0"
+
+extern void HallOfFame(FameEntry *entry, char show);
+extern void serve_named_texts(const char *texts);
+extern void note_written_bytes_as(const unsigned char *bytes);
+extern void fill_the_failing_read(int fills);
+
+static void end_the_stack_window_after_the_tasks_asked(struct noted_call *note)
+{
+    note->long_number = where_object_is(g_modal_win);
+    if (++tasks_handled != (int)given.system_answer)
+        return;
+    EventWin_EndModal(g_modal_win);
+    g_modal_done = 1;
+}
+
+static i16 fame_number_at(const unsigned char *record, int offset)
+{
+    return (i16)(record[offset] | record[offset + 1] << 8);
+}
+
+/* Sets to nought what HallOfFame leaves of its stack in each place it empties. */
+static void clear_what_the_stack_held(unsigned char *written)
+{
+    unsigned char *record;
+
+    for (record = written; record < written + FAME_FILE_BYTES; record += FAME_ENTRY_BYTES) {
+        if (record[0] != 0 || fame_number_at(record, FAME_NATION_AT) != -1
+            || fame_number_at(record, FAME_RAW_SCORE_AT) != -1
+            || fame_number_at(record, FAME_RATING_AT) != -1)
+            continue;
+        __builtin_memset(record + 1, 0, FAME_NAME_BYTES - 1);
+        __builtin_memset(record + FAME_RANK_AT, 0, FAME_ENTRY_BYTES - FAME_RANK_AT);
+    }
+}
+
+static void run_HallOfFame_cases(void)
+{
+    static EventWin backdrop;
+    static unsigned char written[FAME_FILE_BYTES];
+    struct {
+        i32 file_answer;
+        i16 failing_read;
+        signed char failing_read_fills;
+        unsigned char file[FAME_FILE_BYTES];
+        signed char has_entry;
+        unsigned char entry[FAME_ENTRY_BYTES];
+        signed char show;
+        signed char has_backdrop;
+        far_ref main_window;
+        far_ref backdrop_window;
+        i16 font_handle;
+        i16 font_height;
+        i16 picture[2];
+        far_ref answer;
+    } __attribute__((packed)) fame_given;
+    FameEntry entry;
+    int place;
+    i32 written_count;
+    int is_filled;
+
+    store_two_letter_texts();
+    for (place = 0; place < (int)(sizeof g_misc_words / sizeof g_misc_words[0]); place++)
+        g_misc_words[place] = (i16)(place % STORED_TEXTS);
+    for (place = 0; place < 5; place++)
+        g_difficulty_words[place] = (i16)(FAME_DIFFICULTY_WORDS + place);
+    for (place = 0; place < 4; place++)
+        g_nation_adjective[place] = (i16)(FAME_ADJECTIVES + place);
+    serve_named_texts(FAME_INDEPENDENT_TEXTS);
+    do_task_listener = end_the_stack_window_after_the_tasks_asked;
+    adopting_a_stack_window = 1;
+    while (read_exactly(&fame_given, sizeof fame_given)) {
+        adopted_dialog_part = 0;
+        tasks_handled = 0;
+        __builtin_memcpy(&entry, fame_given.entry, sizeof entry);
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)fame_given.main_window;
+        fill_with_pattern(&backdrop, sizeof backdrop, 48);
+        ((Screen *)&backdrop)->win = (void *)fame_given.backdrop_window;
+        g_backdrop_win = fame_given.has_backdrop ? &backdrop : 0;
+        g_modal_win = 0;
+        g_modal_done = 0;
+        g_font_small.hfont = fame_given.font_handle;
+        g_font_small.height = fame_given.font_height;
+        g_report_font.hfont = fame_given.font_handle + 2;
+        g_report_font.height = fame_given.font_height;
+        picture_given.width = fame_given.picture[0];
+        picture_given.height = fame_given.picture[1];
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = fame_given.answer;
+        answer_file_calls_with(fame_given.file_answer);
+        serve_reads_from(fame_given.file, fame_given.failing_read);
+        fill_the_failing_read(fame_given.failing_read_fills);
+        __builtin_memset(written, 0, sizeof written);
+        collect_writes_into(written, sizeof written);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        HallOfFame(fame_given.has_entry ? &entry : 0, fame_given.show);
+        written_count = (i32)collected_write_count();
+        collect_writes_into(0, 0);
+        serve_reads_from(0, 0);
+        fill_the_failing_read(0);
+        is_filled = (signed char)fame_given.file_answer == 1
+                    && (fame_given.failing_read != 0 || fame_given.failing_read_fills);
+        if (!is_filled && written_count != 0) {
+            clear_what_the_stack_held(written);
+            note_written_bytes_as(written);
+        }
+        write_exactly(&written_count, sizeof written_count);
+        write_exactly(written, sizeof written);
+        write_file_calls_noted();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    adopting_a_stack_window = 0;
+    adopted_dialog_part = 0;
+    do_task_listener = 0;
+    serve_named_texts(0);
+    g_backdrop_win = 0;
+}
+
 static void run_ColChild_InitCWin_style_ncparent_cases(void)
 {
     run_child_making_cases(make_with_style_and_parent);
@@ -10651,6 +10815,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GRPort_Init_wh_1058_c064", run_GRPort_Init_wh_1058_c064_cases },
     { "GRPort_Init_wh_1060_65fc", run_GRPort_Init_wh_1060_65fc_cases },
     { "GRPort_Init_wh_1060_88c7", run_GRPort_Init_wh_1060_88c7_cases },
+    { "HallOfFame", run_HallOfFame_cases },
 };
 const unsigned window_system_runner_count =
     sizeof window_system_runners / sizeof window_system_runners[0];

@@ -56,11 +56,12 @@ use colonization_rules::game::{Game, GAME_HEADER_BYTES};
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
+use colonization_rules::hall_of_fame::{hall_of_fame, FameEntry, FAME_ENTRY_BYTES};
 use colonization_rules::heap::{held_place_bytes, Heap, HELD_PLACE_BYTES};
 use colonization_rules::hidden_terrain::map_win_reveal_hidden_terrain;
 use colonization_rules::host::{
-    CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowKind,
-    WindowSystem,
+    CdPlayer, Drawing, FileSystem, Handlers, Resources, SoundPlayer, SystemControls, TickClock,
+    WindowKind, WindowSystem,
 };
 use colonization_rules::icon_drag::{col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag};
 use colonization_rules::icon_row::IconRowPlace;
@@ -159,6 +160,7 @@ use colonization_rules::super_window::{
 };
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
+use colonization_rules::system_resources::{ResourceKind, ResourceRef};
 use colonization_rules::terrain_square::generate_terrain;
 use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
@@ -454,6 +456,8 @@ struct NotedFileCalls {
     name: [u8; FILE_NAME_BYTES],
     bytes: [u8; FILE_BUFFER_BYTES],
     script: Option<ReadScript>,
+    /// Every byte written, as `collect_writes_into` gathers them.
+    written: Vec<u8>,
 }
 
 /// Reads served in turn from a file's bytes, as `serve_reads_from` in
@@ -463,6 +467,9 @@ struct NotedFileCalls {
 struct ReadScript {
     bytes: Vec<u8>,
     failing_read: i16,
+    /// Whether the read that fails fills its buffer all the same, as `fill_the_failing_read`
+    /// has it.
+    failing_read_fills: bool,
     reads_asked: i16,
     position: usize,
 }
@@ -471,13 +478,13 @@ impl ReadScript {
     fn serve(&mut self, buffer: &mut [u8]) -> i16 {
         let read_number = self.reads_asked;
         self.reads_asked += 1;
-        if read_number == self.failing_read {
+        if read_number == self.failing_read && !self.failing_read_fills {
             return 0;
         }
         let end = self.position + buffer.len();
         buffer.copy_from_slice(&self.bytes[self.position..end]);
         self.position = end;
-        1
+        i16::from(read_number != self.failing_read)
     }
 }
 
@@ -555,6 +562,7 @@ impl FileSystem for NotingSystem {
     }
 
     fn write_file(&mut self, _: &DiskFile, bytes: &[u8]) -> i16 {
+        self.files.written.extend_from_slice(bytes);
         self.files.note(WRITE_FILE_CALL);
         self.files.byte_count = bytes.len() as i32;
         let first_bytes = &bytes[..bytes.len().min(FILE_BUFFER_BYTES)];
@@ -573,6 +581,53 @@ impl FileSystem for NotingSystem {
 
     fn read_text_line(&mut self, _: &DiskFile, _: &mut [u8], _: i16) -> i16 {
         unreachable!("no routine checked here reads a line of text")
+    }
+}
+
+/// Matches `serve_named_texts` as the HallOfFame runner of `oracle/groups/window_system.c`
+/// sets it: one text, served as the resource numbered one.
+const SERVED_TEXT_NAME: &[u8] = b"INDEPENDENT";
+const SERVED_TEXT: &[u8] = b"Republica\nFreeState\nUnion\nLiberty\n";
+const SERVED_TEXT_RESOURCE: ResourceRef = ResourceRef(1);
+
+impl Resources for NotingSystem {
+    fn resource(&mut self, _: &ResourceKind, _: i16) -> ResourceRef {
+        unreachable!("no routine checked here finds a resource by number")
+    }
+
+    fn named_resource(&mut self, _: &ResourceKind, name: &mut [u8]) -> ResourceRef {
+        let name_length = name
+            .iter()
+            .position(|letter| *letter == 0)
+            .unwrap_or(name.len());
+        if &name[..name_length] == SERVED_TEXT_NAME {
+            return SERVED_TEXT_RESOURCE;
+        }
+        ResourceRef::NONE
+    }
+
+    fn lock_resource(&mut self, resource: ResourceRef) -> FarPointer {
+        FarPointer(resource.0)
+    }
+
+    fn unlock_resource(&mut self, _: ResourceRef) {}
+
+    fn release_resource(&mut self, _: ResourceRef) {}
+
+    fn resource_size(&mut self, _: ResourceRef) -> u32 {
+        SERVED_TEXT.len() as u32
+    }
+
+    fn copy_resource_bytes(&mut self, _: FarPointer, into: &mut [u8]) {
+        into.copy_from_slice(&SERVED_TEXT[..into.len()]);
+    }
+
+    fn open_resource_file(&mut self, _: &[u8]) -> i16 {
+        unreachable!("no routine checked here opens a file of resources")
+    }
+
+    fn close_resource_file(&mut self, _: i16) {
+        unreachable!("no routine checked here closes a file of resources")
     }
 }
 
@@ -18915,4 +18970,330 @@ fn load_game_file_refuses_files_as_the_original() {
         }
     }
     assert_loaded_as_the_original(&cases);
+}
+
+/// Matches the HallOfFame runner of `oracle/groups/window_system.c`.
+const FAME_FILE_BYTES: usize = 5 * FAME_ENTRY_BYTES;
+const FAME_DIFFICULTY_WORDS: i16 = 40;
+const FAME_ADJECTIVES: i16 = 50;
+
+/// A game in the table, laid out as the record is.
+struct FamedGame {
+    name: &'static [u8],
+    nation: i16,
+    is_independence_declared: i16,
+    is_independence_granted: i16,
+    year: i16,
+    season: i16,
+    difficulty: i16,
+    raw_score: i16,
+    rating: i16,
+    rank: i16,
+}
+
+impl FamedGame {
+    fn entry(&self) -> FameEntry {
+        let mut bytes = [0u8; FAME_ENTRY_BYTES];
+        bytes[..self.name.len()].copy_from_slice(self.name);
+        let numbers = [
+            self.nation,
+            self.is_independence_declared,
+            self.is_independence_granted,
+            self.year,
+            self.season,
+            self.difficulty,
+            self.raw_score,
+            self.rating,
+            self.rank,
+        ];
+        for (number, place) in numbers.iter().zip((0x18..).step_by(2)) {
+            bytes[place..place + 2].copy_from_slice(&number.to_le_bytes());
+        }
+        FameEntry(bytes)
+    }
+}
+
+/// A name that fills its field, so that the nation after it is read as one more letter.
+const NAME_WITHOUT_END: &[u8] = b"Abcdefghijklmnopqrstuvwx";
+
+/// Games of each European nation, declared, granted and neither, at each level, with scores
+/// below nought and past a byte, and one name read on into its nation.
+const FAMED_GAMES: [FamedGame; 5] = [
+    FamedGame {
+        name: b"Ada",
+        nation: 0,
+        is_independence_declared: 1,
+        is_independence_granted: 1,
+        year: 1776,
+        season: 1,
+        difficulty: 4,
+        raw_score: 3000,
+        rating: 95,
+        rank: 0x1234,
+    },
+    FamedGame {
+        name: NAME_WITHOUT_END,
+        nation: 2,
+        is_independence_declared: 1,
+        is_independence_granted: 0,
+        year: 1650,
+        season: 0,
+        difficulty: 3,
+        raw_score: -5,
+        rating: 60,
+        rank: -1,
+    },
+    FamedGame {
+        name: b"Bo",
+        nation: 1,
+        is_independence_declared: 0,
+        is_independence_granted: 0,
+        year: 1850,
+        season: 1,
+        difficulty: 0,
+        raw_score: 256,
+        rating: 60,
+        rank: 7,
+    },
+    FamedGame {
+        name: b"Cy",
+        nation: 3,
+        is_independence_declared: 0,
+        is_independence_granted: 1,
+        year: 1492,
+        season: 0,
+        difficulty: 2,
+        raw_score: 0,
+        rating: 10,
+        rank: 0,
+    },
+    FamedGame {
+        name: b"Di",
+        nation: 3,
+        is_independence_declared: 2,
+        is_independence_granted: 0,
+        year: -1,
+        season: 1,
+        difficulty: 1,
+        raw_score: i16::MAX,
+        rating: 0,
+        rank: 3,
+    },
+];
+
+/// The file of a full table, and of one whose second and last places are empty.
+fn fame_files() -> [[u8; FAME_FILE_BYTES]; 2] {
+    const EMPTY_PLACES: [usize; 2] = [1, 4];
+    let mut full = [0u8; FAME_FILE_BYTES];
+    let mut sparse = [0u8; FAME_FILE_BYTES];
+    for (place, game) in FAMED_GAMES.iter().enumerate() {
+        let entry = game.entry();
+        let bytes = place * FAME_ENTRY_BYTES..(place + 1) * FAME_ENTRY_BYTES;
+        full[bytes.clone()].copy_from_slice(&entry.0);
+        let mut sparse_entry = entry;
+        if EMPTY_PLACES.contains(&place) {
+            sparse_entry.0[0] = 0;
+            sparse_entry.0[0x18..0x1a].copy_from_slice(&(-1i16).to_le_bytes());
+        }
+        sparse[bytes].copy_from_slice(&sparse_entry.0);
+    }
+    [full, sparse]
+}
+
+/// Entries rated above every game, equal to one, between two, and below every game.
+const NEW_ENTRIES: [FamedGame; 4] = [
+    FamedGame {
+        name: b"New",
+        nation: 1,
+        is_independence_declared: 1,
+        is_independence_granted: 1,
+        year: 1800,
+        season: 0,
+        difficulty: 4,
+        raw_score: 4000,
+        rating: 100,
+        rank: 0x55,
+    },
+    FamedGame {
+        name: b"Ev",
+        nation: 0,
+        is_independence_declared: 0,
+        is_independence_granted: 0,
+        year: 1700,
+        season: 1,
+        difficulty: 2,
+        raw_score: 100,
+        rating: 60,
+        rank: 0x66,
+    },
+    FamedGame {
+        name: b"Fay",
+        nation: 2,
+        is_independence_declared: 1,
+        is_independence_granted: 0,
+        year: 1777,
+        season: 0,
+        difficulty: 1,
+        raw_score: 50,
+        rating: 30,
+        rank: 0x77,
+    },
+    FamedGame {
+        name: b"Gus",
+        nation: 3,
+        is_independence_declared: 0,
+        is_independence_granted: 0,
+        year: 1600,
+        season: 1,
+        difficulty: 0,
+        raw_score: -100,
+        rating: -2,
+        rank: 0x88,
+    },
+];
+
+/// One showing of the hall of fame, as a case gives it.
+struct FameShowing {
+    file_answer: i32,
+    failing_read: i16,
+    failing_read_fills: bool,
+    file: [u8; FAME_FILE_BYTES],
+    entry: Option<FameEntry>,
+    show: i8,
+    has_backdrop: bool,
+    main_window: u32,
+    backdrop_window: u32,
+    font: (i16, i16),
+    picture: (i16, i16),
+    answer: u32,
+}
+
+impl FameShowing {
+    fn extend_case(&self, bytes: &mut Vec<u8>) {
+        bytes.extend(self.file_answer.to_le_bytes());
+        bytes.extend(self.failing_read.to_le_bytes());
+        bytes.push(u8::from(self.failing_read_fills));
+        bytes.extend(self.file);
+        bytes.push(u8::from(self.entry.is_some()));
+        bytes.extend(self.entry.map_or([0; FAME_ENTRY_BYTES], |entry| entry.0));
+        bytes.push(self.show as u8);
+        bytes.push(u8::from(self.has_backdrop));
+        bytes.extend(self.main_window.to_le_bytes());
+        bytes.extend(self.backdrop_window.to_le_bytes());
+        for number in [self.font.0, self.font.1, self.picture.0, self.picture.1] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.answer.to_le_bytes());
+    }
+
+    fn game(&self) -> Game {
+        let mut game = DrawnCase::PLAIN.game();
+        let font_with = |handle| Font {
+            handle,
+            height: self.font.1,
+        };
+        game.fonts.small = font_with(self.font.0);
+        game.fonts.report = font_with(self.font.0 + 2);
+        for (place, word) in game.misc_words.iter_mut().enumerate() {
+            *word = place as i16 % STORED_TEXTS;
+        }
+        for (level, word) in game.difficulty_words.iter_mut().enumerate() {
+            *word = FAME_DIFFICULTY_WORDS + level as i16;
+        }
+        for (nation, word) in game.nation_adjectives.iter_mut().enumerate() {
+            *word = FAME_ADJECTIVES + nation as i16;
+        }
+        game.main_window = Screen {
+            window: WindowRef(self.main_window),
+            ..Screen::default()
+        };
+        if self.has_backdrop {
+            game.backdrop_window = BACKDROP_OBJECT;
+            game.backdrop = Some(EventWindowParts {
+                screen: Screen {
+                    window: WindowRef(self.backdrop_window),
+                    ..Screen::default()
+                },
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+            });
+        }
+        game
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let mut game = self.game();
+        let mut system = noting_system(self.answer);
+        system.desktop = Rect::default();
+        system.pair = self.picture;
+        system.files = NotedFileCalls {
+            answer: self.file_answer,
+            script: Some(ReadScript {
+                bytes: self.file.to_vec(),
+                failing_read: self.failing_read,
+                failing_read_fills: self.failing_read_fills,
+                ..ReadScript::default()
+            }),
+            ..NotedFileCalls::default()
+        };
+        hall_of_fame(
+            &mut game,
+            &mut system,
+            &Controls::default(),
+            self.entry.as_ref(),
+            self.show,
+        );
+        let mut answer = Vec::new();
+        let mut written = system.files.written.clone();
+        answer.extend((written.len() as i32).to_le_bytes());
+        written.resize(FAME_FILE_BYTES, 0);
+        answer.extend(&written[..FAME_FILE_BYTES]);
+        system.files.extend_with_noted(&mut answer);
+        extend_with_calls(&mut answer, &system);
+        answer
+    }
+}
+
+/// Files that open (also when only the low byte of the answer says so) and read, that open
+/// and fail to read, with and without the read filling its bytes, and that do not open (also when only the low byte says so), so that
+/// the table is also made anew or not; full and sparse tables; no entry, and entries
+/// landing first, after an equal rating, between games and below the table; shown over
+/// the main window, over an open backdrop because one is open, and because the table is
+/// to be shown, with `show` both one and below nought. The table is never shown over a
+/// backdrop that is not open, where the original reads through a null pointer; and no
+/// game in it is of a tribe, as only a European power's games are put there.
+#[test]
+fn hall_of_fame_matches_the_original() {
+    const FILE_ANSWERS: [i32; 5] = [1, 0x101, 2, 0, 0x100];
+    const OWNERS: [(i8, bool); 4] = [(0, false), (0, true), (1, true), (-1, true)];
+    let files = fame_files();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for file_answer in FILE_ANSWERS {
+        for (failing_read, failing_read_fills) in [(-1, false), (0, false), (0, true)] {
+            for entry in [None].into_iter().chain(NEW_ENTRIES.iter().map(Some)) {
+                for (show, has_backdrop) in OWNERS {
+                    variant += 1;
+                    let showing = FameShowing {
+                        file_answer,
+                        failing_read,
+                        failing_read_fills,
+                        file: cycled(&files, variant),
+                        entry: entry.map(FamedGame::entry),
+                        show,
+                        has_backdrop,
+                        main_window: cycled(&WINDOWS, variant),
+                        backdrop_window: cycled(&WINDOWS, variant + 1),
+                        font: cycled(&[(0x30, 8), (0x7ffd, 12), (-1, 0)], variant),
+                        picture: cycled(&[(640, 480), (0, 0), (-3, 7)], variant + 1),
+                        answer: cycled(&[1, 2, 3], variant),
+                    };
+                    showing.extend_case(&mut oracle_input);
+                    ported_results.extend(showing.ported_answer());
+                }
+            }
+        }
+    }
+    assert_matches_original("HallOfFame", &oracle_input, &ported_results);
 }

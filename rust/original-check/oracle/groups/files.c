@@ -102,15 +102,17 @@ static int scripted_failing_read;
 static int scripted_reads;
 static long scripted_position;
 
+static int scripted_failing_read_fills;
+
 static int read_from_script(unsigned char *bytes, long byte_count)
 {
     int read_number = scripted_reads++;
 
-    if (read_number == scripted_failing_read)
+    if (read_number == scripted_failing_read && !scripted_failing_read_fills)
         return 0;
     __builtin_memcpy(bytes, scripted_bytes + scripted_position, (unsigned long)byte_count);
     scripted_position += byte_count;
-    return 1;
+    return read_number != scripted_failing_read;
 }
 
 __attribute__((weak)) int MSReadFile(MSFile *read, void *into, long byte_count)
@@ -188,6 +190,13 @@ void serve_reads_from(const unsigned char *bytes, int failing_read)
     scripted_position = 0;
 }
 
+/* For such a runner: whether the read that fails fills the bytes it was handed all the
+ * same, as a read that ends early does. */
+void fill_the_failing_read(int fills)
+{
+    scripted_failing_read_fills = fills;
+}
+
 /* For a runner of another group whose routine writes a whole file: gathers the bytes of
  * every write into `bytes`, up to `capacity` of them, until it is called with no bytes. */
 void collect_writes_into(unsigned char *bytes, long capacity)
@@ -207,6 +216,13 @@ long collected_write_count(void)
 int scripted_reads_asked(void)
 {
     return scripted_reads;
+}
+
+/* For such a runner whose routine writes bytes it never set: notes the last write as
+ * having been handed the first of `bytes`, which the runner has set those in. */
+void note_written_bytes_as(const unsigned char *bytes)
+{
+    __builtin_memcpy(noted.bytes, bytes, BUFFER_BYTES);
 }
 
 /* For such a runner: writes what the calls on files left noted. */
