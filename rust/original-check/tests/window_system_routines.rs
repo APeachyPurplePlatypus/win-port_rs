@@ -9,6 +9,9 @@ use colonization_rules::advisor_reports::{
     report_win_trade_route1,
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
+use colonization_rules::bordered_window::{
+    popup_box_draw, BORDERED_WIN_DISMISS_1020_665A, BORDERED_WIN_DISMISS_1020_667C,
+};
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
@@ -21850,6 +21853,108 @@ fn show_work_buffer_dialog_matches_the_original() {
         }
     }
     assert_matches_original("show_work_buffer_dialog", &oracle_input, &ported_results);
+}
+
+/// Matches the runner of PopupBoxDraw in `oracle/groups/window_system.c`: what each slot
+/// of a window's table of handlers holds.
+const BORDERED_SLOT_EMPTY: u8 = 0;
+const BORDERED_SLOT_CLICK: u8 = 1;
+const BORDERED_SLOT_KEY: u8 = 2;
+const BORDERED_SLOT_OTHER: u8 = 3;
+
+fn bordered_slot(handler: Handler) -> u8 {
+    match handler {
+        Handler::NONE => BORDERED_SLOT_EMPTY,
+        BORDERED_WIN_DISMISS_1020_667C => BORDERED_SLOT_CLICK,
+        BORDERED_WIN_DISMISS_1020_665A => BORDERED_SLOT_KEY,
+        _ => BORDERED_SLOT_OTHER,
+    }
+}
+
+/// The one caller's window, windows of no size, narrower than the margins, just wide and
+/// tall enough for one tile, below nought, and wider than tall and taller than wide, each
+/// at three places, made by each answer of the system inside each main window.
+///
+/// Left out: windows whose tiles take more calls than the oracle notes, and windows within
+/// a step of the 16-bit limits, whose tiling never ends (B88).
+#[test]
+fn popup_box_draw_matches_the_original() {
+    const SIZES: [(i16, i16); 8] = [
+        (400, 240),
+        (0, 0),
+        (5, 6),
+        (7, 7),
+        (65, 50),
+        (-5, -9),
+        (300, 100),
+        (70, 400),
+    ];
+    const PLACES: [(i16, i16); 3] = [(0, 0), (10, 20), (-3, 7)];
+    const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for (width, height) in SIZES {
+        for (x, y) in PLACES {
+            for window_made in ANSWERS {
+                variant += 1;
+                let main_window = cycled(&WINDOWS, variant);
+                let palette = cycled(&PALETTES, variant);
+                for number in [x, y, width, height] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                oracle_input.extend(window_made.to_le_bytes());
+                oracle_input.extend(main_window.to_le_bytes());
+                oracle_input.extend(palette.to_le_bytes());
+
+                let mut game = Game::blank();
+                game.game_palette = colors_of_palette(palette);
+                game.is_bordered_window_dismissed = true;
+                game.main_window = Screen {
+                    window: WindowRef(main_window),
+                    ..Screen::default()
+                };
+                let mut background_tile = [Sprite::EMPTY];
+                number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
+                game.background_tile = background_tile[0];
+                let mut window = game_window_of_all_bytes(UNTOUCHED_BYTE);
+                window.port.window = GAME_WINDOW_SURFACE;
+                let mut system = noting_system(window_made);
+                popup_box_draw(
+                    &mut game,
+                    &mut system,
+                    &mut window,
+                    INITIALISED_SCREEN_AT,
+                    x,
+                    y,
+                    width,
+                    height,
+                );
+                ported_results.extend(i16::from(game.is_bordered_window_dismissed).to_le_bytes());
+                ported_results.extend(window.table.handlers.map(bordered_slot));
+                assert!(system.calls.len() <= NOTED_CALLS);
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("PopupBoxDraw", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "PopupBoxDraw tiles up to 32763, and a step from 32762 wraps for ever")]
+fn a_bordered_window_too_tall_to_tile_is_refused() {
+    let mut window = game_window_of_all_bytes(0);
+    popup_box_draw(
+        &mut Game::blank(),
+        &mut noting_system(0),
+        &mut window,
+        INITIALISED_SCREEN_AT,
+        0,
+        0,
+        10,
+        i16::MAX - 1,
+    );
 }
 
 /// Matches the runner of map_draw_tile_rect in `oracle/groups/window_system.c`.
