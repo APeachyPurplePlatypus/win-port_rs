@@ -125,6 +125,7 @@ pub mod opening;
 pub mod opening_credits;
 pub mod opening_monsters;
 pub mod opening_ship;
+pub mod opening_tick;
 pub mod orders_menu;
 pub mod ownership;
 pub mod pedia_entries;

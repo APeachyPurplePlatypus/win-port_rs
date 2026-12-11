@@ -117,6 +117,7 @@ use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
 use colonization_rules::opening_ship::opening_do_ship;
+use colonization_rules::opening_tick::opening_timer_proc;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
@@ -14438,6 +14439,12 @@ fn opening_of(case: &MonsterCase) -> Opening {
         monster_slots: case.slots,
         ..blank_opening()
     };
+    number_monster_pictures(&mut opening);
+    opening
+}
+
+/// Each table of the creatures' pictures numbered from its own base.
+fn number_monster_pictures(opening: &mut Opening) {
     number_pictures(&mut opening.timed_monster, 0x100);
     number_pictures(&mut opening.monster1, 0x200);
     number_pictures(&mut opening.monster2, 0x300);
@@ -14445,7 +14452,6 @@ fn opening_of(case: &MonsterCase) -> Opening {
     number_pictures(&mut opening.monster4, 0x500);
     number_pictures(&mut opening.monster5, 0x600);
     number_pictures(&mut opening.monster6, 0x700);
-    opening
 }
 
 fn assert_monsters_drawn_as_the_original(routine: &str, draw: fn(&mut Opening, &mut NotingSystem)) {
@@ -21064,6 +21070,33 @@ fn ship_answer(game: &Game, opening: &Opening, tracks_played: i16) -> Vec<u8> {
     bytes
 }
 
+/// The game's random numbers start from the case's window, the clock gives the ticks the
+/// case says, and the game's disc is in the drive with tunes played.
+fn set_up_for_the_ship(case: &DrawnCase, game: &mut Game) -> ClockReporting {
+    game.random.state = case.window;
+    game.background_music_on = 1;
+    game.event_music_on = 0;
+    game.sound_effects_on = 0;
+    game.is_game_disc_in_drive = true;
+    game.is_other_disc_in_drive = false;
+    ClockReporting {
+        ticks: joined_halves(case.more[8], case.more[9]),
+    }
+}
+
+/// The last track played and whether the game's disc is in the drive, and the ship's answer.
+fn answer_with_the_ship(
+    game: &Game,
+    opening: &Opening,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let (tracks_played, last_track) = take_tracks_played(system);
+    (
+        [last_track, i16::from(game.is_game_disc_in_drive)],
+        ship_answer(game, opening, tracks_played),
+    )
+}
+
 #[test]
 fn opening_do_ship_matches_the_original() {
     assert_drawn_with_more_as_the_original(
@@ -21071,21 +21104,9 @@ fn opening_do_ship_matches_the_original() {
         &ship_cases(),
         |case, game, system| {
             let mut opening = opening_with_ship(case);
-            game.random.state = case.window;
-            game.background_music_on = 1;
-            game.event_music_on = 0;
-            game.sound_effects_on = 0;
-            game.is_game_disc_in_drive = true;
-            game.is_other_disc_in_drive = false;
-            let mut clock = ClockReporting {
-                ticks: joined_halves(case.more[8], case.more[9]),
-            };
+            let mut clock = set_up_for_the_ship(case, game);
             opening_do_ship(game, &mut opening, system, &mut clock);
-            let (tracks_played, last_track) = take_tracks_played(system);
-            (
-                [last_track, i16::from(game.is_game_disc_in_drive)],
-                ship_answer(game, &opening, tracks_played),
-            )
+            answer_with_the_ship(game, &opening, system)
         },
     );
 }
@@ -21110,4 +21131,157 @@ fn opening_do_ship_refuses_a_frame_past_the_last() {
     let mut system = case.system();
     let mut clock = ClockReporting { ticks: 0 };
     opening_do_ship(&mut game, &mut opening, &mut system, &mut clock);
+}
+
+/// Matches the runner of Opening_TimerProc in `oracle/groups/window_system.c`.
+const SHIP_STOPPED_AT: Point = Point { x: 0x30, y: 0x50 };
+/// Credits that start at scrolls the cases have and end a step of the pan later.
+const TICK_CREDIT_CUES: [CreditCue; 5] = [
+    CreditCue { start: 0, end: 2 },
+    CreditCue {
+        start: 0x10d,
+        end: 0x10f,
+    },
+    CreditCue { start: 3, end: 5 },
+    CreditCue {
+        start: END_OF_CREDITS,
+        end: 0x10,
+    },
+    CreditCue {
+        start: 0x132,
+        end: END_OF_CREDITS,
+    },
+];
+const PAN_STEP: i16 = 2;
+
+/// Mostly the credit that starts at the scroll or ends a step of the pan after it, where
+/// there is one; otherwise any.
+fn credit_due_at(dice: &mut Dice, scroll: i16) -> i16 {
+    let due = TICK_CREDIT_CUES
+        .iter()
+        .position(|cue| cue.start == scroll || cue.end == scroll.wrapping_add(PAN_STEP));
+    match due {
+        Some(index) if !dice.one_in(4) => index as i16,
+        _ => dice.roll(TICK_CREDIT_CUES.len() as u32) as i16,
+    }
+}
+
+/// Every frame of each part of the ship's voyage as for Opening_DoShip, and the title
+/// screen, its deadline and states past it; each with skips asked for and not, credits
+/// counted to, shown and not, mostly one due at the scroll, and creatures as for
+/// Opening_DoMonsters; and a tick with no opening.
+///
+/// Left out: frames and places on the ship's path past those there are, and credits past
+/// those listed, which the routines refuse.
+fn tick_cases() -> Vec<MonsterCase> {
+    const SKIPS: [i16; 4] = [0, 1, 2, -1];
+    const CREDITS_SHOWN: [i16; 4] = [0, 1, 2, -1];
+    const DEADLINES: [(i32, i32); 3] = [(100, 99), (100, 101), (-5, 0x10_0000)];
+    let mut voyages = Vec::new();
+    for path in SHIP_PATHS {
+        for scroll in [-1, 0, 1, 2, 3] {
+            for frame in 0..SAILING_FRAMES as i16 {
+                voyages.push((Some(scroll), frame, 0, path));
+            }
+        }
+    }
+    for (state, frames) in [(1, STOPPING_FRAMES), (2, ANCHORED_FRAMES)] {
+        for frame in 0..frames as i16 {
+            voyages.push((None, frame, state, SHIP_PATHS[0]));
+        }
+    }
+    for state in [3, 4, 5, -1] {
+        for _ in 0..DEADLINES.len() * SKIPS.len() {
+            voyages.push((None, 0, state, SHIP_PATHS[1]));
+        }
+    }
+    let mut dice = Dice(0x71c4);
+    let mut cases = Vec::new();
+    for (number, (scroll, frame, state, path)) in voyages.into_iter().enumerate() {
+        let mut case = monster_case(&mut dice, number);
+        let (deadline, ticks) = DEADLINES[number % DEADLINES.len()];
+        let scroll = scroll.unwrap_or(case.drawn.numbers[0]);
+        let drawn = ship_case(
+            [
+                scroll,
+                frame,
+                state,
+                SKIPS[number / DEADLINES.len() % SKIPS.len()],
+                credit_due_at(&mut dice, scroll),
+                dice.pick(&CREDITS_SHOWN),
+            ],
+            path,
+            deadline,
+            ticks,
+        );
+        case.drawn = DrawnCase {
+            inside: [1, 0, 0, 0],
+            numbers: drawn.numbers,
+            more: drawn.more,
+            ..case.drawn
+        };
+        cases.push(case);
+    }
+    let no_opening = MonsterCase {
+        drawn: DrawnCase {
+            inside: [0; 4],
+            ..cases[0].drawn
+        },
+        ..cases[0]
+    };
+    cases.push(no_opening);
+    cases
+}
+
+fn opening_to_tick(case: &MonsterCase) -> Opening {
+    let [_, _, _, skip, credit_index, credit_shown] = case.drawn.numbers;
+    let mut opening = Opening {
+        monster_events: case.events.to_vec(),
+        monster_slots: case.slots,
+        credit_cues: TICK_CREDIT_CUES.to_vec(),
+        credit_index,
+        credit_shown: credit_shown as i8,
+        skip: skip as i8,
+        sound_played: false,
+        ship_stopped_at: SHIP_STOPPED_AT,
+        ..opening_with_ship(&case.drawn)
+    };
+    number_monster_pictures(&mut opening);
+    number_pictures(&mut opening.credit_banners, CREDIT_BANNER_PICTURE);
+    opening
+}
+
+fn tick_answer(game: &Game, opening: &Opening, system: &mut NotingSystem) -> ([i16; 2], Vec<u8>) {
+    let (numbers, ship) = answer_with_the_ship(game, opening, system);
+    let mut answer: Vec<u8> = opening.monster_slots.iter().flat_map(slot_bytes).collect();
+    answer.extend(ship);
+    for number in [
+        opening.scroll,
+        i16::from(opening.skip),
+        opening.credit_index,
+        i16::from(opening.credit_shown),
+    ] {
+        answer.extend(number.to_le_bytes());
+    }
+    (numbers, answer)
+}
+
+#[test]
+fn opening_timer_proc_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "Opening_TimerProc",
+        &tick_cases(),
+        |case, game, system| {
+            let mut opening = opening_to_tick(case);
+            let mut clock = set_up_for_the_ship(&case.drawn, game);
+            let has_opening = case.drawn.inside[0] != 0;
+            opening_timer_proc(
+                game,
+                has_opening.then_some(&mut opening),
+                system,
+                &mut clock,
+            );
+            tick_answer(game, &opening, system)
+        },
+    );
 }
