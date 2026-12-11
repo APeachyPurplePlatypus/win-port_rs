@@ -827,9 +827,22 @@ __attribute__((weak)) int MSKeyPressed(int kind)
     return (i16)given.system_answer;
 }
 
+/* A runner may hold the mouse's button down for as many looks at the mouse as its script
+ * has left, each giving the place across and down that comes next; the button comes up
+ * once none are left. */
+static const i16 *mouse_script;
+static int mouse_looks_left;
+
 __attribute__((weak)) void MSGetMousePos(MSWin *window, int *x, int *y)
 {
     note_call(MOUSE_POSITION, window);
+    if (mouse_script != 0) {
+        *x = mouse_script[0];
+        *y = mouse_script[1];
+        mouse_script += 2;
+        mouse_looks_left--;
+        return;
+    }
     *x = given.pair[0];
     *y = given.pair[1];
 }
@@ -841,6 +854,8 @@ __attribute__((weak)) int wait_mouse_button(MSWin *window, char left, char remov
     note->numbers[0] = (signed char)left;
     note->numbers[1] = (signed char)remove;
     note->numbers[2] = (signed char)wait;
+    if (mouse_script != 0)
+        return mouse_looks_left == 0;
     return (i16)given.system_answer;
 }
 
@@ -8055,7 +8070,7 @@ __attribute__((weak)) void GRPort_ResetClip(GRPort *port)
  * down. The dialog's own port has bounds from 1, 2 to its width, 99.
  * numbers: the box chosen in each of the four families; the family the mouse is choosing
  *          in. */
-static void draw_Customize_DrawIt(void)
+static void draw_Customize_DrawIt_set_up(void)
 {
     GRPort *port = (GRPort *)drawn_window;
     RECT *boxes = (RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN);
@@ -8078,6 +8093,11 @@ static void draw_Customize_DrawIt(void)
     port->bounds.top = 2;
     port->bounds.right = drawn.port_width;
     port->bounds.bottom = 99;
+}
+
+static void draw_Customize_DrawIt(void)
+{
+    draw_Customize_DrawIt_set_up();
     Customize_DrawIt((void *)drawn_window);
 }
 static void run_Customize_DrawIt_cases(void) { run_drawn_cases(draw_Customize_DrawIt); }
@@ -8164,6 +8184,86 @@ static void draw_SetNations_DrawIt(void)
     SetNations_DrawIt((void *)drawn_window);
 }
 static void run_SetNations_DrawIt_cases(void) { run_drawn_cases(draw_SetNations_DrawIt); }
+
+/* A press is on box more[0], from one; the button is held for more[1] looks at the mouse,
+ * which find it at more[2], more[3], then more[4], more[5] and so on. */
+static void hold_the_button_as_the_case_says(void)
+{
+    mouse_script = &drawn.more[2];
+    mouse_looks_left = drawn.more[1];
+}
+
+/* As SetDifficulty_DrawIt's, with the box the mouse was last over before the press as
+ * numbers[1]; the first level's stored texts are 26 and 40. Answers the box the mouse was
+ * last over and the level chosen. */
+static void press_a_choice_of_one(int box_count, void (*press)(void *, int))
+{
+    i16 *last_over = (i16 *)((RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN) + box_count);
+
+    set_up_choice_dialog(box_count, drawn.numbers[0]);
+    *last_over = drawn.numbers[1];
+    hold_the_button_as_the_case_says();
+    press((void *)drawn_window, drawn.more[0]);
+    mouse_script = 0;
+    drawn_result = last_over[0];
+    second_drawn_result = last_over[1];
+}
+
+static void press_SetDifficulty(void *dialog, int box) { SetDifficulty_DoMessage(dialog, box); }
+
+static void draw_SetDifficulty_DoMessage(void)
+{
+    int level;
+
+    for (level = 0; level < DIFFICULTY_LEVELS; level++) {
+        g_difficulty_words[level] = (i16)(26 + level);
+        g_misc_words[MISC_EASIEST + level] = (i16)(40 + level);
+    }
+    press_a_choice_of_one(DIFFICULTY_LEVELS, press_SetDifficulty);
+}
+static void run_SetDifficulty_DoMessage_cases(void)
+{
+    run_drawn_cases(draw_SetDifficulty_DoMessage);
+}
+
+static void press_SetNations(void *dialog, int box) { SetNations_DoMessage(dialog, box); }
+
+/* The first power's stored texts are 26 and 40, and its colour 0x11. */
+static void draw_SetNations_DoMessage(void)
+{
+    int power;
+
+    for (power = 0; power < EUROPEAN_NATION_COUNT; power++) {
+        g_nation_name[power] = (i16)(26 + power);
+        g_misc_words[MISC_IMMIGRATION + power] = (i16)(40 + power);
+        g_nation_colour[power] = (unsigned char)(0x11 + power);
+    }
+    press_a_choice_of_one(EUROPEAN_NATION_COUNT, press_SetNations);
+}
+static void run_SetNations_DoMessage_cases(void) { run_drawn_cases(draw_SetNations_DoMessage); }
+
+/* As Customize_DrawIt's, with the box the mouse was last over in every family before the
+ * press as numbers[5]. Writes, before what was drawn, the box the mouse was last over and
+ * the box chosen in each family, and the family chosen in. */
+static void draw_Customize_DoMessage(void)
+{
+    i16 *last_over = (i16 *)((RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN) + CUSTOMIZE_BOXES);
+    GRPort *picture =
+        (GRPort *)((char *)(last_over + 2 * CUSTOMIZE_CHOICES) + 2 * PORT_SIZEOF_SBUTTON);
+    i16 *family = (i16 *)((char *)picture + PORT_SIZEOF_GRPORT) + 2;
+    int number;
+
+    draw_Customize_DrawIt_set_up();
+    for (number = 0; number < CUSTOMIZE_CHOICES; number++)
+        last_over[number] = drawn.numbers[5];
+    hold_the_button_as_the_case_says();
+    Customize_DoMessage((void *)drawn_window, drawn.more[0]);
+    mouse_script = 0;
+    for (number = 0; number < 2 * CUSTOMIZE_CHOICES; number++)
+        write_i16(last_over[number]);
+    write_i16(*family);
+}
+static void run_Customize_DoMessage_cases(void) { run_drawn_cases(draw_Customize_DoMessage); }
 
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
@@ -11989,6 +12089,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_Center", run_ColChild_Center_cases },
     { "SetDifficulty_DrawIt", run_SetDifficulty_DrawIt_cases },
     { "SetNations_DrawIt", run_SetNations_DrawIt_cases },
+    { "SetDifficulty_DoMessage", run_SetDifficulty_DoMessage_cases },
+    { "SetNations_DoMessage", run_SetNations_DoMessage_cases },
+    { "Customize_DoMessage", run_Customize_DoMessage_cases },
     { "set_bar_page", run_set_bar_page_cases },
     { "UpdateTerrain", run_UpdateTerrain_cases },
     { "ColChild_ResizeCWin", run_ColChild_ResizeCWin_cases },

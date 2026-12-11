@@ -2,6 +2,8 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
+use std::collections::VecDeque;
+
 use colonization_rules::advisor_reports::{
     report_win_econ_report2, report_win_econ_report3, report_win_reports_religious,
     report_win_trade_route1,
@@ -18,6 +20,7 @@ use colonization_rules::child_window_making::{
     ChildWindowLook, NewChildWindow, COL_CHILD_DRAW_ALL, COL_CHILD_MIN_BUTTON, COL_CHILD_ON_MOVE,
     COL_CHILD_ON_SIZE,
 };
+use colonization_rules::choice_presses::*;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
@@ -528,6 +531,9 @@ struct NotingSystem {
     /// `SIZED_PORT_ROWS` over a width and a height.
     made_ports_get_rows: bool,
     disc: DiscPlayer,
+    /// Where the mouse is at each look while a runner holds the button down, as the
+    /// oracle's `mouse_script` gives them: the button comes up once no looks are left.
+    mouse_looks: Option<VecDeque<(i16, i16)>>,
 }
 
 /// The player of the disc as the music group's stand-ins have it: the tracks it counts and
@@ -1027,13 +1033,21 @@ impl WindowSystem for NotingSystem {
 
     fn mouse_position(&mut self, window: WindowRef) -> (i16, i16) {
         self.note(SystemCall::MousePosition, window);
-        self.pair
+        match &mut self.mouse_looks {
+            Some(looks) => looks
+                .pop_front()
+                .expect("the mouse is looked at only while the button is held"),
+            None => self.pair,
+        }
     }
 
     fn wait_mouse_button(&mut self, window: WindowRef, left: bool, remove: i8, wait: i8) -> i16 {
         self.note(SystemCall::WaitMouseButton, window).numbers =
             [i16::from(left), i16::from(remove), i16::from(wait)];
-        self.answer as i16
+        match &self.mouse_looks {
+            Some(looks) => i16::from(looks.is_empty()),
+            None => self.answer as i16,
+        }
     }
 
     fn scroll_range(&mut self, window: WindowRef, is_vertical: bool) -> (i16, i16) {
@@ -3160,6 +3174,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 picture_heights: None,
                 made_ports_get_rows: false,
                 disc: DiscPlayer::default(),
+                mouse_looks: None,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -3576,6 +3591,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     picture_heights: None,
                     made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
+                    mouse_looks: None,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -3676,6 +3692,7 @@ fn map_win_show_map_matches_the_original() {
                             picture_heights: None,
                             made_ports_get_rows: false,
                             disc: DiscPlayer::default(),
+                            mouse_looks: None,
                         };
                         map_win_show_map(
                             &mut system,
@@ -3806,6 +3823,7 @@ fn show_map_region_matches_the_original() {
                                 picture_heights: None,
                                 made_ports_get_rows: false,
                                 disc: DiscPlayer::default(),
+                                mouse_looks: None,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -3969,6 +3987,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 picture_heights: None,
                                 made_ports_get_rows: false,
                                 disc: DiscPlayer::default(),
+                                mouse_looks: None,
                             };
                             ported_routine(
                                 &mut game,
@@ -4053,6 +4072,7 @@ fn the_scroll_page_routines_match_the_original() {
                         picture_heights: None,
                         made_ports_get_rows: false,
                         disc: DiscPlayer::default(),
+                        mouse_looks: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4122,6 +4142,7 @@ fn set_bar_page_matches_the_original() {
                     picture_heights: None,
                     made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
+                    mouse_looks: None,
                 };
                 let control = Control {
                     system_window: handle,
@@ -4214,6 +4235,7 @@ fn the_closing_screens_match_the_original() {
                         picture_heights: None,
                         made_ports_get_rows: false,
                         disc: DiscPlayer::default(),
+                        mouse_looks: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4305,6 +4327,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             picture_heights: None,
                             made_ports_get_rows: false,
                             disc: DiscPlayer::default(),
+                            mouse_looks: None,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -4384,6 +4407,7 @@ fn win_clamp_client_size_matches_the_original() {
                         picture_heights: None,
                         made_ports_get_rows: false,
                         disc: DiscPlayer::default(),
+                        mouse_looks: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4466,6 +4490,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     picture_heights: None,
                     made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
+                    mouse_looks: None,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -4707,6 +4732,7 @@ fn assert_placement_handler_matches(
                                 picture_heights: None,
                                 made_ports_get_rows: false,
                                 disc: DiscPlayer::default(),
+                                mouse_looks: None,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -4773,6 +4799,7 @@ fn quiet_system() -> NotingSystem {
         picture_heights: None,
         made_ports_get_rows: false,
         disc: DiscPlayer::default(),
+        mouse_looks: None,
     }
 }
 
@@ -5427,6 +5454,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         picture_heights: None,
         made_ports_get_rows: false,
         disc: DiscPlayer::default(),
+        mouse_looks: None,
     }
 }
 
@@ -7025,6 +7053,7 @@ fn the_ok_clicks_match_the_original() {
                             picture_heights: None,
                             made_ports_get_rows: false,
                             disc: DiscPlayer::default(),
+                            mouse_looks: None,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -7096,6 +7125,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     picture_heights: None,
                     made_ports_get_rows: false,
                     disc: DiscPlayer::default(),
+                    mouse_looks: None,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -7392,6 +7422,7 @@ fn script_system(script: &Script) -> NotingSystem {
         picture_heights: None,
         made_ports_get_rows: false,
         disc: DiscPlayer::default(),
+        mouse_looks: None,
     }
 }
 
@@ -8556,6 +8587,7 @@ impl DrawnCase {
             picture_heights: None,
             made_ports_get_rows: false,
             disc: DiscPlayer::default(),
+            mouse_looks: None,
         }
     }
 
@@ -11828,6 +11860,277 @@ fn a_power_before_the_first_is_refused() {
     );
 }
 
+/// What the mouse is over at a look: a box, from one, or none.
+const NOWHERE: i16 = 0;
+
+/// The boxes the mouse is over at each look while a press on box `pressed` of `count` is
+/// held: none, the box itself, another and no box, in each order that draws differently.
+fn press_paths(pressed: i16, count: i16) -> [Vec<i16>; 10] {
+    let other = pressed % count + 1;
+    [
+        vec![],
+        vec![pressed],
+        vec![other],
+        vec![NOWHERE],
+        vec![pressed, pressed],
+        vec![pressed, NOWHERE, pressed],
+        vec![NOWHERE, pressed, other],
+        vec![other, pressed],
+        vec![pressed, other, NOWHERE, other],
+        vec![pressed, other, NOWHERE, pressed],
+    ]
+}
+
+/// A press on box `pressed`, held while the mouse is at each of `places`, in the case's
+/// `more` as the oracle's runner reads it.
+fn press_case(
+    window: DrawnCase,
+    numbers: [i16; 6],
+    pressed: i16,
+    places: &[(i16, i16)],
+) -> DrawnCase {
+    let mut more = [0; 10];
+    more[0] = pressed;
+    more[1] = places.len() as i16;
+    for (number, &(x, y)) in places.iter().enumerate() {
+        more[2 + 2 * number] = x;
+        more[3 + 2 * number] = y;
+    }
+    DrawnCase {
+        numbers,
+        more,
+        ..window
+    }
+}
+
+fn pressed_box(case: &DrawnCase) -> i16 {
+    case.more[0]
+}
+
+/// Holds the mouse's button for the looks the case gives.
+fn hold_the_button(system: &mut NotingSystem, case: &DrawnCase) {
+    let looks = case.more[1] as usize;
+    let places = case.more[2..2 + 2 * looks].chunks(2);
+    system.mouse_looks = Some(places.map(|place| (place[0], place[1])).collect());
+}
+
+fn choice_window_of(case: &DrawnCase) -> ChoiceWindowParts {
+    ChoiceWindowParts {
+        window: GameWindowParts {
+            port: choice_dialog_port(case),
+            screen: case.screen(),
+            table: EventTable::EMPTY,
+            events: EventWindow::NOT_RUNNING,
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        },
+        accept_button: Button::default(),
+        cancel_button: Button::default(),
+        picture: picture_port_of(case),
+    }
+}
+
+/// A place inside each level's box, from one, after a place outside them all.
+const DIFFICULTY_PLACES: [(i16, i16); 6] = [
+    (0, 0),
+    (0x140, 0x80),
+    (0x210, 0x80),
+    (0x70, 0x160),
+    (0x140, 0x160),
+    (0x210, 0x160),
+];
+/// A place inside each power's box, from one, after a place outside them all.
+const NATIONS_PLACES: [(i16, i16); 5] = [
+    (0, 0),
+    (0x130, 0x80),
+    (0x200, 0x80),
+    (0x130, 0x160),
+    (0x200, 0x160),
+];
+
+/// Each press on each box and on none, each followed along each path, with the choice and
+/// the box last over before it varied.
+fn choice_of_one_press_cases(places: &[(i16, i16)]) -> Vec<DrawnCase> {
+    const CHOSEN: [i16; 3] = [2, 4, 1];
+    const LAST_OVER: [i16; 3] = [7, 0, 3];
+    let count = places.len() as i16 - 1;
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for pressed in 0..=count {
+            for path in press_paths(pressed, count) {
+                let path_places: Vec<_> = path.iter().map(|&over| places[over as usize]).collect();
+                let numbers = [
+                    cycled(&CHOSEN, cases.len()),
+                    cycled(&LAST_OVER, cases.len()),
+                    0,
+                    0,
+                    0,
+                    0,
+                ];
+                cases.push(press_case(window, numbers, pressed, &path_places));
+            }
+        }
+    }
+    cases
+}
+
+fn choice_of_one(case: &DrawnCase) -> ChoiceOfOne {
+    ChoiceOfOne {
+        chosen: case.numbers[0],
+        last_over: case.numbers[1],
+    }
+}
+
+/// The first level's stored texts are 26 and 40, as the runner sets them.
+#[test]
+fn set_difficulty_do_message_matches_the_original() {
+    let cases = choice_of_one_press_cases(&DIFFICULTY_PLACES);
+    assert_drawn_as_the_original("SetDifficulty_DoMessage", &cases, |case, game, system| {
+        for number in 0..5 {
+            game.difficulty_words[number] = 26 + number as i16;
+            game.misc_words[MISC_EASIEST + number] = 40 + number as i16;
+        }
+        hold_the_button(system, case);
+        let mut choice = choice_of_one(case);
+        set_difficulty_do_message(
+            game,
+            system,
+            &choice_window_of(case),
+            &choice_boxes(case),
+            &mut choice,
+            pressed_box(case),
+        );
+        [choice.last_over, choice.chosen]
+    });
+}
+
+/// The first power's stored texts are 26 and 40 and its colour 0x11, as the runner sets
+/// them.
+#[test]
+fn set_nations_do_message_matches_the_original() {
+    let cases = choice_of_one_press_cases(&NATIONS_PLACES);
+    assert_drawn_as_the_original("SetNations_DoMessage", &cases, |case, game, system| {
+        for number in 0..4 {
+            game.nation_names[number] = 26 + number as i16;
+            game.misc_words[MISC_IMMIGRATION + number] = 40 + number as i16;
+            game.nation_colours[number] = 0x11 + number as u8;
+        }
+        hold_the_button(system, case);
+        let mut choice = choice_of_one(case);
+        set_nations_do_message(
+            game,
+            system,
+            &choice_window_of(case),
+            &choice_boxes(case),
+            &mut choice,
+            pressed_box(case),
+        );
+        [choice.last_over, choice.chosen]
+    });
+}
+
+#[test]
+#[should_panic(expected = "SetDifficulty_DoMessage is pressed on box 6 of the 5")]
+fn a_press_past_the_levels_is_refused() {
+    let case = DrawnCase::PLAIN;
+    set_difficulty_do_message(
+        &case.game(),
+        &mut case.system(),
+        &choice_window_of(&case),
+        &choice_boxes(&case),
+        &mut ChoiceOfOne::default(),
+        6,
+    );
+}
+
+#[test]
+#[should_panic(expected = "SetNations_DoMessage is pressed on box -1 of the 4")]
+fn a_press_before_the_powers_is_refused() {
+    let case = DrawnCase::PLAIN;
+    set_nations_do_message(
+        &case.game(),
+        &mut case.system(),
+        &choice_window_of(&case),
+        &choice_boxes(&case),
+        &mut ChoiceOfOne::default(),
+        -1,
+    );
+}
+
+/// Each press on each box and on none, each followed along each path, with the boxes
+/// chosen, the family chosen in and the box last over before it varied. Box b's place is
+/// its lower right corner, which the boxes before it do not reach; the place outside them
+/// all is past the last.
+#[test]
+fn customize_do_message_matches_the_original() {
+    const CHOSEN: [[i16; 4]; 4] = [[0, 3, 6, 9], [2, 5, 8, 11], [1, 4, 7, 10], [0, 1, 11, 11]];
+    const CHOSEN_FAMILY: [i16; 3] = [0, 3, -1];
+    const LAST_OVER: [i16; 3] = [0, 5, 12];
+    const BOXES: i16 = CUSTOMIZE_BOX_COUNT as i16;
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        let [.., right, bottom] = window.inside;
+        let place_of = |over: i16| match over {
+            NOWHERE => (right + 100, bottom + 100),
+            _ => (right + 3 * (over - 1), bottom + 5 * (over - 1)),
+        };
+        for pressed in 0..=BOXES {
+            for path in press_paths(pressed, BOXES) {
+                let places: Vec<_> = path.iter().map(|&over| place_of(over)).collect();
+                let [first, second, third, fourth] = cycled(&CHOSEN, cases.len());
+                let numbers = [
+                    first,
+                    second,
+                    third,
+                    fourth,
+                    cycled(&CHOSEN_FAMILY, cases.len()),
+                    cycled(&LAST_OVER, cases.len()),
+                ];
+                cases.push(press_case(window, numbers, pressed, &places));
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original("Customize_DoMessage", &cases, |case, game, system| {
+        let [first, second, third, fourth, chosen_family, last_over] = case.numbers;
+        let mut state = CustomizeState {
+            last_over: [last_over; 4],
+            chosen_boxes: [first, second, third, fourth],
+            chosen_family,
+        };
+        hold_the_button(system, case);
+        customize_do_message(
+            game,
+            system,
+            &choice_window_of(case),
+            &choice_boxes(case),
+            &mut state,
+            pressed_box(case),
+        );
+        let written = state
+            .last_over
+            .iter()
+            .chain(&state.chosen_boxes)
+            .chain([&state.chosen_family])
+            .flat_map(|number| number.to_le_bytes())
+            .collect();
+        (NO_NUMBERS, written)
+    });
+}
+
+#[test]
+#[should_panic(expected = "Customize_DoMessage is pressed on box 13 of the 12")]
+fn a_press_past_the_customizing_boxes_is_refused() {
+    let case = DrawnCase::PLAIN;
+    customize_do_message(
+        &mut case.game(),
+        &mut case.system(),
+        &choice_window_of(&case),
+        &choice_boxes(&case),
+        &mut CustomizeState::default(),
+        13,
+    );
+}
+
 const FOCUS_ROUTINES: [(&str, FocusRoutine); 33] = [
     ("controls_invalidate", |system, controls, _, window| {
         controls_invalidate(system, controls, window)
@@ -13233,6 +13536,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         picture_heights: None,
         made_ports_get_rows: false,
         disc: DiscPlayer::default(),
+        mouse_looks: None,
     };
     list_hide_items(&mut system, &list);
 }

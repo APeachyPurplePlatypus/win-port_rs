@@ -462,7 +462,7 @@ pub fn info_terrain2(
 /// How many boxes the dialog for customising a new world has: three for each of the four
 /// things chosen.
 pub const CUSTOMIZE_BOX_COUNT: usize = 12;
-const CHOICES_IN_A_FAMILY: i16 = 3;
+pub(crate) const CHOICES_IN_A_FAMILY: i16 = 3;
 const CUSTOMIZE_FAMILIES: [&[u8]; 4] = [b"Land Mass:", b"Land Form:", b"Temperature:", b"Climate:"];
 const CUSTOMIZE_CHOICES: [&[u8]; CUSTOMIZE_BOX_COUNT] = [
     b"Small",
