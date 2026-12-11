@@ -138,7 +138,9 @@ use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
 use colonization_rules::palette_chart::draw_palette_chart;
-use colonization_rules::pedia_articles::pedia_win_do_fathers_article;
+use colonization_rules::pedia_articles::{
+    pedia_win_do_cargo_article, pedia_win_do_fathers_article,
+};
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{
@@ -698,7 +700,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 19] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 28] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -732,6 +734,15 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 19] = [
     (b"FATHER22", b"Twenty two\0"),
     (b"FATHER23", b"\0"),
     (b"FATHER24", b"Last of all\0"),
+    (b"CARGO0", b"Food feeds\0"),
+    (b"CARGO2", b"Tobacco^grows\0"),
+    (b"CARGO6", b"{Ore} is dug\0"),
+    (b"CARGO7", b"Silver\0"),
+    (b"CARGO8", b"Horses breed\0"),
+    (b"CARGO11", b"\0"),
+    (b"CARGO13", b"Trade goods come from Europe\0"),
+    (b"CARGO14", b"Tools\0"),
+    (b"CARGO19", b"Past the goods\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -22153,6 +22164,71 @@ fn an_article_past_the_fathers_is_refused() {
     pedia_win_add_string(&mut entries, 0, FATHERS_GROUP, FATHER_COUNT as i16);
     entries.chosen = 0;
     pedia_win_do_fathers_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
+    );
+}
+
+/// Matches the runner of PediaWin_DoCargoArticle: the cargo group of entries, and the
+/// stored texts that say "fish" and "with".
+const CARGO_GROUP: i16 = 0;
+const CARGO_FISH_AND_WITH: [i16; 2] = [60, 61];
+
+/// One entry of each kind of line the article tells apart: food, horses, silver, ore,
+/// tools, raw goods, made goods, trade goods and goods past the sixteen with a name of
+/// their own; and lists of none, one and two entries, each chosen, none and one past the
+/// last.
+///
+/// Left out: goods whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none.
+#[test]
+fn pedia_win_do_cargo_article_matches_the_original() {
+    const ALONE: [i16; 9] = [0, 2, 6, 7, 8, 11, 13, 14, 19];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for goods in ALONE {
+            cases.push(DrawnCase {
+                numbers: [1, 0, goods, 0, 0, 0],
+                ..window
+            });
+        }
+        for entry_count in [0, 1, 2] {
+            for chosen in [-1, 0, 1, 3] {
+                cases.push(DrawnCase {
+                    numbers: [entry_count, chosen, 6, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_DoCargoArticle", &cases, |case, game, system| {
+        let [entry_count, chosen, first_goods, ..] = case.numbers;
+        *game = game_with_named_goods(case);
+        [game.misc_words[MISC_FISH], game.misc_words[MISC_WITH]] = CARGO_FISH_AND_WITH;
+        let mut entries = PediaEntries::new();
+        for entry in 0..entry_count {
+            pedia_win_add_string(&mut entries, 0, CARGO_GROUP, first_goods + entry);
+        }
+        entries.chosen = chosen;
+        pedia_win_do_cargo_article(game, system, &case.port(), &case.frame(), &mut entries);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(
+    expected = "PediaWin_DoCargoArticle is asked for goods 20 of the 20 that have names"
+)]
+fn an_article_about_goods_without_a_name_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, CARGO_GROUP, 20);
+    entries.chosen = 0;
+    pedia_win_do_cargo_article(
         &mut game,
         &mut case.system(),
         &case.port(),

@@ -6808,6 +6808,55 @@ static void draw_PediaWin_CargoLine(void)
 }
 static void run_PediaWin_CargoLine_cases(void) { run_drawn_cases(draw_PediaWin_CargoLine); }
 
+/* PediaWin_DoCargoArticle
+ * Goods and experts are named as for PediaWin_CargoLine; the line about fish names stored
+ * text 60 and 61. Entry k is goods numbers[2] + k. The encyclopedia's words and the goods'
+ * articles of CARGO_TEXTS are served by name.
+ * numbers: how many entries are listed, the place of the one chosen (-1 for none), the
+ *          first entry's goods. */
+#define CARGO_TEXTS                                                                            \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "CARGO0\0Food feeds\0"                                                                     \
+    "CARGO2\0Tobacco^grows\0"                                                                  \
+    "CARGO6\0{Ore} is dug\0"                                                                   \
+    "CARGO7\0Silver\0"                                                                         \
+    "CARGO8\0Horses breed\0"                                                                   \
+    "CARGO11\0\0"                                                                              \
+    "CARGO13\0Trade goods come from Europe\0"                                                  \
+    "CARGO14\0Tools\0"                                                                         \
+    "CARGO19\0Past the goods\0"                                                                \
+    "\0"
+#define CARGO_GROUP 0
+extern void PediaWin_DoCargoArticle(PediaWin *o);
+
+static void draw_PediaWin_DoCargoArticle(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int number;
+
+    for (number = 0; number < GOODS_NAMES; number++)
+        g_goods_name_word[number] = (i16)number;
+    for (number = 0; number < SPECIALTIES; number++)
+        g_spec_recs[number].expert = (i16)(GOODS_NAMES + number);
+    g_misc_words[MISC_FISH] = 60;
+    g_misc_words[MISC_WITH] = 61;
+    construct_index_list(list);
+    for (number = 0; number < drawn.numbers[0]; number++)
+        PediaWin_AddString(window, 0, CARGO_GROUP, drawn.numbers[2] + number);
+    window->sel = drawn.numbers[1];
+    serve_named_texts(CARGO_TEXTS);
+    PediaWin_DoCargoArticle(window);
+    serve_named_texts(0);
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_DoCargoArticle_cases(void)
+{
+    run_drawn_cases(draw_PediaWin_DoCargoArticle);
+}
+
 
 #define BUILDINGS_WITH_THE_CUSTOM_HOUSE 2
 
@@ -11906,6 +11955,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ParseFancyTextAndShow", run_ParseFancyTextAndShow_cases },
     { "draw_wrapped_text", run_draw_wrapped_text_cases },
     { "draw_text_resource", run_draw_text_resource_cases },
+    { "PediaWin_DoCargoArticle", run_PediaWin_DoCargoArticle_cases },
     { "PediaWin_DoFathersArticle", run_PediaWin_DoFathersArticle_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
     { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
