@@ -22,6 +22,7 @@ use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
 };
+use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
@@ -165,8 +166,8 @@ use colonization_rules::screen_titles::{
 };
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
-    europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
-    ColonyWindow, EuropeWindow, ScreenPicture,
+    europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_load_europe,
+    europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
@@ -1356,7 +1357,11 @@ impl Drawing for NotingSystem {
     ) -> i16 {
         let noted = self.note(SystemCall::LoadPicture, WindowRef::NONE);
         noted.numbers = [picture, first_color, color_count];
-        noted.long_number = u32::from(colors == SET_UP_COLORS);
+        noted.long_number = if colors == SET_UP_COLORS {
+            1
+        } else {
+            2 * u32::from(colors == GAME_PALETTE_AT)
+        };
         (port.width, port.height) = self.pair;
         port.window = PICTURE_SURFACE;
         port.pixels = PICTURE_PIXELS;
@@ -14384,6 +14389,10 @@ fn blank_opening() -> Opening {
     Opening {
         window: Port::default(),
         scene: Port::default(),
+        screen: Screen::default(),
+        behind_ship: Port::default(),
+        behind_ship_area: Rect::default(),
+        ship_area: Rect::default(),
         monster_events: Vec::new(),
         scroll: 0,
         monster_slots: [MonsterSlot::default(); MONSTER_SLOT_COUNT],
@@ -20616,4 +20625,131 @@ fn king_room_refuses_a_nation_past_the_european_powers() {
         ..king_cases().remove(0)
     };
     case.ported_answer();
+}
+
+/// The one call the routine makes. Which port the picture goes into is the caller's to
+/// give, so only the call is compared.
+#[test]
+fn europe_win_load_europe_matches_the_original() {
+    let mut system = noting_system(0);
+    let mut europe_picture = Port::default();
+    europe_win_load_europe(&mut system, &mut europe_picture);
+    let mut ported_results = Vec::new();
+    extend_with_calls(&mut ported_results, &system);
+    assert_matches_original("EuropeWin_LoadEurope", &[0], &ported_results);
+}
+
+/// Matches the runner of ColonyWin_LoadColony in `oracle/groups/window_system.c`.
+const ROUTE_PANEL_LEFT: i16 = 0x180;
+const BACKGROUND_TILE_LEFT: i16 = 0x17f;
+
+/// Bottom pictures of their own size, of no size, of a size below nought across, and of
+/// sizes whose place under the halves passes the greatest 16-bit number. The calls are
+/// compared a stretch at a time.
+#[test]
+fn colony_win_load_colony_matches_the_original() {
+    const PICTURES: [(i16, i16); 5] = [(640, 96), (0, 0), (-3, 7), (5, 0x7f00), (0x7fff, -1)];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for picture in PICTURES {
+        for first_call_noted in [0, NOTED_CALLS] {
+            for number in [picture.0, picture.1, first_call_noted as i16] {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            let mut game = Game::blank();
+            game.route_panel_sprite.bounds.left = ROUTE_PANEL_LEFT;
+            game.background_tile.bounds.left = BACKGROUND_TILE_LEFT;
+            let mut system = noting_system(0);
+            system.pair = picture;
+            let mut backdrop = Port::default();
+            colony_win_load_colony(&game, &mut system, &mut backdrop);
+            system
+                .calls
+                .drain(..first_call_noted.min(system.calls.len()));
+            system.calls.truncate(NOTED_CALLS);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("ColonyWin_LoadColony", &oracle_input, &ported_results);
+}
+
+/// Each scroll of the title band, in every state of the opening from its making to past its
+/// last scene, on two windows.
+///
+/// Left out: scrolls below -0x7000, as for Opening_RefreshUpdatePort.
+#[test]
+fn opening_do_pan_matches_the_original() {
+    let cases: Vec<DrawnCase> = REFRESH_SCROLLS
+        .iter()
+        .flat_map(|scroll| OPENING_STATES.map(|state| (*scroll, state)))
+        .enumerate()
+        .map(|(number, (scroll, state))| DrawnCase {
+            numbers: [scroll, state, 0, 0, 0, 0],
+            ..drawn_windows()[number % 2]
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("Opening_DoPan", &cases, |case, _, system| {
+        let mut opening = Opening {
+            screen: Screen {
+                window: WindowRef(case.window),
+                ..Screen::default()
+            },
+            scene: Port {
+                window: WindowRef(case.surface),
+                ..Port::default()
+            },
+            scroll: case.numbers[0],
+            state: case.numbers[1],
+            ..blank_opening()
+        };
+        opening_do_pan(&mut opening, system);
+        ([opening.scroll, 0], Vec::new())
+    });
+}
+
+/// Areas of what is behind the ship and of the ship on the scene, at and away from the
+/// origin, empty and turned inside out, on two windows.
+#[test]
+fn opening_un_do_ship_matches_the_original() {
+    const AREAS: [[i16; 4]; 4] = [
+        [0, 0, 0x30, 0x20],
+        [0x1e0, 0x9f, 0x214, 0xc3],
+        [5, 5, 5, 5],
+        [-0x10, 0x7fff, -0x7fff, 3],
+    ];
+    let mut cases = Vec::new();
+    for (number, behind) in AREAS.into_iter().enumerate() {
+        for ship in AREAS {
+            let mut more = [0; 10];
+            more[..4].copy_from_slice(&behind);
+            more[4..8].copy_from_slice(&ship);
+            cases.push(DrawnCase {
+                more,
+                ..drawn_windows()[number % 2]
+            });
+        }
+    }
+    assert_drawn_with_more_as_the_original("Opening_UnDoShip", &cases, |case, _, system| {
+        let area = |edges: &[i16]| Rect {
+            left: edges[0],
+            top: edges[1],
+            right: edges[2],
+            bottom: edges[3],
+        };
+        let opening = Opening {
+            scene: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            behind_ship: Port {
+                window: WindowRef(case.surface),
+                ..Port::default()
+            },
+            behind_ship_area: area(&case.more[..4]),
+            ship_area: area(&case.more[4..8]),
+            ..blank_opening()
+        };
+        opening_un_do_ship(&opening, system);
+        ([0, 0], Vec::new())
+    });
 }

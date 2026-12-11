@@ -498,6 +498,8 @@ pub struct Game {
     pub popup_tribe: i16,
     /// The picture a popup's box is tiled with.
     pub background_tile: Sprite,
+    /// The picture the trade routes report and the colony screen's left half are tiled with.
+    pub route_panel_sprite: Sprite,
     /// What each kind of goods is counted as worth to each European power.
     pub goods_values: [[u8; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
     pub data_folder: DataFolder,
@@ -749,6 +751,7 @@ impl Game {
             popup_nation: 0,
             popup_tribe: 0,
             background_tile: Sprite::EMPTY,
+            route_panel_sprite: Sprite::EMPTY,
             goods_values: [[0; GOODS_KIND_COUNT]; EUROPEAN_NATION_COUNT as usize],
             data_folder: DataFolder::UNUSED,
             production_row: ProductionRow::default(),

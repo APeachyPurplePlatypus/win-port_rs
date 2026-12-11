@@ -3151,7 +3151,8 @@ static struct {
 } picture_given;
 
 /* The system loads a picture into a drawing port: noted with the picture, the first colour
- * and how many colours, and whether the colours go where the window's are kept. The port
+ * and how many colours, and whether the colours go where the window's are kept (one) or
+ * are the game's palette (two). The port
  * gets the size of the case's picture, the surface PICTURE_SURFACE, and the pixels and the
  * rows of the system's picture. */
 __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int first_color,
@@ -3162,7 +3163,7 @@ __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int firs
     note->numbers[0] = picture;
     note->numbers[1] = first_color;
     note->numbers[2] = color_count;
-    note->long_number = (void *)colors == SET_UP_COLORS;
+    note->long_number = (void *)colors == SET_UP_COLORS ? 1 : (void *)colors == (void *)&g_game_palette ? 2 : 0;
     port->w = picture_given.width;
     port->h = picture_given.height;
     port->win = PICTURE_SURFACE;
@@ -5464,11 +5465,14 @@ static void run_MapWin_RevealHiddenTerrain_cases(void)
 static struct {
     char before_port1[0xc4];
     GRPort port1;
-    char before_monster_events[0x54a - 0xea];
+    GRPort port2;
+    char before_monster_events[0x54a - 0x110];
     AnimEvent *monster_events;
     i16 frame;
     i16 state;
-    char before_skip[0x56a - 0x552];
+    RECT source_rect;
+    RECT dest_rect;
+    char before_skip[0x56a - 0x562];
     char skip;
     char before_monster1[0x7cc - 0x56b];
     Sprite monster1[0xd];
@@ -5498,6 +5502,10 @@ _Static_assert(__builtin_offsetof(__typeof__(opening), monster_slots) == 0x1e4c,
                "the opening's monster slots are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
                "the opening's note of its tune is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), port2) == 0xea,
+               "the opening's port of what is behind the ship is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), source_rect) == 0x552,
+               "the opening's areas of the ship are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), skip) == 0x56a,
                "the opening's note of a skip is not where the game has it");
 
@@ -5597,6 +5605,41 @@ static void run_Opening_RefreshUpdatePort_cases(void)
 {
     run_drawn_cases(draw_Opening_RefreshUpdatePort);
 }
+
+/* Opening_DoPan
+ * The window's dialog part is on the case's window and the scene on the case's surface.
+ * numbers: the scroll and the opening's state
+ * answer: the scroll afterwards */
+extern void Opening_DoPan(void *opening);
+
+static void draw_Opening_DoPan(void)
+{
+    __builtin_memset(&opening, 0, sizeof opening);
+    ((Screen *)((char *)&opening + PORT_DIALOG_BASE))->win = (void *)drawn.window;
+    opening.port1.win = (void *)drawn.surface;
+    opening.scroll = drawn.numbers[0];
+    opening.state = drawn.numbers[1];
+    Opening_DoPan(&opening);
+    drawn_result = opening.scroll;
+}
+static void run_Opening_DoPan_cases(void) { run_drawn_cases(draw_Opening_DoPan); }
+
+/* Opening_UnDoShip
+ * The scene is on the case's window and what is behind the ship on the case's surface.
+ * more: the area of what is behind the ship, then the ship's area on the scene */
+extern void Opening_UnDoShip(void *opening);
+static void set_area(RECT *area, const i16 *edges);
+
+static void draw_Opening_UnDoShip(void)
+{
+    __builtin_memset(&opening, 0, sizeof opening);
+    opening.port1.win = (void *)drawn.window;
+    opening.port2.win = (void *)drawn.surface;
+    set_area(&opening.source_rect, drawn.more);
+    set_area(&opening.dest_rect, drawn.more + 4);
+    Opening_UnDoShip(&opening);
+}
+static void run_Opening_UnDoShip_cases(void) { run_drawn_cases(draw_Opening_UnDoShip); }
 
 /* Opening_OpeningKeys, Opening_OpeningMouse
  * As for Opening_RefreshUpdatePort, the opening being the game's.
@@ -9803,6 +9846,66 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* ColonyWin_LoadColony, given a window object of nought bytes as large as the screens'.
+ * The trade routes' panel is told from the popups' tile by its left edge, ROUTE_PANEL_LEFT
+ * against BACKGROUND_TILE_LEFT.
+ * case:   the width and height of the picture loaded, and the first call noted (16-bit
+ *         each; see note_call)
+ * answer: how many calls were noted (one byte) and the calls */
+#define ROUTE_PANEL_LEFT 0x180
+#define BACKGROUND_TILE_LEFT 0x17f
+
+__attribute__((weak)) Sprite g_route_panel_sprite;
+extern void ColonyWin_LoadColony(void *window);
+
+static void run_ColonyWin_LoadColony_cases(void)
+{
+    static char colony[SCREEN_OBJECT_BYTES];
+    i16 colony_given[3];
+
+    copy_to_port_listener = note_copy_to_port;
+    noting_a_stretch = 1;
+    while (read_exactly(colony_given, sizeof colony_given)) {
+        __builtin_memset(colony, 0, sizeof colony);
+        __builtin_memset(&g_route_panel_sprite, 0, sizeof g_route_panel_sprite);
+        g_route_panel_sprite.bounds.left = ROUTE_PANEL_LEFT;
+        __builtin_memset(&g_background_tile, 0, sizeof g_background_tile);
+        g_background_tile.bounds.left = BACKGROUND_TILE_LEFT;
+        picture_given.width = colony_given[0];
+        picture_given.height = colony_given[1];
+        first_call_noted = colony_given[2];
+        calls_passed_over = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ColonyWin_LoadColony(colony);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    noting_a_stretch = 0;
+    copy_to_port_listener = 0;
+}
+
+/* EuropeWin_LoadEurope, given a window object of pattern bytes as large as the screens'.
+ * case:   one byte, not read
+ * answer: how many calls were made on the system (one byte) and the calls */
+extern void EuropeWin_LoadEurope(void *window);
+
+static void run_EuropeWin_LoadEurope_cases(void)
+{
+    static char europe[SCREEN_OBJECT_BYTES];
+    char unread;
+
+    while (read_exactly(&unread, 1)) {
+        fill_with_pattern(europe, sizeof europe, 49);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        EuropeWin_LoadEurope(europe);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* KingRoom
  * The texts served are those of woodcut_show, then KING_TEXTS. The window object the routine
  * keeps on its stack is adopted. Each task handled is noted with which of the window's
@@ -11584,6 +11687,10 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "ShowFloor", run_ShowFloor_cases },
+    { "Opening_DoPan", run_Opening_DoPan_cases },
+    { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
+    { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
+    { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },

@@ -4,6 +4,7 @@
 use crate::child_window::{col_child_add_to_message, text_number_of_word, OwnMessage};
 use crate::control::Control;
 use crate::current::{set_colony, set_europe};
+use crate::desktop_backdrop::GAME_PALETTE_AT;
 use crate::drawing::Port;
 use crate::fixed_answers::colony_win_do_exit;
 use crate::game::Game;
@@ -43,6 +44,24 @@ pub struct ColonyWindow {
     pub colony: i16,
     /// Non-zero while the screen's panel shows the colony's people.
     pub panel: i16,
+}
+
+/// The picture of Europe the Europe screen is drawn from, and which of the game's colours
+/// it sets.
+const EUROPE_PICTURE: i16 = 0xfb;
+const EUROPE_FIRST_COLOR: i16 = 0x28;
+const EUROPE_COLOR_COUNT: i16 = 0x60;
+
+/// The original's `EuropeWin_LoadEurope`: loads the picture of Europe, setting its colours
+/// of the game's palette, into the port the Europe screen keeps it in.
+pub fn europe_win_load_europe(host: &mut impl Drawing, europe_picture: &mut Port) {
+    host.load_picture(
+        europe_picture,
+        EUROPE_PICTURE,
+        EUROPE_FIRST_COLOR,
+        EUROPE_COLOR_COUNT,
+        GAME_PALETTE_AT,
+    );
 }
 
 /// The original's `EuropeWin_Done`: the Europe screen shows no power's Europe any more,
