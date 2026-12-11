@@ -108,6 +108,13 @@ pub fn show_fathers(
     super_win_dtor(host, game, &mut window);
 }
 
+/// The original's `ShowFloor`: the button of the report on the Continental Congress that
+/// shows the hall of the nation the report is about.
+pub fn show_floor(game: &mut Game, host: &mut (impl WindowSystem + Drawing), controls: &Controls) {
+    let nation = game.congress_nation;
+    show_fathers(game, host, controls, nation, NO_NEW_FATHER);
+}
+
 fn new_window() -> SuperWindowParts {
     let mut window = SuperWindowParts {
         window: GameWindowParts {

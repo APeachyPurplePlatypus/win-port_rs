@@ -9703,7 +9703,7 @@ static void run_woodcut_cases(void)
     adopting_a_stack_super_window = 0;
     adopted_super_window = 0;
 }
-/* show_fathers
+/* show_fathers, ShowFloor
  * The window object the routine keeps on its stack is adopted, and the modal wait ends after
  * as many tasks as the system answers, as for woodcut_show. A portrait is as wide and as high
  * as father_portrait_width and father_portrait_height give for its picture; the seat numbered
@@ -9719,11 +9719,22 @@ static void run_woodcut_cases(void)
 #define FATHER_NOTE_BYTES 4
 
 extern void show_fathers(int nation, int father);
+extern void ShowFloor(void);
+extern int g_congress_nation;
+
+/* ShowFloor shows the hall of the nation the report is about, which is the case's nation; the
+ * case's new father is not read. */
+static void show_floor_of_the_nation(int nation, int unread_father)
+{
+    (void)unread_father;
+    g_congress_nation = nation;
+    ShowFloor();
+}
 
 static int father_portrait_width(int resource) { return 20 + resource % 7; }
 static int father_portrait_height(int resource) { return 30 + resource % 5; }
 
-static void run_show_fathers_cases(void)
+static void run_congress_cases(void (*show)(int nation, int father))
 {
     struct {
         i16 nation;
@@ -9762,7 +9773,7 @@ static void run_show_fathers_cases(void)
         __builtin_memcpy(g_father_order, fathers_given.seated, FATHER_SEATS);
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        show_fathers(fathers_given.nation, fathers_given.father);
+        show(fathers_given.nation, fathers_given.father);
         write_exactly(g_nations[fathers_given.nation].father_bits, FATHER_NOTE_BYTES);
         write_exactly(&generator_state, 4);
         write_exactly(&calls_made, 1);
@@ -9776,6 +9787,8 @@ static void run_show_fathers_cases(void)
     adopting_a_stack_super_window = 0;
     adopted_super_window = 0;
 }
+static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
+static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
 static void run_ShowHallOfFame_cases(void) { run_fame_cases(show_fame_with_no_entry); }
 static void run_hall_of_fame_with_entry_cases(void) { run_fame_cases(show_fame_with_entry); }
@@ -11378,6 +11391,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut_show", run_woodcut_show_cases },
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
+    { "ShowFloor", run_ShowFloor_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },

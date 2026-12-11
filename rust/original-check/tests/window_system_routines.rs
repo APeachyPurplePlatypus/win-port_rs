@@ -23,7 +23,7 @@ use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
-use colonization_rules::congress_hall::{show_fathers, FatherSeats};
+use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
@@ -16082,6 +16082,27 @@ fn show_fathers_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("show_fathers", &oracle_input, &ported_results);
+}
+
+/// The cases of show_fathers, the nation's being the one the report is about; the case's new
+/// father is not read.
+#[test]
+fn show_floor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in fathers_cases() {
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        game.congress_nation = case.nation;
+        let mut system = case.system();
+        show_floor(&mut game, &mut system, &Controls::default());
+        ported_results.extend(
+            &game.nations[case.nation as usize].0[NATION_FATHER_BITS_OFFSET..][..FATHER_NOTE_BYTES],
+        );
+        ported_results.extend(game.random.state.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("ShowFloor", &oracle_input, &ported_results);
 }
 
 #[test]

@@ -295,6 +295,8 @@ pub struct Game {
     pub misc_words: MiscWords,
     /// The words of the founding fathers' screens.
     pub founding_words: [i16; FOUNDING_WORD_COUNT],
+    /// The nation the report on the Continental Congress is about.
+    pub congress_nation: i16,
     /// The name of each European power's country.
     pub nation_names: [i16; EUROPEAN_NATION_COUNT as usize],
     /// The words for what stands on a square.
@@ -609,6 +611,7 @@ impl Game {
             nation_adjectives: [0; EUROPEAN_NATION_COUNT as usize],
             misc_words: [0; MISC_WORD_COUNT],
             founding_words: [0; FOUNDING_WORD_COUNT],
+            congress_nation: 0,
             nation_names: [0; EUROPEAN_NATION_COUNT as usize],
             feature_words: [0; FEATURE_WORD_COUNT],
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
