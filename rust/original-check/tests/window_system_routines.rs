@@ -175,6 +175,7 @@ use colonization_rules::popup_lists::{
     ITEM_ID, ITEM_NEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT,
     PICTURE_PREVIOUS,
 };
+use colonization_rules::popup_making::popup_ctor;
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
@@ -200,6 +201,7 @@ use colonization_rules::screen_windows::{
     europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
+use colonization_rules::sprite_drag::drag_sprite;
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
@@ -257,7 +259,7 @@ use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
     filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
 };
-use original_check::drawing_ports::{filled_port, port_bytes};
+use original_check::drawing_ports::{area_bytes, filled_port, port_bytes};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// Matches `oracle/groups/window_system.c`.
@@ -12057,6 +12059,64 @@ fn hold_the_button(system: &mut NotingSystem, case: &DrawnCase, script_at: usize
     system.mouse_looks = Some(places.map(|place| (place[0], place[1])).collect());
 }
 
+/// Matches `oracle/groups/window_system.c`: where the mouse script starts in a drag's case.
+const DRAG_LOOKS_AT: usize = 0;
+
+/// Windows of a usual size, of no width or height and of less, and of one pixel; each with
+/// the button let go at once, and held over the window's corners and edges, just past them
+/// and back, along paths of at most four looks.
+#[test]
+fn drag_sprite_matches_the_original() {
+    const SIZES: [(i16, i16); 5] = [(640, 480), (0, 30), (50, 0), (-1, 9), (1, 1)];
+    let paths_in = |width: i16, height: i16| -> Vec<Vec<(i16, i16)>> {
+        vec![
+            vec![],
+            vec![(10, 20)],
+            vec![(0, 0), (width, height)],
+            vec![(-1, 0), (0, -1), (width + 1, 0), (0, height + 1)],
+            vec![(width, 0), (0, height), (500, 700)],
+            vec![(3, 17), (-5, -6)],
+        ]
+    };
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for (index, (width, height)) in SIZES.into_iter().enumerate() {
+            for path in paths_in(width, height) {
+                let start = (7 + index as i16, 5 - index as i16);
+                let picture_left = 0x60 + index as i16;
+                let numbers = [width, height, start.0, start.1, picture_left, 0];
+                cases.push(press_case(window, numbers, &[], &path));
+            }
+        }
+    }
+
+    assert_drawn_as_the_original("drag_sprite", &cases, |case, _, system| {
+        let [width, height, x, y, picture_left, _] = case.numbers;
+        let window = GameWindowParts {
+            port: Port {
+                width,
+                height,
+                ..case.port()
+            },
+            screen: case.screen(),
+            table: EventTable::EMPTY,
+            events: EventWindow::NOT_RUNNING,
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        };
+        let picture = Sprite {
+            bounds: Rect {
+                left: picture_left,
+                ..Rect::default()
+            },
+            ..Sprite::EMPTY
+        };
+        hold_the_button(system, case, DRAG_LOOKS_AT);
+        let (let_go_x, let_go_y) = drag_sprite(system, &window, &picture, x, y);
+        [let_go_x, let_go_y]
+    });
+}
+
 /// Each window with each box of `count` pressed and none, each followed along each path of
 /// at most `most_looks` looks.
 fn presses(count: i16, most_looks: usize) -> Vec<(DrawnCase, i16, Vec<i16>)> {
@@ -14203,6 +14263,99 @@ fn popup_clear_matches_the_original() {
         }
     }
     assert_matches_original("Popup_clear", &oracle_input, &ported_results);
+}
+
+/// What the oracle's runner writes of a popup's block: its kind, whether it owns its block,
+/// has one and is locked, then what is handed out, its size and what is left.
+fn popup_arena_bytes(arena: &Heap) -> Vec<u8> {
+    let mut bytes = vec![
+        arena.kind,
+        u8::from(arena.owns_memory),
+        u8::from(arena.memory.is_some()),
+        u8::from(arena.is_locked),
+    ];
+    for count in [arena.used, arena.size, arena.avail] {
+        bytes.extend(count.to_le_bytes());
+    }
+    bytes
+}
+
+fn picture_area_bytes(picture: &Sprite) -> Vec<u8> {
+    let mut bytes = area_bytes(&picture.bounds);
+    bytes.extend(area_bytes(&picture.area));
+    bytes
+}
+
+/// Blocks of no size, one byte, the sizes the game asks for and the most 16 bits hold;
+/// each with fonts of two handles and heights, line heights below and past an item's
+/// width, and two sets of colours.
+///
+/// Left out, as the runner says: what the original's pictures hold that the port's do not.
+#[test]
+fn popup_ctor_matches_the_original() {
+    const SIZES: [u16; 5] = [0, 1, 0x100, 0x800, 0xffff];
+    const FONTS: [Font; 2] = [
+        Font {
+            handle: 0x123,
+            height: 14,
+        },
+        Font {
+            handle: -1,
+            height: 0,
+        },
+    ];
+    const LINE_HEIGHTS: [u32; 2] = [12, 33];
+    const COLOURS: [[u8; 4]; 2] = [[0x4b, 0x80, 0xff, 7], [0xff, 1, 0x7f, 0x80]];
+    let filled_picture = {
+        let word = POPUP_BEFORE_CLEARING;
+        let area = Rect {
+            left: word,
+            top: word,
+            right: word,
+            bottom: word,
+        };
+        Sprite { bounds: area, area }
+    };
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for size in SIZES {
+        for font in FONTS {
+            for line_height in LINE_HEIGHTS {
+                for colours in COLOURS {
+                    oracle_input.extend(size.to_le_bytes());
+                    oracle_input.extend(font.handle.to_le_bytes());
+                    oracle_input.extend(font.height.to_le_bytes());
+                    oracle_input.extend(line_height.to_le_bytes());
+                    oracle_input.extend(colours);
+
+                    let [text, highlight, third, fourth] = colours;
+                    let look = ControlLook {
+                        popup_text_color: text,
+                        popup_hilite_color: highlight,
+                        popup_third_setting: third,
+                        popup_fourth_setting: fourth,
+                        ..ControlLook::UNSET
+                    };
+                    let mut system = noting_system(line_height);
+                    let mut popup = Popup {
+                        saved: filled_port(POPUP_BEFORE_CLEARING as u8),
+                        portrait: filled_picture,
+                        tile: filled_picture,
+                        ..popup_before_clearing()
+                    };
+                    popup_ctor(&mut system, &mut popup, size, font, &look);
+                    ported_results.extend(cleared_popup_bytes(&popup, font));
+                    ported_results.extend(popup_arena_bytes(&popup.arena));
+                    ported_results.extend(port_bytes(&popup.saved));
+                    ported_results.extend(picture_area_bytes(&popup.portrait));
+                    ported_results.extend(picture_area_bytes(&popup.tile));
+                    extend_with_calls(&mut ported_results, &system);
+                }
+            }
+        }
+    }
+    assert_matches_original("Popup_ctor", &oracle_input, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: each table of the map's pictures numbered from
