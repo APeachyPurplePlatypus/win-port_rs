@@ -78,7 +78,7 @@ static struct player_call_note {
     i16 track;
     char sound_name[SOUND_NAME_BYTES];
 } __attribute__((packed)) player_calls[MOST_PLAYER_CALLS];
-static i16 player_calls_made;
+i16 player_calls_made;
 
 static struct player_call_note *note_player_call(enum player_call call)
 {

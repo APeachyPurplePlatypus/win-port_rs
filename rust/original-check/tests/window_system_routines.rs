@@ -43,7 +43,7 @@ use colonization_rules::europe_ships::*;
 use colonization_rules::event_table::{EventTable, Handler, EVENT_COUNT};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::files::DiskFile;
-use colonization_rules::game::Game;
+use colonization_rules::game::{Game, GAME_HEADER_BYTES};
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
@@ -122,6 +122,8 @@ use colonization_rules::prefs_file::{
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
+use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
+use colonization_rules::saved_game_loading::load_game_file;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
 use colonization_rules::screen_labels::{europe_remove_label, label_remove_label};
 use colonization_rules::screen_titles::{
@@ -395,6 +397,8 @@ struct NotingSystem {
     /// How often memory was held.
     memory_locks: u8,
     files: NotedFileCalls,
+    /// How often the disc was stopped.
+    cd_closings: i16,
 }
 
 /// The calls on files as `oracle/groups/files.c` notes them: which was the last, how many
@@ -408,6 +412,32 @@ struct NotedFileCalls {
     byte_count: i32,
     name: [u8; FILE_NAME_BYTES],
     bytes: [u8; FILE_BUFFER_BYTES],
+    script: Option<ReadScript>,
+}
+
+/// Reads served in turn from a file's bytes, as `serve_reads_from` in
+/// `oracle/groups/files.c` serves them: unnoted, and the read numbered `failing_read`
+/// failing.
+#[derive(Default)]
+struct ReadScript {
+    bytes: Vec<u8>,
+    failing_read: i16,
+    reads_asked: i16,
+    position: usize,
+}
+
+impl ReadScript {
+    fn serve(&mut self, buffer: &mut [u8]) -> i16 {
+        let read_number = self.reads_asked;
+        self.reads_asked += 1;
+        if read_number == self.failing_read {
+            return 0;
+        }
+        let end = self.position + buffer.len();
+        buffer.copy_from_slice(&self.bytes[self.position..end]);
+        self.position = end;
+        1
+    }
 }
 
 /// Match `oracle/groups/files.c`.
@@ -472,6 +502,9 @@ impl FileSystem for NotingSystem {
     }
 
     fn read_file(&mut self, _: &DiskFile, buffer: &mut [u8]) -> i16 {
+        if let Some(script) = &mut self.files.script {
+            return script.serve(buffer);
+        }
         self.files.note(READ_FILE_CALL);
         self.files.byte_count = buffer.len() as i32;
         for (position, byte) in buffer.iter_mut().enumerate() {
@@ -1330,7 +1363,7 @@ impl CdPlayer for NotingSystem {
     }
 
     fn close_cd(&mut self) {
-        panic!("no routine compared here stops the disc")
+        self.cd_closings += 1;
     }
 
     fn call_load_tray_when_a_track_ends(&mut self) {
@@ -2052,6 +2085,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 window_size: None,
                 memory_locks: 0,
                 files: NotedFileCalls::default(),
+                cd_closings: 0,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -2462,6 +2496,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     window_size: None,
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
+                    cd_closings: 0,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -2556,6 +2591,7 @@ fn map_win_show_map_matches_the_original() {
                             window_size: None,
                             memory_locks: 0,
                             files: NotedFileCalls::default(),
+                            cd_closings: 0,
                         };
                         map_win_show_map(
                             &mut system,
@@ -2680,6 +2716,7 @@ fn show_map_region_matches_the_original() {
                                 window_size: None,
                                 memory_locks: 0,
                                 files: NotedFileCalls::default(),
+                                cd_closings: 0,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -2837,6 +2874,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 window_size: None,
                                 memory_locks: 0,
                                 files: NotedFileCalls::default(),
+                                cd_closings: 0,
                             };
                             ported_routine(
                                 &mut game,
@@ -2915,6 +2953,7 @@ fn the_scroll_page_routines_match_the_original() {
                         window_size: None,
                         memory_locks: 0,
                         files: NotedFileCalls::default(),
+                        cd_closings: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -2978,6 +3017,7 @@ fn set_bar_page_matches_the_original() {
                     window_size: None,
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
+                    cd_closings: 0,
                 };
                 let control = Control {
                     system_window: handle,
@@ -3064,6 +3104,7 @@ fn the_closing_screens_match_the_original() {
                         window_size: None,
                         memory_locks: 0,
                         files: NotedFileCalls::default(),
+                        cd_closings: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -3149,6 +3190,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             window_size: None,
                             memory_locks: 0,
                             files: NotedFileCalls::default(),
+                            cd_closings: 0,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -3222,6 +3264,7 @@ fn win_clamp_client_size_matches_the_original() {
                         window_size: None,
                         memory_locks: 0,
                         files: NotedFileCalls::default(),
+                        cd_closings: 0,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -3298,6 +3341,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     window_size: None,
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
+                    cd_closings: 0,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -3533,6 +3577,7 @@ fn assert_placement_handler_matches(
                                 window_size: Some(window_size),
                                 memory_locks: 0,
                                 files: NotedFileCalls::default(),
+                                cd_closings: 0,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -3593,6 +3638,7 @@ fn quiet_system() -> NotingSystem {
         window_size: None,
         memory_locks: 0,
         files: NotedFileCalls::default(),
+        cd_closings: 0,
     }
 }
 
@@ -4240,6 +4286,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         window_size: None,
         memory_locks: 0,
         files: NotedFileCalls::default(),
+        cd_closings: 0,
     }
 }
 
@@ -5316,6 +5363,7 @@ fn the_ok_clicks_match_the_original() {
                             window_size: None,
                             memory_locks: 0,
                             files: NotedFileCalls::default(),
+                            cd_closings: 0,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -5381,6 +5429,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     window_size: None,
                     memory_locks: 0,
                     files: NotedFileCalls::default(),
+                    cd_closings: 0,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -5671,6 +5720,7 @@ fn script_system(script: &Script) -> NotingSystem {
         window_size: None,
         memory_locks: 0,
         files: NotedFileCalls::default(),
+        cd_closings: 0,
     }
 }
 
@@ -6829,6 +6879,7 @@ impl DrawnCase {
             window_size: None,
             memory_locks: 0,
             files: NotedFileCalls::default(),
+            cd_closings: 0,
         }
     }
 
@@ -11372,6 +11423,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         window_size: None,
         memory_locks: 0,
         files: NotedFileCalls::default(),
+        cd_closings: 0,
     };
     list_hide_items(&mut system, &list);
 }
@@ -16756,4 +16808,490 @@ fn each_control_destructor_matches_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Match `oracle/groups/window_system.c`.
+const LOAD_STREAM_BYTES: usize = 6144;
+const LOAD_PLANE_BYTES: usize = 64;
+const LOAD_SEAM_BYTES: usize = LOAD_PLANE_BYTES * 4;
+const LOAD_UNSET_BYTES_FROM_THE_END: usize = 0x378 + 2 + 4 + 4;
+const LOAD_UNSET_BYTE_COUNT: usize = 4;
+const LOAD_FILE_NAME: &[u8] = b"GAME02.SAV";
+const LOAD_MAIN_WINDOW: u32 = 0x4d41_494e;
+const LOAD_MENU_HANDLE: i16 = 0x4c;
+const NO_FAILING_READ: i16 = -1;
+/// One past the most reads a saved game takes: every table counted holds records.
+const READS_OF_A_WHOLE_GAME: i16 = 56;
+
+/// Where the game header keeps what the cases set; see `colonization_rules::game`.
+const GAME_FLAGS_OFFSET: usize = 2;
+const HINT_FLAGS_OFFSET: usize = 6;
+const SETTLEMENT_COUNT_OFFSET: usize = 26;
+const UNIT_COUNT_OFFSET: usize = 28;
+const COLONY_COUNT_OFFSET: usize = 30;
+const MOTHER_COUNTRY_OFFSET: usize = 82;
+const INDEPENDENCE_FLAG: i16 = 0x0001;
+const CHEAT_MENU_FLAG: i16 = 0x2000;
+
+/// The blocks of a saved game between the game header and the map, and after the map, in
+/// the order `save_game` writes them, with how many records of each table are counted.
+const COLONY_BYTES: usize = 0xca;
+const UNIT_BYTES: usize = 0x1c;
+const SETTLEMENT_BYTES: usize = 0x12;
+const BYTES_BEFORE_THE_COUNTED_TABLES: usize = 0xd0 + 0x18;
+const BYTES_AFTER_THE_COUNTED_TABLES: usize =
+    0x4f0 + 0x270 + 12 + 8 * 4 + 8 + 3 * 4 + 0x4c + 2 * 16 + 6 * 64 + 8 + 1 + 3 * 8 + 0x80 + 5 * 2;
+const BYTES_AFTER_THE_MAP: usize = 2 * 0x10e + 0x20 + 0x20 + 4 + 4 + 2 + 0x378;
+
+/// Land of every kind and arctic: the seams beside water scan the ocean around a square,
+/// which may leave the map.
+const LAND_AND_ARCTIC_KINDS: u32 = 25;
+
+/// What a saved game made for a case holds.
+#[derive(Clone, Copy)]
+struct SavedGameShape {
+    colony_count: i16,
+    unit_count: i16,
+    settlement_count: i16,
+    width: i16,
+    height: i16,
+    is_independence_declared: bool,
+    hint_flags: Option<i16>,
+    /// The planes a game loaded without planes asks for are one block in the oracle.
+    are_planes_alike: bool,
+}
+
+impl SavedGameShape {
+    fn square_count(&self) -> usize {
+        (self.width * self.height) as usize
+    }
+}
+
+fn random_bytes(dice: &mut Dice, count: usize) -> Vec<u8> {
+    (0..count).map(|_| dice.roll(0x100) as u8).collect()
+}
+
+fn write_word_at(bytes: &mut [u8], offset: usize, word: i16) {
+    bytes[offset..offset + 2].copy_from_slice(&word.to_le_bytes());
+}
+
+fn saved_game_file(dice: &mut Dice, shape: &SavedGameShape) -> Vec<u8> {
+    let mut file = SAVE_MAGIC.to_vec();
+    file.push(SAVE_MAGIC_END);
+    file.extend(SAVE_VERSION.to_le_bytes());
+    file.extend(shape.width.to_le_bytes());
+    file.extend(shape.height.to_le_bytes());
+
+    let mut header = random_bytes(dice, GAME_HEADER_BYTES);
+    let flags = i16::from_le_bytes([header[GAME_FLAGS_OFFSET], header[GAME_FLAGS_OFFSET + 1]]);
+    let flags = if shape.is_independence_declared {
+        flags | INDEPENDENCE_FLAG
+    } else {
+        flags & !INDEPENDENCE_FLAG
+    };
+    write_word_at(&mut header, GAME_FLAGS_OFFSET, flags);
+    if let Some(hint_flags) = shape.hint_flags {
+        write_word_at(&mut header, HINT_FLAGS_OFFSET, hint_flags);
+    }
+    write_word_at(&mut header, SETTLEMENT_COUNT_OFFSET, shape.settlement_count);
+    write_word_at(&mut header, UNIT_COUNT_OFFSET, shape.unit_count);
+    write_word_at(&mut header, COLONY_COUNT_OFFSET, shape.colony_count);
+    write_word_at(&mut header, MOTHER_COUNTRY_OFFSET, dice.roll(4) as i16);
+    file.extend(header);
+
+    let counted_bytes = shape.colony_count as usize * COLONY_BYTES
+        + shape.unit_count as usize * UNIT_BYTES
+        + shape.settlement_count as usize * SETTLEMENT_BYTES;
+    let block_bytes =
+        BYTES_BEFORE_THE_COUNTED_TABLES + counted_bytes + BYTES_AFTER_THE_COUNTED_TABLES;
+    file.extend(random_bytes(dice, block_bytes));
+
+    let terrain: Vec<u8> = (0..shape.square_count())
+        .map(|_| dice.roll(LAND_AND_ARCTIC_KINDS) as u8)
+        .collect();
+    file.extend(&terrain);
+    for _ in 1..4 {
+        if shape.are_planes_alike {
+            file.extend(&terrain);
+        } else {
+            file.extend(random_bytes(dice, shape.square_count()));
+        }
+    }
+    file.extend(random_bytes(dice, BYTES_AFTER_THE_MAP));
+    assert!(
+        file.len() <= LOAD_STREAM_BYTES,
+        "a saved game of {} bytes",
+        file.len()
+    );
+    file.resize(LOAD_STREAM_BYTES, 0);
+    file
+}
+
+/// What the map holds before a case's game is loaded.
+#[derive(Clone, Copy)]
+enum MapBefore {
+    OfTheSavedSize,
+    OfAnotherSize,
+    NotMade,
+}
+
+struct LoadCase {
+    failing_read: i16,
+    file_answer: i16,
+    map_bytes: i16,
+    width: i16,
+    height: i16,
+    is_cheat_menu_shown: bool,
+    ticks: i32,
+    baseline_map_bytes: i16,
+    baseline: Vec<u8>,
+    stream: Vec<u8>,
+}
+
+impl LoadCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for word in [
+            self.failing_read,
+            self.file_answer,
+            self.map_bytes,
+            self.width,
+            self.height,
+            i16::from(self.is_cheat_menu_shown),
+        ] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(self.ticks.to_le_bytes());
+        bytes.extend(self.baseline_map_bytes.to_le_bytes());
+        bytes.extend(&self.baseline);
+        bytes.extend(&self.stream);
+        bytes
+    }
+}
+
+/// A game saved again, its bytes gathered.
+struct GatheredSave {
+    bytes: Vec<u8>,
+    ticks: i32,
+}
+
+impl FileSystem for GatheredSave {
+    fn open_file(&mut self, _: &[u8], _: &mut DiskFile) -> i16 {
+        unreachable!("saving a game opens no file")
+    }
+
+    fn create_file(&mut self, _: &[u8], file: &mut DiskFile) -> i16 {
+        *file = DiskFile::default();
+        1
+    }
+
+    fn close_file(&mut self, file: &mut DiskFile) -> i16 {
+        *file = DiskFile::default();
+        1
+    }
+
+    fn read_file(&mut self, _: &DiskFile, _: &mut [u8]) -> i16 {
+        unreachable!("saving a game reads nothing")
+    }
+
+    fn write_file(&mut self, _: &DiskFile, bytes: &[u8]) -> i16 {
+        self.bytes.extend(bytes);
+        1
+    }
+
+    fn seek_file(&mut self, _: &DiskFile, _: i32) -> i16 {
+        unreachable!("saving a game moves in no file")
+    }
+
+    fn file_size(&mut self, _: &DiskFile) -> i32 {
+        unreachable!("saving a game sizes no file")
+    }
+
+    fn read_text_line(&mut self, _: &DiskFile, _: &mut [u8], _: i16) -> i16 {
+        unreachable!("saving a game reads no line")
+    }
+}
+
+impl TickClock for GatheredSave {
+    fn ticks(&mut self) -> i32 {
+        self.ticks
+    }
+}
+
+fn set_up_the_loaded_map(game: &mut Game, map_bytes: i16) {
+    game.map_bytes = u32::from(map_bytes as u16);
+    game.seam_block = Some((0..LOAD_SEAM_BYTES).map(|place| place as u8).collect());
+    game.steps.side_column_steps = SIDE_COLUMN_STEPS;
+    game.steps.side_row_steps = SIDE_ROW_STEPS;
+}
+
+fn reading_from(file: &[u8], failing_read: i16) -> Option<ReadScript> {
+    Some(ReadScript {
+        bytes: file.to_vec(),
+        failing_read,
+        ..ReadScript::default()
+    })
+}
+
+fn load_case_outcome(case: &LoadCase) -> Vec<u8> {
+    let mut game = Game::blank();
+    game.main_window = Screen {
+        window: WindowRef(LOAD_MAIN_WINDOW),
+        ..Screen::default()
+    };
+    let main_event_window = EventWindow {
+        menu: FarPointer(0x1108_0002),
+        ..EventWindow::NOT_RUNNING
+    };
+    let menu_owner = Menu {
+        handle: LOAD_MENU_HANDLE,
+    };
+    let mut system = quiet_system();
+    system.answer = case.ticks as u32;
+    game.map = MapPlanes::with_byte_count(LOAD_PLANE_BYTES);
+    set_up_the_loaded_map(&mut game, case.baseline_map_bytes);
+    system.files = NotedFileCalls {
+        answer: 1,
+        script: reading_from(&case.baseline, NO_FAILING_READ),
+        ..NotedFileCalls::default()
+    };
+    let baseline_result = load_game_file(
+        &mut game,
+        &mut system,
+        &menu_owner,
+        &main_event_window,
+        LOAD_FILE_NAME,
+    );
+    assert_eq!(baseline_result, 0, "the baseline game loads");
+
+    set_up_the_loaded_map(&mut game, case.map_bytes);
+    game.map_size = MapSize {
+        width: case.width,
+        height: case.height,
+    };
+    let flags = i16::from_le_bytes([
+        game.header.0[GAME_FLAGS_OFFSET],
+        game.header.0[GAME_FLAGS_OFFSET + 1],
+    ]);
+    let flags = if case.is_cheat_menu_shown {
+        flags | CHEAT_MENU_FLAG
+    } else {
+        flags & !CHEAT_MENU_FLAG
+    };
+    write_word_at(&mut game.header.0, GAME_FLAGS_OFFSET, flags);
+    system.calls.clear();
+    system.cd_closings = 0;
+    system.files = NotedFileCalls {
+        answer: i32::from(case.file_answer),
+        script: reading_from(&case.stream, case.failing_read),
+        ..NotedFileCalls::default()
+    };
+    let result = load_game_file(
+        &mut game,
+        &mut system,
+        &menu_owner,
+        &main_event_window,
+        LOAD_FILE_NAME,
+    );
+
+    let mut outcome = result.to_le_bytes().to_vec();
+    extend_with_calls(&mut outcome, &system);
+    system.files.extend_with_noted(&mut outcome);
+    let reads_asked = system
+        .files
+        .script
+        .as_ref()
+        .map_or(0, |script| script.reads_asked);
+    outcome.extend(reads_asked.to_le_bytes());
+    outcome.extend(game.map_size.width.to_le_bytes());
+    outcome.extend(game.map_size.height.to_le_bytes());
+    outcome.extend(game.map_bytes.to_le_bytes());
+    for switch in [
+        game.background_music_on,
+        game.event_music_on,
+        game.sound_effects_on,
+        i16::from(game.is_game_disc_in_drive),
+        system.cd_closings,
+    ] {
+        outcome.extend(switch.to_le_bytes());
+    }
+    outcome.extend(game.nation_colours);
+    outcome.extend(game.random.state.to_le_bytes());
+    let mut seams = game
+        .seam_block
+        .clone()
+        .expect("the cases keep a seam block");
+    seams.resize(LOAD_SEAM_BYTES, 0);
+    outcome.extend(seams);
+    extend_with_the_game_saved_again(&mut outcome, &mut game, case.ticks);
+    outcome
+}
+
+fn extend_with_the_game_saved_again(outcome: &mut Vec<u8>, game: &mut Game, ticks: i32) {
+    let mut gathered = GatheredSave {
+        bytes: Vec::new(),
+        ticks,
+    };
+    save_game(game, &mut gathered, LOAD_FILE_NAME);
+    let mut saved = gathered.bytes;
+    let written = saved.len();
+    if (LOAD_UNSET_BYTES_FROM_THE_END..=LOAD_STREAM_BYTES).contains(&written) {
+        let unset = written - LOAD_UNSET_BYTES_FROM_THE_END;
+        saved[unset..unset + LOAD_UNSET_BYTE_COUNT].fill(0);
+    }
+    saved.resize(LOAD_STREAM_BYTES, 0);
+    outcome.extend((written as i32).to_le_bytes());
+    outcome.extend(saved);
+}
+
+const BASELINE_SHAPE: SavedGameShape = SavedGameShape {
+    colony_count: 4,
+    unit_count: 4,
+    settlement_count: 4,
+    width: 8,
+    height: 8,
+    is_independence_declared: false,
+    hint_flags: None,
+    are_planes_alike: false,
+};
+
+fn load_case(
+    dice: &mut Dice,
+    shape: SavedGameShape,
+    map_before: MapBefore,
+    failing_read: i16,
+) -> LoadCase {
+    let square_count = shape.width * shape.height;
+    let (map_bytes, shape) = match map_before {
+        MapBefore::OfTheSavedSize => (square_count, shape),
+        MapBefore::OfAnotherSize if square_count == LOAD_PLANE_BYTES as i16 => {
+            (square_count - 1, shape)
+        }
+        MapBefore::OfAnotherSize => (square_count + 1, shape),
+        MapBefore::NotMade => (
+            0,
+            SavedGameShape {
+                are_planes_alike: true,
+                ..shape
+            },
+        ),
+    };
+    LoadCase {
+        failing_read,
+        file_answer: 1,
+        map_bytes,
+        width: 3,
+        height: 2,
+        is_cheat_menu_shown: dice.one_in(2),
+        ticks: dice.roll(0x8000) as i32 * 0x1_0001,
+        baseline_map_bytes: BASELINE_SHAPE.square_count() as i16,
+        baseline: saved_game_file(dice, &BASELINE_SHAPE),
+        stream: saved_game_file(dice, &shape),
+    }
+}
+
+fn assert_loaded_as_the_original(cases: &[LoadCase]) {
+    let oracle_input: Vec<u8> = cases.iter().flat_map(LoadCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(load_case_outcome).collect();
+    assert_matches_original("load_game_file", &oracle_input, &ported_results);
+}
+
+const LOADED_SIZES: [(i16, i16); 5] = [(8, 8), (5, 6), (1, 1), (0, 4), (3, 7)];
+const LOADED_COUNTS: [(i16, i16, i16); 4] = [(0, 0, 0), (1, 4, 2), (4, 1, 0), (3, 0, 4)];
+
+/// Games of every map size and count of records, over a map of their size, of another and
+/// none; with independence declared and not; with every sound switched on, none and each.
+#[test]
+fn load_game_file_matches_the_original() {
+    const HINT_FLAGS: [Option<i16>; 6] = [None, Some(0), Some(0xe), Some(2), Some(-1), Some(0xc)];
+
+    let mut dice = Dice(0x10ad);
+    let mut cases = Vec::new();
+    for (width, height) in LOADED_SIZES {
+        for (colony_count, unit_count, settlement_count) in LOADED_COUNTS {
+            for map_before in [
+                MapBefore::OfTheSavedSize,
+                MapBefore::OfAnotherSize,
+                MapBefore::NotMade,
+            ] {
+                let shape = SavedGameShape {
+                    colony_count,
+                    unit_count,
+                    settlement_count,
+                    width,
+                    height,
+                    is_independence_declared: dice.one_in(2),
+                    hint_flags: HINT_FLAGS[dice.roll(HINT_FLAGS.len() as u32) as usize],
+                    are_planes_alike: false,
+                };
+                cases.push(load_case(&mut dice, shape, map_before, NO_FAILING_READ));
+            }
+        }
+    }
+    assert_loaded_as_the_original(&cases);
+}
+
+/// Each read failing in turn, over a map of the saved size and over none, so that the
+/// planes made are given up again.
+#[test]
+fn load_game_file_stops_at_a_failed_read_as_the_original() {
+    let mut dice = Dice(0xfa11);
+    let shape = SavedGameShape {
+        colony_count: 2,
+        unit_count: 3,
+        settlement_count: 1,
+        width: 5,
+        height: 6,
+        is_independence_declared: true,
+        hint_flags: None,
+        are_planes_alike: false,
+    };
+    let mut cases = Vec::new();
+    for map_before in [MapBefore::OfTheSavedSize, MapBefore::NotMade] {
+        for failing_read in 0..=READS_OF_A_WHOLE_GAME {
+            cases.push(load_case(&mut dice, shape, map_before, failing_read));
+        }
+    }
+    assert_loaded_as_the_original(&cases);
+}
+
+/// Files that do not open, or that open with an answer other than one; names that differ
+/// in each letter, in the zero byte after them and in the byte after that; versions
+/// before, after and far from the game's.
+#[test]
+fn load_game_file_refuses_files_as_the_original() {
+    const MAGIC_BYTES: usize = 10;
+    const VERSION_OFFSET: usize = MAGIC_BYTES;
+    let mut dice = Dice(0xbad0);
+    let shape = SavedGameShape {
+        colony_count: 1,
+        unit_count: 1,
+        settlement_count: 1,
+        width: 8,
+        height: 8,
+        is_independence_declared: false,
+        hint_flags: None,
+        are_planes_alike: false,
+    };
+    let mut cases = Vec::new();
+    for file_answer in [0, 2, -1] {
+        for map_before in [MapBefore::OfTheSavedSize, MapBefore::NotMade] {
+            let mut case = load_case(&mut dice, shape, map_before, NO_FAILING_READ);
+            case.file_answer = file_answer;
+            cases.push(case);
+        }
+    }
+    for changed_byte in 0..MAGIC_BYTES {
+        let mut case = load_case(&mut dice, shape, MapBefore::NotMade, NO_FAILING_READ);
+        case.stream[changed_byte] ^= 0x20;
+        cases.push(case);
+    }
+    for version in [0x48i16, 0x4a, 0, -0x7fff, 0x149, 0x7f49] {
+        for map_before in [MapBefore::OfTheSavedSize, MapBefore::NotMade] {
+            let mut case = load_case(&mut dice, shape, map_before, NO_FAILING_READ);
+            write_word_at(&mut case.stream, VERSION_OFFSET, version);
+            cases.push(case);
+        }
+    }
+    assert_loaded_as_the_original(&cases);
 }

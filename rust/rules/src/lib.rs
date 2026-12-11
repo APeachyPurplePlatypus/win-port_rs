@@ -152,6 +152,7 @@ pub mod report_closing;
 pub mod resources;
 pub mod route;
 pub mod saved_game;
+pub mod saved_game_loading;
 pub mod screen_area;
 pub mod screen_labels;
 pub mod screen_titles;

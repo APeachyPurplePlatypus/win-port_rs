@@ -18,9 +18,11 @@ pub fn freeze_menus(system: &mut impl WindowSystem, menu_owner: &Menu) {
 }
 
 const CHEAT_MENU_TITLE: &[u8] = b"Cheat";
-const CHEAT_MENU_POSITION: i16 = 7;
+/// Where the cheat menu stands on the menu bar.
+pub const CHEAT_MENU_POSITION: i16 = 7;
 const END_OF_MENU_BAR: i16 = -1;
-const WHOLE_MENU: i16 = -1;
+/// The item that stands for a whole menu.
+pub const WHOLE_MENU: i16 = -1;
 const FIRST_CHEAT_COMMAND: u16 = 0x320;
 const CHEAT_COMMANDS: [&[u8]; 11] = [
     b"Create Unit",
