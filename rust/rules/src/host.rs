@@ -304,6 +304,8 @@ pub trait Drawing {
     /// Puts one picture over another with its origin at `x` and `y` of the other, as
     /// `copy_sprite_onto` does at the other's origin.
     fn copy_sprite_onto_at(&mut self, from: &Sprite, onto: &mut Sprite, x: i16, y: i16);
+    /// Loads one of the game's pictures, by its number among the program's resources.
+    fn init_sprite(&mut self, sprite: &mut Sprite, resource: i16);
     /// Makes a picture `width` wide and `height` high, all of one colour.
     fn init_sprite_sized(&mut self, sprite: &mut Sprite, width: i16, height: i16, color: u8);
     /// Lets go of all a picture holds, as the original does when a picture of a routine's

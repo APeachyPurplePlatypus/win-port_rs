@@ -14,6 +14,7 @@ use colonization_rules::child_window::{
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
+use colonization_rules::colony_ground::colony_win_draw_a_tree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::construction_menu::colony_win_build_list_add;
@@ -99,6 +100,7 @@ use colonization_rules::popup::{
 };
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
+use colonization_rules::popup_king::draw_kingo;
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
@@ -301,6 +303,7 @@ enum SystemCall {
     ReleaseListBox,
     ReleaseImageButton,
     InitButton,
+    InitSprite,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -1030,6 +1033,14 @@ impl Drawing for NotingSystem {
         let noted = self.note(SystemCall::CopySpriteOntoAt, WindowRef::NONE);
         noted.numbers = [onto.bounds.left, x, y];
         noted.long_number = from.bounds.left as u32;
+    }
+
+    /// Matches the oracle's stand-in: the picture is marked with its resource, as a picture
+    /// is numbered by the left edge of its bounds, and has no memory of its own.
+    fn init_sprite(&mut self, sprite: &mut Sprite, resource: i16) {
+        *sprite = Sprite::EMPTY;
+        sprite.bounds.left = resource;
+        self.note(SystemCall::InitSprite, WindowRef::NONE).numbers[0] = resource;
     }
 
     fn init_sprite_sized(&mut self, sprite: &mut Sprite, width: i16, height: i16, color: u8) {
@@ -8765,6 +8776,68 @@ fn a_slot_past_the_kinds_is_refused() {
     );
 }
 
+/// Colonies within the count and past it; every kind of site, those with ground and the one
+/// without; places at the window's origin and away from it either way.
+#[test]
+fn colony_win_draw_a_tree_matches_the_original() {
+    const COLONIES: [[i16; 2]; 3] = [[0, 1], [2, 4], [3, 2]];
+    const SITE_KINDS: i16 = 5;
+    const PLACES: [[i16; 2]; 3] = [[0, 0], [0x6c, 0x2a], [-20, 40]];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for [colony, colony_count] in COLONIES {
+            for kind in 0..SITE_KINDS {
+                for [x, y] in PLACES {
+                    cases.push(DrawnCase {
+                        numbers: [colony, x, y, kind, colony_count, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("ColonyWin_DrawATree", &cases, |case, game, system| {
+        let [colony, x, y, kind, colony_count, _] = case.numbers;
+        game.header.0[HEADER_COLONY_COUNT_OFFSET..HEADER_COLONY_COUNT_OFFSET + 2]
+            .copy_from_slice(&colony_count.to_le_bytes());
+        let window = ColonyWindow { colony, panel: 0 };
+        colony_win_draw_a_tree(
+            game,
+            system,
+            &case.port(),
+            &case.frame().rect,
+            &window,
+            x,
+            y,
+            kind,
+        );
+        [
+            game.current.colony_requested,
+            game.current.colony_record as i16,
+        ]
+    });
+}
+
+#[test]
+#[should_panic(expected = "ColonyWin_DrawATree reads the ground of site kind 5 of 5")]
+fn a_site_kind_past_the_table_is_refused() {
+    let case = DrawnCase::PLAIN;
+    colony_win_draw_a_tree(
+        &mut case.game(),
+        &mut case.system(),
+        &case.port(),
+        &case.frame().rect,
+        &ColonyWindow {
+            colony: 0,
+            panel: 0,
+        },
+        0,
+        0,
+        5,
+    );
+}
+
 /// A unit's cargo as a case of the info window's row gives it.
 struct CarriedGoods {
     slot_count: u8,
@@ -9876,7 +9949,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 289] = [
+const THUNKS: [(&str, Thunk); 290] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10940,6 +11013,10 @@ const THUNKS: [(&str, Thunk); 289] = [
     }),
     ("copy_rect_to_screen_1050_8bfa", |system, objects, given| {
         copy_rect_to_screen_1050_8bfa(system, &objects.port, &objects.screen, given.area.as_ref());
+        nothing()
+    }),
+    ("DrawKingo", |system, objects, given| {
+        draw_kingo(system, &objects.port, &objects.screen, given.numbers[0]);
         nothing()
     }),
     ("copy_rect_to_screen_1058_c340", |system, objects, given| {
