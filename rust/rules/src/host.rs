@@ -398,6 +398,9 @@ pub trait SystemControls {
     /// Lets go of a set of `count` buttons of which one is picked, kept in the memory of
     /// `handle`.
     fn dispose_radio_buttons(&mut self, count: i16, handle: i16);
+    /// The handle of the window of the button at `place` of a set, read from the memory at
+    /// `buttons` that the system keeps the set's buttons in.
+    fn radio_button_window(&mut self, buttons: FarPointer, place: i16) -> i16;
 }
 
 /// The player of the music on the game's disc.
@@ -443,6 +446,16 @@ pub trait FileSystem {
     /// return, at most `most` bytes, and puts a zero byte after them. Answers 0 for a file
     /// that is not open or a read that failed.
     fn read_text_line(&mut self, file: &DiskFile, line: &mut [u8], most: i16) -> i16;
+}
+
+/// The runtime library's streams of files, which the original opens by a path and a mode
+/// such as `rb`.
+pub trait Streams {
+    /// Opens the file at `path` in `mode`, and gives where its stream is, or nowhere when it
+    /// cannot be opened. Both are without the zero byte that ends them in the original.
+    fn open_stream(&mut self, path: &[u8], mode: &[u8]) -> FarPointer;
+    /// Closes a stream that `open_stream` gave.
+    fn close_stream(&mut self, stream: FarPointer) -> i16;
 }
 
 /// The resources the system keeps for the game: pictures, texts and tables, each of a

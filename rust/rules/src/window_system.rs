@@ -1,11 +1,12 @@
 //! The game's calls on the system's windows, menus, fonts, keys and mouse and on the events
 //! waiting for them, under each of the names the original has for them.
 
-use crate::control::{Button, Control};
+use crate::control::{Button, Control, RadioSet};
 use crate::control_chain::{dialog_win_set_default_control_focus, Controls};
 use crate::drawing::{Font, Port};
 use crate::host::{
-    Drawing, TickClock, WindowSystem, KEY_KIND_CONTROL, KEY_KIND_SHIFT, KEY_KIND_WAITING,
+    Drawing, SystemControls, TickClock, WindowSystem, KEY_KIND_CONTROL, KEY_KIND_SHIFT,
+    KEY_KIND_WAITING,
 };
 use crate::list_window::ListWindow;
 use crate::screen_area::{rect_width_1048_d69b, Rect};
@@ -831,6 +832,16 @@ pub fn msshow_control_1010_e574(system: &mut impl WindowSystem, control: &Contro
     if control.system_window != 0 {
         system.show_control(control.system_window);
         system.invalidate_control(control.system_window);
+    }
+}
+
+/// The original's `SRadioSet_Show`: shows the window of each button of a set, and asks for
+/// it to be painted.
+pub fn sradio_set_show(system: &mut (impl WindowSystem + SystemControls), radios: &RadioSet) {
+    for place in 0..radios.count {
+        let button_window = system.radio_button_window(radios.items, place);
+        system.show_control(button_window);
+        system.invalidate_control(button_window);
     }
 }
 

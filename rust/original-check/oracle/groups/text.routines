@@ -26,3 +26,4 @@ say_braced
 strings_init
 strings_shutdown
 strings_store
+clean_up

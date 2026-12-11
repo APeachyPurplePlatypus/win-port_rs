@@ -14,6 +14,8 @@
 
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
+use colonization_rules::map_planes::MapPlanes;
+use colonization_rules::shutdown::clean_up;
 use colonization_rules::text::{
     append_lbrace, append_newline, append_number_padded, append_rbrace, close_string, colon_string,
     comma_string, minus_string, open_string, percent_string, period_string, plus_string,
@@ -735,6 +737,35 @@ fn strings_shutdown_matches_the_original() {
         ported_results.extend(pool.count.to_le_bytes());
     }
     assert_matches_original("strings_shutdown", &oracle_input, &ported_results);
+}
+
+/// Each pool, with every plane of the map and the seam block held, as when a game ends.
+#[test]
+fn clean_up_matches_the_original() {
+    const PLANE_BYTES: usize = 8;
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for pool in every_pool_state() {
+        oracle_input.extend(pool_state_bytes(&pool));
+        let mut game = Game::blank();
+        game.map = MapPlanes::with_byte_count(PLANE_BYTES);
+        game.seam_block = Some(vec![0; PLANE_BYTES]);
+        game.text_pool = pool;
+        clean_up(&mut game);
+        let map = &game.map;
+        for plane in [&map.terrain, &map.features, &map.continents, &map.sites] {
+            ported_results.push(u8::from(!plane.is_empty()));
+        }
+        ported_results.push(u8::from(game.seam_block.is_some()));
+        let pool = &game.text_pool;
+        ported_results.push(u8::from(pool.heap.is_locked));
+        ported_results.extend(pool.heap.used.to_le_bytes());
+        ported_results.extend(pool.heap.size.to_le_bytes());
+        ported_results.extend(pool.heap.avail.to_le_bytes());
+        ported_results.extend(pool.count.to_le_bytes());
+    }
+    assert_matches_original("clean_up", &oracle_input, &ported_results);
 }
 
 /// Texts of several lengths stored at the start of the block, further in and against its

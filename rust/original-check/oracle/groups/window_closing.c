@@ -52,12 +52,13 @@ static void run_ColonyWin_DoExit_cases(void)
 }
 
 /* A stand-in for the 1995 runtime library's routine that closes a file, which counts its
- * calls. */
-static i16 files_closed;
+ * calls and keeps the last file it was given. */
+i16 files_closed;
+FILE *last_file_closed;
 __attribute__((weak)) int FCLOSE(FILE *file)
 {
-    (void)file;
     files_closed++;
+    last_file_closed = file;
     return 0;
 }
 

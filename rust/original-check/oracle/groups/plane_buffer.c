@@ -93,11 +93,27 @@ static void run_buffer_rect_fill_cases(void)
     }
 }
 
+/* case:   the map's width, the column, the row, how many bytes across and how many rows
+ *         down the box is, and the byte to draw it in (16-bit each)
+ * answer: the plane's bytes afterwards */
+static void run_buffer_draw_box_cases(void)
+{
+    i16 arguments[6];
+
+    while (read_exactly(arguments, sizeof arguments)) {
+        prepare_plane(arguments[0]);
+        buffer_draw_box(PLANE_HANDLE, arguments[1], arguments[2], arguments[3], arguments[4],
+                        (char)arguments[5]);
+        write_exactly(plane, sizeof plane);
+    }
+}
+
 const struct oracle_runner plane_buffer_runners[] = {
     { "buffer_put", run_buffer_put_cases },
     { "buffer_get", run_buffer_get_cases },
     { "buffer_fill", run_buffer_fill_cases },
     { "buffer_rect_fill", run_buffer_rect_fill_cases },
+    { "buffer_draw_box", run_buffer_draw_box_cases },
 };
 const unsigned plane_buffer_runner_count =
     sizeof plane_buffer_runners / sizeof plane_buffer_runners[0];

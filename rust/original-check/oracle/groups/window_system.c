@@ -9076,6 +9076,39 @@ static void end_radio_set(void *control)
     end_radio_set_itself(control);
 }
 
+/* SRadioSet_Show
+ * The set's buttons are RADIO_SHOWN_BUTTONS list items, the window of each being the case's
+ * mark of the set's memory times RADIO_MARK_STEP, plus its place.
+ * case: how many buttons the set has (16-bit) and the mark of its memory (one byte)
+ * answer: the calls made, as for the controls let go of */
+#define RADIO_SHOWN_BUTTONS 6
+#define RADIO_MARK_STEP 0x10
+
+static ListItem radio_buttons_shown[RADIO_SHOWN_BUTTONS];
+
+static void run_SRadioSet_Show_cases(void)
+{
+    struct {
+        i16 count;
+        unsigned char mark;
+    } __attribute__((packed)) given_set;
+    SRadioSet radios;
+    int place;
+
+    while (read_exactly(&given_set, sizeof given_set)) {
+        for (place = 0; place < RADIO_SHOWN_BUTTONS; place++)
+            radio_buttons_shown[place].hwnd = given_set.mark * RADIO_MARK_STEP + place;
+        fill_with_pattern(&radios, sizeof radios, 45);
+        radios.count = given_set.count;
+        radios.items = radio_buttons_shown;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        SRadioSet_Show(&radios);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 #define CONTROL_ENDING_RUNNER(routine, end) \
     static void run_##routine##_cases(void) \
     { \
@@ -9366,6 +9399,7 @@ const struct oracle_runner window_system_runners[] = {
     { "SButton_dtor_1008_e9d0", run_SButton_dtor_1008_e9d0_cases },
     { "SCheckBox_dtor", run_SCheckBox_dtor_cases },
     { "SRadioSet_dtor_1050_80a3", run_SRadioSet_dtor_1050_80a3_cases },
+    { "SRadioSet_Show", run_SRadioSet_Show_cases },
     { "SRegion_dtor_1008_ea2c", run_SRegion_dtor_1008_ea2c_cases },
     { "SScrollBar_dtor", run_SScrollBar_dtor_cases },
     { "SEditBox_dtor_1050_8171", run_SEditBox_dtor_1050_8171_cases },

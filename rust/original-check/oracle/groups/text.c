@@ -392,6 +392,42 @@ static void run_text_close_cases(void)
     }
 }
 
+/* clean_up
+ * Every plane has a block, locked, and there is a seam block, as when a game ends. The
+ * handles are left out of the answer: the port keeps none.
+ * case: the pool
+ * answer: whether each of the four planes is still locked and whether the seam block is
+ *         still held (one byte each), then as for strings_shutdown */
+#define FIRST_PLANE_HANDLE 11
+#define SEAM_BLOCK_HANDLE 15
+
+static unsigned char planes_of_the_map[4][8];
+
+static void run_clean_up_cases(void)
+{
+    unsigned char **planes[4] = { &g_plane0, &g_plane1, &g_plane2, &g_plane3 };
+    short *plane_handles[4] = { &g_plane0_handle, &g_plane1_handle, &g_plane2_handle,
+                                &g_plane3_handle };
+    int plane;
+
+    while (read_pool()) {
+        for (plane = 0; plane < 4; plane++) {
+            *planes[plane] = planes_of_the_map[plane];
+            *plane_handles[plane] = (short)(FIRST_PLANE_HANDLE + plane);
+        }
+        g_seam_handle = SEAM_BLOCK_HANDLE;
+        clean_up();
+        for (plane = 0; plane < 4; plane++)
+            write_truth(*planes[plane] != 0);
+        write_truth(g_seam_handle != 0);
+        write_truth(g_text_pool.ptr != 0);
+        write_i16(g_text_pool.used);
+        write_i16(g_text_pool.size);
+        write_i16(g_text_pool.avail);
+        write_i16(g_text_count);
+    }
+}
+
 const struct oracle_runner text_runners[] = {
     { "strings", run_strings_cases },
     { "space_string", run_space_string_cases },
@@ -412,6 +448,7 @@ const struct oracle_runner text_runners[] = {
     { "say_braced", run_say_braced_cases },
     { "strings_init", run_strings_init_cases },
     { "strings_shutdown", run_strings_shutdown_cases },
+    { "clean_up", run_clean_up_cases },
     { "strings_store", run_strings_store_cases },
     { "text_close", run_text_close_cases },
     { "append_lbrace", run_append_lbrace_cases },

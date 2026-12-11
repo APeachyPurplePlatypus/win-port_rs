@@ -349,6 +349,10 @@ impl SystemControls for NotingButtonMaker {
         panic!("no routine checked here lets go of radio buttons");
     }
 
+    fn radio_button_window(&mut self, _: FarPointer, _: i16) -> i16 {
+        panic!("no routine checked here reads radio buttons");
+    }
+
     fn init_region(&mut self, _: &Rect, _: FarPointer) -> u16 {
         panic!("no routine checked here has the system make a region");
     }
