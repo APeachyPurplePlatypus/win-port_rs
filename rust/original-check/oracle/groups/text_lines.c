@@ -59,6 +59,18 @@ static void write_what_the_reader_was_given(void)
     write_i16(noted_most);
 }
 
+/* For a runner of another group whose routine reads lines of text: serves the
+ * SCRIPTED_LINES lines of `lines`, laid out as the cases of read_text_paragraph give them. */
+void serve_text_lines(const void *lines)
+{
+    __builtin_memcpy(script, lines, sizeof script);
+    start_the_script();
+}
+
+/* For such a runner: writes the reads asked, the handle and the most the reader was last
+ * given (16-bit each). */
+void write_text_line_reads(void) { write_what_the_reader_was_given(); }
+
 /* The line holds UNTOUCHED_BYTE throughout.
  * case: the file's handle and whether it may be written, the most asked for (16-bit each),
  *       then the one line of the script

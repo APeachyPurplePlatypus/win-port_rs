@@ -208,6 +208,7 @@ use colonization_rules::super_window::{
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::system_resources::{ResourceKind, ResourceRef};
+use colonization_rules::tagged_text::do_fancy_text;
 use colonization_rules::terrain::{
     DEFENCE_OFFSET as TERRAIN_DEFENCE_OFFSET, MOVEMENT_OFFSET as TERRAIN_MOVEMENT_OFFSET,
     NAME_OFFSET as TERRAIN_NAME_OFFSET, TERRAIN_FACTS_RECORD_BYTES,
@@ -582,6 +583,46 @@ struct NotedFileCalls {
     script: Option<ReadScript>,
     /// Every byte written, as `collect_writes_into` gathers them.
     written: Vec<u8>,
+    /// The offset the file was last moved to.
+    offset: i32,
+    /// The lines of text served, as `serve_text_lines` in `oracle/groups/text_lines.c`
+    /// serves them.
+    text_lines: Option<TextLineScript>,
+}
+
+/// Lines of a file of text served in turn, each with what the reader answers, as the text
+/// lines group's stand-in serves them: past the last it answers nought with an empty line.
+/// The reader notes the handle and the most it was last given.
+#[derive(Default)]
+struct TextLineScript {
+    lines: Vec<(i16, Vec<u8>)>,
+    reads_asked: i16,
+    noted_handle: i16,
+    noted_most: i16,
+}
+
+impl TextLineScript {
+    fn serve(&mut self, file: &DiskFile, line: &mut [u8], most: i16) -> i16 {
+        self.noted_handle = file.handle;
+        self.noted_most = most;
+        let read_number = self.reads_asked as usize;
+        self.reads_asked += 1;
+        let Some((answer, text)) = self.lines.get(read_number) else {
+            line[0] = 0;
+            return 0;
+        };
+        line[..text.len()].copy_from_slice(text);
+        line[text.len()] = 0;
+        *answer
+    }
+
+    /// The reads asked, the handle and the most the reader was last given.
+    fn what_the_reader_was_given(&self) -> Vec<u8> {
+        [self.reads_asked, self.noted_handle, self.noted_most]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect()
+    }
 }
 
 /// Reads served in turn from a file's bytes, as `serve_reads_from` in
@@ -621,6 +662,7 @@ const CREATE_FILE_CALL: u8 = 2;
 const CLOSE_FILE_CALL: u8 = 3;
 const READ_FILE_CALL: u8 = 4;
 const WRITE_FILE_CALL: u8 = 5;
+const SEEK_FILE_CALL: u8 = 6;
 const FILE_SIZE_CALL: u8 = 7;
 
 impl NotedFileCalls {
@@ -637,7 +679,6 @@ impl NotedFileCalls {
     fn extend_with_noted(&self, bytes: &mut Vec<u8>) {
         const IS_THE_FILES_OWN_FILE: u8 = 0;
         const UNUSED: u8 = 0;
-        const OFFSET: i32 = 0;
         bytes.extend([
             self.last_call,
             IS_THE_FILES_OWN_FILE,
@@ -645,7 +686,7 @@ impl NotedFileCalls {
             UNUSED,
         ]);
         bytes.extend(self.byte_count.to_le_bytes());
-        bytes.extend(OFFSET.to_le_bytes());
+        bytes.extend(self.offset.to_le_bytes());
         bytes.extend(self.name);
         bytes.extend(self.bytes);
     }
@@ -694,8 +735,10 @@ impl FileSystem for NotingSystem {
         self.files.answer as i16
     }
 
-    fn seek_file(&mut self, _: &DiskFile, _: i32) -> i16 {
-        panic!("no routine checked here moves in a file");
+    fn seek_file(&mut self, _: &DiskFile, offset: i32) -> i16 {
+        self.files.note(SEEK_FILE_CALL);
+        self.files.offset = offset;
+        self.files.answer as i16
     }
 
     fn file_size(&mut self, _: &DiskFile) -> i32 {
@@ -703,8 +746,11 @@ impl FileSystem for NotingSystem {
         self.files.answer
     }
 
-    fn read_text_line(&mut self, _: &DiskFile, _: &mut [u8], _: i16) -> i16 {
-        unreachable!("no routine checked here reads a line of text")
+    fn read_text_line(&mut self, file: &DiskFile, line: &mut [u8], most: i16) -> i16 {
+        let script = self.files.text_lines.as_mut();
+        script
+            .expect("a routine that reads lines of text is served them")
+            .serve(file, line, most)
     }
 }
 
@@ -22292,6 +22338,194 @@ fn fancy_text_in_no_font_is_refused() {
         b"text",
         true,
     );
+}
+
+/// Matches `oracle/groups/window_system.c` and `oracle/groups/text_lines.c`.
+const FANCY_NAME_BYTES: usize = 16;
+const SCRIPTED_TEXT_LINES: usize = 6;
+const SCRIPTED_TEXT_BYTES: usize = 0x100;
+
+/// A file of text DoFancyText reads: what the system answers each call on files, the
+/// file's name, the tag looked for and the lines served with what the reader answers.
+struct FancyFileCase {
+    drawn: DrawnCase,
+    file_answer: i32,
+    name: &'static [u8],
+    tag: &'static [u8],
+    lines: ScriptedTextLines,
+}
+
+/// What the line reader answers for each line, and the line.
+type ScriptedTextLines = [(i16, &'static [u8]); SCRIPTED_TEXT_LINES];
+
+impl DrawnCaseWithMore for FancyFileCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.file_answer.to_le_bytes().to_vec();
+        for text in [self.name, self.tag] {
+            let mut field = text.to_vec();
+            field.resize(FANCY_NAME_BYTES, 0);
+            bytes.extend(field);
+        }
+        for (answer, text) in self.lines {
+            let mut field = text.to_vec();
+            field.resize(SCRIPTED_TEXT_BYTES, 0);
+            bytes.extend(answer.to_le_bytes());
+            bytes.extend(field);
+        }
+        bytes
+    }
+}
+
+/// Files that open and not; the tag on the first line and on a later one, not there, only
+/// part of a line's tag, followed by more, written without its mark, and on a line the
+/// reader fails at; pages that end at an empty line, at a failed read and at the end of
+/// the lines, with a tag line among them left out; readers that answer other than one; in
+/// two fonts, in both windows.
+#[test]
+fn do_fancy_text_matches_the_original() {
+    const NO_LINE: (i16, &[u8]) = (0, b"");
+    const SCRIPTS: [(&[u8], ScriptedTextLines); 8] = [
+        (
+            b"COLONY",
+            [
+                (1, b"@COLONY"),
+                (1, b"A colony is a {settlement} of colonists."),
+                (1, b"It grows^as they come."),
+                (1, b""),
+                (1, b"Never read"),
+                NO_LINE,
+            ],
+        ),
+        (
+            b"FORT",
+            [
+                (1, b"@COLONY"),
+                (1, b"Not this page"),
+                (1, b""),
+                (1, b"@FORT"),
+                (2, b"Walls\xf9and guns"),
+                NO_LINE,
+            ],
+        ),
+        (
+            b"MISSING",
+            [
+                (1, b"@COLONY"),
+                (1, b"A page"),
+                (1, b""),
+                (1, b"@FORT"),
+                (1, b"Another"),
+                NO_LINE,
+            ],
+        ),
+        (
+            b"FOR",
+            [
+                (1, b"@FORT"),
+                (1, b"FOR"),
+                (1, b"@FORTRESS"),
+                (1, b"@FOR "),
+                (1, b"@FO"),
+                (1, b"Still not"),
+            ],
+        ),
+        (
+            b"DOCK",
+            [
+                (-1, b"@DOCK"),
+                (1, b"Ships land here"),
+                (1, b"@NOTE left out"),
+                (1, b"and unload."),
+                (0, b"read but failed"),
+                (1, b"never read"),
+            ],
+        ),
+        (
+            b"LAST",
+            [
+                (1, b"x"),
+                (1, b"y"),
+                (1, b"z"),
+                (1, b"w"),
+                (1, b"@LAST"),
+                (1, b"The page runs to the end"),
+            ],
+        ),
+        (
+            b"GONE",
+            [
+                (1, b"@OTHER"),
+                (0, b"@GONE"),
+                (1, b"unread"),
+                (1, b""),
+                NO_LINE,
+                NO_LINE,
+            ],
+        ),
+        (
+            b"",
+            [
+                (1, b"@X"),
+                (1, b"@"),
+                (1, b"The empty tag's page"),
+                (1, b""),
+                NO_LINE,
+                NO_LINE,
+            ],
+        ),
+    ];
+    const FONTS: [i16; 2] = [6, 8];
+    const FILE_ANSWERS: [i32; 2] = [1, 0];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for font in FONTS {
+            for file_answer in FILE_ANSWERS {
+                for (tag, lines) in SCRIPTS {
+                    cases.push(FancyFileCase {
+                        drawn: DrawnCase {
+                            numbers: [font, 0, 0, 0, 0, 0],
+                            ..window
+                        },
+                        file_answer,
+                        name: b"FANCY.TXT",
+                        tag,
+                        lines,
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original("DoFancyText", &cases, |case, game, system| {
+        let drawn = &case.drawn;
+        game.control_look.wrap_font = FONTS_AT[drawn.numbers[0] as usize];
+        system.files.answer = case.file_answer;
+        let lines = case
+            .lines
+            .iter()
+            .map(|(answer, text)| (*answer, text.to_vec()));
+        system.files.text_lines = Some(TextLineScript {
+            lines: lines.collect(),
+            ..TextLineScript::default()
+        });
+        do_fancy_text(
+            game,
+            system,
+            &drawn.port(),
+            case.name,
+            case.tag,
+            &drawn.frame().rect,
+        );
+        let mut answer = Vec::new();
+        system.files.extend_with_noted(&mut answer);
+        let script = system.files.text_lines.as_ref().expect("the lines served");
+        answer.extend(script.what_the_reader_was_given());
+        (NO_NUMBERS, answer)
+    });
 }
 
 /// The names of the texts the runner of draw_text_resource serves, which end with their

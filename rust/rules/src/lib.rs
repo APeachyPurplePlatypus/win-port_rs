@@ -193,6 +193,7 @@ pub mod super_window;
 pub mod system_object_copies;
 pub mod system_objects;
 pub mod system_resources;
+pub mod tagged_text;
 pub mod teaching;
 pub mod terrain;
 pub mod terrain_square;
