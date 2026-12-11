@@ -7150,6 +7150,79 @@ CHILD_WINDOW_MAKING_RUNNER(MiniWin_ctor, mini_window_object, make_mini_window,
                            __builtin_offsetof(MiniWin, menu), sizeof mini_window_object.menu,
                            write_exactly)
 
+/* EuropeWin_ctor: as ColChild_ctor_1008_e67b, for the Europe window. The answer adds,
+ * before the count of other bytes changed, the region, the three buttons and the image
+ * button as the class holds them (the image button's pictures without the pointer to
+ * their class's routines), and the picture without that pointer.
+ *
+ * EuropeWin_dtor: as ColChild_dtor_1008_e972, for the Europe window, whose controls follow
+ * the button that makes it small in the window's list in the order the object holds them,
+ * each with the id after the one before and, after that button, the handle given and the
+ * ones after it. The image button's and the window's pictures have surfaces the notes of
+ * their letting go show. The answer's number is which of the controls, counted from one,
+ * is the window's first afterwards: nought for none, one past the last for another. */
+#define EUROPE_WINDOW_BYTES 0x8aa
+#define EUROPE_WINDOW_REGION 0x77c
+#define EUROPE_WINDOW_CONTROLS 6
+#define EUROPE_PICTURE_SURFACE 0x0b0b0005
+static unsigned char europe_window_object[EUROPE_WINDOW_BYTES] __attribute__((aligned(4)));
+extern void make_europe_window(void *window) __asm__("_ZN9EuropeWinC1Ev");
+extern void unmake_europe_window(void *window) __asm__("_ZN9EuropeWinD1Ev");
+
+static void write_europe_window_parts(const void *region, int count)
+{
+    const SButton *buttons = (const SButton *)((const char *)region + sizeof(SRegion));
+    const SImageButton *image = (const SImageButton *)(buttons + 3);
+
+    (void)count;
+    write_exactly(region, sizeof(SRegion) + 3 * sizeof(SButton));
+    write_image_button(image);
+    write_picture(image + 1, sizeof(GRPort));
+}
+
+CHILD_WINDOW_MAKING_RUNNER(EuropeWin_ctor, europe_window_object, make_europe_window,
+                           EUROPE_WINDOW_REGION,
+                           EUROPE_WINDOW_BYTES - EUROPE_WINDOW_REGION,
+                           write_europe_window_parts)
+
+static void run_EuropeWin_dtor_cases(void)
+{
+    ColChild *child = (ColChild *)europe_window_object;
+    char *region = (char *)europe_window_object + EUROPE_WINDOW_REGION;
+    SButton *buttons = (SButton *)(region + sizeof(SRegion));
+    SImageButton *image = (SImageButton *)(buttons + 3);
+    GRPort *picture = (GRPort *)(image + 1);
+    DlgControl *controls[EUROPE_WINDOW_CONTROLS];
+    int number;
+    int first;
+
+    controls[0] = (DlgControl *)child->btn;
+    controls[1] = (DlgControl *)region;
+    controls[2] = (DlgControl *)&buttons[0];
+    controls[3] = (DlgControl *)&buttons[1];
+    controls[4] = (DlgControl *)&buttons[2];
+    controls[5] = (DlgControl *)image;
+    while (read_system_case()) {
+        set_child_window_to_end(child, sizeof europe_window_object);
+        for (number = 1; number < EUROPE_WINDOW_CONTROLS; number++) {
+            controls[number - 1]->next = (struct DlgControl *)controls[number];
+            controls[number]->id = given.numbers[2] + number;
+            controls[number]->hwnd = given.handle + number - 1;
+            controls[number]->win = controls[0]->win;
+        }
+        ((GRPort *)image->up)->win = (void *)RELEASED_PICTURE_SURFACE;
+        ((GRPort *)image->down)->win = (void *)PRESSED_PICTURE_SURFACE;
+        picture->win = (void *)EUROPE_PICTURE_SURFACE;
+        unmake_europe_window(europe_window_object);
+        window_object = *(DialogWin *)((GameWin *)child->gamewin)->dialog;
+        first = window_object.first_ctl == 0 ? 0 : EUROPE_WINDOW_CONTROLS + 1;
+        for (number = 0; number < EUROPE_WINDOW_CONTROLS; number++)
+            if (window_object.first_ctl == (struct DlgControl *)controls[number])
+                first = number + 1;
+        write_system_answer(first);
+    }
+}
+
 /* SetDifficulty_ctor, SetNations_ctor, Customize_ctor: making a window object that asks
  * the player to choose before a game, every byte of which held the same byte before.
  * case:   that byte
@@ -7769,6 +7842,8 @@ const struct oracle_runner window_system_runners[] = {
     { "StatWin_ctor", run_StatWin_ctor_cases },
     { "StatWin_dtor", run_StatWin_dtor_cases },
     { "Customize_ctor", run_Customize_ctor_cases },
+    { "EuropeWin_ctor", run_EuropeWin_ctor_cases },
+    { "EuropeWin_dtor", run_EuropeWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
     { "SetDifficulty_ctor", run_SetDifficulty_ctor_cases },
     { "SetDifficulty_dtor", run_SetDifficulty_dtor_cases },

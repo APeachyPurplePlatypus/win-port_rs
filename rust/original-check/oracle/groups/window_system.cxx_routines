@@ -129,6 +129,8 @@ SetNations_ctor
 SetNations_dtor
 Customize_ctor
 Customize_dtor
+EuropeWin_ctor
+EuropeWin_dtor
 SImageButton_ctor_1008_e6e9
 GameWin_ctor_1008_d8ee
 GRPort_ctor

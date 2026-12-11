@@ -5,8 +5,12 @@ use crate::child_window::OwnMessage;
 use crate::control::{Button, Control, ImageButton};
 use crate::control_chain::Controls;
 use crate::control_copies::{sbutton_ctor_1030_edda, sbutton_dtor_1030_ee2d};
-use crate::control_making::simage_button_ctor_1008_e6e9;
-use crate::control_release::simage_button_dtor_1008_e8ee;
+use crate::control_making::{
+    sbutton_ctor_1008_e799, simage_button_ctor_1008_e6e9, sregion_ctor_1008_e757,
+};
+use crate::control_release::{
+    sbutton_dtor_1008_e9d0, simage_button_dtor_1008_e8ee, sregion_dtor_1008_ea2c,
+};
 use crate::drawing::Port;
 use crate::event_table::EventTable;
 use crate::far_pointer::FarPointer;
@@ -312,4 +316,67 @@ pub fn customize_dtor(
     cancel_control: FarPointer,
 ) {
     end_choice_window(host, controls, window, accept_control, cancel_control);
+}
+
+/// The parts of the Europe window's object: a child window's, its buttons that recruit,
+/// train and purchase, its image button, and its picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EuropeWindowParts {
+    pub child: ChildWindowParts,
+    pub recruit_button: Button,
+    pub train_button: Button,
+    pub purchase_button: Button,
+    pub image_button: ImageButton,
+    pub picture: Port,
+}
+
+/// One of each control of the Europe window's object, in the order the object holds them:
+/// the controls themselves while they are made, where they are while they are let go of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EuropeWindowControls<Each> {
+    pub minimize: Each,
+    pub region: Each,
+    pub recruit: Each,
+    pub train: Each,
+    pub purchase: Each,
+    pub image: Each,
+}
+
+/// The original's `EuropeWin_ctor`: a child window object for Europe, its controls made in
+/// the order the object holds them.
+pub fn europe_win_ctor(
+    window: &mut EuropeWindowParts,
+    controls: &mut EuropeWindowControls<Control>,
+) {
+    col_child_ctor_1008_e67b(&mut window.child, &mut controls.minimize);
+    sregion_ctor_1008_e757(&mut controls.region);
+    sbutton_ctor_1008_e799(&mut controls.recruit, &mut window.recruit_button);
+    sbutton_ctor_1008_e799(&mut controls.train, &mut window.train_button);
+    sbutton_ctor_1008_e799(&mut controls.purchase, &mut window.purchase_button);
+    simage_button_ctor_1008_e6e9(&mut controls.image, &mut window.image_button);
+    grport_ctor(&mut window.picture);
+}
+
+/// The original's `EuropeWin_dtor`: lets go of the picture and the controls in the opposite
+/// order to their making, then of the child window.
+pub fn europe_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut EuropeWindowParts,
+    addresses: &EuropeWindowControls<FarPointer>,
+) {
+    host.dispose_port(&mut window.picture);
+    let dialog = &mut window.child.window.dialog;
+    simage_button_dtor_1008_e8ee(
+        host,
+        controls,
+        dialog,
+        addresses.image,
+        &mut window.image_button,
+    );
+    sbutton_dtor_1008_e9d0(host, controls, dialog, addresses.purchase);
+    sbutton_dtor_1008_e9d0(host, controls, dialog, addresses.train);
+    sbutton_dtor_1008_e9d0(host, controls, dialog, addresses.recruit);
+    sregion_dtor_1008_ea2c(host, controls, dialog, addresses.region);
+    col_child_dtor_1008_e972(host, controls, &mut window.child, addresses.minimize);
 }

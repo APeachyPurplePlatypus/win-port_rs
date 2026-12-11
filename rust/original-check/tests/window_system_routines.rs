@@ -150,7 +150,10 @@ use colonization_rules::window_placement::{
 use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
-use original_check::controls::{button_bytes, filled_button, filled_control, image_button_bytes};
+use original_check::controls::{
+    button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
+    image_button_bytes,
+};
 use original_check::drawing_ports::{filled_port, port_bytes};
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -1324,15 +1327,10 @@ fn end_game_window(
     nothing()
 }
 
-/// Lets go of a child window whose game window the objects hold, and whose button that makes
-/// it small has the first number given as its handle, is in the window when the second
-/// number given is not nought, and has the third number given as its id.
-fn end_child_window(
-    system: &mut NotingSystem,
-    objects: &mut Objects,
-    given: &Given,
-    end: impl FnOnce(&mut NotingSystem, &mut Controls, &mut ChildWindowParts, FarPointer),
-) -> Outcome {
+/// A child window to let go of, whose game window the objects hold, and whose button that
+/// makes it small has the first number given as its handle, is in the window when the
+/// second number given is not nought, and has the third number given as its id.
+fn child_window_to_end(objects: &Objects, given: &Given) -> (ChildWindowParts, Controls) {
     let button_address = FarPointer(MINIMIZE_BUTTON_ADDRESS);
     let mut window = ChildWindowParts {
         window: game_window_of(objects),
@@ -1357,11 +1355,92 @@ fn end_child_window(
             ..Control::default()
         },
     );
+    (window, controls)
+}
+
+/// Lets go of the child window [`child_window_to_end`] makes, answering whether its button
+/// that makes it small is still its first control.
+fn end_child_window(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    given: &Given,
+    end: impl FnOnce(&mut NotingSystem, &mut Controls, &mut ChildWindowParts, FarPointer),
+) -> Outcome {
+    let button_address = FarPointer(MINIMIZE_BUTTON_ADDRESS);
+    let (mut window, mut controls) = child_window_to_end(objects, given);
     end(system, &mut controls, &mut window, button_address);
     keep_game_window(objects, &window.window);
     number(i16::from(
         window.window.dialog.first_control == button_address,
     ))
+}
+
+/// Where the Europe window's controls are, in the order the object holds them.
+const EUROPE_WINDOW_CONTROLS: EuropeWindowControls<FarPointer> = EuropeWindowControls {
+    minimize: FarPointer(MINIMIZE_BUTTON_ADDRESS),
+    region: FarPointer(0x1060_4100),
+    recruit: FarPointer(0x1060_4200),
+    train: FarPointer(0x1060_4300),
+    purchase: FarPointer(0x1060_4400),
+    image: FarPointer(0x1060_4500),
+};
+/// Matches `oracle/groups/window_system.c`: the surface of the Europe window's picture.
+const EUROPE_PICTURE_SURFACE: u32 = 0x0b0b_0005;
+
+/// Lets go of a Europe window whose child window is [`child_window_to_end`]'s, and whose
+/// other controls follow the button that makes it small in the window's list, each with
+/// the id after the one before and, after that button, the objects' handle and the ones
+/// after it. Answers which control, counted from one, is the window's first afterwards:
+/// nought for none, one past the last for another.
+fn end_europe_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let addresses = EUROPE_WINDOW_CONTROLS;
+    let order = [
+        addresses.minimize,
+        addresses.region,
+        addresses.recruit,
+        addresses.train,
+        addresses.purchase,
+        addresses.image,
+    ];
+    let (child, mut controls) = child_window_to_end(objects, given);
+    let minimize = *controls
+        .get(addresses.minimize)
+        .expect("the button that makes it small");
+    let followers = (1i16..).take(order.len() - 1).map(|number| Control {
+        id: given.numbers[2].wrapping_add(number),
+        window: minimize.window,
+        system_window: objects.button.system_window.wrapping_add(number - 1),
+        ..Control::default()
+    });
+    let mut chain: Vec<Control> = std::iter::once(minimize).chain(followers).collect();
+    for (control, next) in chain.iter_mut().zip(&order[1..]) {
+        control.next = *next;
+    }
+    for (address, control) in order.iter().zip(chain) {
+        controls.keep_at(*address, control);
+    }
+    let mut window = EuropeWindowParts {
+        child,
+        recruit_button: Button::default(),
+        train_button: Button::default(),
+        purchase_button: Button::default(),
+        image_button: image_button_to_end(),
+        picture: Port {
+            window: WindowRef(EUROPE_PICTURE_SURFACE),
+            ..Port::default()
+        },
+    };
+    europe_win_dtor(system, &mut controls, &mut window, &addresses);
+    keep_game_window(objects, &window.child.window);
+    let first_control = window.child.window.dialog.first_control;
+    let others = order.len() as i16 + 1;
+    number(
+        match order.iter().position(|address| *address == first_control) {
+            Some(index) => index as i16 + 1,
+            None if first_control == FarPointer::NONE => 0,
+            None => others,
+        },
+    )
 }
 
 /// Where the buttons that accept and cancel a choice are.
@@ -9478,7 +9557,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 276] = [
+const THUNKS: [(&str, Thunk); 277] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9864,6 +9943,7 @@ const THUNKS: [(&str, Thunk); 276] = [
     ("Customize_dtor", |system, objects, given| {
         end_choice_window(system, objects, given, customize_dtor)
     }),
+    ("EuropeWin_dtor", end_europe_window),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {
@@ -14659,7 +14739,6 @@ fn each_maker_of_a_game_window_object_matches_the_original() {
 
 /// A child window object every byte of which is `byte`, and its button that makes it small.
 fn child_window_of_all_bytes(byte: u8) -> (ChildWindowParts, Control) {
-    let long = u32::from_le_bytes([byte; 4]);
     let window = ChildWindowParts {
         window: game_window_of_all_bytes(byte),
         frame: ChildWindow::default(),
@@ -14668,14 +14747,7 @@ fn child_window_of_all_bytes(byte: u8) -> (ChildWindowParts, Control) {
             kind: byte,
             ..OwnMessage::BLANK
         },
-        minimize_button: ImageButton {
-            on_click: Handler(long),
-            on_right_click: Handler(long),
-            released_face: filled_port(byte),
-            pressed_face: filled_port(byte),
-            colors: FarPointer(long),
-            remakes_faces: true,
-        },
+        minimize_button: filled_image_button(byte),
     };
     (window, filled_control(byte))
 }
@@ -14751,6 +14823,50 @@ fn each_maker_of_a_choice_window_matches_the_original() {
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Every byte of the object the same before, as for a child window object.
+#[test]
+fn europe_win_ctor_matches_the_original() {
+    // Where a region's five routines are, which its making leaves alone.
+    const REGION_ROUTINE_BYTES: usize = 20;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (child, minimize) = child_window_of_all_bytes(byte);
+        let mut controls = EuropeWindowControls {
+            minimize,
+            region: filled_control(byte),
+            recruit: filled_control(byte),
+            train: filled_control(byte),
+            purchase: filled_control(byte),
+            image: filled_control(byte),
+        };
+        let mut window = EuropeWindowParts {
+            child,
+            recruit_button: filled_button(byte),
+            train_button: filled_button(byte),
+            purchase_button: filled_button(byte),
+            image_button: filled_image_button(byte),
+            picture: filled_port(byte),
+        };
+        europe_win_ctor(&mut window, &mut controls);
+        ported_results.extend(child_window_bytes(&window.child, &controls.minimize, byte));
+        ported_results.extend(control_bytes(&controls.region));
+        ported_results.extend([byte; REGION_ROUTINE_BYTES]);
+        ported_results.extend(button_bytes(&controls.recruit, &window.recruit_button));
+        ported_results.extend(button_bytes(&controls.train, &window.train_button));
+        ported_results.extend(button_bytes(&controls.purchase, &window.purchase_button));
+        ported_results.extend(image_button_bytes(
+            &controls.image,
+            &window.image_button,
+            byte,
+        ));
+        ported_results.extend(port_bytes(&window.picture));
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("EuropeWin_ctor", &oracle_input, &ported_results);
 }
 
 /// Every byte of the object the same before, as for a child window object.
