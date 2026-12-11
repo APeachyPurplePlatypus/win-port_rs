@@ -541,3 +541,34 @@ pub fn cdcontrol_win_dtor(
     }
     col_child_dtor_1048_eb4a(host, controls, &mut window.child, addresses.minimize);
 }
+
+/// The parts of a report window's object: a child window's and its image button that closes
+/// the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportWindowParts {
+    pub child: ChildWindowParts,
+    pub close_button: ImageButton,
+}
+
+/// The original's `ReportWin_ctor`: a child window object for a report.
+pub fn report_win_ctor(
+    window: &mut ReportWindowParts,
+    minimize_control: &mut Control,
+    close_control: &mut Control,
+) {
+    col_child_ctor_1008_e67b(&mut window.child, minimize_control);
+    simage_button_ctor_1008_e6e9(close_control, &mut window.close_button);
+}
+
+/// The game's sink for warnings: an object of one word that nothing reads or writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogWindow {
+    pub unused: i16,
+}
+
+/// The original's `LogWindow_ctor`: makes the sink for warnings, ignoring the name it is
+/// given.
+pub fn log_window_ctor(_log: &mut LogWindow, _name: FarPointer) {}
+
+/// The original's `LogWindow_dtor`: lets go of the sink for warnings, which holds nothing.
+pub fn log_window_dtor(_log: &mut LogWindow) {}

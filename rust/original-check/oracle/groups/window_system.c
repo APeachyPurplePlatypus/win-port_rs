@@ -7383,6 +7383,47 @@ static void run_CDControlWin_dtor_cases(void)
     }
 }
 
+/* ReportWin_ctor: as ColChild_ctor_1008_e67b, for a report window. The answer adds, before
+ * the count of other bytes changed, its image button, each picture without the pointer to
+ * its class's routines. */
+#define REPORT_WINDOW_BYTES 0x8b8
+#define REPORT_WINDOW_CLOSE_BUTTON 0x77c
+static unsigned char report_window_object[REPORT_WINDOW_BYTES] __attribute__((aligned(4)));
+extern void make_report_window(void *window) __asm__("_ZN9ReportWinC1Ev");
+
+static void write_report_window_parts(const void *close_button, int count)
+{
+    (void)count;
+    write_image_button((const SImageButton *)close_button);
+}
+
+CHILD_WINDOW_MAKING_RUNNER(ReportWin_ctor, report_window_object, make_report_window,
+                           REPORT_WINDOW_CLOSE_BUTTON, sizeof(SImageButton),
+                           write_report_window_parts)
+
+/* LogWindow_ctor, LogWindow_dtor: making and letting go of the sink for warnings, every
+ * byte of which held the same byte before.
+ * case:   that byte
+ * answer: the object's bytes */
+extern void make_log_window(void *log, char *name) __asm__("_ZN9LogWindowC1EPc");
+extern void unmake_log_window(void *log) __asm__("_ZN9LogWindowD1Ev");
+static char log_window_name[] = "log";
+static void make_named_log_window(void *log) { make_log_window(log, log_window_name); }
+#define LOG_WINDOW_RUNNER(routine, run) \
+    static void run_##routine##_cases(void) \
+    { \
+        unsigned char before; \
+        short log; \
+\
+        while (read_exactly(&before, 1)) { \
+            __builtin_memset(&log, before, sizeof log); \
+            run(&log); \
+            write_exactly(&log, sizeof log); \
+        } \
+    }
+LOG_WINDOW_RUNNER(LogWindow_ctor, make_named_log_window)
+LOG_WINDOW_RUNNER(LogWindow_dtor, unmake_log_window)
+
 /* SetDifficulty_ctor, SetNations_ctor, Customize_ctor: making a window object that asks
  * the player to choose before a game, every byte of which held the same byte before.
  * case:   that byte
@@ -8008,6 +8049,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_dtor", run_ColonyWin_dtor_cases },
     { "CDControlWin_ctor", run_CDControlWin_ctor_cases },
     { "CDControlWin_dtor", run_CDControlWin_dtor_cases },
+    { "LogWindow_ctor", run_LogWindow_ctor_cases },
+    { "LogWindow_dtor", run_LogWindow_dtor_cases },
+    { "ReportWin_ctor", run_ReportWin_ctor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
     { "SetDifficulty_ctor", run_SetDifficulty_ctor_cases },
     { "SetDifficulty_dtor", run_SetDifficulty_dtor_cases },

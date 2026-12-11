@@ -15062,6 +15062,56 @@ fn cdcontrol_win_ctor_matches_the_original() {
 
 /// Every byte of the object the same before, as for a child window object.
 #[test]
+fn report_win_ctor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (child, mut minimize_control) = child_window_of_all_bytes(byte);
+        let mut close_control = filled_control(byte);
+        let mut window = ReportWindowParts {
+            child,
+            close_button: filled_image_button(byte),
+        };
+        report_win_ctor(&mut window, &mut minimize_control, &mut close_control);
+        ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));
+        ported_results.extend(image_button_bytes(
+            &close_control,
+            &window.close_button,
+            byte,
+        ));
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("ReportWin_ctor", &oracle_input, &ported_results);
+}
+
+type RunOnLogWindow = fn(&mut LogWindow);
+
+/// Every byte of the object the same before.
+#[test]
+fn the_log_window_is_made_and_let_go_of_as_in_the_original() {
+    const NAME: FarPointer = FarPointer(0x1068_2ac0);
+    let routines: [(&str, RunOnLogWindow); 2] = [
+        ("LogWindow_ctor", |log| log_window_ctor(log, NAME)),
+        ("LogWindow_dtor", log_window_dtor),
+    ];
+    for (routine, run) in routines {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for byte in BYTES_BEFORE_MAKING {
+            oracle_input.push(byte);
+            let mut log = LogWindow {
+                unused: i16::from_le_bytes([byte; 2]),
+            };
+            run(&mut log);
+            ported_results.extend(log.unused.to_le_bytes());
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// Every byte of the object the same before, as for a child window object.
+#[test]
 fn stat_win_ctor_matches_the_original() {
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
