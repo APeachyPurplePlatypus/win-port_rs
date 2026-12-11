@@ -10941,6 +10941,95 @@ static void run_PediaWin_DoBuildingsArticle_cases(void)
     run_drawn_cases(draw_PediaWin_DoBuildingsArticle);
 }
 
+/* PediaWin_DoTerrainArticle
+ * Terrain t is named by stored text t and moves at a cost of t + 1, and defends by t % 4;
+ * each job of numbers[3]'s bits yields the job's number and two more on every terrain, and
+ * every terrain has the bonus resource numbers[4]. Jobs and misc words are named as for
+ * PediaWin_DoJobArticle and number_the_misc_words, resource r by stored text 30 + r and the
+ * forest by stored text 50. Ground g is the picture 0x300 + g, the other terrain pictures
+ * 0x400 and up, and the forest pattern's square i takes picture i * 5 % 16 of its kind. The
+ * window's port is numbers[5] high. The encyclopedia's words and the terrains' articles of
+ * TERRAIN_TEXTS are served by name.
+ * numbers: how many entries are listed, the place of the one chosen (-1 for none), the first
+ *          entry's terrain, the jobs the terrains yield to, the terrains' bonus resource, the
+ *          port's height. */
+#define TERRAIN_TEXTS                                                                          \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "TERRAIN0\0Tundra\0"                                                                       \
+    "TERRAIN1\0{Desert} sands\0"                                                               \
+    "TERRAIN3\0Three\0"                                                                        \
+    "TERRAIN8\0Boreal^forest\0"                                                                \
+    "TERRAIN9\0\0"                                                                             \
+    "TERRAIN15\0Fifteen\0"                                                                     \
+    "TERRAIN16\0Sixteen\0"                                                                     \
+    "TERRAIN17\0Seventeen\0"                                                                   \
+    "TERRAIN23\0Twenty three\0"                                                                \
+    "TERRAIN24\0Arctic\0"                                                                      \
+    "TERRAIN25\0Ocean\0"                                                                       \
+    "TERRAIN26\0Sea lane\0"                                                                    \
+    "TERRAIN27\0Mountains\0"                                                                   \
+    "TERRAIN28\0Hills\0"                                                                       \
+    "\0"
+#define TERRAIN_GROUP 2
+#define TERRAINS 29
+#define TERRAIN_BASES 0x1b
+#define TERRAIN_PICTURES 0xbe
+#define TERRAIN_JOBS 9
+#define RESOURCE_NAMES 14
+#define FEATURE_FOREST 0
+extern void PediaWin_DoTerrainArticle(PediaWin *o);
+extern int g_terrain_bonus[];
+
+static void draw_PediaWin_DoTerrainArticle(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int number;
+    int job;
+
+    for (number = 0; number < SPECIALTIES; number++)
+        g_spec_recs[number].name = (i16)number;
+    number_the_misc_words();
+    for (number = 0; number < TERRAINS; number++) {
+        __builtin_memset(&g_terrain_rows[number], 0, sizeof g_terrain_rows[number]);
+        g_terrain_rows[number].name = (unsigned short)number;
+        g_terrain_rows[number].movement = (unsigned char)(number + 1);
+        g_terrain_rows[number].defence = (unsigned char)(number % 4);
+        for (job = 0; job < TERRAIN_JOBS; job++)
+            if (drawn.numbers[3] >> job & 1)
+                ((unsigned char *)g_terrain_rows[number].yield)[job] = (unsigned char)(job + 2);
+        g_terrain_bonus[number] = drawn.numbers[4];
+    }
+    for (number = 0; number < RESOURCE_NAMES; number++)
+        g_resource_name[number] = (i16)(30 + number);
+    g_feature_words[FEATURE_FOREST] = 50;
+    for (number = 0; number < TERRAIN_BASES; number++) {
+        __builtin_memset(&g_art_base[number], 0, sizeof g_art_base[number]);
+        g_art_base[number].bounds.left = 0x300 + number;
+    }
+    for (number = 0; number < TERRAIN_PICTURES; number++) {
+        __builtin_memset(&g_terrain_sprites[number], 0, sizeof g_terrain_sprites[number]);
+        g_terrain_sprites[number].bounds.left = 0x400 + number;
+    }
+    for (number = 0; number < 9; number++)
+        g_forest_pattern.b[number] = (unsigned char)(number * 5 % 16);
+    ((GRPort *)drawn_window)->h = drawn.numbers[5];
+    construct_index_list(list);
+    for (number = 0; number < drawn.numbers[0]; number++)
+        PediaWin_AddString(window, 0, TERRAIN_GROUP, drawn.numbers[2] + number);
+    window->sel = drawn.numbers[1];
+    serve_named_texts(TERRAIN_TEXTS);
+    PediaWin_DoTerrainArticle(window);
+    serve_named_texts(0);
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_DoTerrainArticle_cases(void)
+{
+    run_drawn_cases(draw_PediaWin_DoTerrainArticle);
+}
+
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
  * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
@@ -12102,6 +12191,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_DoCargoArticle", run_PediaWin_DoCargoArticle_cases },
     { "PediaWin_DoFathersArticle", run_PediaWin_DoFathersArticle_cases },
     { "PediaWin_DoJobArticle", run_PediaWin_DoJobArticle_cases },
+    { "PediaWin_DoTerrainArticle", run_PediaWin_DoTerrainArticle_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
     { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },

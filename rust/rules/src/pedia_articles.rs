@@ -6,8 +6,8 @@ use crate::colonist::{self, Specialty};
 use crate::colony_facts::{building_of_job, job_of_building};
 use crate::control_look::{set_wrap_font, HEADING_FONT_AT, INFO_LARGE_FONT_AT, NUMBER_FONT_AT};
 use crate::drawing::{
-    font_height_1060_695e, port_width_1060_6886, sprite_height_1060_69bc, sprite_width_1060_60c4,
-    Font, Port, Sprite,
+    font_height_1060_695e, port_height_1060_699d, port_width_1060_6886, sprite_height_1060_69bc,
+    sprite_width_1060_60c4, Font, Port, Sprite,
 };
 use crate::drawn_goods::pedia_win_cargo_line;
 use crate::fancy_text::draw_text_resource;
@@ -17,9 +17,12 @@ use crate::game::{Game, GOODS_NAME_WORD_COUNT};
 use crate::host::{Drawing, Resources, WindowSystem};
 use crate::pedia_entries::{pedia_win_current_entry, PediaEntries};
 use crate::record::{field_position, table_byte, table_i16};
+use crate::resources::resource_bonus;
 use crate::screen_area::{Point, Rect};
+use crate::terrain::{self, TerrainFacts};
 use crate::text::{
-    append_text, close_string, colon_string, open_string, say_number, say_string, terminated_text,
+    append_text, close_string, colon_string, open_string, percent_string, plus_string, say_number,
+    say_string, space_string, spacer, terminated_text, times_string,
 };
 use crate::text_reader::text_search;
 use crate::window_object::ChildWindow;
@@ -40,6 +43,7 @@ const PEDIA_WORDS: &[u8] = b"PEDIA";
 const CARGO_LINE: i16 = 0;
 const JOBS_LINE: i16 = 3;
 const BUILDINGS_LINE: i16 = 4;
+const TERRAIN_LINE: i16 = 2;
 const FOUNDING_FATHER_LINE: i16 = 5;
 
 const FATHER_GAP_ABOVE_THE_ARTICLE: i16 = 12;
@@ -123,6 +127,86 @@ const BUILDING_ARTICLE_PREFIX: &[u8] = b"BUILDING";
 /// The jobs worked in a building whose expert its article does not show.
 const JOBS_NOT_SHOWN_IN_BUILDINGS: [i16; 2] = [18, 21];
 const MISC_PREREQUISITE: usize = 188;
+
+const TERRAIN_NAME_BYTES: usize = 0x28;
+const FIRST_FOREST: i16 = 8;
+/// The forests from this one on are named without the word for forest after them.
+const FIRST_UNNAMED_FOREST: i16 = 0x10;
+const FIRST_UNFORESTED_PAST_FORESTS: i16 = 0x18;
+/// The kind of terrain whose forest is a ground picture of its own, drawn in place of a
+/// forest over the ground, and that ground.
+const KIND_WITH_FOREST_GROUND: i16 = 1;
+const FOREST_GROUND: i16 = 0x11;
+const ARCTIC: i16 = 24;
+const OCEAN: i16 = 25;
+const SEA_LANE: i16 = 26;
+const MOUNTAINS: i16 = 27;
+const HILLS: i16 = 28;
+const HILLS_GROUND: i16 = 3;
+/// The kinds of terrain below this share a ground with the one eight below or above them.
+const KIND_WITHIN_BAND: i16 = 7;
+const FEATURE_FOREST: usize = 0;
+const NO_BONUS: i16 = -1;
+
+/// The terrain's picture: a box of three squares by three, framed, from the left.
+const PICTURE_BOX_LEFT: i16 = 7;
+const PICTURE_BOX_SIZE: i16 = 0x63;
+const PICTURE_BOX_FRAME_REACH: i16 = 3;
+const PICTURE_BOX_FRAME_DEPTH: i16 = 3;
+const PICTURE_BOX_FRAME_LIGHT: i16 = 7;
+const PICTURE_BOX_FRAME_DARK: i16 = 0xf8;
+const PICTURE_SQUARES_ACROSS: i16 = 3;
+const PICTURE_SQUARE_SIZE: i16 = 0x20;
+const PICTURE_SQUARES_INSET: i16 = 2;
+const MIDDLE_SQUARE: i16 = 1;
+const LAST_SQUARE: i16 = 2;
+
+const FOREST_SPRITES: i16 = 65;
+const HILL_SPRITES: i16 = 49;
+const MOUNTAIN_SPRITES: i16 = 33;
+const BONUS_SPRITES: i16 = 90;
+/// What a terrain without forest, hills or water has drawn on its bottom middle square.
+const BOTTOM_MIDDLE_PICTURE: i16 = 150;
+/// What land has drawn on the lower two squares of its left edge, and on the upper two of
+/// its right edge, two pictures to a square.
+const LEFT_EDGE_PICTURES: [i16; 2] = [23, 27];
+const RIGHT_EDGE_PICTURES: [[i16; 2]; 2] = [[83, 86], [82, 85]];
+
+/// The yields beside the picture: a line for each job the terrain yields something to.
+const YIELDS_LEFT: i16 = PICTURE_BOX_LEFT + 0x82;
+const YIELD_LINE_HEIGHT: i16 = 0x21;
+const YIELD_TEXT_LOWERED: i16 = 0xc;
+const BONUS_PICTURE_RAISED: i16 = 4;
+const TERRAIN_JOBS: i16 = 9;
+const FARMER: i16 = 0;
+const FUR_TRAPPER: i16 = 4;
+const LUMBERJACK: i16 = 5;
+/// The last job whose yield plowing raises; those below the fisherman are raised by a
+/// road, and the fisherman by the coast.
+const LAST_PLOWED_JOB: i16 = 3;
+const GAP_BEFORE_A_BONUS: i16 = 1;
+const GAP_BEFORE_A_NOTE: i16 = 4;
+const EXPERT_ADDS: i16 = 3;
+const DOUBLED: i16 = 2;
+/// How much more the jobs whose yield the original shows one up yield, or the lumberjack
+/// twice as much.
+const SHOWN_ONE_MORE: i16 = 1;
+const PRIME_RESOURCE: i16 = 4;
+const DEFENCE_PERCENT_PER_POINT: i16 = 0x19;
+const SLASH: &[u8] = b"/";
+const MISC_EXPERT: usize = 4;
+const MISC_PLOW: usize = 183;
+const MISC_RIVER: usize = 184;
+const MISC_COAST: usize = 185;
+const MISC_MOVE_COST: usize = 186;
+const MISC_DEFENSE_OR_AMBUSH_BONUS: usize = 187;
+const MISC_PRIME: usize = 200;
+const MISC_ROAD: usize = 31;
+/// How far above the middle of the window the terrain's article starts.
+const TERRAIN_ARTICLE_ABOVE_THE_MIDDLE: i16 = 0x14;
+const TERRAIN_ARTICLE_MARGIN_BELOW: i16 = 5;
+/// The name of each terrain's article is this and the terrain's number.
+const TERRAIN_ARTICLE_PREFIX: &[u8] = b"TERRAIN";
 
 const FOOD: i16 = 0;
 const ORE: i16 = 6;
@@ -598,6 +682,463 @@ fn lesser_building(game: &Game, building: i16, routine: &str) -> i16 {
     i16::from(table_byte(&game.buildings, position, routine) as i8)
 }
 
+/// The original's `PediaWin_DoTerrainArticle`: for the chosen entry, a kind of terrain,
+/// writes the terrain's name and what the encyclopedia's words call terrain, in
+/// parentheses, from the middle of the window's top; below it a framed picture of the
+/// terrain, three squares by three, with what the terrain yields to each job beside it,
+/// and what moving onto it costs and how it helps defence; and the terrain's article from
+/// a little above the window's middle. Nothing is written where no entry is chosen.
+///
+/// Panics for a terrain past the table of terrains or below nought, for a picture the
+/// tables do not hold, and for a line that does not fit the bytes the original writes it
+/// in.
+pub fn pedia_win_do_terrain_article(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + Resources),
+    port: &Port,
+    frame: &ChildWindow,
+    entries: &mut PediaEntries,
+) {
+    let page = Page {
+        port,
+        frame,
+        routine: "PediaWin_DoTerrainArticle",
+    };
+    let (numerator, denominator) = FULL_SIZE;
+    host.set_sprite_scale(numerator, denominator);
+    let Some(chosen) = pedia_win_current_entry(entries) else {
+        return;
+    };
+    let terrain = entries.entry(chosen).index;
+    let name = terrain_name(game, terrain, page.routine);
+    let heading_bottom =
+        write_heading_text(game, host, &page, page.terminated(&name), TERRAIN_LINE);
+    let look = TerrainLook::of(game, terrain, page.routine);
+    draw_terrain_picture(game, host, &page, &look, heading_bottom);
+    write_yields(game, host, &page, terrain, look.bonus, heading_bottom);
+    let article = Article {
+        name_prefix: TERRAIN_ARTICLE_PREFIX,
+        number: terrain,
+        top: (port_height_1060_699d(port) / 2).wrapping_sub(TERRAIN_ARTICLE_ABOVE_THE_MIDDLE),
+        margin_below: TERRAIN_ARTICLE_MARGIN_BELOW,
+        font: NUMBER_FONT_AT,
+    };
+    write_article(game, host, &page, &article);
+    host.set_sprite_scale(numerator, denominator);
+}
+
+/// The terrain's name, with the word for forest after it for a forest.
+fn terrain_name(game: &Game, terrain: i16, routine: &str) -> [u8; TERRAIN_NAME_BYTES] {
+    let mut name = [0u8; TERRAIN_NAME_BYTES];
+    say_string(
+        &mut name,
+        &game.text_pool,
+        terrain_fact_word(game, terrain, routine),
+    );
+    if is_named_as_forest(terrain) {
+        space_string(&mut name);
+        say_string(
+            &mut name,
+            &game.text_pool,
+            game.feature_words[FEATURE_FOREST],
+        );
+    }
+    name
+}
+
+/// The forests numbered from 8, whose name the encyclopedia follows with the word for
+/// forest.
+fn is_named_as_forest(terrain: i16) -> bool {
+    (FIRST_FOREST..FIRST_UNNAMED_FOREST).contains(&terrain)
+}
+
+fn is_forest(terrain: i16) -> bool {
+    (FIRST_FOREST..FIRST_UNFORESTED_PAST_FORESTS).contains(&terrain)
+}
+
+/// What the terrain's picture is made of.
+struct TerrainLook {
+    terrain: i16,
+    ground: i16,
+    is_hilly: bool,
+    is_water: bool,
+    is_arctic: bool,
+    /// Whether a forest is drawn over the ground.
+    has_forest_drawn: bool,
+    /// Whether the terrain has no forest, hills, water or ice, and so has woods drawn in
+    /// its corners.
+    is_plain: bool,
+    bonus: i16,
+}
+
+impl TerrainLook {
+    fn of(game: &Game, terrain: i16, routine: &str) -> TerrainLook {
+        let is_hilly = terrain == MOUNTAINS || terrain == HILLS;
+        let is_water = terrain == OCEAN || terrain == SEA_LANE;
+        let is_arctic = terrain == ARCTIC;
+        let is_forest = is_forest(terrain);
+        let band_ground = if is_hilly {
+            HILLS_GROUND
+        } else if terrain >= FIRST_UNFORESTED_PAST_FORESTS {
+            terrain
+        } else {
+            terrain & KIND_WITHIN_BAND
+        };
+        let has_its_own_ground = is_forest && band_ground == KIND_WITH_FOREST_GROUND;
+        let bonus = match usize::try_from(terrain)
+            .ok()
+            .and_then(|kind| game.terrain_bonuses.get(kind))
+        {
+            Some(&bonus) => bonus,
+            None => panic!("{routine} reads the bonus of terrain {terrain}"),
+        };
+        TerrainLook {
+            terrain,
+            ground: if has_its_own_ground {
+                FOREST_GROUND
+            } else {
+                band_ground
+            },
+            is_hilly,
+            is_water,
+            is_arctic,
+            has_forest_drawn: is_forest && !has_its_own_ground,
+            is_plain: !is_hilly && !is_water && !is_forest && !is_arctic,
+            bonus,
+        }
+    }
+
+    /// The pictures drawn on one square of the terrain's picture, in the order drawn.
+    fn pictures_on(&self, game: &Game, row: i16, column: i16) -> Vec<TerrainPicture> {
+        let pattern =
+            i16::from(game.forest_pattern[(row * PICTURE_SQUARES_ACROSS + column) as usize]);
+        let mut pictures = vec![TerrainPicture::Ground(self.ground)];
+        if self.has_forest_drawn {
+            pictures.push(TerrainPicture::Over(FOREST_SPRITES.wrapping_add(pattern)));
+        }
+        if self.terrain == HILLS {
+            pictures.push(TerrainPicture::Over(HILL_SPRITES.wrapping_add(pattern)));
+        }
+        if self.terrain == MOUNTAINS {
+            pictures.push(TerrainPicture::Over(MOUNTAIN_SPRITES.wrapping_add(pattern)));
+        }
+        if self.is_plain {
+            if column != MIDDLE_SQUARE && row != MIDDLE_SQUARE {
+                pictures.push(if self.terrain == KIND_WITH_FOREST_GROUND {
+                    TerrainPicture::Ground(FOREST_GROUND)
+                } else {
+                    TerrainPicture::Over(FOREST_SPRITES)
+                });
+            }
+            if column == MIDDLE_SQUARE && row == LAST_SQUARE {
+                pictures.push(TerrainPicture::Over(BOTTOM_MIDDLE_PICTURE));
+            }
+        }
+        let has_left_edge = !self.is_hilly && !self.is_water && !self.is_arctic;
+        if has_left_edge && column == 0 && row != 0 {
+            pictures.push(TerrainPicture::Over(LEFT_EDGE_PICTURES[(row - 1) as usize]));
+        }
+        if !self.is_water && column == LAST_SQUARE && row != LAST_SQUARE {
+            for picture in RIGHT_EDGE_PICTURES[row as usize] {
+                pictures.push(TerrainPicture::Over(picture));
+            }
+        }
+        if column == MIDDLE_SQUARE && row == MIDDLE_SQUARE && self.bonus != NO_BONUS {
+            pictures.push(TerrainPicture::Over(BONUS_SPRITES.wrapping_add(self.bonus)));
+        }
+        pictures
+    }
+}
+
+/// One picture of a terrain's square: a ground, or a picture drawn over the ground.
+enum TerrainPicture {
+    Ground(i16),
+    Over(i16),
+}
+
+/// Draws the framed picture of the terrain, three squares by three, `top` below the
+/// frame's top.
+fn draw_terrain_picture(
+    game: &Game,
+    host: &mut impl Drawing,
+    page: &Page,
+    look: &TerrainLook,
+    top: i16,
+) {
+    let corner = page.at(PICTURE_BOX_LEFT, top);
+    let inside = Rect {
+        left: corner.x.wrapping_add(1),
+        top: corner.y.wrapping_add(1),
+        right: corner.x.wrapping_add(PICTURE_BOX_SIZE).wrapping_sub(1),
+        bottom: corner.y.wrapping_add(PICTURE_BOX_SIZE).wrapping_sub(1),
+    };
+    host.frame_info_rect(
+        page.port,
+        &inside.grown_by(PICTURE_BOX_FRAME_REACH),
+        PICTURE_BOX_FRAME_DEPTH,
+        PICTURE_BOX_FRAME_LIGHT,
+        PICTURE_BOX_FRAME_DARK,
+    );
+    for row in 0..PICTURE_SQUARES_ACROSS {
+        let square_top = (row * PICTURE_SQUARE_SIZE)
+            .wrapping_add(top)
+            .wrapping_add(PICTURE_SQUARES_INSET);
+        for column in 0..PICTURE_SQUARES_ACROSS {
+            let square_left =
+                column * PICTURE_SQUARE_SIZE + PICTURE_BOX_LEFT + PICTURE_SQUARES_INSET;
+            let place = page.at(square_left, square_top);
+            for picture in look.pictures_on(game, row, column) {
+                let sprite = match picture {
+                    TerrainPicture::Ground(ground) => {
+                        sprite_of(&game.terrain_base_sprites, ground, "grounds", page.routine)
+                    }
+                    TerrainPicture::Over(over) => sprite_of(
+                        &game.terrain_sprites,
+                        over,
+                        "terrain pictures",
+                        page.routine,
+                    ),
+                };
+                page.draw_picture(host, sprite, place);
+            }
+        }
+    }
+}
+
+fn sprite_of<'a>(sprites: &'a [Sprite], picture: i16, table: &str, routine: &str) -> &'a Sprite {
+    usize::try_from(picture)
+        .ok()
+        .and_then(|picture| sprites.get(picture))
+        .unwrap_or_else(|| panic!("{routine} draws picture {picture} of the {table}"))
+}
+
+/// Writes, `top` below the frame's top, a line for each job the terrain yields something
+/// to, then what moving onto the terrain costs and how much it adds to defence.
+fn write_yields(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    page: &Page,
+    terrain: i16,
+    bonus: i16,
+    top: i16,
+) {
+    let mut line_top = top;
+    for job in 0..TERRAIN_JOBS {
+        let yielded = terrain_fact(
+            game,
+            terrain,
+            terrain::YIELDS_OFFSET + job as usize,
+            page.routine,
+        );
+        if yielded == 0 {
+            continue;
+        }
+        write_yield_line(game, host, page, job, yielded, bonus, line_top);
+        line_top = line_top.wrapping_add(YIELD_LINE_HEIGHT);
+    }
+    let mut line = said(game, game.misc_words[MISC_MOVE_COST]);
+    colon_string(&mut line);
+    say_number(
+        &mut line,
+        terrain_fact(game, terrain, terrain::MOVEMENT_OFFSET, page.routine),
+    );
+    spacer(&mut line, GAP_BEFORE_A_NOTE);
+    say_string(
+        &mut line,
+        &game.text_pool,
+        game.misc_words[MISC_DEFENSE_OR_AMBUSH_BONUS],
+    );
+    colon_string(&mut line);
+    plus_string(&mut line);
+    let defence = terrain_fact(game, terrain, terrain::DEFENCE_OFFSET, page.routine);
+    say_number(&mut line, defence.wrapping_mul(DEFENCE_PERCENT_PER_POINT));
+    percent_string(&mut line);
+    let info_font = game.fonts.info_large;
+    let place = page.at(
+        YIELDS_LEFT.wrapping_add(PICTURE_WIDTH),
+        line_top.wrapping_add(YIELD_TEXT_LOWERED),
+    );
+    page.write_white(host, &info_font, page.terminated(&line), place);
+}
+
+/// Writes one job's line of yields: the job's expert and what the job yields, what
+/// plowing, a road or the coast and a river add, what the terrain's bonus resource adds,
+/// and what an expert adds.
+fn write_yield_line(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    page: &Page,
+    job: i16,
+    yielded: i16,
+    bonus: i16,
+    top: i16,
+) {
+    let expert = icon(game, job.wrapping_add(EXPERT_PICTURES), page.routine);
+    page.draw_picture(host, expert, page.at(YIELDS_LEFT, top));
+    let mut pen = TextPen {
+        page,
+        font: game.fonts.info_large,
+        across: YIELDS_LEFT.wrapping_add(PICTURE_WIDTH),
+        top,
+    };
+    let mut line = said(
+        game,
+        specialty_word(game, job, colonist::NAME_OFFSET, page.routine),
+    );
+    colon_string(&mut line);
+    say_number(&mut line, shown_yield(job, yielded));
+    pen.write(host, &line);
+
+    let mut line = [0u8; LINE_BYTES];
+    spacer(&mut line, GAP_BEFORE_A_NOTE);
+    let improvement = if job <= LAST_PLOWED_JOB {
+        MISC_PLOW
+    } else if job < FISHERMAN {
+        MISC_ROAD
+    } else {
+        MISC_COAST
+    };
+    say_string(&mut line, &game.text_pool, game.misc_words[improvement]);
+    append_text(&mut line, SLASH, page.routine);
+    say_string(&mut line, &game.text_pool, game.misc_words[MISC_RIVER]);
+    colon_string(&mut line);
+    plus_string(&mut line);
+    say_number(&mut line, improvement_adds(job));
+    pen.write(host, &line);
+
+    let bonus_adds = resource_bonus(bonus, job);
+    if bonus_adds != 0 {
+        write_bonus(game, host, &mut pen, job, bonus, bonus_adds);
+    }
+
+    let mut line = [0u8; LINE_BYTES];
+    spacer(&mut line, GAP_BEFORE_A_NOTE);
+    say_string(&mut line, &game.text_pool, game.misc_words[MISC_EXPERT]);
+    colon_string(&mut line);
+    if job == FARMER || job == FISHERMAN {
+        plus_string(&mut line);
+        say_number(&mut line, EXPERT_ADDS);
+    } else {
+        times_string(&mut line);
+        say_number(&mut line, DOUBLED);
+    }
+    pen.write(host, &line);
+}
+
+/// Writes what the terrain's bonus resource adds to a job: its picture, its name, and
+/// the yield it adds or that it doubles the yield.
+fn write_bonus(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    pen: &mut TextPen,
+    job: i16,
+    bonus: i16,
+    bonus_adds: i16,
+) {
+    let routine = pen.page.routine;
+    let mut line = [0u8; LINE_BYTES];
+    spacer(&mut line, GAP_BEFORE_A_BONUS);
+    pen.write(host, &line);
+    let picture = sprite_of(
+        &game.terrain_sprites,
+        BONUS_SPRITES.wrapping_add(bonus),
+        "terrain pictures",
+        routine,
+    );
+    let picture_top = pen.top.wrapping_sub(BONUS_PICTURE_RAISED);
+    pen.page
+        .draw_picture(host, picture, pen.page.at(pen.across, picture_top));
+    pen.across = pen.across.wrapping_add(PICTURE_WIDTH);
+    let name = if bonus == PRIME_RESOURCE {
+        game.misc_words[MISC_PRIME]
+    } else {
+        resource_name(game, bonus, routine)
+    };
+    let mut line = said(game, name);
+    colon_string(&mut line);
+    if bonus_adds < 0 {
+        times_string(&mut line);
+        say_number(&mut line, DOUBLED);
+    } else {
+        let adds = if job == LUMBERJACK {
+            bonus_adds.wrapping_mul(DOUBLED)
+        } else {
+            bonus_adds
+        };
+        plus_string(&mut line);
+        say_number(&mut line, adds);
+        if job == FISHERMAN || job == FARMER {
+            append_text(&mut line, SLASH, routine);
+            say_number(&mut line, adds.wrapping_mul(DOUBLED));
+        }
+    }
+    pen.write(host, &line);
+}
+
+/// What the encyclopedia shows a job yields: one more for the farmer and the fisherman,
+/// twice as much for the lumberjack.
+fn shown_yield(job: i16, yielded: i16) -> i16 {
+    match job {
+        FARMER | FISHERMAN => yielded.wrapping_add(SHOWN_ONE_MORE),
+        LUMBERJACK => yielded.wrapping_mul(DOUBLED),
+        _ => yielded,
+    }
+}
+
+/// What plowing, a road or the coast and a river add to a job's yield.
+fn improvement_adds(job: i16) -> i16 {
+    i16::from(job == LUMBERJACK) + i16::from(job == FUR_TRAPPER) + 1
+}
+
+/// Writes texts one after another along a line of yields.
+struct TextPen<'a> {
+    page: &'a Page<'a>,
+    font: Font,
+    /// How far from the frame's left the next text goes.
+    across: i16,
+    /// How far below the frame's top the line starts.
+    top: i16,
+}
+
+impl TextPen<'_> {
+    fn write(&mut self, host: &mut (impl Drawing + WindowSystem), line: &[u8]) {
+        let text = self.page.terminated(line);
+        let place = self
+            .page
+            .at(self.across, self.top.wrapping_add(YIELD_TEXT_LOWERED));
+        self.page.write_white(host, &self.font, text, place);
+        let width = msget_text_length_1060_6977(host, &self.font, text);
+        self.across = self.across.wrapping_add(width);
+    }
+}
+
+/// A byte of the terrain's facts.
+fn terrain_fact(game: &Game, terrain: i16, offset: usize, routine: &str) -> i16 {
+    i16::from(table_byte(
+        &game.terrain_facts,
+        field_position::<TerrainFacts>(terrain, offset),
+        routine,
+    ))
+}
+
+fn terrain_fact_word(game: &Game, terrain: i16, routine: &str) -> i16 {
+    table_i16(
+        &game.terrain_facts,
+        field_position::<TerrainFacts>(terrain, terrain::NAME_OFFSET),
+        routine,
+    )
+}
+
+fn resource_name(game: &Game, bonus: i16, routine: &str) -> i16 {
+    match usize::try_from(bonus)
+        .ok()
+        .and_then(|resource| game.resource_names.get(resource))
+    {
+        Some(&name) => name,
+        None => panic!("{routine} reads the name of resource {bonus}"),
+    }
+}
+
 /// Where the line of what a job makes goes before a building has placed it.
 const NOT_PLACED: i16 = -1;
 
@@ -756,9 +1297,21 @@ fn write_heading(
     name: i16,
     pedia_line: i16,
 ) -> i16 {
+    let name = said(game, name);
+    write_heading_text(game, host, page, page.terminated(&name), pedia_line)
+}
+
+/// Writes a heading as [`write_heading`] does, with `name` in place of a stored text.
+fn write_heading_text(
+    game: &mut Game,
+    host: &mut (impl Drawing + Resources),
+    page: &Page,
+    name: &[u8],
+    pedia_line: i16,
+) -> i16 {
     let mut heading = [0u8; LINE_BYTES];
     open_string(&mut heading);
-    say_string(&mut heading, &game.text_pool, name);
+    append_text(&mut heading, name, page.routine);
     colon_string(&mut heading);
     text_search(&mut game.text_reader, host, Some(PEDIA_WORDS), pedia_line);
     let kind_of_entry = page.terminated(&game.text_reader.line);
