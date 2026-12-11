@@ -264,6 +264,18 @@ pub trait Drawing {
     fn set_clip(&mut self, port: &Port, area: &Rect);
     /// Lets what is drawn on a drawing port reach all of it again.
     fn reset_clip(&mut self, port: &Port);
+    /// Shows on a window, from the middle of an area outwards and `step` pixels a side at a
+    /// time, the area of the surface `uncovered` in place of the surface `covering`, whose
+    /// two halves are pushed aside. The area is placed on the window at `offset`.
+    fn open_curtain(
+        &mut self,
+        covering: WindowRef,
+        uncovered: WindowRef,
+        window: WindowRef,
+        area: &Rect,
+        offset: (i16, i16),
+        step: i16,
+    );
     /// Draws pictures from now on at `numerator` parts in `denominator` of their size.
     fn set_sprite_scale(&mut self, numerator: i16, denominator: i16);
     /// Lets go of the surface a drawing port has and makes the port anew over an area;

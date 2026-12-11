@@ -169,6 +169,18 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here clips a drawing port");
     }
 
+    fn open_curtain(
+        &mut self,
+        _: WindowRef,
+        _: WindowRef,
+        _: WindowRef,
+        _: &Rect,
+        _: (i16, i16),
+        _: i16,
+    ) {
+        panic!("no routine checked here opens a curtain");
+    }
+
     fn init_port(&mut self, _: &mut Port, _: Option<&Rect>) -> i16 {
         panic!("no routine checked here makes a drawing port anew");
     }

@@ -149,6 +149,8 @@ enum system_call {
     INIT_SPRITE,
     DISABLE_PARENT,
     ENABLE_PARENT,
+    OPEN_CURTAIN,
+    CURTAIN_UNCOVERS,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -312,6 +314,20 @@ static void note_area(struct noted_call *note, const RECT *area)
     note->edges[1] = area->top;
     note->edges[2] = area->right;
     note->edges[3] = area->bottom;
+}
+
+__attribute__((weak)) void wing_curtain_open_h_at(GrafRec *covering, GrafRec *uncovered,
+                                                 MSWin *window, RECT *area, int across, int down,
+                                                 int step)
+{
+    struct noted_call *note = note_call(OPEN_CURTAIN, window);
+
+    note->long_number = (far_ref)covering;
+    note->numbers[0] = across;
+    note->numbers[1] = down;
+    note->numbers[2] = step;
+    note_area(note, area);
+    note_call(CURTAIN_UNCOVERS, uncovered);
 }
 
 /* A size the system gives is the case's desktop. */
@@ -4660,6 +4676,9 @@ static void draw_map_draw_square(void)
 }
 static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
 
+/* The surface of a picture a window is drawn from, told from the window's own. */
+#define PICTURE_SURFACE_MARK 0x11110000u
+
 /* GenerateTerrainMapRegion
  * Each case is followed by a map as for map_draw_square. The seam block has the handle
  * REGION_SEAM_HANDLE and holds REGION_SEAM_BYTES bytes, the one at each place being the
@@ -4667,7 +4686,7 @@ static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_squa
  * numbers: the region's first column and row, its width and height, the nation it is drawn
  *          for; the map mode.
  * more: unused; the scenery seed; the column and row the map is centred on; the width and
- *       height of the map window's frame; the map window's zoom.
+ *       height of the map window's frame; the map window's zoom; the frame's left and top.
  * Written before what is drawn: the view, where the last square drawn was and how far
  * across and down, the seen mask, where the plane bytes were read last, and the square's
  * state as for map_draw_square. */
@@ -4687,10 +4706,10 @@ static void set_up_map_window_of_the_region(void)
     __builtin_memset(&g_map_window, 0, sizeof g_map_window);
     g_map_center_x = drawn.more[2];
     g_map_center_y = drawn.more[3];
-    child->rect.left = 0;
-    child->rect.top = 0;
-    child->rect.right = drawn.more[4];
-    child->rect.bottom = drawn.more[5];
+    child->rect.left = drawn.more[7];
+    child->rect.top = drawn.more[8];
+    child->rect.right = drawn.more[7] + drawn.more[4];
+    child->rect.bottom = drawn.more[8] + drawn.more[5];
     g_map_window.zoom = drawn.more[6];
 }
 
@@ -4761,6 +4780,38 @@ static void draw_GenerateTerrainMap(void)
     write_drawn_region();
 }
 static void run_GenerateTerrainMap_cases(void) { run_drawn_cases(draw_GenerateTerrainMap); }
+
+/* MapWin_RevealHiddenTerrain
+ * As for GenerateTerrainMapRegion, of which only the nation and the map mode are used, and
+ * the game's map window is the case's window with the frame and zoom given. The map's
+ * picture is a surface of its own.
+ * numbers: whether the whole map is shown, then as for GenerateTerrainMapRegion.
+ * Written before what is drawn: as for GenerateTerrainMapRegion, then the map mode. */
+extern void MapWin_RevealHiddenTerrain(void *w);
+
+static void draw_MapWin_RevealHiddenTerrain(void)
+{
+    ColChild *child = (ColChild *)&g_map_window;
+    RECT frame;
+    int zoom;
+
+    set_up_drawn_region();
+    frame = child->rect;
+    zoom = g_map_window.zoom;
+    __builtin_memcpy(&g_map_window, drawn_window, sizeof g_map_window);
+    child->rect = frame;
+    g_map_window.zoom = zoom;
+    g_map_port.win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    g_game.reveal_all = drawn.numbers[0];
+    g_game.view_nation = drawn.numbers[4];
+    MapWin_RevealHiddenTerrain(&g_map_window);
+    write_drawn_region();
+    write_i16(g_map_mode);
+}
+static void run_MapWin_RevealHiddenTerrain_cases(void)
+{
+    run_drawn_cases(draw_MapWin_RevealHiddenTerrain);
+}
 
 /* Opening_DoMonsters, Opening_UnDoMonsters
  * Each case is followed by MONSTER_EVENTS events of the opening's creatures (time, count and
@@ -5405,9 +5456,6 @@ static void draw_DrawMultiIconRow(void)
                      drawn.numbers[2], drawn.numbers[3]);
 }
 static void run_DrawMultiIconRow_cases(void) { run_drawn_cases(draw_DrawMultiIconRow); }
-
-/* The surface of a picture a window is drawn from, told from the window's own. */
-#define PICTURE_SURFACE_MARK 0x11110000u
 
 #define GOODS_KINDS 16
 
@@ -9208,6 +9256,7 @@ const struct oracle_runner window_system_runners[] = {
     { "map_draw_square", run_map_draw_square_cases },
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
+    { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },

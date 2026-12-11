@@ -388,7 +388,7 @@ fn show_backdrop_area(
         bottom: area.bottom.wrapping_add(frame.rect.top),
     };
     if !rect_is_empty(&in_window) && !rect_is_empty(area) {
-        drawing.copy_to_port(&game.map_backdrop, window_port, area, &in_window);
+        drawing.copy_to_port(&game.map_drawing.port, window_port, area, &in_window);
     }
 }
 
