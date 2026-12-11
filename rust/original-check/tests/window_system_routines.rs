@@ -27,6 +27,7 @@ use colonization_rules::control_chain::{
     controls_invalidate, dialog_win_set_default_control_focus, Controls,
 };
 use colonization_rules::control_copies::*;
+use colonization_rules::control_look::ControlLook;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::desktop_backdrop::close_backdrop;
@@ -99,6 +100,7 @@ use colonization_rules::popup::{
     PouredLines, ANSWERED_FLAG, BUTTON_SLOTS, POURED_LINE_SLOTS,
 };
 use colonization_rules::popup_background::popup_fill_area;
+use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
 use colonization_rules::popup_king::draw_kingo;
 use colonization_rules::popup_lists::{
@@ -11315,6 +11317,210 @@ fn popup_set_font_matches_the_original() {
         }
     };
     assert_thunk_matches_answering("Popup_set_font", thunk, &LINE_HEIGHTS);
+}
+
+/// Matches `oracle/groups/window_system.c`: every byte of the popup before it is cleared.
+const POPUP_BEFORE_CLEARING: i16 = 0x5a5a;
+
+/// A popup with every number the runner's bytes make and every pointer set.
+fn popup_before_clearing() -> Popup {
+    const PLACE: Option<usize> = Some(0x5a5a_5a5a);
+    const NUMBER: i16 = POPUP_BEFORE_CLEARING;
+    const ROUTINE: Handler = Handler(0x5a5a_5a5a);
+    Popup {
+        min_height: NUMBER,
+        line_count: NUMBER,
+        edit_count: NUMBER,
+        item_count: NUMBER,
+        extra_button_count: NUMBER,
+        button_count: NUMBER,
+        extra_button_chosen: NUMBER,
+        radios: Some(RadioSet::default()),
+        edit_boxes: vec![Control::default()],
+        columns: NUMBER,
+        flags: NUMBER,
+        list_width: NUMBER,
+        list_height: NUMBER,
+        list_rows: NUMBER,
+        item_margin: NUMBER,
+        vertical_padding: NUMBER,
+        horizontal_padding: NUMBER,
+        horizontal_gap: NUMBER,
+        vertical_gap: NUMBER,
+        text_color: NUMBER,
+        alternate_color: NUMBER,
+        highlight_color: NUMBER,
+        result: NUMBER,
+        label_width: NUMBER,
+        item_width: NUMBER,
+        width: NUMBER,
+        text_left: NUMBER,
+        text_top: NUMBER,
+        edit_width: NUMBER,
+        row_height: NUMBER,
+        title: PLACE,
+        chosen_item: PLACE,
+        first_item: PLACE,
+        last_item: PLACE,
+        first_line: PLACE,
+        first_edit: PLACE,
+        first_picture: PLACE,
+        chosen_picture: PLACE,
+        current_picture: PLACE,
+        picture_count: NUMBER,
+        picture_width: NUMBER,
+        on_click: ROUTINE,
+        draw_sprite: ROUTINE,
+        window: PopupWindow {
+            screen: Screen {
+                window: WindowRef(0x5a5a_5a5a),
+                ..Screen::default()
+            },
+            ..PopupWindow::default()
+        },
+        window_width: NUMBER,
+        window_left: NUMBER,
+        window_top: NUMBER,
+        window_height: NUMBER,
+        position_left: NUMBER,
+        position_top: NUMBER,
+        requested_left: NUMBER,
+        requested_top: NUMBER,
+        origin_left: NUMBER,
+        origin_top: NUMBER,
+        box_left: NUMBER,
+        box_top: NUMBER,
+        box_width: NUMBER,
+        box_height: NUMBER,
+        framed: NUMBER,
+        regions: vec![Control::default()],
+        ..Popup::default()
+    }
+}
+
+/// What the oracle's runner writes of a cleared popup: every field `popup_clear` sets, then
+/// the fields it leaves.
+fn cleared_popup_bytes(popup: &Popup, font: Font) -> Vec<u8> {
+    let is_set = |set: bool| i16::from(set);
+    let numbers = [
+        is_set(popup.window != PopupWindow::default()),
+        popup.framed,
+        is_set(popup.font == font),
+        popup.line_count,
+        popup.edit_count,
+        popup.item_count,
+        popup.picture_count,
+        popup.button_count,
+        popup.extra_button_count,
+        popup.flags,
+        popup.position_left,
+        popup.position_top,
+        popup.origin_left,
+        popup.origin_top,
+        popup.box_width,
+        popup.box_height,
+        popup.window_left,
+        popup.window_top,
+        popup.window_width,
+        popup.window_height,
+        popup.box_left,
+        popup.box_top,
+        popup.requested_left,
+        popup.requested_top,
+        popup.min_height,
+        popup.label_width,
+        popup.text_color,
+        popup.highlight_color,
+        popup.alternate_color,
+        popup.item_width,
+        popup.width,
+        popup.picture_width,
+        popup.edit_width,
+        is_set(popup.chosen_item.is_some()),
+        is_set(popup.chosen_picture.is_some()),
+        is_set(popup.first_item.is_some()),
+        is_set(popup.last_item.is_some()),
+        is_set(popup.first_line.is_some()),
+        is_set(popup.first_picture.is_some()),
+        is_set(popup.first_edit.is_some()),
+        popup.vertical_padding,
+        popup.horizontal_padding,
+        popup.vertical_gap,
+        popup.horizontal_gap,
+        popup.item_margin,
+        popup.columns,
+        is_set(popup.title.is_some()),
+        is_set(popup.radios.is_some()),
+        is_set(!popup.edit_boxes.is_empty()),
+        is_set(!popup.regions.is_empty()),
+        is_set(popup.draw_sprite != Handler::NONE),
+        is_set(popup.on_click != Handler::NONE),
+        popup.result,
+        popup.extra_button_chosen,
+        is_set(popup.current_picture.is_some()),
+        popup.list_width,
+        popup.list_height,
+        popup.list_rows,
+        popup.text_left,
+        popup.text_top,
+        popup.row_height,
+    ];
+    numbers.into_iter().flat_map(i16::to_le_bytes).collect()
+}
+
+/// Fonts of two handles and heights; line heights that size the rows of a list below, at
+/// and above an item's width, and past 16 bits; colours of nought, below and above 0x80,
+/// and 0xff, each in each of the four places.
+///
+/// Left out, as the runner says: the pointers the port does not hold yet and the fields no
+/// routine reads.
+#[test]
+fn popup_clear_matches_the_original() {
+    const FONTS: [Font; 2] = [
+        Font {
+            handle: 0x123,
+            height: 14,
+        },
+        Font {
+            handle: -1,
+            height: 0,
+        },
+    ];
+    const LINE_HEIGHTS: [u32; 5] = [0, 12, 26, 33, 0xffff];
+    const COLOURS: [[u8; 4]; 4] = [
+        [0, 0, 0, 0],
+        [0x4b, 0x80, 0xff, 7],
+        [0xff, 1, 0x7f, 0x80],
+        [0x80, 0xff, 0, 0x4b],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for font in FONTS {
+        for line_height in LINE_HEIGHTS {
+            for colours in COLOURS {
+                oracle_input.extend(font.handle.to_le_bytes());
+                oracle_input.extend(font.height.to_le_bytes());
+                oracle_input.extend(line_height.to_le_bytes());
+                oracle_input.extend(colours);
+
+                let [text, highlight, third, fourth] = colours;
+                let look = ControlLook {
+                    popup_text_color: text,
+                    popup_hilite_color: highlight,
+                    popup_third_setting: third,
+                    popup_fourth_setting: fourth,
+                    ..ControlLook::UNSET
+                };
+                let mut system = noting_system(line_height);
+                let mut popup = popup_before_clearing();
+                popup_clear(&mut system, &mut popup, font, &look);
+                ported_results.extend(cleared_popup_bytes(&popup, font));
+                ported_results.push(system.calls.len() as u8);
+            }
+        }
+    }
+    assert_matches_original("Popup_clear", &oracle_input, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: each table of the map's pictures numbered from

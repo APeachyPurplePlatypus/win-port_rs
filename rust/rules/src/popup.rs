@@ -36,8 +36,12 @@ pub struct Popup {
     pub item_margin: i16,
     /// The room above and below the text of a popup's buttons.
     pub vertical_padding: i16,
+    /// The room inside the popup's box to the left and right of what it holds.
+    pub horizontal_padding: i16,
     /// The room between a popup's buttons.
     pub horizontal_gap: i16,
+    /// The room between the parts of a popup, one above another.
+    pub vertical_gap: i16,
     /// The colour the popup's text is drawn in.
     pub text_color: i16,
     /// The colour drawn in instead of the text's when one is asked for.
@@ -80,6 +84,19 @@ pub struct Popup {
     pub window: PopupWindow,
     /// How wide the popup's window is.
     pub window_width: i16,
+    /// Where the popup's window is on the desktop, across then down, and how tall it is.
+    pub window_left: i16,
+    pub window_top: i16,
+    pub window_height: i16,
+    /// Where the popup's box is placed on the desktop, across then down.
+    pub position_left: i16,
+    pub position_top: i16,
+    /// Where it was asked to be shown, across then down; -1 where it was not.
+    pub requested_left: i16,
+    pub requested_top: i16,
+    /// The corner of the area the popup was given to be shown in.
+    pub origin_left: i16,
+    pub origin_top: i16,
     /// Where in the window the popup's box of text starts, and how wide it is.
     pub box_left: i16,
     pub box_top: i16,
