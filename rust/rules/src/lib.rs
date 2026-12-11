@@ -74,6 +74,7 @@ pub mod game;
 pub mod game_brains;
 pub mod game_data;
 pub mod game_window;
+pub mod hall_of_fame;
 pub mod heap;
 pub mod held_text_lines;
 pub mod hidden_terrain;
