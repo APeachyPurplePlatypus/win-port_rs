@@ -261,6 +261,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here lets go of a palette");
     }
 
+    fn hot_spot(&mut self, _: &Sprite) -> (i16, i16) {
+        panic!("no routine checked here asks a picture's hot spot");
+    }
+
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
         panic!("no routine checked here copies onto a window");
     }

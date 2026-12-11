@@ -182,3 +182,4 @@ preload_pictures
 CTable_ctor
 CTable_dtor
 CTable_Reseed
+ColChild_DragIcon

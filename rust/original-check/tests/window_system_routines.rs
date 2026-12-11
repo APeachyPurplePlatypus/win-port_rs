@@ -65,7 +65,10 @@ use colonization_rules::host::{
     CdPlayer, Drawing, FileSystem, Handlers, Resources, SoundPlayer, SystemControls, TickClock,
     WindowKind, WindowSystem,
 };
-use colonization_rules::icon_drag::{col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag};
+use colonization_rules::icon_drag::{
+    col_child_drag_icon, col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag,
+    DRAG_ON_MOUSE_MOVE, DRAG_ON_MOUSE_UP,
+};
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
@@ -359,11 +362,39 @@ enum SystemCall {
     CopyPaletteColors,
     MakePalette,
     DeletePalette,
+    GetHotSpot,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
 /// colour table.
 const MADE_PALETTE: u16 = 0x2e71;
+
+/// Matches `oracle/groups/window_system.c`: where the mouse goes in the scripted tasks of a
+/// drag, from the corner of the window's frame, and how many tasks end a drag that never
+/// would.
+const DRAG_MOVES: [(i16, i16); 3] = [(40, 30), (-5, 3), (-3, 21)];
+const MOST_DRAG_TASKS: usize = 8;
+
+fn drag_move_from_the_corner(window: &ChildWindowParts, script_step: usize) -> (i16, i16) {
+    let (across, down) = DRAG_MOVES[script_step];
+    let corner = window.frame.rect;
+    (
+        corner.left.wrapping_add(across),
+        corner.top.wrapping_add(down),
+    )
+}
+
+/// Has the window's event handled as the oracle does, with the window as the one whose
+/// event it is.
+fn handle_the_drag_event(
+    game: &mut Game,
+    window: &mut ChildWindowParts,
+    handle: impl FnOnce(&mut Game, &mut ChildWindowParts),
+) {
+    game.event_window = window.window.screen.window;
+    handle(game, window);
+    game.event_window = WindowRef::NONE;
+}
 
 /// A colour table of a palette, made with no seed and holding no memory.
 fn colors_of_palette(palette: u16) -> ColorTable {
@@ -704,6 +735,55 @@ impl WindowSystem for NotingSystem {
         if tasks_handled == self.answer as usize {
             event_win_end_modal(game, window.events());
             game.is_modal_done = true;
+        }
+        self.answer as i16
+    }
+
+    /// Matches the oracle's runner of ColChild_DragIcon: the tasks handled are scripted, and
+    /// each calls the window's routine for the mouse only where that is the drag's own. Each
+    /// is noted with whether the window has a routine for a left click.
+    fn do_drag_task(&mut self, game: &mut Game, window: &mut ChildWindowParts) -> i16 {
+        let handlers = window.window.table.handlers;
+        let has_left_click = handlers[Event::LeftClick as usize] != Handler::NONE;
+        self.note(SystemCall::DoTask, WindowRef::NONE).numbers[0] = i16::from(has_left_click);
+        let tasks_handled = self
+            .calls
+            .iter()
+            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
+            .count();
+        match tasks_handled {
+            2 | 3 if handlers[Event::MouseMove as usize] == DRAG_ON_MOUSE_MOVE => {
+                let (x, y) = drag_move_from_the_corner(window, tasks_handled - 2);
+                handle_the_drag_event(game, window, |game, window| {
+                    col_child_drag_icon_move(
+                        game,
+                        self,
+                        &window.window.port,
+                        &window.window.screen,
+                        &window.frame,
+                        x,
+                        y,
+                    );
+                });
+            }
+            4 if handlers[Event::LeftButtonUp as usize] == DRAG_ON_MOUSE_UP => {
+                let (x, y) = drag_move_from_the_corner(window, 2);
+                handle_the_drag_event(game, window, |game, window| {
+                    col_child_drag_icon_mup(
+                        game,
+                        self,
+                        &window.window.port,
+                        &window.window.screen,
+                        &mut window.frame,
+                        x,
+                        y,
+                    );
+                });
+            }
+            _ => {}
+        }
+        if tasks_handled > MOST_DRAG_TASKS {
+            window.frame.dropped = 1;
         }
         self.answer as i16
     }
@@ -1360,6 +1440,12 @@ impl Drawing for NotingSystem {
     fn make_palette(&mut self) -> u16 {
         self.note(SystemCall::MakePalette, WindowRef::NONE);
         MADE_PALETTE
+    }
+
+    fn hot_spot(&mut self, sprite: &Sprite) -> (i16, i16) {
+        self.note(SystemCall::GetHotSpot, WindowRef::NONE)
+            .long_number = sprite.bounds.left as u32;
+        (sprite.area.right, sprite.area.bottom)
     }
 
     fn delete_palette(&mut self, palette: u16) {
@@ -15484,6 +15570,63 @@ fn drag_over_the_window(
         .chain([drag.dropped_x, drag.dropped_y, child.dropped])
         .flat_map(i16::to_le_bytes)
         .collect()
+}
+
+/// Matches `oracle/groups/window_system.c`: the window's routines for the mouse before a
+/// drag.
+const DRAG_MARK_MOVE: Handler = Handler(0x1048_1111);
+const DRAG_MARK_UP: Handler = Handler(0x1048_2222);
+const DRAG_MARK_CLICK: Handler = Handler(0x1048_3333);
+
+/// The drag cases, with a picture dragged through the oracle's scripted moves and let go,
+/// and the system answering the scale pictures are drawn at with the mouse's x and y.
+#[test]
+fn col_child_drag_icon_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DragIcon",
+        &drag_cases(),
+        |case, game, system| {
+            let mut window = ChildWindowParts {
+                window: GameWindowParts {
+                    port: case.port(),
+                    screen: case.screen(),
+                    table: EventTable::EMPTY,
+                    events: EventWindow::default(),
+                    dialog: DialogWindow::default(),
+                    game: GameWindow::default(),
+                },
+                frame: ChildWindow {
+                    dropped: case.more[7],
+                    ..case.frame()
+                },
+                message: OwnMessage::BLANK,
+                minimize_button: ImageButton::default(),
+            };
+            let handlers = &mut window.window.table.handlers;
+            handlers[Event::MouseMove as usize] = DRAG_MARK_MOVE;
+            handlers[Event::LeftButtonUp as usize] = DRAG_MARK_UP;
+            handlers[Event::LeftClick as usize] = DRAG_MARK_CLICK;
+            game.icon_drag.dropped_x = case.more[5];
+            game.icon_drag.dropped_y = case.more[6];
+            let mut sprite = game.icon_sprites[case.more[4] as usize];
+            system.pair = (case.numbers[0], case.numbers[1]);
+            let (x, y) = col_child_drag_icon(game, system, &mut window, &mut sprite);
+            let handlers = window.window.table.handlers;
+            let drag = &game.icon_drag;
+            let mut state: Vec<u8> = [x, y].into_iter().flat_map(i16::to_le_bytes).collect();
+            for event in [Event::MouseMove, Event::LeftButtonUp, Event::LeftClick] {
+                state.extend(handlers[event as usize].0.to_le_bytes());
+            }
+            state.extend(
+                [drag.keeper_area, drag.picture_area]
+                    .iter()
+                    .flat_map(|area| [area.left, area.top, area.right, area.bottom])
+                    .chain([drag.dropped_x, drag.dropped_y, window.frame.dropped])
+                    .flat_map(i16::to_le_bytes),
+            );
+            (NO_NUMBERS, state)
+        },
+    );
 }
 
 #[test]
