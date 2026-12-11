@@ -64,7 +64,9 @@ use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
     EventTable, Handler, EVENT_COUNT,
 };
-use colonization_rules::fancy_text::{draw_wrapped_text, parse_fancy_text_and_show};
+use colonization_rules::fancy_text::{
+    draw_text_resource, draw_wrapped_text, parse_fancy_text_and_show,
+};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::FATHER_COUNT;
 use colonization_rules::files::DiskFile;
@@ -694,7 +696,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 6] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 9] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -709,6 +711,12 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 6] = [
     ),
     (b"KINGLOSE", b"Traitors\n  all  \nfall\n"),
     (b"KINGWIN", b"Very well\nThen\nunread\nGo\nfree\n\nnever read\n"),
+    (b"FANCY", b"Plain words\0"),
+    (
+        b"PEDIA_LONG",
+        b"A {highlighted} word} and \xf9an indent^ then a line that wraps\0",
+    ),
+    (b"EMPTY", b"\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -22009,6 +22017,69 @@ fn fancy_text_in_no_font_is_refused() {
         &case.frame().rect,
         b"text",
         true,
+    );
+}
+
+/// The names of the texts the runner of draw_text_resource serves, which end with their
+/// zero byte as the game's own texts do within their resources.
+const FANCY_TEXT_NAMES: [&[u8]; 3] = [b"FANCY", b"PEDIA_LONG", b"EMPTY"];
+
+/// Each served text, in areas narrow, wide and of no width, in each font.
+#[test]
+fn draw_text_resource_matches_the_original() {
+    const INSIDES: [[i16; 4]; 3] = [[0, 0, 40, 50], [10, 5, 300, 80], [5, 5, 5, 5]];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for text in 0..FANCY_TEXT_NAMES.len() as i16 {
+            for inside in INSIDES {
+                let font = (cases.len() % FONTS_AT.len()) as i16;
+                cases.push(DrawnCase {
+                    inside,
+                    numbers: [font, text, 0, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("draw_text_resource", &cases, |case, game, system| {
+        let [font, text, ..] = case.numbers;
+        game.control_look.wrap_font = FONTS_AT[font as usize];
+        draw_text_resource(
+            game,
+            system,
+            &case.port(),
+            FANCY_TEXT_NAMES[text as usize],
+            &case.frame().rect,
+        );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "draw_text_resource reads a text past the 34 bytes of its resource")]
+fn a_text_resource_with_no_end_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    game.control_look.wrap_font = SMALL_FONT_AT;
+    draw_text_resource(
+        &game,
+        &mut case.system(),
+        &case.port(),
+        b"INDEPENDENT",
+        &case.frame().rect,
+    );
+}
+
+#[test]
+#[should_panic(expected = "draw_text_resource would copy a name of 32 letters into 32 bytes")]
+fn a_text_resource_name_too_long_is_refused() {
+    let case = DrawnCase::PLAIN;
+    draw_text_resource(
+        &case.game(),
+        &mut case.system(),
+        &case.port(),
+        &[b'N'; 32],
+        &case.frame().rect,
     );
 }
 

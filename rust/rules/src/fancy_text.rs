@@ -3,9 +3,15 @@
 
 use crate::control_look::wrap_font;
 use crate::drawing::{font_height_1040_a8c4, Font, Port};
+use crate::far_pointer::FarPointer;
 use crate::game::Game;
-use crate::host::{Drawing, WindowSystem};
+use crate::host::{Drawing, Resources, WindowSystem};
 use crate::screen_area::{rect_width_1040_a903, Rect};
+use crate::system_resources::{
+    mslock_resource_1040_a99c, msrelease_resource_1040_a9d8, msunlock_resource_1040_a9bc,
+    resource_find_1040_a976, ResourceRef,
+};
+use crate::text_reader::{name_to_look_up, TEXT_KIND};
 use crate::window_system::msget_text_length_1040_a8dd;
 
 const ROUTINE: &str = "ParseFancyTextAndShow";
@@ -152,4 +158,44 @@ pub fn draw_wrapped_text(
     text: &[u8],
 ) {
     parse_fancy_text_and_show(game, host, port, area, text, true);
+}
+
+/// The original's `draw_text_resource`: writes the text the game's resources hold under
+/// `name` into `area` as [`draw_wrapped_text`] does, where the system can hold the text in
+/// place. The text ends at its first zero byte.
+///
+/// Panics for a name that does not fit the 32 bytes the original copies it into, and for a
+/// text with no zero byte among its resource's bytes, which the original reads past.
+pub fn draw_text_resource(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem + Resources),
+    port: &Port,
+    name: &[u8],
+    area: &Rect,
+) {
+    let mut name_as_looked_up = name_to_look_up(name, "draw_text_resource");
+    let resource = resource_find_1040_a976(host, &TEXT_KIND, &mut name_as_looked_up);
+    let place = mslock_resource_1040_a99c(host, resource);
+    if place != FarPointer::NONE {
+        let text = text_held_at(host, resource, place);
+        draw_wrapped_text(game, host, port, area, &text);
+    }
+    msunlock_resource_1040_a9bc(host, resource);
+    msrelease_resource_1040_a9d8(host, resource);
+}
+
+/// The bytes of a text resource held in place, which hold the zero byte its text ends at.
+fn text_held_at(
+    resources: &mut impl Resources,
+    resource: ResourceRef,
+    place: FarPointer,
+) -> Vec<u8> {
+    let mut bytes = vec![0; resources.resource_size(resource) as usize];
+    resources.copy_resource_bytes(place, &mut bytes);
+    assert!(
+        bytes.contains(&END_OF_TEXT),
+        "draw_text_resource reads a text past the {} bytes of its resource",
+        bytes.len()
+    );
+    bytes
 }

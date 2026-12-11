@@ -432,3 +432,4 @@ GetEventWindow
 PopupBoxDraw
 ParseFancyTextAndShow
 draw_wrapped_text
+draw_text_resource
