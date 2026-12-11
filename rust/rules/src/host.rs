@@ -380,6 +380,11 @@ pub trait Drawing {
     fn set_hot_spot(&mut self, sprite: &mut Sprite, x: i16, y: i16);
     /// The area of a drawing port that what is drawn on it is kept inside.
     fn clip(&mut self, port: &Port) -> Rect;
+    /// Makes a palette of the system's colours, as the original does for each colour
+    /// table it makes, and gives its handle.
+    fn make_palette(&mut self) -> u16;
+    /// Lets go of a palette that `make_palette` made.
+    fn delete_palette(&mut self, palette: u16);
 }
 
 /// The maker of the controls that the system draws and runs itself.

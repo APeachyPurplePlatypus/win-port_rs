@@ -162,6 +162,8 @@ enum system_call {
     SUBCLASS_DIALOG,
     SUBCLASS_PORT,
     COPY_PALETTE_COLORS,
+    MAKE_PALETTE,
+    DELETE_PALETTE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -3141,6 +3143,30 @@ __attribute__((weak)) void port_disposed(GRPort *port)
 extern void part_port_disposed(GRPort *port) __asm__("_ZN6GRPortD2Ev")
     __attribute__((weak, alias("_ZN6GRPortD1Ev")));
 
+/* The handle of the palette the system makes for a colour table. */
+#define MADE_PALETTE 0x2e71
+
+/* The system's colours are read into a colour table: nothing the comparison sees, as the
+ * port reads them in the call that makes the palette. */
+__attribute__((weak)) void palette_init(Palette *palette)
+{
+    (void)palette;
+}
+
+/* The system makes a palette of a colour table's colours: noted, giving MADE_PALETTE. */
+__attribute__((weak)) int create_palette(void *colors)
+{
+    (void)colors;
+    note_call(MAKE_PALETTE, 0);
+    return MADE_PALETTE;
+}
+
+/* The system lets go of a palette: noted with its handle as the first number. */
+__attribute__((weak)) void palette_delete(unsigned palette)
+{
+    note_call(DELETE_PALETTE, 0)->numbers[0] = (i16)palette;
+}
+
 /* The system makes a button that shows pictures: noted with the two pictures and whether
  * to show it as the three numbers, with the corner as the left and top of the area and
  * the first colour and how many colours as its right and bottom, and with whether it is
@@ -5321,6 +5347,19 @@ static void piece_init_over_the_case(void)
     PieceInit();
 }
 GIVING_NOTHING_RUNNER(piece_init_over_the_case)
+
+/* preload_pictures
+ * The game's random numbers start from the system's answer; the answer is where they stand
+ * after. */
+extern void preload_pictures(void);
+
+static long preload_pictures_over_the_case(void)
+{
+    generator_state = (u32)given.system_answer;
+    preload_pictures();
+    return (long)(u32)generator_state;
+}
+GIVING_NUMBER_RUNNER(preload_pictures_over_the_case)
 
 /* redraw_map_in_mode
  * As for GenerateTerrainMap, the mode being the first number and the mode before the
@@ -10867,6 +10906,7 @@ const struct oracle_runner window_system_runners[] = {
     { "HallOfFame", run_HallOfFame_cases },
     { "redraw_map_in_mode", run_redraw_map_in_mode_cases },
     { "PieceInit", run_piece_init_over_the_case_cases },
+    { "preload_pictures", run_preload_pictures_over_the_case_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },
     { "hall_of_fame_with_entry", run_hall_of_fame_with_entry_cases },
 };

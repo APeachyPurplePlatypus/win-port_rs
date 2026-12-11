@@ -33,6 +33,8 @@ pub struct Screen {
 pub struct ColorTable {
     /// The handle of the system's palette of these colours.
     pub palette: u16,
+    /// A random number the table is made with, never nought.
+    pub seed: i16,
 }
 
 /// The part of a window object that takes events.

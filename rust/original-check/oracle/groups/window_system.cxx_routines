@@ -178,3 +178,7 @@ MainWin_ResetWindows
 ColChild_InitCWin
 PediaWin_Init
 HallOfFame
+preload_pictures
+CTable_ctor
+CTable_dtor
+CTable_Reseed
