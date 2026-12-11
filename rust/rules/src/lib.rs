@@ -91,6 +91,7 @@ pub mod map_clicks;
 pub mod map_colonies;
 pub mod map_file;
 pub mod map_making;
+pub mod map_memory;
 pub mod map_pictures;
 pub mod map_planes;
 pub mod map_square;

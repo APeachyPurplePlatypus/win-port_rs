@@ -250,6 +250,9 @@ pub struct Game {
     pub map_cells: i32,
     /// How many bytes of each map plane are in use.
     pub map_bytes: u32,
+    /// How large the map's view is, in pixels.
+    pub view_pixel_width: i16,
+    pub view_pixel_height: i16,
     /// The land of the map, a byte for each block of squares.
     pub coarse_land: CoarseGrid,
     /// The water of the map, a byte for each block of squares.
@@ -562,6 +565,8 @@ impl Game {
             map_mode: 0,
             map_cells: 0,
             map_bytes: 0,
+            view_pixel_width: 0,
+            view_pixel_height: 0,
             coarse_land: [[0; COARSE_GRID_ROWS]; COARSE_GRID_COLUMNS],
             coarse_sea: [[0; COARSE_GRID_ROWS]; COARSE_GRID_COLUMNS],
             map_zoom: 0,

@@ -1,0 +1,9 @@
+allocate_map_memory
+map_plane0_lock
+map_plane1_lock
+map_plane2_lock
+map_plane3_lock
+map_plane3_unlock
+map_free
+feature_free
+continent_free
