@@ -169,6 +169,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here clips a drawing port");
     }
 
+    fn fill_game_palette(&mut self, _: i16, _: i16, _: &[u8]) {
+        panic!("no routine checked here sets the palette");
+    }
+
     fn open_curtain(
         &mut self,
         _: WindowRef,

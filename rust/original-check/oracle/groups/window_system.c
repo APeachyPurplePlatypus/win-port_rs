@@ -151,6 +151,7 @@ enum system_call {
     ENABLE_PARENT,
     OPEN_CURTAIN,
     CURTAIN_UNCOVERS,
+    FILL_GAME_PALETTE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -314,6 +315,27 @@ static void note_area(struct noted_call *note, const RECT *area)
     note->edges[1] = area->top;
     note->edges[2] = area->right;
     note->edges[3] = area->bottom;
+}
+
+/* The colours are noted by a sum of their bytes, each added to 31 times the sum before it.
+ * A table other than the game's palette is noted by its address. */
+#define BYTES_OF_A_COLOR 3
+
+__attribute__((weak)) CTable g_game_palette;
+
+__attribute__((weak)) void CTable_Fill(CTable *table, int first, int count, unsigned char *rgb)
+{
+    struct noted_call *note = note_call(FILL_GAME_PALETTE, 0);
+    unsigned short sum = 0;
+    int place;
+
+    for (place = 0; place < count * BYTES_OF_A_COLOR; place++)
+        sum = (unsigned short)(sum * 31 + rgb[place]);
+    if (table != &g_game_palette)
+        note->long_number = (far_ref)table;
+    note->numbers[0] = first;
+    note->numbers[1] = count;
+    note->numbers[2] = (i16)sum;
 }
 
 __attribute__((weak)) void wing_curtain_open_h_at(GrafRec *covering, GrafRec *uncovered,
@@ -7100,6 +7122,36 @@ static void run_EventWin_Modal_cases(void)
     do_task_listener = 0;
 }
 
+/* SuperWin_GoAway
+ * case:   as for a system case. The window as large as the desktop is the case's window
+ *         object, the window shown over it has the window SHOWN_OVER_DESKTOP, and each byte of
+ *         the colours saved is the low byte of its place.
+ * answer: as for a system case. */
+#define SHOWN_OVER_DESKTOP 0x53484f00
+#define SAVED_COLOR_BYTES (0xec * BYTES_OF_A_COLOR)
+
+static char window_going_away[PORT_SIZEOF_GAMEWIN + PORT_SIZEOF_EVENTWIN + SAVED_COLOR_BYTES];
+
+static void run_SuperWin_GoAway_cases(void)
+{
+    DialogWin *shown = (DialogWin *)(window_going_away + PORT_DIALOG_BASE);
+    DialogWin *backdrop = (DialogWin *)(window_going_away + PORT_SIZEOF_GAMEWIN);
+    unsigned char *saved_colors =
+        (unsigned char *)window_going_away + PORT_SIZEOF_GAMEWIN + PORT_SIZEOF_EVENTWIN;
+    int place;
+
+    while (read_system_case()) {
+        fill_with_pattern(window_going_away, sizeof window_going_away, 42);
+        shown->win = (void *)SHOWN_OVER_DESKTOP;
+        *backdrop = window_object;
+        for (place = 0; place < SAVED_COLOR_BYTES; place++)
+            saved_colors[place] = (unsigned char)place;
+        SuperWin_GoAway((SuperWin *)window_going_away);
+        window_object = *backdrop;
+        write_system_answer(0);
+    }
+}
+
 /* SuperWin_Execute
  * case:   as for a focus case, then how many tasks are handled before a handler ends the
  *         game's modal wait (one byte). The window's drawing port draws on
@@ -9257,6 +9309,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
+    { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },

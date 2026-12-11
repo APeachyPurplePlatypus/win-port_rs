@@ -134,7 +134,7 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
-use colonization_rules::super_window::super_win_execute;
+use colonization_rules::super_window::{super_win_execute, super_win_go_away};
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::text::TextPool;
@@ -315,6 +315,17 @@ enum SystemCall {
     EnableParent,
     OpenCurtain,
     CurtainUncovers,
+    FillGamePalette,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const BYTES_OF_A_COLOR: usize = 3;
+
+/// The oracle's sum of the bytes of colours: each byte added to 31 times the sum before it.
+fn sum_of_colors(color_bytes: &[u8]) -> i16 {
+    color_bytes.iter().fold(0u16, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(u16::from(*byte))
+    }) as i16
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -1039,6 +1050,13 @@ impl Drawing for NotingSystem {
 
     fn reset_clip(&mut self, port: &Port) {
         self.note(SystemCall::ResetClip, port.window);
+    }
+
+    /// Matches the oracle's stand-in: the colours are noted by a sum of their bytes.
+    fn fill_game_palette(&mut self, first: i16, count: i16, colors: &[u8]) {
+        let color_bytes = &colors[..count as usize * BYTES_OF_A_COLOR];
+        self.note(SystemCall::FillGamePalette, WindowRef::NONE)
+            .numbers = [first, count, sum_of_colors(color_bytes)];
     }
 
     fn open_curtain(
@@ -10001,7 +10019,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 290] = [
+const THUNKS: [(&str, Thunk); 291] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10457,6 +10475,24 @@ const THUNKS: [(&str, Thunk); 290] = [
             *child = window.child;
         })
     }),
+    ("SuperWin_GoAway", |system, objects, _| {
+        let mut window = SuperWindowParts {
+            window: GameWindowParts {
+                screen: Screen {
+                    window: WindowRef(SHOWN_OVER_DESKTOP),
+                    ..Screen::default()
+                },
+                ..game_window_of(objects)
+            },
+            backdrop_screen: objects.screen,
+            backdrop_table: EventTable::EMPTY,
+            backdrop_events: EventWindow::NOT_RUNNING,
+            saved_colors: std::array::from_fn(|place| place as u8),
+        };
+        super_win_go_away(system, &mut window);
+        objects.screen = window.backdrop_screen;
+        nothing()
+    }),
     ("SuperWin_dtor", |system, objects, given| {
         let mut game = Game::blank();
         game.is_super_window_open = given.numbers[0] != 0;
@@ -10468,6 +10504,7 @@ const THUNKS: [(&str, Thunk); 290] = [
             },
             backdrop_table: EventTable::EMPTY,
             backdrop_events: EventWindow::NOT_RUNNING,
+            saved_colors: [0; GAME_COLOR_BYTES],
         };
         super_win_dtor(system, &mut game, &mut window);
         keep_game_window(objects, &window.window);
@@ -11411,6 +11448,9 @@ fn event_win_modal_matches_the_original() {
     assert_thunk_matches_answering("EventWin_Modal", thunk, &TASKS_BEFORE_THE_END);
 }
 
+/// Matches `oracle/groups/window_system.c`: the window shown over the desktop's window.
+const SHOWN_OVER_DESKTOP: u32 = 0x5348_4f00;
+
 /// Matches `oracle/groups/window_system.c`: where the super window's drawing port draws.
 const SUPER_WINDOW_SURFACE: u32 = 0x5355_5000;
 const SUPER_WINDOW_BOUNDS: Rect = Rect {
@@ -11450,6 +11490,7 @@ fn super_win_execute_matches_the_original() {
             backdrop_screen: Screen::default(),
             backdrop_table: EventTable::EMPTY,
             backdrop_events: EventWindow::NOT_RUNNING,
+            saved_colors: [0; GAME_COLOR_BYTES],
         };
         super_win_execute(&mut game, &mut system, &chained.controls, &mut window);
         let mut answer = system_answer_of(&chained.screen, &system);
@@ -16436,6 +16477,7 @@ fn each_copy_of_super_win_ctor_matches_the_original() {
                 backdrop_screen: backdrop.screen,
                 backdrop_table: backdrop.table,
                 backdrop_events: backdrop.events,
+                saved_colors: [0; GAME_COLOR_BYTES],
             };
             make(&mut window);
             ported_results.extend(game_window_bytes(&window.window));
