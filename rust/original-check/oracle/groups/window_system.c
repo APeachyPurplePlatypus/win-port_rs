@@ -4727,6 +4727,47 @@ static void run_ParseFancyTextAndShow_cases(void)
 /* As ParseFancyTextAndShow's, with numbers[2] not nought. */
 static void run_draw_wrapped_text_cases(void) { run_drawn_cases(draw_ParseFancyTextAndShow); }
 
+/* DoFancyText: the file's lines are served as the text_lines group serves them, and the
+ * other calls on files are the files group's stand-ins. The area is the case's inside; the
+ * text is measured in the font numbers[0] names, as for ParseFancyTextAndShow.
+ * more after the case: what the system answers each call on files (32-bit); the file's
+ * name and the tag looked for (FANCY_NAME_BYTES each, ended by a nought); the
+ * SCRIPTED_TEXT_LINES lines as the text_lines group's cases give them
+ * answer before the drawn answer: the calls on files as the files group notes them, then
+ * the reads asked, the handle and the most the line reader was last given (16-bit each) */
+#define FANCY_NAME_BYTES 16
+#define SCRIPTED_TEXT_LINES 6
+#define SCRIPTED_TEXT_LINE_BYTES (2 + 0x100)
+
+extern void DoFancyText(void *window, char *name, char *tag, void *area);
+extern void serve_text_lines(const void *lines);
+extern void write_text_line_reads(void);
+
+static void draw_DoFancyText(void)
+{
+    struct {
+        i32 file_answer;
+        char name[FANCY_NAME_BYTES];
+        char tag[FANCY_NAME_BYTES];
+        unsigned char lines[SCRIPTED_TEXT_LINES][SCRIPTED_TEXT_LINE_BYTES];
+    } __attribute__((packed)) fancy_given;
+    RECT area;
+
+    read_exactly(&fancy_given, sizeof fancy_given);
+    area.left = drawn.inside[0];
+    area.top = drawn.inside[1];
+    area.right = drawn.inside[2];
+    area.bottom = drawn.inside[3];
+    g_wrap_font = wrap_fonts[drawn.numbers[0]];
+    answer_file_calls_with(fancy_given.file_answer);
+    serve_text_lines(fancy_given.lines);
+    DoFancyText(drawn_window, fancy_given.name, fancy_given.tag, &area);
+    g_wrap_font = 0;
+    write_file_calls_noted();
+    write_text_line_reads();
+}
+static void run_DoFancyText_cases(void) { run_drawn_cases(draw_DoFancyText); }
+
 /* draw_text_resource
  * The texts of FANCY_TEXTS are served by name; the area is the case's inside.
  * numbers: which of the game's fonts, as for ParseFancyTextAndShow; which of
@@ -12256,6 +12297,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PopupBoxDraw", run_PopupBoxDraw_cases },
     { "ParseFancyTextAndShow", run_ParseFancyTextAndShow_cases },
     { "draw_wrapped_text", run_draw_wrapped_text_cases },
+    { "DoFancyText", run_DoFancyText_cases },
     { "draw_text_resource", run_draw_text_resource_cases },
     { "PediaWin_DoBuildingsArticle", run_PediaWin_DoBuildingsArticle_cases },
     { "PediaWin_DoCargoArticle", run_PediaWin_DoCargoArticle_cases },
