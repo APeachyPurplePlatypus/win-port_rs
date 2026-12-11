@@ -30,7 +30,7 @@ use colonization_rules::control_copies::*;
 use colonization_rules::control_look::ControlLook;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
-use colonization_rules::desktop_backdrop::close_backdrop;
+use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
 use colonization_rules::dock_units::europe_win_draw_land_unit;
@@ -331,6 +331,7 @@ enum SystemCall {
     AttachObject,
     CreateFilmWindow,
     SubclassWindow,
+    HideMenuBar,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -911,6 +912,10 @@ impl WindowSystem for NotingSystem {
 
     fn set_window_menu(&mut self, window: WindowRef, menu: i16) {
         self.note(SystemCall::SetWindowMenu, window).numbers[0] = menu;
+    }
+
+    fn hide_menu_bar(&mut self) {
+        self.note(SystemCall::HideMenuBar, WindowRef::NONE);
     }
 
     fn show_menu_bar(&mut self) {
@@ -1841,6 +1846,38 @@ fn close_desktop_backdrop(
     let is_backdrop_kept = game.backdrop_window != WindowRef::NONE;
     let is_over_main_window = game.popup_parent == MAIN_WINDOW_OBJECT;
     number(i16::from(is_backdrop_kept) + 2 * i16::from(is_over_main_window))
+}
+
+/// Matches `oracle/groups/window_system.c`: the backdrop already open.
+const OPEN_BACKDROP_MARK: WindowRef = WindowRef(0x1060_7a00);
+
+/// A backdrop is already open when the first number given is not nought; the game's colours
+/// are under the handle given, which the menu object holds.
+fn open_desktop_backdrop(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    given: &Given,
+) -> Outcome {
+    let mut game = Game::blank();
+    if given.numbers[0] != 0 {
+        game.backdrop_window = OPEN_BACKDROP_MARK;
+    }
+    game.popup_parent = WindowRef(POPUP_PARENT_MARK);
+    game.game_palette = ColorTable {
+        palette: objects.menu.handle as u16,
+    };
+    open_backdrop(&mut game, system);
+    let is_over_backdrop = game.popup_parent == game.backdrop_window;
+    if game.backdrop_window == OPEN_BACKDROP_MARK {
+        return number(2 * i16::from(is_over_backdrop));
+    }
+    let backdrop = game.backdrop.expect("a backdrop is opened");
+    let draws_with_game_colors = backdrop.screen.color_table == GAME_PALETTE_AT;
+    number(
+        i16::from(game.backdrop_window != WindowRef::NONE)
+            + 2 * i16::from(is_over_backdrop)
+            + 4 * i16::from(draws_with_game_colors),
+    )
 }
 
 /// Where the colony window's controls are, in the order the object holds them.
@@ -10398,7 +10435,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 292] = [
+const THUNKS: [(&str, Thunk); 293] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10843,6 +10880,7 @@ const THUNKS: [(&str, Thunk); 292] = [
     ("label_remove_label", remove_colony_label),
     ("europe_remove_label", remove_europe_label),
     ("CloseBackdrop", close_desktop_backdrop),
+    ("OpenBackdrop", open_desktop_backdrop),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {

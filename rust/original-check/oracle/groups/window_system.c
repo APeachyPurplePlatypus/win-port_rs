@@ -158,6 +158,7 @@ enum system_call {
     ATTACH_OBJECT,
     CREATE_FILM_WINDOW,
     SUBCLASS_WINDOW,
+    HIDE_MENU_BAR,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -662,9 +663,17 @@ __attribute__((weak)) MSWin *create_MSMovieClass_window(char *title, unsigned fl
 /* The window object a runner has a window made for, which is at INITIALISED_SCREEN_AT. */
 static void *object_initialised = &initialised_screen;
 
+/* The window that covers the desktop, which OpenBackdrop makes with `new`. */
+extern EventWin *g_backdrop_win;
+#define BACKDROP_OBJECT_AT 0x81000000u
+
 static far_ref where_object_is(void *object)
 {
-    return object == object_initialised ? INITIALISED_SCREEN_AT : NOT_THE_INITIALISED_SCREEN;
+    if (object == object_initialised)
+        return INITIALISED_SCREEN_AT;
+    if (object != 0 && object == (void *)g_backdrop_win)
+        return BACKDROP_OBJECT_AT;
+    return NOT_THE_INITIALISED_SCREEN;
 }
 
 __attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
@@ -3149,6 +3158,7 @@ static void run_EuropeWin_Close_cases(void) { run_close_cases(ask_europe_to_clos
 static void run_ColonyWin_Close_cases(void) { run_close_cases(ask_colony_to_close); }
 
 __attribute__((weak)) void MSShowMenuBar(void) { note_call(SHOW_MENU_BAR, 0); }
+__attribute__((weak)) void MSHideMenuBar(void) { note_call(HIDE_MENU_BAR, 0); }
 
 /* The screen is clicked on its OK button, being the window whose event is handled or not.
  * case:   the modal window (32-bit); whether the screen's modal loop runs, whether the
@@ -8487,6 +8497,30 @@ static void run_CloseBackdrop_cases(void)
     }
 }
 
+/* OpenBackdrop: as a system case, with a window covering the desktop already, at a mark,
+ * when the first number given is not nought, and with the game's colours under the handle
+ * given. The answer's number is one when a backdrop other than the mark is pointed to,
+ * plus two when popups open over it, plus four when its window draws with the game's
+ * colours. The window the system makes is the answer. */
+#define OPEN_BACKDROP_MARK 0x10607a00
+extern void OpenBackdrop(void);
+
+static void run_OpenBackdrop_cases(void)
+{
+    while (read_system_case()) {
+        g_backdrop_win = given.numbers[0] != 0 ? (EventWin *)OPEN_BACKDROP_MARK : 0;
+        g_popup_owner = (EventWin *)POPUP_PARENT_MARK;
+        g_game_palette.hpal = given.handle;
+        OpenBackdrop();
+        if (g_backdrop_win == (EventWin *)OPEN_BACKDROP_MARK) {
+            write_system_answer(2 * (g_popup_owner == g_backdrop_win));
+            continue;
+        }
+        write_system_answer((g_backdrop_win != 0) + 2 * (g_popup_owner == g_backdrop_win)
+                            + 4 * (g_backdrop_win->ctable == (void *)&g_game_palette));
+    }
+}
+
 /* MainWin_DefaultDesktop: as a system case, on the main screen's windows, every byte of
  * which is nought but what follows. The main window's window is the window given. The
  * report shows a report, runs as a modal window when the long number given's low byte is
@@ -9529,6 +9563,7 @@ const struct oracle_runner window_system_runners[] = {
     { "label_remove_label", run_label_remove_label_cases },
     { "europe_remove_label", run_europe_remove_label_cases },
     { "CloseBackdrop", run_CloseBackdrop_cases },
+    { "OpenBackdrop", run_OpenBackdrop_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },

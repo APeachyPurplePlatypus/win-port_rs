@@ -144,6 +144,7 @@ ReportWin_Done
 label_remove_label
 europe_remove_label
 CloseBackdrop
+OpenBackdrop
 ReportWin_Close
 ReportWin_OnOKClick
 ReportWin_LeftMouseClick

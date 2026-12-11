@@ -186,6 +186,8 @@ pub trait WindowSystem {
     fn set_window_menu(&mut self, window: WindowRef, menu: i16);
     /// Shows the menu bar again where the system hides it behind a screen.
     fn show_menu_bar(&mut self);
+    /// Hides the menu bar behind a screen, where the system can.
+    fn hide_menu_bar(&mut self);
     /// Resizes a window so that its inside is of a size.
     fn set_client_size(&mut self, window: WindowRef, width: i16, height: i16);
     /// Keeps a pointer for the mouse to show over a window and shows it now, unless the
