@@ -18,7 +18,7 @@ use colonization_rules::screen_windows::{
     europe_win_europe_message, europe_win_update_europe, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::text::TextPool;
-use colonization_rules::window_ref::{Screen, WindowRef};
+use colonization_rules::window_ref::{ColorTable, Screen, WindowRef};
 use original_check::assert_matches_original;
 
 const TEXT_COUNT: i16 = 64;
@@ -171,6 +171,10 @@ impl Drawing for NotedCopies {
 
     fn fill_game_palette(&mut self, _: i16, _: i16, _: &[u8]) {
         panic!("no routine checked here sets the palette");
+    }
+
+    fn copy_palette_colors(&mut self, _: &ColorTable, _: i16, _: i16, _: &mut [u8]) {
+        panic!("no routine checked here copies the palette");
     }
 
     fn open_curtain(

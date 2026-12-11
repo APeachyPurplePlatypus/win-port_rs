@@ -360,8 +360,14 @@ pub fn init_and_set_1060_a11e(
 /// Where the original keeps the dialog part of the game window object kept at
 /// `game_window`: the same segment, further on in it.
 pub(crate) fn dialog_part_of(game_window: WindowRef) -> WindowRef {
-    let segment = game_window.0 & SEGMENT_BITS;
-    let offset = (game_window.0 as u16).wrapping_add(DIALOG_PART_OFFSET);
+    part_of(game_window, DIALOG_PART_OFFSET)
+}
+
+/// Where the original keeps the part `offset` bytes into the object kept at `object`: the
+/// same segment, further on in it.
+pub(crate) fn part_of(object: WindowRef, offset: u16) -> WindowRef {
+    let segment = object.0 & SEGMENT_BITS;
+    let offset = (object.0 as u16).wrapping_add(offset);
     WindowRef(segment | u32::from(offset))
 }
 

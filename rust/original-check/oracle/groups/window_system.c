@@ -161,6 +161,7 @@ enum system_call {
     HIDE_MENU_BAR,
     SUBCLASS_DIALOG,
     SUBCLASS_PORT,
+    COPY_PALETTE_COLORS,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -345,6 +346,21 @@ __attribute__((weak)) void CTable_Fill(CTable *table, int first, int count, unsi
     note->numbers[0] = first;
     note->numbers[1] = count;
     note->numbers[2] = (i16)sum;
+}
+
+/* A colour's byte copied from a palette is the palette's handle, three times the first
+ * colour and the byte's place added up. */
+__attribute__((weak)) void CTable_CopyRawColors(CTable *table, unsigned char *colors, int first,
+                                                 int count)
+{
+    struct noted_call *note = note_call(COPY_PALETTE_COLORS, 0);
+    int place;
+
+    note->numbers[0] = first;
+    note->numbers[1] = count;
+    note->numbers[2] = (i16)table->hpal;
+    for (place = 0; place < count * BYTES_OF_A_COLOR; place++)
+        colors[place] = (unsigned char)(table->hpal + first * BYTES_OF_A_COLOR + place);
 }
 
 __attribute__((weak)) void wing_curtain_open_h_at(GrafRec *covering, GrafRec *uncovered,
@@ -673,8 +689,15 @@ extern EventWin *g_backdrop_win;
  * whose dialog part is object_initialised; none outside such a runner. */
 static char *game_window_initialised;
 
+/* The window as large as the desktop of the window object SuperWin_Init is given, and how
+ * far into that object the original keeps it. */
+static void *super_backdrop_initialised;
+#define SUPER_BACKDROP_OFFSET 0xc4
+
 static far_ref where_object_is(void *object)
 {
+    if (object != 0 && object == super_backdrop_initialised)
+        return INITIALISED_SCREEN_AT + SUPER_BACKDROP_OFFSET;
     if (game_window_initialised != 0 && object == game_window_initialised)
         return INITIALISED_SCREEN_AT;
     if (game_window_initialised != 0 && object == object_initialised)
@@ -2449,6 +2472,85 @@ static void write_menu_making_answer(char *object, int size, int screen_at)
         game_window_initialised = 0;                                                           \
         object_initialised = &initialised_screen;                                              \
     }
+
+/* SuperWin_Init: a window that shows a picture over the desktop, every byte of it
+ * UNTOUCHED_BYTE but for its drawing port's surface, which is GAME_WINDOW_SURFACE.
+ * case:   the window the system makes (32-bit); the desktop's edges and the handle of the
+ *         game's palette (16-bit each); whether the game's modal wait is done (one byte)
+ * answer: whether the modal wait is done (one byte); the colours kept (SUPER_COLOR_BYTES
+ *         bytes); for the window of the picture and then the window as large as the desktop:
+ *         its window and style (32-bit, 16-bit), whether it draws with the game's colours,
+ *         and whether a click of the left button, of the right button and a key reach the
+ *         SuperWin's routines (one byte each), and how many other bytes of its table are not
+ *         nought (16-bit); how many calls were made on the system (one byte) and the calls */
+#define SUPER_COLOR_BYTES 0x2c4
+extern void SuperWin_Init(SuperWin *o);
+extern void SuperWin_LeftMouseDown(void);
+extern void SuperWin_RightMouseDown(void);
+extern void SuperWin_KeyDown(void);
+
+static void write_flag(int flag)
+{
+    unsigned char byte = flag != 0;
+
+    write_exactly(&byte, 1);
+}
+
+static void write_super_part_answer(Screen *screen, EventTable *table)
+{
+    void **slots = (void **)table;
+    int slot;
+    int other_bytes = 0;
+
+    write_exactly(&screen->win, sizeof(far_ref));
+    write_i16(screen->style);
+    write_flag(screen->ctable == (void *)&g_game_palette);
+    write_flag(table->on_lclick == (void *)SuperWin_LeftMouseDown);
+    write_flag(table->on_rclick == (void *)SuperWin_RightMouseDown);
+    write_flag(table->on_keydown_after == (void *)SuperWin_KeyDown);
+    table->on_lclick = table->on_rclick = table->on_keydown_after = 0;
+    for (slot = 0; slot < (int)(sizeof(EventTable) / sizeof(void *)); slot++)
+        other_bytes += slots[slot] != 0 ? (int)sizeof(far_ref) : 0;
+    write_i16(other_bytes);
+}
+
+static void run_SuperWin_Init_cases(void)
+{
+    static SuperWin window;
+    struct {
+        far_ref window_made;
+        i16 desktop[4];
+        u16 palette;
+        signed char modal_done;
+    } __attribute__((packed)) super_given;
+    char *dialog_part = (char *)&window + PORT_DIALOG_BASE;
+
+    game_window_initialised = (char *)&window;
+    object_initialised = dialog_part;
+    super_backdrop_initialised = window.win;
+    while (read_exactly(&super_given, sizeof super_given)) {
+        __builtin_memset(&window, UNTOUCHED_BYTE, sizeof window);
+        ((GRPort *)window.gamewin)->win = (void *)GAME_WINDOW_SURFACE;
+        given.system_answer = super_given.window_made;
+        __builtin_memcpy(given.desktop, super_given.desktop, sizeof given.desktop);
+        g_game_palette.hpal = super_given.palette;
+        g_modal_done = super_given.modal_done;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        SuperWin_Init(&window);
+        write_flag(g_modal_done);
+        write_exactly(window.palette, SUPER_COLOR_BYTES);
+        write_super_part_answer((Screen *)dialog_part,
+                                (EventTable *)(dialog_part + PORT_SCREEN_DSIZE));
+        write_super_part_answer((Screen *)window.win,
+                                (EventTable *)(window.win + PORT_SCREEN_DSIZE));
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+    super_backdrop_initialised = 0;
+}
 
 EVENT_WINDOW_MENU_MAKING_RUNNER(init_and_set_1060_9e4d)
 EVENT_WINDOW_MENU_MAKING_RUNNER(init_and_set_1060_988e)
@@ -8702,13 +8804,6 @@ extern void ColChild_InitCWin_nc(ColChild *o, char *title, int which, int x, int
                                  int save, int noclose);
 extern void ColChild_InitCWin_style(ColChild *o, char *title, int which, int x, int y, int w,
                                     int h, int style, int save);
-static void write_flag(int flag)
-{
-    unsigned char byte = flag != 0;
-
-    write_exactly(&byte, 1);
-}
-
 #define CHILD_GAME_PALETTE 0x0b21
 
 static struct {
@@ -9919,6 +10014,7 @@ const struct oracle_runner window_system_runners[] = {
     { "init_and_set_1060_9931", run_init_and_set_1060_9931_cases },
     { "init_and_set_1060_9f01", run_init_and_set_1060_9f01_cases },
     { "init_and_set_1060_a1f6", run_init_and_set_1060_a1f6_cases },
+    { "SuperWin_Init", run_SuperWin_Init_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },

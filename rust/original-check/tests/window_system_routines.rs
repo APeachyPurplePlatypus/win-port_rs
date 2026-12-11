@@ -46,7 +46,10 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::europe_ships::*;
-use colonization_rules::event_table::{Event, EventTable, Handler, EVENT_COUNT};
+use colonization_rules::event_table::{
+    set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
+    EventTable, Handler, EVENT_COUNT,
+};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{Game, GAME_HEADER_BYTES};
@@ -147,7 +150,10 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
-use colonization_rules::super_window::{super_win_execute, super_win_go_away};
+use colonization_rules::super_window::{
+    super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
+    SUPER_WIN_LEFT_MOUSE_DOWN, SUPER_WIN_RIGHT_MOUSE_DOWN,
+};
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::terrain_square::generate_terrain;
@@ -340,10 +346,18 @@ enum SystemCall {
     HideMenuBar,
     SubclassDialog,
     SubclassPort,
+    CopyPaletteColors,
 }
 
 /// Matches `oracle/groups/window_system.c`.
 const BYTES_OF_A_COLOR: usize = 3;
+
+/// Matches `oracle/groups/window_system.c`: a byte the system copies from a palette.
+fn copied_color_byte(palette: u16, first: i16, place: usize) -> u8 {
+    (palette as u8)
+        .wrapping_add((first as u8).wrapping_mul(BYTES_OF_A_COLOR as u8))
+        .wrapping_add(place as u8)
+}
 
 /// The oracle's sum of the bytes of colours: each byte added to 31 times the sum before it.
 fn sum_of_colors(color_bytes: &[u8]) -> i16 {
@@ -1169,6 +1183,21 @@ impl Drawing for NotingSystem {
             .numbers = [first, count, sum_of_colors(color_bytes)];
     }
 
+    fn copy_palette_colors(
+        &mut self,
+        colors: &ColorTable,
+        first: i16,
+        count: i16,
+        into: &mut [u8],
+    ) {
+        self.note(SystemCall::CopyPaletteColors, WindowRef::NONE)
+            .numbers = [first, count, colors.palette as i16];
+        let color_bytes = &mut into[..count as usize * BYTES_OF_A_COLOR];
+        for (place, byte) in color_bytes.iter_mut().enumerate() {
+            *byte = copied_color_byte(colors.palette, first, place);
+        }
+    }
+
     fn open_curtain(
         &mut self,
         covering: WindowRef,
@@ -1894,6 +1923,82 @@ fn open_desktop_backdrop(
             + 2 * i16::from(is_over_backdrop)
             + 4 * i16::from(draws_with_game_colors),
     )
+}
+
+/// What `oracle/groups/window_system.c` gives of a part of a window that shows a picture
+/// over the desktop.
+fn extend_with_super_part(bytes: &mut Vec<u8>, screen: &Screen, table: &EventTable) {
+    bytes.extend(screen.window.0.to_le_bytes());
+    bytes.extend(screen.style.to_le_bytes());
+    bytes.push(u8::from(screen.color_table == GAME_PALETTE_AT));
+    let mut others = *table;
+    let left_click = set_on_lclick_1050_8f80(&mut others, Handler::NONE);
+    let right_click = set_on_rclick_1050_8fb9(&mut others, Handler::NONE);
+    let key = set_on_keydown_after_1050_8544(&mut others, Handler::NONE);
+    bytes.push(u8::from(left_click == SUPER_WIN_LEFT_MOUSE_DOWN));
+    bytes.push(u8::from(right_click == SUPER_WIN_RIGHT_MOUSE_DOWN));
+    bytes.push(u8::from(key == SUPER_WIN_KEY_DOWN));
+    let other_bytes = others
+        .handlers
+        .iter()
+        .filter(|handler| **handler != Handler::NONE)
+        .count()
+        * size_of::<Handler>();
+    bytes.extend((other_bytes as i16).to_le_bytes());
+}
+
+/// Each window made, among them none, desktops of each size, palettes with handles at the
+/// ends of 16 bits and between, and the game's modal wait done and not.
+#[test]
+fn super_win_init_matches_the_original() {
+    const UNTOUCHED_BYTE: u8 = 0x5a;
+    const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for window_made in ANSWERS {
+        for desktop in DESKTOPS {
+            for is_modal_done in [false, true] {
+                variant += 1;
+                let palette = cycled(&PALETTES, variant);
+                oracle_input.extend(window_made.to_le_bytes());
+                extend_with_edges(&mut oracle_input, desktop);
+                oracle_input.extend(palette.to_le_bytes());
+                oracle_input.push(u8::from(is_modal_done));
+
+                let mut system = noting_system(window_made);
+                system.desktop = desktop;
+                let mut game = Game::blank();
+                game.game_palette = ColorTable { palette };
+                game.is_modal_done = is_modal_done;
+                let parts = DialogWindowParts::all_bytes(UNTOUCHED_BYTE);
+                let mut window = SuperWindowParts {
+                    window: game_window_of_all_bytes(UNTOUCHED_BYTE),
+                    backdrop_screen: parts.screen,
+                    backdrop_table: parts.table,
+                    backdrop_events: parts.events,
+                    saved_colors: [UNTOUCHED_BYTE; GAME_COLOR_BYTES],
+                };
+                window.window.port.window = GAME_WINDOW_SURFACE;
+                super_win_init(&mut game, &mut system, &mut window, INITIALISED_SCREEN_AT);
+                ported_results.push(u8::from(game.is_modal_done));
+                ported_results.extend(window.saved_colors);
+                extend_with_super_part(
+                    &mut ported_results,
+                    &window.window.screen,
+                    &window.window.table,
+                );
+                extend_with_super_part(
+                    &mut ported_results,
+                    &window.backdrop_screen,
+                    &window.backdrop_table,
+                );
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("SuperWin_Init", &oracle_input, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the game's own colours.
