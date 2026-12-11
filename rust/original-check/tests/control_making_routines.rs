@@ -5,7 +5,7 @@
 //! control's bytes afterwards are compared, those the port keeps and those it leaves alone.
 
 use colonization_rules::control::{
-    Button, CheckBox, Control, EditBox, ImageButton, ListBox, RadioSet, Region, ScrollBar,
+    Button, CheckBox, Control, EditBox, ImageButton, ListBox, RadioSet, Region,
 };
 use colonization_rules::control_copies::*;
 use colonization_rules::control_making::*;
@@ -14,7 +14,7 @@ use colonization_rules::far_pointer::FarPointer;
 use original_check::assert_matches_original;
 use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
-    image_button_bytes,
+    filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
 };
 
 /// Nought, all ones and between.
@@ -242,21 +242,9 @@ fn sregion_ctor_1008_e757_matches_the_original() {
 fn sscroll_bar_ctor_matches_the_original() {
     assert_control_matches("SScrollBar_ctor", |filled| {
         let mut control = filled_control(filled.byte);
-        let mut scroll_bar = ScrollBar {
-            on_change: Handler(filled.long),
-            on_track: Handler(filled.long),
-            page: filled.word,
-            unread_flag: filled.word,
-            place: filled.word,
-        };
+        let mut scroll_bar = filled_scroll_bar(filled.byte);
         sscroll_bar_ctor(&mut control, &mut scroll_bar);
-        let mut bytes = control_bytes(&control);
-        bytes.extend(scroll_bar.on_change.0.to_le_bytes());
-        bytes.extend(scroll_bar.on_track.0.to_le_bytes());
-        for word in [scroll_bar.page, scroll_bar.unread_flag, scroll_bar.place] {
-            bytes.extend(word.to_le_bytes());
-        }
-        bytes
+        scroll_bar_bytes(&control, &scroll_bar)
     });
 }
 
