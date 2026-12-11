@@ -5467,7 +5467,8 @@ static struct {
     char before_port1[0xc4];
     GRPort port1;
     GRPort port2;
-    char before_credit_times[0x542 - 0x110];
+    char before_ship_path[0x53e - 0x110];
+    Point *ship_path;
     CreditCue *credit_times;
     char before_monster_events[0x54a - 0x546];
     AnimEvent *monster_events;
@@ -5475,15 +5476,19 @@ static struct {
     i16 state;
     RECT source_rect;
     RECT dest_rect;
-    char before_skip[0x56a - 0x562];
+    i16 sprite_x;
+    i16 sprite_y;
+    i32 deadline;
     char skip;
-    char before_monster1[0x7cc - 0x56b];
+    char before_logo;
+    Sprite logo;
+    Sprite ship_state1[0x12];
     Sprite monster1[0xd];
-    char before_monster2[0x102c - 0x96c];
+    Sprite ship_state2[0x36];
     Sprite monster2[0x10];
     Sprite monster3[0xe];
     Sprite monster4[0x16];
-    char ship_state0[0x17ac - 0x16ac];
+    Sprite ship_state0[8];
     Sprite timed_monster[8];
     Sprite monster5[0xb];
     Sprite monster6[0xd];
@@ -5509,6 +5514,12 @@ _Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
                "the opening's note of its tune is not where the game has it");
 _Static_assert(__builtin_offsetof(__typeof__(opening), port2) == 0xea,
                "the opening's port of what is behind the ship is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), ship_path) == 0x53e,
+               "the opening's ship's path is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), logo) == 0x56c,
+               "the opening's logo is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), ship_state0) == 0x16ac,
+               "the opening's ship's frames are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), credit_times) == 0x542,
                "the opening's credits are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), credit_banners) == 0x1bac,
@@ -5690,6 +5701,107 @@ static void draw_Opening_DoCredits(void) { show_credits(Opening_DoCredits); }
 static void run_Opening_DoCredits_cases(void) { run_drawn_cases(draw_Opening_DoCredits); }
 static void draw_Opening_UnDoCredits(void) { show_credits(Opening_UnDoCredits); }
 static void run_Opening_UnDoCredits_cases(void) { run_drawn_cases(draw_Opening_UnDoCredits); }
+
+/* Opening_DoShip
+ * As for the credits, with the window as wide as the case's port and what is behind the
+ * ship on the case's surface with each bit of
+ * BEHIND_SHIP_BITS turned over. The ship's frames are shaped by shape_ship_frames, each
+ * table numbered from its own base, and the logo is LOGO_PICTURE. The disc player is as
+ * for Opening_RefreshUpdatePort, with tunes played, and the game's random numbers start
+ * from the case's window.
+ * numbers: the scroll, the frame, the state, whether the tune has been played, and where
+ *          the ship stops, across and down
+ * more: SHIP_PLACES places of the ship's path, across and down; the deadline and the ticks
+ *       the clock gives, each as its low and high halves
+ * answer: the game's random numbers (32-bit), how many tracks were played, the frame, the
+ *         state, where the ship was drawn and where it stops, across and down, whether the
+ *         tune has been played and whether the opening is done, the number of the ship's
+ *         picture last drawn or -1, the areas of what is behind the ship and of the ship
+ *         (16-bit each) and the deadline (32-bit); then the last track played and whether
+ *         the game's disc is in the drive */
+#define SHIP_PLACES 3
+#define BEHIND_SHIP_BITS 0x20202u
+#define SAILING_PICTURE 0xa00
+#define STOPPING_PICTURE 0xb00
+#define ANCHORED_PICTURE 0xc00
+#define LOGO_PICTURE 0xd00
+
+extern void Opening_DoShip(void *opening);
+
+/* Each frame is 10 to 14 wide and 6 to 8 high, with its hot spot -1 to 2 across and 0 to 2
+ * down. */
+static void shape_ship_frames(Sprite *frames, int count, int first_number)
+{
+    int frame;
+
+    number_pictures(frames, count, first_number);
+    for (frame = 0; frame < count; frame++) {
+        frames[frame].bounds.right = (i16)(first_number + frame + 10 + frame % 5);
+        frames[frame].bounds.bottom = (i16)(6 + frame % 3);
+        frames[frame].area.right = (i16)(frame % 4 - 1);
+        frames[frame].area.bottom = (i16)(frame % 3);
+    }
+}
+
+static i32 joined_halves(const i16 *halves)
+{
+    return (i32)((u32)(unsigned short)halves[0] | (u32)(unsigned short)halves[1] << 16);
+}
+
+static void write_area(const RECT *area);
+
+static void draw_Opening_DoShip(void)
+{
+    static Point path[SHIP_PLACES];
+
+    __builtin_memcpy(path, drawn.more, sizeof path);
+    __builtin_memset(&opening, 0, sizeof opening);
+    ((GRPort *)&opening)->win = (void *)drawn.window;
+    ((GRPort *)&opening)->w = drawn.port_width;
+    ((Screen *)((char *)&opening + PORT_DIALOG_BASE))->win =
+        (void *)(drawn.window ^ CREDITS_SCREEN_BITS);
+    opening.port1.win = (void *)drawn.surface;
+    opening.port2.win = (void *)(drawn.surface ^ BEHIND_SHIP_BITS);
+    opening.ship_path = path;
+    shape_ship_frames(opening.ship_state0, 8, SAILING_PICTURE);
+    shape_ship_frames(opening.ship_state1, 0x12, STOPPING_PICTURE);
+    shape_ship_frames(opening.ship_state2, 0x36, ANCHORED_PICTURE);
+    number_pictures(&opening.logo, 1, LOGO_PICTURE);
+    opening.scroll = drawn.numbers[0];
+    opening.frame = drawn.numbers[1];
+    opening.state = drawn.numbers[2];
+    opening.sound_played = (char)drawn.numbers[3];
+    opening.sprite_x = drawn.numbers[4];
+    opening.sprite_y = drawn.numbers[5];
+    opening.deadline = joined_halves(drawn.more + 2 * SHIP_PLACES);
+    ticks_to_report = joined_halves(drawn.more + 2 * SHIP_PLACES + 2);
+    generator_state = drawn.window;
+    g_sound_music = 1;
+    g_sound_event_music = 0;
+    g_sound_effects = 0;
+    g_cd_is_game_disc = 1;
+    g_cd_wrong_disc = 0;
+    tracks_played = 0;
+    last_track_played = 0;
+    Opening_DoShip(&opening);
+    write_generator_state();
+    write_i16(tracks_played);
+    write_i16(opening.frame);
+    write_i16(opening.state);
+    write_i16(opening.ship_x);
+    write_i16(opening.ship_y);
+    write_i16(opening.sprite_x);
+    write_i16(opening.sprite_y);
+    write_i16(opening.sound_played);
+    write_i16(opening.sequence_done);
+    write_i16(opening.ship_sprite != 0 ? opening.ship_sprite->bounds.left : -1);
+    write_area(&opening.source_rect);
+    write_area(&opening.dest_rect);
+    write_exactly(&opening.deadline, sizeof opening.deadline);
+    drawn_result = last_track_played;
+    second_drawn_result = g_cd_is_game_disc;
+}
+static void run_Opening_DoShip_cases(void) { run_drawn_cases(draw_Opening_DoShip); }
 
 /* Opening_OpeningKeys, Opening_OpeningMouse
  * As for Opening_RefreshUpdatePort, the opening being the game's.
@@ -11756,6 +11868,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },
     { "Opening_UnDoCredits", run_Opening_UnDoCredits_cases },
+    { "Opening_DoShip", run_Opening_DoShip_cases },
     { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },

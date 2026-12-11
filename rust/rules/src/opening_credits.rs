@@ -20,14 +20,14 @@ const SHOWN: i8 = 1;
 const NOT_SHOWN: i8 = 0;
 
 /// The lower band of the window, on which a credit is shown.
-const CREDIT_BAND: Rect = Rect {
+pub(crate) const CREDIT_BAND: Rect = Rect {
     left: 0,
     top: 0x17c,
     right: 0x280,
     bottom: 0x1e0,
 };
 /// The part of the scene that keeps the lower band with no credit on it.
-const BAND_WITHOUT_CREDIT: Rect = Rect {
+pub(crate) const BAND_WITHOUT_CREDIT: Rect = Rect {
     left: 0x500,
     top: 0x17c,
     right: 0x780,
