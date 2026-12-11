@@ -60,6 +60,10 @@ impl FileSystem for ScriptedFile {
     fn file_size(&mut self, _file: &DiskFile) -> i32 {
         unreachable!("read_line_1040_6141 asks no file's size")
     }
+
+    fn read_text_line(&mut self, _file: &DiskFile, _line: &mut [u8], _most: i16) -> i16 {
+        unreachable!("read_line_1040_6141 reads no line of text")
+    }
 }
 
 fn script_starting(bytes: &[u8]) -> Vec<u8> {

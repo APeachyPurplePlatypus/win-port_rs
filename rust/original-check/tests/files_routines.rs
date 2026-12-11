@@ -105,6 +105,10 @@ impl FileSystem for NotingFiles {
         self.note(FileCall::Size);
         self.given.system_answer
     }
+
+    fn read_text_line(&mut self, _file: &DiskFile, _line: &mut [u8], _most: i16) -> i16 {
+        unreachable!("no routine checked here reads a line of text")
+    }
 }
 
 /// What a routine is handed: the system, the file, the buffer and the case.
