@@ -28,6 +28,7 @@ use colonization_rules::control_chain::{
 use colonization_rules::control_copies::*;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
+use colonization_rules::desktop_backdrop::close_backdrop;
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
 use colonization_rules::dock_units::europe_win_draw_land_unit;
@@ -150,7 +151,9 @@ use colonization_rules::window_object::{
 use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
 };
-use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
+use colonization_rules::window_ref::{
+    ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT,
+};
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
 use original_check::controls::{
@@ -1584,6 +1587,36 @@ fn remove_europe_label(system: &mut NotingSystem, objects: &mut Objects, given: 
         result: label_answer(0, &game.europe_label),
         pair: (game.europe_labelled, 0),
     }
+}
+
+/// Matches `oracle/groups/window_system.c`: the window popups open over before the
+/// backdrop is closed.
+const POPUP_PARENT_MARK: u32 = 0x1060_7800;
+
+/// Where a test's backdrop is, which the oracle's allocator chooses for its own.
+const BACKDROP_OBJECT: WindowRef = WindowRef(0x1060_7900);
+
+/// The backdrop is a copy of the objects' window object when the first number given is not
+/// nought, and there is none otherwise.
+fn close_desktop_backdrop(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    given: &Given,
+) -> Outcome {
+    let mut game = Game::blank();
+    if given.numbers[0] != 0 {
+        game.backdrop_window = BACKDROP_OBJECT;
+        game.backdrop = Some(EventWindowParts {
+            screen: objects.screen,
+            table: EventTable::EMPTY,
+            events: EventWindow::NOT_RUNNING,
+        });
+    }
+    game.popup_parent = WindowRef(POPUP_PARENT_MARK);
+    close_backdrop(&mut game, system);
+    let is_backdrop_kept = game.backdrop_window != WindowRef::NONE;
+    let is_over_main_window = game.popup_parent == MAIN_WINDOW_OBJECT;
+    number(i16::from(is_backdrop_kept) + 2 * i16::from(is_over_main_window))
 }
 
 /// Where the colony window's controls are, in the order the object holds them.
@@ -9809,7 +9842,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 284] = [
+const THUNKS: [(&str, Thunk); 285] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10200,6 +10233,7 @@ const THUNKS: [(&str, Thunk); 284] = [
     ("ReportWin_Done", close_report_window),
     ("label_remove_label", remove_colony_label),
     ("europe_remove_label", remove_europe_label),
+    ("CloseBackdrop", close_desktop_backdrop),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {

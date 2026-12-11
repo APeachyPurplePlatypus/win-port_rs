@@ -140,6 +140,7 @@ ReportWin_dtor
 ReportWin_Done
 label_remove_label
 europe_remove_label
+CloseBackdrop
 PediaWin_ctor
 PediaWin_dtor
 LogWindow_ctor

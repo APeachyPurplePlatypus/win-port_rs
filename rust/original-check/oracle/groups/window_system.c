@@ -7566,6 +7566,32 @@ static void run_europe_remove_label_cases(void)
     }
 }
 
+/* CloseBackdrop: as a system case, on the window that covers the desktop, which is a copy
+ * of the window object above made with `new` when the first number given is not nought,
+ * and none otherwise, while popups open over a marked window. The answer's number is one
+ * when a backdrop is still pointed to, plus two when popups open over the main window. */
+#define POPUP_PARENT_MARK 0x10607800
+extern void CloseBackdrop(void);
+extern EventWin *g_backdrop_win;
+
+static void run_CloseBackdrop_cases(void)
+{
+    EventWin *backdrop;
+
+    while (read_system_case()) {
+        backdrop = 0;
+        if (given.numbers[0] != 0) {
+            backdrop = __builtin_malloc(sizeof *backdrop);
+            __builtin_memcpy(backdrop, &window_object, sizeof *backdrop);
+        }
+        g_backdrop_win = backdrop;
+        g_popup_owner = (EventWin *)POPUP_PARENT_MARK;
+        CloseBackdrop();
+        write_system_answer((g_backdrop_win != 0)
+                            + 2 * (g_popup_owner == (EventWin *)&g_main_win));
+    }
+}
+
 /* LogWindow_ctor, LogWindow_dtor: making and letting go of the sink for warnings, every
  * byte of which held the same byte before.
  * case:   that byte
@@ -8283,6 +8309,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_Done", run_ReportWin_Done_cases },
     { "label_remove_label", run_label_remove_label_cases },
     { "europe_remove_label", run_europe_remove_label_cases },
+    { "CloseBackdrop", run_CloseBackdrop_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
     { "PediaWin_dtor", run_PediaWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
