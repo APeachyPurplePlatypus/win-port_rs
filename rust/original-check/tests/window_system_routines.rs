@@ -330,6 +330,7 @@ enum SystemCall {
     CreateWindow,
     AttachObject,
     CreateFilmWindow,
+    SubclassWindow,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -686,6 +687,10 @@ impl WindowSystem for NotingSystem {
 
     fn attach_object(&mut self, window: WindowRef, object: WindowRef) {
         self.note(SystemCall::AttachObject, window).long_number = object.0;
+    }
+
+    fn subclass_window(&mut self, window: WindowRef, object: WindowRef) {
+        self.note(SystemCall::SubclassWindow, window).long_number = object.0;
     }
 
     fn set_window_icon(&mut self, window: WindowRef, icon: i16) {
@@ -4570,6 +4575,7 @@ const INITIALISED_SCREEN_AT: WindowRef = WindowRef(0x1060_a4d4);
 /// What a routine that makes a window object's window is given besides the system.
 struct WindowBuilding<'a> {
     screen: &'a mut Screen,
+    table: &'a mut EventTable,
     making: &'a WindowMaking<'a>,
     colors: &'a ColorTable,
     owner: &'a Screen,
@@ -4582,7 +4588,23 @@ const BUILDING_COLORS_AT: FarPointer = FarPointer(0x1060_5000);
 /// what 16 bits hold and between, windows made that are and are not none, and owners with
 /// and without a window.
 fn assert_window_building_matches(routine: &str, build: fn(&mut NotingSystem, WindowBuilding)) {
+    assert_window_building_reports(routine, build, Reported::Screen);
+}
+
+/// Which parts of the window object a routine that makes its window is checked on.
+#[derive(PartialEq)]
+enum Reported {
+    Screen,
+    ScreenAndEventTable,
+}
+
+fn assert_window_building_reports(
+    routine: &str,
+    build: fn(&mut NotingSystem, WindowBuilding),
+    reported: Reported,
+) {
     const OTHER_BYTES_CHANGED: i16 = 0;
+    const UNTOUCHED_HANDLER: Handler = Handler(0x5a5a_5a5a);
     const PLACES: [ScreenBox; 3] = [
         ScreenBox {
             x: 0,
@@ -4640,10 +4662,14 @@ fn assert_window_building_matches(routine: &str, build: fn(&mut NotingSystem, Wi
                     window: WindowRef(owner_window),
                     ..screen_before
                 };
+                let mut table = EventTable {
+                    handlers: [UNTOUCHED_HANDLER; EVENT_COUNT],
+                };
                 build(
                     &mut system,
                     WindowBuilding {
                         screen: &mut screen,
+                        table: &mut table,
                         making: &WindowMaking {
                             title,
                             style,
@@ -4672,6 +4698,16 @@ fn assert_window_building_matches(routine: &str, build: fn(&mut NotingSystem, Wi
                 ported_results.extend(table_kept.to_le_bytes());
                 ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
                 extend_with_calls(&mut ported_results, &system);
+                if reported == Reported::ScreenAndEventTable {
+                    let table_bytes_left = table
+                        .handlers
+                        .iter()
+                        .flat_map(|handler| handler.0.to_le_bytes())
+                        .filter(|byte| *byte != 0)
+                        .count() as i16;
+                    ported_results.extend(table_bytes_left.to_le_bytes());
+                    ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+                }
             }
         }
     }
@@ -4705,6 +4741,45 @@ fn build_window_owned_matches_the_original() {
             built.owner,
         );
     });
+}
+
+#[test]
+fn event_win_init_matches_the_original() {
+    assert_window_building_reports(
+        "EventWin_Init",
+        |system, built| {
+            event_win_init(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
+}
+
+#[test]
+fn build_window_1060_9e96_matches_the_original() {
+    assert_window_building_reports(
+        "build_window_1060_9e96",
+        |system, built| {
+            build_window_1060_9e96(
+                system,
+                built.screen,
+                built.table,
+                INITIALISED_SCREEN_AT,
+                built.making,
+                BUILDING_COLORS_AT,
+                built.colors,
+                built.owner,
+            );
+        },
+        Reported::ScreenAndEventTable,
+    );
 }
 
 #[test]

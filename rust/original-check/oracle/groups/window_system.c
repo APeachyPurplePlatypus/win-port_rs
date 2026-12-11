@@ -157,6 +157,7 @@ enum system_call {
     CREATE_WINDOW,
     ATTACH_OBJECT,
     CREATE_FILM_WINDOW,
+    SUBCLASS_WINDOW,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -658,10 +659,22 @@ __attribute__((weak)) MSWin *create_MSMovieClass_window(char *title, unsigned fl
     return note_window_made(CREATE_FILM_WINDOW, title, flag_word, x, y, w, h, parent);
 }
 
+/* The window object a runner has a window made for, which is at INITIALISED_SCREEN_AT. */
+static void *object_initialised = &initialised_screen;
+
+static far_ref where_object_is(void *object)
+{
+    return object == object_initialised ? INITIALISED_SCREEN_AT : NOT_THE_INITIALISED_SCREEN;
+}
+
 __attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
 {
-    note_call(ATTACH_OBJECT, window)->long_number =
-        object == &initialised_screen ? INITIALISED_SCREEN_AT : NOT_THE_INITIALISED_SCREEN;
+    note_call(ATTACH_OBJECT, window)->long_number = where_object_is(object);
+}
+
+__attribute__((weak)) void subclass_control_1070_67dd(void *object, MSWin *window)
+{
+    note_call(SUBCLASS_WINDOW, window)->long_number = where_object_is(object);
 }
 
 __attribute__((weak)) void win_set_icon_1078_2832(MSWin *window, int icon)
@@ -2245,6 +2258,52 @@ WINDOW_MAKING_RUNNER(Screen_Init, , &init_colors)
 WINDOW_MAKING_RUNNER(build_window_owned, , &init_colors, &init_owner)
 WINDOW_MAKING_RUNNER(build_movie_window_1060_a56b)
 WINDOW_MAKING_RUNNER(build_movie_window_1060_a5ef, , &init_owner)
+
+/* case:   as for WINDOW_MAKING_RUNNER
+ * answer: as for WINDOW_MAKING_RUNNER, of the window object's Screen part; then how many
+ *         bytes of its EventTable part are not nought (16-bit), and how many of its other
+ *         bytes changed (16-bit) */
+static EventWin initialised_event_window;
+
+static void write_event_window_answer(void)
+{
+    EventWin before;
+    int position;
+    int table_bytes_left = 0;
+    int changed_bytes = 0;
+
+    __builtin_memcpy(&initialised_screen, &initialised_event_window, sizeof initialised_screen);
+    write_window_making_answer();
+    for (position = 0; position < (int)sizeof(EventTable); position++)
+        table_bytes_left += ((char *)&initialised_event_window)[PORT_SCREEN_DSIZE + position] != 0;
+    __builtin_memset(&before, UNTOUCHED_BYTE, sizeof before);
+    for (position = PORT_SCREEN_DSIZE + (int)sizeof(EventTable); position < (int)sizeof before;
+         position++)
+        changed_bytes +=
+            ((char *)&initialised_event_window)[position] != ((char *)&before)[position];
+    write_i16(table_bytes_left);
+    write_i16(changed_bytes);
+}
+
+#define EVENT_WINDOW_MAKING_RUNNER(routine, ...)                                               \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        object_initialised = &initialised_event_window;                                        \
+        while (read_window_making_case()) {                                                    \
+            __builtin_memset(&initialised_event_window, UNTOUCHED_BYTE,                        \
+                             sizeof initialised_event_window);                                 \
+            __builtin_memcpy(&initialised_event_window, &initialised_screen,                   \
+                             sizeof initialised_screen);                                       \
+            routine((char *)&initialised_event_window, init_given.title, init_given.style,      \
+                    init_given.place[0], init_given.place[1], init_given.place[2],             \
+                    init_given.place[3], &init_colors __VA_ARGS__);                            \
+            write_event_window_answer();                                                       \
+        }                                                                                      \
+        object_initialised = &initialised_screen;                                              \
+    }
+
+EVENT_WINDOW_MAKING_RUNNER(EventWin_Init)
+EVENT_WINDOW_MAKING_RUNNER(build_window_1060_9e96, , &init_owner)
 
 /* case:   the window object's window and where its table of colours is afterwards
  *         (32-bit each); the handle of the palette of those colours (16-bit)
@@ -9934,6 +9993,8 @@ const struct oracle_runner window_system_runners[] = {
     { "build_window_owned", run_build_window_owned_cases },
     { "build_movie_window_1060_a56b", run_build_movie_window_1060_a56b_cases },
     { "build_movie_window_1060_a5ef", run_build_movie_window_1060_a5ef_cases },
+    { "EventWin_Init", run_EventWin_Init_cases },
+    { "build_window_1060_9e96", run_build_window_1060_9e96_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
     { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },

@@ -2,13 +2,16 @@
 
 use crate::drawing::Port;
 use crate::event_table::{
-    event_table_ctor_1008_e46f, event_table_dtor_1008_e4b1, EventTable, Handler,
+    clear_event_table_1060_acb2, event_table_ctor_1008_e46f, event_table_dtor_1008_e4b1,
+    EventTable, Handler,
 };
 use crate::far_pointer::FarPointer;
 use crate::host::{Drawing, WindowSystem};
 use crate::port_making::grport_ctor;
-use crate::window_object::{DialogWindow, GameWindow};
-use crate::window_ref::{EventWindow, Screen, WindowRef};
+use crate::window_object::{
+    build_window_owned, screen_init, DialogWindow, GameWindow, WindowMaking,
+};
+use crate::window_ref::{get_win_1060_ab6e, ColorTable, EventWindow, Screen, WindowRef};
 use crate::window_system::screen_dtor;
 
 /// How far a window lets itself be dragged out, either way, before it is given a limit.
@@ -69,6 +72,49 @@ pub fn event_win_dtor_1008_d632(
 ) {
     event_table_dtor_1008_e4b1(table);
     screen_dtor(system, screen);
+}
+
+/// The original's `EventWin_Init`: makes a window object's window anew as `screen_init`
+/// does, has the window's messages pass through the object kept at `object`, and leaves
+/// the object answering no event.
+pub fn event_win_init(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    table: &mut EventTable,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+) {
+    screen_init(system, screen, object, making, colors_at, colors);
+    hand_messages_to_object(system, screen, table, object);
+}
+
+/// The original's `build_window_1060_9e96`: as `event_win_init` does, with the new window
+/// inside the window of the object `owner`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_window_1060_9e96(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    table: &mut EventTable,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    owner: &Screen,
+) {
+    build_window_owned(system, screen, object, making, colors_at, colors, owner);
+    hand_messages_to_object(system, screen, table, object);
+}
+
+fn hand_messages_to_object(
+    system: &mut impl WindowSystem,
+    screen: &Screen,
+    table: &mut EventTable,
+    object: WindowRef,
+) {
+    system.subclass_window(get_win_1060_ab6e(screen), object);
+    clear_event_table_1060_acb2(table);
 }
 
 /// The original's `DialogWin_ctor_1008_e502`: a dialog window object with no controls,
