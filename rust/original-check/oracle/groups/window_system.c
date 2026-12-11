@@ -146,6 +146,7 @@ enum system_call {
     RELEASE_LIST_BOX,
     RELEASE_IMAGE_BUTTON,
     INIT_BUTTON,
+    INIT_SPRITE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -5541,6 +5542,32 @@ static void run_ColonyWin_DrawIndividual_cases(void)
     run_drawn_cases(draw_ColonyWin_DrawIndividual);
 }
 
+/* ColonyWin_DrawATree
+ * The colony screen names its colony as for ColonyWin_DrawMarket. The table of each kind of
+ * site's ground is the program's own.
+ * numbers: the colony; where the ground is drawn, across and down; the kind of site; how
+ *          many colonies there are
+ * answer's numbers: the colony the game was last asked for, and the record that is current. */
+#define SITE_KINDS 5
+
+static const int16_t program_site_grounds[SITE_KINDS] = { 0x2d, 0x2c, 0x2b, 0, 0x2e };
+
+static void draw_ColonyWin_DrawATree(void)
+{
+    int number_place = colony_number_place();
+
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+    g_game.colony_count = drawn.numbers[4];
+    __builtin_memcpy(g_site_ground, program_site_grounds, sizeof program_site_grounds);
+    ColonyWin_DrawATree((void *)drawn_window, drawn.numbers[1], drawn.numbers[2],
+                        drawn.numbers[3]);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawATree_cases(void) { run_drawn_cases(draw_ColonyWin_DrawATree); }
+
 /* ColonyWin_DrawProduction
  * The colony screen names its colony as for ColonyWin_DrawMarket. The record of the item
  * the colony builds is given its cost and its name; the hammer's picture is given the
@@ -6012,6 +6039,16 @@ __attribute__((weak)) void Sprite_Init_wh(Sprite *sprite, int width, int height,
     note->numbers[1] = height;
     note->numbers[2] = colour;
     note->long_number = (far_ref)sprite->bounds.left;
+}
+
+/* A picture loaded from the program's resources: noted, and marked with its resource as a
+ * picture is numbered by the left edge of its bounds. It has no memory of its own, so its
+ * destructor lets nothing go. */
+__attribute__((weak)) void Sprite_Init(Sprite *sprite, int resource)
+{
+    __builtin_memset(sprite, 0, sizeof *sprite);
+    sprite->bounds.left = resource;
+    note_call(INIT_SPRITE, 0)->numbers[0] = resource;
 }
 
 __attribute__((weak)) void Sprite_CopyOnto(Sprite *from, Sprite *onto, int x, int y)
@@ -8076,6 +8113,7 @@ GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1038_888e)
 GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1038_e38f)
 GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1040_af03)
 GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1050_8bfa)
+GIVING_NOTHING_RUNNER(DrawKingo, &game_window, given.numbers[0])
 GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1058_c340)
 GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1060_631c)
 GAME_WINDOW_AREA_RUNNER(copy_rect_to_screen_1060_afe6)
@@ -8694,6 +8732,7 @@ const struct oracle_runner window_system_runners[] = {
     { "copy_rect_to_screen_1038_e38f", run_copy_rect_to_screen_1038_e38f_cases },
     { "copy_rect_to_screen_1040_af03", run_copy_rect_to_screen_1040_af03_cases },
     { "copy_rect_to_screen_1050_8bfa", run_copy_rect_to_screen_1050_8bfa_cases },
+    { "DrawKingo", run_DrawKingo_cases },
     { "copy_rect_to_screen_1058_c340", run_copy_rect_to_screen_1058_c340_cases },
     { "copy_rect_to_screen_1060_631c", run_copy_rect_to_screen_1060_631c_cases },
     { "copy_rect_to_screen_1060_afe6", run_copy_rect_to_screen_1060_afe6_cases },
@@ -8875,6 +8914,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
+    { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
     { "ColonyWin_DrawColonists", run_ColonyWin_DrawColonists_cases },
     { "PieceDraw", run_PieceDraw_cases },
