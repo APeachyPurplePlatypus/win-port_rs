@@ -64,7 +64,7 @@ use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
-use crate::window_making::GameWindowParts;
+use crate::window_making::{EventWindowParts, GameWindowParts};
 use crate::window_object::Cursor;
 use crate::window_placement::GamePrefs;
 use crate::window_ref::{EventWindow, Screen, WindowRef};
@@ -389,6 +389,8 @@ pub struct Game {
     pub modal_window: WindowRef,
     pub popup_parent: WindowRef,
     pub backdrop_window: WindowRef,
+    /// The window object `backdrop_window` points to, made with `new` while it is open.
+    pub backdrop: Option<EventWindowParts>,
     /// The window that names what the mouse points at on the colony screen, made with `new`
     /// while it shows.
     pub colony_label: Option<GameWindowParts>,
@@ -660,6 +662,7 @@ impl Game {
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
             backdrop_window: WindowRef::NONE,
+            backdrop: None,
             colony_label: None,
             labelled_building: 0,
             labelled_goods: 0,

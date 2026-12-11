@@ -93,6 +93,10 @@ pub fn is_backdrop(game: &Game) -> WindowRef {
     game.backdrop_window
 }
 
+/// Where the original keeps the main window's window object, as `import/addresses.json`
+/// records it: the number of its segment above its place in that segment.
+pub const MAIN_WINDOW_OBJECT: WindowRef = WindowRef((20 << 16) | 1482);
+
 /// The original's `SetPopupParent`: names the window that popups open over.
 pub fn set_popup_parent(game: &mut Game, parent: WindowRef) {
     game.popup_parent = parent;

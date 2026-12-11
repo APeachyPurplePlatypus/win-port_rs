@@ -52,6 +52,14 @@ pub fn event_win_ctor_1008_d500(
     };
 }
 
+/// The parts of a window object that is an event window and nothing more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventWindowParts {
+    pub screen: Screen,
+    pub table: EventTable,
+    pub events: EventWindow,
+}
+
 /// The original's `EventWin_dtor_1008_d632`: lets go of a window object's parts that take
 /// events, closing its window.
 pub fn event_win_dtor_1008_d632(

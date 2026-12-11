@@ -7436,7 +7436,13 @@ CHILD_WINDOW_MAKING_RUNNER(ReportWin_ctor, report_window_object, make_report_win
  * nought, and while the window whose modal loop runs is marked. The answer's number is
  * that window's mark afterwards, plus one when the report's loop still runs, plus two, four
  * and eight for each of its made buttons still pointed to; its pair is which control is
- * first afterwards, as for ReportWin_dtor, and the report shown afterwards. */
+ * first afterwards, as for ReportWin_dtor, and the report shown afterwards.
+ *
+ * ReportWin_Close, ReportWin_OnOKClick, ReportWin_LeftMouseClick,
+ * ReportWin_OnTradeRouteExtraClick: as ReportWin_Done, with the report the window whose
+ * event is handled when the window given is not nought and no window's event handled
+ * otherwise; for ReportWin_OnTradeRouteExtraClick, which needs one, always the report. The
+ * answer's number adds sixteen times what the routine gives. */
 #define REPORT_MADE_BUTTONS 3
 #define REPORT_WINDOW_CONTROLS (2 + REPORT_MADE_BUTTONS)
 #define REPORT_SHOWN 4
@@ -7493,7 +7499,11 @@ static void run_ReportWin_dtor_cases(void)
     }
 }
 
-static void run_ReportWin_Done_cases(void)
+/* Closes the report as ReportWin_Done's runner sets it up, with `close`, which gives what
+ * the routine gives or nought, and writes the answer. The report's event window is the
+ * window whose event is handled when the window given is not nought, or when the routine
+ * needs one. */
+static void run_report_closing_cases(int (*close)(void), int needs_event_window)
 {
     ColChild *child = (ColChild *)report_window_object;
     DialogWin *dialog = (DialogWin *)((GameWin *)child->gamewin)->dialog;
@@ -7501,6 +7511,7 @@ static void run_ReportWin_Done_cases(void)
     far_ref marks;
     int count;
     int place;
+    int given_back;
 
     while (read_system_case()) {
         count = set_report_window_to_end(controls);
@@ -7508,14 +7519,33 @@ static void run_ReportWin_Done_cases(void)
         report_window->kind = REPORT_SHOWN;
         dialog->running = 1;
         g_modal_win = (EventWin *)MODAL_WINDOW_MARK;
-        ReportWin_Done(report_window);
-        marks = (far_ref)g_modal_win + (dialog->running != 0);
+        g_current_window = needs_event_window || given.window != 0 ? (void *)dialog : 0;
+        given_back = close();
+        marks = (far_ref)g_modal_win + (dialog->running != 0) + (given_back << 4);
         for (place = 0; place < REPORT_MADE_BUTTONS; place++)
             if (*report_made_button(place) != 0)
                 marks += 2 << place;
         write_system_answer_with_pair(marks, first_control_ended(child, controls, count),
                                       report_window->kind);
     }
+}
+
+static int close_report(void) { ReportWin_Done(report_window); return 0; }
+static int ask_report_to_close(void) { return ReportWin_Close(); }
+static int click_report_ok(void) { ReportWin_OnOKClick(); return 0; }
+static int click_on_report(void) { ReportWin_LeftMouseClick(0, 0); return 0; }
+static int click_trade_route_extra(void) { ReportWin_OnTradeRouteExtraClick(); return 0; }
+
+static void run_ReportWin_Done_cases(void) { run_report_closing_cases(close_report, 1); }
+static void run_ReportWin_Close_cases(void) { run_report_closing_cases(ask_report_to_close, 0); }
+static void run_ReportWin_OnOKClick_cases(void) { run_report_closing_cases(click_report_ok, 0); }
+static void run_ReportWin_LeftMouseClick_cases(void)
+{
+    run_report_closing_cases(click_on_report, 0);
+}
+static void run_ReportWin_OnTradeRouteExtraClick_cases(void)
+{
+    run_report_closing_cases(click_trade_route_extra, 1);
 }
 
 /* label_remove_label, europe_remove_label: as a system case, on the colony screen's and the
@@ -7563,6 +7593,32 @@ static void run_europe_remove_label_cases(void)
         g_europe_popup_id = given.numbers[1];
         europe_remove_label();
         write_system_answer_with_pair(label_answer(0, g_europe_popup), g_europe_popup_id, 0);
+    }
+}
+
+/* CloseBackdrop: as a system case, on the window that covers the desktop, which is a copy
+ * of the window object above made with `new` when the first number given is not nought,
+ * and none otherwise, while popups open over a marked window. The answer's number is one
+ * when a backdrop is still pointed to, plus two when popups open over the main window. */
+#define POPUP_PARENT_MARK 0x10607800
+extern void CloseBackdrop(void);
+extern EventWin *g_backdrop_win;
+
+static void run_CloseBackdrop_cases(void)
+{
+    EventWin *backdrop;
+
+    while (read_system_case()) {
+        backdrop = 0;
+        if (given.numbers[0] != 0) {
+            backdrop = __builtin_malloc(sizeof *backdrop);
+            __builtin_memcpy(backdrop, &window_object, sizeof *backdrop);
+        }
+        g_backdrop_win = backdrop;
+        g_popup_owner = (EventWin *)POPUP_PARENT_MARK;
+        CloseBackdrop();
+        write_system_answer((g_backdrop_win != 0)
+                            + 2 * (g_popup_owner == (EventWin *)&g_main_win));
     }
 }
 
@@ -8281,8 +8337,13 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_ctor", run_ReportWin_ctor_cases },
     { "ReportWin_dtor", run_ReportWin_dtor_cases },
     { "ReportWin_Done", run_ReportWin_Done_cases },
+    { "ReportWin_Close", run_ReportWin_Close_cases },
+    { "ReportWin_OnOKClick", run_ReportWin_OnOKClick_cases },
+    { "ReportWin_LeftMouseClick", run_ReportWin_LeftMouseClick_cases },
+    { "ReportWin_OnTradeRouteExtraClick", run_ReportWin_OnTradeRouteExtraClick_cases },
     { "label_remove_label", run_label_remove_label_cases },
     { "europe_remove_label", run_europe_remove_label_cases },
+    { "CloseBackdrop", run_CloseBackdrop_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
     { "PediaWin_dtor", run_PediaWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
