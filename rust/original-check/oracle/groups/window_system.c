@@ -10870,6 +10870,77 @@ static void draw_PediaWin_DoJobArticle(void)
 }
 static void run_PediaWin_DoJobArticle_cases(void) { run_drawn_cases(draw_PediaWin_DoJobArticle); }
 
+/* PediaWin_DoBuildingsArticle
+ * Jobs, experts, goods and buildings are named, and buildings' pictures sized, as for
+ * PediaWin_DoJobArticle. Every building is worked by job numbers[3] and built up from building
+ * numbers[4]. The encyclopedia's words and the buildings' articles of BUILDING_TEXTS are served
+ * by name.
+ * The stored text that says "prerequisite" is MISC_PREREQUISITE_WORD. The font to wrap
+ * texts in is the title font before.
+ * numbers: how many entries are listed, the place of the one chosen (-1 for none), the first
+ *          entry's building, the job worked in every building, the building every building is
+ *          built up from
+ * answer:  the place among wrap_fonts of the font to wrap texts in, after. */
+#define BUILDING_TEXTS                                                                         \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "BUILDING0\0A stockade\0"                                                                  \
+    "BUILDING3\0{Armory} works\0"                                                              \
+    "BUILDING5\0Five^lines\0"                                                                  \
+    "BUILDING12\0Large text\0"                                                                 \
+    "BUILDING13\0\0"                                                                           \
+    "BUILDING14\0Large too\0"                                                                  \
+    "BUILDING15\0Docks\0"                                                                      \
+    "BUILDING16\0No picture\0"                                                                 \
+    "BUILDING31\0No picture either\0"                                                          \
+    "BUILDING41\0The last\0"                                                                   \
+    "\0"
+#define BUILDING_GROUP 4
+#define MISC_PREREQUISITE 188
+#define MISC_PREREQUISITE_WORD 55
+#define WRAP_FONTS ((int)(sizeof wrap_fonts / sizeof wrap_fonts[0]))
+extern void PediaWin_DoBuildingsArticle(PediaWin *o);
+
+static void draw_PediaWin_DoBuildingsArticle(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int number;
+
+    for (number = 0; number < GOODS_NAMES; number++)
+        g_goods_name_word[number] = (i16)number;
+    for (number = 0; number < SPECIALTIES; number++)
+        g_spec_recs[number].expert = (i16)(SPECIALTIES + number);
+    for (number = 0; number < JOB_BUILDINGS; number++) {
+        g_buildings[number].name = (i16)((40 + number) % STORED_TEXTS);
+        g_buildings[number].prev_level = (signed char)drawn.numbers[4];
+        g_job_of_building[number] = (signed char)drawn.numbers[3];
+    }
+    g_misc_words[MISC_PREREQUISITE] = MISC_PREREQUISITE_WORD;
+    g_wrap_font = wrap_fonts[0];
+    picture_width_of = job_building_width;
+    picture_height_of = job_building_height;
+    construct_index_list(list);
+    for (number = 0; number < drawn.numbers[0]; number++)
+        PediaWin_AddString(window, 0, BUILDING_GROUP, drawn.numbers[2] + number);
+    window->sel = drawn.numbers[1];
+    serve_named_texts(BUILDING_TEXTS);
+    PediaWin_DoBuildingsArticle(window);
+    serve_named_texts(0);
+    drawn_result = -1;
+    for (number = 0; number < WRAP_FONTS; number++)
+        if (g_wrap_font == wrap_fonts[number])
+            drawn_result = (i16)number;
+    picture_height_of = 0;
+    picture_width_of = 0;
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_DoBuildingsArticle_cases(void)
+{
+    run_drawn_cases(draw_PediaWin_DoBuildingsArticle);
+}
+
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
  * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
@@ -12027,6 +12098,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ParseFancyTextAndShow", run_ParseFancyTextAndShow_cases },
     { "draw_wrapped_text", run_draw_wrapped_text_cases },
     { "draw_text_resource", run_draw_text_resource_cases },
+    { "PediaWin_DoBuildingsArticle", run_PediaWin_DoBuildingsArticle_cases },
     { "PediaWin_DoCargoArticle", run_PediaWin_DoCargoArticle_cases },
     { "PediaWin_DoFathersArticle", run_PediaWin_DoFathersArticle_cases },
     { "PediaWin_DoJobArticle", run_PediaWin_DoJobArticle_cases },

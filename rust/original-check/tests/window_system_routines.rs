@@ -12,7 +12,9 @@ use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73,
 use colonization_rules::bordered_window::{
     popup_box_draw, BORDERED_WIN_DISMISS_1020_665A, BORDERED_WIN_DISMISS_1020_667C,
 };
-use colonization_rules::building::{GREATER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET};
+use colonization_rules::building::{
+    GREATER_BUILDING_OFFSET, LESSER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET,
+};
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
@@ -141,7 +143,8 @@ use colonization_rules::orders_menu::{
 };
 use colonization_rules::palette_chart::draw_palette_chart;
 use colonization_rules::pedia_articles::{
-    pedia_win_do_cargo_article, pedia_win_do_fathers_article, pedia_win_do_job_article,
+    pedia_win_do_buildings_article, pedia_win_do_cargo_article, pedia_win_do_fathers_article,
+    pedia_win_do_job_article,
 };
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
@@ -702,7 +705,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 39] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 49] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -756,6 +759,16 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 39] = [
     (b"JOB19", b"Makes nothing\0"),
     (b"JOB26", b"Twenty six\0"),
     (b"JOB27", b"Converts\0"),
+    (b"BUILDING0", b"A stockade\0"),
+    (b"BUILDING3", b"{Armory} works\0"),
+    (b"BUILDING5", b"Five^lines\0"),
+    (b"BUILDING12", b"Large text\0"),
+    (b"BUILDING13", b"\0"),
+    (b"BUILDING14", b"Large too\0"),
+    (b"BUILDING15", b"Docks\0"),
+    (b"BUILDING16", b"No picture\0"),
+    (b"BUILDING31", b"No picture either\0"),
+    (b"BUILDING41", b"The last\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -22313,23 +22326,9 @@ fn pedia_win_do_job_article_matches_the_original() {
     }
     assert_drawn_as_the_original("PediaWin_DoJobArticle", &cases, |case, game, system| {
         let [entry_count, chosen, first_job, first_building, last_built_into, _] = case.numbers;
-        *game = game_with_named_goods(case);
+        name_the_jobs_and_buildings(game, case, system);
         game.misc_words[MISC_FISH] = JOB_FISH_WORD;
-        let specialty_count = game.specialties.len() as i16;
-        for (specialty, number) in game.specialties.iter_mut().zip(0i16..) {
-            write_i16(&mut specialty.0, SPECIALTY_NAME_OFFSET, number);
-            write_i16(
-                &mut specialty.0,
-                SPECIALTY_EXPERT_NAME_OFFSET,
-                specialty_count + number,
-            );
-        }
         for (building, number) in game.buildings.iter_mut().zip(0i16..) {
-            write_i16(
-                &mut building.0,
-                BUILDING_NAME_OFFSET,
-                (BUILDING_NAMES_FROM + number) % STORED_TEXTS,
-            );
             let built_into = if number % 3 == 2 {
                 last_built_into
             } else {
@@ -22341,8 +22340,6 @@ fn pedia_win_do_job_article_matches_the_original() {
         for (picture, number) in game.icon_sprites.iter_mut().zip(0i16..) {
             picture.area.bottom = 8 + number % 5;
         }
-        system.picture_widths = Some(job_building_width);
-        system.picture_heights = Some(job_building_height);
         let mut entries = PediaEntries::new();
         for entry in 0..entry_count {
             pedia_win_add_string(&mut entries, 0, JOB_GROUP, first_job + entry);
@@ -22362,6 +22359,115 @@ fn an_article_past_the_jobs_is_refused() {
     pedia_win_add_string(&mut entries, 0, JOB_GROUP, game.specialties.len() as i16);
     entries.chosen = 0;
     pedia_win_do_job_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
+    );
+}
+
+/// Matches the runner of PediaWin_DoBuildingsArticle: the buildings' group of entries, and
+/// the stored text that says "prerequisite".
+const BUILDING_GROUP: i16 = 4;
+const MISC_PREREQUISITE: usize = 188;
+const MISC_PREREQUISITE_WORD: i16 = 55;
+
+/// Names the jobs' experts, the goods and the buildings, and sizes the buildings'
+/// pictures, as the runners of the job and buildings articles do.
+fn name_the_jobs_and_buildings(game: &mut Game, case: &DrawnCase, system: &mut NotingSystem) {
+    *game = game_with_named_goods(case);
+    let specialty_count = game.specialties.len() as i16;
+    for (specialty, number) in game.specialties.iter_mut().zip(0i16..) {
+        write_i16(&mut specialty.0, SPECIALTY_NAME_OFFSET, number);
+        write_i16(
+            &mut specialty.0,
+            SPECIALTY_EXPERT_NAME_OFFSET,
+            specialty_count + number,
+        );
+    }
+    for (building, number) in game.buildings.iter_mut().zip(0i16..) {
+        write_i16(
+            &mut building.0,
+            BUILDING_NAME_OFFSET,
+            (BUILDING_NAMES_FROM + number) % STORED_TEXTS,
+        );
+    }
+    system.picture_widths = Some(job_building_width);
+    system.picture_heights = Some(job_building_height);
+}
+
+/// Buildings without a picture, with a picture whose height is odd and below nought, with
+/// the larger text and with neither; worked by no job, by each job whose goods or picture
+/// the article tells apart, and by the two jobs it does not show; built up from no building,
+/// from below nought of another kind, from the first building and from another; and lists
+/// of none and two entries, each chosen, none and one past the last. The font texts are
+/// wrapped in is compared after.
+///
+/// Left out: buildings whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none.
+#[test]
+fn pedia_win_do_buildings_article_matches_the_original() {
+    const BUILDINGS: [i16; 10] = [0, 3, 5, 12, 13, 14, 15, 16, 31, 41];
+    const JOBS: [i16; 9] = [-1, -3, 0, 8, 13, 16, 17, 18, 21];
+    const LESSER_BUILDINGS: [i16; 4] = [-1, -2, 0, 30];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for building in BUILDINGS {
+            for job in JOBS {
+                for lesser in LESSER_BUILDINGS {
+                    cases.push(DrawnCase {
+                        numbers: [1, 0, building, job, lesser, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+        for entry_count in [0, 2] {
+            for chosen in [-1, 0, 1, 2] {
+                cases.push(DrawnCase {
+                    numbers: [entry_count, chosen, 12, 9, 2, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original(
+        "PediaWin_DoBuildingsArticle",
+        &cases,
+        |case, game, system| {
+            let [entry_count, chosen, first_building, job, lesser, _] = case.numbers;
+            name_the_jobs_and_buildings(game, case, system);
+            for building in &mut game.buildings {
+                building.0[LESSER_BUILDING_OFFSET] = lesser as u8;
+            }
+            game.job_of_building.fill(job as u8);
+            game.misc_words[MISC_PREREQUISITE] = MISC_PREREQUISITE_WORD;
+            game.control_look.wrap_font = FONTS_AT[0];
+            let mut entries = PediaEntries::new();
+            for entry in 0..entry_count {
+                pedia_win_add_string(&mut entries, 0, BUILDING_GROUP, first_building + entry);
+            }
+            entries.chosen = chosen;
+            pedia_win_do_buildings_article(game, system, &case.port(), &case.frame(), &mut entries);
+            let wrap_font = FONTS_AT
+                .iter()
+                .position(|font| *font == game.control_look.wrap_font)
+                .map_or(-1, |place| place as i16);
+            [wrap_font, 0]
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_DoBuildingsArticle reads byte 504 of a table that holds 504")]
+fn an_article_past_the_buildings_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, BUILDING_GROUP, 42);
+    entries.chosen = 0;
+    pedia_win_do_buildings_article(
         &mut game,
         &mut case.system(),
         &case.port(),

@@ -1,9 +1,10 @@
 //! The encyclopedia's articles: the chosen entry's heading, and its article's text below it.
 
+use crate::arithmetic::max_int_1060_63f4;
 use crate::building::{self, Building};
 use crate::colonist::{self, Specialty};
-use crate::colony_facts::building_of_job;
-use crate::control_look::{set_wrap_font, HEADING_FONT_AT, NUMBER_FONT_AT};
+use crate::colony_facts::{building_of_job, job_of_building};
+use crate::control_look::{set_wrap_font, HEADING_FONT_AT, INFO_LARGE_FONT_AT, NUMBER_FONT_AT};
 use crate::drawing::{
     font_height_1060_695e, port_width_1060_6886, sprite_height_1060_69bc, sprite_width_1060_60c4,
     Font, Port, Sprite,
@@ -38,6 +39,7 @@ const ARTICLE_MARGIN_ACROSS: i16 = 10;
 const PEDIA_WORDS: &[u8] = b"PEDIA";
 const CARGO_LINE: i16 = 0;
 const JOBS_LINE: i16 = 3;
+const BUILDINGS_LINE: i16 = 4;
 const FOUNDING_FATHER_LINE: i16 = 5;
 
 const FATHER_GAP_ABOVE_THE_ARTICLE: i16 = 12;
@@ -102,6 +104,25 @@ const MISC_FISH: usize = 177;
 const EXPERT_SIZE: (i16, i16) = (8, 7);
 const WHITE: u8 = 0xff;
 const LEFT_ALIGNED: i16 = 1;
+
+const BUILDING_PICTURE_LEFT: i16 = 10;
+/// The buildings drawn without a picture, and the height of the room left for one.
+const BUILDINGS_WITHOUT_A_PICTURE: [i16; 2] = [0x10, 0x1f];
+const ROOM_FOR_NO_PICTURE: i16 = 0x18;
+const GAP_AFTER_THE_PICTURE: i16 = 10;
+const GAP_AFTER_A_ROW_NAME: i16 = 0x18;
+const ROW_PICTURES_RAISED: i16 = 10;
+const GAP_BELOW_THE_ROW: i16 = 0x12;
+const PREREQUISITE_LINE_HEIGHT: i16 = 0x14;
+/// The buildings whose article is written in the larger font, from further up.
+const BUILDINGS_WITH_LARGE_TEXT: [i16; 3] = [12, 13, 14];
+const LARGE_TEXT_RAISED: i16 = 0xf;
+const BUILDING_ARTICLE_MARGIN_BELOW: i16 = 5;
+/// The name of each building's article is this and the building's number.
+const BUILDING_ARTICLE_PREFIX: &[u8] = b"BUILDING";
+/// The jobs worked in a building whose expert its article does not show.
+const JOBS_NOT_SHOWN_IN_BUILDINGS: [i16; 2] = [18, 21];
+const MISC_PREREQUISITE: usize = 188;
 
 const FOOD: i16 = 0;
 const ORE: i16 = 6;
@@ -317,7 +338,11 @@ fn write_job_article(
     // BUG(1995) B89: the expert is placed by the height of the row picture numbered as the
     // job's first building, not by the building's own picture.
     let mut text_lowered = if has_buildings {
-        text_beside(icon(game, first_building, page.routine))
+        text_beside(sprite_height_1060_69bc(icon(
+            game,
+            first_building,
+            page.routine,
+        )))
     } else {
         0
     };
@@ -337,7 +362,7 @@ fn write_job_article(
             building.wrapping_add(FIRST_BUILDING_PICTURE),
         );
         let picture_height = sprite_height_1060_69bc(building_picture);
-        text_lowered = text_beside(building_picture);
+        text_lowered = text_beside(picture_height);
         let picture_top = if job == TOBACCONIST && line_top == lines_top {
             line_top.wrapping_sub(TOBACCONIST_BUILDING_RAISED)
         } else {
@@ -383,6 +408,194 @@ fn write_job_article(
     };
     write_article(game, host, page, &article);
     host.set_sprite_scale(numerator, denominator);
+}
+
+/// The original's `PediaWin_DoBuildingsArticle`: for the chosen entry, a building, writes
+/// the building's name and what the encyclopedia's words call buildings, in parentheses,
+/// from the middle of the window's top; below it the building's picture and name, the
+/// expert who works in it and what the expert makes; the building it is built up from, if
+/// any; and the building's article below those. Nothing is written where no entry is
+/// chosen.
+///
+/// Panics for a building past the table of buildings or below nought, and for a heading
+/// or an article's name that does not fit the 80 bytes the original writes it in.
+pub fn pedia_win_do_buildings_article(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + Resources),
+    port: &Port,
+    frame: &ChildWindow,
+    entries: &mut PediaEntries,
+) {
+    let page = Page {
+        port,
+        frame,
+        routine: "PediaWin_DoBuildingsArticle",
+    };
+    let mut building_picture = Sprite::EMPTY;
+    write_buildings_article(game, host, &page, entries, &mut building_picture);
+    host.dispose_sprite(&mut building_picture);
+}
+
+fn write_buildings_article(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + Resources),
+    page: &Page,
+    entries: &mut PediaEntries,
+    building_picture: &mut Sprite,
+) {
+    let (numerator, denominator) = FULL_SIZE;
+    host.set_sprite_scale(numerator, denominator);
+    let Some(chosen) = pedia_win_current_entry(entries) else {
+        return;
+    };
+    let building = entries.entry(chosen).index;
+    let name = building_name(game, building, page.routine);
+    let heading_bottom = write_heading(game, host, page, name, BUILDINGS_LINE);
+    let (picture_width, picture_height) = if BUILDINGS_WITHOUT_A_PICTURE.contains(&building) {
+        (0, ROOM_FOR_NO_PICTURE)
+    } else {
+        host.init_sprite(
+            building_picture,
+            building.wrapping_add(FIRST_BUILDING_PICTURE),
+        );
+        let width = sprite_width_1060_60c4(building_picture);
+        let height = sprite_height_1060_69bc(building_picture);
+        let place = page.at(BUILDING_PICTURE_LEFT, heading_bottom);
+        page.draw_picture(host, building_picture, place);
+        (width.wrapping_add(GAP_AFTER_THE_PICTURE), height)
+    };
+    let text_top = heading_bottom.wrapping_add(max_int_1060_63f4(0, text_beside(picture_height)));
+    let name_left = BUILDING_PICTURE_LEFT.wrapping_add(picture_width);
+    write_who_works_in_the_building(
+        game,
+        host,
+        page,
+        building,
+        Point {
+            x: name_left,
+            y: text_top,
+        },
+    );
+    let mut line_top = heading_bottom
+        .wrapping_add(picture_height)
+        .wrapping_add(GAP_BELOW_THE_ROW);
+    let lesser = lesser_building(game, building, page.routine);
+    if lesser >= 0 {
+        write_prerequisite(game, host, page, lesser, line_top);
+        line_top = line_top.wrapping_add(PREREQUISITE_LINE_HEIGHT);
+    }
+    let (font, article_top) = if BUILDINGS_WITH_LARGE_TEXT.contains(&building) {
+        (INFO_LARGE_FONT_AT, line_top.wrapping_sub(LARGE_TEXT_RAISED))
+    } else {
+        (NUMBER_FONT_AT, line_top)
+    };
+    let article = Article {
+        name_prefix: BUILDING_ARTICLE_PREFIX,
+        number: building,
+        top: article_top,
+        margin_below: BUILDING_ARTICLE_MARGIN_BELOW,
+        font,
+    };
+    write_article(game, host, page, &article);
+    set_wrap_font(game, NUMBER_FONT_AT);
+    host.set_sprite_scale(numerator, denominator);
+}
+
+/// Writes the building's name, `row` from the frame's corner, and after it the expert who
+/// works in the building and what the expert makes, each a picture and a name.
+fn write_who_works_in_the_building(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    page: &Page,
+    building: i16,
+    row: Point,
+) {
+    let mut pen = RowPen {
+        page,
+        font: game.fonts.number,
+        across: row.x,
+        text_top: row.y,
+    };
+    pen.write_name(game, host, building_name(game, building, page.routine));
+    let job = job_of_building(&game.job_of_building, building);
+    if job < 0 || JOBS_NOT_SHOWN_IN_BUILDINGS.contains(&job) {
+        return;
+    }
+    pen.draw_picture(
+        host,
+        icon(game, job.wrapping_add(EXPERT_PICTURES), page.routine),
+    );
+    let expert_name = specialty_word(game, job, colonist::EXPERT_NAME_OFFSET, page.routine);
+    pen.write_name(game, host, expert_name);
+    let (picture, made) = made_by(job);
+    pen.draw_picture(host, icon(game, picture, page.routine));
+    pen.write_name(game, host, goods_name_word(game, made, page.routine));
+}
+
+/// Writes a building's row of pictures and names from left to right.
+struct RowPen<'a> {
+    page: &'a Page<'a>,
+    font: Font,
+    /// How far from the frame's left the next picture or name goes.
+    across: i16,
+    /// How far below the frame's top the row's text starts.
+    text_top: i16,
+}
+
+impl RowPen<'_> {
+    fn draw_picture(&mut self, host: &mut impl Drawing, picture: &Sprite) {
+        let top = self.text_top.wrapping_sub(ROW_PICTURES_RAISED);
+        self.page
+            .draw_picture(host, picture, self.page.at(self.across, top));
+        self.across = self.across.wrapping_add(PICTURE_WIDTH);
+    }
+
+    fn write_name(&mut self, game: &Game, host: &mut (impl Drawing + WindowSystem), name: i16) {
+        let place = self
+            .page
+            .at(self.across, self.text_top.wrapping_add(NAME_LOWERED));
+        let width = self
+            .page
+            .write_measured_name(game, host, &self.font, name, place);
+        self.across = self
+            .across
+            .wrapping_add(width)
+            .wrapping_add(GAP_AFTER_A_ROW_NAME);
+    }
+}
+
+/// Writes what the encyclopedia calls a prerequisite and the building `lesser`, `top`
+/// below the frame's top.
+fn write_prerequisite(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    page: &Page,
+    lesser: i16,
+    top: i16,
+) {
+    let mut line = said(game, game.misc_words[MISC_PREREQUISITE]);
+    colon_string(&mut line);
+    say_string(
+        &mut line,
+        &game.text_pool,
+        building_name(game, lesser, page.routine),
+    );
+    let text = page.terminated(&line);
+    let heading_font = game.fonts.heading;
+    page.write_white(
+        host,
+        &heading_font,
+        text,
+        page.at(BUILDING_PICTURE_LEFT, top),
+    );
+    // The original measures the line, and nothing reads the width.
+    msget_text_length_1060_6977(host, &heading_font, text);
+}
+
+/// The building a building is built up from, negative for the first of its line.
+fn lesser_building(game: &Game, building: i16, routine: &str) -> i16 {
+    let position = field_position::<Building>(building, building::LESSER_BUILDING_OFFSET);
+    i16::from(table_byte(&game.buildings, position, routine) as i8)
 }
 
 /// Where the line of what a job makes goes before a building has placed it.
@@ -431,12 +644,10 @@ fn write_what_the_job_makes(
     job: i16,
     place: Point,
 ) {
-    let (picture, made) = match job {
-        FISHERMAN => (FISH_PICTURE, FOOD),
-        CARPENTER => (HAMMERS_PICTURE, HAMMERS),
-        PREACHER => (CROSSES_PICTURE, CROSSES),
-        STATESMAN => (BELLS_PICTURE, BELLS),
-        goods => (goods.wrapping_add(GOODS_PICTURES), goods),
+    let (picture, made) = if job == FISHERMAN {
+        (FISH_PICTURE, FOOD)
+    } else {
+        made_by(job)
     };
     let picture_place = Point {
         y: place.y.wrapping_sub(PRODUCE_PICTURE_RAISED),
@@ -456,10 +667,20 @@ fn write_what_the_job_makes(
     page.write_name(game, host, &number_font, name, name_place);
 }
 
-/// How far below a line's top the text beside a picture goes: from a little above the
-/// picture's middle.
-fn text_beside(picture: &Sprite) -> i16 {
-    (sprite_height_1060_69bc(picture) >> 1).wrapping_sub(TEXT_ABOVE_THE_MIDDLE)
+/// The row picture of what a job makes, and the goods it makes.
+fn made_by(job: i16) -> (i16, i16) {
+    match job {
+        CARPENTER => (HAMMERS_PICTURE, HAMMERS),
+        PREACHER => (CROSSES_PICTURE, CROSSES),
+        STATESMAN => (BELLS_PICTURE, BELLS),
+        goods => (goods.wrapping_add(GOODS_PICTURES), goods),
+    }
+}
+
+/// How far below a line's top the text beside a picture `height` high goes: from a little
+/// above the picture's middle.
+fn text_beside(height: i16) -> i16 {
+    (height >> 1).wrapping_sub(TEXT_ABOVE_THE_MIDDLE)
 }
 
 fn icon<'a>(game: &'a Game, picture: i16, routine: &str) -> &'a Sprite {
