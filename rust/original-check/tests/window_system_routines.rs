@@ -99,6 +99,7 @@ use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
 use colonization_rules::map_square::map_draw_square;
+use colonization_rules::map_square_wipe::map_draw_tile_rect;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
@@ -121,6 +122,7 @@ use colonization_rules::opening_tick::opening_timer_proc;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
+use colonization_rules::palette_chart::draw_palette_chart;
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{
@@ -382,6 +384,7 @@ enum SystemCall {
     DeletePalette,
     GetHotSpot,
     WipeRowsPass,
+    SetPixel,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1613,6 +1616,10 @@ impl Drawing for NotingSystem {
 
     fn draw_line(&mut self, port: &Port, ends: &Rect) {
         self.note(SystemCall::DrawLine, port.window).area = Some(*ends);
+    }
+
+    fn set_pixel(&mut self, port: &Port, x: i16, y: i16, color: i16) {
+        self.note(SystemCall::SetPixel, port.window).numbers = [x, y, color];
     }
 
     fn draw_sprite(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16) -> Rect {
@@ -21338,4 +21345,131 @@ fn show_work_buffer_dialog_matches_the_original() {
         }
     }
     assert_matches_original("show_work_buffer_dialog", &oracle_input, &ported_results);
+}
+
+/// Matches the runner of map_draw_tile_rect in `oracle/groups/window_system.c`.
+const TILE_WIPE_MAP_PIXELS: u32 = 0x1070_3100;
+const TILE_WIPE_MAP_ROWS: u32 = 0x1070_3200;
+const TILE_WIPE_WINDOW_PIXELS: u32 = 0x1070_3300;
+const TILE_WIPE_WINDOW_ROWS: u32 = 0x1070_3400;
+
+/// Blocks of squares at, after and before the first square shown, of no columns and no
+/// rows, at the zooms from squares of no size to squares twelve dots across, on two
+/// windows, from two random states.
+///
+/// Left out: blocks fewer than no columns or rows wide, which wipe_rows refuses; and larger
+/// squares, whose rows of dots take more calls than the oracle notes.
+#[test]
+fn map_draw_tile_rect_matches_the_original() {
+    const BLOCKS: [[i16; 6]; 6] = [
+        [0, 0, 1, 1, 0, 0],
+        [5, 9, 2, 1, 2, 3],
+        [2, 3, 0, 1, 5, 9],
+        [7, 7, 1, 0, 7, 7],
+        [10, 2, 3, 1, 8, 2],
+        [1, 1, 4, 2, 1, 0],
+    ];
+    const RANDOM_STATES: [u32; 2] = [0, 0x56da_ebe3];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for numbers in BLOCKS {
+            for zoom in -8..=-5 {
+                for random in RANDOM_STATES {
+                    let mut more = [0; 10];
+                    more[0] = zoom;
+                    more[1] = random as i16;
+                    more[2] = (random >> 16) as i16;
+                    cases.push(DrawnCase {
+                        numbers,
+                        more,
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original("map_draw_tile_rect", &cases, |case, game, system| {
+        let [column, row, columns, rows, first_column, first_row] = case.numbers;
+        game.view.first_column = first_column;
+        game.view.first_row = first_row;
+        game.map_drawing.port = Port {
+            window: WindowRef(case.surface ^ PICTURE_SURFACE_MARK),
+            pixels: FarPointer(TILE_WIPE_MAP_PIXELS),
+            rows: FarPointer(TILE_WIPE_MAP_ROWS),
+            ..Port::default()
+        };
+        game.random.state = joined_halves(case.more[1], case.more[2]) as u32;
+        let window = GameWindowParts {
+            port: Port {
+                pixels: FarPointer(TILE_WIPE_WINDOW_PIXELS),
+                rows: FarPointer(TILE_WIPE_WINDOW_ROWS),
+                ..case.port()
+            },
+            screen: case.screen(),
+            table: EventTable::EMPTY,
+            events: EventWindow::default(),
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        };
+        let map_window = MapWindow {
+            zoom: case.more[0],
+            ..MapWindow::default()
+        };
+        map_draw_tile_rect(
+            game,
+            system,
+            &window,
+            &case.frame(),
+            &map_window,
+            column,
+            row,
+            columns,
+            rows,
+        );
+        (NO_NUMBERS, game.random.state.to_le_bytes().to_vec())
+    });
+}
+
+/// Stretches of the calls from the first dot, across each change of block down a column and
+/// across, through the middle, and to the last dot and the showing of the port, on two
+/// windows, with the port's bounds the screen's. Between them they set every colour's block.
+#[test]
+fn draw_palette_chart_matches_the_original() {
+    const DOTS: i32 = 0x100 * 0x100;
+    let stretches = [
+        0,
+        0xf0,
+        0x1000 - 0x50,
+        0x2000 + 0xe0,
+        DOTS / 2 - 0x50,
+        DOTS - 0x80,
+    ];
+    let mut first_dots: Vec<i32> = stretches.to_vec();
+    first_dots.extend((0..0x100).map(|column| column * 0x100 + 0x80));
+    let mut cases = Vec::new();
+    for (number, first) in first_dots.into_iter().enumerate() {
+        let mut more = [0; 10];
+        more[0] = first as i16;
+        more[1] = (first >> 16) as i16;
+        cases.push(DrawnCase {
+            more,
+            ..drawn_windows()[number % 2]
+        });
+    }
+    assert_drawn_with_more_as_the_original("draw_palette_chart", &cases, |case, _, system| {
+        let port = Port {
+            bounds: Rect {
+                left: 0,
+                top: 0,
+                right: 640,
+                bottom: 480,
+            },
+            ..case.port()
+        };
+        draw_palette_chart(system, &port, &case.screen());
+        let first = joined_halves(case.more[0], case.more[1]) as usize;
+        system.calls.drain(..first.min(system.calls.len()));
+        system.calls.truncate(NOTED_CALLS);
+        (NO_NUMBERS, Vec::new())
+    });
 }

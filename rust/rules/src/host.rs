@@ -291,6 +291,8 @@ pub trait Drawing {
     /// Draws a line on a drawing port from one point to another, given as an area's
     /// left and top and its right and bottom.
     fn draw_line(&mut self, port: &Port, ends: &Rect);
+    /// Sets one dot of a drawing port to a colour.
+    fn set_pixel(&mut self, port: &Port, x: i16, y: i16, color: i16);
     /// Draws a picture on a drawing port at a place, and gives the area it drew on.
     fn draw_sprite(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16) -> Rect;
     /// Draws the shape of a picture on a drawing port at a place, all in one colour that

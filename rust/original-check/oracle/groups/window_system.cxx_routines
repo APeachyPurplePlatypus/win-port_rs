@@ -199,3 +199,4 @@ Opening_UnDoCredits
 Opening_DoShip
 Opening_TimerProc
 show_work_buffer_dialog
+map_draw_tile_rect

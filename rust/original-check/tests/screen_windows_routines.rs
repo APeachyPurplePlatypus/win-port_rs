@@ -298,6 +298,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here draws a line");
     }
 
+    fn set_pixel(&mut self, _: &Port, _: i16, _: i16, _: i16) {
+        panic!("no routine checked here sets a dot");
+    }
+
     fn draw_sprite(&mut self, _: &Sprite, _: &Port, _: i16, _: i16) -> Rect {
         panic!("no routine checked here draws a picture");
     }

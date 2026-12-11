@@ -166,6 +166,7 @@ enum system_call {
     DELETE_PALETTE,
     GET_HOT_SPOT,
     WIPE_ROWS_PASS,
+    SET_PIXEL,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6421,6 +6422,67 @@ static void draw_MapWin_DrawCursor(void)
 }
 static void run_MapWin_DrawCursor_cases(void) { run_drawn_cases(draw_MapWin_DrawCursor); }
 
+/* map_draw_tile_rect
+ * The map's drawing port is on the case's surface with PICTURE_SURFACE_MARK turned over;
+ * its pixels and rows, and the window's, are the TILE_WIPE_ values.
+ * numbers: the first square's column and row, how many columns and rows, and the first
+ *          column and row shown
+ * more: how far the map is zoomed, then the game's random numbers, low word first
+ * answer: the game's random numbers after (32-bit), before the drawn answer */
+#define TILE_WIPE_MAP_PIXELS ((void *)0x10703100)
+#define TILE_WIPE_MAP_ROWS ((void *)0x10703200)
+#define TILE_WIPE_WINDOW_PIXELS ((void *)0x10703300)
+#define TILE_WIPE_WINDOW_ROWS ((void *)0x10703400)
+
+extern void map_draw_tile_rect(MapWin *window, int column, int row, int columns, int rows);
+
+static void draw_map_draw_tile_rect(void)
+{
+    GRPort *window_port = (GRPort *)drawn_window;
+
+    __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+    g_map_port.win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    g_map_port.bits = TILE_WIPE_MAP_PIXELS;
+    g_map_port.rows = TILE_WIPE_MAP_ROWS;
+    window_port->bits = TILE_WIPE_WINDOW_PIXELS;
+    window_port->rows = TILE_WIPE_WINDOW_ROWS;
+    g_view_x0 = drawn.numbers[4];
+    g_view_y0 = drawn.numbers[5];
+    ((MapWin *)drawn_window)->zoom = drawn.more[0];
+    generator_state = (u32)(unsigned short)drawn.more[1] | (u32)(unsigned short)drawn.more[2] << 16;
+    map_draw_tile_rect((MapWin *)drawn_window, drawn.numbers[0], drawn.numbers[1],
+                       drawn.numbers[2], drawn.numbers[3]);
+    write_generator_state();
+}
+static void run_map_draw_tile_rect_cases(void) { run_drawn_cases(draw_map_draw_tile_rect); }
+
+/* The system sets a dot of a drawing port: noted with the port's surface, the dot's place
+ * across and down and the colour as the three numbers. */
+__attribute__((weak)) void SetPixel(void *port, int x, int y, int color)
+{
+    struct noted_call *note = note_call(SET_PIXEL, ((GRPort *)port)->win);
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note->numbers[2] = color;
+}
+
+/* draw_palette_chart
+ * The calls are noted a stretch at a time, and the port's bounds are the screen's.
+ * more: the first call noted, low word first */
+extern void draw_palette_chart(void *port);
+
+static void draw_draw_palette_chart(void)
+{
+    noting_a_stretch = 1;
+    first_call_noted = (int)((u32)(unsigned short)drawn.more[0] | (u32)(unsigned short)drawn.more[1] << 16);
+    calls_passed_over = 0;
+    SetRect(&((GRPort *)drawn_window)->bounds, 0, 0, 640, 480);
+    draw_palette_chart(drawn_window);
+    noting_a_stretch = 0;
+}
+static void run_draw_palette_chart_cases(void) { run_drawn_cases(draw_draw_palette_chart); }
+
 /* MapWin_PieceIconDraw
  * The picture drawn is PIECE_PICTURE.
  * numbers: where the picture is drawn in the window's frame, across and down; the parts
@@ -11862,6 +11924,8 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_UpdateTerrain", run_MapWin_UpdateTerrain_cases },
     { "MapWin_UpdateTerrain_all", run_MapWin_UpdateTerrain_all_cases },
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
+    { "map_draw_tile_rect", run_map_draw_tile_rect_cases },
+    { "draw_palette_chart", run_draw_palette_chart_cases },
     { "MapWin_PieceIconDraw", run_MapWin_PieceIconDraw_cases },
     { "map_draw_unit_marks", run_map_draw_unit_marks_cases },
     { "InfoCargo", run_InfoCargo_cases },
