@@ -134,6 +134,7 @@ pub mod opening_tick;
 pub mod orders_menu;
 pub mod ownership;
 pub mod palette_chart;
+pub mod pedia_articles;
 pub mod pedia_entries;
 pub mod pedia_index;
 pub mod pedia_window;

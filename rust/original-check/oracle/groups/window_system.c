@@ -4855,6 +4855,53 @@ static void draw_PediaWin_FillListArea(void)
 }
 static void run_PediaWin_FillListArea_cases(void) { run_drawn_cases(draw_PediaWin_FillListArea); }
 
+/* PediaWin_DoFathersArticle
+ * Entry k is father numbers[2] + k, of the fathers' group; father f is named by stored text
+ * f % STORED_TEXTS. The encyclopedia's words and the fathers' articles of PEDIA_TEXTS are
+ * served by name.
+ * numbers: how many entries are listed, the place of the one chosen (-1 for none), the
+ *          first entry's father. */
+#define FATHERS_GROUP 5
+#define FATHERS 25
+#define PEDIA_TEXTS                                                                            \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "FATHER0\0First words\0"                                                                   \
+    "FATHER1\0{One} more\0"                                                                    \
+    "FATHER2\0^Two\0"                                                                          \
+    "FATHER7\0Seven and a half\0"                                                              \
+    "FATHER8\0Eight\0"                                                                         \
+    "FATHER9\0Nine^Lines\0"                                                                    \
+    "FATHER22\0Twenty two\0"                                                                   \
+    "FATHER23\0\0"                                                                             \
+    "FATHER24\0Last of all\0"                                                                  \
+    "\0"
+extern void PediaWin_DoFathersArticle(PediaWin *o);
+extern void serve_named_texts(const char *texts);
+
+static void draw_PediaWin_DoFathersArticle(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int entry;
+
+    for (entry = 0; entry < FATHERS; entry++)
+        g_fathers[entry].name = (i16)(entry % STORED_TEXTS);
+    construct_index_list(list);
+    for (entry = 0; entry < drawn.numbers[0]; entry++)
+        PediaWin_AddString(window, 0, FATHERS_GROUP, drawn.numbers[2] + entry);
+    window->sel = drawn.numbers[1];
+    serve_named_texts(PEDIA_TEXTS);
+    PediaWin_DoFathersArticle(window);
+    serve_named_texts(0);
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_DoFathersArticle_cases(void)
+{
+    run_drawn_cases(draw_PediaWin_DoFathersArticle);
+}
+
 #define MISC_WORDS 221
 
 /* Misc word k names stored text k % STORED_TEXTS, so that each report's title differs. */
@@ -6760,6 +6807,55 @@ static void draw_PediaWin_CargoLine(void)
                        drawn.numbers[2]);
 }
 static void run_PediaWin_CargoLine_cases(void) { run_drawn_cases(draw_PediaWin_CargoLine); }
+
+/* PediaWin_DoCargoArticle
+ * Goods and experts are named as for PediaWin_CargoLine; the line about fish names stored
+ * text 60 and 61. Entry k is goods numbers[2] + k. The encyclopedia's words and the goods'
+ * articles of CARGO_TEXTS are served by name.
+ * numbers: how many entries are listed, the place of the one chosen (-1 for none), the
+ *          first entry's goods. */
+#define CARGO_TEXTS                                                                            \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "CARGO0\0Food feeds\0"                                                                     \
+    "CARGO2\0Tobacco^grows\0"                                                                  \
+    "CARGO6\0{Ore} is dug\0"                                                                   \
+    "CARGO7\0Silver\0"                                                                         \
+    "CARGO8\0Horses breed\0"                                                                   \
+    "CARGO11\0\0"                                                                              \
+    "CARGO13\0Trade goods come from Europe\0"                                                  \
+    "CARGO14\0Tools\0"                                                                         \
+    "CARGO19\0Past the goods\0"                                                                \
+    "\0"
+#define CARGO_GROUP 0
+extern void PediaWin_DoCargoArticle(PediaWin *o);
+
+static void draw_PediaWin_DoCargoArticle(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int number;
+
+    for (number = 0; number < GOODS_NAMES; number++)
+        g_goods_name_word[number] = (i16)number;
+    for (number = 0; number < SPECIALTIES; number++)
+        g_spec_recs[number].expert = (i16)(GOODS_NAMES + number);
+    g_misc_words[MISC_FISH] = 60;
+    g_misc_words[MISC_WITH] = 61;
+    construct_index_list(list);
+    for (number = 0; number < drawn.numbers[0]; number++)
+        PediaWin_AddString(window, 0, CARGO_GROUP, drawn.numbers[2] + number);
+    window->sel = drawn.numbers[1];
+    serve_named_texts(CARGO_TEXTS);
+    PediaWin_DoCargoArticle(window);
+    serve_named_texts(0);
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_DoCargoArticle_cases(void)
+{
+    run_drawn_cases(draw_PediaWin_DoCargoArticle);
+}
 
 
 #define BUILDINGS_WITH_THE_CUSTOM_HOUSE 2
@@ -10702,6 +10798,78 @@ static void run_show_work_buffer_dialog_cases(void)
     copy_to_port_listener = 0;
 }
 
+/* PediaWin_DoJobArticle
+ * Job j is named by stored text j and its expert by stored text j + SPECIALTIES; building b by
+ * stored text (40 + b) % STORED_TEXTS. Goods and the line about fish are named as for
+ * PediaWin_DoCargoArticle. Every job worked in a building is worked first in building
+ * numbers[3], and building b is built up into b + 1, or into numbers[4] where b % 3 is 2.
+ * Row picture p is 8 + p % 5 high; a building's picture is as wide and as high as
+ * job_building_width and job_building_height give. The encyclopedia's words and the jobs'
+ * articles of JOB_TEXTS are served by name.
+ * numbers: how many entries are listed, the place of the one chosen (-1 for none), the first
+ *          entry's job, the job's first building, the building the last of a line is built
+ *          up into. */
+#define JOB_TEXTS                                                                              \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "JOB0\0Farmers farm\0"                                                                     \
+    "JOB3\0{Cotton} planter\0"                                                                 \
+    "JOB8\0Fish^and more fish\0"                                                               \
+    "JOB10\0Tobacco\0"                                                                         \
+    "JOB13\0Hammers\0"                                                                         \
+    "JOB16\0\0"                                                                                \
+    "JOB17\0Bells ring\0"                                                                      \
+    "JOB18\0The last that makes\0"                                                             \
+    "JOB19\0Makes nothing\0"                                                                   \
+    "JOB26\0Twenty six\0"                                                                      \
+    "JOB27\0Converts\0"                                                                        \
+    "\0"
+#define JOB_GROUP 3
+#define JOB_BUILDINGS 42
+#define JOBS_IN_BUILDINGS 19
+extern void PediaWin_DoJobArticle(PediaWin *o);
+
+static int job_building_width(int resource) { return 12 + resource % 5; }
+static int job_building_height(int resource) { return resource % 6 * 5 - 3; }
+
+static void draw_PediaWin_DoJobArticle(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int number;
+
+    for (number = 0; number < GOODS_NAMES; number++)
+        g_goods_name_word[number] = (i16)number;
+    for (number = 0; number < SPECIALTIES; number++) {
+        g_spec_recs[number].name = (i16)number;
+        g_spec_recs[number].expert = (i16)(SPECIALTIES + number);
+    }
+    for (number = 0; number < JOB_BUILDINGS; number++) {
+        g_buildings[number].name = (i16)((40 + number) % STORED_TEXTS);
+        g_buildings[number].next_level =
+            (signed char)(number % 3 == 2 ? drawn.numbers[4] : number + 1);
+    }
+    for (number = 0; number < JOBS_IN_BUILDINGS; number++)
+        g_building_of_job[number] = (signed char)drawn.numbers[3];
+    for (number = 0; number < ROW_PICTURES; number++)
+        g_icon_sprites[number].area.bottom = 8 + number % 5;
+    g_misc_words[MISC_FISH] = 60;
+    picture_width_of = job_building_width;
+    picture_height_of = job_building_height;
+    construct_index_list(list);
+    for (number = 0; number < drawn.numbers[0]; number++)
+        PediaWin_AddString(window, 0, JOB_GROUP, drawn.numbers[2] + number);
+    window->sel = drawn.numbers[1];
+    serve_named_texts(JOB_TEXTS);
+    PediaWin_DoJobArticle(window);
+    serve_named_texts(0);
+    picture_height_of = 0;
+    picture_width_of = 0;
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_DoJobArticle_cases(void) { run_drawn_cases(draw_PediaWin_DoJobArticle); }
+
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
  * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
@@ -11859,6 +12027,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ParseFancyTextAndShow", run_ParseFancyTextAndShow_cases },
     { "draw_wrapped_text", run_draw_wrapped_text_cases },
     { "draw_text_resource", run_draw_text_resource_cases },
+    { "PediaWin_DoCargoArticle", run_PediaWin_DoCargoArticle_cases },
+    { "PediaWin_DoFathersArticle", run_PediaWin_DoFathersArticle_cases },
+    { "PediaWin_DoJobArticle", run_PediaWin_DoJobArticle_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
     { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },

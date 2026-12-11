@@ -12,6 +12,7 @@ use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73,
 use colonization_rules::bordered_window::{
     popup_box_draw, BORDERED_WIN_DISMISS_1020_665A, BORDERED_WIN_DISMISS_1020_667C,
 };
+use colonization_rules::building::{GREATER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET};
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
@@ -24,6 +25,7 @@ use colonization_rules::child_window_making::{
     COL_CHILD_ON_SIZE,
 };
 use colonization_rules::choice_presses::*;
+use colonization_rules::colonist::NAME_OFFSET as SPECIALTY_NAME_OFFSET;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
@@ -68,7 +70,7 @@ use colonization_rules::fancy_text::{
     draw_text_resource, draw_wrapped_text, parse_fancy_text_and_show,
 };
 use colonization_rules::far_pointer::FarPointer;
-use colonization_rules::fathers::FATHER_COUNT;
+use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{
     Game, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
@@ -138,6 +140,9 @@ use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
 use colonization_rules::palette_chart::draw_palette_chart;
+use colonization_rules::pedia_articles::{
+    pedia_win_do_cargo_article, pedia_win_do_fathers_article, pedia_win_do_job_article,
+};
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{
@@ -174,6 +179,7 @@ use colonization_rules::prefs_file::{
 };
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::random::RandomGenerator;
+use colonization_rules::record::write_i16;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
@@ -696,7 +702,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 9] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 39] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -717,6 +723,39 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 9] = [
         b"A {highlighted} word} and \xf9an indent^ then a line that wraps\0",
     ),
     (b"EMPTY", b"\0"),
+    (
+        b"PEDIA",
+        b"Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n",
+    ),
+    (b"FATHER0", b"First words\0"),
+    (b"FATHER1", b"{One} more\0"),
+    (b"FATHER2", b"^Two\0"),
+    (b"FATHER7", b"Seven and a half\0"),
+    (b"FATHER8", b"Eight\0"),
+    (b"FATHER9", b"Nine^Lines\0"),
+    (b"FATHER22", b"Twenty two\0"),
+    (b"FATHER23", b"\0"),
+    (b"FATHER24", b"Last of all\0"),
+    (b"CARGO0", b"Food feeds\0"),
+    (b"CARGO2", b"Tobacco^grows\0"),
+    (b"CARGO6", b"{Ore} is dug\0"),
+    (b"CARGO7", b"Silver\0"),
+    (b"CARGO8", b"Horses breed\0"),
+    (b"CARGO11", b"\0"),
+    (b"CARGO13", b"Trade goods come from Europe\0"),
+    (b"CARGO14", b"Tools\0"),
+    (b"CARGO19", b"Past the goods\0"),
+    (b"JOB0", b"Farmers farm\0"),
+    (b"JOB3", b"{Cotton} planter\0"),
+    (b"JOB8", b"Fish^and more fish\0"),
+    (b"JOB10", b"Tobacco\0"),
+    (b"JOB13", b"Hammers\0"),
+    (b"JOB16", b"\0"),
+    (b"JOB17", b"Bells ring\0"),
+    (b"JOB18", b"The last that makes\0"),
+    (b"JOB19", b"Makes nothing\0"),
+    (b"JOB26", b"Twenty six\0"),
+    (b"JOB27", b"Converts\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -22080,6 +22119,254 @@ fn a_text_resource_name_too_long_is_refused() {
         &case.port(),
         &[b'N'; 32],
         &case.frame().rect,
+    );
+}
+
+/// Matches the runner of PediaWin_DoFathersArticle: the fathers' group of entries.
+const FATHERS_GROUP: i16 = 5;
+
+/// Lists of none, one and three fathers' entries from the first father, the eighth and the
+/// twenty-third; each entry chosen, none and one past the last.
+///
+/// Left out: fathers whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none.
+#[test]
+fn pedia_win_do_fathers_article_matches_the_original() {
+    const ENTRY_COUNTS: [i16; 3] = [0, 1, 3];
+    const CHOSEN: [i16; 5] = [-1, 0, 1, 2, 5];
+    const FIRST_FATHERS: [i16; 3] = [0, 7, 22];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for entry_count in ENTRY_COUNTS {
+            for chosen in CHOSEN {
+                for first_father in FIRST_FATHERS {
+                    cases.push(DrawnCase {
+                        numbers: [entry_count, chosen, first_father, 0, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_DoFathersArticle", &cases, |case, game, system| {
+        let [entry_count, chosen, first_father, ..] = case.numbers;
+        name_the_fathers(game);
+        let mut entries = PediaEntries::new();
+        for entry in 0..entry_count {
+            pedia_win_add_string(&mut entries, 0, FATHERS_GROUP, first_father + entry);
+        }
+        entries.chosen = chosen;
+        pedia_win_do_fathers_article(game, system, &case.port(), &case.frame(), &mut entries);
+        NO_NUMBERS
+    });
+}
+
+/// Father f is named by stored text f % STORED_TEXTS, as the runner names them.
+fn name_the_fathers(game: &mut Game) {
+    for (father, number) in game.fathers.iter_mut().zip(0i16..) {
+        write_i16(&mut father.0, fathers::NAME_OFFSET, number % STORED_TEXTS);
+    }
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_DoFathersArticle reads byte 150 of a table that holds 150")]
+fn an_article_past_the_fathers_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, FATHERS_GROUP, FATHER_COUNT as i16);
+    entries.chosen = 0;
+    pedia_win_do_fathers_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
+    );
+}
+
+/// Matches the runner of PediaWin_DoCargoArticle: the cargo group of entries, and the
+/// stored texts that say "fish" and "with".
+const CARGO_GROUP: i16 = 0;
+const CARGO_FISH_AND_WITH: [i16; 2] = [60, 61];
+
+/// One entry of each kind of line the article tells apart: food, horses, silver, ore,
+/// tools, raw goods, made goods, trade goods and goods past the sixteen with a name of
+/// their own; and lists of none, one and two entries, each chosen, none and one past the
+/// last.
+///
+/// Left out: goods whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none.
+#[test]
+fn pedia_win_do_cargo_article_matches_the_original() {
+    const ALONE: [i16; 9] = [0, 2, 6, 7, 8, 11, 13, 14, 19];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for goods in ALONE {
+            cases.push(DrawnCase {
+                numbers: [1, 0, goods, 0, 0, 0],
+                ..window
+            });
+        }
+        for entry_count in [0, 1, 2] {
+            for chosen in [-1, 0, 1, 3] {
+                cases.push(DrawnCase {
+                    numbers: [entry_count, chosen, 6, 0, 0, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_DoCargoArticle", &cases, |case, game, system| {
+        let [entry_count, chosen, first_goods, ..] = case.numbers;
+        *game = game_with_named_goods(case);
+        [game.misc_words[MISC_FISH], game.misc_words[MISC_WITH]] = CARGO_FISH_AND_WITH;
+        let mut entries = PediaEntries::new();
+        for entry in 0..entry_count {
+            pedia_win_add_string(&mut entries, 0, CARGO_GROUP, first_goods + entry);
+        }
+        entries.chosen = chosen;
+        pedia_win_do_cargo_article(game, system, &case.port(), &case.frame(), &mut entries);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(
+    expected = "PediaWin_DoCargoArticle is asked for goods 20 of the 20 that have names"
+)]
+fn an_article_about_goods_without_a_name_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, CARGO_GROUP, 20);
+    entries.chosen = 0;
+    pedia_win_do_cargo_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
+    );
+}
+
+/// Matches the runner of PediaWin_DoJobArticle: the jobs' group of entries, the stored
+/// texts that name the buildings, and the jobs that can be worked in a building.
+const JOB_GROUP: i16 = 3;
+const BUILDING_NAMES_FROM: i16 = 40;
+const JOBS_IN_BUILDINGS: usize = 19;
+const JOB_FISH_WORD: i16 = 60;
+
+fn job_building_width(resource: i16) -> i16 {
+    12 + resource % 5
+}
+
+fn job_building_height(resource: i16) -> i16 {
+    resource % 6 * 5 - 3
+}
+
+/// Every job the article tells apart: one that makes goods, the fisherman, the
+/// tobacconist, the carpenter, the preacher and the statesman, the last that makes
+/// something, the first that makes nothing, the convert; each done in no building, in a
+/// line of three, two and one buildings, with buildings below nought of two kinds ending
+/// a line; pictures whose height is odd and below nought; names so wide below nought that
+/// what the job makes is placed at nought and below it; and lists of none and two
+/// entries, each chosen, none and one past the last.
+///
+/// Left out: jobs whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none.
+#[test]
+fn pedia_win_do_job_article_matches_the_original() {
+    const JOBS: [i16; 11] = [0, 3, 8, 10, 13, 16, 17, 18, 19, 26, 27];
+    const FIRST_BUILDINGS: [i16; 6] = [-1, 0, 3, 4, 5, 20];
+    // Names this wide place what the job makes at nought, and below it, after the first of
+    // buildings 3, 4 and 5, whose pictures are 16, 12 and 13 wide.
+    const TEXT_LENGTHS_PLACING_WHAT_IS_MADE: [i16; 2] = [-68, -100];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for job in JOBS {
+            for first_building in FIRST_BUILDINGS {
+                for last_built_into in [-1, -5] {
+                    cases.push(DrawnCase {
+                        numbers: [1, 0, job, first_building, last_built_into, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+        for entry_count in [0, 2] {
+            for chosen in [-1, 0, 1, 2] {
+                cases.push(DrawnCase {
+                    numbers: [entry_count, chosen, 16, 0, -1, 0],
+                    ..window
+                });
+            }
+        }
+        for text_length in TEXT_LENGTHS_PLACING_WHAT_IS_MADE {
+            cases.push(DrawnCase {
+                numbers: [1, 0, 0, 3, -1, 0],
+                text_length,
+                letter_width: 0,
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_DoJobArticle", &cases, |case, game, system| {
+        let [entry_count, chosen, first_job, first_building, last_built_into, _] = case.numbers;
+        *game = game_with_named_goods(case);
+        game.misc_words[MISC_FISH] = JOB_FISH_WORD;
+        let specialty_count = game.specialties.len() as i16;
+        for (specialty, number) in game.specialties.iter_mut().zip(0i16..) {
+            write_i16(&mut specialty.0, SPECIALTY_NAME_OFFSET, number);
+            write_i16(
+                &mut specialty.0,
+                SPECIALTY_EXPERT_NAME_OFFSET,
+                specialty_count + number,
+            );
+        }
+        for (building, number) in game.buildings.iter_mut().zip(0i16..) {
+            write_i16(
+                &mut building.0,
+                BUILDING_NAME_OFFSET,
+                (BUILDING_NAMES_FROM + number) % STORED_TEXTS,
+            );
+            let built_into = if number % 3 == 2 {
+                last_built_into
+            } else {
+                number + 1
+            };
+            building.0[GREATER_BUILDING_OFFSET] = built_into as u8;
+        }
+        game.building_of_job[..JOBS_IN_BUILDINGS].fill(first_building as u8);
+        for (picture, number) in game.icon_sprites.iter_mut().zip(0i16..) {
+            picture.area.bottom = 8 + number % 5;
+        }
+        system.picture_widths = Some(job_building_width);
+        system.picture_heights = Some(job_building_height);
+        let mut entries = PediaEntries::new();
+        for entry in 0..entry_count {
+            pedia_win_add_string(&mut entries, 0, JOB_GROUP, first_job + entry);
+        }
+        entries.chosen = chosen;
+        pedia_win_do_job_article(game, system, &case.port(), &case.frame(), &mut entries);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_DoJobArticle reads byte 224 of a table that holds 224")]
+fn an_article_past_the_jobs_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, JOB_GROUP, game.specialties.len() as i16);
+    entries.chosen = 0;
+    pedia_win_do_job_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
     );
 }
 
