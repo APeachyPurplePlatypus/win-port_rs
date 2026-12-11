@@ -48,6 +48,9 @@ const INSIDE_TOP: i16 = 0x20;
 const TITLE_BAR_HEIGHT: i16 = 0x20;
 const NO_MESSAGE_TIMER: i16 = -1;
 const NEW_PLACEMENT_STATE: i16 = 0;
+const NO_ADDED_STYLE: i16 = 0;
+/// `without_minimize_button` for a window that keeps its minimize button.
+const KEEPS_MINIMIZE_BUTTON: i8 = 0;
 const MINIMIZE_BUTTON_ID: i16 = 5;
 /// How far left of the window's right edge the button that makes it small starts.
 const MINIMIZE_BUTTON_OFFSET: i16 = 0x20;
@@ -71,6 +74,7 @@ pub struct NewChildWindow<'a> {
 
 /// What a child window is made with. `place` is where the window is and how large its
 /// inside is; `style` adds to the style the window is made in.
+#[derive(Clone, Copy)]
 pub struct ChildWindowLook<'a> {
     pub title: &'a [u8],
     pub placement_window: i16,
@@ -120,6 +124,89 @@ pub fn col_child_init_cwin_style_ncparent(
     set_relayout_handler_1048_d738(&mut child.parts.window.game, COL_CHILD_DRAW_ALL);
     set_on_move(&mut child.parts.window.table, COL_CHILD_ON_MOVE);
     set_on_size(&mut child.parts.window.table, COL_CHILD_ON_SIZE);
+}
+
+/// The original's `ColChild_InitCWin_style_nc`: as `col_child_init_cwin_style_ncparent`
+/// does, with no parent.
+pub fn col_child_init_cwin_style_nc(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + SystemControls),
+    controls: &mut Controls,
+    child: NewChildWindow,
+    look: &ChildWindowLook,
+) {
+    col_child_init_cwin_style_ncparent(game, host, controls, child, look, None);
+}
+
+/// The original's `ColChild_InitCWin_nc_parent`: as `col_child_init_cwin_style_ncparent`
+/// does, with nothing added to the style of the window's kind, whatever `look.style` is.
+pub fn col_child_init_cwin_nc_parent(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + SystemControls),
+    controls: &mut Controls,
+    child: NewChildWindow,
+    look: &ChildWindowLook,
+    parent: Option<&Screen>,
+) {
+    col_child_init_cwin_style_ncparent(
+        game,
+        host,
+        controls,
+        child,
+        &without_added_style(look),
+        parent,
+    );
+}
+
+/// The original's `ColChild_InitCWin`: as `col_child_init_cwin_style_nc` does, with
+/// nothing added to the style and a minimize button, whatever `look` says of them.
+pub fn col_child_init_cwin(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + SystemControls),
+    controls: &mut Controls,
+    child: NewChildWindow,
+    look: &ChildWindowLook,
+) {
+    let plain = with_minimize_button(&without_added_style(look));
+    col_child_init_cwin_style_nc(game, host, controls, child, &plain);
+}
+
+/// The original's `ColChild_InitCWin_nc`: as `col_child_init_cwin_style_nc` does, with
+/// nothing added to the style, whatever `look.style` is.
+pub fn col_child_init_cwin_nc(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + SystemControls),
+    controls: &mut Controls,
+    child: NewChildWindow,
+    look: &ChildWindowLook,
+) {
+    col_child_init_cwin_style_nc(game, host, controls, child, &without_added_style(look));
+}
+
+/// The original's `ColChild_InitCWin_style`: as `col_child_init_cwin_style_nc` does, with
+/// a minimize button, whatever `look.without_minimize_button` is.
+pub fn col_child_init_cwin_style(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + SystemControls),
+    controls: &mut Controls,
+    child: NewChildWindow,
+    look: &ChildWindowLook,
+) {
+    col_child_init_cwin_style_nc(game, host, controls, child, &with_minimize_button(look));
+}
+
+fn without_added_style<'a>(look: &ChildWindowLook<'a>) -> ChildWindowLook<'a> {
+    ChildWindowLook {
+        style: NO_ADDED_STYLE,
+        ..*look
+    }
+}
+
+fn with_minimize_button<'a>(look: &ChildWindowLook<'a>) -> ChildWindowLook<'a> {
+    ChildWindowLook {
+        without_minimize_button: KEEPS_MINIMIZE_BUTTON,
+        ..*look
+    }
 }
 
 fn note_how_it_is_kept(parts: &mut ChildWindowParts, look: &ChildWindowLook) {

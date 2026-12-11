@@ -10,7 +10,7 @@ use crate::game::Game;
 use crate::modal_loop::ModalWindow;
 use crate::screen_area::{Rect, ScreenBox};
 use crate::system_resources::{ResourceKind, ResourceRef};
-use crate::window_ref::{Screen, WindowRef};
+use crate::window_ref::{ColorTable, Screen, WindowRef};
 
 /// The kinds of window the game makes in the system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +303,9 @@ pub trait Drawing {
     /// `colors`, three bytes to a colour: red, green and blue. Colours past the palette's
     /// last are not set.
     fn fill_game_palette(&mut self, first: i16, count: i16, colors: &[u8]);
+    /// Copies `count` colours of the palette of `colors` from the one numbered `first` into
+    /// `into`, three bytes to a colour: red, green and blue.
+    fn copy_palette_colors(&mut self, colors: &ColorTable, first: i16, count: i16, into: &mut [u8]);
     /// Shows on a window, from the middle of an area outwards and `step` pixels a side at a
     /// time, the area of the surface `uncovered` in place of the surface `covering`, whose
     /// two halves are pushed aside. The area is placed on the window at `offset`.
