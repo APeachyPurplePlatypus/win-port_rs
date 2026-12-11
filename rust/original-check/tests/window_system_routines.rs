@@ -68,7 +68,7 @@ use colonization_rules::fancy_text::{
     draw_text_resource, draw_wrapped_text, parse_fancy_text_and_show,
 };
 use colonization_rules::far_pointer::FarPointer;
-use colonization_rules::fathers::FATHER_COUNT;
+use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{
     Game, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
@@ -138,6 +138,7 @@ use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
 use colonization_rules::palette_chart::draw_palette_chart;
+use colonization_rules::pedia_articles::pedia_win_do_fathers_article;
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{
@@ -174,6 +175,7 @@ use colonization_rules::prefs_file::{
 };
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::random::RandomGenerator;
+use colonization_rules::record::write_i16;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
@@ -696,7 +698,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 9] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 19] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -717,6 +719,19 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 9] = [
         b"A {highlighted} word} and \xf9an indent^ then a line that wraps\0",
     ),
     (b"EMPTY", b"\0"),
+    (
+        b"PEDIA",
+        b"Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n",
+    ),
+    (b"FATHER0", b"First words\0"),
+    (b"FATHER1", b"{One} more\0"),
+    (b"FATHER2", b"^Two\0"),
+    (b"FATHER7", b"Seven and a half\0"),
+    (b"FATHER8", b"Eight\0"),
+    (b"FATHER9", b"Nine^Lines\0"),
+    (b"FATHER22", b"Twenty two\0"),
+    (b"FATHER23", b"\0"),
+    (b"FATHER24", b"Last of all\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -22080,6 +22095,69 @@ fn a_text_resource_name_too_long_is_refused() {
         &case.port(),
         &[b'N'; 32],
         &case.frame().rect,
+    );
+}
+
+/// Matches the runner of PediaWin_DoFathersArticle: the fathers' group of entries.
+const FATHERS_GROUP: i16 = 5;
+
+/// Lists of none, one and three fathers' entries from the first father, the eighth and the
+/// twenty-third; each entry chosen, none and one past the last.
+///
+/// Left out: fathers whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none.
+#[test]
+fn pedia_win_do_fathers_article_matches_the_original() {
+    const ENTRY_COUNTS: [i16; 3] = [0, 1, 3];
+    const CHOSEN: [i16; 5] = [-1, 0, 1, 2, 5];
+    const FIRST_FATHERS: [i16; 3] = [0, 7, 22];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for entry_count in ENTRY_COUNTS {
+            for chosen in CHOSEN {
+                for first_father in FIRST_FATHERS {
+                    cases.push(DrawnCase {
+                        numbers: [entry_count, chosen, first_father, 0, 0, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_DoFathersArticle", &cases, |case, game, system| {
+        let [entry_count, chosen, first_father, ..] = case.numbers;
+        name_the_fathers(game);
+        let mut entries = PediaEntries::new();
+        for entry in 0..entry_count {
+            pedia_win_add_string(&mut entries, 0, FATHERS_GROUP, first_father + entry);
+        }
+        entries.chosen = chosen;
+        pedia_win_do_fathers_article(game, system, &case.port(), &case.frame(), &mut entries);
+        NO_NUMBERS
+    });
+}
+
+/// Father f is named by stored text f % STORED_TEXTS, as the runner names them.
+fn name_the_fathers(game: &mut Game) {
+    for (father, number) in game.fathers.iter_mut().zip(0i16..) {
+        write_i16(&mut father.0, fathers::NAME_OFFSET, number % STORED_TEXTS);
+    }
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_DoFathersArticle reads byte 150 of a table that holds 150")]
+fn an_article_past_the_fathers_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, FATHERS_GROUP, FATHER_COUNT as i16);
+    entries.chosen = 0;
+    pedia_win_do_fathers_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
     );
 }
 

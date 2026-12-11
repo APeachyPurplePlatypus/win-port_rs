@@ -4855,6 +4855,53 @@ static void draw_PediaWin_FillListArea(void)
 }
 static void run_PediaWin_FillListArea_cases(void) { run_drawn_cases(draw_PediaWin_FillListArea); }
 
+/* PediaWin_DoFathersArticle
+ * Entry k is father numbers[2] + k, of the fathers' group; father f is named by stored text
+ * f % STORED_TEXTS. The encyclopedia's words and the fathers' articles of PEDIA_TEXTS are
+ * served by name.
+ * numbers: how many entries are listed, the place of the one chosen (-1 for none), the
+ *          first entry's father. */
+#define FATHERS_GROUP 5
+#define FATHERS 25
+#define PEDIA_TEXTS                                                                            \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "FATHER0\0First words\0"                                                                   \
+    "FATHER1\0{One} more\0"                                                                    \
+    "FATHER2\0^Two\0"                                                                          \
+    "FATHER7\0Seven and a half\0"                                                              \
+    "FATHER8\0Eight\0"                                                                         \
+    "FATHER9\0Nine^Lines\0"                                                                    \
+    "FATHER22\0Twenty two\0"                                                                   \
+    "FATHER23\0\0"                                                                             \
+    "FATHER24\0Last of all\0"                                                                  \
+    "\0"
+extern void PediaWin_DoFathersArticle(PediaWin *o);
+extern void serve_named_texts(const char *texts);
+
+static void draw_PediaWin_DoFathersArticle(void)
+{
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int entry;
+
+    for (entry = 0; entry < FATHERS; entry++)
+        g_fathers[entry].name = (i16)(entry % STORED_TEXTS);
+    construct_index_list(list);
+    for (entry = 0; entry < drawn.numbers[0]; entry++)
+        PediaWin_AddString(window, 0, FATHERS_GROUP, drawn.numbers[2] + entry);
+    window->sel = drawn.numbers[1];
+    serve_named_texts(PEDIA_TEXTS);
+    PediaWin_DoFathersArticle(window);
+    serve_named_texts(0);
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+}
+static void run_PediaWin_DoFathersArticle_cases(void)
+{
+    run_drawn_cases(draw_PediaWin_DoFathersArticle);
+}
+
 #define MISC_WORDS 221
 
 /* Misc word k names stored text k % STORED_TEXTS, so that each report's title differs. */
@@ -11859,6 +11906,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ParseFancyTextAndShow", run_ParseFancyTextAndShow_cases },
     { "draw_wrapped_text", run_draw_wrapped_text_cases },
     { "draw_text_resource", run_draw_text_resource_cases },
+    { "PediaWin_DoFathersArticle", run_PediaWin_DoFathersArticle_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
     { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
