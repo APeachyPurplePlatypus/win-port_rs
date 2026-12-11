@@ -59,6 +59,7 @@ use crate::record::{read_i16, write_i16};
 use crate::regions::{RegionCensus, REGION_COUNT};
 use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
+use crate::screen_area::Point;
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::strategy::{Plan, PlanTable, StrategyTable, PLAN_COUNT, STRATEGY_COUNT};
 use crate::string_lists::LOADED_STRING_BYTES;
@@ -320,6 +321,12 @@ pub struct Game {
     pub site_slots: [i8; SITE_COUNT],
     /// For each place on the colony screen, the building drawn there.
     pub site_buildings: [i8; SITE_COUNT],
+    /// Where each place of the colony screen is, from the window's corner, as the program's
+    /// data holds it.
+    pub site_places: [Point; SITE_COUNT],
+    /// The building the colony screen is to bring in with a wipe when it is next shown, or
+    /// none.
+    pub new_building: i16,
     /// The liberty bells the current colony's printing press and newspaper add.
     pub bells_extra: u8,
     /// How often this turn ore or silver was taken from a square with a resource of it.
@@ -629,6 +636,8 @@ impl Game {
             site_kinds: [0; SITE_KIND_COUNT],
             site_slots: [0; SITE_COUNT],
             site_buildings: [0; SITE_COUNT],
+            site_places: [Point { x: 0, y: 0 }; SITE_COUNT],
+            new_building: 0,
             bells_extra: 0,
             depletion_rolls: 0,
             center_food: 0,

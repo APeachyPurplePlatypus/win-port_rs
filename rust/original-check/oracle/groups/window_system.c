@@ -1951,17 +1951,22 @@ static void run_ColonyWin_TimerProc_cases(void)
     }
 }
 
+/* A runner may have the ports the system makes given rows: MADE_PORT_ROWS over an area and
+ * SIZED_PORT_ROWS over a width and a height. */
+#define MADE_PORT_ROWS ((void *)0x10603800)
+#define SIZED_PORT_ROWS ((void *)0x10603700)
+static int made_ports_get_rows;
+
 /* The system makes a drawing port anew: noted with the surface the port has and the area,
- * and answered with the case's one answer. The port is left as it is. */
+ * and answered with the case's one answer. The port is left as it is, but for its rows where
+ * the runner asks for them. */
 __attribute__((weak)) int GRPort_Init(GRPort *port, void *area)
 {
     note_area(note_call(INIT_PORT, port->win), area);
+    if (made_ports_get_rows)
+        port->rows = MADE_PORT_ROWS;
     return (i16)given.system_answer;
 }
-
-/* A runner may have the ports the system makes over a width and a height given these rows. */
-#define SIZED_PORT_ROWS ((void *)0x10603700)
-static int sized_ports_get_rows;
 
 /* The system makes a drawing port anew over a width and a height: noted with the surface
  * the port has, and answered with the case's one answer. The port is left as it is, but for
@@ -1972,7 +1977,7 @@ __attribute__((weak)) int GRPort_Init_wh(void *port, int width, int height)
 
     note->numbers[0] = width;
     note->numbers[1] = height;
-    if (sized_ports_get_rows)
+    if (made_ports_get_rows)
         ((GRPort *)port)->rows = SIZED_PORT_ROWS;
     return (i16)given.system_answer;
 }
@@ -2656,6 +2661,13 @@ __attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsig
     note->numbers[1] = y;
     note->numbers[2] = width;
     note->long_number = (unsigned short)height | (far_ref)transparent << 16;
+}
+
+/* The original's Sprite_Extract leaves out the colour 0xff, and is noted as the above. */
+__attribute__((weak)) void Sprite_Extract(Sprite *sprite, GRPort *from, int x, int y, int width,
+                                          int height)
+{
+    Sprite_Extract_mask(sprite, from, 0xff, x, y, width, height);
 }
 
 /* case:   the surface of the sheet (32-bit); the colour left out, the place on the sheet
@@ -7005,8 +7017,8 @@ __attribute__((weak)) void Sprite_Init_wh(Sprite *sprite, int width, int height,
 
 /* A runner may give the pictures loaded a width, as the right of their area. */
 static int (*picture_width_of)(int resource);
-/* A runner that gives them a width may also give them a height; their bounds are then as wide
- * and as high, from the resource at their left edge. */
+/* A runner that gives them a width may also give them a height, as the bottom of their area;
+ * their bounds are then as wide and as high, from the resource at their left edge. */
 static int (*picture_height_of)(int resource);
 
 /* A picture loaded from the program's resources: noted, and marked with its resource as a
@@ -7019,6 +7031,7 @@ __attribute__((weak)) void Sprite_Init(Sprite *sprite, int resource)
     if (picture_width_of)
         sprite->area.right = picture_width_of(resource);
     if (picture_height_of) {
+        sprite->area.bottom = picture_height_of(resource);
         sprite->bounds.right = resource + picture_width_of(resource);
         sprite->bounds.bottom = picture_height_of(resource);
     }
@@ -9751,7 +9764,7 @@ static void run_congress_cases(void (*show)(int nation, int father))
     picture_width_of = father_portrait_width;
     picture_height_of = father_portrait_height;
     copy_to_port_listener = note_copy_to_port;
-    sized_ports_get_rows = 1;
+    made_ports_get_rows = 1;
     for (seat = 0; seat < FATHER_SEATS; seat++) {
         g_father_x[seat] = 24 * seat;
         g_father_y[seat] = 40 + 12 * seat;
@@ -9779,7 +9792,7 @@ static void run_congress_cases(void (*show)(int nation, int father))
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
-    sized_ports_get_rows = 0;
+    made_ports_get_rows = 0;
     copy_to_port_listener = 0;
     picture_height_of = 0;
     picture_width_of = 0;
@@ -9789,6 +9802,184 @@ static void run_congress_cases(void (*show)(int nation, int father))
 }
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
+
+/* KingRoom
+ * The texts served are those of woodcut_show, then KING_TEXTS. The window object the routine
+ * keeps on its stack is adopted. Each task handled is noted with which of the window's
+ * handlers of a left click, a right click and a key after it send the window away, a bit
+ * each, as the first number, and the same of the backdrop's, where one is open, as the
+ * second; the window is sent away after as many tasks as the system answers. The nations'
+ * names are the texts from KING_NATION_NAMES on, and pictures are as large as the screen.
+ * case:   the scene, the mode and the player's nation (16-bit each); whether a backdrop is
+ *         open, whether the music of events is switched on and whether the game's disc is
+ *         in the drive (one byte each); the main window's and the backdrop's windows
+ *         (32-bit each); the colour drawn with (one byte); what the system answers (32-bit)
+ * answer: whether the window was sent away, whether the game's disc is in the drive and
+ *         how many calls were made on the disc player (16-bit each); how many calls were
+ *         made on the system (one byte) and the calls */
+#define KING_TEXTS                                                                           \
+    WOODCUT_TEXTS "VICEROY\0His Majesty\ngreets you\nunread\nViceroy\nThe Regent\nunread\n"  \
+                  "for the\nunread\nshall_rule\n  long  \nand wisely\n\0"                    \
+                  "VICEROY2\0Their Highnesses\ngreet you\nunread\nViceroy\nThe Stadtholder\n"  \
+                  "unread\nfor the\nunread\nshall\n\nnever read\n\0"                          \
+                  "KINGLOSE\0Traitors\n  all  \nfall\n\0"                                     \
+                  "KINGWIN\0Very well\nThen\nunread\nGo\nfree\n\nnever read\n\0"
+#define KING_NATION_NAMES 20
+
+extern void KingRoom(int scene, int mode, void *unused);
+
+static i16 sends_away_on_click_or_key(void *window)
+{
+    EventTable *table = (EventTable *)((char *)window + PORT_SCREEN_DSIZE);
+
+    return (i16)((table->on_lclick == (void *)set_done_flag_1008_b362)
+                 | (table->on_rclick == (void *)set_done_flag_1008_b362) << 1
+                 | (table->on_keydown_after == (void *)set_done_flag_1008_b37c) << 2);
+}
+
+static void send_the_king_away_after_the_tasks_asked(struct noted_call *note)
+{
+    note->numbers[0] = sends_away_on_click_or_key(adopted_dialog_part);
+    if (g_backdrop_win != 0)
+        note->numbers[1] = sends_away_on_click_or_key(g_backdrop_win);
+    if (++tasks_handled == (int)given.system_answer)
+        g_done_flag = 1;
+}
+
+static void run_KingRoom_cases(void)
+{
+    static EventWin backdrop;
+    struct {
+        i16 scene;
+        i16 mode;
+        i16 nation;
+        signed char has_backdrop;
+        signed char event_music;
+        signed char game_disc;
+        far_ref main_window;
+        far_ref backdrop_window;
+        unsigned char draw_color;
+        u32 answer;
+    } __attribute__((packed)) king_given;
+    int nation;
+
+    store_two_letter_texts();
+    for (nation = 0; nation < 4; nation++)
+        g_nation_name[nation] = (i16)(KING_NATION_NAMES + nation);
+    serve_named_texts(KING_TEXTS);
+    do_task_listener = send_the_king_away_after_the_tasks_asked;
+    adopting_a_stack_window = 1;
+    while (read_exactly(&king_given, sizeof king_given)) {
+        adopted_dialog_part = 0;
+        tasks_handled = 0;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)king_given.main_window;
+        fill_with_pattern(&backdrop, sizeof backdrop, 48);
+        ((Screen *)&backdrop)->win = (void *)king_given.backdrop_window;
+        g_backdrop_win = king_given.has_backdrop ? &backdrop : 0;
+        g_game.player_nation = king_given.nation;
+        g_draw_color = king_given.draw_color;
+        g_done_flag = 7;
+        g_sound_music = 0;
+        g_sound_event_music = king_given.event_music;
+        g_sound_effects = 0;
+        g_cd_is_game_disc = king_given.game_disc;
+        player_calls_made = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = king_given.answer;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        KingRoom(king_given.scene, king_given.mode, 0);
+        write_i16((i16)g_done_flag);
+        write_i16((i16)g_cd_is_game_disc);
+        write_i16(player_calls_made);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    adopting_a_stack_window = 0;
+    adopted_dialog_part = 0;
+    do_task_listener = 0;
+    serve_named_texts(0);
+    g_backdrop_win = 0;
+}
+
+/* ColonyWin_DoBuildingFizzle
+ * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
+ * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
+ * building of the case's layout, and is at (8 * i, 3 * i + 1). A building's picture is as wide
+ * and as high as building_picture_width and building_picture_height give, and the ports the
+ * system makes are given rows.
+ * numbers: the colony; the new building; which of the stockade (1), the warehouse (2) and the
+ *          stables (4) the colony has; whether the icons' counts are shown; how many colonies
+ *          there are; the layout: 0 for places holding the buildings from 0 on, 1 for from 14
+ *          down, 2 for the warehouse and the stables at every other place
+ * more:    the game's random numbers, low word first
+ * answer:  the game's random numbers after (32-bit), before the drawn answer; the drawn
+ *          answer's numbers are the new building and whether labels are drawn, after */
+#define DRAWN_PIXELS ((void *)0x10603900)
+#define DRAWN_ROWS ((void *)0x10603a00)
+#define COLONY_PLACES 15
+
+extern void ColonyWin_DoBuildingFizzle(void *window);
+
+static int building_picture_width(int resource) { return 10 + resource % 9; }
+static int building_picture_height(int resource) { return 6 + resource % 4; }
+
+static signed char building_of_layout(int layout, int place)
+{
+    if (layout == 1)
+        return COLONY_PLACES - 1 - place;
+    if (layout == 2)
+        return place % 2 ? 17 : 15;
+    return place;
+}
+
+static void draw_ColonyWin_DoBuildingFizzle(void)
+{
+    int number_place = colony_number_place();
+    int colony = drawn.numbers[0];
+    int owned = drawn.numbers[2];
+    int place;
+
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = colony;
+    ((GRPort *)drawn_window)->bits = DRAWN_PIXELS;
+    ((GRPort *)drawn_window)->rows = DRAWN_ROWS;
+    g_game.colony_count = drawn.numbers[4];
+    __builtin_memset(g_colonies[colony].flags, 0, sizeof g_colonies[colony].flags);
+    if (owned & 1)
+        g_colonies[colony].flags[0] |= 1;
+    if (owned & 2)
+        g_colonies[colony].flags[1] |= 0x80;
+    if (owned & 4)
+        g_colonies[colony].flags[2] |= 0x02;
+    g_new_building = drawn.numbers[1];
+    g_show_icon_counts = (unsigned char)drawn.numbers[3];
+    g_draw_labels = 0x77;
+    for (place = 0; place < COLONY_PLACES; place++) {
+        g_site_building[place] = building_of_layout(drawn.numbers[5], place);
+        g_site_pos[place].x = 8 * place;
+        g_site_pos[place].y = 3 * place + 1;
+    }
+    generator_state = (u32)(u16)drawn.more[0] | (u32)(u16)drawn.more[1] << 16;
+    picture_width_of = building_picture_width;
+    picture_height_of = building_picture_height;
+    made_ports_get_rows = 1;
+    ColonyWin_DoBuildingFizzle((void *)drawn_window);
+    made_ports_get_rows = 0;
+    picture_height_of = 0;
+    picture_width_of = 0;
+    write_exactly(&generator_state, 4);
+    drawn_result = (i16)g_new_building;
+    second_drawn_result = (i16)g_draw_labels;
+}
+static void run_ColonyWin_DoBuildingFizzle_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DoBuildingFizzle);
+}
 
 static void run_ShowHallOfFame_cases(void) { run_fame_cases(show_fame_with_no_entry); }
 static void run_hall_of_fame_with_entry_cases(void) { run_fame_cases(show_fame_with_entry); }
@@ -11281,6 +11472,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
+    { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
     { "ColonyWin_DrawColonists", run_ColonyWin_DrawColonists_cases },
     { "PieceDraw", run_PieceDraw_cases },
@@ -11392,6 +11584,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "ShowFloor", run_ShowFloor_cases },
+    { "KingRoom", run_KingRoom_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },

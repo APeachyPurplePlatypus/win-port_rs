@@ -3,7 +3,7 @@
 use crate::control::ImageButtonLook;
 use crate::control_chain::Controls;
 use crate::drawing::{Font, Port, Sprite};
-use crate::event_table::Handler;
+use crate::event_table::{EventTable, Handler};
 use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
 use crate::game::Game;
@@ -59,6 +59,10 @@ pub trait WindowSystem {
     /// whatever the event calls the game and that window, through which a handler ends the
     /// drag.
     fn do_drag_task(&mut self, game: &mut Game, window: &mut ChildWindowParts) -> i16;
+    /// Handles one waiting event while the game waits for a window to be sent away, giving
+    /// whatever the event calls the game, with the handlers of that window in `table` and
+    /// those of the backdrop in the game, through which a handler says the dialog is done.
+    fn do_dialog_task(&mut self, game: &mut Game, table: &EventTable) -> i16;
     /// Stops the window that owns a system's window from taking input, where there is one.
     fn disable_parent(&mut self, window: WindowRef);
     /// Lets the window that owns a system's window take input again, where there is one.
