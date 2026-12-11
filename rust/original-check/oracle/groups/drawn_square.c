@@ -241,6 +241,60 @@ static void run_neighbor_mask_1040_013f_cases(void)
         write_square_answer(neighbor_mask_1040_013f(square.arguments[0], square.arguments[1]));
 }
 
+/* SetupDitherMap
+ * The steps of the compass and of the four sides are the program's, and the map mode is
+ * nought. The seam block the routine finds, when the case says there is one, has the handle
+ * SEAM_HANDLE_BEFORE and holds its place in the low byte of each byte's place, xor
+ * BLOCK_PATTERN; the one it asks for has the handle heap.c's stand-in gives and holds
+ * NOT_WRITTEN.
+ * case: the map's width and height (16-bit each); whether there is a seam block (one byte);
+ *   the terrain
+ * answer: the seam block's handle (16-bit), then the block's SEAM_BLOCK_BYTES bytes */
+#define SIDE_STEPS 5
+#define SEAM_HANDLE_BEFORE 7
+#define SEAM_HANDLE_GIVEN 5
+#define SEAM_BLOCK_BYTES (PLANE_BYTES * 4)
+#define NOT_WRITTEN 0xa5
+#define BLOCK_PATTERN 0x5a
+
+struct seam_case {
+    i16 map_width;
+    i16 map_height;
+    unsigned char has_block;
+    unsigned char terrain[PLANE_BYTES];
+} __attribute__((packed));
+
+static const signed char compass_columns[DIRECTION_STEPS] = { 0, 1, 1, 1, 0, -1, -1, -1, 0 };
+static const signed char compass_rows[DIRECTION_STEPS] = { -1, -1, 0, 1, 1, 1, 0, -1, 0 };
+static const signed char side_columns[SIDE_STEPS] = { 0, 1, 0, -1, 0 };
+static const signed char side_rows[SIDE_STEPS] = { -1, 0, 1, 0, 0 };
+static unsigned char seam_block[SEAM_BLOCK_BYTES];
+
+static void run_SetupDitherMap_cases(void)
+{
+    struct seam_case seams;
+    int place;
+
+    while (read_exactly(&seams, sizeof seams)) {
+        __builtin_memcpy(g_dir_dx, compass_columns, DIRECTION_STEPS);
+        __builtin_memcpy(g_dir_dy, compass_rows, DIRECTION_STEPS);
+        __builtin_memcpy(g_ortho_dx, side_columns, SIDE_STEPS);
+        __builtin_memcpy(g_ortho_dy, side_rows, SIDE_STEPS);
+        g_map_size.w = seams.map_width;
+        g_map_size.h = seams.map_height;
+        g_map_mode = 0;
+        g_plane0 = seams.terrain;
+        for (place = 0; place < SEAM_BLOCK_BYTES; place++)
+            seam_block[place] = seams.has_block ? (unsigned char)(place ^ BLOCK_PATTERN) : NOT_WRITTEN;
+        memory_by_handle[SEAM_HANDLE_BEFORE] = seam_block;
+        memory_by_handle[SEAM_HANDLE_GIVEN] = seam_block;
+        g_seam_handle = seams.has_block ? SEAM_HANDLE_BEFORE : 0;
+        SetupDitherMap();
+        write_i16(g_seam_handle);
+        write_exactly(seam_block, sizeof seam_block);
+    }
+}
+
 const struct oracle_runner drawn_square_runners[] = {
     { "neighbor_mask_1038_d4b9", run_neighbor_mask_1038_d4b9_cases },
     { "neighbor_mask_1040_013f", run_neighbor_mask_1040_013f_cases },
@@ -257,6 +311,7 @@ const struct oracle_runner drawn_square_runners[] = {
     { "neighbor_terrain_scan_1040_02cc", run_neighbor_terrain_scan_1040_02cc_cases },
     { "ScanOceanDither", run_ScanOceanDither_cases },
     { "ScanOcean", run_ScanOcean_cases },
+    { "SetupDitherMap", run_SetupDitherMap_cases },
 };
 const unsigned drawn_square_runner_count =
     sizeof drawn_square_runners / sizeof drawn_square_runners[0];

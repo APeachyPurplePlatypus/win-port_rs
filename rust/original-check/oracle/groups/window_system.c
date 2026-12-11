@@ -4545,6 +4545,37 @@ static void run_draw_tile_with_overlays_cases(void)
     run_drawn_cases(draw_draw_tile_with_overlays);
 }
 
+/* GenerateTerrainTile
+ * The seam block has the handle TILE_SEAM_HANDLE and holds TILE_SEAM_BYTES bytes, the one at
+ * each place being tile_seams at that place modulo their count.
+ * numbers: the ground; where it is drawn, across and down; the square's column and row;
+ *          how many columns the map has */
+#define TILE_SEAM_HANDLE 9
+#define TILE_SEAM_BYTES 64
+#define TILE_SEAM_KINDS 8
+
+extern void GenerateTerrainTile(GRPort *dst, unsigned char kind, int x, int y, int col,
+                                int row);
+
+static const signed char tile_seams[TILE_SEAM_KINDS] = { -1, 0, 0x2b, 5, -128, 17, -2, 30 };
+static unsigned char seam_block_of_tiles[TILE_SEAM_BYTES];
+
+static void draw_GenerateTerrainTile(void)
+{
+    int place;
+
+    set_up_drawn_map_square();
+    for (place = 0; place < TILE_SEAM_BYTES; place++)
+        seam_block_of_tiles[place] = (unsigned char)tile_seams[place % TILE_SEAM_KINDS];
+    memory_by_handle[TILE_SEAM_HANDLE] = seam_block_of_tiles;
+    g_seam_handle = TILE_SEAM_HANDLE;
+    g_map_size.w = drawn.numbers[5];
+    GenerateTerrainTile((GRPort *)drawn_window, (unsigned char)drawn.numbers[0],
+                        drawn.numbers[1], drawn.numbers[2], drawn.numbers[3],
+                        drawn.numbers[4]);
+}
+static void run_GenerateTerrainTile_cases(void) { run_drawn_cases(draw_GenerateTerrainTile); }
+
 /* map_draw_square
  * Each case is followed by a map DRAWN_MAP_COLUMNS squares wide and DRAWN_MAP_ROWS high: its
  * planes of terrain, features, continents and sites, a byte for each square. Every kind of
@@ -4628,6 +4659,86 @@ static void draw_map_draw_square(void)
     write_exactly(&g_icon_dy, 1);
 }
 static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
+
+/* GenerateTerrainMapRegion
+ * Each case is followed by a map as for map_draw_square. The seam block has the handle
+ * REGION_SEAM_HANDLE and holds REGION_SEAM_BYTES bytes, the one at each place being the
+ * place's own number modulo REGION_OVERLAY_KINDS, or none where that is past the overlays.
+ * numbers: the region's first column and row, its width and height, the nation it is drawn
+ *          for; the map mode.
+ * more: unused; the scenery seed; the column and row the map is centred on; the width and
+ *       height of the map window's frame; the map window's zoom.
+ * Written before what is drawn: the view, where the last square drawn was and how far
+ * across and down, the seen mask, where the plane bytes were read last, and the square's
+ * state as for map_draw_square. */
+#define REGION_SEAM_HANDLE 10
+#define REGION_SEAM_BYTES (DRAWN_MAP_SQUARES * 4)
+#define REGION_OVERLAY_KINDS 0x31
+#define NO_OVERLAY 0xff
+
+extern void GenerateTerrainMapRegion(int x, int y, int w, int h, int nation);
+
+static unsigned char seam_block_of_the_region[REGION_SEAM_BYTES];
+
+static void set_up_map_window_of_the_region(void)
+{
+    ColChild *child = (ColChild *)&g_map_window;
+
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    g_map_center_x = drawn.more[2];
+    g_map_center_y = drawn.more[3];
+    child->rect.left = 0;
+    child->rect.top = 0;
+    child->rect.right = drawn.more[4];
+    child->rect.bottom = drawn.more[5];
+    g_map_window.zoom = drawn.more[6];
+}
+
+static void draw_GenerateTerrainMapRegion(void)
+{
+    int place;
+
+    set_up_drawn_map_square();
+    set_up_drawn_map();
+    set_up_map_window_of_the_region();
+    for (place = 0; place < REGION_SEAM_BYTES; place++) {
+        int overlay = place % REGION_OVERLAY_KINDS;
+        seam_block_of_the_region[place] = overlay < OVERLAY_PICTURES ? overlay : NO_OVERLAY;
+    }
+    memory_by_handle[REGION_SEAM_HANDLE] = seam_block_of_the_region;
+    g_seam_handle = REGION_SEAM_HANDLE;
+    GenerateTerrainMapRegion(drawn.numbers[0], drawn.numbers[1], drawn.numbers[2],
+                             drawn.numbers[3], drawn.numbers[4]);
+    write_i16(g_view_w);
+    write_i16(g_view_h);
+    write_i16(g_view_x0);
+    write_i16(g_view_y0);
+    write_i16(g_view_x1);
+    write_i16(g_view_y1);
+    write_i16(g_tile_w);
+    write_i16(g_tile_h);
+    write_i16(g_draw_x);
+    write_i16(g_draw_y);
+    write_i16(g_draw_px);
+    write_i16(g_draw_py);
+    write_exactly(&g_draw_mask, 1);
+    write_i16((i16)(g_draw_map_loc - drawn_map[0]));
+    write_i16((i16)(g_draw_feature_loc - drawn_map[1]));
+    write_i16((i16)(g_draw_site_loc - drawn_map[3]));
+    write_exactly(&g_sq_feature, 1);
+    write_exactly(&g_sq_site, 1);
+    write_exactly(&g_sq_terrain, 1);
+    write_exactly(&g_sq_class, 1);
+    write_exactly(&g_sq_land_neighbours, 1);
+    write_exactly(&g_sq_land_mask, 1);
+    write_exactly(g_sq_corner_bits, 4);
+    write_exactly(&g_icon_dx, 1);
+    write_exactly(&g_icon_dy, 1);
+}
+static void run_GenerateTerrainMapRegion_cases(void)
+{
+    run_drawn_cases(draw_GenerateTerrainMapRegion);
+}
 
 /* Opening_DoMonsters, Opening_UnDoMonsters
  * Each case is followed by MONSTER_EVENTS events of the opening's creatures (time, count and
@@ -9071,7 +9182,9 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_terrain_sprite", run_draw_terrain_sprite_cases },
     { "draw_neighbor_sprite", run_draw_neighbor_sprite_cases },
     { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
+    { "GenerateTerrainTile", run_GenerateTerrainTile_cases },
     { "map_draw_square", run_map_draw_square_cases },
+    { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },

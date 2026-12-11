@@ -64,9 +64,10 @@ use colonization_rules::map_clicks::{
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
-    MapArt, MapDrawing, OVERLAYS_PER_SQUARE,
+    generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::MapPlanes;
+use colonization_rules::map_region::generate_terrain_map_region;
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -11809,6 +11810,61 @@ fn draw_tile_with_overlays_matches_the_original() {
     });
 }
 
+/// Matches `oracle/groups/window_system.c`: the seam block the tiles are drawn from.
+const TILE_SEAM_BYTES: usize = 64;
+const TILE_SEAMS: [i8; 8] = [-1, 0, 0x2b, 5, -128, 17, -2, 30];
+
+/// The first, a middle and the last ground; at places of nought, inside and below nought;
+/// squares of each column and row of maps two and three columns wide, whose overlays are
+/// none, some and all, the first and the last.
+#[test]
+fn generate_terrain_tile_matches_the_original() {
+    const GROUNDS: [i16; 3] = [0, 0x11, 0x1a];
+    const PLACES: [[i16; 2]; 3] = [[0, 0], [64, 32], [-5, -40]];
+    const MAP_WIDTHS: [i16; 2] = [2, 3];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for ground in GROUNDS {
+            for [x, y] in PLACES {
+                for width in MAP_WIDTHS {
+                    let rows = TILE_SEAM_BYTES as i16 / (OVERLAYS_PER_SQUARE as i16 * width);
+                    for row in 0..rows {
+                        for column in 0..width {
+                            cases.push(DrawnCase {
+                                numbers: [ground, x, y, column, row, width],
+                                ..window
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("GenerateTerrainTile", &cases, |case, game, system| {
+        set_up_drawn_map_square(case, game);
+        let [ground, x, y, column, row, width] = case.numbers;
+        let seams = (0..TILE_SEAM_BYTES)
+            .map(|place| TILE_SEAMS[place % TILE_SEAMS.len()] as u8)
+            .collect();
+        game.seam_block = Some(seams);
+        game.map_size.width = width;
+        let port = case.port();
+        generate_terrain_tile(game, system, &port, ground as u8, x, y, column, row);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "GenerateTerrainTile reads bytes 64 to 67 of a seam block of 64")]
+fn a_tile_past_the_seam_block_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    game.seam_block = Some(vec![0xff; TILE_SEAM_BYTES]);
+    game.map_size.width = 2;
+    generate_terrain_tile(&game, &mut case.system(), &case.port(), 0, 0, 0, 0, 8);
+}
+
 #[test]
 #[should_panic(expected = "draw_tile_with_overlays draws overlay picture 44 of 44")]
 fn an_overlay_past_the_last_is_refused() {
@@ -12023,6 +12079,140 @@ fn map_draw_square_matches_the_original() {
         map_draw_square(game, system, case.drawn.numbers[0] != 0);
         (NO_NUMBERS, drawn_square_state(game))
     });
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const REGION_OVERLAY_KINDS: usize = 0x31;
+const REGION_SEAM_BYTES: usize = DRAWN_MAP_SQUARES * 4;
+const NO_OVERLAY: u8 = 0xff;
+/// The first column or row of a region: mostly inside the map's border, sometimes on it or
+/// before the map.
+const REGION_STARTS: [i16; 10] = [-1, 0, 1, 1, 2, 2, 3, 3, 4, 5];
+
+/// A region of one of the small maps drawn for a nation, of up to three squares each way
+/// so that what it draws stays within the calls compared, at each zoom the game offers,
+/// around the map's squares and past its edges. Left out: a frame wider or higher than
+/// shows the whole map, as the oracle's view keeps within the map where the 1995 one did
+/// not; and a region or a frame that would start the drawing past the map's last square,
+/// where map_draw_square stops at the read past the map.
+fn map_region_case(dice: &mut Dice, number: usize) -> MapSquareCase {
+    let mut case = map_square_case(dice, number);
+    let zoom = dice.pick(&[-4, -2, 0, 2]);
+    let square_size = (zoom + 8) * 4;
+    let map_mode = case.drawn.numbers[5];
+    case.drawn.numbers = [
+        dice.pick(&REGION_STARTS),
+        dice.pick(&REGION_STARTS),
+        dice.pick(&[0, 1, 2, 2, 3, 3, 3]),
+        dice.pick(&[0, 1, 2, 2, 3, 3, 3]),
+        dice.pick(&[-1, -5, 0, 1, 3, 4, 7, 8, 12]),
+        map_mode,
+    ];
+    let more = &mut case.drawn.more;
+    more[2] = dice.roll(8) as i16 - 1;
+    more[3] = dice.roll(8) as i16 - 1;
+    more[4] = frame_side(dice, square_size);
+    more[5] = frame_side(dice, square_size);
+    more[6] = zoom;
+    case
+}
+
+/// A side of the map window's frame of at least a pixel, half the time one that shows all
+/// the squares inside the map's border.
+fn frame_side(dice: &mut Dice, square_size: i16) -> i16 {
+    let widest = (DRAWN_MAP_COLUMNS - 1) * square_size;
+    if dice.one_in(2) {
+        widest - dice.roll(square_size as u32) as i16
+    } else {
+        1 + dice.roll(widest as u32) as i16
+    }
+}
+
+fn set_up_map_window_of_the_region(case: &DrawnCase, game: &mut Game) {
+    let [_, _, center_column, center_row, frame_width, frame_height, zoom, ..] = case.more;
+    game.view.center_column = center_column;
+    game.view.center_row = center_row;
+    game.map_window = MapWindowObject {
+        child: ChildWindow {
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: frame_width,
+                bottom: frame_height,
+            },
+            ..ChildWindow::default()
+        },
+        map: MapWindow {
+            zoom,
+            ..MapWindow::default()
+        },
+        ..MapWindowObject::default()
+    };
+    let seams = (0..REGION_SEAM_BYTES)
+        .map(|place| {
+            let overlay = place % REGION_OVERLAY_KINDS;
+            if overlay < OVERLAY_SPRITE_COUNT {
+                overlay as u8
+            } else {
+                NO_OVERLAY
+            }
+        })
+        .collect();
+    game.seam_block = Some(seams);
+}
+
+fn drawn_region_state(game: &Game) -> Vec<u8> {
+    let view = &game.view;
+    let drawing = &game.map_drawing;
+    let squares = &game.drawn_squares;
+    let mut state: Vec<u8> = [
+        view.columns,
+        view.rows,
+        view.first_column,
+        view.first_row,
+        view.last_column,
+        view.last_row,
+        view.square_width,
+        view.square_height,
+        drawing.square_column,
+        drawing.square_row,
+        drawing.square_across,
+        drawing.square_down,
+    ]
+    .into_iter()
+    .flat_map(i16::to_le_bytes)
+    .collect();
+    state.push(squares.region_seen_mask);
+    for position in [
+        squares.region_terrain_position,
+        squares.region_feature_position,
+        squares.region_site_position,
+    ] {
+        state.extend((position as i16).to_le_bytes());
+    }
+    state.extend(drawn_square_state(game));
+    state
+}
+
+#[test]
+fn generate_terrain_map_region_matches_the_original() {
+    const CASES: usize = 2000;
+
+    let mut dice = Dice(0x7e61);
+    let cases: Vec<MapSquareCase> = (0..CASES)
+        .map(|number| map_region_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original(
+        "GenerateTerrainMapRegion",
+        &cases,
+        |case, game, system| {
+            set_up_drawn_map(case, game);
+            set_up_map_window_of_the_region(&case.drawn, game);
+            let [x, y, width, height, nation, _] = case.drawn.numbers;
+            generate_terrain_map_region(game, system, x, y, width, height, nation);
+            (NO_NUMBERS, drawn_region_state(game))
+        },
+    );
 }
 
 /// Matches `oracle/groups/window_system.c`.
