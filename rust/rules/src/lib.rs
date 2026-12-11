@@ -161,6 +161,7 @@ pub mod screen_windows;
 pub mod scroll_bar_setup;
 pub mod seam_block;
 pub mod settlement;
+pub mod shutdown;
 pub mod sighting;
 pub mod sound;
 pub mod sprite_sheet;
