@@ -146,8 +146,10 @@ use colonization_rules::prefs_file::{
     game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
 };
 use colonization_rules::production_panel::colony_win_draw_production;
+use colonization_rules::random::RandomGenerator;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
+use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
 use colonization_rules::saved_game_loading::load_game_file;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
@@ -363,6 +365,7 @@ enum SystemCall {
     MakePalette,
     DeletePalette,
     GetHotSpot,
+    WipeRowsPass,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1440,6 +1443,29 @@ impl Drawing for NotingSystem {
     fn make_palette(&mut self) -> u16 {
         self.note(SystemCall::MakePalette, WindowRef::NONE);
         MADE_PALETTE
+    }
+
+    /// Matches the oracle's stand-in for the blitter.
+    fn wipe_rows_pass(&mut self, pass: &WipePass) {
+        let noted = self.note(SystemCall::WipeRowsPass, WindowRef(pass.onto_pixels.0));
+        noted.numbers = [pass.first_row, pass.rows_at_a_time, pass.transparent_color];
+        noted.area = Some(Rect {
+            left: pass.source_left,
+            top: pass.source_top,
+            right: pass.x,
+            bottom: pass.y,
+        });
+        let numbers = [
+            pass.from_pixels.0,
+            pass.from_rows.0,
+            pass.onto_rows.0,
+            i32::from(pass.width) as u32,
+            i32::from(pass.height) as u32,
+        ];
+        let order = pass.order.iter().map(|&entry| i32::from(entry) as u32);
+        noted.long_number = numbers.into_iter().chain(order).fold(0, |sum: u32, value| {
+            sum.wrapping_mul(31).wrapping_add(value)
+        });
     }
 
     fn hot_spot(&mut self, sprite: &Sprite) -> (i16, i16) {
@@ -15570,6 +15596,211 @@ fn drag_over_the_window(
         .chain([drag.dropped_x, drag.dropped_y, child.dropped])
         .flat_map(i16::to_le_bytes)
         .collect()
+}
+
+/// A case of wipe_rows and DoFizzle, as `oracle/groups/window_system.c` reads it.
+#[derive(Clone)]
+struct WipeCase {
+    random: u32,
+    wipe: Wipe,
+    delay: i16,
+    from_pixels: u32,
+    from_rows: u32,
+    onto_pixels: u32,
+    onto_rows: u32,
+    onto_surface: u32,
+    onto_window: u32,
+}
+
+impl WipeCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let wipe = &self.wipe;
+        let mut bytes = self.random.to_le_bytes().to_vec();
+        let area = wipe.area;
+        for number in [
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            wipe.x,
+            wipe.y,
+            wipe.transparent_color,
+            wipe.rows_at_a_time,
+            self.delay,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        for number in [
+            self.from_pixels,
+            self.from_rows,
+            self.onto_pixels,
+            self.onto_rows,
+            self.onto_surface,
+            self.onto_window,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn from(&self) -> Port {
+        Port {
+            pixels: FarPointer(self.from_pixels),
+            rows: FarPointer(self.from_rows),
+            ..Port::default()
+        }
+    }
+
+    fn onto(&self) -> GameWindowParts {
+        GameWindowParts {
+            port: Port {
+                pixels: FarPointer(self.onto_pixels),
+                rows: FarPointer(self.onto_rows),
+                window: WindowRef(self.onto_surface),
+                ..Port::default()
+            },
+            screen: Screen {
+                window: WindowRef(self.onto_window),
+                ..Screen::default()
+            },
+            table: EventTable::EMPTY,
+            events: EventWindow::default(),
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        }
+    }
+}
+
+/// Areas of no size, of one row, of one column and of several of each, rows brought over
+/// one, a few and more than there are at a time, with no colour left out and with one, and
+/// with and without a wait between passes. The tall area draws, from each random state, a
+/// number whose scaling rounds down differently from a division by one less; it is brought
+/// over many rows at a time, as the oracle counts the calls on the system in one byte.
+fn wipe_cases() -> Vec<WipeCase> {
+    const RANDOM_STATES: [u32; 3] = [0, 0x56da_ebe3, 0x1234_5678];
+    const AREAS: [[i16; 4]; 7] = [
+        [0, 0, 0, 0],
+        [2, 3, 10, 9],
+        [0, 0, 17, 23],
+        [5, 5, 5, 30],
+        [1, 2, 33, 3],
+        [-4, 7, 3, 8],
+        [10, 20, 11, 60],
+    ];
+    const ROWS_AT_A_TIME: [i16; 4] = [1, 3, 8, 0x40];
+    const TRANSPARENT_COLORS: [i16; 3] = [-1, 0, 0xcc];
+    const DELAYS: [i16; 2] = [0, 3];
+    const TALL_AREA: Rect = Rect {
+        left: 0,
+        top: 0,
+        right: 64,
+        bottom: 200,
+    };
+    const TALL_ROWS_AT_A_TIME: i16 = 0x40;
+    let mut cases = Vec::new();
+    for (place, [left, top, right, bottom]) in AREAS.into_iter().enumerate() {
+        for (pace, rows_at_a_time) in ROWS_AT_A_TIME.into_iter().enumerate() {
+            let variant = place + pace;
+            cases.push(WipeCase {
+                random: RANDOM_STATES[variant % RANDOM_STATES.len()],
+                wipe: Wipe {
+                    area: Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                    x: 100 + variant as i16,
+                    y: -2 + variant as i16,
+                    transparent_color: TRANSPARENT_COLORS[variant % TRANSPARENT_COLORS.len()],
+                    rows_at_a_time,
+                },
+                delay: DELAYS[variant % DELAYS.len()],
+                from_pixels: 0x0101_0000 + variant as u32,
+                from_rows: 0x0202_0000 + variant as u32,
+                onto_pixels: 0x0303_0000 + variant as u32,
+                onto_rows: 0x0404_0000 + variant as u32,
+                onto_surface: 0x0505_0000 + variant as u32,
+                onto_window: 0x0606_0000 + variant as u32,
+            });
+        }
+    }
+    let mut no_rows_at_a_time = cases[0].clone();
+    no_rows_at_a_time.wipe.rows_at_a_time = 0;
+    cases.push(no_rows_at_a_time);
+    for (variant, random) in RANDOM_STATES.into_iter().enumerate() {
+        let mut tall = cases[variant].clone();
+        tall.random = random;
+        tall.wipe.area = TALL_AREA;
+        tall.wipe.rows_at_a_time = TALL_ROWS_AT_A_TIME;
+        cases.push(tall);
+    }
+    cases
+}
+
+/// Compares the random numbers after and the calls on the system of `wipe` over each case.
+fn assert_wipes_as_the_original(
+    routine: &str,
+    wipe: impl Fn(&WipeCase, &mut RandomGenerator, &mut NotingSystem),
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in wipe_cases() {
+        oracle_input.extend(case.oracle_input());
+        let mut random = RandomGenerator { state: case.random };
+        let mut system = DrawnCase::PLAIN.system();
+        wipe(&case, &mut random, &mut system);
+        ported_results.extend(random.state.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn wipe_rows_matches_the_original() {
+    assert_wipes_as_the_original("wipe_rows", |case, random, system| {
+        wipe_rows(
+            random,
+            system,
+            &case.from(),
+            &case.onto(),
+            &case.wipe,
+            case.delay,
+        );
+    });
+}
+
+#[test]
+fn do_fizzle_matches_the_original() {
+    assert_wipes_as_the_original("DoFizzle", |case, random, system| {
+        do_fizzle(random, system, &case.from(), &case.onto(), &case.wipe);
+    });
+}
+
+#[test]
+#[should_panic(expected = "wipe_rows would never finish bringing 6 rows over 0 at a time")]
+fn wipe_rows_refuses_a_wipe_that_brings_no_rows_over() {
+    let case = &wipe_cases()[0];
+    let wipe = Wipe {
+        area: Rect {
+            left: 2,
+            top: 3,
+            right: 10,
+            bottom: 9,
+        },
+        rows_at_a_time: 0,
+        ..case.wipe
+    };
+    let mut system = DrawnCase::PLAIN.system();
+    let mut random = RandomGenerator { state: 0 };
+    wipe_rows(
+        &mut random,
+        &mut system,
+        &case.from(),
+        &case.onto(),
+        &wipe,
+        0,
+    );
 }
 
 /// Matches `oracle/groups/window_system.c`: the window's routines for the mouse before a

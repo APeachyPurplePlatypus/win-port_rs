@@ -8,6 +8,7 @@ use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
 use crate::game::Game;
 use crate::modal_loop::ModalWindow;
+use crate::row_wipe::WipePass;
 use crate::screen_area::{Rect, ScreenBox};
 use crate::system_resources::{ResourceKind, ResourceRef};
 use crate::window_classes::ChildWindowParts;
@@ -392,6 +393,8 @@ pub trait Drawing {
     fn delete_palette(&mut self, palette: u16);
     /// The point of a picture that lands on the place it is drawn at, across then down.
     fn hot_spot(&mut self, sprite: &Sprite) -> (i16, i16);
+    /// Brings one pass of a wipe from one drawing port's pixels onto another's.
+    fn wipe_rows_pass(&mut self, pass: &WipePass);
 }
 
 /// The maker of the controls that the system draws and runs itself.

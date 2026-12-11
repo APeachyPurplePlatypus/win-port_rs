@@ -165,6 +165,7 @@ enum system_call {
     MAKE_PALETTE,
     DELETE_PALETTE,
     GET_HOT_SPOT,
+    WIPE_ROWS_PASS,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -9399,6 +9400,102 @@ static void run_fame_cases(fame_shower show_fame)
     g_backdrop_win = 0;
 }
 
+/* wipe_rows and DoFizzle
+ * case:   the game's random numbers (32-bit); the area brought over (left, top, right,
+ *         bottom), where it lands (x, y), the colour left out, how many rows at a time and
+ *         the ticks waited (16-bit each); the pixels and the rows of the port brought from,
+ *         then of the window's port, the window's port's surface and the window's window
+ *         (32-bit each)
+ * answer: the game's random numbers after (32-bit), how many calls were made on the system
+ *         (one byte) and the calls.
+ * Each pass of the blitter is noted with the window's port's pixels; the first row, how
+ * many rows at a time and the colour left out as the numbers; the area's left and top and
+ * where it lands as the edges; and as the 32-bit number a sum of the pixels and the rows
+ * brought from, the rows brought onto, the width, the height and the order, each added to
+ * 31 times the sum before it. */
+static void add_to_the_wipe_sum(u32 *sum, u32 value) { *sum = *sum * 31 + value; }
+
+__attribute__((weak)) void asm_wipe_rows(intptr_t src_l, intptr_t dst_l, intptr_t cols_l,
+                                         intptr_t tbl_l, intptr_t src_rows_l,
+                                         intptr_t dst_rows_l, int i, int w, int h, int step,
+                                         int left, int top, int x, int y, int key)
+{
+    struct noted_call *note = note_call(WIPE_ROWS_PASS, (void *)dst_l);
+    const i16 *order = (const i16 *)tbl_l;
+    u32 sum = 0;
+    int entry;
+
+    (void)cols_l;
+    note->numbers[0] = i;
+    note->numbers[1] = step;
+    note->numbers[2] = key;
+    note->has_area = 1;
+    note->edges[0] = left;
+    note->edges[1] = top;
+    note->edges[2] = x;
+    note->edges[3] = y;
+    add_to_the_wipe_sum(&sum, (u32)src_l);
+    add_to_the_wipe_sum(&sum, (u32)src_rows_l);
+    add_to_the_wipe_sum(&sum, (u32)dst_rows_l);
+    add_to_the_wipe_sum(&sum, (u32)w);
+    add_to_the_wipe_sum(&sum, (u32)h);
+    for (entry = 0; entry < w + h; entry++)
+        add_to_the_wipe_sum(&sum, (u32)(i32)order[entry]);
+    note->long_number = sum;
+}
+
+static struct {
+    u32 random;
+    i16 area[4];
+    i16 x;
+    i16 y;
+    i16 transparent;
+    i16 rows_at_a_time;
+    i16 delay;
+    far_ref from_pixels;
+    far_ref from_rows;
+    far_ref onto_pixels;
+    far_ref onto_rows;
+    far_ref onto_surface;
+    far_ref onto_window;
+} __attribute__((packed)) wipe_given;
+
+static void run_wipe_cases(int is_a_fizzle)
+{
+    static GRPort from;
+    static char onto[SCREEN_OBJECT_BYTES];
+    GRPort *onto_port = (GRPort *)onto;
+    Screen *onto_screen = (Screen *)(onto + PORT_DIALOG_BASE);
+    RECT area;
+
+    while (read_exactly(&wipe_given, sizeof wipe_given)) {
+        __builtin_memset(&from, 0, sizeof from);
+        __builtin_memset(onto, 0, sizeof onto);
+        from.bits = (void *)wipe_given.from_pixels;
+        from.rows = (void *)wipe_given.from_rows;
+        onto_port->bits = (void *)wipe_given.onto_pixels;
+        onto_port->rows = (void *)wipe_given.onto_rows;
+        onto_port->win = (void *)wipe_given.onto_surface;
+        onto_screen->win = (void *)wipe_given.onto_window;
+        set_area(&area, wipe_given.area);
+        generator_state = wipe_given.random;
+        __builtin_memset(&given, 0, sizeof given);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        if (is_a_fizzle)
+            DoFizzle(&from, (GameWin *)onto, &area, wipe_given.x, wipe_given.y,
+                     wipe_given.transparent, wipe_given.rows_at_a_time);
+        else
+            wipe_rows((GameWin *)&from, (GameWin *)onto, &area, wipe_given.x, wipe_given.y,
+                      wipe_given.transparent, wipe_given.rows_at_a_time, wipe_given.delay);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+static void run_wipe_rows_cases(void) { run_wipe_cases(0); }
+static void run_DoFizzle_cases(void) { run_wipe_cases(1); }
+
 static void run_HallOfFame_cases(void) { run_fame_cases(HallOfFame); }
 static void run_ShowHallOfFame_cases(void) { run_fame_cases(show_fame_with_no_entry); }
 static void run_hall_of_fame_with_entry_cases(void) { run_fame_cases(show_fame_with_entry); }
@@ -10998,6 +11095,8 @@ const struct oracle_runner window_system_runners[] = {
     { "redraw_map_in_mode", run_redraw_map_in_mode_cases },
     { "PieceInit", run_piece_init_over_the_case_cases },
     { "preload_pictures", run_preload_pictures_over_the_case_cases },
+    { "wipe_rows", run_wipe_rows_cases },
+    { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },
     { "hall_of_fame_with_entry", run_hall_of_fame_with_entry_cases },
 };

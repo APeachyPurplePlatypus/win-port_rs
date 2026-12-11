@@ -416,3 +416,10 @@ SuperWin_Init
 PediaWin_Init_default
 ShowHallOfFame
 hall_of_fame_with_entry
+DoFizzle
+rand_scaled
+port_row_offsets
+port_validate_rect_1068_e34f
+MSWaitTicks_1068_d93a
+rect_width_1068_d79c
+rect_height_1068_d7bb

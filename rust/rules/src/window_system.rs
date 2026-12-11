@@ -102,6 +102,11 @@ pub fn mswait_ticks_1048_dbd6(system: &mut impl WindowSystem, ticks: i16) {
     system.wait_ticks(ticks);
 }
 
+/// The original's `MSWaitTicks_1068_d93a`: waits the given number of ticks.
+pub fn mswait_ticks_1068_d93a(system: &mut impl WindowSystem, ticks: i16) {
+    system.wait_ticks(ticks);
+}
+
 /// The original's `win_center_1050_851f`: puts a window object's window in the middle of the
 /// screen.
 pub fn win_center_1050_851f(system: &mut impl WindowSystem, screen: &Screen) {
@@ -1210,6 +1215,26 @@ pub fn copy_rect_to_screen_1008_e5b8(
     let copied = area.unwrap_or(&port.bounds);
     host.copy_to_screen(port, screen, copied, copied);
     port_validate_rect_1008_eba9(host, screen, Some(copied));
+}
+
+/// The original's `copy_rect_to_screen_1068_d86d`: copies an area of a game window's drawing
+/// port onto its window, all the port's bounds where no area is given, and tells the system
+/// that the area needs no painting.
+pub fn copy_rect_to_screen_1068_d86d(
+    host: &mut (impl Drawing + WindowSystem),
+    port: &Port,
+    screen: &Screen,
+    area: Option<&Rect>,
+) {
+    let copied = area.unwrap_or(&port.bounds);
+    host.copy_to_screen(port, screen, copied, copied);
+    port_validate_rect_1068_e34f(host, screen, copied);
+}
+
+/// The original's `port_validate_rect_1068_e34f`: tells the system that an area of a window
+/// object's window needs no painting.
+pub fn port_validate_rect_1068_e34f(system: &mut impl WindowSystem, screen: &Screen, area: &Rect) {
+    system.validate_rect(screen.window, Some(area));
 }
 
 /// The original's `copy_rect_to_screen_1010_2f5a`: copies an area of a game window's drawing

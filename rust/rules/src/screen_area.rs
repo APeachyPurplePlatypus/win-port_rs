@@ -121,6 +121,11 @@ pub fn rect_width_1060_ae90(area: &Rect) -> i16 {
     area.width()
 }
 
+/// The original's `rect_width_1068_d79c`: how far an area's right edge is from its left.
+pub fn rect_width_1068_d79c(area: &Rect) -> i16 {
+    area.width()
+}
+
 /// The original's `rect_height_1008_d5ee`: how far an area's bottom edge is from its top.
 pub fn rect_height_1008_d5ee(area: &Rect) -> i16 {
     area.height()
@@ -178,6 +183,11 @@ pub fn rect_height_1050_832b(area: &Rect) -> i16 {
 
 /// The original's `rect_height_1058_bd4c`: how far an area's bottom edge is from its top.
 pub fn rect_height_1058_bd4c(area: &Rect) -> i16 {
+    area.height()
+}
+
+/// The original's `rect_height_1068_d7bb`: how far an area's bottom edge is from its top.
+pub fn rect_height_1068_d7bb(area: &Rect) -> i16 {
     area.height()
 }
 
