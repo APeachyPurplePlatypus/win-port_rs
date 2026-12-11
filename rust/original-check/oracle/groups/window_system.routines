@@ -387,3 +387,4 @@ MainWin_DefaultDesktop
 EventWin_Modal
 SuperWin_Execute
 GenerateTerrainTile
+GenerateTerrainMapRegion
