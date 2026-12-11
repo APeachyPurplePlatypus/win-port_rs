@@ -135,6 +135,11 @@ ColonyWin_ctor
 ColonyWin_dtor
 CDControlWin_ctor
 CDControlWin_dtor
+ReportWin_ctor
+PediaWin_ctor
+PediaWin_dtor
+LogWindow_ctor
+LogWindow_dtor
 SImageButton_ctor_1008_e6e9
 GameWin_ctor_1008_d8ee
 GRPort_ctor

@@ -6390,7 +6390,7 @@ static struct {
 
 extern void ColonyWin_DrawTitle(void *window);
 
-static void draw_ColonyWin_DrawTitle(void)
+static ColChild *set_up_colony_title(void)
 {
     ColChild *child = set_up_titled_child();
     Colony *colony = &g_colonies[drawn.numbers[5]];
@@ -6433,11 +6433,35 @@ static void draw_ColonyWin_DrawTitle(void)
     child->msg_timer = drawn.numbers[4];
     __builtin_memcpy(drawn_window + COLONY_SCREEN_COLONY_OFFSET, &drawn.numbers[5], 2);
     g_cur_colony_idx = COLONY_REQUESTED_BEFORE_THE_TITLE;
+    return child;
+}
+static void draw_ColonyWin_DrawTitle(void)
+{
+    ColChild *child = set_up_colony_title();
+
     ColonyWin_DrawTitle((void *)drawn_window);
     drawn_result = weighted_title(child);
     second_drawn_result = g_cur_colony_idx;
 }
 static void run_ColonyWin_DrawTitle_cases(void) { run_drawn_cases(draw_ColonyWin_DrawTitle); }
+
+/* colony_window_draw_status: as ColonyWin_DrawTitle, on the game's colony window, whose
+ * storage window_refs.c gives at the colony window's size. */
+#define COLONY_SCREEN_BYTES 0xa14
+extern char colony_screen_object[] __asm__("g_colony_window");
+extern void colony_window_draw_status(void);
+static void draw_colony_window_draw_status(void)
+{
+    ColChild *child = set_up_colony_title();
+
+    run_on_a_game_window(colony_screen_object, COLONY_SCREEN_BYTES, colony_window_draw_status);
+    drawn_result = weighted_title(child);
+    second_drawn_result = g_cur_colony_idx;
+}
+static void run_colony_window_draw_status_cases(void)
+{
+    run_drawn_cases(draw_colony_window_draw_status);
+}
 
 
 /* EuropeWin_DrawTransitUnit
@@ -7206,9 +7230,10 @@ static void give_image_button_picture_surfaces(SImageButton *button)
     ((GRPort *)button->down)->win = (void *)PRESSED_PICTURE_SURFACE;
 }
 
-/* Answers which of the controls, counted from one, is the child window's first: nought
- * for none, one past the last for another. */
-static void write_first_control_ended(ColChild *child, DlgControl **controls, int count)
+/* Keeps the child window's window object as the window object's above, and gives which of
+ * the controls, counted from one, is its first: nought for none, one past the last for
+ * another. */
+static int first_control_ended(ColChild *child, DlgControl **controls, int count)
 {
     int number;
     int first;
@@ -7218,7 +7243,7 @@ static void write_first_control_ended(ColChild *child, DlgControl **controls, in
     for (number = 0; number < count; number++)
         if (window_object.first_ctl == (struct DlgControl *)controls[number])
             first = number + 1;
-    write_system_answer(first);
+    return first;
 }
 
 static void run_EuropeWin_dtor_cases(void)
@@ -7242,7 +7267,7 @@ static void run_EuropeWin_dtor_cases(void)
         give_image_button_picture_surfaces(image);
         picture->win = (void *)EUROPE_PICTURE_SURFACE;
         unmake_europe_window(europe_window_object);
-        write_first_control_ended(child, controls, EUROPE_WINDOW_CONTROLS);
+        write_system_answer(first_control_ended(child, controls, EUROPE_WINDOW_CONTROLS));
     }
 }
 
@@ -7315,7 +7340,7 @@ static void run_ColonyWin_dtor_cases(void)
         background->win = (void *)COLONY_BACKGROUND_SURFACE;
         terrain->win = (void *)COLONY_TERRAIN_SURFACE;
         unmake_colony_window(colony_window_object);
-        write_first_control_ended(child, controls, COLONY_WINDOW_CONTROLS);
+        write_system_answer(first_control_ended(child, controls, COLONY_WINDOW_CONTROLS));
     }
 }
 
@@ -7379,7 +7404,110 @@ static void run_CDControlWin_dtor_cases(void)
             give_image_button_picture_surfaces(&transport_buttons[number]);
         give_image_button_picture_surfaces(close_button);
         unmake_music_panel(music_panel_object);
-        write_first_control_ended(child, controls, MUSIC_PANEL_CONTROLS);
+        write_system_answer(first_control_ended(child, controls, MUSIC_PANEL_CONTROLS));
+    }
+}
+
+/* ReportWin_ctor: as ColChild_ctor_1008_e67b, for a report window. The answer adds, before
+ * the count of other bytes changed, its image button, each picture without the pointer to
+ * its class's routines. */
+#define REPORT_WINDOW_BYTES 0x8b8
+#define REPORT_WINDOW_CLOSE_BUTTON 0x77c
+static unsigned char report_window_object[REPORT_WINDOW_BYTES] __attribute__((aligned(4)));
+extern void make_report_window(void *window) __asm__("_ZN9ReportWinC1Ev");
+
+static void write_report_window_parts(const void *close_button, int count)
+{
+    (void)count;
+    write_image_button((const SImageButton *)close_button);
+}
+
+CHILD_WINDOW_MAKING_RUNNER(ReportWin_ctor, report_window_object, make_report_window,
+                           REPORT_WINDOW_CLOSE_BUTTON, sizeof(SImageButton),
+                           write_report_window_parts)
+
+/* LogWindow_ctor, LogWindow_dtor: making and letting go of the sink for warnings, every
+ * byte of which held the same byte before.
+ * case:   that byte
+ * answer: the object's bytes */
+extern void make_log_window(void *log, char *name) __asm__("_ZN9LogWindowC1EPc");
+extern void unmake_log_window(void *log) __asm__("_ZN9LogWindowD1Ev");
+static char log_window_name[] = "log";
+static void make_named_log_window(void *log) { make_log_window(log, log_window_name); }
+#define LOG_WINDOW_RUNNER(routine, run) \
+    static void run_##routine##_cases(void) \
+    { \
+        unsigned char before; \
+        short log; \
+\
+        while (read_exactly(&before, 1)) { \
+            __builtin_memset(&log, before, sizeof log); \
+            run(&log); \
+            write_exactly(&log, sizeof log); \
+        } \
+    }
+LOG_WINDOW_RUNNER(LogWindow_ctor, make_named_log_window)
+LOG_WINDOW_RUNNER(LogWindow_dtor, unmake_log_window)
+
+/* PediaWin_ctor: as ColChild_ctor_1008_e67b, for the encyclopedia window. The answer adds,
+ * before the count of other bytes changed, its image button, its scroll bar as the class
+ * holds it, the port its list is drawn on without the pointer to its class's routines,
+ * its list, and the numbers and marks that follow, as the class holds them.
+ *
+ * PediaWin_dtor: as EuropeWin_dtor, for the encyclopedia window with an empty list and the
+ * count of its entries 7, whose controls in the order the object holds them are the button
+ * that makes it small, the image button and the scroll bar. The answer's pair is the
+ * count of entries afterwards. */
+#define PEDIA_WINDOW_BYTES 0x85a
+#define PEDIA_WINDOW_CLOSE_BUTTON 0x77c
+#define PEDIA_WINDOW_CONTROLS 3
+#define PEDIA_WINDOW_COUNT 0x84e
+#define PEDIA_ENTRIES_BEFORE_ENDING 7
+#define PEDIA_LIST_SURFACE 0x0b0b0008
+static unsigned char pedia_window_object[PEDIA_WINDOW_BYTES] __attribute__((aligned(4)));
+extern void make_pedia_window(void *window) __asm__("_ZN8PediaWinC1Ev");
+extern void unmake_pedia_window(void *window) __asm__("_ZN8PediaWinD1Ev");
+
+static void write_pedia_window_parts(const void *close_button, int count)
+{
+    const SImageButton *button = (const SImageButton *)close_button;
+    const SScrollBar *scroll_bar = (const SScrollBar *)(button + 1);
+    const GRPort *list_port = (const GRPort *)(scroll_bar + 1);
+    const char *list = (const char *)(list_port + 1);
+
+    write_image_button(button);
+    write_exactly(scroll_bar, sizeof *scroll_bar);
+    write_picture(list_port, sizeof *list_port);
+    write_exactly(list, (const char *)close_button + count - list);
+}
+
+CHILD_WINDOW_MAKING_RUNNER(PediaWin_ctor, pedia_window_object, make_pedia_window,
+                           PEDIA_WINDOW_CLOSE_BUTTON,
+                           PEDIA_WINDOW_BYTES - PEDIA_WINDOW_CLOSE_BUTTON,
+                           write_pedia_window_parts)
+
+static void run_PediaWin_dtor_cases(void)
+{
+    ColChild *child = (ColChild *)pedia_window_object;
+    SImageButton *close_button =
+        (SImageButton *)(pedia_window_object + PEDIA_WINDOW_CLOSE_BUTTON);
+    SScrollBar *scroll_bar = (SScrollBar *)(close_button + 1);
+    GRPort *list_port = (GRPort *)(scroll_bar + 1);
+    i16 *count = (i16 *)(pedia_window_object + PEDIA_WINDOW_COUNT);
+    DlgControl *controls[PEDIA_WINDOW_CONTROLS];
+
+    controls[0] = (DlgControl *)child->btn;
+    controls[1] = (DlgControl *)close_button;
+    controls[2] = (DlgControl *)scroll_bar;
+    while (read_system_case()) {
+        set_child_window_to_end(child, sizeof pedia_window_object);
+        link_controls_to_end(controls, PEDIA_WINDOW_CONTROLS);
+        give_image_button_picture_surfaces(close_button);
+        list_port->win = (void *)PEDIA_LIST_SURFACE;
+        *count = PEDIA_ENTRIES_BEFORE_ENDING;
+        unmake_pedia_window(pedia_window_object);
+        write_system_answer_with_pair(first_control_ended(child, controls, PEDIA_WINDOW_CONTROLS),
+                                      *count, 0);
     }
 }
 
@@ -8008,6 +8136,11 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_dtor", run_ColonyWin_dtor_cases },
     { "CDControlWin_ctor", run_CDControlWin_ctor_cases },
     { "CDControlWin_dtor", run_CDControlWin_dtor_cases },
+    { "LogWindow_ctor", run_LogWindow_ctor_cases },
+    { "LogWindow_dtor", run_LogWindow_dtor_cases },
+    { "ReportWin_ctor", run_ReportWin_ctor_cases },
+    { "PediaWin_ctor", run_PediaWin_ctor_cases },
+    { "PediaWin_dtor", run_PediaWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
     { "SetDifficulty_ctor", run_SetDifficulty_ctor_cases },
     { "SetDifficulty_dtor", run_SetDifficulty_dtor_cases },
@@ -8417,6 +8550,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawColonies", run_DrawColonies_cases },
     { "EuropeWin_DrawTitle", run_EuropeWin_DrawTitle_cases },
     { "ColonyWin_DrawTitle", run_ColonyWin_DrawTitle_cases },
+    { "colony_window_draw_status", run_colony_window_draw_status_cases },
     { "DrawColoniesRegion", run_DrawColoniesRegion_cases },
     { "draw_colonies_view", run_draw_colonies_view_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },

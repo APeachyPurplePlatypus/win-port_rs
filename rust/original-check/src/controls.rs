@@ -1,7 +1,7 @@
 //! The bytes of the original's dialog controls, as the checks build and read them.
 
 use crate::drawing_ports::{filled_port, port_bytes};
-use colonization_rules::control::{Button, Control, ImageButton};
+use colonization_rules::control::{Button, Control, ImageButton, ScrollBar};
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
@@ -68,6 +68,30 @@ pub fn button_bytes(control: &Control, button: &Button) -> Vec<u8> {
     bytes.extend(button.enabled.to_le_bytes());
     bytes.extend(button.action.0.to_le_bytes());
     bytes.extend(button.color.to_le_bytes());
+    bytes
+}
+
+/// A scroll bar's own fields every byte of which is `byte`.
+pub fn filled_scroll_bar(byte: u8) -> ScrollBar {
+    let word = i16::from_le_bytes([byte; 2]);
+    let long = u32::from_le_bytes([byte; 4]);
+    ScrollBar {
+        on_change: Handler(long),
+        on_track: Handler(long),
+        page: word,
+        unread_flag: word,
+        place: word,
+    }
+}
+
+/// A scroll bar's fields in the order and at the widths of the original's class.
+pub fn scroll_bar_bytes(control: &Control, scroll_bar: &ScrollBar) -> Vec<u8> {
+    let mut bytes = control_bytes(control);
+    bytes.extend(scroll_bar.on_change.0.to_le_bytes());
+    bytes.extend(scroll_bar.on_track.0.to_le_bytes());
+    for word in [scroll_bar.page, scroll_bar.unread_flag, scroll_bar.place] {
+        bytes.extend(word.to_le_bytes());
+    }
     bytes
 }
 

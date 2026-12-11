@@ -19,9 +19,12 @@ static const char BEYOND_COUNT_TEXT[] = "none";
 extern EventWin *g_backdrop_win;
 __attribute__((weak)) MapWin g_map_window;
 /* The C headers declare the colony window as one byte, so its storage takes the name
- * through the linker. */
-__attribute__((weak)) ColChild colony_window_object
-    __asm__(EXPANDED(__USER_LABEL_PREFIX__) "g_colony_window");
+ * through the linker, at the colony window's size. */
+#define COLONY_WINDOW_OBJECT_BYTES 0xa14
+__attribute__((weak)) union {
+    ColChild child;
+    char bytes[COLONY_WINDOW_OBJECT_BYTES];
+} colony_window_object __asm__(EXPANDED(__USER_LABEL_PREFIX__) "g_colony_window");
 
 typedef unsigned int window_ref;
 
@@ -171,10 +174,10 @@ static void run_word_cases(void (*add_word)(int), i16 *words, int word_count)
             words[given.word] = given.text_number;
         g_text_count = given.text_count;
         __builtin_memcpy(map_window->own_msg, given.message, OWN_MESSAGE_BYTES);
-        __builtin_memcpy(colony_window_object.own_msg, given.message, OWN_MESSAGE_BYTES);
+        __builtin_memcpy(colony_window_object.child.own_msg, given.message, OWN_MESSAGE_BYTES);
         add_word(given.word);
         write_exactly(map_window->own_msg, OWN_MESSAGE_BYTES);
-        write_exactly(colony_window_object.own_msg, OWN_MESSAGE_BYTES);
+        write_exactly(colony_window_object.child.own_msg, OWN_MESSAGE_BYTES);
     }
 }
 

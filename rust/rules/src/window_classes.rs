@@ -2,25 +2,30 @@
 //! parts every window object has and parts of its own.
 
 use crate::child_window::OwnMessage;
-use crate::control::{Button, Control, ImageButton};
+use crate::control::{Button, Control, ImageButton, ScrollBar};
 use crate::control_chain::Controls;
 use crate::control_copies::{
     sbutton_ctor_1030_edda, sbutton_ctor_1048_ea17, sbutton_dtor_1030_ee2d, sbutton_dtor_1048_eaee,
     simage_button_ctor_1048_e9a9, simage_button_dtor_1048_ea6a,
 };
 use crate::control_making::{
-    sbutton_ctor_1008_e799, simage_button_ctor_1008_e6e9, sregion_ctor_1008_e757,
+    sbutton_ctor_1008_e799, simage_button_ctor_1008_e6e9, sregion_ctor_1008_e757, sscroll_bar_ctor,
 };
 use crate::control_release::{
-    sbutton_dtor_1008_e9d0, simage_button_dtor_1008_e8ee, sregion_dtor_1008_ea2c,
+    sbutton_dtor_1008_e9d0, simage_button_dtor_1008_e8ee, sregion_dtor_1008_ea2c, sscroll_bar_dtor,
 };
 use crate::drawing::Port;
+use crate::drawn_text::PediaWindow;
 use crate::event_table::EventTable;
 use crate::far_pointer::FarPointer;
 use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
+use crate::pedia_entries::{
+    linked_list_pedia_entry_ctor, pedia_win_empty_string_list, PediaEntries,
+};
 use crate::port_making::grport_ctor;
 use crate::system_objects::{menu_class_ctor, menu_class_dtor};
+use crate::vlist::vlist_dtor;
 use crate::window_making::{game_win_ctor_1008_d8ee, game_win_dtor_1008_d965, GameWindowParts};
 use crate::window_making_copies::{
     event_win_ctor_1020_af50, event_win_ctor_1038_8a1d, event_win_ctor_1060_6a56,
@@ -540,4 +545,97 @@ pub fn cdcontrol_win_dtor(
         simage_button_dtor_1048_ea6a(host, controls, dialog, address, button);
     }
     col_child_dtor_1048_eb4a(host, controls, &mut window.child, addresses.minimize);
+}
+
+/// The parts of a report window's object: a child window's and its image button that closes
+/// the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportWindowParts {
+    pub child: ChildWindowParts,
+    pub close_button: ImageButton,
+}
+
+/// The original's `ReportWin_ctor`: a child window object for a report.
+pub fn report_win_ctor(
+    window: &mut ReportWindowParts,
+    minimize_control: &mut Control,
+    close_control: &mut Control,
+) {
+    col_child_ctor_1008_e67b(&mut window.child, minimize_control);
+    simage_button_ctor_1008_e6e9(close_control, &mut window.close_button);
+}
+
+/// The game's sink for warnings: an object of one word that nothing reads or writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogWindow {
+    pub unused: i16,
+}
+
+/// The original's `LogWindow_ctor`: makes the sink for warnings, ignoring the name it is
+/// given.
+pub fn log_window_ctor(_log: &mut LogWindow, _name: FarPointer) {}
+
+/// The original's `LogWindow_dtor`: lets go of the sink for warnings, which holds nothing.
+pub fn log_window_dtor(_log: &mut LogWindow) {}
+
+/// The parts of the encyclopedia window's object: a child window's, its image button that
+/// closes it, its scroll bar, the drawing port its list of entries is drawn on, its entries
+/// and what it keeps about them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PediaWindowObject {
+    pub child: ChildWindowParts,
+    pub close_button: ImageButton,
+    pub scroll_bar: ScrollBar,
+    pub list_port: Port,
+    pub entries: PediaEntries,
+    pub window: PediaWindow,
+}
+
+/// One of each control of the encyclopedia window's object, in the order the object holds
+/// them: the controls themselves while they are made, where they are while they are let
+/// go of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PediaWindowControls<Each> {
+    pub minimize: Each,
+    pub close: Each,
+    pub scroll_bar: Each,
+}
+
+/// What the encyclopedia's window marks while it is not set up to be shown.
+const PEDIA_NOT_SET_UP: i8 = 0;
+
+/// The original's `PediaWin_ctor`: a child window object for the encyclopedia with an empty
+/// list of entries, not yet set up to be shown.
+pub fn pedia_win_ctor(window: &mut PediaWindowObject, controls: &mut PediaWindowControls<Control>) {
+    col_child_ctor_1008_e67b(&mut window.child, &mut controls.minimize);
+    simage_button_ctor_1008_e6e9(&mut controls.close, &mut window.close_button);
+    sscroll_bar_ctor(&mut controls.scroll_bar, &mut window.scroll_bar);
+    grport_ctor(&mut window.list_port);
+    window.entries.list = linked_list_pedia_entry_ctor();
+    window.window.initialised = PEDIA_NOT_SET_UP;
+}
+
+/// The original's `PediaWin_dtor`: lets go of the entries, then of the object's parts in
+/// the opposite order to their making, then of the child window.
+pub fn pedia_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut PediaWindowObject,
+    addresses: &PediaWindowControls<FarPointer>,
+) {
+    pedia_win_empty_string_list(&mut window.entries);
+    // The list's own class has no destructor, so the original lets go of it through its
+    // base's.
+    vlist_dtor(&mut window.entries.list);
+    host.dispose_port(&mut window.list_port);
+    let dialog = &mut window.child.window.dialog;
+    sscroll_bar_dtor(host, controls, dialog, addresses.scroll_bar);
+    simage_button_dtor_1008_e8ee(
+        host,
+        controls,
+        dialog,
+        addresses.close,
+        &mut window.close_button,
+    );
+    col_child_dtor_1008_e972(host, controls, &mut window.child, addresses.minimize);
 }

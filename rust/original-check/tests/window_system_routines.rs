@@ -114,7 +114,7 @@ use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
 use colonization_rules::screen_titles::{
-    colony_win_draw_title, europe_redraw_status, europe_win_draw_title,
+    colony_win_draw_title, colony_window_draw_status, europe_redraw_status, europe_win_draw_title,
 };
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -130,6 +130,7 @@ use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_ti
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
+use colonization_rules::vlist::VList;
 use colonization_rules::window_caption::*;
 use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
@@ -152,7 +153,7 @@ use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
 use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
-    image_button_bytes,
+    filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
 };
 use original_check::drawing_ports::{filled_port, port_bytes};
 use original_check::{assert_matches_original, pattern_byte};
@@ -1535,6 +1536,41 @@ fn end_music_panel(system: &mut NotingSystem, objects: &mut Objects, given: &Giv
     cdcontrol_win_dtor(system, &mut controls, &mut window, &addresses);
     keep_game_window(objects, &window.child.window);
     first_control_among(window.child.window.dialog.first_control, &order)
+}
+
+/// Where the encyclopedia window's controls are, in the order the object holds them.
+const PEDIA_WINDOW_CONTROLS: PediaWindowControls<FarPointer> = PediaWindowControls {
+    minimize: FarPointer(MINIMIZE_BUTTON_ADDRESS),
+    close: FarPointer(0x1060_4100),
+    scroll_bar: FarPointer(0x1060_4200),
+};
+/// Matches `oracle/groups/window_system.c`: the surface of the port the encyclopedia's
+/// list is drawn on, and how many entries it counts before it is let go of.
+const PEDIA_LIST_SURFACE: u32 = 0x0b0b_0008;
+const PEDIA_ENTRIES_BEFORE_ENDING: i16 = 7;
+
+/// Lets go of an encyclopedia window with an empty list, answering as the other child
+/// windows do, with the count of its entries afterwards as the pair's first.
+fn end_pedia_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let addresses = PEDIA_WINDOW_CONTROLS;
+    let order = [addresses.minimize, addresses.close, addresses.scroll_bar];
+    let (child, mut controls) = child_window_with_controls_to_end(objects, given, &order);
+    let mut entries = PediaEntries::new();
+    entries.count = PEDIA_ENTRIES_BEFORE_ENDING;
+    let mut window = PediaWindowObject {
+        child,
+        close_button: image_button_to_end(),
+        scroll_bar: ScrollBar::default(),
+        list_port: picture_on(PEDIA_LIST_SURFACE),
+        entries,
+        window: PediaWindow::default(),
+    };
+    pedia_win_dtor(system, &mut controls, &mut window, &addresses);
+    keep_game_window(objects, &window.child.window);
+    Outcome {
+        pair: (window.entries.count, 0),
+        ..first_control_among(window.child.window.dialog.first_control, &order)
+    }
 }
 
 /// Where the buttons that accept and cancel a choice are.
@@ -9648,7 +9684,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 279] = [
+const THUNKS: [(&str, Thunk); 280] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10034,6 +10070,7 @@ const THUNKS: [(&str, Thunk); 279] = [
     ("EuropeWin_dtor", end_europe_window),
     ("ColonyWin_dtor", end_colony_window),
     ("CDControlWin_dtor", end_music_panel),
+    ("PediaWin_dtor", end_pedia_window),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {
@@ -13752,7 +13789,16 @@ fn set_up_titled_colony(case: &ColonyTitleCase, game: &mut Game) {
     colony[PLANNING_COUNTS_OFFSET..][..4].copy_from_slice(&given.planning_counts);
 }
 
+type ColonyTitleRoutine = fn(&mut Game, &mut NotingSystem, TitledWindow, &ColonyWindow);
+
+/// `ColonyWin_DrawTitle`, and the routine that calls it on the game's colony window.
+const COLONY_TITLE_ROUTINES: [(&str, ColonyTitleRoutine); 2] = [
+    ("ColonyWin_DrawTitle", colony_win_draw_title),
+    ("colony_window_draw_status", colony_window_draw_status),
+];
+
 fn draw_colony_title_case(
+    draw_title: ColonyTitleRoutine,
     case: &ColonyTitleCase,
     game: &mut Game,
     system: &mut NotingSystem,
@@ -13771,7 +13817,7 @@ fn draw_colony_title_case(
         ..ColonyWindow::default()
     };
     game.current.colony_requested = COLONY_REQUESTED_BEFORE_THE_TITLE;
-    colony_win_draw_title(game, system, window, &colony_window);
+    draw_title(game, system, window, &colony_window);
     let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
         sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
     });
@@ -13853,7 +13899,11 @@ fn colony_win_draw_title_matches_the_original() {
             });
         }
     }
-    assert_drawn_with_more_as_the_original("ColonyWin_DrawTitle", &cases, draw_colony_title_case);
+    for (routine, draw_title) in COLONY_TITLE_ROUTINES {
+        assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+            draw_colony_title_case(draw_title, case, game, system)
+        });
+    }
 }
 
 /// A colony the first power's computer runs, on land inside the border unless moved.
@@ -13887,7 +13937,7 @@ fn computer_colony_title_case() -> ColonyTitleCase {
 fn draw_refused_colony_title(case: &ColonyTitleCase) {
     let mut game = case.drawn.game();
     let mut system = case.drawn.system();
-    draw_colony_title_case(case, &mut game, &mut system);
+    draw_colony_title_case(colony_win_draw_title, case, &mut game, &mut system);
 }
 
 /// The original reads the last strategy's byte, before the table of states.
@@ -15058,6 +15108,132 @@ fn cdcontrol_win_ctor_matches_the_original() {
         ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
     }
     assert_matches_original("CDControlWin_ctor", &oracle_input, &ported_results);
+}
+
+/// Every byte of the object the same before, as for a child window object.
+#[test]
+fn report_win_ctor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (child, mut minimize_control) = child_window_of_all_bytes(byte);
+        let mut close_control = filled_control(byte);
+        let mut window = ReportWindowParts {
+            child,
+            close_button: filled_image_button(byte),
+        };
+        report_win_ctor(&mut window, &mut minimize_control, &mut close_control);
+        ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));
+        ported_results.extend(image_button_bytes(
+            &close_control,
+            &window.close_button,
+            byte,
+        ));
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("ReportWin_ctor", &oracle_input, &ported_results);
+}
+
+type RunOnLogWindow = fn(&mut LogWindow);
+
+/// Every byte of the object the same before.
+#[test]
+fn the_log_window_is_made_and_let_go_of_as_in_the_original() {
+    const NAME: FarPointer = FarPointer(0x1068_2ac0);
+    let routines: [(&str, RunOnLogWindow); 2] = [
+        ("LogWindow_ctor", |log| log_window_ctor(log, NAME)),
+        ("LogWindow_dtor", log_window_dtor),
+    ];
+    for (routine, run) in routines {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for byte in BYTES_BEFORE_MAKING {
+            oracle_input.push(byte);
+            let mut log = LogWindow {
+                unused: i16::from_le_bytes([byte; 2]),
+            };
+            run(&mut log);
+            ported_results.extend(log.unused.to_le_bytes());
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// A list's three pointers as the original holds them, for a list the port holds empty.
+fn empty_list_bytes<T>(list: &VList<T>) -> [u8; 12] {
+    assert!(
+        list.first.is_none() && list.last.is_none() && list.cur.is_none(),
+        "the list is not empty"
+    );
+    [0; 12]
+}
+
+/// Every byte of the object the same before, as for a child window object. The list the
+/// port holds starts empty, as no other list is held by the port.
+#[test]
+fn pedia_win_ctor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let word = i16::from_le_bytes([byte; 2]);
+        let (child, minimize) = child_window_of_all_bytes(byte);
+        let mut controls = PediaWindowControls {
+            minimize,
+            close: filled_control(byte),
+            scroll_bar: filled_control(byte),
+        };
+        let mut entries = PediaEntries::new();
+        entries.chosen = word;
+        entries.count = word;
+        entries.page = word;
+        entries.wanted = word;
+        let mut window = PediaWindowObject {
+            child,
+            close_button: filled_image_button(byte),
+            scroll_bar: filled_scroll_bar(byte),
+            list_port: filled_port(byte),
+            entries,
+            window: PediaWindow {
+                kind: word,
+                category: word,
+                modal: byte as i8,
+                initialised: byte as i8,
+            },
+        };
+        pedia_win_ctor(&mut window, &mut controls);
+        ported_results.extend(child_window_bytes(&window.child, &controls.minimize, byte));
+        ported_results.extend(image_button_bytes(
+            &controls.close,
+            &window.close_button,
+            byte,
+        ));
+        ported_results.extend(scroll_bar_bytes(&controls.scroll_bar, &window.scroll_bar));
+        ported_results.extend(port_bytes(&window.list_port));
+        ported_results.extend(empty_list_bytes(&window.entries.list));
+        let page_count = word;
+        for number in [
+            window.window.kind,
+            window.entries.chosen,
+            window.entries.count,
+            page_count,
+            window.entries.page,
+            window.entries.wanted,
+        ] {
+            ported_results.extend(number.to_le_bytes());
+        }
+        let scroll_bar_built = byte;
+        let last_byte = byte;
+        ported_results.extend([
+            scroll_bar_built,
+            window.window.modal as u8,
+            window.window.initialised as u8,
+            last_byte,
+        ]);
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("PediaWin_ctor", &oracle_input, &ported_results);
 }
 
 /// Every byte of the object the same before, as for a child window object.

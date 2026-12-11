@@ -104,6 +104,17 @@ pub fn colony_win_draw_title(
     game_win_set_text_1010_e756(game, host, window, title);
 }
 
+/// The original's `colony_window_draw_status`: `ColonyWin_DrawTitle` on the game's colony
+/// window.
+pub fn colony_window_draw_status(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: TitledWindow,
+    colony_window: &ColonyWindow,
+) {
+    colony_win_draw_title(game, host, window, colony_window);
+}
+
 /// The original's `europe_redraw_status`: `EuropeWin_DrawTitle` on the game's Europe
 /// screen.
 pub fn europe_redraw_status(
