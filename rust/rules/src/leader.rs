@@ -10,6 +10,12 @@ const EXPANSION_OFFSET: usize = 1;
 /// The three traits the game's files give, in the order the files list them.
 pub const LOADED_TRAIT_OFFSETS: [usize; 3] = [0, 1, 2];
 
+impl AsMut<[u8]> for LeaderTraits {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
 impl LeaderTraits {
     /// How readily the leader goes to war.
     pub fn aggression(&self) -> i8 {

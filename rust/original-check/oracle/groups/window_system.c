@@ -7152,6 +7152,167 @@ static void run_SuperWin_GoAway_cases(void)
     }
 }
 
+/* load_game_file
+ * Each case loads a baseline saved game first, over map planes of LOAD_PLANE_BYTES apart
+ * from one another, so that what a failed load leaves behind is known; then the system
+ * calls noted are forgotten and the case's game is loaded. Planes the routine asks for are
+ * heap.c's one block, so the four are the same memory there; the cases that ask for them
+ * have four planes alike. The seam block is LOAD_SEAM_HANDLE's, holding its place in each
+ * byte, and the steps of the sides are the drawn map's.
+ * case:   the read that fails, counted from nought (16-bit; past the last read for none);
+ *         what opening the file answers (16-bit); the bytes of each map plane, the map's
+ *         width and height before the case's load (16-bit each); whether the cheat menu is
+ *         shown (16-bit); the clock's ticks (32-bit); the baseline game's bytes of each map
+ *         plane (16-bit); the baseline file and the case's file, LOAD_STREAM_BYTES each
+ * answer: the routine's result (16-bit); how many calls were made on the system (one
+ *         byte) and the calls; the calls on files as the files group notes them; how many
+ *         reads were asked; the map's width and height (16-bit each) and the bytes of each
+ *         plane (32-bit); the music, event music and sound switches (16-bit each); whether
+ *         the game's disc is noted in the drive (16-bit); how many calls were made on the
+ *         players of the disc and of sounds (16-bit); the nations' colours; the generator's
+ *         state; the seam block's LOAD_SEAM_BYTES; then the game saved again: how many
+ *         bytes were written (32-bit) and the first LOAD_STREAM_BYTES of them, nought after
+ *         the last and in place of the UNSET_BYTE_COUNT bytes save_game never sets */
+#define LOAD_STREAM_BYTES 6144
+#define LOAD_PLANE_BYTES 64
+#define LOAD_HEAP_HANDLE 5
+#define LOAD_SEAM_HANDLE 11
+#define LOAD_SEAM_BYTES (LOAD_PLANE_BYTES * 4)
+#define LOAD_UNSET_BYTES_FROM_THE_END (0x378 + 2 + 4 + 4)
+#define LOAD_UNSET_BYTE_COUNT 4
+#define LOAD_CHEAT_MENU_FLAG 0x2000
+#define LOAD_FILE_NAME "GAME02.SAV"
+#define LOAD_SAVE_VERSION 0x49
+#define LOAD_MAIN_WINDOW 0x4d41494e
+#define LOAD_MENU_HANDLE 0x4c
+
+struct load_case {
+    i16 failing_read;
+    i16 file_answer;
+    i16 map_bytes;
+    i16 width;
+    i16 height;
+    i16 is_cheat_menu_shown;
+    i32 ticks;
+    i16 baseline_map_bytes;
+    unsigned char baseline[LOAD_STREAM_BYTES];
+    unsigned char stream[LOAD_STREAM_BYTES];
+} __attribute__((packed));
+
+extern void serve_reads_from(const unsigned char *bytes, int failing_read);
+extern int scripted_reads_asked(void);
+extern void collect_writes_into(unsigned char *bytes, long capacity);
+extern long collected_write_count(void);
+extern i16 player_calls_made;
+
+/* The copy the routine makes of the map's size. */
+__attribute__((weak)) void MSCopyMem(void *source, void *destination, long count)
+{
+    __builtin_memmove(destination, source, (unsigned long)count);
+}
+
+static unsigned char loaded_planes[4][LOAD_PLANE_BYTES];
+static unsigned char asked_for_planes[LOAD_PLANE_BYTES];
+static unsigned char loaded_seams[LOAD_SEAM_BYTES];
+static unsigned char saved_again[LOAD_STREAM_BYTES];
+static struct load_case load_given;
+
+static void set_up_the_loaded_map(i16 map_bytes)
+{
+    int place;
+
+    g_plane0 = loaded_planes[0];
+    g_plane1 = loaded_planes[1];
+    g_plane2 = loaded_planes[2];
+    g_plane3 = loaded_planes[3];
+    g_map_bytes = (unsigned short)map_bytes;
+    memory_by_handle[LOAD_HEAP_HANDLE] = asked_for_planes;
+    for (place = 0; place < LOAD_SEAM_BYTES; place++)
+        loaded_seams[place] = (unsigned char)place;
+    memory_by_handle[LOAD_SEAM_HANDLE] = loaded_seams;
+    g_seam_handle = LOAD_SEAM_HANDLE;
+    __builtin_memcpy(g_ortho_dx, side_columns, SIDE_STEPS);
+    __builtin_memcpy(g_ortho_dy, side_rows, SIDE_STEPS);
+    g_map_mode = 0;
+}
+
+static void load_the_baseline(char *name)
+{
+    set_up_the_loaded_map(load_given.baseline_map_bytes);
+    answer_file_calls_with(1);
+    serve_reads_from(load_given.baseline, -1);
+    load_game_file(name);
+}
+
+static void write_the_game_saved_again(char *name)
+{
+    i32 written;
+
+    __builtin_memset(saved_again, 0, sizeof saved_again);
+    answer_file_calls_with(1);
+    collect_writes_into(saved_again, LOAD_STREAM_BYTES);
+    save_game(name);
+    written = (i32)collected_write_count();
+    collect_writes_into(0, 0);
+    if (written >= LOAD_UNSET_BYTES_FROM_THE_END && written <= LOAD_STREAM_BYTES)
+        __builtin_memset(saved_again + written - LOAD_UNSET_BYTES_FROM_THE_END, 0,
+                         LOAD_UNSET_BYTE_COUNT);
+    write_exactly(&written, sizeof written);
+    write_exactly(saved_again, sizeof saved_again);
+}
+
+static void run_load_game_file_cases(void)
+{
+    char name[] = LOAD_FILE_NAME;
+    i16 result;
+
+    __builtin_memcpy(g_save_magic, "COLONIZE", 9);
+    g_save_version = LOAD_SAVE_VERSION;
+    while (read_exactly(&load_given, sizeof load_given)) {
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)LOAD_MAIN_WINDOW;
+        ((EventWin *)&g_main_win)->menu = (void *)&g_menu_owner;
+        g_menu_owner.hmenu = LOAD_MENU_HANDLE;
+        ticks_to_report = load_given.ticks;
+        generator_state = 0;
+        g_cd_is_game_disc = 0;
+        load_the_baseline(name);
+
+        set_up_the_loaded_map(load_given.map_bytes);
+        g_map_size.w = load_given.width;
+        g_map_size.h = load_given.height;
+        if (load_given.is_cheat_menu_shown)
+            g_game.game_flags |= LOAD_CHEAT_MENU_FLAG;
+        else
+            g_game.game_flags &= ~LOAD_CHEAT_MENU_FLAG;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        player_calls_made = 0;
+        answer_file_calls_with(load_given.file_answer);
+        serve_reads_from(load_given.stream, load_given.failing_read);
+        result = (i16)load_game_file(name);
+
+        write_i16(result);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        write_file_calls_noted();
+        write_i16(scripted_reads_asked());
+        serve_reads_from(0, 0);
+        write_i16(g_map_size.w);
+        write_i16(g_map_size.h);
+        write_exactly(&g_map_bytes, 4);
+        write_i16(g_sound_music);
+        write_i16(g_sound_event_music);
+        write_i16(g_sound_effects);
+        write_i16(g_cd_is_game_disc);
+        write_i16(player_calls_made);
+        write_exactly(g_nation_colour, 4);
+        write_generator_state();
+        write_exactly(loaded_seams, sizeof loaded_seams);
+        write_the_game_saved_again(name);
+    }
+}
+
 /* SuperWin_Execute
  * case:   as for a focus case, then how many tasks are handled before a handler ends the
  *         game's modal wait (one byte). The window's drawing port draws on
@@ -9310,6 +9471,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
+    { "load_game_file", run_load_game_file_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },

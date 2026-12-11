@@ -199,7 +199,7 @@ fn write_records_and_counts(game: &mut Game, host: &mut impl FileSystem, file: &
 }
 
 /// How many bytes `count` records take, worked out in sixteen bits as the original does.
-fn counted_byte_count(count: i16, record_bytes: usize) -> usize {
+pub(crate) fn counted_byte_count(count: i16, record_bytes: usize) -> usize {
     usize::from(count.wrapping_mul(record_bytes as i16) as u16)
 }
 

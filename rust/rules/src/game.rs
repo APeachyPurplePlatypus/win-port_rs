@@ -82,6 +82,7 @@ pub const GOODS_NAME_WORD_COUNT: usize = 20;
 pub const COLONY_MESSAGE_WORD_COUNT: usize = 19;
 
 const GAME_FLAGS_OFFSET: usize = 2;
+const HINT_FLAGS_OFFSET: usize = 6;
 const YEAR_OFFSET: usize = 10;
 const SEASON_OFFSET: usize = 12;
 const TURN_COUNTER_OFFSET: usize = 14;
@@ -142,6 +143,11 @@ impl GameHeader {
     /// Marks whether a game is under way: not nought while one is.
     pub fn set_game_in_progress(&mut self, mark: i16) {
         write_i16(&mut self.0, GAME_IN_PROGRESS_OFFSET, mark);
+    }
+
+    /// The player's choices of hints and sounds, a bit each.
+    pub fn hint_flags(&self) -> i16 {
+        read_i16(&self.0, HINT_FLAGS_OFFSET)
     }
 
     /// The nation whose turn it is.
