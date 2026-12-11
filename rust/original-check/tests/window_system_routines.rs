@@ -23,6 +23,7 @@ use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
+use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
@@ -51,6 +52,7 @@ use colonization_rules::event_table::{
     EventTable, Handler, EVENT_COUNT,
 };
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::fathers::FATHER_COUNT;
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{Game, GAME_HEADER_BYTES, WOODCUTS_SEEN_OFFSET};
 use colonization_rules::game_window::{
@@ -499,6 +501,12 @@ struct NotingSystem {
     /// How wide each picture loaded from its number is, where a runner gives them a width,
     /// as the right of their area.
     picture_widths: Option<fn(i16) -> i16>,
+    /// How high each such picture is, where a runner gives them a height too: their bounds
+    /// are then as wide and as high, from the number at their left edge.
+    picture_heights: Option<fn(i16) -> i16>,
+    /// The rows a port the system makes over a width and a height is given, where a runner
+    /// gives it any.
+    sized_port_rows: Option<FarPointer>,
     disc: DiscPlayer,
 }
 
@@ -1323,6 +1331,9 @@ impl Drawing for NotingSystem {
 
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16 {
         self.note(SystemCall::InitPortSized, port.window).numbers = [width, height, 0];
+        if let Some(rows) = self.sized_port_rows {
+            port.rows = rows;
+        }
         self.answer as i16
     }
 
@@ -1435,6 +1446,13 @@ impl Drawing for NotingSystem {
         sprite.bounds.left = resource;
         if let Some(width_of) = self.picture_widths {
             sprite.area.right = width_of(resource);
+        }
+        if let Some(height_of) = self.picture_heights {
+            let width_of = self
+                .picture_widths
+                .expect("a runner that gives pictures a height gives them a width");
+            sprite.bounds.right = resource.wrapping_add(width_of(resource));
+            sprite.bounds.bottom = height_of(resource);
         }
         self.note(SystemCall::InitSprite, WindowRef::NONE).numbers[0] = resource;
     }
@@ -3063,6 +3081,8 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 cd_closings: 0,
                 memory_unlocks: 0,
                 picture_widths: None,
+                picture_heights: None,
+                sized_port_rows: None,
                 disc: DiscPlayer::default(),
             };
             let mut objects = Objects {
@@ -3477,6 +3497,8 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     cd_closings: 0,
                     memory_unlocks: 0,
                     picture_widths: None,
+                    picture_heights: None,
+                    sized_port_rows: None,
                     disc: DiscPlayer::default(),
                 };
                 let result = ported_routine(
@@ -3575,6 +3597,8 @@ fn map_win_show_map_matches_the_original() {
                             cd_closings: 0,
                             memory_unlocks: 0,
                             picture_widths: None,
+                            picture_heights: None,
+                            sized_port_rows: None,
                             disc: DiscPlayer::default(),
                         };
                         map_win_show_map(
@@ -3703,6 +3727,8 @@ fn show_map_region_matches_the_original() {
                                 cd_closings: 0,
                                 memory_unlocks: 0,
                                 picture_widths: None,
+                                picture_heights: None,
+                                sized_port_rows: None,
                                 disc: DiscPlayer::default(),
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
@@ -3864,6 +3890,8 @@ fn the_mini_window_click_routines_match_the_original() {
                                 cd_closings: 0,
                                 memory_unlocks: 0,
                                 picture_widths: None,
+                                picture_heights: None,
+                                sized_port_rows: None,
                                 disc: DiscPlayer::default(),
                             };
                             ported_routine(
@@ -3946,6 +3974,8 @@ fn the_scroll_page_routines_match_the_original() {
                         cd_closings: 0,
                         memory_unlocks: 0,
                         picture_widths: None,
+                        picture_heights: None,
+                        sized_port_rows: None,
                         disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
@@ -4013,6 +4043,8 @@ fn set_bar_page_matches_the_original() {
                     cd_closings: 0,
                     memory_unlocks: 0,
                     picture_widths: None,
+                    picture_heights: None,
+                    sized_port_rows: None,
                     disc: DiscPlayer::default(),
                 };
                 let control = Control {
@@ -4103,6 +4135,8 @@ fn the_closing_screens_match_the_original() {
                         cd_closings: 0,
                         memory_unlocks: 0,
                         picture_widths: None,
+                        picture_heights: None,
+                        sized_port_rows: None,
                         disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
@@ -4192,6 +4226,8 @@ fn the_screens_asked_to_close_match_the_original() {
                             cd_closings: 0,
                             memory_unlocks: 0,
                             picture_widths: None,
+                            picture_heights: None,
+                            sized_port_rows: None,
                             disc: DiscPlayer::default(),
                         };
                         let screen = Screen {
@@ -4269,6 +4305,8 @@ fn win_clamp_client_size_matches_the_original() {
                         cd_closings: 0,
                         memory_unlocks: 0,
                         picture_widths: None,
+                        picture_heights: None,
+                        sized_port_rows: None,
                         disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
@@ -4349,6 +4387,8 @@ fn col_child_resize_cwin_matches_the_original() {
                     cd_closings: 0,
                     memory_unlocks: 0,
                     picture_widths: None,
+                    picture_heights: None,
+                    sized_port_rows: None,
                     disc: DiscPlayer::default(),
                 };
                 let screen = Screen {
@@ -4588,6 +4628,8 @@ fn assert_placement_handler_matches(
                                 cd_closings: 0,
                                 memory_unlocks: 0,
                                 picture_widths: None,
+                                picture_heights: None,
+                                sized_port_rows: None,
                                 disc: DiscPlayer::default(),
                             };
                             handle_event(&mut game, &mut system, &placed_window);
@@ -4652,6 +4694,8 @@ fn quiet_system() -> NotingSystem {
         cd_closings: 0,
         memory_unlocks: 0,
         picture_widths: None,
+        picture_heights: None,
+        sized_port_rows: None,
         disc: DiscPlayer::default(),
     }
 }
@@ -5304,6 +5348,8 @@ fn noting_system(answer: u32) -> NotingSystem {
         cd_closings: 0,
         memory_unlocks: 0,
         picture_widths: None,
+        picture_heights: None,
+        sized_port_rows: None,
         disc: DiscPlayer::default(),
     }
 }
@@ -6900,6 +6946,8 @@ fn the_ok_clicks_match_the_original() {
                             cd_closings: 0,
                             memory_unlocks: 0,
                             picture_widths: None,
+                            picture_heights: None,
+                            sized_port_rows: None,
                             disc: DiscPlayer::default(),
                         };
                         let mut screen = EventWindow {
@@ -6969,6 +7017,8 @@ fn europe_win_europe_show_big_matches_the_original() {
                     cd_closings: 0,
                     memory_unlocks: 0,
                     picture_widths: None,
+                    picture_heights: None,
+                    sized_port_rows: None,
                     disc: DiscPlayer::default(),
                 };
                 let window_port = Port {
@@ -7263,6 +7313,8 @@ fn script_system(script: &Script) -> NotingSystem {
         cd_closings: 0,
         memory_unlocks: 0,
         picture_widths: None,
+        picture_heights: None,
+        sized_port_rows: None,
         disc: DiscPlayer::default(),
     }
 }
@@ -8425,6 +8477,8 @@ impl DrawnCase {
             cd_closings: 0,
             memory_unlocks: 0,
             picture_widths: None,
+            picture_heights: None,
+            sized_port_rows: None,
             disc: DiscPlayer::default(),
         }
     }
@@ -12974,6 +13028,8 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         cd_closings: 0,
         memory_unlocks: 0,
         picture_widths: None,
+        picture_heights: None,
+        sized_port_rows: None,
         disc: DiscPlayer::default(),
     };
     list_hide_items(&mut system, &list);
@@ -15891,6 +15947,177 @@ fn woodcut_refuses_a_woodcut_below_nought() {
     let mut system = noting_system(WOODCUT_TASKS);
     let mut clock = ClockReporting { ticks: 0 };
     woodcut(&mut game, &mut system, &mut clock, &Controls::default(), -1);
+}
+
+/// Matches the runner of show_fathers in `oracle/groups/window_system.c`.
+fn father_portrait_width(resource: i16) -> i16 {
+    20 + resource % 7
+}
+
+fn father_portrait_height(resource: i16) -> i16 {
+    30 + resource % 5
+}
+
+fn seats_of_the_runner(fathers: [u8; FATHER_COUNT]) -> FatherSeats {
+    FatherSeats {
+        fathers,
+        lefts: std::array::from_fn(|seat| 24 * seat as i16),
+        tops: std::array::from_fn(|seat| 40 + 12 * seat as i16),
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const SIZED_PORT_ROWS: FarPointer = FarPointer(0x1060_3700);
+const NATION_FATHER_BITS_OFFSET: usize = 7;
+const FATHER_NOTE_BYTES: usize = 4;
+
+/// A case of show_fathers, as `oracle/groups/window_system.c` reads it.
+struct FathersCase {
+    nation: i16,
+    new_father: i16,
+    fathers_noted: [u8; FATHER_NOTE_BYTES],
+    seated: [u8; FATHER_COUNT],
+    answer: u32,
+    random: u32,
+}
+
+impl FathersCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(self.nation.to_le_bytes());
+        bytes.extend(self.new_father.to_le_bytes());
+        bytes.extend(self.fathers_noted);
+        bytes.extend(self.seated);
+        bytes.extend(self.answer.to_le_bytes());
+        bytes.extend(self.random.to_le_bytes());
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        game.random.state = self.random;
+        game.nations[self.nation as usize].0[NATION_FATHER_BITS_OFFSET..][..FATHER_NOTE_BYTES]
+            .copy_from_slice(&self.fathers_noted);
+        game.father_seats = seats_of_the_runner(self.seated);
+        game
+    }
+
+    fn system(&self) -> NotingSystem {
+        let mut system = noting_system(self.answer);
+        system.pair = (640, 480);
+        system.picture_widths = Some(father_portrait_width);
+        system.picture_heights = Some(father_portrait_height);
+        system.sized_port_rows = Some(SIZED_PORT_ROWS);
+        system
+    }
+}
+
+/// Every nation; the seats in order, reversed, with fathers seated twice and with fathers
+/// past the last; no new father, as -1 and as -2, and the fathers of the first, the middle
+/// and the last seat as the new one; the nation having no father, every father, every other
+/// one and only the new one; the wait ended after one task and after two.
+///
+/// Left out: a nation past the European powers, whose notes the original would read and
+/// change past the nations' records.
+fn fathers_cases() -> Vec<FathersCase> {
+    const STEP: u32 = 0x9e37_79b9;
+    let in_order: [u8; FATHER_COUNT] = std::array::from_fn(|seat| seat as u8);
+    let reversed: [u8; FATHER_COUNT] = std::array::from_fn(|seat| (FATHER_COUNT - 1 - seat) as u8);
+    let seated_twice: [u8; FATHER_COUNT] = std::array::from_fn(|seat| (seat % 13) as u8);
+    let some_past_the_last: [u8; FATHER_COUNT] = std::array::from_fn(|seat| {
+        if seat % 5 == 4 {
+            (FATHER_COUNT + seat / 5) as u8
+        } else {
+            seat as u8
+        }
+    });
+
+    let mut cases = Vec::new();
+    let mut case_number: u32 = 0;
+    for nation in 0..4i16 {
+        for seated in [in_order, reversed, seated_twice, some_past_the_last] {
+            let fathers_seated = [seated[0], seated[12], seated[24]].map(i16::from);
+            for new_father in [-1, -2].into_iter().chain(fathers_seated) {
+                let own_note = if new_father >= 0 {
+                    1u32 << new_father
+                } else {
+                    0
+                };
+                for fathers_noted in [0, u32::MAX, 0x5555_5555, own_note] {
+                    case_number += 1;
+                    cases.push(FathersCase {
+                        nation,
+                        new_father,
+                        fathers_noted: fathers_noted.to_le_bytes(),
+                        seated,
+                        answer: 1 + case_number % 2,
+                        random: case_number.wrapping_mul(STEP),
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn show_fathers_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in fathers_cases() {
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        let mut system = case.system();
+        show_fathers(
+            &mut game,
+            &mut system,
+            &Controls::default(),
+            case.nation,
+            case.new_father,
+        );
+        ported_results.extend(
+            &game.nations[case.nation as usize].0[NATION_FATHER_BITS_OFFSET..][..FATHER_NOTE_BYTES],
+        );
+        ported_results.extend(game.random.state.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("show_fathers", &oracle_input, &ported_results);
+}
+
+/// The cases of show_fathers, the nation's being the one the report is about; the case's new
+/// father is not read.
+#[test]
+fn show_floor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in fathers_cases() {
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        game.congress_nation = case.nation;
+        let mut system = case.system();
+        show_floor(&mut game, &mut system, &Controls::default());
+        ported_results.extend(
+            &game.nations[case.nation as usize].0[NATION_FATHER_BITS_OFFSET..][..FATHER_NOTE_BYTES],
+        );
+        ported_results.extend(game.random.state.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("ShowFloor", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "show_fathers has no seat to bring father 25 into")]
+fn show_fathers_refuses_a_new_father_with_no_seat() {
+    let case = FathersCase {
+        nation: 0,
+        new_father: 25,
+        fathers_noted: [0; FATHER_NOTE_BYTES],
+        seated: std::array::from_fn(|seat| seat as u8),
+        answer: 1,
+        random: 0,
+    };
+    let mut game = case.game();
+    show_fathers(&mut game, &mut case.system(), &Controls::default(), 0, 25);
 }
 
 /// A case of wipe_rows and DoFizzle, as `oracle/groups/window_system.c` reads it.

@@ -114,9 +114,6 @@ const HALL_OF_FAME_FILE: &[u8] = b"HALLFAME.DAT";
 const FILE_OPENED: i8 = 1;
 const FILE_NOT_MADE: i8 = 0;
 
-/// Where the port keeps the hall of fame's window object, which the original keeps on its
-/// stack: a segment far above those of the original's own data.
-pub const HALL_OF_FAME_WINDOW: WindowRef = WindowRef(0x8200_0000);
 /// Where the original keeps [`crate::window_marks::fame_on_lmouse_down`].
 pub const FAME_ON_LMOUSE_DOWN: Handler = Handler(0x1050_780d);
 
@@ -269,7 +266,7 @@ fn open_window(
     game_win_init(
         host,
         window,
-        HALL_OF_FAME_WINDOW,
+        WindowRef::ON_THE_STACK,
         &WINDOW_LOOK,
         GAME_PALETTE_AT,
         &colors,
@@ -513,7 +510,7 @@ fn wait_for_a_click(
     win_show_and_focus_1050_911f(host, controls, &window.screen, &window.dialog);
     set_on_lbutton_down_1050_8eb9(&mut window.table, FAME_ON_LMOUSE_DOWN);
     copy_all_to_screen_1050_843b(host, &window.port, &window.screen);
-    event_win_modal(game, host, window, dialog_part_of(HALL_OF_FAME_WINDOW));
+    event_win_modal(game, host, window, dialog_part_of(WindowRef::ON_THE_STACK));
     mshide_window_of_1050_8cd8(host, &window.screen);
     win_release_1050_9148(host, &mut window.port, &mut window.screen);
 }

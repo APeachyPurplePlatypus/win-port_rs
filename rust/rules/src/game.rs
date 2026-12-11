@@ -14,6 +14,7 @@ use crate::colony_facts::{
 use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::colony_rows::SLOT_KINDS;
 use crate::combat_strength::CombatSides;
+use crate::congress_hall::FatherSeats;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
 use crate::data_words::{DataTables, DataWords};
@@ -294,6 +295,8 @@ pub struct Game {
     pub misc_words: MiscWords,
     /// The words of the founding fathers' screens.
     pub founding_words: [i16; FOUNDING_WORD_COUNT],
+    /// The nation the report on the Continental Congress is about.
+    pub congress_nation: i16,
     /// The name of each European power's country.
     pub nation_names: [i16; EUROPEAN_NATION_COUNT as usize],
     /// The words for what stands on a square.
@@ -302,6 +305,7 @@ pub struct Game {
     pub buildings: BuildingTable,
     pub specialties: SpecialtyTable,
     pub fathers: FatherTable,
+    pub father_seats: FatherSeats,
     pub strategies: StrategyTable,
     /// How the computer judges each European power to stand on each body of land.
     pub region_states: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
@@ -607,12 +611,14 @@ impl Game {
             nation_adjectives: [0; EUROPEAN_NATION_COUNT as usize],
             misc_words: [0; MISC_WORD_COUNT],
             founding_words: [0; FOUNDING_WORD_COUNT],
+            congress_nation: 0,
             nation_names: [0; EUROPEAN_NATION_COUNT as usize],
             feature_words: [0; FEATURE_WORD_COUNT],
             goods_trade: [GoodsTrade::BLANK; GOODS_KIND_COUNT],
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],
             fathers: [Father::BLANK; FATHER_COUNT],
+            father_seats: FatherSeats::BLANK,
             strategies: [Plan::BLANK; STRATEGY_COUNT],
             region_states: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
             plans: [Plan::BLANK; PLAN_COUNT],

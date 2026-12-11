@@ -26,10 +26,6 @@ use crate::window_system::{
 };
 use crate::woodcut::{woodcut_get, woodcut_set};
 
-/// Where the port keeps the woodcut's window object, which the original keeps on its stack:
-/// a segment far above those of the original's own data.
-pub const WOODCUT_WINDOW: WindowRef = WindowRef(0x8200_0000);
-
 const WOODCUT_TEXT: &[u8] = b"WOODCUT";
 /// The bytes the original copies a caption into, its ending zero byte among them.
 const CAPTION_BYTES: usize = 0x50;
@@ -205,7 +201,7 @@ pub fn woodcut_show(
     let (bar_middle_width, middle_pieces) =
         middle_pieces_covering(caption_width, piece_widths[MIDDLE_PIECE]);
     load_picture(host, &mut picture_port, &FRAME_PICTURE);
-    super_win_init(game, host, &mut window, WOODCUT_WINDOW);
+    super_win_init(game, host, &mut window, WindowRef::ON_THE_STACK);
     load_picture(host, &mut window.window.port, &BACKGROUND_PICTURE);
     let bar = Bar {
         width: bar_middle_width

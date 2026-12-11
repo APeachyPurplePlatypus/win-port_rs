@@ -1959,14 +1959,21 @@ __attribute__((weak)) int GRPort_Init(GRPort *port, void *area)
     return (i16)given.system_answer;
 }
 
+/* A runner may have the ports the system makes over a width and a height given these rows. */
+#define SIZED_PORT_ROWS ((void *)0x10603700)
+static int sized_ports_get_rows;
+
 /* The system makes a drawing port anew over a width and a height: noted with the surface
- * the port has, and answered with the case's one answer. The port is left as it is. */
+ * the port has, and answered with the case's one answer. The port is left as it is, but for
+ * its rows where the runner asks for them. */
 __attribute__((weak)) int GRPort_Init_wh(void *port, int width, int height)
 {
     struct noted_call *note = note_call(INIT_PORT_SIZED, ((GRPort *)port)->win);
 
     note->numbers[0] = width;
     note->numbers[1] = height;
+    if (sized_ports_get_rows)
+        ((GRPort *)port)->rows = SIZED_PORT_ROWS;
     return (i16)given.system_answer;
 }
 
@@ -6998,6 +7005,9 @@ __attribute__((weak)) void Sprite_Init_wh(Sprite *sprite, int width, int height,
 
 /* A runner may give the pictures loaded a width, as the right of their area. */
 static int (*picture_width_of)(int resource);
+/* A runner that gives them a width may also give them a height; their bounds are then as wide
+ * and as high, from the resource at their left edge. */
+static int (*picture_height_of)(int resource);
 
 /* A picture loaded from the program's resources: noted, and marked with its resource as a
  * picture is numbered by the left edge of its bounds. It has no memory of its own, so its
@@ -7008,6 +7018,10 @@ __attribute__((weak)) void Sprite_Init(Sprite *sprite, int resource)
     sprite->bounds.left = resource;
     if (picture_width_of)
         sprite->area.right = picture_width_of(resource);
+    if (picture_height_of) {
+        sprite->bounds.right = resource + picture_width_of(resource);
+        sprite->bounds.bottom = picture_height_of(resource);
+    }
     note_call(INIT_SPRITE, 0)->numbers[0] = resource;
 }
 
@@ -9689,6 +9703,93 @@ static void run_woodcut_cases(void)
     adopting_a_stack_super_window = 0;
     adopted_super_window = 0;
 }
+/* show_fathers, ShowFloor
+ * The window object the routine keeps on its stack is adopted, and the modal wait ends after
+ * as many tasks as the system answers, as for woodcut_show. A portrait is as wide and as high
+ * as father_portrait_width and father_portrait_height give for its picture; the seat numbered
+ * i is at (24 * i, 40 + 12 * i). A port the system makes over a width and a height is given
+ * the rows SIZED_PORT_ROWS.
+ * case:   the nation and the new father (16-bit each), the nation's notes of its fathers
+ *         (four bytes), the father in each seat (25 bytes), what the system answers and the
+ *         game's random numbers (32-bit each)
+ * answer: the nation's notes of its fathers afterwards (four bytes), the game's random
+ *         numbers after (32-bit), how many calls were made on the system (one byte) and the
+ *         calls */
+#define FATHER_SEATS 25
+#define FATHER_NOTE_BYTES 4
+
+extern void show_fathers(int nation, int father);
+extern void ShowFloor(void);
+extern int g_congress_nation;
+
+/* ShowFloor shows the hall of the nation the report is about, which is the case's nation; the
+ * case's new father is not read. */
+static void show_floor_of_the_nation(int nation, int unread_father)
+{
+    (void)unread_father;
+    g_congress_nation = nation;
+    ShowFloor();
+}
+
+static int father_portrait_width(int resource) { return 20 + resource % 7; }
+static int father_portrait_height(int resource) { return 30 + resource % 5; }
+
+static void run_congress_cases(void (*show)(int nation, int father))
+{
+    struct {
+        i16 nation;
+        i16 father;
+        unsigned char fathers_noted[FATHER_NOTE_BYTES];
+        unsigned char seated[FATHER_SEATS];
+        u32 answer;
+        u32 random;
+    } __attribute__((packed)) fathers_given;
+    int seat;
+
+    adopting_a_stack_super_window = 1;
+    do_task_listener = end_the_super_window_after_the_tasks_asked;
+    picture_width_of = father_portrait_width;
+    picture_height_of = father_portrait_height;
+    copy_to_port_listener = note_copy_to_port;
+    sized_ports_get_rows = 1;
+    for (seat = 0; seat < FATHER_SEATS; seat++) {
+        g_father_x[seat] = 24 * seat;
+        g_father_y[seat] = 40 + 12 * seat;
+    }
+    while (read_exactly(&fathers_given, sizeof fathers_given)) {
+        adopted_super_window = 0;
+        tasks_handled = 0;
+        g_modal_win = 0;
+        g_modal_done = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = fathers_given.answer;
+        given.desktop[2] = 640;
+        given.desktop[3] = 480;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        generator_state = fathers_given.random;
+        __builtin_memcpy(g_nations[fathers_given.nation].father_bits, fathers_given.fathers_noted,
+                         FATHER_NOTE_BYTES);
+        __builtin_memcpy(g_father_order, fathers_given.seated, FATHER_SEATS);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        show(fathers_given.nation, fathers_given.father);
+        write_exactly(g_nations[fathers_given.nation].father_bits, FATHER_NOTE_BYTES);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    sized_ports_get_rows = 0;
+    copy_to_port_listener = 0;
+    picture_height_of = 0;
+    picture_width_of = 0;
+    do_task_listener = 0;
+    adopting_a_stack_super_window = 0;
+    adopted_super_window = 0;
+}
+static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
+static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
+
 static void run_ShowHallOfFame_cases(void) { run_fame_cases(show_fame_with_no_entry); }
 static void run_hall_of_fame_with_entry_cases(void) { run_fame_cases(show_fame_with_entry); }
 
@@ -11289,6 +11390,8 @@ const struct oracle_runner window_system_runners[] = {
     { "preload_pictures", run_preload_pictures_over_the_case_cases },
     { "woodcut_show", run_woodcut_show_cases },
     { "woodcut", run_woodcut_cases },
+    { "show_fathers", run_show_fathers_cases },
+    { "ShowFloor", run_ShowFloor_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },

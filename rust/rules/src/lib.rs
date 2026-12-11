@@ -33,6 +33,7 @@ pub mod colony_rows;
 pub mod colony_yield;
 pub mod color_tables;
 pub mod combat_strength;
+pub mod congress_hall;
 pub mod construction;
 pub mod construction_menu;
 pub mod control;
