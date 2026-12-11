@@ -4,7 +4,10 @@
 use crate::child_window::OwnMessage;
 use crate::control::{Button, Control, ImageButton};
 use crate::control_chain::Controls;
-use crate::control_copies::{sbutton_ctor_1030_edda, sbutton_dtor_1030_ee2d};
+use crate::control_copies::{
+    sbutton_ctor_1030_edda, sbutton_ctor_1048_ea17, sbutton_dtor_1030_ee2d, sbutton_dtor_1048_eaee,
+    simage_button_ctor_1048_e9a9, simage_button_dtor_1048_ea6a,
+};
 use crate::control_making::{
     sbutton_ctor_1008_e799, simage_button_ctor_1008_e6e9, sregion_ctor_1008_e757,
 };
@@ -462,4 +465,79 @@ pub fn colony_win_dtor(
     host.dispose_port(&mut window.background);
     sregion_dtor_1008_ea2c(host, controls, dialog, addresses.region);
     col_child_dtor_1008_e972(host, controls, &mut window.child, addresses.minimize);
+}
+
+/// The parts of the music panel's object: a child window's, its image buttons that pause,
+/// play, step the track up and down, and stop, a push button it never sets up, and its
+/// image button that closes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MusicPanelParts {
+    pub child: ChildWindowParts,
+    pub pause_button: ImageButton,
+    pub play_button: ImageButton,
+    pub track_up_button: ImageButton,
+    pub track_down_button: ImageButton,
+    pub stop_button: ImageButton,
+    pub spare_button: Button,
+    pub close_button: ImageButton,
+}
+
+/// One of each control of the music panel's object, in the order the object holds them:
+/// the controls themselves while they are made, where they are while they are let go of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MusicPanelControls<Each> {
+    pub minimize: Each,
+    pub pause: Each,
+    pub play: Each,
+    pub track_up: Each,
+    pub track_down: Each,
+    pub stop: Each,
+    pub spare: Each,
+    pub close: Each,
+}
+
+/// The original's `CDControlWin_ctor`: a child window object for the music panel, its
+/// controls made in the order the object holds them through module 1048's copies.
+pub fn cdcontrol_win_ctor(
+    window: &mut MusicPanelParts,
+    controls: &mut MusicPanelControls<Control>,
+) {
+    col_child_ctor_1048_e93b(&mut window.child, &mut controls.minimize);
+    simage_button_ctor_1048_e9a9(&mut controls.pause, &mut window.pause_button);
+    simage_button_ctor_1048_e9a9(&mut controls.play, &mut window.play_button);
+    simage_button_ctor_1048_e9a9(&mut controls.track_up, &mut window.track_up_button);
+    simage_button_ctor_1048_e9a9(&mut controls.track_down, &mut window.track_down_button);
+    simage_button_ctor_1048_e9a9(&mut controls.stop, &mut window.stop_button);
+    sbutton_ctor_1048_ea17(&mut controls.spare, &mut window.spare_button);
+    simage_button_ctor_1048_e9a9(&mut controls.close, &mut window.close_button);
+}
+
+/// The original's `CDControlWin_dtor`: lets go of the music panel's controls in the
+/// opposite order to their making, then of the child window, through module 1048's copies.
+pub fn cdcontrol_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut MusicPanelParts,
+    addresses: &MusicPanelControls<FarPointer>,
+) {
+    let dialog = &mut window.child.window.dialog;
+    simage_button_dtor_1048_ea6a(
+        host,
+        controls,
+        dialog,
+        addresses.close,
+        &mut window.close_button,
+    );
+    sbutton_dtor_1048_eaee(host, controls, dialog, addresses.spare);
+    let transport_buttons_last_first = [
+        (addresses.stop, &mut window.stop_button),
+        (addresses.track_down, &mut window.track_down_button),
+        (addresses.track_up, &mut window.track_up_button),
+        (addresses.play, &mut window.play_button),
+        (addresses.pause, &mut window.pause_button),
+    ];
+    for (address, button) in transport_buttons_last_first {
+        simage_button_dtor_1048_ea6a(host, controls, dialog, address, button);
+    }
+    col_child_dtor_1048_eb4a(host, controls, &mut window.child, addresses.minimize);
 }

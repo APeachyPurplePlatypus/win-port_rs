@@ -1497,6 +1497,46 @@ fn end_colony_window(system: &mut NotingSystem, objects: &mut Objects, given: &G
     first_control_among(window.child.window.dialog.first_control, &order)
 }
 
+/// Where the music panel's controls are, in the order the object holds them.
+const MUSIC_PANEL_CONTROLS: MusicPanelControls<FarPointer> = MusicPanelControls {
+    minimize: FarPointer(MINIMIZE_BUTTON_ADDRESS),
+    pause: FarPointer(0x1060_4100),
+    play: FarPointer(0x1060_4200),
+    track_up: FarPointer(0x1060_4300),
+    track_down: FarPointer(0x1060_4400),
+    stop: FarPointer(0x1060_4500),
+    spare: FarPointer(0x1060_4600),
+    close: FarPointer(0x1060_4700),
+};
+
+fn end_music_panel(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let addresses = MUSIC_PANEL_CONTROLS;
+    let order = [
+        addresses.minimize,
+        addresses.pause,
+        addresses.play,
+        addresses.track_up,
+        addresses.track_down,
+        addresses.stop,
+        addresses.spare,
+        addresses.close,
+    ];
+    let (child, mut controls) = child_window_with_controls_to_end(objects, given, &order);
+    let mut window = MusicPanelParts {
+        child,
+        pause_button: image_button_to_end(),
+        play_button: image_button_to_end(),
+        track_up_button: image_button_to_end(),
+        track_down_button: image_button_to_end(),
+        stop_button: image_button_to_end(),
+        spare_button: Button::default(),
+        close_button: image_button_to_end(),
+    };
+    cdcontrol_win_dtor(system, &mut controls, &mut window, &addresses);
+    keep_game_window(objects, &window.child.window);
+    first_control_among(window.child.window.dialog.first_control, &order)
+}
+
 /// Where the buttons that accept and cancel a choice are.
 const ACCEPT_BUTTON_ADDRESS: u32 = 0x1030_4000;
 const CANCEL_BUTTON_ADDRESS: u32 = 0x1030_4022;
@@ -9608,7 +9648,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 278] = [
+const THUNKS: [(&str, Thunk); 279] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9993,6 +10033,7 @@ const THUNKS: [(&str, Thunk); 278] = [
     }),
     ("EuropeWin_dtor", end_europe_window),
     ("ColonyWin_dtor", end_colony_window),
+    ("CDControlWin_dtor", end_music_panel),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {
@@ -14963,6 +15004,60 @@ fn colony_win_ctor_matches_the_original() {
         ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
     }
     assert_matches_original("ColonyWin_ctor", &oracle_input, &ported_results);
+}
+
+/// Every byte of the object the same before, as for a child window object.
+#[test]
+fn cdcontrol_win_ctor_matches_the_original() {
+    // The two bytes after the push button, which the making leaves alone.
+    const SPARE_BYTES: usize = 2;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (child, minimize) = child_window_of_all_bytes(byte);
+        let filled = filled_control(byte);
+        let mut controls = MusicPanelControls {
+            minimize,
+            pause: filled,
+            play: filled,
+            track_up: filled,
+            track_down: filled,
+            stop: filled,
+            spare: filled,
+            close: filled,
+        };
+        let mut window = MusicPanelParts {
+            child,
+            pause_button: filled_image_button(byte),
+            play_button: filled_image_button(byte),
+            track_up_button: filled_image_button(byte),
+            track_down_button: filled_image_button(byte),
+            stop_button: filled_image_button(byte),
+            spare_button: filled_button(byte),
+            close_button: filled_image_button(byte),
+        };
+        cdcontrol_win_ctor(&mut window, &mut controls);
+        ported_results.extend(child_window_bytes(&window.child, &controls.minimize, byte));
+        for (control, button) in [
+            (&controls.pause, &window.pause_button),
+            (&controls.play, &window.play_button),
+            (&controls.track_up, &window.track_up_button),
+            (&controls.track_down, &window.track_down_button),
+            (&controls.stop, &window.stop_button),
+        ] {
+            ported_results.extend(image_button_bytes(control, button, byte));
+        }
+        ported_results.extend(button_bytes(&controls.spare, &window.spare_button));
+        ported_results.extend([byte; SPARE_BYTES]);
+        ported_results.extend(image_button_bytes(
+            &controls.close,
+            &window.close_button,
+            byte,
+        ));
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("CDControlWin_ctor", &oracle_input, &ported_results);
 }
 
 /// Every byte of the object the same before, as for a child window object.

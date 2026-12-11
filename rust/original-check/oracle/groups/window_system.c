@@ -7319,6 +7319,70 @@ static void run_ColonyWin_dtor_cases(void)
     }
 }
 
+/* CDControlWin_ctor: as ColChild_ctor_1008_e67b, for the music panel. The answer adds,
+ * before the count of other bytes changed, its five image buttons, its push button as the
+ * class holds it, the two bytes after that, and its last image button, each picture
+ * without the pointer to its class's routines.
+ *
+ * CDControlWin_dtor: as EuropeWin_dtor, for the music panel, whose controls in the order
+ * the object holds them are the button that makes it small, the five image buttons, the
+ * push button and the last image button. */
+#define MUSIC_PANEL_BYTES 0xa5e
+#define MUSIC_PANEL_BUTTONS 0x77a
+#define MUSIC_PANEL_FLAGS 0xa56
+#define MUSIC_PANEL_TRANSPORT_BUTTONS 5
+#define MUSIC_PANEL_CONTROLS 8
+#define MUSIC_PANEL_SPARE_BYTES 2
+static unsigned char music_panel_object[MUSIC_PANEL_BYTES] __attribute__((aligned(4)));
+extern void make_music_panel(void *window) __asm__("_ZN12CDControlWinC1Ev");
+extern void unmake_music_panel(void *window) __asm__("_ZN12CDControlWinD1Ev");
+
+static void write_music_panel_parts(const void *buttons, int count)
+{
+    const SImageButton *transport_buttons = (const SImageButton *)buttons;
+    const SButton *spare_button =
+        (const SButton *)(transport_buttons + MUSIC_PANEL_TRANSPORT_BUTTONS);
+    const char *spare_bytes = (const char *)(spare_button + 1);
+    int number;
+
+    (void)count;
+    for (number = 0; number < MUSIC_PANEL_TRANSPORT_BUTTONS; number++)
+        write_image_button(&transport_buttons[number]);
+    write_exactly(spare_button, sizeof *spare_button);
+    write_exactly(spare_bytes, MUSIC_PANEL_SPARE_BYTES);
+    write_image_button((const SImageButton *)(spare_bytes + MUSIC_PANEL_SPARE_BYTES));
+}
+
+CHILD_WINDOW_MAKING_RUNNER(CDControlWin_ctor, music_panel_object, make_music_panel,
+                           MUSIC_PANEL_BUTTONS, MUSIC_PANEL_FLAGS - MUSIC_PANEL_BUTTONS,
+                           write_music_panel_parts)
+
+static void run_CDControlWin_dtor_cases(void)
+{
+    ColChild *child = (ColChild *)music_panel_object;
+    SImageButton *transport_buttons = (SImageButton *)(music_panel_object + MUSIC_PANEL_BUTTONS);
+    SButton *spare_button = (SButton *)(transport_buttons + MUSIC_PANEL_TRANSPORT_BUTTONS);
+    SImageButton *close_button =
+        (SImageButton *)((char *)(spare_button + 1) + MUSIC_PANEL_SPARE_BYTES);
+    DlgControl *controls[MUSIC_PANEL_CONTROLS];
+    int number;
+
+    controls[0] = (DlgControl *)child->btn;
+    for (number = 0; number < MUSIC_PANEL_TRANSPORT_BUTTONS; number++)
+        controls[1 + number] = (DlgControl *)&transport_buttons[number];
+    controls[6] = (DlgControl *)spare_button;
+    controls[7] = (DlgControl *)close_button;
+    while (read_system_case()) {
+        set_child_window_to_end(child, sizeof music_panel_object);
+        link_controls_to_end(controls, MUSIC_PANEL_CONTROLS);
+        for (number = 0; number < MUSIC_PANEL_TRANSPORT_BUTTONS; number++)
+            give_image_button_picture_surfaces(&transport_buttons[number]);
+        give_image_button_picture_surfaces(close_button);
+        unmake_music_panel(music_panel_object);
+        write_first_control_ended(child, controls, MUSIC_PANEL_CONTROLS);
+    }
+}
+
 /* SetDifficulty_ctor, SetNations_ctor, Customize_ctor: making a window object that asks
  * the player to choose before a game, every byte of which held the same byte before.
  * case:   that byte
@@ -7942,6 +8006,8 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_dtor", run_EuropeWin_dtor_cases },
     { "ColonyWin_ctor", run_ColonyWin_ctor_cases },
     { "ColonyWin_dtor", run_ColonyWin_dtor_cases },
+    { "CDControlWin_ctor", run_CDControlWin_ctor_cases },
+    { "CDControlWin_dtor", run_CDControlWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
     { "SetDifficulty_ctor", run_SetDifficulty_ctor_cases },
     { "SetDifficulty_dtor", run_SetDifficulty_dtor_cases },
