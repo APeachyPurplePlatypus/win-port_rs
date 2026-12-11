@@ -153,6 +153,7 @@ pub mod popup_clicks;
 pub mod popup_king;
 pub mod popup_labels;
 pub mod popup_lists;
+pub mod popup_making;
 pub mod popup_portrait;
 pub mod port;
 pub mod port_making;

@@ -11825,6 +11825,73 @@ struct popup_clear_case {
 
 static void write_set(const void *pointer) { write_i16(pointer != 0); }
 
+/* Every field Popup_clear sets, as 16-bit numbers, a pointer as whether it is set; then the
+ * fields it leaves and the row height it sizes for the font. */
+static void write_cleared_popup(void)
+{
+    write_set(popup.win);
+    write_i16(popup.framed);
+    write_i16(popup.font == &font);
+    write_i16(popup.n_lines);
+    write_i16(popup.n_edits);
+    write_i16(popup.n_items);
+    write_i16(popup.n_sprites);
+    write_i16(popup.n_buttons);
+    write_i16(popup.n_extra);
+    write_i16(popup.flags);
+    write_i16(popup.pos_x);
+    write_i16(popup.pos_y);
+    write_i16(popup.org_x);
+    write_i16(popup.org_y);
+    write_i16(popup.box_w);
+    write_i16(popup.box_h);
+    write_i16(popup.win_x);
+    write_i16(popup.win_y);
+    write_i16(popup.win_w);
+    write_i16(popup.win_h);
+    write_i16(popup.box_x);
+    write_i16(popup.box_y);
+    write_i16(popup.req_x);
+    write_i16(popup.req_y);
+    write_i16(popup.min_height);
+    write_i16(popup.label_w);
+    write_i16(popup.text_color);
+    write_i16(popup.hilite_color);
+    write_i16(popup.f94);
+    write_i16(popup.item_w);
+    write_i16(popup.width);
+    write_i16(popup.sprite_w);
+    write_i16(popup.edit_w);
+    write_set(popup.sel_item);
+    write_set(popup.first_sprite);
+    write_set(popup.items);
+    write_set(popup.last_item);
+    write_set(popup.lines);
+    write_set(popup.sprites);
+    write_set(popup.edit_items);
+    write_i16(popup.pad_y);
+    write_i16(popup.pad_x);
+    write_i16(popup.gap_y);
+    write_i16(popup.gap_x);
+    write_i16(popup.item_margin);
+    write_i16(popup.cols);
+    write_set(popup.title);
+    write_set(popup.radios);
+    write_set(popup.edit_boxes);
+    write_set(popup.regions);
+    write_set((void *)popup.draw_sprite);
+    write_set((void *)popup.on_click);
+    write_i16(popup.result);
+    write_i16(popup.extra_button);
+    write_set(popup.cur_sprite);
+    write_i16(popup.list_w);
+    write_i16(popup.list_h);
+    write_i16(popup.list_rows);
+    write_i16(popup.text_x);
+    write_i16(popup.text_y);
+    write_i16(popup.row_h);
+}
+
 static void run_Popup_clear_cases(void)
 {
     struct popup_clear_case clearing;
@@ -11842,68 +11909,70 @@ static void run_Popup_clear_cases(void)
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         Popup_clear(&popup);
-        write_set(popup.win);
-        write_i16(popup.framed);
-        write_i16(popup.font == &font);
-        write_i16(popup.n_lines);
-        write_i16(popup.n_edits);
-        write_i16(popup.n_items);
-        write_i16(popup.n_sprites);
-        write_i16(popup.n_buttons);
-        write_i16(popup.n_extra);
-        write_i16(popup.flags);
-        write_i16(popup.pos_x);
-        write_i16(popup.pos_y);
-        write_i16(popup.org_x);
-        write_i16(popup.org_y);
-        write_i16(popup.box_w);
-        write_i16(popup.box_h);
-        write_i16(popup.win_x);
-        write_i16(popup.win_y);
-        write_i16(popup.win_w);
-        write_i16(popup.win_h);
-        write_i16(popup.box_x);
-        write_i16(popup.box_y);
-        write_i16(popup.req_x);
-        write_i16(popup.req_y);
-        write_i16(popup.min_height);
-        write_i16(popup.label_w);
-        write_i16(popup.text_color);
-        write_i16(popup.hilite_color);
-        write_i16(popup.f94);
-        write_i16(popup.item_w);
-        write_i16(popup.width);
-        write_i16(popup.sprite_w);
-        write_i16(popup.edit_w);
-        write_set(popup.sel_item);
-        write_set(popup.first_sprite);
-        write_set(popup.items);
-        write_set(popup.last_item);
-        write_set(popup.lines);
-        write_set(popup.sprites);
-        write_set(popup.edit_items);
-        write_i16(popup.pad_y);
-        write_i16(popup.pad_x);
-        write_i16(popup.gap_y);
-        write_i16(popup.gap_x);
-        write_i16(popup.item_margin);
-        write_i16(popup.cols);
-        write_set(popup.title);
-        write_set(popup.radios);
-        write_set(popup.edit_boxes);
-        write_set(popup.regions);
-        write_set((void *)popup.draw_sprite);
-        write_set((void *)popup.on_click);
-        write_i16(popup.result);
-        write_i16(popup.extra_button);
-        write_set(popup.cur_sprite);
-        write_i16(popup.list_w);
-        write_i16(popup.list_h);
-        write_i16(popup.list_rows);
-        write_i16(popup.text_x);
-        write_i16(popup.text_y);
-        write_i16(popup.row_h);
+        write_cleared_popup();
         write_exactly(&calls_made, 1);
+    }
+}
+
+/* Popup_ctor, called through its C++ name
+ * case:   the size of the popup's block (16-bit); the popup font's handle and height
+ *         (16-bit each); the line height the system answers (32-bit); the popup text,
+ *         highlight, third and fourth colours (one byte each)
+ * answer: the cleared popup as Popup_clear's runner writes it; the block's kind, whether it
+ *         owns its handle, has one and is locked (one byte each), what is handed out, its
+ *         size and what is left (16-bit each); the saved port's bytes after its class
+ *         pointer; the portrait's and the tile's bounds and areas; how many calls on the
+ *         system were made (one byte) and the calls. The popup starts with every byte
+ *         POPUP_BEFORE_CLEARING.
+ * Left out: the pictures' hot spots, scales, keys, handles and bits, which the port's
+ *         pictures do not hold. */
+extern void make_popup(Popup *popup, int size) __asm__("_ZN5PopupC1Ei");
+
+struct popup_ctor_case {
+    u16 size;
+    struct popup_clear_case clearing;
+} __attribute__((packed));
+
+static void write_picture_areas(const Sprite *picture)
+{
+    write_exactly(&picture->bounds, sizeof picture->bounds);
+    write_exactly(&picture->area, sizeof picture->area);
+}
+
+static void run_Popup_ctor_cases(void)
+{
+    struct popup_ctor_case making;
+    unsigned char arena[4];
+
+    while (read_exactly(&making, sizeof making)) {
+        __builtin_memset(&popup, POPUP_BEFORE_CLEARING, sizeof popup);
+        font.hfont = making.clearing.font_handle;
+        font.height = making.clearing.font_height;
+        g_popup_font = &font;
+        given.system_answer = making.clearing.line_height;
+        g_popup_text_color = making.clearing.colours[0];
+        g_popup_hilite_color = making.clearing.colours[1];
+        g_popup_m2 = making.clearing.colours[2];
+        g_popup_m3 = making.clearing.colours[3];
+        made_ports_get_rows = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        make_popup(&popup, making.size);
+        write_cleared_popup();
+        arena[0] = popup.arena.kind;
+        arena[1] = (unsigned char)popup.arena.owns_handle;
+        arena[2] = popup.arena.handle != 0;
+        arena[3] = popup.arena.ptr != 0;
+        write_exactly(arena, sizeof arena);
+        write_i16(popup.arena.used);
+        write_i16(popup.arena.size);
+        write_i16(popup.arena.avail);
+        write_exactly((char *)&popup.port + sizeof popup.port.vptr,
+            sizeof popup.port - sizeof popup.port.vptr);
+        write_picture_areas(&popup.portrait);
+        write_picture_areas(&popup.tile);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
     }
 }
 
@@ -12611,6 +12680,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
     { "Popup_set_font", run_Popup_set_font_cases },
     { "Popup_clear", run_Popup_clear_cases },
+    { "Popup_ctor", run_Popup_ctor_cases },
     { "ColonyWin_build_list_add", run_ColonyWin_build_list_add_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },

@@ -175,6 +175,7 @@ use colonization_rules::popup_lists::{
     ITEM_ID, ITEM_NEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT,
     PICTURE_PREVIOUS,
 };
+use colonization_rules::popup_making::popup_ctor;
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
@@ -257,7 +258,7 @@ use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
     filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
 };
-use original_check::drawing_ports::{filled_port, port_bytes};
+use original_check::drawing_ports::{area_bytes, filled_port, port_bytes};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// Matches `oracle/groups/window_system.c`.
@@ -14203,6 +14204,99 @@ fn popup_clear_matches_the_original() {
         }
     }
     assert_matches_original("Popup_clear", &oracle_input, &ported_results);
+}
+
+/// What the oracle's runner writes of a popup's block: its kind, whether it owns its block,
+/// has one and is locked, then what is handed out, its size and what is left.
+fn popup_arena_bytes(arena: &Heap) -> Vec<u8> {
+    let mut bytes = vec![
+        arena.kind,
+        u8::from(arena.owns_memory),
+        u8::from(arena.memory.is_some()),
+        u8::from(arena.is_locked),
+    ];
+    for count in [arena.used, arena.size, arena.avail] {
+        bytes.extend(count.to_le_bytes());
+    }
+    bytes
+}
+
+fn picture_area_bytes(picture: &Sprite) -> Vec<u8> {
+    let mut bytes = area_bytes(&picture.bounds);
+    bytes.extend(area_bytes(&picture.area));
+    bytes
+}
+
+/// Blocks of no size, one byte, the sizes the game asks for and the most 16 bits hold;
+/// each with fonts of two handles and heights, line heights below and past an item's
+/// width, and two sets of colours.
+///
+/// Left out, as the runner says: what the original's pictures hold that the port's do not.
+#[test]
+fn popup_ctor_matches_the_original() {
+    const SIZES: [u16; 5] = [0, 1, 0x100, 0x800, 0xffff];
+    const FONTS: [Font; 2] = [
+        Font {
+            handle: 0x123,
+            height: 14,
+        },
+        Font {
+            handle: -1,
+            height: 0,
+        },
+    ];
+    const LINE_HEIGHTS: [u32; 2] = [12, 33];
+    const COLOURS: [[u8; 4]; 2] = [[0x4b, 0x80, 0xff, 7], [0xff, 1, 0x7f, 0x80]];
+    let filled_picture = {
+        let word = POPUP_BEFORE_CLEARING;
+        let area = Rect {
+            left: word,
+            top: word,
+            right: word,
+            bottom: word,
+        };
+        Sprite { bounds: area, area }
+    };
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for size in SIZES {
+        for font in FONTS {
+            for line_height in LINE_HEIGHTS {
+                for colours in COLOURS {
+                    oracle_input.extend(size.to_le_bytes());
+                    oracle_input.extend(font.handle.to_le_bytes());
+                    oracle_input.extend(font.height.to_le_bytes());
+                    oracle_input.extend(line_height.to_le_bytes());
+                    oracle_input.extend(colours);
+
+                    let [text, highlight, third, fourth] = colours;
+                    let look = ControlLook {
+                        popup_text_color: text,
+                        popup_hilite_color: highlight,
+                        popup_third_setting: third,
+                        popup_fourth_setting: fourth,
+                        ..ControlLook::UNSET
+                    };
+                    let mut system = noting_system(line_height);
+                    let mut popup = Popup {
+                        saved: filled_port(POPUP_BEFORE_CLEARING as u8),
+                        portrait: filled_picture,
+                        tile: filled_picture,
+                        ..popup_before_clearing()
+                    };
+                    popup_ctor(&mut system, &mut popup, size, font, &look);
+                    ported_results.extend(cleared_popup_bytes(&popup, font));
+                    ported_results.extend(popup_arena_bytes(&popup.arena));
+                    ported_results.extend(port_bytes(&popup.saved));
+                    ported_results.extend(picture_area_bytes(&popup.portrait));
+                    ported_results.extend(picture_area_bytes(&popup.tile));
+                    extend_with_calls(&mut ported_results, &system);
+                }
+            }
+        }
+    }
+    assert_matches_original("Popup_ctor", &oracle_input, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: each table of the map's pictures numbered from

@@ -50,7 +50,7 @@ const WIDEST_LETTER: &[u8] = b"W";
 
 pub(crate) const HAS_LIST_FLAG: i16 = 0x1000;
 const ROOM_AROUND_LIST: i16 = 2;
-const POPUP_HEAP_KIND: i16 = 9;
+pub(crate) const POPUP_HEAP_KIND: i16 = 9;
 const END_OF_TEXT_BYTES: u16 = 1;
 
 /// The last record of a chain in a block, each record holding the place of the next
