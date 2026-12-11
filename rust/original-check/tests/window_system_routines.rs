@@ -58,7 +58,9 @@ use colonization_rules::event_table::{
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::FATHER_COUNT;
 use colonization_rules::files::DiskFile;
-use colonization_rules::game::{Game, GAME_HEADER_BYTES, SITE_COUNT, WOODCUTS_SEEN_OFFSET};
+use colonization_rules::game::{
+    Game, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
+};
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
@@ -90,6 +92,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
+use colonization_rules::map_marker::{draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
@@ -21472,4 +21475,66 @@ fn draw_palette_chart_matches_the_original() {
         system.calls.truncate(NOTED_CALLS);
         (NO_NUMBERS, Vec::new())
     });
+}
+
+/// Every combination of the marks, and marks past them, for the first, a middle and the
+/// last icon, at places at, after and before the frame's corner, at every zoom the player
+/// can choose and the smallest, on two windows with two colours drawn with.
+///
+/// Left out: icons past the game's, which draw_marker refuses.
+#[test]
+fn draw_marker_matches_the_original() {
+    const PLACES: [(i16, i16); 3] = [(0, 0), (0x30, 0x58), (-5, -1)];
+    const ZOOMS: [i16; 10] = [-8, -4, -3, -2, -1, 0, 1, 2, 3, 4];
+    let last_icon = ICON_SPRITE_COUNT as i16 - 1;
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for picture in [0, 0x41, last_icon] {
+            for marks in (0..0x10).chain([0x10, -1]) {
+                for (x, y) in PLACES {
+                    let zoom = cycled(&ZOOMS, cases.len());
+                    cases.push(DrawnCase {
+                        numbers: [picture, x, y, marks, zoom, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_as_the_original("draw_marker", &cases, |case, game, system| {
+        let [picture, x, y, marks, zoom, _] = case.numbers;
+        let map_window = MapWindow {
+            zoom,
+            ..MapWindow::default()
+        };
+        draw_marker(
+            game,
+            system,
+            &case.port(),
+            &case.frame(),
+            &map_window,
+            picture,
+            x,
+            y,
+            marks,
+        );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "draw_marker draws icon 132 of the 132 the game has")]
+fn draw_marker_refuses_an_icon_past_the_games() {
+    let case = DrawnCase::PLAIN;
+    draw_marker(
+        &case.game(),
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &MapWindow::default(),
+        ICON_SPRITE_COUNT as i16,
+        0,
+        0,
+        WITH_THE_PICTURE,
+    );
 }
