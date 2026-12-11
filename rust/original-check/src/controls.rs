@@ -1,6 +1,6 @@
 //! The bytes of the original's dialog controls, as the checks build and read them.
 
-use crate::drawing_ports::port_bytes;
+use crate::drawing_ports::{filled_port, port_bytes};
 use colonization_rules::control::{Button, Control, ImageButton};
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
@@ -69,6 +69,19 @@ pub fn button_bytes(control: &Control, button: &Button) -> Vec<u8> {
     bytes.extend(button.action.0.to_le_bytes());
     bytes.extend(button.color.to_le_bytes());
     bytes
+}
+
+/// An image button's own fields every byte of which is `byte`.
+pub fn filled_image_button(byte: u8) -> ImageButton {
+    let long = u32::from_le_bytes([byte; 4]);
+    ImageButton {
+        on_click: Handler(long),
+        on_right_click: Handler(long),
+        released_face: filled_port(byte),
+        pressed_face: filled_port(byte),
+        colors: FarPointer(long),
+        remakes_faces: true,
+    }
 }
 
 /// An image button's fields in the order and at the widths of the original's class, each

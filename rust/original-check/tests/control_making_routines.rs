@@ -13,9 +13,9 @@ use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use original_check::assert_matches_original;
 use original_check::controls::{
-    button_bytes, control_bytes, filled_button, filled_control, image_button_bytes,
+    button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
+    image_button_bytes,
 };
-use original_check::drawing_ports::filled_port;
 
 /// Nought, all ones and between.
 const BYTES_BEFORE: [u8; 5] = [0, 1, 0x5a, 0x80, 0xff];
@@ -271,14 +271,7 @@ fn simage_button_ctor_1008_e6e9_matches_the_original() {
     ] {
         assert_control_matches(routine, |filled| {
             let mut control = filled_control(filled.byte);
-            let mut button = ImageButton {
-                on_click: Handler(filled.long),
-                on_right_click: Handler(filled.long),
-                released_face: filled_port(filled.byte),
-                pressed_face: filled_port(filled.byte),
-                colors: FarPointer(filled.long),
-                remakes_faces: true,
-            };
+            let mut button = filled_image_button(filled.byte);
             make(&mut control, &mut button);
             image_button_bytes(&control, &button, filled.byte)
         });
