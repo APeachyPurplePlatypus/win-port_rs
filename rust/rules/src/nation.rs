@@ -17,7 +17,12 @@ pub const HALVES_UPKEPT_BUILDINGS_FLAG: u8 = 0x10;
 pub const TAX_OFFSET: usize = 1;
 /// Three bytes: the speciality of each colonist waiting on the power's docks.
 pub const DOCKS_OFFSET: usize = 2;
-const FATHER_BITS_OFFSET: usize = 7;
+/// Four bytes, a bit for each founding father the nation has.
+pub const FATHER_BITS_OFFSET: usize = 7;
+/// The liberty bells the nation has toward its next founding father.
+pub const BELLS_OFFSET: usize = 12;
+/// The founding father the nation's bells go toward, negative for none.
+pub const NEXT_FATHER_OFFSET: usize = 18;
 /// How many founding fathers the nation has.
 pub const FATHER_COUNT_OFFSET: usize = 20;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
