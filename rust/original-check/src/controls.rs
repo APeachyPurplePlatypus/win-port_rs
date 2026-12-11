@@ -1,7 +1,8 @@
 //! The bytes of the original's dialog controls, as the checks build and read them.
 
 use crate::drawing_ports::port_bytes;
-use colonization_rules::control::{Control, ImageButton};
+use colonization_rules::control::{Button, Control, ImageButton};
+use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_ref::WindowRef;
@@ -47,6 +48,26 @@ pub fn control_bytes(control: &Control) -> Vec<u8> {
     bytes.push(control.initial_focus as u8);
     bytes.push(control.hotkey as u8);
     bytes.extend(control.hotkey_position.to_le_bytes());
+    bytes
+}
+
+/// A push button's own fields every byte of which is `byte`.
+pub fn filled_button(byte: u8) -> Button {
+    let word = i16::from_le_bytes([byte; 2]);
+    Button {
+        system_window: word,
+        enabled: word,
+        action: Handler(u32::from_le_bytes([byte; 4])),
+        color: word,
+    }
+}
+
+/// A push button's fields in the order and at the widths of the original's class.
+pub fn button_bytes(control: &Control, button: &Button) -> Vec<u8> {
+    let mut bytes = control_bytes(control);
+    bytes.extend(button.enabled.to_le_bytes());
+    bytes.extend(button.action.0.to_le_bytes());
+    bytes.extend(button.color.to_le_bytes());
     bytes
 }
 

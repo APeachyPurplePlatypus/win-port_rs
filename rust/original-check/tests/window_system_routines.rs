@@ -150,7 +150,7 @@ use colonization_rules::window_placement::{
 use colonization_rules::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
-use original_check::controls::{filled_control, image_button_bytes};
+use original_check::controls::{button_bytes, filled_button, filled_control, image_button_bytes};
 use original_check::drawing_ports::{filled_port, port_bytes};
 use original_check::{assert_matches_original, pattern_byte};
 
@@ -1362,6 +1362,80 @@ fn end_child_window(
     number(i16::from(
         window.window.dialog.first_control == button_address,
     ))
+}
+
+/// Where the buttons that accept and cancel a choice are.
+const ACCEPT_BUTTON_ADDRESS: u32 = 0x1030_4000;
+const CANCEL_BUTTON_ADDRESS: u32 = 0x1030_4022;
+/// Matches `oracle/groups/window_system.c`: the surface of a choice window's picture.
+const CHOICE_PICTURE_SURFACE: u32 = 0x0b0b_0004;
+
+type ChoiceWindowEnding =
+    fn(&mut NotingSystem, &mut Controls, &mut ChoiceWindowParts, FarPointer, FarPointer);
+
+/// Lets go of a choice window whose game window the objects hold, and whose buttons, the
+/// accepting one first in the window's list and the cancelling one after it, are in the
+/// window when the second number given is not nought. The accepting button has the first
+/// number given as its handle and the third as its id; the cancelling one the objects'
+/// handle and the id after it.
+fn end_choice_window(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    given: &Given,
+    end: ChoiceWindowEnding,
+) -> Outcome {
+    let accept_address = FarPointer(ACCEPT_BUTTON_ADDRESS);
+    let cancel_address = FarPointer(CANCEL_BUTTON_ADDRESS);
+    let mut window = ChoiceWindowParts {
+        window: game_window_of(objects),
+        accept_button: Button::default(),
+        cancel_button: Button::default(),
+        picture: Port {
+            window: WindowRef(CHOICE_PICTURE_SURFACE),
+            ..Port::default()
+        },
+    };
+    window.window.dialog.first_control = accept_address;
+    let button_window = if given.numbers[1] != 0 {
+        WindowRef(WINDOW_OBJECT_ADDRESS)
+    } else {
+        WindowRef::NONE
+    };
+    let mut controls = Controls::default();
+    controls.keep_at(
+        accept_address,
+        Control {
+            id: given.numbers[2],
+            window: button_window,
+            system_window: given.numbers[0],
+            next: cancel_address,
+            ..Control::default()
+        },
+    );
+    controls.keep_at(
+        cancel_address,
+        Control {
+            id: given.numbers[2].wrapping_add(1),
+            window: button_window,
+            system_window: objects.button.system_window,
+            ..Control::default()
+        },
+    );
+    end(
+        system,
+        &mut controls,
+        &mut window,
+        accept_address,
+        cancel_address,
+    );
+    keep_game_window(objects, &window.window);
+    let first_control = window.window.dialog.first_control;
+    number(match first_control {
+        FarPointer::NONE => 0i16,
+        _ if first_control == accept_address => 1,
+        _ if first_control == cancel_address => 2,
+        _ => 3,
+    })
 }
 
 /// The game window whose drawing port and window object the objects hold.
@@ -9404,7 +9478,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 273] = [
+const THUNKS: [(&str, Thunk); 276] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9780,6 +9854,15 @@ const THUNKS: [(&str, Thunk); 273] = [
         end_child_window(system, objects, given, |s, c, w, a| {
             map_win_dtor(s, c, w, a)
         })
+    }),
+    ("SetDifficulty_dtor", |system, objects, given| {
+        end_choice_window(system, objects, given, set_difficulty_dtor)
+    }),
+    ("SetNations_dtor", |system, objects, given| {
+        end_choice_window(system, objects, given, set_nations_dtor)
+    }),
+    ("Customize_dtor", |system, objects, given| {
+        end_choice_window(system, objects, given, customize_dtor)
     }),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
@@ -14630,6 +14713,41 @@ fn each_copy_of_col_child_ctor_matches_the_original() {
             make(&mut window, &mut minimize_control);
             ported_results.extend(child_window_bytes(&window, &minimize_control, byte));
             ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+        }
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+type MakeChoiceWindow = fn(&mut ChoiceWindowParts, &mut Control, &mut Control);
+
+/// Every byte of the object the same before, as for a game window object.
+#[test]
+fn each_maker_of_a_choice_window_matches_the_original() {
+    const OTHER_BYTES_CHANGED: i16 = 0;
+    let makers: [(&str, MakeChoiceWindow); 3] = [
+        ("SetDifficulty_ctor", set_difficulty_ctor),
+        ("SetNations_ctor", set_nations_ctor),
+        ("Customize_ctor", customize_ctor),
+    ];
+    for (routine, make) in makers {
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for byte in BYTES_BEFORE_MAKING {
+            oracle_input.push(byte);
+            let mut accept_control = filled_control(byte);
+            let mut cancel_control = filled_control(byte);
+            let mut window = ChoiceWindowParts {
+                window: game_window_of_all_bytes(byte),
+                accept_button: filled_button(byte),
+                cancel_button: filled_button(byte),
+                picture: filled_port(byte),
+            };
+            make(&mut window, &mut accept_control, &mut cancel_control);
+            ported_results.extend(game_window_bytes(&window.window));
+            ported_results.extend(button_bytes(&accept_control, &window.accept_button));
+            ported_results.extend(button_bytes(&cancel_control, &window.cancel_button));
+            ported_results.extend(port_bytes(&window.picture));
+            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }

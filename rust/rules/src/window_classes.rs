@@ -2,8 +2,9 @@
 //! parts every window object has and parts of its own.
 
 use crate::child_window::OwnMessage;
-use crate::control::{Control, ImageButton};
+use crate::control::{Button, Control, ImageButton};
 use crate::control_chain::Controls;
+use crate::control_copies::{sbutton_ctor_1030_edda, sbutton_dtor_1030_ee2d};
 use crate::control_making::simage_button_ctor_1008_e6e9;
 use crate::control_release::simage_button_dtor_1008_e8ee;
 use crate::drawing::Port;
@@ -16,8 +17,9 @@ use crate::system_objects::{menu_class_ctor, menu_class_dtor};
 use crate::window_making::{game_win_ctor_1008_d8ee, game_win_dtor_1008_d965, GameWindowParts};
 use crate::window_making_copies::{
     event_win_ctor_1020_af50, event_win_ctor_1038_8a1d, event_win_ctor_1060_6a56,
-    event_win_dtor_1050_9013, game_win_ctor_1020_aa4a, game_win_ctor_1038_89a6,
-    game_win_ctor_1060_69df, game_win_dtor_1050_8044,
+    event_win_dtor_1050_9013, game_win_ctor_1020_aa4a, game_win_ctor_1030_ed63,
+    game_win_ctor_1038_89a6, game_win_ctor_1060_69df, game_win_dtor_1030_ee89,
+    game_win_dtor_1050_8044,
 };
 use crate::window_object::{ChildWindow, Menu};
 use crate::window_ref::{EventWindow, Screen};
@@ -212,4 +214,102 @@ pub fn mini_win_dtor(
 ) {
     menu_class_dtor(host, &window.menu);
     col_child_dtor_1008_e972(host, controls, &mut window.child, minimize_control);
+}
+
+/// The parts of a window object that asks the player to choose before a game begins: a game
+/// window's, its buttons that accept and cancel the choice, and the picture it draws on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChoiceWindowParts {
+    pub window: GameWindowParts,
+    pub accept_button: Button,
+    pub cancel_button: Button,
+    pub picture: Port,
+}
+
+fn make_choice_window(
+    window: &mut ChoiceWindowParts,
+    accept_control: &mut Control,
+    cancel_control: &mut Control,
+) {
+    game_win_ctor_1030_ed63(&mut window.window);
+    sbutton_ctor_1030_edda(accept_control, &mut window.accept_button);
+    sbutton_ctor_1030_edda(cancel_control, &mut window.cancel_button);
+    grport_ctor(&mut window.picture);
+}
+
+/// Lets go of the picture, the buttons in the opposite order to their making, then the game
+/// window.
+fn end_choice_window(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChoiceWindowParts,
+    accept_control: FarPointer,
+    cancel_control: FarPointer,
+) {
+    host.dispose_port(&mut window.picture);
+    let dialog = &mut window.window.dialog;
+    sbutton_dtor_1030_ee2d(host, controls, dialog, cancel_control);
+    sbutton_dtor_1030_ee2d(host, controls, dialog, accept_control);
+    game_win_dtor_1030_ee89(host, &mut window.window);
+}
+
+/// The original's `SetDifficulty_ctor`: a window object for choosing the difficulty.
+pub fn set_difficulty_ctor(
+    window: &mut ChoiceWindowParts,
+    accept_control: &mut Control,
+    cancel_control: &mut Control,
+) {
+    make_choice_window(window, accept_control, cancel_control);
+}
+
+/// The original's `SetDifficulty_dtor`: lets go of the window for choosing the difficulty.
+pub fn set_difficulty_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChoiceWindowParts,
+    accept_control: FarPointer,
+    cancel_control: FarPointer,
+) {
+    end_choice_window(host, controls, window, accept_control, cancel_control);
+}
+
+/// The original's `SetNations_ctor`: a window object for choosing the nation.
+pub fn set_nations_ctor(
+    window: &mut ChoiceWindowParts,
+    accept_control: &mut Control,
+    cancel_control: &mut Control,
+) {
+    make_choice_window(window, accept_control, cancel_control);
+}
+
+/// The original's `SetNations_dtor`: lets go of the window for choosing the nation.
+pub fn set_nations_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChoiceWindowParts,
+    accept_control: FarPointer,
+    cancel_control: FarPointer,
+) {
+    end_choice_window(host, controls, window, accept_control, cancel_control);
+}
+
+/// The original's `Customize_ctor`: a window object for choosing the New World's options.
+pub fn customize_ctor(
+    window: &mut ChoiceWindowParts,
+    accept_control: &mut Control,
+    cancel_control: &mut Control,
+) {
+    make_choice_window(window, accept_control, cancel_control);
+}
+
+/// The original's `Customize_dtor`: lets go of the window for choosing the New World's
+/// options.
+pub fn customize_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChoiceWindowParts,
+    accept_control: FarPointer,
+    cancel_control: FarPointer,
+) {
+    end_choice_window(host, controls, window, accept_control, cancel_control);
 }

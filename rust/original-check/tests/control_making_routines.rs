@@ -12,7 +12,9 @@ use colonization_rules::control_making::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
 use original_check::assert_matches_original;
-use original_check::controls::{control_bytes, filled_control, image_button_bytes};
+use original_check::controls::{
+    button_bytes, control_bytes, filled_button, filled_control, image_button_bytes,
+};
 use original_check::drawing_ports::filled_port;
 
 /// Nought, all ones and between.
@@ -86,19 +88,10 @@ fn sbutton_ctor_1008_e799_matches_the_original() {
     ] {
         assert_control_matches(routine, |filled| {
             let mut control = filled_control(filled.byte);
-            let mut button = Button {
-                system_window: filled.word,
-                enabled: filled.word,
-                action: Handler(filled.long),
-                color: filled.word,
-            };
+            let mut button = filled_button(filled.byte);
             make(&mut control, &mut button);
             assert_eq!(button.system_window, control.system_window);
-            let mut bytes = control_bytes(&control);
-            bytes.extend(button.enabled.to_le_bytes());
-            bytes.extend(button.action.0.to_le_bytes());
-            bytes.extend(button.color.to_le_bytes());
-            bytes
+            button_bytes(&control, &button)
         });
     }
 }

@@ -7150,6 +7150,118 @@ CHILD_WINDOW_MAKING_RUNNER(MiniWin_ctor, mini_window_object, make_mini_window,
                            __builtin_offsetof(MiniWin, menu), sizeof mini_window_object.menu,
                            write_exactly)
 
+/* SetDifficulty_ctor, SetNations_ctor, Customize_ctor: making a window object that asks
+ * the player to choose before a game, every byte of which held the same byte before.
+ * case:   that byte
+ * answer: the game window's parts as above; the buttons that accept and cancel, as the
+ *         class holds them; the picture without the pointer to its class's routines; how
+ *         many of the object's other bytes changed (16-bit)
+ *
+ * SetDifficulty_dtor, SetNations_dtor, Customize_dtor: as a system case, on such an object
+ * whose game window is the game window's above, and whose buttons, the accepting one first
+ * in the window's list of controls and then the cancelling one, are in the window when the
+ * second number given is not nought and in no window otherwise. The accepting button has
+ * the first number given as its handle and the third as its id; the cancelling one the
+ * handle given and the id after it. The answer's number is which is the window's first
+ * control afterwards: none, the accepting button, the cancelling one, or another. */
+#define SET_DIFFICULTY_BYTES 0x15e
+#define SET_DIFFICULTY_ACCEPT_BUTTON 0xf0
+#define SET_NATIONS_BYTES 0x156
+#define SET_NATIONS_ACCEPT_BUTTON 0xe8
+#define CUSTOMIZE_BYTES 0x1a4
+#define CUSTOMIZE_ACCEPT_BUTTON 0x134
+#define CHOICE_PICTURE_SURFACE 0x0b0b0004
+static unsigned char choice_window_object[CUSTOMIZE_BYTES] __attribute__((aligned(4)));
+extern void make_difficulty_window(void *window) __asm__("_ZN13SetDifficultyC1Ev");
+extern void unmake_difficulty_window(void *window) __asm__("_ZN13SetDifficultyD1Ev");
+extern void make_nations_window(void *window) __asm__("_ZN10SetNationsC1Ev");
+extern void unmake_nations_window(void *window) __asm__("_ZN10SetNationsD1Ev");
+extern void make_customize_window(void *window) __asm__("_ZN9CustomizeC1Ev");
+extern void unmake_customize_window(void *window) __asm__("_ZN9CustomizeD1Ev");
+
+static void run_choice_window_making_cases(void (*make)(void *), int object_bytes,
+                                           int accept_button)
+{
+    const int picture = accept_button + 2 * sizeof(SButton);
+    const int picture_end = picture + sizeof(GRPort);
+    unsigned char before;
+
+    while (read_exactly(&before, 1)) {
+        __builtin_memset(choice_window_object, before, object_bytes);
+        make(choice_window_object);
+        write_game_window_parts((GameWin *)choice_window_object, before);
+        write_exactly(choice_window_object + accept_button, 2 * sizeof(SButton));
+        write_picture(choice_window_object + picture, sizeof(GRPort));
+        write_i16(bytes_unlike(choice_window_object + sizeof(GameWin),
+                               accept_button - sizeof(GameWin), before)
+                  + bytes_unlike(choice_window_object + picture_end, object_bytes - picture_end,
+                                 before));
+    }
+}
+
+static void run_choice_window_ending_cases(void (*unmake)(void *), int object_bytes,
+                                           int accept_button)
+{
+    GameWin *window = (GameWin *)choice_window_object;
+    DialogWin *dialog = (DialogWin *)window->dialog;
+    SButton *accept = (SButton *)(choice_window_object + accept_button);
+    SButton *cancel = accept + 1;
+    GRPort *picture = (GRPort *)(cancel + 1);
+    struct DlgControl *first;
+
+    while (read_system_case()) {
+        __builtin_memset(choice_window_object, 0, object_bytes);
+        *window = game_window;
+        *dialog = window_object;
+        dialog->first_ctl = (struct DlgControl *)accept;
+        accept->next = (struct DlgControl *)cancel;
+        accept->hwnd = given.numbers[0];
+        accept->id = given.numbers[2];
+        cancel->hwnd = given.handle;
+        cancel->id = given.numbers[2] + 1;
+        accept->win = cancel->win = given.numbers[1] != 0 ? (void *)dialog : 0;
+        picture->win = (void *)CHOICE_PICTURE_SURFACE;
+        unmake(choice_window_object);
+        window_object = *dialog;
+        first = window_object.first_ctl;
+        write_system_answer(first == 0                              ? 0
+                            : first == (struct DlgControl *)accept ? 1
+                            : first == (struct DlgControl *)cancel ? 2
+                                                                    : 3);
+    }
+}
+
+static void run_SetDifficulty_ctor_cases(void)
+{
+    run_choice_window_making_cases(make_difficulty_window, SET_DIFFICULTY_BYTES,
+                                   SET_DIFFICULTY_ACCEPT_BUTTON);
+}
+static void run_SetNations_ctor_cases(void)
+{
+    run_choice_window_making_cases(make_nations_window, SET_NATIONS_BYTES,
+                                   SET_NATIONS_ACCEPT_BUTTON);
+}
+static void run_Customize_ctor_cases(void)
+{
+    run_choice_window_making_cases(make_customize_window, CUSTOMIZE_BYTES,
+                                   CUSTOMIZE_ACCEPT_BUTTON);
+}
+static void run_SetDifficulty_dtor_cases(void)
+{
+    run_choice_window_ending_cases(unmake_difficulty_window, SET_DIFFICULTY_BYTES,
+                                   SET_DIFFICULTY_ACCEPT_BUTTON);
+}
+static void run_SetNations_dtor_cases(void)
+{
+    run_choice_window_ending_cases(unmake_nations_window, SET_NATIONS_BYTES,
+                                   SET_NATIONS_ACCEPT_BUTTON);
+}
+static void run_Customize_dtor_cases(void)
+{
+    run_choice_window_ending_cases(unmake_customize_window, CUSTOMIZE_BYTES,
+                                   CUSTOMIZE_ACCEPT_BUTTON);
+}
+
 /* SuperWin_ctor_1020_ac8d: making a window object that shows a picture over the desktop,
  * every byte of which held the same byte before.
  * case:   that byte
@@ -7656,6 +7768,12 @@ const struct oracle_runner window_system_runners[] = {
     { "MiniWin_dtor", run_MiniWin_dtor_cases },
     { "StatWin_ctor", run_StatWin_ctor_cases },
     { "StatWin_dtor", run_StatWin_dtor_cases },
+    { "Customize_ctor", run_Customize_ctor_cases },
+    { "Customize_dtor", run_Customize_dtor_cases },
+    { "SetDifficulty_ctor", run_SetDifficulty_ctor_cases },
+    { "SetDifficulty_dtor", run_SetDifficulty_dtor_cases },
+    { "SetNations_ctor", run_SetNations_ctor_cases },
+    { "SetNations_dtor", run_SetNations_dtor_cases },
     /* Each module's copy of a control's, a font's or a child window's constructor or
      * destructor: the C port links one, compiled from the same source as every copy. */
     { "DlgControl_dtor_1030_f0a2", run_DlgControl_dtor_1008_ec94_cases },
