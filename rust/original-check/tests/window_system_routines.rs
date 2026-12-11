@@ -65,7 +65,10 @@ use colonization_rules::host::{
     CdPlayer, Drawing, FileSystem, Handlers, Resources, SoundPlayer, SystemControls, TickClock,
     WindowKind, WindowSystem,
 };
-use colonization_rules::icon_drag::{col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag};
+use colonization_rules::icon_drag::{
+    col_child_drag_icon, col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag,
+    DRAG_ON_MOUSE_MOVE, DRAG_ON_MOUSE_UP,
+};
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
@@ -143,8 +146,10 @@ use colonization_rules::prefs_file::{
     game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
 };
 use colonization_rules::production_panel::colony_win_draw_production;
+use colonization_rules::random::RandomGenerator;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
+use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
 use colonization_rules::saved_game_loading::load_game_file;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
@@ -359,11 +364,40 @@ enum SystemCall {
     CopyPaletteColors,
     MakePalette,
     DeletePalette,
+    GetHotSpot,
+    WipeRowsPass,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
 /// colour table.
 const MADE_PALETTE: u16 = 0x2e71;
+
+/// Matches `oracle/groups/window_system.c`: where the mouse goes in the scripted tasks of a
+/// drag, from the corner of the window's frame, and how many tasks end a drag that never
+/// would.
+const DRAG_MOVES: [(i16, i16); 3] = [(40, 30), (-5, 3), (-3, 21)];
+const MOST_DRAG_TASKS: usize = 8;
+
+fn drag_move_from_the_corner(window: &ChildWindowParts, script_step: usize) -> (i16, i16) {
+    let (across, down) = DRAG_MOVES[script_step];
+    let corner = window.frame.rect;
+    (
+        corner.left.wrapping_add(across),
+        corner.top.wrapping_add(down),
+    )
+}
+
+/// Has the window's event handled as the oracle does, with the window as the one whose
+/// event it is.
+fn handle_the_drag_event(
+    game: &mut Game,
+    window: &mut ChildWindowParts,
+    handle: impl FnOnce(&mut Game, &mut ChildWindowParts),
+) {
+    game.event_window = window.window.screen.window;
+    handle(game, window);
+    game.event_window = WindowRef::NONE;
+}
 
 /// A colour table of a palette, made with no seed and holding no memory.
 fn colors_of_palette(palette: u16) -> ColorTable {
@@ -704,6 +738,55 @@ impl WindowSystem for NotingSystem {
         if tasks_handled == self.answer as usize {
             event_win_end_modal(game, window.events());
             game.is_modal_done = true;
+        }
+        self.answer as i16
+    }
+
+    /// Matches the oracle's runner of ColChild_DragIcon: the tasks handled are scripted, and
+    /// each calls the window's routine for the mouse only where that is the drag's own. Each
+    /// is noted with whether the window has a routine for a left click.
+    fn do_drag_task(&mut self, game: &mut Game, window: &mut ChildWindowParts) -> i16 {
+        let handlers = window.window.table.handlers;
+        let has_left_click = handlers[Event::LeftClick as usize] != Handler::NONE;
+        self.note(SystemCall::DoTask, WindowRef::NONE).numbers[0] = i16::from(has_left_click);
+        let tasks_handled = self
+            .calls
+            .iter()
+            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
+            .count();
+        match tasks_handled {
+            2 | 3 if handlers[Event::MouseMove as usize] == DRAG_ON_MOUSE_MOVE => {
+                let (x, y) = drag_move_from_the_corner(window, tasks_handled - 2);
+                handle_the_drag_event(game, window, |game, window| {
+                    col_child_drag_icon_move(
+                        game,
+                        self,
+                        &window.window.port,
+                        &window.window.screen,
+                        &window.frame,
+                        x,
+                        y,
+                    );
+                });
+            }
+            4 if handlers[Event::LeftButtonUp as usize] == DRAG_ON_MOUSE_UP => {
+                let (x, y) = drag_move_from_the_corner(window, 2);
+                handle_the_drag_event(game, window, |game, window| {
+                    col_child_drag_icon_mup(
+                        game,
+                        self,
+                        &window.window.port,
+                        &window.window.screen,
+                        &mut window.frame,
+                        x,
+                        y,
+                    );
+                });
+            }
+            _ => {}
+        }
+        if tasks_handled > MOST_DRAG_TASKS {
+            window.frame.dropped = 1;
         }
         self.answer as i16
     }
@@ -1360,6 +1443,35 @@ impl Drawing for NotingSystem {
     fn make_palette(&mut self) -> u16 {
         self.note(SystemCall::MakePalette, WindowRef::NONE);
         MADE_PALETTE
+    }
+
+    /// Matches the oracle's stand-in for the blitter.
+    fn wipe_rows_pass(&mut self, pass: &WipePass) {
+        let noted = self.note(SystemCall::WipeRowsPass, WindowRef(pass.onto_pixels.0));
+        noted.numbers = [pass.first_row, pass.rows_at_a_time, pass.transparent_color];
+        noted.area = Some(Rect {
+            left: pass.source_left,
+            top: pass.source_top,
+            right: pass.x,
+            bottom: pass.y,
+        });
+        let numbers = [
+            pass.from_pixels.0,
+            pass.from_rows.0,
+            pass.onto_rows.0,
+            i32::from(pass.width) as u32,
+            i32::from(pass.height) as u32,
+        ];
+        let order = pass.order.iter().map(|&entry| i32::from(entry) as u32);
+        noted.long_number = numbers.into_iter().chain(order).fold(0, |sum: u32, value| {
+            sum.wrapping_mul(31).wrapping_add(value)
+        });
+    }
+
+    fn hot_spot(&mut self, sprite: &Sprite) -> (i16, i16) {
+        self.note(SystemCall::GetHotSpot, WindowRef::NONE)
+            .long_number = sprite.bounds.left as u32;
+        (sprite.area.right, sprite.area.bottom)
     }
 
     fn delete_palette(&mut self, palette: u16) {
@@ -15484,6 +15596,268 @@ fn drag_over_the_window(
         .chain([drag.dropped_x, drag.dropped_y, child.dropped])
         .flat_map(i16::to_le_bytes)
         .collect()
+}
+
+/// A case of wipe_rows and DoFizzle, as `oracle/groups/window_system.c` reads it.
+#[derive(Clone)]
+struct WipeCase {
+    random: u32,
+    wipe: Wipe,
+    delay: i16,
+    from_pixels: u32,
+    from_rows: u32,
+    onto_pixels: u32,
+    onto_rows: u32,
+    onto_surface: u32,
+    onto_window: u32,
+}
+
+impl WipeCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let wipe = &self.wipe;
+        let mut bytes = self.random.to_le_bytes().to_vec();
+        let area = wipe.area;
+        for number in [
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            wipe.x,
+            wipe.y,
+            wipe.transparent_color,
+            wipe.rows_at_a_time,
+            self.delay,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        for number in [
+            self.from_pixels,
+            self.from_rows,
+            self.onto_pixels,
+            self.onto_rows,
+            self.onto_surface,
+            self.onto_window,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn from(&self) -> Port {
+        Port {
+            pixels: FarPointer(self.from_pixels),
+            rows: FarPointer(self.from_rows),
+            ..Port::default()
+        }
+    }
+
+    fn onto(&self) -> GameWindowParts {
+        GameWindowParts {
+            port: Port {
+                pixels: FarPointer(self.onto_pixels),
+                rows: FarPointer(self.onto_rows),
+                window: WindowRef(self.onto_surface),
+                ..Port::default()
+            },
+            screen: Screen {
+                window: WindowRef(self.onto_window),
+                ..Screen::default()
+            },
+            table: EventTable::EMPTY,
+            events: EventWindow::default(),
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        }
+    }
+}
+
+/// Areas of no size, of one row, of one column and of several of each, rows brought over
+/// one, a few and more than there are at a time, with no colour left out and with one, and
+/// with and without a wait between passes. The tall area draws, from each random state, a
+/// number whose scaling rounds down differently from a division by one less; it is brought
+/// over many rows at a time, as the oracle counts the calls on the system in one byte.
+fn wipe_cases() -> Vec<WipeCase> {
+    const RANDOM_STATES: [u32; 3] = [0, 0x56da_ebe3, 0x1234_5678];
+    const AREAS: [[i16; 4]; 7] = [
+        [0, 0, 0, 0],
+        [2, 3, 10, 9],
+        [0, 0, 17, 23],
+        [5, 5, 5, 30],
+        [1, 2, 33, 3],
+        [-4, 7, 3, 8],
+        [10, 20, 11, 60],
+    ];
+    const ROWS_AT_A_TIME: [i16; 4] = [1, 3, 8, 0x40];
+    const TRANSPARENT_COLORS: [i16; 3] = [-1, 0, 0xcc];
+    const DELAYS: [i16; 2] = [0, 3];
+    const TALL_AREA: Rect = Rect {
+        left: 0,
+        top: 0,
+        right: 64,
+        bottom: 200,
+    };
+    const TALL_ROWS_AT_A_TIME: i16 = 0x40;
+    let mut cases = Vec::new();
+    for (place, [left, top, right, bottom]) in AREAS.into_iter().enumerate() {
+        for (pace, rows_at_a_time) in ROWS_AT_A_TIME.into_iter().enumerate() {
+            let variant = place + pace;
+            cases.push(WipeCase {
+                random: RANDOM_STATES[variant % RANDOM_STATES.len()],
+                wipe: Wipe {
+                    area: Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                    x: 100 + variant as i16,
+                    y: -2 + variant as i16,
+                    transparent_color: TRANSPARENT_COLORS[variant % TRANSPARENT_COLORS.len()],
+                    rows_at_a_time,
+                },
+                delay: DELAYS[variant % DELAYS.len()],
+                from_pixels: 0x0101_0000 + variant as u32,
+                from_rows: 0x0202_0000 + variant as u32,
+                onto_pixels: 0x0303_0000 + variant as u32,
+                onto_rows: 0x0404_0000 + variant as u32,
+                onto_surface: 0x0505_0000 + variant as u32,
+                onto_window: 0x0606_0000 + variant as u32,
+            });
+        }
+    }
+    let mut no_rows_at_a_time = cases[0].clone();
+    no_rows_at_a_time.wipe.rows_at_a_time = 0;
+    cases.push(no_rows_at_a_time);
+    for (variant, random) in RANDOM_STATES.into_iter().enumerate() {
+        let mut tall = cases[variant].clone();
+        tall.random = random;
+        tall.wipe.area = TALL_AREA;
+        tall.wipe.rows_at_a_time = TALL_ROWS_AT_A_TIME;
+        cases.push(tall);
+    }
+    cases
+}
+
+/// Compares the random numbers after and the calls on the system of `wipe` over each case.
+fn assert_wipes_as_the_original(
+    routine: &str,
+    wipe: impl Fn(&WipeCase, &mut RandomGenerator, &mut NotingSystem),
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in wipe_cases() {
+        oracle_input.extend(case.oracle_input());
+        let mut random = RandomGenerator { state: case.random };
+        let mut system = DrawnCase::PLAIN.system();
+        wipe(&case, &mut random, &mut system);
+        ported_results.extend(random.state.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn wipe_rows_matches_the_original() {
+    assert_wipes_as_the_original("wipe_rows", |case, random, system| {
+        wipe_rows(
+            random,
+            system,
+            &case.from(),
+            &case.onto(),
+            &case.wipe,
+            case.delay,
+        );
+    });
+}
+
+#[test]
+fn do_fizzle_matches_the_original() {
+    assert_wipes_as_the_original("DoFizzle", |case, random, system| {
+        do_fizzle(random, system, &case.from(), &case.onto(), &case.wipe);
+    });
+}
+
+#[test]
+#[should_panic(expected = "wipe_rows would never finish bringing 6 rows over 0 at a time")]
+fn wipe_rows_refuses_a_wipe_that_brings_no_rows_over() {
+    let case = &wipe_cases()[0];
+    let wipe = Wipe {
+        area: Rect {
+            left: 2,
+            top: 3,
+            right: 10,
+            bottom: 9,
+        },
+        rows_at_a_time: 0,
+        ..case.wipe
+    };
+    let mut system = DrawnCase::PLAIN.system();
+    let mut random = RandomGenerator { state: 0 };
+    wipe_rows(
+        &mut random,
+        &mut system,
+        &case.from(),
+        &case.onto(),
+        &wipe,
+        0,
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: the window's routines for the mouse before a
+/// drag.
+const DRAG_MARK_MOVE: Handler = Handler(0x1048_1111);
+const DRAG_MARK_UP: Handler = Handler(0x1048_2222);
+const DRAG_MARK_CLICK: Handler = Handler(0x1048_3333);
+
+/// The drag cases, with a picture dragged through the oracle's scripted moves and let go,
+/// and the system answering the scale pictures are drawn at with the mouse's x and y.
+#[test]
+fn col_child_drag_icon_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DragIcon",
+        &drag_cases(),
+        |case, game, system| {
+            let mut window = ChildWindowParts {
+                window: GameWindowParts {
+                    port: case.port(),
+                    screen: case.screen(),
+                    table: EventTable::EMPTY,
+                    events: EventWindow::default(),
+                    dialog: DialogWindow::default(),
+                    game: GameWindow::default(),
+                },
+                frame: ChildWindow {
+                    dropped: case.more[7],
+                    ..case.frame()
+                },
+                message: OwnMessage::BLANK,
+                minimize_button: ImageButton::default(),
+            };
+            let handlers = &mut window.window.table.handlers;
+            handlers[Event::MouseMove as usize] = DRAG_MARK_MOVE;
+            handlers[Event::LeftButtonUp as usize] = DRAG_MARK_UP;
+            handlers[Event::LeftClick as usize] = DRAG_MARK_CLICK;
+            game.icon_drag.dropped_x = case.more[5];
+            game.icon_drag.dropped_y = case.more[6];
+            let mut sprite = game.icon_sprites[case.more[4] as usize];
+            system.pair = (case.numbers[0], case.numbers[1]);
+            let (x, y) = col_child_drag_icon(game, system, &mut window, &mut sprite);
+            let handlers = window.window.table.handlers;
+            let drag = &game.icon_drag;
+            let mut state: Vec<u8> = [x, y].into_iter().flat_map(i16::to_le_bytes).collect();
+            for event in [Event::MouseMove, Event::LeftButtonUp, Event::LeftClick] {
+                state.extend(handlers[event as usize].0.to_le_bytes());
+            }
+            state.extend(
+                [drag.keeper_area, drag.picture_area]
+                    .iter()
+                    .flat_map(|area| [area.left, area.top, area.right, area.bottom])
+                    .chain([drag.dropped_x, drag.dropped_y, window.frame.dropped])
+                    .flat_map(i16::to_le_bytes),
+            );
+            (NO_NUMBERS, state)
+        },
+    );
 }
 
 #[test]

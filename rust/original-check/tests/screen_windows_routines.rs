@@ -12,6 +12,7 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::game::Game;
 use colonization_rules::heap::Heap;
 use colonization_rules::host::Drawing;
+use colonization_rules::row_wipe::WipePass;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::screen_windows::{
     colony_win_colony_message, colony_win_update_colony, europe_win_europe_clear_big,
@@ -259,6 +260,14 @@ impl Drawing for NotedCopies {
 
     fn delete_palette(&mut self, _: u16) {
         panic!("no routine checked here lets go of a palette");
+    }
+
+    fn hot_spot(&mut self, _: &Sprite) -> (i16, i16) {
+        panic!("no routine checked here asks a picture's hot spot");
+    }
+
+    fn wipe_rows_pass(&mut self, _: &WipePass) {
+        panic!("no routine checked here wipes rows onto a port");
     }
 
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {

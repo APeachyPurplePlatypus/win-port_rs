@@ -182,3 +182,7 @@ preload_pictures
 CTable_ctor
 CTable_dtor
 CTable_Reseed
+ColChild_DragIcon
+wipe_rows
+port_surface_1068_dd01
+copy_rect_to_screen_1068_d86d

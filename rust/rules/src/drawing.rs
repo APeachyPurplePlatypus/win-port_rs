@@ -433,3 +433,13 @@ pub fn sprite_height_1060_aafc(sprite: &Sprite) -> i16 {
 pub fn grport_get_win_1038_e355(port: &Port) -> WindowRef {
     port.window
 }
+
+/// The original's `port_row_offsets`: where the table of a drawing port's rows is.
+pub fn port_row_offsets(port: &Port) -> FarPointer {
+    port.rows
+}
+
+/// The original's `port_surface_1068_dd01`: where a drawing port's pixels are.
+pub fn port_surface_1068_dd01(port: &Port) -> FarPointer {
+    port.pixels
+}

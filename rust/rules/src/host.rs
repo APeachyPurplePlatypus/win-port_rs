@@ -8,8 +8,10 @@ use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
 use crate::game::Game;
 use crate::modal_loop::ModalWindow;
+use crate::row_wipe::WipePass;
 use crate::screen_area::{Rect, ScreenBox};
 use crate::system_resources::{ResourceKind, ResourceRef};
+use crate::window_classes::ChildWindowParts;
 use crate::window_ref::{ColorTable, Screen, WindowRef};
 
 /// The kinds of window the game makes in the system.
@@ -53,6 +55,10 @@ pub trait WindowSystem {
     /// Handles one waiting event while a window's modal loop runs, giving whatever the event
     /// calls the game and that window, through which a handler ends the loop.
     fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16;
+    /// Handles one waiting event while a picture is dragged over a child window, giving
+    /// whatever the event calls the game and that window, through which a handler ends the
+    /// drag.
+    fn do_drag_task(&mut self, game: &mut Game, window: &mut ChildWindowParts) -> i16;
     /// Stops the window that owns a system's window from taking input, where there is one.
     fn disable_parent(&mut self, window: WindowRef);
     /// Lets the window that owns a system's window take input again, where there is one.
@@ -385,6 +391,10 @@ pub trait Drawing {
     fn make_palette(&mut self) -> u16;
     /// Lets go of a palette that `make_palette` made.
     fn delete_palette(&mut self, palette: u16);
+    /// The point of a picture that lands on the place it is drawn at, across then down.
+    fn hot_spot(&mut self, sprite: &Sprite) -> (i16, i16);
+    /// Brings one pass of a wipe from one drawing port's pixels onto another's.
+    fn wipe_rows_pass(&mut self, pass: &WipePass);
 }
 
 /// The maker of the controls that the system draws and runs itself.
