@@ -10,6 +10,7 @@ use colonization_rules::nation::{
     NationText, NationTextTable, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
 };
 use colonization_rules::popup_labels::{load_popup_labels, DEFAULT_POPUP_LABELS};
+use colonization_rules::string_lists::{load_string, load_string_resource, LOADED_STRING_BYTES};
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::{
     resource_file_ctor_1008_cf5a, resource_file_dtor_1008_cfa3, ResourceFile,
@@ -905,4 +906,179 @@ fn the_popup_labels_before_loading_are_the_originals() {
         ported_results.extend(shown);
     }
     assert_matches_original("popup_labels_before_loading", &[0], &ported_results);
+}
+
+/// Matches `load_string_resource`'s runner in `oracle/groups/system_resources.c`.
+const STRING_LIST_BYTES: usize = 64;
+const UNTOUCHED_STRING_BYTE: u8 = 0x5a;
+const LIST_HELD_AT: FarPointer = FarPointer(0x4000);
+
+/// A list of strings among the system's resources, found under the answer. Its calls are
+/// noted and logged as the oracle's stand-ins note and log them; reading the list's bytes
+/// is neither, as the original reads them where they are held.
+struct StringListResources {
+    noted: NotingResources,
+    logged: LoggingResources,
+    list: [u8; STRING_LIST_BYTES],
+}
+
+impl StringListResources {
+    fn holding(list: [u8; STRING_LIST_BYTES], found: u32) -> StringListResources {
+        StringListResources {
+            noted: NotingResources {
+                answer: found,
+                ..NotingResources::default()
+            },
+            logged: LoggingResources {
+                found,
+                held_at: LIST_HELD_AT.0,
+                size: STRING_LIST_BYTES as u32,
+                text: [0; RESOURCE_TEXT_BYTES],
+                calls: Vec::new(),
+                name: Vec::new(),
+                kind: [0; 4],
+                bytes_copied: 0,
+            },
+            list,
+        }
+    }
+
+    fn note_and_log(&mut self, call: ResourceCall, resource: ResourceRef) {
+        self.noted.note(call);
+        self.noted.resource = resource.0;
+        self.logged.calls.push((call as u8, resource.0));
+    }
+}
+
+impl Resources for StringListResources {
+    fn resource(&mut self, kind: &ResourceKind, number: i16) -> ResourceRef {
+        self.noted.resource(kind, number)
+    }
+
+    fn named_resource(&mut self, _kind: &ResourceKind, _name: &mut [u8]) -> ResourceRef {
+        unreachable!("a list of strings is found by its number")
+    }
+
+    fn lock_resource(&mut self, resource: ResourceRef) -> FarPointer {
+        self.note_and_log(ResourceCall::Lock, resource);
+        LIST_HELD_AT
+    }
+
+    fn unlock_resource(&mut self, resource: ResourceRef) {
+        self.note_and_log(ResourceCall::Unlock, resource);
+    }
+
+    fn release_resource(&mut self, resource: ResourceRef) {
+        self.note_and_log(ResourceCall::Release, resource);
+    }
+
+    fn resource_size(&mut self, _resource: ResourceRef) -> u32 {
+        STRING_LIST_BYTES as u32
+    }
+
+    fn copy_resource_bytes(&mut self, place: FarPointer, into: &mut [u8]) {
+        assert_eq!(place, LIST_HELD_AT, "the list is read where it is held");
+        into.copy_from_slice(&self.list[..into.len()]);
+    }
+
+    fn open_resource_file(&mut self, _name: &[u8]) -> i16 {
+        unreachable!("no routine checked here opens a file of resources")
+    }
+
+    fn close_resource_file(&mut self, _file: i16) {
+        unreachable!("no routine checked here closes a file of resources")
+    }
+}
+
+/// A list's bytes: its count, high byte first, then each string's length and letters,
+/// then '#' to the end.
+fn string_list(count: u16, strings: &[&[u8]]) -> [u8; STRING_LIST_BYTES] {
+    let mut bytes = count.to_be_bytes().to_vec();
+    for string in strings {
+        bytes.push(string.len() as u8);
+        bytes.extend_from_slice(string);
+    }
+    bytes.resize(STRING_LIST_BYTES, b'#');
+    bytes.try_into().expect("the strings fit the list")
+}
+
+/// Lists of three strings, one of them empty; of one string that fills the list; of more
+/// strings than a byte counts; of none. Each with the numbers of the strings asked for:
+/// every one there is, the one past the last, far past it and below nought.
+fn string_lists() -> [([u8; STRING_LIST_BYTES], &'static [i16]); 4] {
+    let longest: &[u8] = &[b'L'; STRING_LIST_BYTES - 3];
+    [
+        (
+            string_list(3, &[b"ab", b"", b"xyz"]),
+            &[1, 2, 3, 4, 100, -1, i16::MIN],
+        ),
+        (string_list(1, &[longest]), &[1, 2, -2]),
+        (
+            string_list(0x0102, &[b"first", b"second"]),
+            &[1, 2, 259, 300],
+        ),
+        (string_list(0, &[]), &[1, 2, -1]),
+    ]
+}
+
+/// Each list of [`string_lists`] under each of the strings asked of it, as `load_string`
+/// numbers them when `counted_from` is nought; found, and not found, under list numbers
+/// below nought, nought and above.
+///
+/// Left out: string nought, which the original takes as string 65,536 and reads far past
+/// any list for, and which the port refuses; and counts of 32,768 and more, which the
+/// original's 16-bit count takes as below nought and the oracle's 32-bit one does not; and
+/// for `load_string` the string below the lowest 16 bits hold, whose number it adds one to.
+fn assert_strings_load_as_the_original(
+    routine: &str,
+    counted_from: i16,
+    load: fn(&mut StringListResources, &mut [u8; LOADED_STRING_BYTES], i16, i16),
+) {
+    const FOUND: [u32; 3] = [0, 0x21, 0xfedc_ba98];
+    const LISTS: [i16; 3] = [0, 7, -1];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, (list_bytes, indexes)) in string_lists().into_iter().enumerate() {
+        for index in indexes {
+            for found in FOUND {
+                let list = LISTS[variant % LISTS.len()];
+                let Some(asked) = index.checked_sub(1 - counted_from) else {
+                    continue;
+                };
+                oracle_input.extend(list.to_le_bytes());
+                oracle_input.extend(asked.to_le_bytes());
+                oracle_input.extend(found.to_le_bytes());
+                oracle_input.extend(list_bytes);
+
+                let mut resources = StringListResources::holding(list_bytes, found);
+                let mut string = [UNTOUCHED_STRING_BYTE; LOADED_STRING_BYTES];
+                load(&mut resources, &mut string, list, asked);
+                ported_results.extend(string);
+                ported_results.extend(resources.logged.log_bytes());
+                ported_results.extend(resources.noted.noted_bytes());
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn load_string_resource_matches_the_original() {
+    assert_strings_load_as_the_original(
+        "load_string_resource",
+        1,
+        |resources, string, list, index| {
+            load_string_resource(resources, string, list, index);
+        },
+    );
+}
+
+#[test]
+fn load_string_matches_the_original() {
+    assert_strings_load_as_the_original("load_string", 0, |resources, string, list, index| {
+        let mut game = Game::blank();
+        game.loaded_string = *string;
+        load_string(&mut game, resources, list, index);
+        *string = game.loaded_string;
+    });
 }

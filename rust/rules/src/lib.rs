@@ -170,6 +170,7 @@ pub mod sound;
 pub mod sprite_sheet;
 pub mod stack;
 pub mod strategy;
+pub mod string_lists;
 pub mod super_window;
 pub mod system_object_copies;
 pub mod system_objects;

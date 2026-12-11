@@ -60,6 +60,7 @@ use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::strategy::{Plan, PlanTable, StrategyTable, PLAN_COUNT, STRATEGY_COUNT};
+use crate::string_lists::LOADED_STRING_BYTES;
 use crate::terrain::{TerrainFacts, TerrainFactsTable, TERRAIN_FACTS_COUNT};
 use crate::text::{TextPlace, TextPool};
 use crate::text_reader::TextReader;
@@ -284,6 +285,8 @@ pub struct Game {
     pub combat: CombatSides,
     pub current: CurrentRecords,
     pub text_pool: TextPool,
+    /// The buffer a string loaded from a list of strings is put in.
+    pub loaded_string: [u8; LOADED_STRING_BYTES],
     pub tribe_words: TribeWordsTable,
     pub nation_adjectives: NationAdjectives,
     pub misc_words: MiscWords,
@@ -596,6 +599,7 @@ impl Game {
             combat: CombatSides::NOTHING_NOTED,
             current: CurrentRecords::NONE_CHOSEN,
             text_pool: TextPool::empty(),
+            loaded_string: [0; LOADED_STRING_BYTES],
             tribe_words: [TribeWords::BLANK; TRIBE_COUNT],
             nation_adjectives: [0; EUROPEAN_NATION_COUNT as usize],
             misc_words: [0; MISC_WORD_COUNT],
