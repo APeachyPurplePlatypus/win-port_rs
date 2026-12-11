@@ -211,3 +211,5 @@ SetDifficulty_LeftMouseClick
 SetNations_LeftMouseClick
 Customize_LeftMouseClick
 PediaWin_DoJobArticle
+PediaWin_DoBuildingsArticle
+PediaWin_DoTerrainArticle

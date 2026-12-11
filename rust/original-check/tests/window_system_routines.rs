@@ -12,7 +12,9 @@ use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73,
 use colonization_rules::bordered_window::{
     popup_box_draw, BORDERED_WIN_DISMISS_1020_665A, BORDERED_WIN_DISMISS_1020_667C,
 };
-use colonization_rules::building::{GREATER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET};
+use colonization_rules::building::{
+    GREATER_BUILDING_OFFSET, LESSER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET,
+};
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
@@ -141,7 +143,8 @@ use colonization_rules::orders_menu::{
 };
 use colonization_rules::palette_chart::draw_palette_chart;
 use colonization_rules::pedia_articles::{
-    pedia_win_do_cargo_article, pedia_win_do_fathers_article, pedia_win_do_job_article,
+    pedia_win_do_buildings_article, pedia_win_do_cargo_article, pedia_win_do_fathers_article,
+    pedia_win_do_job_article, pedia_win_do_terrain_article,
 };
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
@@ -204,6 +207,11 @@ use colonization_rules::super_window::{
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::system_resources::{ResourceKind, ResourceRef};
+use colonization_rules::terrain::{
+    DEFENCE_OFFSET as TERRAIN_DEFENCE_OFFSET, MOVEMENT_OFFSET as TERRAIN_MOVEMENT_OFFSET,
+    NAME_OFFSET as TERRAIN_NAME_OFFSET, TERRAIN_FACTS_RECORD_BYTES,
+    YIELDS_OFFSET as TERRAIN_YIELDS_OFFSET,
+};
 use colonization_rules::terrain_square::generate_terrain;
 use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
@@ -702,7 +710,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 39] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 63] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -756,6 +764,30 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 39] = [
     (b"JOB19", b"Makes nothing\0"),
     (b"JOB26", b"Twenty six\0"),
     (b"JOB27", b"Converts\0"),
+    (b"BUILDING0", b"A stockade\0"),
+    (b"BUILDING3", b"{Armory} works\0"),
+    (b"BUILDING5", b"Five^lines\0"),
+    (b"BUILDING12", b"Large text\0"),
+    (b"BUILDING13", b"\0"),
+    (b"BUILDING14", b"Large too\0"),
+    (b"BUILDING15", b"Docks\0"),
+    (b"BUILDING16", b"No picture\0"),
+    (b"BUILDING31", b"No picture either\0"),
+    (b"BUILDING41", b"The last\0"),
+    (b"TERRAIN0", b"Tundra\0"),
+    (b"TERRAIN1", b"{Desert} sands\0"),
+    (b"TERRAIN3", b"Three\0"),
+    (b"TERRAIN8", b"Boreal^forest\0"),
+    (b"TERRAIN9", b"\0"),
+    (b"TERRAIN15", b"Fifteen\0"),
+    (b"TERRAIN16", b"Sixteen\0"),
+    (b"TERRAIN17", b"Seventeen\0"),
+    (b"TERRAIN23", b"Twenty three\0"),
+    (b"TERRAIN24", b"Arctic\0"),
+    (b"TERRAIN25", b"Ocean\0"),
+    (b"TERRAIN26", b"Sea lane\0"),
+    (b"TERRAIN27", b"Mountains\0"),
+    (b"TERRAIN28", b"Hills\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -22313,23 +22345,9 @@ fn pedia_win_do_job_article_matches_the_original() {
     }
     assert_drawn_as_the_original("PediaWin_DoJobArticle", &cases, |case, game, system| {
         let [entry_count, chosen, first_job, first_building, last_built_into, _] = case.numbers;
-        *game = game_with_named_goods(case);
+        name_the_jobs_and_buildings(game, case, system);
         game.misc_words[MISC_FISH] = JOB_FISH_WORD;
-        let specialty_count = game.specialties.len() as i16;
-        for (specialty, number) in game.specialties.iter_mut().zip(0i16..) {
-            write_i16(&mut specialty.0, SPECIALTY_NAME_OFFSET, number);
-            write_i16(
-                &mut specialty.0,
-                SPECIALTY_EXPERT_NAME_OFFSET,
-                specialty_count + number,
-            );
-        }
         for (building, number) in game.buildings.iter_mut().zip(0i16..) {
-            write_i16(
-                &mut building.0,
-                BUILDING_NAME_OFFSET,
-                (BUILDING_NAMES_FROM + number) % STORED_TEXTS,
-            );
             let built_into = if number % 3 == 2 {
                 last_built_into
             } else {
@@ -22341,8 +22359,6 @@ fn pedia_win_do_job_article_matches_the_original() {
         for (picture, number) in game.icon_sprites.iter_mut().zip(0i16..) {
             picture.area.bottom = 8 + number % 5;
         }
-        system.picture_widths = Some(job_building_width);
-        system.picture_heights = Some(job_building_height);
         let mut entries = PediaEntries::new();
         for entry in 0..entry_count {
             pedia_win_add_string(&mut entries, 0, JOB_GROUP, first_job + entry);
@@ -22362,6 +22378,240 @@ fn an_article_past_the_jobs_is_refused() {
     pedia_win_add_string(&mut entries, 0, JOB_GROUP, game.specialties.len() as i16);
     entries.chosen = 0;
     pedia_win_do_job_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
+    );
+}
+
+/// Matches the runner of PediaWin_DoBuildingsArticle: the buildings' group of entries, and
+/// the stored text that says "prerequisite".
+const BUILDING_GROUP: i16 = 4;
+const MISC_PREREQUISITE: usize = 188;
+const MISC_PREREQUISITE_WORD: i16 = 55;
+
+/// Names the jobs' experts, the goods and the buildings, and sizes the buildings'
+/// pictures, as the runners of the job and buildings articles do.
+fn name_the_jobs_and_buildings(game: &mut Game, case: &DrawnCase, system: &mut NotingSystem) {
+    *game = game_with_named_goods(case);
+    let specialty_count = game.specialties.len() as i16;
+    for (specialty, number) in game.specialties.iter_mut().zip(0i16..) {
+        write_i16(&mut specialty.0, SPECIALTY_NAME_OFFSET, number);
+        write_i16(
+            &mut specialty.0,
+            SPECIALTY_EXPERT_NAME_OFFSET,
+            specialty_count + number,
+        );
+    }
+    for (building, number) in game.buildings.iter_mut().zip(0i16..) {
+        write_i16(
+            &mut building.0,
+            BUILDING_NAME_OFFSET,
+            (BUILDING_NAMES_FROM + number) % STORED_TEXTS,
+        );
+    }
+    system.picture_widths = Some(job_building_width);
+    system.picture_heights = Some(job_building_height);
+}
+
+/// Buildings without a picture, with a picture whose height is odd and below nought, with
+/// the larger text and with neither; worked by no job, by each job whose goods or picture
+/// the article tells apart, and by the two jobs it does not show; built up from no building,
+/// from below nought of another kind, from the first building and from another; and lists
+/// of none and two entries, each chosen, none and one past the last. The font texts are
+/// wrapped in is compared after.
+///
+/// Left out: buildings whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none.
+#[test]
+fn pedia_win_do_buildings_article_matches_the_original() {
+    const BUILDINGS: [i16; 10] = [0, 3, 5, 12, 13, 14, 15, 16, 31, 41];
+    const JOBS: [i16; 9] = [-1, -3, 0, 8, 13, 16, 17, 18, 21];
+    const LESSER_BUILDINGS: [i16; 4] = [-1, -2, 0, 30];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for building in BUILDINGS {
+            for job in JOBS {
+                for lesser in LESSER_BUILDINGS {
+                    cases.push(DrawnCase {
+                        numbers: [1, 0, building, job, lesser, 0],
+                        ..window
+                    });
+                }
+            }
+        }
+        for entry_count in [0, 2] {
+            for chosen in [-1, 0, 1, 2] {
+                cases.push(DrawnCase {
+                    numbers: [entry_count, chosen, 12, 9, 2, 0],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original(
+        "PediaWin_DoBuildingsArticle",
+        &cases,
+        |case, game, system| {
+            let [entry_count, chosen, first_building, job, lesser, _] = case.numbers;
+            name_the_jobs_and_buildings(game, case, system);
+            for building in &mut game.buildings {
+                building.0[LESSER_BUILDING_OFFSET] = lesser as u8;
+            }
+            game.job_of_building.fill(job as u8);
+            game.misc_words[MISC_PREREQUISITE] = MISC_PREREQUISITE_WORD;
+            game.control_look.wrap_font = FONTS_AT[0];
+            let mut entries = PediaEntries::new();
+            for entry in 0..entry_count {
+                pedia_win_add_string(&mut entries, 0, BUILDING_GROUP, first_building + entry);
+            }
+            entries.chosen = chosen;
+            pedia_win_do_buildings_article(game, system, &case.port(), &case.frame(), &mut entries);
+            let wrap_font = FONTS_AT
+                .iter()
+                .position(|font| *font == game.control_look.wrap_font)
+                .map_or(-1, |place| place as i16);
+            [wrap_font, 0]
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_DoBuildingsArticle reads byte 504 of a table that holds 504")]
+fn an_article_past_the_buildings_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, BUILDING_GROUP, 42);
+    entries.chosen = 0;
+    pedia_win_do_buildings_article(
+        &mut game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame(),
+        &mut entries,
+    );
+}
+
+/// Matches the runner of PediaWin_DoTerrainArticle: the terrains' group of entries, the
+/// stored texts that name the resources and the forest, and the numbers that mark the
+/// grounds and the other terrain pictures.
+const TERRAIN_GROUP: i16 = 2;
+const TERRAIN_JOBS: usize = 9;
+const RESOURCE_NAMES_FROM: i16 = 30;
+const FOREST_WORD: i16 = 50;
+const FEATURE_FOREST_WORD: usize = 0;
+const GROUNDS_MARKED_FROM: i16 = 0x300;
+const TERRAIN_PICTURES_MARKED_FROM: i16 = 0x400;
+
+/// Sets up a case of PediaWin_DoTerrainArticle as its runner does.
+fn set_up_the_terrains(game: &mut Game, yielding_jobs: i16, bonus: i16) {
+    for (specialty, number) in game.specialties.iter_mut().zip(0i16..) {
+        write_i16(&mut specialty.0, SPECIALTY_NAME_OFFSET, number);
+    }
+    number_the_misc_words(game);
+    for (facts, number) in game.terrain_facts.iter_mut().zip(0i16..) {
+        facts.0 = [0; TERRAIN_FACTS_RECORD_BYTES];
+        write_i16(&mut facts.0, TERRAIN_NAME_OFFSET, number);
+        facts.0[TERRAIN_MOVEMENT_OFFSET] = (number + 1) as u8;
+        facts.0[TERRAIN_DEFENCE_OFFSET] = (number % 4) as u8;
+        for job in 0..TERRAIN_JOBS {
+            if yielding_jobs >> job & 1 != 0 {
+                facts.0[TERRAIN_YIELDS_OFFSET + job] = job as u8 + 2;
+            }
+        }
+        game.terrain_bonuses[number as usize] = bonus;
+    }
+    for (name, number) in game.resource_names.iter_mut().zip(0i16..) {
+        *name = RESOURCE_NAMES_FROM + number;
+    }
+    game.feature_words[FEATURE_FOREST_WORD] = FOREST_WORD;
+    for (ground, number) in game.terrain_base_sprites.iter_mut().zip(0i16..) {
+        *ground = Sprite::EMPTY;
+        ground.bounds.left = GROUNDS_MARKED_FROM + number;
+    }
+    for (picture, number) in game.terrain_sprites.iter_mut().zip(0i16..) {
+        *picture = Sprite::EMPTY;
+        picture.bounds.left = TERRAIN_PICTURES_MARKED_FROM + number;
+    }
+    for (square, number) in game.forest_pattern.iter_mut().zip(0u8..) {
+        *square = number * 5 % 16;
+    }
+}
+
+/// Every terrain that is drawn or named apart: a plain kind and the kind whose forest is
+/// a ground, each with a forest named so and not, ice, ocean, sea lane, mountains and
+/// hills; each yielding to no job and to three, with no bonus resource and with one. Then
+/// the first terrain with each set of jobs whose yields or notes differ and each bonus
+/// resource the yields tell apart, one below nought besides the one that means none; and
+/// lists of none and two entries, each chosen, none and one past the last. Ports of a
+/// height that puts the article above the frame's top, and below it.
+///
+/// Left out: terrains whose article the runner does not serve, for which the oracle's
+/// stand-in serves its first text where the system finds none; and more jobs with yields
+/// at once, whose calls would be more than are compared.
+#[test]
+fn pedia_win_do_terrain_article_matches_the_original() {
+    const TERRAINS: [i16; 14] = [0, 1, 3, 8, 9, 15, 16, 17, 23, 24, 25, 26, 27, 28];
+    const YIELDING_JOBS: [i16; 5] = [0, 0x111, 0x0c6, 0x020, 0x008];
+    const BONUSES: [i16; 11] = [-1, -2, 3, 4, 5, 6, 7, 9, 10, 12, 13];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for (terrain, port_height) in TERRAINS.into_iter().zip([10, 300].into_iter().cycle()) {
+            for yielding_jobs in [0, 0x111] {
+                for bonus in [-1, 9] {
+                    cases.push(DrawnCase {
+                        numbers: [1, 0, terrain, yielding_jobs, bonus, port_height],
+                        ..window
+                    });
+                }
+            }
+        }
+        for yielding_jobs in YIELDING_JOBS {
+            for bonus in BONUSES {
+                cases.push(DrawnCase {
+                    numbers: [1, 0, 0, yielding_jobs, bonus, 200],
+                    ..window
+                });
+            }
+        }
+        for entry_count in [0, 2] {
+            for chosen in [-1, 0, 1, 2] {
+                cases.push(DrawnCase {
+                    numbers: [entry_count, chosen, 27, 0x111, 9, 200],
+                    ..window
+                });
+            }
+        }
+    }
+    assert_drawn_as_the_original("PediaWin_DoTerrainArticle", &cases, |case, game, system| {
+        let [entry_count, chosen, first_terrain, yielding_jobs, bonus, port_height] = case.numbers;
+        set_up_the_terrains(game, yielding_jobs, bonus);
+        let port = Port {
+            height: port_height,
+            ..case.port()
+        };
+        let mut entries = PediaEntries::new();
+        for entry in 0..entry_count {
+            pedia_win_add_string(&mut entries, 0, TERRAIN_GROUP, first_terrain + entry);
+        }
+        entries.chosen = chosen;
+        pedia_win_do_terrain_article(game, system, &port, &case.frame(), &mut entries);
+        NO_NUMBERS
+    });
+}
+
+#[test]
+#[should_panic(expected = "PediaWin_DoTerrainArticle reads byte 464 of a table that holds 464")]
+fn an_article_past_the_terrains_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut entries = PediaEntries::new();
+    pedia_win_add_string(&mut entries, 0, TERRAIN_GROUP, 29);
+    entries.chosen = 0;
+    pedia_win_do_terrain_article(
         &mut game,
         &mut case.system(),
         &case.port(),

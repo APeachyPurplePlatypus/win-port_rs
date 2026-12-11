@@ -84,6 +84,10 @@ pub const SITE_COUNT: usize = 15;
 pub const DIFFICULTY_LEVEL_COUNT: usize = 5;
 pub const GOODS_NAME_WORD_COUNT: usize = 20;
 pub const COLONY_MESSAGE_WORD_COUNT: usize = 19;
+pub const TERRAIN_BASE_SPRITE_COUNT: usize = 0x1b;
+pub const TERRAIN_SPRITE_COUNT: usize = 0xbe;
+pub const FOREST_PATTERN_SQUARES: usize = 9;
+pub const RESOURCE_NAME_COUNT: usize = 14;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const HINT_FLAGS_OFFSET: usize = 6;
@@ -516,6 +520,16 @@ pub struct Game {
     /// The bonus resource each kind of terrain can have.
     pub terrain_bonuses: TerrainBonuses,
     pub terrain_facts: TerrainFactsTable,
+    /// The picture of each kind of terrain's ground.
+    pub terrain_base_sprites: [Sprite; TERRAIN_BASE_SPRITE_COUNT],
+    /// The pictures drawn over the ground: forests, hills, mountains, rivers, roads and
+    /// bonus resources.
+    pub terrain_sprites: [Sprite; TERRAIN_SPRITE_COUNT],
+    /// Which of the forest, hill or mountain pictures each square of the encyclopedia's
+    /// three by three picture of a terrain takes.
+    pub forest_pattern: [u8; FOREST_PATTERN_SQUARES],
+    /// The stored text that names each bonus resource.
+    pub resource_names: [i16; RESOURCE_NAME_COUNT],
     /// The top unit on the current colony's square.
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
@@ -762,6 +776,10 @@ impl Game {
             fields_reached: [0; MAP_STATUS_COUNT],
             terrain_bonuses: [0; TERRAIN_BONUS_COUNT],
             terrain_facts: [TerrainFacts::BLANK; TERRAIN_FACTS_COUNT],
+            terrain_base_sprites: [Sprite::EMPTY; TERRAIN_BASE_SPRITE_COUNT],
+            terrain_sprites: [Sprite::EMPTY; TERRAIN_SPRITE_COUNT],
+            forest_pattern: [0; FOREST_PATTERN_SQUARES],
+            resource_names: [0; RESOURCE_NAME_COUNT],
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
             job_popup_active: 0,
