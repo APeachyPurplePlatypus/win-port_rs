@@ -132,6 +132,7 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
+use colonization_rules::super_window::super_win_execute;
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::text::TextPool;
@@ -523,9 +524,9 @@ impl WindowSystem for NotingSystem {
         self.answer as i16
     }
 
-    /// Matches the oracle's runner of `EventWin_Modal`: each task is noted with the game's
-    /// modal window, and a handler ends the loop once as many tasks as the answer says
-    /// have been handled.
+    /// Matches the oracle's runners of modal loops: each task is noted with the game's
+    /// modal window, and once as many tasks as the answer says have been handled, a handler
+    /// ends both the window's loop and the game's modal wait.
     fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16 {
         self.note(SystemCall::DoTask, WindowRef::NONE).long_number = game.modal_window.0;
         let tasks_handled = self
@@ -535,6 +536,7 @@ impl WindowSystem for NotingSystem {
             .count();
         if tasks_handled == self.answer as usize {
             event_win_end_modal(game, window.events());
+            game.is_modal_done = true;
         }
         self.answer as i16
     }
@@ -11358,10 +11360,6 @@ struct ModalObject {
 }
 
 impl ModalWindow for ModalObject {
-    fn address(&self) -> WindowRef {
-        WindowRef(WINDOW_OBJECT_MARK)
-    }
-
     fn screen(&self) -> &Screen {
         &self.screen
     }
@@ -11381,11 +11379,65 @@ fn event_win_modal_matches_the_original() {
             screen: objects.screen,
             events: EventWindow::default(),
         };
-        event_win_modal(&mut game, system, &mut window);
+        event_win_modal(
+            &mut game,
+            system,
+            &mut window,
+            WindowRef(WINDOW_OBJECT_MARK),
+        );
         let has_modal_window = game.modal_window != WindowRef::NONE;
         pair((window.events.running, i16::from(has_modal_window)))
     };
     assert_thunk_matches_answering("EventWin_Modal", thunk, &TASKS_BEFORE_THE_END);
+}
+
+/// Matches `oracle/groups/window_system.c`: where the super window's drawing port draws.
+const SUPER_WINDOW_SURFACE: u32 = 0x5355_5000;
+const SUPER_WINDOW_BOUNDS: Rect = Rect {
+    left: 0,
+    top: 0,
+    right: 640,
+    bottom: 480,
+};
+
+/// Every chained window, with the wait ended after one task, two and five.
+#[test]
+fn super_win_execute_matches_the_original() {
+    const TASKS_BEFORE_THE_END: [u8; 3] = [1, 2, 5];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, chained) in every_chained_window().into_iter().enumerate() {
+        let tasks = cycled(&TASKS_BEFORE_THE_END, variant);
+        oracle_input.extend(&chained.case_bytes);
+        oracle_input.push(tasks);
+
+        let mut game = Game::blank();
+        let mut system = quiet_system();
+        system.answer = u32::from(tasks);
+        let mut window = SuperWindowParts {
+            window: GameWindowParts {
+                port: Port {
+                    window: WindowRef(SUPER_WINDOW_SURFACE),
+                    bounds: SUPER_WINDOW_BOUNDS,
+                    ..Port::default()
+                },
+                screen: chained.screen,
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+                dialog: chained.dialog,
+                game: GameWindow::default(),
+            },
+            backdrop_screen: Screen::default(),
+            backdrop_table: EventTable::EMPTY,
+            backdrop_events: EventWindow::NOT_RUNNING,
+        };
+        super_win_execute(&mut game, &mut system, &chained.controls, &mut window);
+        let mut answer = system_answer_of(&chained.screen, &system);
+        answer[4..6].copy_from_slice(&window.window.events.running.to_le_bytes());
+        answer[6..8].copy_from_slice(&i16::from(game.is_modal_done).to_le_bytes());
+        ported_results.extend(answer);
+    }
+    assert_matches_original("SuperWin_Execute", &oracle_input, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: every byte of the popup before it is cleared.

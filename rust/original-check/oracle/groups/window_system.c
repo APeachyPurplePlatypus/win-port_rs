@@ -6889,26 +6889,64 @@ WINDOW_RUNNER(dialog_dispose_window_1050_906a)
  *         system's answer is how many tasks are handled before a handler ends the loop.
  * answer: as for a system case, the pair being whether the window's loop still runs and
  *         whether the game has a modal window afterwards; each task noted with the game's
- *         modal window, WINDOW_OBJECT_MARK for the window object. */
+ *         modal window, WINDOW_OBJECT_MARK for the window object.
+ * The handler ends both the window's loop and the game's modal wait, so that one handler
+ * serves every modal loop. */
 #define WINDOW_OBJECT_MARK 0x57494e00
 
 static int tasks_handled;
+static EventWin *window_of_the_loop;
 
 static void end_modal_after_the_tasks_asked(struct noted_call *note)
 {
     note->long_number = g_modal_win == (EventWin *)&window_object ? WINDOW_OBJECT_MARK
                                                                    : (far_ref)g_modal_win;
-    if (++tasks_handled == (int)given.system_answer)
-        EventWin_EndModal(g_modal_win);
+    if (++tasks_handled != (int)given.system_answer)
+        return;
+    EventWin_EndModal(window_of_the_loop);
+    g_modal_done = 1;
 }
 
 static void run_EventWin_Modal_cases(void)
 {
     do_task_listener = end_modal_after_the_tasks_asked;
+    window_of_the_loop = (EventWin *)&window_object;
     while (read_system_case()) {
         tasks_handled = 0;
         EventWin_Modal((EventWin *)&window_object);
         write_system_answer_with_pair(0, ((EventWin *)&window_object)->running, g_modal_win != 0);
+    }
+    do_task_listener = 0;
+}
+
+/* SuperWin_Execute
+ * case:   as for a focus case, then how many tasks are handled before a handler ends the
+ *         game's modal wait (one byte). The window's drawing port draws on
+ *         SUPER_WINDOW_SURFACE over SUPER_WINDOW_BOUNDS.
+ * answer: as for a system case, the pair being whether the window's own loop still runs and
+ *         whether the game's modal wait is done afterwards. */
+#define SUPER_WINDOW_SURFACE 0x53555000
+
+static const RECT super_window_bounds = { 0, 0, 640, 480 };
+
+static void run_SuperWin_Execute_cases(void)
+{
+    unsigned char tasks;
+    EventWin *events = (EventWin *)game_window.dialog;
+
+    do_task_listener = end_modal_after_the_tasks_asked;
+    window_of_the_loop = events;
+    while (read_focus_case() && read_exactly(&tasks, 1)) {
+        __builtin_memset(&game_window, 0, sizeof game_window);
+        ((GRPort *)game_window.port)->win = (void *)SUPER_WINDOW_SURFACE;
+        ((GRPort *)game_window.port)->bounds = super_window_bounds;
+        *(DialogWin *)game_window.dialog = window_object;
+        given.system_answer = tasks;
+        tasks_handled = 0;
+        g_modal_done = 0;
+        SuperWin_Execute((SuperWin *)&game_window);
+        window_object = *(DialogWin *)game_window.dialog;
+        write_system_answer_with_pair(0, events->running, g_modal_done);
     }
     do_task_listener = 0;
 }
@@ -8580,6 +8618,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MSShowWindow_of_1060_8623", run_MSShowWindow_of_1060_8623_cases },
     { "dialog_dispose_window_1050_906a", run_dialog_dispose_window_1050_906a_cases },
     { "EventWin_Modal", run_EventWin_Modal_cases },
+    { "SuperWin_Execute", run_SuperWin_Execute_cases },
     { "win_center_1008_dacd", run_win_center_1008_dacd_cases },
     { "win_center_1010_299c", run_win_center_1010_299c_cases },
     { "win_center_1020_abcb", run_win_center_1020_abcb_cases },
