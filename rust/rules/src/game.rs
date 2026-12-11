@@ -254,6 +254,8 @@ pub struct Game {
     pub map_size: MapSize,
     pub map: MapPlanes,
     pub map_mode: i16,
+    /// The mode the map is being drawn again in, which nothing reads.
+    pub redraw_mode: i16,
     /// How many squares the map has, its width times its height.
     pub map_cells: i32,
     /// How many bytes of each map plane are in use.
@@ -576,6 +578,7 @@ impl Game {
             },
             map: MapPlanes::empty(),
             map_mode: 0,
+            redraw_mode: 0,
             map_cells: 0,
             map_bytes: 0,
             view_pixel_width: 0,

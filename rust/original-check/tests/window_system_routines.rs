@@ -85,7 +85,9 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::MapPlanes;
-use colonization_rules::map_region::{generate_terrain_map, generate_terrain_map_region};
+use colonization_rules::map_region::{
+    generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
+};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -113,6 +115,7 @@ use colonization_rules::pedia_window::{
     PediaWindowParts, PEDIA_WIN_ON_OKCLICK,
 };
 use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
+use colonization_rules::picture_preloading::preload_pictures;
 use colonization_rules::placement_handlers::{
     col_child_draw_all, col_child_min_button, col_child_on_move, col_child_on_size,
     main_win_on_move, main_win_on_size,
@@ -168,7 +171,7 @@ use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
-use colonization_rules::unit_piece::{piece_draw, piece_draw_noport};
+use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::vlist::VList;
 use colonization_rules::window_caption::*;
@@ -354,6 +357,20 @@ enum SystemCall {
     SubclassDialog,
     SubclassPort,
     CopyPaletteColors,
+    MakePalette,
+    DeletePalette,
+}
+
+/// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
+/// colour table.
+const MADE_PALETTE: u16 = 0x2e71;
+
+/// A colour table of a palette, made with no seed and holding no memory.
+fn colors_of_palette(palette: u16) -> ColorTable {
+    ColorTable {
+        palette,
+        ..ColorTable::default()
+    }
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -1340,6 +1357,16 @@ impl Drawing for NotingSystem {
         self.desktop
     }
 
+    fn make_palette(&mut self) -> u16 {
+        self.note(SystemCall::MakePalette, WindowRef::NONE);
+        MADE_PALETTE
+    }
+
+    fn delete_palette(&mut self, palette: u16) {
+        self.note(SystemCall::DeletePalette, WindowRef::NONE)
+            .numbers[0] = palette as i16;
+    }
+
     fn set_text_color(&mut self, color: u8) {
         self.note(SystemCall::SetTextColor, WindowRef::NONE).numbers[0] = i16::from(color);
     }
@@ -1968,9 +1995,7 @@ fn open_desktop_backdrop(
         game.backdrop_window = OPEN_BACKDROP_MARK;
     }
     game.popup_parent = WindowRef(POPUP_PARENT_MARK);
-    game.game_palette = ColorTable {
-        palette: objects.menu.handle as u16,
-    };
+    game.game_palette = colors_of_palette(objects.menu.handle as u16);
     open_backdrop(&mut game, system);
     let is_over_backdrop = game.popup_parent == game.backdrop_window;
     if game.backdrop_window == OPEN_BACKDROP_MARK {
@@ -2030,7 +2055,7 @@ fn super_win_init_matches_the_original() {
                 let mut system = noting_system(window_made);
                 system.desktop = desktop;
                 let mut game = Game::blank();
-                game.game_palette = ColorTable { palette };
+                game.game_palette = colors_of_palette(palette);
                 game.is_modal_done = is_modal_done;
                 let parts = DialogWindowParts::all_bytes(UNTOUCHED_BYTE);
                 let mut window = SuperWindowParts {
@@ -2115,9 +2140,7 @@ impl PediaMaking {
             window: WindowRef(self.main_window),
             ..Screen::default()
         };
-        game.game_palette = ColorTable {
-            palette: CHILD_GAME_PALETTE,
-        };
+        game.game_palette = colors_of_palette(CHILD_GAME_PALETTE);
         game.draw_color = self.draw_color;
         let mut child = ChildWindowParts {
             window: game_window_of_all_bytes(UNTOUCHED),
@@ -2340,9 +2363,7 @@ impl ChildMaking {
             window: WindowRef(self.main_window),
             ..Screen::default()
         };
-        game.game_palette = ColorTable {
-            palette: CHILD_GAME_PALETTE,
-        };
+        game.game_palette = colors_of_palette(CHILD_GAME_PALETTE);
         let mut parts = ChildWindowParts {
             window: game_window_of_all_bytes(UNTOUCHED),
             frame: ChildWindow::default(),
@@ -5422,7 +5443,7 @@ fn assert_window_building_reports(
                             style,
                             place,
                         },
-                        colors: &ColorTable { palette },
+                        colors: &colors_of_palette(palette),
                         owner: &owner,
                     },
                 );
@@ -5838,7 +5859,12 @@ fn screen_set_ctable_matches_the_original() {
                 ..Screen::default()
             };
             let screen_before = screen;
-            screen_set_ctable(&mut system, &mut screen, COLORS_AT, &ColorTable { palette });
+            screen_set_ctable(
+                &mut system,
+                &mut screen,
+                COLORS_AT,
+                &colors_of_palette(palette),
+            );
             assert_eq!(
                 screen,
                 Screen {
@@ -12716,9 +12742,7 @@ const THUNKS: [(&str, Thunk); 293] = [
         nothing()
     }),
     ("win_select_palette_1060_b07f", |system, objects, given| {
-        let colors = ColorTable {
-            palette: given.numbers[0] as u16,
-        };
+        let colors = colors_of_palette(given.numbers[0] as u16);
         win_select_palette_1060_b07f(system, &objects.screen, &colors);
         nothing()
     }),
@@ -13765,6 +13789,49 @@ fn generate_terrain_map_matches_the_original() {
         set_up_map_window_of_the_region(&case.drawn, game);
         generate_terrain_map(game, system, case.drawn.numbers[4]);
         (NO_NUMBERS, drawn_region_state(game))
+    });
+}
+
+#[test]
+fn piece_init_matches_the_original() {
+    let thunk: Thunk = |system, objects, given| {
+        let mut game = Game::blank();
+        game.flag_sprite.bounds.left = given.numbers[0];
+        game.icon_port.window = objects.screen.window;
+        piece_init(&mut game, system);
+        nothing()
+    };
+    assert_thunk_matches("PieceInit", thunk);
+}
+
+/// The founding fathers' pictures loaded in turn, with the game's random numbers starting
+/// from the system's answer and answered as they stand after. The first two states draw
+/// nought, then nought again, before the colour table's seed.
+#[test]
+fn preload_pictures_matches_the_original() {
+    const RANDOM_STATES: [u32; 5] = [0x56da_ebe3, 0xd6da_ebe3, 0, 0x0001_8001, 0xfffe_7fff];
+    let thunk: Thunk = |system, _, _| {
+        let mut game = Game::blank();
+        game.random.state = system.answer;
+        preload_pictures(&mut game, system);
+        number(game.random.state as i32)
+    };
+    assert_thunk_matches_answering("preload_pictures", thunk, &RANDOM_STATES);
+}
+
+/// The map window's whole view, as for GenerateTerrainMap, drawn in the mode and from the
+/// mode before that the first two numbers of each case give.
+#[test]
+fn redraw_map_in_mode_matches_the_original() {
+    let cases = map_view_cases(0x4b7);
+    assert_drawn_with_more_as_the_original("redraw_map_in_mode", &cases, |case, game, system| {
+        set_up_drawn_map(case, game);
+        set_up_map_window_of_the_region(&case.drawn, game);
+        game.redraw_mode = case.drawn.numbers[1];
+        redraw_map_in_mode(game, system, case.drawn.numbers[4], case.drawn.numbers[0]);
+        let mut state = drawn_region_state(game);
+        state.extend(game.redraw_mode.to_le_bytes());
+        (NO_NUMBERS, state)
     });
 }
 

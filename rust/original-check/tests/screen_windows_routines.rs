@@ -253,6 +253,14 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here asks a drawing port's clip");
     }
 
+    fn make_palette(&mut self) -> u16 {
+        panic!("no routine checked here makes a palette");
+    }
+
+    fn delete_palette(&mut self, _: u16) {
+        panic!("no routine checked here lets go of a palette");
+    }
+
     fn copy_to_screen(&mut self, _: &Port, _: &Screen, _: &Rect, _: &Rect) {
         panic!("no routine checked here copies onto a window");
     }

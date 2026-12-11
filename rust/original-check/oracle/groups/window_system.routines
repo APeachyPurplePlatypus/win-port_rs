@@ -373,6 +373,7 @@ button_click
 map_draw_unit_marks
 InfoCargo
 PieceDraw
+PieceInit
 PieceDraw_noport
 win_set_caption_1008_cf0f
 DrawColonies
@@ -400,6 +401,7 @@ SuperWin_Execute
 GenerateTerrainTile
 GenerateTerrainMapRegion
 GenerateTerrainMap
+redraw_map_in_mode
 SuperWin_GoAway
 SRadioSet_Show
 ColChild_InitCWin_nc
