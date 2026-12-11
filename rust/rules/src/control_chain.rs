@@ -18,6 +18,12 @@ const NEW_CONTROLS_SEGMENT: u32 = 0x8000;
 const NEW_CONTROL_STRIDE: u32 = 0x40;
 const NEW_CONTROL_PLACES: u32 = 0x1_0000 / NEW_CONTROL_STRIDE;
 
+/// Where the port places the control made with `new` at `place` among them.
+fn new_control_address(place: u32) -> FarPointer {
+    let offset = place * NEW_CONTROL_STRIDE;
+    FarPointer((NEW_CONTROLS_SEGMENT << 16) | offset)
+}
+
 /// The controls of the game's windows, each found by where the original keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Controls {
@@ -33,7 +39,7 @@ impl Controls {
     /// Panics when every such place is held.
     pub fn make_button(&mut self, construct: fn(&mut Control, &mut Button)) -> FarPointer {
         let address = (0..NEW_CONTROL_PLACES)
-            .map(|place| FarPointer((NEW_CONTROLS_SEGMENT << 16) | place * NEW_CONTROL_STRIDE))
+            .map(new_control_address)
             .find(|address| self.get(*address).is_none())
             .unwrap_or_else(|| panic!("all {NEW_CONTROL_PLACES} places for new controls are held"));
         let mut control = Control::default();
