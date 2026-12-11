@@ -6,10 +6,10 @@ use crate::drawing::{port_height_1048_d7c5, port_width_1048_d4f6, Port};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::host::{Handlers, WindowSystem};
-use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b, Rect};
+use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b, Rect, ScreenBox};
 use crate::window_ref::{
     get_win_1008_e4e5, get_win_1038_e372, get_win_1048_e6d0, get_win_1060_ab6e, ColorTable,
-    EventWindow, Screen,
+    EventWindow, Screen, WindowRef,
 };
 use crate::window_system::{
     scroll_get_range_ex_1060_adea, scroll_get_range_ex_1060_ae1d, submenu_of_1038_e55f,
@@ -51,6 +51,8 @@ pub struct ChildWindow {
     pub placement_window: i16,
     /// The timer of the message the title bar shows, or -1 while it shows none.
     pub message_timer: i16,
+    /// Not nought once a picture dragged over the window has been let go of.
+    pub dropped: i16,
 }
 
 /// A film being played.
@@ -477,6 +479,36 @@ pub fn screen_set_ctable(
 ) {
     screen.color_table = colors_at;
     win_select_palette_1060_b07f(system, screen, colors);
+}
+
+/// What a window of the system is made with: its title, without the zero byte that ends it
+/// in the original, its style and its place on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowMaking<'a> {
+    pub title: &'a [u8],
+    pub style: i16,
+    pub place: ScreenBox,
+}
+
+/// The original's `Screen_Init`: makes a window object's window anew, closing the one it
+/// had, has the new window's events go to the object the original keeps at `object`, and
+/// has it draw with the table of colours kept at `colors_at`.
+pub fn screen_init(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+) {
+    screen.style = making.style;
+    if screen.window != WindowRef::NONE {
+        screen.window = system.dispose_window(screen.window);
+    }
+    screen.window =
+        system.create_window(making.title, making.style, &making.place, WindowRef::NONE);
+    system.attach_object(screen.window, object);
+    screen_set_ctable(system, screen, colors_at, colors);
 }
 
 const CHILD_TILE_WIDTH: i16 = 0x3e;

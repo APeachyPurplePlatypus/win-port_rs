@@ -153,6 +153,9 @@ enum system_call {
     CURTAIN_UNCOVERS,
     FILL_GAME_PALETTE,
     DISPOSE_RADIO_BUTTONS,
+    IS_RIGHT_BUTTON_DOWN,
+    CREATE_WINDOW,
+    ATTACH_OBJECT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -372,6 +375,12 @@ static void give_size(RECT *size)
 __attribute__((weak)) int MSLButtonDown(void)
 {
     note_call(IS_LEFT_BUTTON_DOWN, 0);
+    return (i16)given.system_answer;
+}
+
+__attribute__((weak)) int mouse_right_down_1078_2cfb(void)
+{
+    note_call(IS_RIGHT_BUTTON_DOWN, 0);
     return (i16)given.system_answer;
 }
 
@@ -613,6 +622,33 @@ __attribute__((weak)) void *MSDisposeWindow(MSWin *window)
 {
     note_call(DISPOSE_WINDOW, window);
     return (void *)given.system_answer;
+}
+
+/* The window object Screen_Init makes a window for, and where the port keeps it. */
+static Screen initialised_screen;
+#define INITIALISED_SCREEN_AT 0x1060a4d4u
+#define NOT_THE_INITIALISED_SCREEN 0xffffffffu
+
+/* The place is noted as the area's edges: across, down, wide and high. */
+__attribute__((weak)) MSWin *create_MSWindowClass_window(char *title, unsigned flag_word, int x,
+                                                         int y, int w, int h, MSWin *parent)
+{
+    struct noted_call *note = note_call(CREATE_WINDOW, parent);
+
+    note->numbers[0] = flag_word;
+    note_text(note, title);
+    note->has_area = 1;
+    note->edges[0] = x;
+    note->edges[1] = y;
+    note->edges[2] = w;
+    note->edges[3] = h;
+    return (MSWin *)given.system_answer;
+}
+
+__attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
+{
+    note_call(ATTACH_OBJECT, window)->long_number =
+        object == &initialised_screen ? INITIALISED_SCREEN_AT : NOT_THE_INITIALISED_SCREEN;
 }
 
 __attribute__((weak)) void win_set_icon_1078_2832(MSWin *window, int icon)
@@ -2114,6 +2150,61 @@ static void run_popup_get_first_edit_text_cases(void)
         calls_made = 0;
         popup_get_first_edit_text(&popup, text);
         write_exactly(text, sizeof text);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
+/* case:   the window object's window (32-bit); the style (16-bit); the title in TITLE_BYTES
+ *         bytes ended by a zero byte; the place across, down, wide and high and the handle
+ *         of the palette (16-bit each); the window the system makes (32-bit)
+ * answer: the object's window and style (32-bit, 16-bit); where its table of colours is
+ *         (32-bit, nought when it is the table given); how many other bytes of the object
+ *         changed (16-bit); how many calls were made on the system (one byte) and the calls */
+static void run_Screen_Init_cases(void)
+{
+    static CTable colors;
+    struct {
+        far_ref window;
+        i16 style;
+        char title[TITLE_BYTES];
+        i16 place[4];
+        u16 palette;
+        far_ref window_made;
+    } __attribute__((packed)) init_given;
+    Screen screen_before;
+    far_ref table_kept;
+    far_ref window_kept;
+    i16 style_kept;
+    int position;
+    int changed_bytes;
+
+    while (read_exactly(&init_given, sizeof init_given)) {
+        __builtin_memset(&initialised_screen, UNTOUCHED_BYTE, sizeof initialised_screen);
+        initialised_screen.win = (void *)init_given.window;
+        screen_before = initialised_screen;
+        fill_with_pattern(&colors, sizeof colors, 54);
+        colors.hpal = init_given.palette;
+        given.system_answer = init_given.window_made;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        Screen_Init(&initialised_screen, init_given.title, init_given.style, init_given.place[0],
+                    init_given.place[1], init_given.place[2], init_given.place[3], &colors);
+        window_kept = (far_ref)initialised_screen.win;
+        style_kept = initialised_screen.style;
+        table_kept =
+            initialised_screen.ctable == (void *)&colors ? 0 : (far_ref)initialised_screen.ctable;
+        initialised_screen.win = screen_before.win;
+        initialised_screen.style = screen_before.style;
+        initialised_screen.ctable = screen_before.ctable;
+        changed_bytes = 0;
+        for (position = 0; position < (int)sizeof initialised_screen; position++)
+            changed_bytes +=
+                ((char *)&initialised_screen)[position] != ((char *)&screen_before)[position];
+        write_exactly(&window_kept, sizeof window_kept);
+        write_i16(style_kept);
+        write_exactly(&table_kept, sizeof table_kept);
+        write_i16(changed_bytes);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
@@ -6265,6 +6356,65 @@ static void draw_ColChild_DrawAll(void) { handle_sized_child_event(ColChild_Draw
 static void run_ColChild_OnSize_cases(void) { run_drawn_cases(draw_ColChild_OnSize); }
 static void run_ColChild_DrawAll_cases(void) { run_drawn_cases(draw_ColChild_DrawAll); }
 
+/* ColChild_DragIconMUp and ColChild_DragIconMove: the window whose event is handled is the
+ * case's, its frame the case's inside. The port things are kept aside in while a picture is
+ * dragged has the surface DRAG_KEEPER_SURFACE; the picture is the row picture the case
+ * names.
+ * numbers: the mouse's x and y; the keeper's area (left, top, right, bottom).
+ * more: where the picture is (left, top, right, bottom); the picture; where the mouse was
+ *       let go, across and down; whether the window was dropped on.
+ * answer's bytes first: the keeper's area, where the picture is, where the mouse was let
+ *       go and whether the window was dropped on (16-bit each). */
+#define DRAG_KEEPER_SURFACE 0x0d0d0001u
+
+static GRPort drag_keeper;
+
+static void set_area(RECT *area, const i16 *edges)
+{
+    area->left = edges[0];
+    area->top = edges[1];
+    area->right = edges[2];
+    area->bottom = edges[3];
+}
+
+static void write_area(const RECT *area)
+{
+    write_i16(area->left);
+    write_i16(area->top);
+    write_i16(area->right);
+    write_i16(area->bottom);
+}
+
+static void drag_over_the_window(void (*handle)(int x, int y))
+{
+    ColChild *child = (ColChild *)drawn_window;
+
+    __builtin_memset(&drag_keeper, 0, sizeof drag_keeper);
+    drag_keeper.win = (void *)DRAG_KEEPER_SURFACE;
+    g_drag_port = &drag_keeper;
+    set_area(&g_drag_rect_src, &drawn.numbers[2]);
+    set_area(&g_drag_rect_dst[0], &drawn.more[0]);
+    g_drag_sprite = &g_icon_sprites[drawn.more[4]];
+    g_drag_x = drawn.more[5];
+    g_drag_y = drawn.more[6];
+    child->dropped = drawn.more[7];
+    g_current_window = drawn_window + PORT_DIALOG_BASE;
+    handle(drawn.numbers[0], drawn.numbers[1]);
+    g_current_window = 0;
+    write_area(&g_drag_rect_src);
+    write_area(&g_drag_rect_dst[0]);
+    write_i16(g_drag_x);
+    write_i16(g_drag_y);
+    write_i16(child->dropped);
+}
+static void draw_ColChild_DragIconMUp(void) { drag_over_the_window(ColChild_DragIconMUp); }
+static void draw_ColChild_DragIconMove(void) { drag_over_the_window(ColChild_DragIconMove); }
+static void run_ColChild_DragIconMUp_cases(void) { run_drawn_cases(draw_ColChild_DragIconMUp); }
+static void run_ColChild_DragIconMove_cases(void)
+{
+    run_drawn_cases(draw_ColChild_DragIconMove);
+}
+
 /* ColChild_DrawNonClient: as ColChild_DrawTitleBar; the client area is the case's inside. */
 static void draw_ColChild_DrawNonClient(void)
 {
@@ -8693,6 +8843,7 @@ LIST_RUNNER(list_hide_items)
 ANSWERING_RUNNER(pump_messages_syskey)
 ANSWERING_RUNNER(shift_key)
 SCREEN_ANSWERING_RUNNER(Screen_LButtonDownNow)
+ANSWERING_RUNNER(mouse_right_down_1060_a830)
 WINDOW_ANSWERING_RUNNER(MSIsWindowMaximized_of)
 WINDOW_RUNNER(MSMaximizeWindow_of)
 WINDOW_RUNNER(MSRestoreWindow_of)
@@ -9483,6 +9634,7 @@ const struct oracle_runner window_system_runners[] = {
     { "pump_messages_syskey", run_pump_messages_syskey_cases },
     { "shift_key", run_shift_key_cases },
     { "Screen_LButtonDownNow", run_Screen_LButtonDownNow_cases },
+    { "mouse_right_down_1060_a830", run_mouse_right_down_1060_a830_cases },
     { "MSIsWindowMaximized_of", run_MSIsWindowMaximized_of_cases },
     { "MSMaximizeWindow_of", run_MSMaximizeWindow_of_cases },
     { "MSRestoreWindow_of", run_MSRestoreWindow_of_cases },
@@ -9726,6 +9878,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_OnMove", run_ColChild_OnMove_cases },
     { "ColChild_OnSize", run_ColChild_OnSize_cases },
     { "ColChild_DrawAll", run_ColChild_DrawAll_cases },
+    { "ColChild_DragIconMUp", run_ColChild_DragIconMUp_cases },
+    { "ColChild_DragIconMove", run_ColChild_DragIconMove_cases },
     { "MainWin_OnMove", run_MainWin_OnMove_cases },
     { "MainWin_OnSize", run_MainWin_OnSize_cases },
     { "GamePrefs_Default", run_GamePrefs_Default_cases },
@@ -9740,6 +9894,7 @@ const struct oracle_runner window_system_runners[] = {
     { "popup_get_edit_text", run_popup_get_edit_text_cases },
     { "popup_get_first_edit_text", run_popup_get_first_edit_text_cases },
     { "screen_set_ctable", run_screen_set_ctable_cases },
+    { "Screen_Init", run_Screen_Init_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
     { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },

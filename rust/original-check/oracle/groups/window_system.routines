@@ -158,6 +158,7 @@ list_hide_items
 pump_messages_syskey
 shift_key
 Screen_LButtonDownNow
+mouse_right_down_1060_a830
 MSIsWindowMaximized_of
 MSMaximizeWindow_of
 MSRestoreWindow_of
@@ -294,6 +295,7 @@ ColChild_ExtractSprite
 MainWin_MenuReleaseOrders
 ctl_get_text
 screen_set_ctable
+Screen_Init
 sprite_extract_from_sheet
 scrollbar_init
 sregion_init_1010_e8bc

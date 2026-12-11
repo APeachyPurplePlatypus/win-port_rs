@@ -52,6 +52,7 @@ use colonization_rules::hidden_terrain::map_win_reveal_hidden_terrain;
 use colonization_rules::host::{
     CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
+use colonization_rules::icon_drag::{col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag};
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
@@ -157,13 +158,13 @@ use colonization_rules::window_making_copies::*;
 use colonization_rules::window_object::{
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
-    menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture,
+    menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture, screen_init,
     screen_set_ctable, set_hpage, set_vpage, track_popup_submenu, track_popup_submenu_1038_e2b5,
     win_clamp_client_size, win_client_height_1048_e5aa, win_client_width_1048_e585,
     win_minimize_of, win_move_to_1048_d7e4, win_redraw_menu_bar, win_redraw_menu_bar_1008_d7b3,
     win_select_palette_1060_b07f, win_set_client_size_1060_aecf, win_set_cursor_1038_e30a,
     win_set_cursor_1060_6275, ChildWindow, Cursor, DialogWindow, GameWindow, Menu, ReportButtons,
-    ReportWindow,
+    ReportWindow, WindowMaking,
 };
 use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
@@ -323,6 +324,9 @@ enum SystemCall {
     CurtainUncovers,
     FillGamePalette,
     DisposeRadioButtons,
+    IsRightButtonDown,
+    CreateWindow,
+    AttachObject,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -653,6 +657,29 @@ impl WindowSystem for NotingSystem {
         WindowRef(self.answer)
     }
 
+    /// Matches the oracle's stand-in, which notes the place as the edges of an area.
+    fn create_window(
+        &mut self,
+        title: &[u8],
+        style: i16,
+        place: &ScreenBox,
+        parent: WindowRef,
+    ) -> WindowRef {
+        let noted = self.note_text(SystemCall::CreateWindow, parent, title);
+        noted.numbers[0] = style;
+        noted.area = Some(Rect {
+            left: place.x,
+            top: place.y,
+            right: place.width,
+            bottom: place.height,
+        });
+        WindowRef(self.answer)
+    }
+
+    fn attach_object(&mut self, window: WindowRef, object: WindowRef) {
+        self.note(SystemCall::AttachObject, window).long_number = object.0;
+    }
+
     fn set_window_icon(&mut self, window: WindowRef, icon: i16) {
         self.note(SystemCall::SetWindowIcon, window).numbers[0] = icon;
     }
@@ -802,6 +829,11 @@ impl WindowSystem for NotingSystem {
 
     fn is_left_button_down(&mut self) -> i16 {
         self.note(SystemCall::IsLeftButtonDown, WindowRef::NONE);
+        self.answer as i16
+    }
+
+    fn is_right_button_down(&mut self) -> i16 {
+        self.note(SystemCall::IsRightButtonDown, WindowRef::NONE);
         self.answer as i16
     }
 
@@ -4521,6 +4553,105 @@ fn obj_forward_and_count_matches_the_original() {
         }
     }
     assert_matches_original("obj_forward_and_count", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: where the window object `Screen_Init` is given
+/// is kept.
+const INITIALISED_SCREEN_AT: WindowRef = WindowRef(0x1060_a4d4);
+
+/// Each window, among them none, with styles, titles, places and palettes at the ends of
+/// what 16 bits hold and between, and windows made that are and are not none.
+#[test]
+fn screen_init_matches_the_original() {
+    const COLORS_AT: FarPointer = FarPointer(0x1060_5000);
+    const OTHER_BYTES_CHANGED: i16 = 0;
+    const PLACES: [ScreenBox; 3] = [
+        ScreenBox {
+            x: 0,
+            y: 0,
+            width: 640,
+            height: 480,
+        },
+        ScreenBox {
+            x: -1,
+            y: -1,
+            width: -1,
+            height: -1,
+        },
+        ScreenBox {
+            x: i16::MIN,
+            y: 17,
+            width: i16::MAX,
+            height: 0,
+        },
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for window in WINDOWS {
+        for style in NUMBERS {
+            for title in TITLES {
+                variant += 1;
+                let place = cycled(&PLACES, variant);
+                let palette = cycled(&[0u16, 0x0b21, 0xffff], variant + 1);
+                let window_made = cycled(&ANSWERS, variant + 2);
+                let mut title_bytes = [0u8; TITLE_BYTES];
+                title_bytes[..title.len()].copy_from_slice(title);
+                oracle_input.extend(window.to_le_bytes());
+                oracle_input.extend(style.to_le_bytes());
+                oracle_input.extend(title_bytes);
+                for number in [place.x, place.y, place.width, place.height] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                oracle_input.extend(palette.to_le_bytes());
+                oracle_input.extend(window_made.to_le_bytes());
+
+                let mut system = noting_system(window_made);
+                let mut screen = Screen {
+                    style: 0x5a5a,
+                    window: WindowRef(window),
+                    color_table: FarPointer(0x5a5a_5a5a),
+                    disabled: 0x5a,
+                    unread_word: 0x5a5a,
+                };
+                let screen_before = screen;
+                let making = WindowMaking {
+                    title,
+                    style,
+                    place,
+                };
+                screen_init(
+                    &mut system,
+                    &mut screen,
+                    INITIALISED_SCREEN_AT,
+                    &making,
+                    COLORS_AT,
+                    &ColorTable { palette },
+                );
+                assert_eq!(
+                    screen,
+                    Screen {
+                        style: screen.style,
+                        window: screen.window,
+                        color_table: screen.color_table,
+                        ..screen_before
+                    }
+                );
+                let table_kept = if screen.color_table == COLORS_AT {
+                    0
+                } else {
+                    screen.color_table.0
+                };
+                ported_results.extend(screen.window.0.to_le_bytes());
+                ported_results.extend(screen.style.to_le_bytes());
+                ported_results.extend(table_kept.to_le_bytes());
+                ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("Screen_Init", &oracle_input, &ported_results);
 }
 
 /// Each window with palettes at the ends of what 16 bits hold and between.
@@ -10119,7 +10250,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 291] = [
+const THUNKS: [(&str, Thunk); 292] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -11126,6 +11257,9 @@ const THUNKS: [(&str, Thunk); 291] = [
     ("shift_key", |system, _, _| number(shift_key(system))),
     ("Screen_LButtonDownNow", |system, _, _| {
         number(screen_lbutton_down_now(system))
+    }),
+    ("mouse_right_down_1060_a830", |system, _, _| {
+        number(mouse_right_down_1060_a830(system))
     }),
     ("MSIsWindowMaximized_of", |system, objects, _| {
         number(msis_window_maximized_of(system, &objects.screen))
@@ -14034,6 +14168,137 @@ fn col_child_draw_all_matches_the_original() {
                 );
             })
         },
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const DRAG_KEEPER_SURFACE: u32 = 0x0d0d_0001;
+
+/// The mouse at the corners of the window's inside, past each edge and within it; keepers
+/// of even and odd sizes, of no size and away from their corner; the picture at its start
+/// and moved on.
+fn drag_cases() -> Vec<DrawnCase> {
+    const MOUSE_PLACES: [(i16, i16); 7] = [
+        (13, 29),
+        (601, 417),
+        (12, 100),
+        (300, 418),
+        (200, 28),
+        (602, 300),
+        (200, 200),
+    ];
+    const KEEPER_AREAS: [[i16; 4]; 5] = [
+        [0, 0, 16, 16],
+        [0, 0, 15, 9],
+        [0, 0, 1, 1],
+        [3, 4, 40, 24],
+        [0, 0, 0, 0],
+    ];
+    const PICTURE_AREAS: [[i16; 4]; 2] = [[0, 0, 1, 1], [100, 90, 116, 106]];
+    let mut cases = Vec::new();
+    for (picture, (x, y)) in MOUSE_PLACES.into_iter().enumerate() {
+        for [left, top, right, bottom] in KEEPER_AREAS {
+            for picture_area in PICTURE_AREAS {
+                let mut more = [0; 10];
+                more[..4].copy_from_slice(&picture_area);
+                more[4..8].copy_from_slice(&[picture as i16, 7, 8, 0]);
+                cases.push(DrawnCase {
+                    numbers: [x, y, left, top, right, bottom],
+                    more,
+                    ..DrawnCase::PLAIN
+                });
+            }
+        }
+    }
+    cases
+}
+
+fn area_of(edges: &[i16]) -> Rect {
+    Rect {
+        left: edges[0],
+        top: edges[1],
+        right: edges[2],
+        bottom: edges[3],
+    }
+}
+
+/// Sets the drag up as the oracle does, lets `handle` handle the case's event for the
+/// window, and gives the drag's state afterwards.
+fn drag_over_the_window(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    handle: impl FnOnce(&mut Game, &mut NotingSystem, &mut ChildWindow),
+) -> Vec<u8> {
+    game.icon_drag = IconDrag {
+        keeper: picture_on(DRAG_KEEPER_SURFACE),
+        keeper_area: area_of(&case.numbers[2..]),
+        picture_area: area_of(&case.more),
+        picture: game.icon_sprites[case.more[4] as usize],
+        dropped_x: case.more[5],
+        dropped_y: case.more[6],
+    };
+    let mut child = ChildWindow {
+        rect: area_of(&case.inside),
+        dropped: case.more[7],
+        ..ChildWindow::default()
+    };
+    game.event_window = WindowRef(case.window);
+    handle(game, system, &mut child);
+    let drag = &game.icon_drag;
+    [drag.keeper_area, drag.picture_area]
+        .iter()
+        .flat_map(|area| [area.left, area.top, area.right, area.bottom])
+        .chain([drag.dropped_x, drag.dropped_y, child.dropped])
+        .flat_map(i16::to_le_bytes)
+        .collect()
+}
+
+#[test]
+fn col_child_drag_icon_mup_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DragIconMUp",
+        &drag_cases(),
+        |case, game, system| {
+            let state = drag_over_the_window(case, game, system, |game, system, child| {
+                let [x, y, ..] = case.numbers;
+                col_child_drag_icon_mup(game, system, &case.port(), &case.screen(), child, x, y);
+            });
+            (NO_NUMBERS, state)
+        },
+    );
+}
+
+#[test]
+fn col_child_drag_icon_move_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DragIconMove",
+        &drag_cases(),
+        |case, game, system| {
+            let state = drag_over_the_window(case, game, system, |game, system, child| {
+                let [x, y, ..] = case.numbers;
+                col_child_drag_icon_move(game, system, &case.port(), &case.screen(), child, x, y);
+            });
+            (NO_NUMBERS, state)
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_DragIconMove reads the window whose event is handled")]
+fn col_child_drag_icon_move_refuses_to_run_with_no_event_handled() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut system = case.system();
+    let child = ChildWindow::default();
+    col_child_drag_icon_move(
+        &mut game,
+        &mut system,
+        &case.port(),
+        &case.screen(),
+        &child,
+        0,
+        0,
     );
 }
 
