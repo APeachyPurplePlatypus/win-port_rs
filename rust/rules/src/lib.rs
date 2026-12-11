@@ -84,6 +84,7 @@ pub mod job_choice;
 pub mod leader;
 pub mod line_reading;
 pub mod list_window;
+pub mod main_screen_layout;
 pub mod make_list;
 pub mod map;
 pub mod map_clicks;

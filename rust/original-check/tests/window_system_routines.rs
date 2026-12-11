@@ -52,6 +52,7 @@ use colonization_rules::host::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
+use colonization_rules::main_screen_layout::{main_win_default_desktop, MainScreenWindows};
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_clicks::{
@@ -15346,6 +15347,79 @@ fn cdcontrol_win_ctor_matches_the_original() {
 }
 
 /// Every byte of the object the same before, as for a child window object.
+/// Matches `oracle/groups/window_system.c`: each window of the main screen's own window.
+const MAIN_REPORT_WINDOW: u32 = 0x0b0c_0001;
+const MAIN_PEDIA_WINDOW: u32 = 0x0b0c_0002;
+const MAIN_MAP_WINDOW: u32 = 0x0b0c_0003;
+const MAIN_SMALL_MAP_WINDOW: u32 = 0x0b0c_0004;
+const MAIN_PANEL_WINDOW: u32 = 0x0b0c_0005;
+
+/// A game window of all nought bytes whose window object has a window of its own.
+fn main_screen_window(window: u32) -> GameWindowParts {
+    let mut parts = game_window_of_all_bytes(0);
+    parts.screen.window = WindowRef(window);
+    parts
+}
+
+/// The main window is the objects' window, and the main screen's windows are as the oracle
+/// sets them: see `set_main_screen_windows` there. Its sizes are the system's answers, kept
+/// small enough that what is worked out from them stays inside 16 bits: as tall as the
+/// game's screen, taller, and shorter.
+#[test]
+fn main_win_default_desktop_matches_the_original() {
+    const MAIN_WINDOW_SIZES: [u32; 3] = [480, 600, 400];
+    let thunk: Thunk = |system, objects, given| {
+        let mut game = Game::blank();
+        game.main_window.window = objects.screen.window;
+        game.modal_window = WindowRef(MODAL_WINDOW_MARK);
+        let mut report = ReportWindowParts {
+            child: child_window_of_all_bytes(0).0,
+            close_button: filled_image_button(0),
+            report: ReportWindow {
+                kind: REPORT_SHOWN,
+                is_modal: given.long_number as u8,
+                ..ReportWindow::default()
+            },
+        };
+        report.child.window.screen.window = WindowRef(MAIN_REPORT_WINDOW);
+        report.child.window.events.running = 1;
+        let mut pedia = PediaWindow {
+            modal: objects.screen.disabled,
+            ..PediaWindow::default()
+        };
+        let pedia_screen = Screen {
+            window: WindowRef(MAIN_PEDIA_WINDOW),
+            ..Screen::default()
+        };
+        let mut pedia_events = EventWindow::NOT_RUNNING;
+        let (mut pedia_port, mut pedia_list_port) = (Port::default(), Port::default());
+        let map = main_screen_window(MAIN_MAP_WINDOW);
+        let small_map = main_screen_window(MAIN_SMALL_MAP_WINDOW);
+        let mut panel = main_screen_window(MAIN_PANEL_WINDOW);
+        panel.port.width = given.numbers[1];
+        panel.port.height = given.numbers[2];
+        let windows = MainScreenWindows {
+            map: &map,
+            small_map: &small_map,
+            panel: &panel,
+            report: &mut report,
+            pedia: PediaWindowParts {
+                window: &mut pedia,
+                screen: &pedia_screen,
+                event_window: &mut pedia_events,
+                window_port: &mut pedia_port,
+                list_port: &mut pedia_list_port,
+            },
+        };
+        main_win_default_desktop(&mut game, system, &mut Controls::default(), windows);
+        Outcome {
+            result: game.modal_window.0 as i32,
+            pair: (report.report.kind, pedia.category),
+        }
+    };
+    assert_thunk_matches_answering("MainWin_DefaultDesktop", thunk, &MAIN_WINDOW_SIZES);
+}
+
 /// BUG(1995) B83: with no window's event handled, the original would close a report at the
 /// null pointer; the port stops.
 #[test]

@@ -7622,6 +7622,73 @@ static void run_CloseBackdrop_cases(void)
     }
 }
 
+/* MainWin_DefaultDesktop: as a system case, on the main screen's windows, every byte of
+ * which is nought but what follows. The main window's window is the window given. The
+ * report shows a report, runs as a modal window when the long number given's low byte is
+ * not nought, and its modal loop runs; the encyclopedia is modal when the window object's
+ * byte for taking no input is not nought; the window whose modal loop runs is marked. The
+ * panel's drawing port is the second number given wide and the third tall. Each window
+ * object has a window of its own. The answer's number is the window whose modal loop runs
+ * afterwards, and its pair the report and the group of entries shown afterwards. The map
+ * window's dialog part and the map window object may be placed apart, so both hold the
+ * map's window. */
+#define MAIN_SCREEN_DIALOG_BASE 0x26
+#define MAIN_REPORT_WINDOW 0x0b0c0001
+#define MAIN_PEDIA_WINDOW 0x0b0c0002
+#define MAIN_MAP_WINDOW 0x0b0c0003
+#define MAIN_SMALL_MAP_WINDOW 0x0b0c0004
+#define MAIN_PANEL_WINDOW 0x0b0c0005
+_Static_assert(PORT_DIALOG_BASE == MAIN_SCREEN_DIALOG_BASE, "the dialog part's place");
+extern void MainWin_DefaultDesktop(MainWin *unused);
+__attribute__((weak)) ReportWin g_report_window;
+__attribute__((weak)) PediaWin main_pedia_object __asm__("g_pedia_win");
+__attribute__((weak)) MiniWin main_small_map_object __asm__("g_mini_win");
+__attribute__((weak)) unsigned char main_panel_object[STAT_WINDOW_BYTES] __asm__("g_stat_win");
+__asm__(".weak g_info_win_dlg\n.set g_info_win_dlg, g_stat_win + 0x26\n"
+        ".weak g_mini_win_dlg\n.set g_mini_win_dlg, g_mini_win + 0x26\n"
+        ".weak g_map_window_dlg\n.set g_map_window_dlg, g_map_window + 0x26\n");
+
+static DialogWin *dialog_part_of(void *window)
+{
+    return (DialogWin *)((char *)window + MAIN_SCREEN_DIALOG_BASE);
+}
+
+static void set_main_screen_windows(void)
+{
+    GRPort *panel_port = (GRPort *)main_panel_object;
+
+    __builtin_memset(&g_report_window, 0, sizeof g_report_window);
+    __builtin_memset(&main_pedia_object, 0, sizeof main_pedia_object);
+    __builtin_memset(&main_small_map_object, 0, sizeof main_small_map_object);
+    __builtin_memset(main_panel_object, 0, sizeof main_panel_object);
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+    ((Screen *)&g_main_win)->win = (void *)given.window;
+    g_report_window.kind = REPORT_SHOWN;
+    g_report_window.modal = (unsigned char)given.long_number;
+    dialog_part_of(&g_report_window)->running = 1;
+    dialog_part_of(&g_report_window)->win = (void *)MAIN_REPORT_WINDOW;
+    main_pedia_object.modal = given.disabled;
+    dialog_part_of(&main_pedia_object)->win = (void *)MAIN_PEDIA_WINDOW;
+    dialog_part_of(&g_map_window)->win = (void *)MAIN_MAP_WINDOW;
+    ((Screen *)&g_map_window_dlg)->win = (void *)MAIN_MAP_WINDOW;
+    dialog_part_of(&main_small_map_object)->win = (void *)MAIN_SMALL_MAP_WINDOW;
+    dialog_part_of(main_panel_object)->win = (void *)MAIN_PANEL_WINDOW;
+    panel_port->w = given.numbers[1];
+    panel_port->h = given.numbers[2];
+    g_modal_win = (EventWin *)MODAL_WINDOW_MARK;
+}
+
+static void run_MainWin_DefaultDesktop_cases(void)
+{
+    while (read_system_case()) {
+        set_main_screen_windows();
+        MainWin_DefaultDesktop(&g_main_win);
+        write_system_answer_with_pair((far_ref)g_modal_win, g_report_window.kind,
+                                      main_pedia_object.category);
+    }
+}
+
 /* LogWindow_ctor, LogWindow_dtor: making and letting go of the sink for warnings, every
  * byte of which held the same byte before.
  * case:   that byte
@@ -8344,6 +8411,7 @@ const struct oracle_runner window_system_runners[] = {
     { "label_remove_label", run_label_remove_label_cases },
     { "europe_remove_label", run_europe_remove_label_cases },
     { "CloseBackdrop", run_CloseBackdrop_cases },
+    { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
     { "PediaWin_dtor", run_PediaWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
