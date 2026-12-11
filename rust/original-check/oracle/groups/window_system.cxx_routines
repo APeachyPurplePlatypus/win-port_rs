@@ -101,6 +101,8 @@ GamePrefs_dtor
 EuropeWin_DrawLandUnit
 ColChild_OnSize
 ColChild_DrawAll
+ColChild_DragIconMUp
+ColChild_DragIconMove
 MapWin_RightMouseClick
 MapWin_LeftMouseDown
 MapWin_TrackMouse

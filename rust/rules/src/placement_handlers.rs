@@ -25,7 +25,7 @@ pub const PLACED_MAXIMIZED: i16 = 2;
 /// The number the preferences keep the main window's placement under.
 const MAIN_WINDOW: i16 = 1;
 
-fn assert_an_event_is_handled(game: &Game, routine: &str) {
+pub(crate) fn assert_an_event_is_handled(game: &Game, routine: &str) {
     assert!(
         game.event_window != WindowRef::NONE,
         "{routine} reads the window whose event is handled, and there is none"

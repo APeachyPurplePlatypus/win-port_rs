@@ -78,6 +78,7 @@ pub mod held_text_lines;
 pub mod hidden_terrain;
 pub mod host;
 pub mod icon;
+pub mod icon_drag;
 pub mod icon_row;
 pub mod immigration;
 pub mod independence;

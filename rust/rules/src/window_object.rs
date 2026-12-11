@@ -51,6 +51,8 @@ pub struct ChildWindow {
     pub placement_window: i16,
     /// The timer of the message the title bar shows, or -1 while it shows none.
     pub message_timer: i16,
+    /// Not nought once a picture dragged over the window has been let go of.
+    pub dropped: i16,
 }
 
 /// A film being played.

@@ -6265,6 +6265,65 @@ static void draw_ColChild_DrawAll(void) { handle_sized_child_event(ColChild_Draw
 static void run_ColChild_OnSize_cases(void) { run_drawn_cases(draw_ColChild_OnSize); }
 static void run_ColChild_DrawAll_cases(void) { run_drawn_cases(draw_ColChild_DrawAll); }
 
+/* ColChild_DragIconMUp and ColChild_DragIconMove: the window whose event is handled is the
+ * case's, its frame the case's inside. The port things are kept aside in while a picture is
+ * dragged has the surface DRAG_KEEPER_SURFACE; the picture is the row picture the case
+ * names.
+ * numbers: the mouse's x and y; the keeper's area (left, top, right, bottom).
+ * more: where the picture is (left, top, right, bottom); the picture; where the mouse was
+ *       let go, across and down; whether the window was dropped on.
+ * answer's bytes first: the keeper's area, where the picture is, where the mouse was let
+ *       go and whether the window was dropped on (16-bit each). */
+#define DRAG_KEEPER_SURFACE 0x0d0d0001u
+
+static GRPort drag_keeper;
+
+static void set_area(RECT *area, const i16 *edges)
+{
+    area->left = edges[0];
+    area->top = edges[1];
+    area->right = edges[2];
+    area->bottom = edges[3];
+}
+
+static void write_area(const RECT *area)
+{
+    write_i16(area->left);
+    write_i16(area->top);
+    write_i16(area->right);
+    write_i16(area->bottom);
+}
+
+static void drag_over_the_window(void (*handle)(int x, int y))
+{
+    ColChild *child = (ColChild *)drawn_window;
+
+    __builtin_memset(&drag_keeper, 0, sizeof drag_keeper);
+    drag_keeper.win = (void *)DRAG_KEEPER_SURFACE;
+    g_drag_port = &drag_keeper;
+    set_area(&g_drag_rect_src, &drawn.numbers[2]);
+    set_area(&g_drag_rect_dst[0], &drawn.more[0]);
+    g_drag_sprite = &g_icon_sprites[drawn.more[4]];
+    g_drag_x = drawn.more[5];
+    g_drag_y = drawn.more[6];
+    child->dropped = drawn.more[7];
+    g_current_window = drawn_window + PORT_DIALOG_BASE;
+    handle(drawn.numbers[0], drawn.numbers[1]);
+    g_current_window = 0;
+    write_area(&g_drag_rect_src);
+    write_area(&g_drag_rect_dst[0]);
+    write_i16(g_drag_x);
+    write_i16(g_drag_y);
+    write_i16(child->dropped);
+}
+static void draw_ColChild_DragIconMUp(void) { drag_over_the_window(ColChild_DragIconMUp); }
+static void draw_ColChild_DragIconMove(void) { drag_over_the_window(ColChild_DragIconMove); }
+static void run_ColChild_DragIconMUp_cases(void) { run_drawn_cases(draw_ColChild_DragIconMUp); }
+static void run_ColChild_DragIconMove_cases(void)
+{
+    run_drawn_cases(draw_ColChild_DragIconMove);
+}
+
 /* ColChild_DrawNonClient: as ColChild_DrawTitleBar; the client area is the case's inside. */
 static void draw_ColChild_DrawNonClient(void)
 {
@@ -9726,6 +9785,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_OnMove", run_ColChild_OnMove_cases },
     { "ColChild_OnSize", run_ColChild_OnSize_cases },
     { "ColChild_DrawAll", run_ColChild_DrawAll_cases },
+    { "ColChild_DragIconMUp", run_ColChild_DragIconMUp_cases },
+    { "ColChild_DragIconMove", run_ColChild_DragIconMove_cases },
     { "MainWin_OnMove", run_MainWin_OnMove_cases },
     { "MainWin_OnSize", run_MainWin_OnSize_cases },
     { "GamePrefs_Default", run_GamePrefs_Default_cases },

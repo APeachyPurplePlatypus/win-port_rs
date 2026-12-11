@@ -52,6 +52,7 @@ use colonization_rules::hidden_terrain::map_win_reveal_hidden_terrain;
 use colonization_rules::host::{
     CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
+use colonization_rules::icon_drag::{col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag};
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
@@ -14034,6 +14035,137 @@ fn col_child_draw_all_matches_the_original() {
                 );
             })
         },
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const DRAG_KEEPER_SURFACE: u32 = 0x0d0d_0001;
+
+/// The mouse at the corners of the window's inside, past each edge and within it; keepers
+/// of even and odd sizes, of no size and away from their corner; the picture at its start
+/// and moved on.
+fn drag_cases() -> Vec<DrawnCase> {
+    const MOUSE_PLACES: [(i16, i16); 7] = [
+        (13, 29),
+        (601, 417),
+        (12, 100),
+        (300, 418),
+        (200, 28),
+        (602, 300),
+        (200, 200),
+    ];
+    const KEEPER_AREAS: [[i16; 4]; 5] = [
+        [0, 0, 16, 16],
+        [0, 0, 15, 9],
+        [0, 0, 1, 1],
+        [3, 4, 40, 24],
+        [0, 0, 0, 0],
+    ];
+    const PICTURE_AREAS: [[i16; 4]; 2] = [[0, 0, 1, 1], [100, 90, 116, 106]];
+    let mut cases = Vec::new();
+    for (picture, (x, y)) in MOUSE_PLACES.into_iter().enumerate() {
+        for [left, top, right, bottom] in KEEPER_AREAS {
+            for picture_area in PICTURE_AREAS {
+                let mut more = [0; 10];
+                more[..4].copy_from_slice(&picture_area);
+                more[4..8].copy_from_slice(&[picture as i16, 7, 8, 0]);
+                cases.push(DrawnCase {
+                    numbers: [x, y, left, top, right, bottom],
+                    more,
+                    ..DrawnCase::PLAIN
+                });
+            }
+        }
+    }
+    cases
+}
+
+fn area_of(edges: &[i16]) -> Rect {
+    Rect {
+        left: edges[0],
+        top: edges[1],
+        right: edges[2],
+        bottom: edges[3],
+    }
+}
+
+/// Sets the drag up as the oracle does, lets `handle` handle the case's event for the
+/// window, and gives the drag's state afterwards.
+fn drag_over_the_window(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    handle: impl FnOnce(&mut Game, &mut NotingSystem, &mut ChildWindow),
+) -> Vec<u8> {
+    game.icon_drag = IconDrag {
+        keeper: picture_on(DRAG_KEEPER_SURFACE),
+        keeper_area: area_of(&case.numbers[2..]),
+        picture_area: area_of(&case.more),
+        picture: game.icon_sprites[case.more[4] as usize],
+        dropped_x: case.more[5],
+        dropped_y: case.more[6],
+    };
+    let mut child = ChildWindow {
+        rect: area_of(&case.inside),
+        dropped: case.more[7],
+        ..ChildWindow::default()
+    };
+    game.event_window = WindowRef(case.window);
+    handle(game, system, &mut child);
+    let drag = &game.icon_drag;
+    [drag.keeper_area, drag.picture_area]
+        .iter()
+        .flat_map(|area| [area.left, area.top, area.right, area.bottom])
+        .chain([drag.dropped_x, drag.dropped_y, child.dropped])
+        .flat_map(i16::to_le_bytes)
+        .collect()
+}
+
+#[test]
+fn col_child_drag_icon_mup_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DragIconMUp",
+        &drag_cases(),
+        |case, game, system| {
+            let state = drag_over_the_window(case, game, system, |game, system, child| {
+                let [x, y, ..] = case.numbers;
+                col_child_drag_icon_mup(game, system, &case.port(), &case.screen(), child, x, y);
+            });
+            (NO_NUMBERS, state)
+        },
+    );
+}
+
+#[test]
+fn col_child_drag_icon_move_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColChild_DragIconMove",
+        &drag_cases(),
+        |case, game, system| {
+            let state = drag_over_the_window(case, game, system, |game, system, child| {
+                let [x, y, ..] = case.numbers;
+                col_child_drag_icon_move(game, system, &case.port(), &case.screen(), child, x, y);
+            });
+            (NO_NUMBERS, state)
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "ColChild_DragIconMove reads the window whose event is handled")]
+fn col_child_drag_icon_move_refuses_to_run_with_no_event_handled() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    let mut system = case.system();
+    let child = ChildWindow::default();
+    col_child_drag_icon_move(
+        &mut game,
+        &mut system,
+        &case.port(),
+        &case.screen(),
+        &child,
+        0,
+        0,
     );
 }
 

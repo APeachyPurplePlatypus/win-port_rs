@@ -26,6 +26,7 @@ use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
 use crate::game_brains::GameBrains;
 use crate::held_text_lines::HeldTextLines;
+use crate::icon_drag::IconDrag;
 use crate::indicators::{Indicator, INDICATOR_COUNT};
 use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
@@ -385,6 +386,8 @@ pub struct Game {
     pub main_window: Screen,
     pub village_prices: VillagePrices,
     pub event_window: WindowRef,
+    /// The picture being dragged over a child window, and what is under it.
+    pub icon_drag: IconDrag,
     /// Set while a right click on the map window is handled, so that one the system hands
     /// over meanwhile is let go.
     pub is_map_right_click_handled: bool,
@@ -667,6 +670,7 @@ impl Game {
             },
             village_prices: VillagePrices::NONE,
             event_window: WindowRef::NONE,
+            icon_drag: IconDrag::default(),
             is_map_right_click_handled: false,
             is_map_left_press_handled: false,
             is_press_on_selected_unit: false,
