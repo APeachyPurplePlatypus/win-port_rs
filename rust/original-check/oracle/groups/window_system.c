@@ -705,6 +705,10 @@ static void *super_backdrop_initialised;
 static int adopting_a_stack_window;
 static void *adopted_dialog_part;
 #define STACK_WINDOW_AT 0x82000000u
+/* The same for a window object that shows a picture over the desktop, whose part as large
+ * as the desktop is the first window object the system is handed. */
+static int adopting_a_stack_super_window;
+static char *adopted_super_window;
 
 static far_ref where_object_is(void *object)
 {
@@ -718,6 +722,15 @@ static far_ref where_object_is(void *object)
         return INITIALISED_SCREEN_AT;
     if (object != 0 && object == (void *)g_backdrop_win)
         return BACKDROP_OBJECT_AT;
+    if (adopting_a_stack_super_window && object != 0) {
+        int offset;
+
+        if (adopted_super_window == 0)
+            adopted_super_window = (char *)object - SUPER_BACKDROP_OFFSET;
+        offset = (int)((char *)object - adopted_super_window);
+        if (offset == 0 || offset == PORT_DIALOG_BASE || offset == SUPER_BACKDROP_OFFSET)
+            return STACK_WINDOW_AT + offset;
+    }
     if (adopting_a_stack_window && object != 0) {
         if (adopted_dialog_part == 0)
             adopted_dialog_part = object;
@@ -3109,6 +3122,8 @@ static void run_edit_box_create_cases(void)
 
 #define SET_UP_COLORS ((void *)0x10603300)
 #define PICTURE_SURFACE ((void *)0x10603400)
+#define PICTURE_PIXELS ((void *)0x10603500)
+#define PICTURE_ROWS ((void *)0x10603600)
 
 /* How large the picture is that the system loads. */
 static struct {
@@ -3118,7 +3133,8 @@ static struct {
 
 /* The system loads a picture into a drawing port: noted with the picture, the first colour
  * and how many colours, and whether the colours go where the window's are kept. The port
- * gets the size of the case's picture and the surface PICTURE_SURFACE. */
+ * gets the size of the case's picture, the surface PICTURE_SURFACE, and the pixels and the
+ * rows of the system's picture. */
 __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int first_color,
                                              int color_count, struct logpal *colors)
 {
@@ -3131,6 +3147,8 @@ __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int firs
     port->w = picture_given.width;
     port->h = picture_given.height;
     port->win = PICTURE_SURFACE;
+    port->bits = PICTURE_PIXELS;
+    port->rows = PICTURE_ROWS;
     return 1;
 }
 
@@ -6978,6 +6996,9 @@ __attribute__((weak)) void Sprite_Init_wh(Sprite *sprite, int width, int height,
     note->long_number = (far_ref)sprite->bounds.left;
 }
 
+/* A runner may give the pictures loaded a width, as the right of their area. */
+static int (*picture_width_of)(int resource);
+
 /* A picture loaded from the program's resources: noted, and marked with its resource as a
  * picture is numbered by the left edge of its bounds. It has no memory of its own, so its
  * destructor lets nothing go. */
@@ -6985,6 +7006,8 @@ __attribute__((weak)) void Sprite_Init(Sprite *sprite, int resource)
 {
     __builtin_memset(sprite, 0, sizeof *sprite);
     sprite->bounds.left = resource;
+    if (picture_width_of)
+        sprite->area.right = picture_width_of(resource);
     note_call(INIT_SPRITE, 0)->numbers[0] = resource;
 }
 
@@ -9497,6 +9520,175 @@ static void run_wipe_rows_cases(void) { run_wipe_cases(0); }
 static void run_DoFizzle_cases(void) { run_wipe_cases(1); }
 
 static void run_HallOfFame_cases(void) { run_fame_cases(HallOfFame); }
+
+/* woodcut_show
+ * The texts served are those of HallOfFame, then WOODCUT_TEXT. The window object the routine
+ * keeps on its stack is adopted. Pictures loaded are 3 more than their number's remainder by
+ * 11 wide, so that none has no width. The modal wait ends after as many tasks as the system
+ * answers, the window of the loop being the adopted object's dialog part. Pictures loaded
+ * into a port are as large as the desktop.
+ * case:   the woodcut's number (16-bit), what the system answers and the game's random
+ *         numbers (32-bit each)
+ * answer: the game's random numbers after (32-bit), how many calls were made on the system
+ *         (one byte) and the calls */
+#define WOODCUT_TEXTS                                                                        \
+    FAME_INDEPENDENT_TEXTS "WOODCUT\0THE NEW WORLD\nA\n  FIRST  COLONY \nMEETING_THE "   \
+                           "NATIVES\nAB\nTHE KING DEMANDS GOLD FROM ALL\nB\nC\nD\nE\nF\nG\n"  \
+                           "H\nI\nJ\nK\nL\n\0"
+
+extern int woodcut_show(int index);
+
+static int woodcut_picture_width(int resource) { return 3 + resource % 11; }
+
+static void end_the_super_window_after_the_tasks_asked(struct noted_call *note)
+{
+    note->long_number = (far_ref)g_modal_win;
+    if (++tasks_handled != (int)given.system_answer)
+        return;
+    EventWin_EndModal((EventWin *)(adopted_super_window + PORT_DIALOG_BASE));
+    g_modal_done = 1;
+}
+
+static void run_woodcut_show_cases(void)
+{
+    struct {
+        i16 index;
+        u32 answer;
+        u32 random;
+    } __attribute__((packed)) woodcut_given;
+
+    adopting_a_stack_super_window = 1;
+    do_task_listener = end_the_super_window_after_the_tasks_asked;
+    picture_width_of = woodcut_picture_width;
+    serve_named_texts(WOODCUT_TEXTS);
+    while (read_exactly(&woodcut_given, sizeof woodcut_given)) {
+        adopted_super_window = 0;
+        tasks_handled = 0;
+        g_modal_win = 0;
+        g_modal_done = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = woodcut_given.answer;
+        given.desktop[2] = 640;
+        given.desktop[3] = 480;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        generator_state = woodcut_given.random;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        woodcut_show(woodcut_given.index);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    serve_named_texts(0);
+    picture_width_of = 0;
+    do_task_listener = 0;
+    adopting_a_stack_super_window = 0;
+    adopted_super_window = 0;
+}
+/* woodcut
+ * As for woodcut_show, with the game's music and the notes of the woodcuts shown set from the
+ * case. The game's disc is in the drive, and the game is neither tried out nor independent.
+ * case:   the woodcut's number (16-bit), the byte of the game before the notes of the
+ *         woodcuts shown, where a woodcut numbered nought would be noted, and the notes of
+ *         the first sixteen woodcuts (three bytes), what the system answers, the game's random numbers and the tick count
+ *         the clock reports (32-bit each); whether tunes and the music of events are played, whether a change of tune was
+ *         asked for, the tracks the player counts, the tune asked for, the tune playing, the
+ *         mood and the mood before (16-bit each)
+ * answer: the byte before the notes and the notes, whether a change of tune is still asked for, the
+ *         notes of the game's disc and of another disc, the tune asked for, the tune playing,
+ *         the mood and the mood before, how many calls were made on the players of the disc
+ *         and of sounds, how many tracks were played and the last of them (16-bit each); the
+ *         game's random numbers after (32-bit), how many calls were made on the system (one
+ *         byte) and the calls */
+extern int woodcut(int index);
+extern int g_sound_event_music;
+extern int g_sound_effects;
+extern int g_music_change;
+extern int g_pending_track;
+extern int g_cur_track;
+extern int g_prev_group;
+extern char g_debug_mode;
+extern i16 disc_tracks;
+extern i16 player_calls_made;
+
+static void run_woodcut_cases(void)
+{
+    struct {
+        i16 index;
+        unsigned char shown[3];
+        u32 answer;
+        u32 random;
+        i32 ticks;
+        i16 music;
+        i16 event_music;
+        i16 change;
+        i16 tracks;
+        i16 pending;
+        i16 playing;
+        i16 mood;
+        i16 mood_before;
+    } __attribute__((packed)) woodcut_given;
+
+    adopting_a_stack_super_window = 1;
+    do_task_listener = end_the_super_window_after_the_tasks_asked;
+    picture_width_of = woodcut_picture_width;
+    serve_named_texts(WOODCUT_TEXTS);
+    while (read_exactly(&woodcut_given, sizeof woodcut_given)) {
+        adopted_super_window = 0;
+        tasks_handled = 0;
+        g_modal_win = 0;
+        g_modal_done = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = woodcut_given.answer;
+        given.desktop[2] = 640;
+        given.desktop[3] = 480;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        generator_state = woodcut_given.random;
+        ticks_to_report = woodcut_given.ticks;
+        __builtin_memcpy(g_game.woodcuts_seen - 1, woodcut_given.shown, 3);
+        g_game.game_flags = 0;
+        g_debug_mode = 0;
+        g_sound_music = woodcut_given.music;
+        g_sound_event_music = woodcut_given.event_music;
+        g_sound_effects = 0;
+        g_music_change = woodcut_given.change;
+        g_cd_is_game_disc = 1;
+        g_cd_wrong_disc = 0;
+        disc_tracks = woodcut_given.tracks;
+        g_pending_track = woodcut_given.pending;
+        g_cur_track = woodcut_given.playing;
+        g_mood = woodcut_given.mood;
+        g_next_mood = 0;
+        g_prev_group = woodcut_given.mood_before;
+        player_calls_made = 0;
+        tracks_played = 0;
+        last_track_played = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        woodcut(woodcut_given.index);
+        write_exactly(g_game.woodcuts_seen - 1, 3);
+        write_i16(g_music_change);
+        write_i16(g_cd_is_game_disc);
+        write_i16(g_cd_wrong_disc);
+        write_i16(g_pending_track);
+        write_i16(g_cur_track);
+        write_i16(g_mood);
+        write_i16(g_prev_group);
+        write_i16(player_calls_made);
+        write_i16(tracks_played);
+        write_i16(last_track_played);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    serve_named_texts(0);
+    picture_width_of = 0;
+    do_task_listener = 0;
+    adopting_a_stack_super_window = 0;
+    adopted_super_window = 0;
+}
 static void run_ShowHallOfFame_cases(void) { run_fame_cases(show_fame_with_no_entry); }
 static void run_hall_of_fame_with_entry_cases(void) { run_fame_cases(show_fame_with_entry); }
 
@@ -11095,6 +11287,8 @@ const struct oracle_runner window_system_runners[] = {
     { "redraw_map_in_mode", run_redraw_map_in_mode_cases },
     { "PieceInit", run_piece_init_over_the_case_cases },
     { "preload_pictures", run_preload_pictures_over_the_case_cases },
+    { "woodcut_show", run_woodcut_show_cases },
+    { "woodcut", run_woodcut_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },

@@ -52,7 +52,7 @@ use colonization_rules::event_table::{
 };
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::files::DiskFile;
-use colonization_rules::game::{Game, GAME_HEADER_BYTES};
+use colonization_rules::game::{Game, GAME_HEADER_BYTES, WOODCUTS_SEEN_OFFSET};
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
@@ -204,6 +204,7 @@ use colonization_rules::window_ref::{
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
+use colonization_rules::woodcut_showing::{woodcut, woodcut_show};
 use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
     filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
@@ -495,6 +496,18 @@ struct NotingSystem {
     cd_closings: i16,
     /// How often the hold on memory was let go of.
     memory_unlocks: u8,
+    /// How wide each picture loaded from its number is, where a runner gives them a width,
+    /// as the right of their area.
+    picture_widths: Option<fn(i16) -> i16>,
+    disc: DiscPlayer,
+}
+
+/// The player of the disc as the music group's stand-ins have it: the tracks it counts and
+/// how many calls were made on it and on the player of sounds.
+#[derive(Default)]
+struct DiscPlayer {
+    track_count: i16,
+    player_calls: i16,
 }
 
 /// The calls on files as `oracle/groups/files.c` notes them: which was the last, how many
@@ -637,11 +650,20 @@ impl FileSystem for NotingSystem {
     }
 }
 
-/// Matches `serve_named_texts` as the HallOfFame runner of `oracle/groups/window_system.c`
-/// sets it: one text, served as the resource numbered one.
-const SERVED_TEXT_NAME: &[u8] = b"INDEPENDENT";
-const SERVED_TEXT: &[u8] = b"Republica\nFreeState\nUnion\nLiberty\n";
-const SERVED_TEXT_RESOURCE: ResourceRef = ResourceRef(1);
+/// Matches `serve_named_texts` as the runners of HallOfFame and woodcut_show in
+/// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
+/// counted from one.
+const SERVED_TEXTS: [(&[u8], &[u8]); 2] = [
+    (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
+    (
+        b"WOODCUT",
+        b"THE NEW WORLD\nA\n  FIRST  COLONY \nMEETING_THE NATIVES\nAB\nTHE KING DEMANDS GOLD FROM ALL\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\n",
+    ),
+];
+
+fn served_text(resource: u32) -> &'static [u8] {
+    SERVED_TEXTS[resource as usize - 1].1
+}
 
 impl Resources for NotingSystem {
     fn resource(&mut self, _: &ResourceKind, _: i16) -> ResourceRef {
@@ -653,10 +675,10 @@ impl Resources for NotingSystem {
             .iter()
             .position(|letter| *letter == 0)
             .unwrap_or(name.len());
-        if &name[..name_length] == SERVED_TEXT_NAME {
-            return SERVED_TEXT_RESOURCE;
-        }
-        ResourceRef::NONE
+        SERVED_TEXTS
+            .iter()
+            .position(|(served_name, _)| &name[..name_length] == *served_name)
+            .map_or(ResourceRef::NONE, |place| ResourceRef(place as u32 + 1))
     }
 
     fn lock_resource(&mut self, resource: ResourceRef) -> FarPointer {
@@ -667,12 +689,12 @@ impl Resources for NotingSystem {
 
     fn release_resource(&mut self, _: ResourceRef) {}
 
-    fn resource_size(&mut self, _: ResourceRef) -> u32 {
-        SERVED_TEXT.len() as u32
+    fn resource_size(&mut self, resource: ResourceRef) -> u32 {
+        served_text(resource.0).len() as u32
     }
 
-    fn copy_resource_bytes(&mut self, _: FarPointer, into: &mut [u8]) {
-        into.copy_from_slice(&SERVED_TEXT[..into.len()]);
+    fn copy_resource_bytes(&mut self, held_at: FarPointer, into: &mut [u8]) {
+        into.copy_from_slice(&served_text(held_at.0)[..into.len()]);
     }
 
     fn open_resource_file(&mut self, _: &[u8]) -> i16 {
@@ -1285,6 +1307,8 @@ impl Drawing for NotingSystem {
         noted.long_number = u32::from(colors == SET_UP_COLORS);
         (port.width, port.height) = self.pair;
         port.window = PICTURE_SURFACE;
+        port.pixels = PICTURE_PIXELS;
+        port.rows = PICTURE_ROWS;
         1
     }
 
@@ -1409,6 +1433,9 @@ impl Drawing for NotingSystem {
     fn init_sprite(&mut self, sprite: &mut Sprite, resource: i16) {
         *sprite = Sprite::EMPTY;
         sprite.bounds.left = resource;
+        if let Some(width_of) = self.picture_widths {
+            sprite.area.right = width_of(resource);
+        }
         self.note(SystemCall::InitSprite, WindowRef::NONE).numbers[0] = resource;
     }
 
@@ -1674,16 +1701,19 @@ impl CdPlayer for NotingSystem {
     }
 
     fn cd_track_count(&mut self) -> i16 {
-        panic!("no routine compared here counts the disc's tracks")
+        self.disc.player_calls += 1;
+        self.disc.track_count
     }
 
     /// Answers as the music group's stand-in does.
     fn play_cd_track(&mut self, track: u8) -> i32 {
+        self.disc.player_calls += 1;
         self.note(SystemCall::PlayCdTrack, WindowRef::NONE).numbers[0] = i16::from(track);
         TRACK_PLAYED_ANSWER
     }
 
     fn close_cd(&mut self) {
+        self.disc.player_calls += 1;
         self.cd_closings += 1;
     }
 
@@ -1693,8 +1723,8 @@ impl CdPlayer for NotingSystem {
 }
 
 impl SoundPlayer for NotingSystem {
-    fn play_sound(&mut self, file_name: &str) {
-        panic!("no routine compared here plays the sound {file_name}")
+    fn play_sound(&mut self, _: &str) {
+        self.disc.player_calls += 1;
     }
 }
 
@@ -3032,6 +3062,8 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 files: NotedFileCalls::default(),
                 cd_closings: 0,
                 memory_unlocks: 0,
+                picture_widths: None,
+                disc: DiscPlayer::default(),
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -3444,6 +3476,8 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
+                    disc: DiscPlayer::default(),
                 };
                 let result = ported_routine(
                     &mut game,
@@ -3540,6 +3574,8 @@ fn map_win_show_map_matches_the_original() {
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
                             memory_unlocks: 0,
+                            picture_widths: None,
+                            disc: DiscPlayer::default(),
                         };
                         map_win_show_map(
                             &mut system,
@@ -3666,6 +3702,8 @@ fn show_map_region_matches_the_original() {
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
                                 memory_unlocks: 0,
+                                picture_widths: None,
+                                disc: DiscPlayer::default(),
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -3825,6 +3863,8 @@ fn the_mini_window_click_routines_match_the_original() {
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
                                 memory_unlocks: 0,
+                                picture_widths: None,
+                                disc: DiscPlayer::default(),
                             };
                             ported_routine(
                                 &mut game,
@@ -3905,6 +3945,8 @@ fn the_scroll_page_routines_match_the_original() {
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
                         memory_unlocks: 0,
+                        picture_widths: None,
+                        disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -3970,6 +4012,8 @@ fn set_bar_page_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
+                    disc: DiscPlayer::default(),
                 };
                 let control = Control {
                     system_window: handle,
@@ -4058,6 +4102,8 @@ fn the_closing_screens_match_the_original() {
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
                         memory_unlocks: 0,
+                        picture_widths: None,
+                        disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4145,6 +4191,8 @@ fn the_screens_asked_to_close_match_the_original() {
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
                             memory_unlocks: 0,
+                            picture_widths: None,
+                            disc: DiscPlayer::default(),
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -4220,6 +4268,8 @@ fn win_clamp_client_size_matches_the_original() {
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
                         memory_unlocks: 0,
+                        picture_widths: None,
+                        disc: DiscPlayer::default(),
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4298,6 +4348,8 @@ fn col_child_resize_cwin_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
+                    disc: DiscPlayer::default(),
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -4535,6 +4587,8 @@ fn assert_placement_handler_matches(
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
                                 memory_unlocks: 0,
+                                picture_widths: None,
+                                disc: DiscPlayer::default(),
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -4597,6 +4651,8 @@ fn quiet_system() -> NotingSystem {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
+        disc: DiscPlayer::default(),
     }
 }
 
@@ -5247,6 +5303,8 @@ fn noting_system(answer: u32) -> NotingSystem {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
+        disc: DiscPlayer::default(),
     }
 }
 
@@ -6190,6 +6248,8 @@ fn assert_control_setup_matches<Own: Default>(
 /// Matches `oracle/groups/window_system.c`.
 const SET_UP_COLORS: FarPointer = FarPointer(0x1060_3300);
 const PICTURE_SURFACE: WindowRef = WindowRef(0x1060_3400);
+const PICTURE_PIXELS: FarPointer = FarPointer(0x1060_3500);
+const PICTURE_ROWS: FarPointer = FarPointer(0x1060_3600);
 
 /// As `assert_control_setup_matches`, with each case run once for each size of the
 /// picture the system loads, where the routine has it load one.
@@ -6839,6 +6899,8 @@ fn the_ok_clicks_match_the_original() {
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
                             memory_unlocks: 0,
+                            picture_widths: None,
+                            disc: DiscPlayer::default(),
                         };
                         let mut screen = EventWindow {
                             running,
@@ -6906,6 +6968,8 @@ fn europe_win_europe_show_big_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
+                    disc: DiscPlayer::default(),
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -7198,6 +7262,8 @@ fn script_system(script: &Script) -> NotingSystem {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
+        disc: DiscPlayer::default(),
     }
 }
 
@@ -8358,6 +8424,8 @@ impl DrawnCase {
             files: NotedFileCalls::default(),
             cd_closings: 0,
             memory_unlocks: 0,
+            picture_widths: None,
+            disc: DiscPlayer::default(),
         }
     }
 
@@ -12905,6 +12973,8 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
+        disc: DiscPlayer::default(),
     };
     list_hide_items(&mut system, &list);
 }
@@ -15596,6 +15666,231 @@ fn drag_over_the_window(
         .chain([drag.dropped_x, drag.dropped_y, child.dropped])
         .flat_map(i16::to_le_bytes)
         .collect()
+}
+
+/// Matches `oracle/groups/window_system.c`: how wide the pictures woodcut_show loads are.
+fn woodcut_picture_width(resource: i16) -> i16 {
+    3 + resource % 11
+}
+
+/// Each line of the served WOODCUT text, with the modal wait ended after one task, two and
+/// three, and the game's random numbers starting from several states. The lines hold a
+/// single letter, two, doubled and outer spaces, an underscore read as a space, and many
+/// words.
+#[test]
+fn woodcut_show_matches_the_original() {
+    const ANSWERS: [u32; 3] = [1, 2, 3];
+    const RANDOM_STATES: [u32; 3] = [0, 0x56da_ebe3, 0x1234_5678];
+    const LINES: i16 = 6;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for index in 0..LINES {
+        for (variant, answer) in ANSWERS.into_iter().enumerate() {
+            let random = RANDOM_STATES[(variant + index as usize) % RANDOM_STATES.len()];
+            oracle_input.extend(index.to_le_bytes());
+            oracle_input.extend(answer.to_le_bytes());
+            oracle_input.extend(random.to_le_bytes());
+
+            let mut game = Game::blank();
+            game.random.state = random;
+            let mut system = noting_system(answer);
+            system.pair = (640, 480);
+            system.picture_widths = Some(woodcut_picture_width);
+            woodcut_show(&mut game, &mut system, &Controls::default(), index);
+            ported_results.extend(game.random.state.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("woodcut_show", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "woodcut_show reads no line for woodcut -1")]
+fn woodcut_show_refuses_a_woodcut_below_nought() {
+    let mut game = Game::blank();
+    let mut system = noting_system(1);
+    woodcut_show(&mut game, &mut system, &Controls::default(), -1);
+}
+
+/// A case of woodcut, as `oracle/groups/window_system.c` reads it.
+struct WoodcutCase {
+    index: i16,
+    /// The byte of the game before the notes of the woodcuts shown, where woodcut nought
+    /// would be noted.
+    byte_before: u8,
+    shown: u16,
+    random: u32,
+    ticks: i32,
+    music: i16,
+    event_music: i16,
+    change: i16,
+    track_count: i16,
+    pending: i16,
+    playing: i16,
+    mood: i16,
+    mood_before: i16,
+}
+
+/// Matches the runner of woodcut: the modal wait ends after the first task.
+const WOODCUT_TASKS: u32 = 1;
+
+impl WoodcutCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(self.index.to_le_bytes());
+        bytes.push(self.byte_before);
+        bytes.extend(self.shown.to_le_bytes());
+        bytes.extend(WOODCUT_TASKS.to_le_bytes());
+        bytes.extend(self.random.to_le_bytes());
+        bytes.extend(self.ticks.to_le_bytes());
+        for number in [
+            self.music,
+            self.event_music,
+            self.change,
+            self.track_count,
+            self.pending,
+            self.playing,
+            self.mood,
+            self.mood_before,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        game.random.state = self.random;
+        game.header.0[WOODCUTS_SEEN_OFFSET - 1] = self.byte_before;
+        game.header.0[WOODCUTS_SEEN_OFFSET..WOODCUTS_SEEN_OFFSET + 2]
+            .copy_from_slice(&self.shown.to_le_bytes());
+        game.background_music_on = self.music;
+        game.event_music_on = self.event_music;
+        game.sound_effects_on = 0;
+        game.music_change = self.change;
+        game.is_game_disc_in_drive = true;
+        game.is_other_disc_in_drive = false;
+        game.pending_tune = self.pending;
+        game.current_tune = self.playing;
+        game.mood = self.mood;
+        game.next_mood = 0;
+        game.previous_mood = self.mood_before;
+        game
+    }
+}
+
+struct ClockReporting {
+    ticks: i32,
+}
+
+impl TickClock for ClockReporting {
+    fn ticks(&mut self) -> i32 {
+        self.ticks
+    }
+}
+
+/// Every woodcut from nought to sixteen, each with none of the woodcuts shown, all of
+/// them, only itself and all but itself, and the byte before the notes clear and with the
+/// bit a woodcut numbered nought would have; tunes and the music of events each switched on
+/// and off; with and without a change of tune asked for; the game's disc and another of
+/// five tracks; no tune asked for and one; the tune playing being none and the tune of the
+/// meeting with the natives; and the mood before being the mood of the new world and
+/// another. The clock and the generator differ from case to case.
+///
+/// Left out: woodcuts below nought, which woodcut_show refuses.
+fn woodcut_cases() -> Vec<WoodcutCase> {
+    const LAST_WOODCUT: i16 = 16;
+    const SWITCHES: [(i16, i16); 4] = [(0, 0), (0, 1), (1, 0), (1, 1)];
+    const STEP: u32 = 0x9e37_79b9;
+
+    let mut cases = Vec::new();
+    let mut case_number: u32 = 0;
+    for index in 0..=LAST_WOODCUT {
+        let own_bit = if index > 0 { 1u16 << (index - 1) } else { 0 };
+        for shown in [0, u16::MAX, own_bit, !own_bit] {
+            for (music, event_music) in SWITCHES {
+                for playing in [0, 0x33] {
+                    for mood_before in [2, 5] {
+                        case_number += 1;
+                        cases.push(WoodcutCase {
+                            index,
+                            byte_before: if (case_number / 2).is_multiple_of(2) {
+                                0
+                            } else {
+                                0x80
+                            },
+                            shown,
+                            random: case_number.wrapping_mul(STEP),
+                            ticks: (case_number.wrapping_mul(STEP) >> 9) as i32,
+                            music,
+                            event_music,
+                            change: (case_number % 2) as i16,
+                            track_count: if case_number.is_multiple_of(3) { 5 } else { 27 },
+                            pending: if case_number.is_multiple_of(5) {
+                                0x2b
+                            } else {
+                                -1
+                            },
+                            playing,
+                            mood: 1,
+                            mood_before,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn woodcut_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in woodcut_cases() {
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        let mut system = noting_system(WOODCUT_TASKS);
+        system.pair = (640, 480);
+        system.picture_widths = Some(woodcut_picture_width);
+        system.disc.track_count = case.track_count;
+        let mut clock = ClockReporting { ticks: case.ticks };
+        woodcut(
+            &mut game,
+            &mut system,
+            &mut clock,
+            &Controls::default(),
+            case.index,
+        );
+        let (tracks_played, last_track) = take_tracks_played(&mut system);
+        ported_results.extend(&game.header.0[WOODCUTS_SEEN_OFFSET - 1..WOODCUTS_SEEN_OFFSET + 2]);
+        for number in [
+            game.music_change,
+            i16::from(game.is_game_disc_in_drive),
+            i16::from(game.is_other_disc_in_drive),
+            game.pending_tune,
+            game.current_tune,
+            game.mood,
+            game.previous_mood,
+            system.disc.player_calls,
+            tracks_played,
+            last_track,
+        ] {
+            ported_results.extend(number.to_le_bytes());
+        }
+        ported_results.extend(game.random.state.to_le_bytes());
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("woodcut", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "woodcut_show reads no line for woodcut -1")]
+fn woodcut_refuses_a_woodcut_below_nought() {
+    let mut game = Game::blank();
+    let mut system = noting_system(WOODCUT_TASKS);
+    let mut clock = ClockReporting { ticks: 0 };
+    woodcut(&mut game, &mut system, &mut clock, &Controls::default(), -1);
 }
 
 /// A case of wipe_rows and DoFizzle, as `oracle/groups/window_system.c` reads it.

@@ -63,7 +63,7 @@ static void run_game_disc_cases(void)
 
 __attribute__((weak)) int g_cd_wrong_disc;
 
-static i16 disc_tracks;
+i16 disc_tracks;
 i16 tracks_played;
 i16 last_track_played;
 

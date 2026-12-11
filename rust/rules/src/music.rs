@@ -234,10 +234,15 @@ pub fn check_music(
     sound_play(game, host, tune as u16);
 }
 
+/// Whether the music of events is switched on while tunes are switched off.
+pub fn plays_only_event_music(game: &Game) -> bool {
+    game.event_music_on != 0 && game.background_music_on == 0
+}
+
 /// With tunes switched off and the music of events on, the next check of the music is to
 /// start a tune all the same.
 fn ask_for_change_where_only_event_music_is_on(game: &mut Game) {
-    if game.event_music_on != 0 && game.background_music_on == 0 {
+    if plays_only_event_music(game) {
         game.music_change = 1;
     }
 }
@@ -288,7 +293,7 @@ pub fn new_mood(
     clock: &mut dyn TickClock,
     mood: i16,
 ) {
-    if game.event_music_on != 0 && game.background_music_on == 0 {
+    if plays_only_event_music(game) {
         force_mood(game, host, clock, mood);
     } else {
         set_mood(game, mood);
