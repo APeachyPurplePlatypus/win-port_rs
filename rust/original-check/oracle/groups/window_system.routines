@@ -430,3 +430,4 @@ draw_palette_chart
 map_draw_marker
 GetEventWindow
 PopupBoxDraw
+ParseFancyTextAndShow

@@ -44,7 +44,10 @@ use colonization_rules::control_chain::{
     controls_invalidate, dialog_win_set_default_control_focus, Controls,
 };
 use colonization_rules::control_copies::*;
-use colonization_rules::control_look::ControlLook;
+use colonization_rules::control_look::{
+    ControlLook, HEADING_FONT_AT, INFO_LARGE_FONT_AT, INFO_SMALL_FONT_AT, NUMBER_FONT_AT,
+    REPORT_FONT_AT, REPORT_SMALL_FONT_AT, SMALL_FONT_AT, TINY_FONT_AT, TITLE_FONT_AT,
+};
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
@@ -61,6 +64,7 @@ use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
     EventTable, Handler, EVENT_COUNT,
 };
+use colonization_rules::fancy_text::parse_fancy_text_and_show;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::FATHER_COUNT;
 use colonization_rules::files::DiskFile;
@@ -21853,6 +21857,134 @@ fn show_work_buffer_dialog_matches_the_original() {
         }
     }
     assert_matches_original("show_work_buffer_dialog", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: the bytes of text a case of
+/// ParseFancyTextAndShow gives.
+const FANCY_TEXT_BYTES: usize = 64;
+/// Where the game keeps its fonts, in the order the runner of ParseFancyTextAndShow numbers
+/// them.
+const FONTS_AT: [FarPointer; 9] = [
+    TITLE_FONT_AT,
+    REPORT_SMALL_FONT_AT,
+    TINY_FONT_AT,
+    INFO_SMALL_FONT_AT,
+    INFO_LARGE_FONT_AT,
+    NUMBER_FONT_AT,
+    SMALL_FONT_AT,
+    HEADING_FONT_AT,
+    REPORT_FONT_AT,
+];
+
+struct FancyTextCase {
+    drawn: DrawnCase,
+    text: [u8; FANCY_TEXT_BYTES],
+}
+
+impl DrawnCaseWithMore for FancyTextCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        self.text.to_vec()
+    }
+}
+
+/// Plain words, words that wrap, broken lines with and without a space after the break,
+/// colour marks in and around words, indents, a word wider than its area, no text, runs of
+/// spaces and a space at the end; in areas narrow, wide, of no width and below nought;
+/// written and not, in each font.
+#[test]
+fn parse_fancy_text_and_show_matches_the_original() {
+    const TEXTS: [&[u8]; 10] = [
+        b"Hello world",
+        b"The quick brown fox jumps over the lazy dog again",
+        b"^Line one^ two^^three",
+        b"Some {key} words} and {more}",
+        b"\xf9Indented text with\xf9inner indents",
+        b"averyveryverylongwordwithoutanyspaces then more",
+        b"",
+        b"two  spaces  ^ end ",
+        b"a}b{c}d^}",
+        b"trailing space ",
+    ];
+    const INSIDES: [[i16; 4]; 5] = [
+        [0, 0, 40, 50],
+        [10, 5, 130, 80],
+        [0, 0, 600, 400],
+        [5, 5, 5, 5],
+        [20, 0, 0, 10],
+    ];
+    const DRAWN: [i16; 3] = [1, 0, 2];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for text in TEXTS {
+            for inside in INSIDES {
+                let variant = cases.len();
+                let font = (variant % FONTS_AT.len()) as i16;
+                let mut text_bytes = [0; FANCY_TEXT_BYTES];
+                text_bytes[..text.len()].copy_from_slice(text);
+                cases.push(FancyTextCase {
+                    drawn: DrawnCase {
+                        inside,
+                        numbers: [font, cycled(&DRAWN, variant), 0, 0, 0, 0],
+                        text_length: cycled(&[0, 3], variant / 2),
+                        ..window
+                    },
+                    text: text_bytes,
+                });
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original(
+        "ParseFancyTextAndShow",
+        &cases,
+        |case, game, system| {
+            let drawn = &case.drawn;
+            let [font, should_draw, ..] = drawn.numbers;
+            game.control_look.wrap_font = FONTS_AT[font as usize];
+            let below = parse_fancy_text_and_show(
+                game,
+                system,
+                &drawn.port(),
+                &drawn.frame().rect,
+                &case.text,
+                should_draw != 0,
+            );
+            ([below, 0], Vec::new())
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "ParseFancyTextAndShow needs 81 bytes for a line or word it keeps in 80")]
+fn a_fancy_word_longer_than_its_room_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let mut game = case.game();
+    game.control_look.wrap_font = SMALL_FONT_AT;
+    parse_fancy_text_and_show(
+        &game,
+        &mut case.system(),
+        &case.port(),
+        &case.frame().rect,
+        &[b'a'; 80],
+        true,
+    );
+}
+
+#[test]
+#[should_panic(expected = "ParseFancyTextAndShow writes in the font at")]
+fn fancy_text_in_no_font_is_refused() {
+    let case = DrawnCase::PLAIN;
+    parse_fancy_text_and_show(
+        &case.game(),
+        &mut case.system(),
+        &case.port(),
+        &case.frame().rect,
+        b"text",
+        true,
+    );
 }
 
 /// Matches the runner of PopupBoxDraw in `oracle/groups/window_system.c`: what each slot
