@@ -380,3 +380,86 @@ pub fn europe_win_dtor(
     sregion_dtor_1008_ea2c(host, controls, dialog, addresses.region);
     col_child_dtor_1008_e972(host, controls, &mut window.child, addresses.minimize);
 }
+
+/// How many image buttons choose what the colony window's panel shows.
+pub const COLONY_PANEL_BUTTONS: usize = 3;
+
+/// The parts of the colony window's object: a child window's, its background and terrain
+/// pictures, the image buttons that choose what its panel shows, its buttons that buy and
+/// change what the colony builds, and its image button that leaves the colony.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColonyWindowParts {
+    pub child: ChildWindowParts,
+    pub background: Port,
+    pub terrain: Port,
+    pub panel_buttons: [ImageButton; COLONY_PANEL_BUTTONS],
+    pub buy_button: Button,
+    pub change_button: Button,
+    pub exit_button: ImageButton,
+}
+
+/// One of each control of the colony window's object, in the order the object holds them:
+/// the controls themselves while they are made, where they are while they are let go of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColonyWindowControls<Each> {
+    pub minimize: Each,
+    pub region: Each,
+    pub panel_buttons: [Each; COLONY_PANEL_BUTTONS],
+    pub buy: Each,
+    pub change: Each,
+    pub exit: Each,
+}
+
+/// The original's `ColonyWin_ctor`: a child window object for a colony, its parts made in
+/// the order the object holds them.
+pub fn colony_win_ctor(
+    window: &mut ColonyWindowParts,
+    controls: &mut ColonyWindowControls<Control>,
+) {
+    col_child_ctor_1008_e67b(&mut window.child, &mut controls.minimize);
+    sregion_ctor_1008_e757(&mut controls.region);
+    grport_ctor(&mut window.background);
+    grport_ctor(&mut window.terrain);
+    for (control, button) in controls
+        .panel_buttons
+        .iter_mut()
+        .zip(&mut window.panel_buttons)
+    {
+        simage_button_ctor_1008_e6e9(control, button);
+    }
+    sbutton_ctor_1008_e799(&mut controls.buy, &mut window.buy_button);
+    sbutton_ctor_1008_e799(&mut controls.change, &mut window.change_button);
+    simage_button_ctor_1008_e6e9(&mut controls.exit, &mut window.exit_button);
+}
+
+/// The original's `ColonyWin_dtor`: lets go of the colony window's parts in the opposite
+/// order to their making, then of the child window.
+pub fn colony_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ColonyWindowParts,
+    addresses: &ColonyWindowControls<FarPointer>,
+) {
+    let dialog = &mut window.child.window.dialog;
+    simage_button_dtor_1008_e8ee(
+        host,
+        controls,
+        dialog,
+        addresses.exit,
+        &mut window.exit_button,
+    );
+    sbutton_dtor_1008_e9d0(host, controls, dialog, addresses.change);
+    sbutton_dtor_1008_e9d0(host, controls, dialog, addresses.buy);
+    for (address, button) in addresses
+        .panel_buttons
+        .iter()
+        .zip(&mut window.panel_buttons)
+        .rev()
+    {
+        simage_button_dtor_1008_e8ee(host, controls, dialog, *address, button);
+    }
+    host.dispose_port(&mut window.terrain);
+    host.dispose_port(&mut window.background);
+    sregion_dtor_1008_ea2c(host, controls, dialog, addresses.region);
+    col_child_dtor_1008_e972(host, controls, &mut window.child, addresses.minimize);
+}

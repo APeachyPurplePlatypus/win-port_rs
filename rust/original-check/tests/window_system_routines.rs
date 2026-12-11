@@ -1387,24 +1387,18 @@ const EUROPE_WINDOW_CONTROLS: EuropeWindowControls<FarPointer> = EuropeWindowCon
 /// Matches `oracle/groups/window_system.c`: the surface of the Europe window's picture.
 const EUROPE_PICTURE_SURFACE: u32 = 0x0b0b_0005;
 
-/// Lets go of a Europe window whose child window is [`child_window_to_end`]'s, and whose
-/// other controls follow the button that makes it small in the window's list, each with
-/// the id after the one before and, after that button, the objects' handle and the ones
-/// after it. Answers which control, counted from one, is the window's first afterwards:
-/// nought for none, one past the last for another.
-fn end_europe_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
-    let addresses = EUROPE_WINDOW_CONTROLS;
-    let order = [
-        addresses.minimize,
-        addresses.region,
-        addresses.recruit,
-        addresses.train,
-        addresses.purchase,
-        addresses.image,
-    ];
+/// A child window to let go of, as [`child_window_to_end`] makes it, whose other controls
+/// follow the button that makes it small in the window's list in the order given, each
+/// with the id after the one before and, after that button, the objects' handle and the
+/// ones after it.
+fn child_window_with_controls_to_end(
+    objects: &Objects,
+    given: &Given,
+    order: &[FarPointer],
+) -> (ChildWindowParts, Controls) {
     let (child, mut controls) = child_window_to_end(objects, given);
     let minimize = *controls
-        .get(addresses.minimize)
+        .get(order[0])
         .expect("the button that makes it small");
     let followers = (1i16..).take(order.len() - 1).map(|number| Control {
         id: given.numbers[2].wrapping_add(number),
@@ -1419,20 +1413,12 @@ fn end_europe_window(system: &mut NotingSystem, objects: &mut Objects, given: &G
     for (address, control) in order.iter().zip(chain) {
         controls.keep_at(*address, control);
     }
-    let mut window = EuropeWindowParts {
-        child,
-        recruit_button: Button::default(),
-        train_button: Button::default(),
-        purchase_button: Button::default(),
-        image_button: image_button_to_end(),
-        picture: Port {
-            window: WindowRef(EUROPE_PICTURE_SURFACE),
-            ..Port::default()
-        },
-    };
-    europe_win_dtor(system, &mut controls, &mut window, &addresses);
-    keep_game_window(objects, &window.child.window);
-    let first_control = window.child.window.dialog.first_control;
+    (child, controls)
+}
+
+/// Which of the controls, counted from one, is first: nought for none, one past the last
+/// for another.
+fn first_control_among(first_control: FarPointer, order: &[FarPointer]) -> Outcome {
     let others = order.len() as i16 + 1;
     number(
         match order.iter().position(|address| *address == first_control) {
@@ -1441,6 +1427,74 @@ fn end_europe_window(system: &mut NotingSystem, objects: &mut Objects, given: &G
             None => others,
         },
     )
+}
+
+fn picture_on(surface: u32) -> Port {
+    Port {
+        window: WindowRef(surface),
+        ..Port::default()
+    }
+}
+
+fn end_europe_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let addresses = EUROPE_WINDOW_CONTROLS;
+    let order = [
+        addresses.minimize,
+        addresses.region,
+        addresses.recruit,
+        addresses.train,
+        addresses.purchase,
+        addresses.image,
+    ];
+    let (child, mut controls) = child_window_with_controls_to_end(objects, given, &order);
+    let mut window = EuropeWindowParts {
+        child,
+        recruit_button: Button::default(),
+        train_button: Button::default(),
+        purchase_button: Button::default(),
+        image_button: image_button_to_end(),
+        picture: picture_on(EUROPE_PICTURE_SURFACE),
+    };
+    europe_win_dtor(system, &mut controls, &mut window, &addresses);
+    keep_game_window(objects, &window.child.window);
+    first_control_among(window.child.window.dialog.first_control, &order)
+}
+
+/// Where the colony window's controls are, in the order the object holds them.
+const COLONY_WINDOW_CONTROLS: ColonyWindowControls<FarPointer> = ColonyWindowControls {
+    minimize: FarPointer(MINIMIZE_BUTTON_ADDRESS),
+    region: FarPointer(0x1060_4100),
+    panel_buttons: [
+        FarPointer(0x1060_4200),
+        FarPointer(0x1060_4300),
+        FarPointer(0x1060_4400),
+    ],
+    buy: FarPointer(0x1060_4500),
+    change: FarPointer(0x1060_4600),
+    exit: FarPointer(0x1060_4700),
+};
+/// Matches `oracle/groups/window_system.c`: the surfaces of the colony window's pictures.
+const COLONY_BACKGROUND_SURFACE: u32 = 0x0b0b_0006;
+const COLONY_TERRAIN_SURFACE: u32 = 0x0b0b_0007;
+
+fn end_colony_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+    let addresses = COLONY_WINDOW_CONTROLS;
+    let mut order = vec![addresses.minimize, addresses.region];
+    order.extend(addresses.panel_buttons);
+    order.extend([addresses.buy, addresses.change, addresses.exit]);
+    let (child, mut controls) = child_window_with_controls_to_end(objects, given, &order);
+    let mut window = ColonyWindowParts {
+        child,
+        background: picture_on(COLONY_BACKGROUND_SURFACE),
+        terrain: picture_on(COLONY_TERRAIN_SURFACE),
+        panel_buttons: [image_button_to_end(); COLONY_PANEL_BUTTONS],
+        buy_button: Button::default(),
+        change_button: Button::default(),
+        exit_button: image_button_to_end(),
+    };
+    colony_win_dtor(system, &mut controls, &mut window, &addresses);
+    keep_game_window(objects, &window.child.window);
+    first_control_among(window.child.window.dialog.first_control, &order)
 }
 
 /// Where the buttons that accept and cancel a choice are.
@@ -1469,10 +1523,7 @@ fn end_choice_window(
         window: game_window_of(objects),
         accept_button: Button::default(),
         cancel_button: Button::default(),
-        picture: Port {
-            window: WindowRef(CHOICE_PICTURE_SURFACE),
-            ..Port::default()
-        },
+        picture: picture_on(CHOICE_PICTURE_SURFACE),
     };
     window.window.dialog.first_control = accept_address;
     let button_window = if given.numbers[1] != 0 {
@@ -9557,7 +9608,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 277] = [
+const THUNKS: [(&str, Thunk); 278] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9920,10 +9971,7 @@ const THUNKS: [(&str, Thunk); 277] = [
         end_child_window(system, objects, given, |s, c, child, a| {
             let mut window = StatWindowParts {
                 child: *child,
-                picture: Port {
-                    window: WindowRef(STAT_PICTURE_SURFACE),
-                    ..Port::default()
-                },
+                picture: picture_on(STAT_PICTURE_SURFACE),
             };
             stat_win_dtor(s, c, &mut window, a);
             *child = window.child;
@@ -9944,6 +9992,7 @@ const THUNKS: [(&str, Thunk); 277] = [
         end_choice_window(system, objects, given, customize_dtor)
     }),
     ("EuropeWin_dtor", end_europe_window),
+    ("ColonyWin_dtor", end_colony_window),
     ("MiniWin_dtor", |system, objects, given| {
         let menu = objects.menu;
         end_child_window(system, objects, given, |s, c, child, a| {
@@ -14828,8 +14877,6 @@ fn each_maker_of_a_choice_window_matches_the_original() {
 /// Every byte of the object the same before, as for a child window object.
 #[test]
 fn europe_win_ctor_matches_the_original() {
-    // Where a region's five routines are, which its making leaves alone.
-    const REGION_ROUTINE_BYTES: usize = 20;
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
     for byte in BYTES_BEFORE_MAKING {
@@ -14867,6 +14914,55 @@ fn europe_win_ctor_matches_the_original() {
         ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
     }
     assert_matches_original("EuropeWin_ctor", &oracle_input, &ported_results);
+}
+
+/// Where a region's five routines are, which its making leaves alone.
+const REGION_ROUTINE_BYTES: usize = 20;
+
+/// Every byte of the object the same before, as for a child window object.
+#[test]
+fn colony_win_ctor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (child, minimize) = child_window_of_all_bytes(byte);
+        let mut controls = ColonyWindowControls {
+            minimize,
+            region: filled_control(byte),
+            panel_buttons: [filled_control(byte); COLONY_PANEL_BUTTONS],
+            buy: filled_control(byte),
+            change: filled_control(byte),
+            exit: filled_control(byte),
+        };
+        let mut window = ColonyWindowParts {
+            child,
+            background: filled_port(byte),
+            terrain: filled_port(byte),
+            panel_buttons: [filled_image_button(byte); COLONY_PANEL_BUTTONS],
+            buy_button: filled_button(byte),
+            change_button: filled_button(byte),
+            exit_button: filled_image_button(byte),
+        };
+        colony_win_ctor(&mut window, &mut controls);
+        ported_results.extend(child_window_bytes(&window.child, &controls.minimize, byte));
+        ported_results.extend(control_bytes(&controls.region));
+        ported_results.extend([byte; REGION_ROUTINE_BYTES]);
+        ported_results.extend(port_bytes(&window.background));
+        ported_results.extend(port_bytes(&window.terrain));
+        for (control, button) in controls.panel_buttons.iter().zip(&window.panel_buttons) {
+            ported_results.extend(image_button_bytes(control, button, byte));
+        }
+        ported_results.extend(button_bytes(&controls.buy, &window.buy_button));
+        ported_results.extend(button_bytes(&controls.change, &window.change_button));
+        ported_results.extend(image_button_bytes(
+            &controls.exit,
+            &window.exit_button,
+            byte,
+        ));
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("ColonyWin_ctor", &oracle_input, &ported_results);
 }
 
 /// Every byte of the object the same before, as for a child window object.
@@ -15058,10 +15154,6 @@ const STAT_PICTURE_SURFACE: u32 = 0x0b0b_0003;
 
 /// An image button whose pictures show which is let go of when.
 fn image_button_to_end() -> ImageButton {
-    let picture_on = |surface| Port {
-        window: WindowRef(surface),
-        ..Port::default()
-    };
     ImageButton {
         released_face: picture_on(RELEASED_PICTURE_SURFACE),
         pressed_face: picture_on(PRESSED_PICTURE_SURFACE),

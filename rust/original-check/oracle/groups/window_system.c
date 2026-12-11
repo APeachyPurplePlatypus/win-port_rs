@@ -7185,6 +7185,42 @@ CHILD_WINDOW_MAKING_RUNNER(EuropeWin_ctor, europe_window_object, make_europe_win
                            EUROPE_WINDOW_BYTES - EUROPE_WINDOW_REGION,
                            write_europe_window_parts)
 
+/* Links a child window's controls, the button that makes it small first, into the window's
+ * list in the order given, each after that button with the id after the one before, the
+ * handle given and the ones after it, and in the window that button is in. */
+static void link_controls_to_end(DlgControl **controls, int count)
+{
+    int number;
+
+    for (number = 1; number < count; number++) {
+        controls[number - 1]->next = (struct DlgControl *)controls[number];
+        controls[number]->id = given.numbers[2] + number;
+        controls[number]->hwnd = given.handle + number - 1;
+        controls[number]->win = controls[0]->win;
+    }
+}
+
+static void give_image_button_picture_surfaces(SImageButton *button)
+{
+    ((GRPort *)button->up)->win = (void *)RELEASED_PICTURE_SURFACE;
+    ((GRPort *)button->down)->win = (void *)PRESSED_PICTURE_SURFACE;
+}
+
+/* Answers which of the controls, counted from one, is the child window's first: nought
+ * for none, one past the last for another. */
+static void write_first_control_ended(ColChild *child, DlgControl **controls, int count)
+{
+    int number;
+    int first;
+
+    window_object = *(DialogWin *)((GameWin *)child->gamewin)->dialog;
+    first = window_object.first_ctl == 0 ? 0 : count + 1;
+    for (number = 0; number < count; number++)
+        if (window_object.first_ctl == (struct DlgControl *)controls[number])
+            first = number + 1;
+    write_system_answer(first);
+}
+
 static void run_EuropeWin_dtor_cases(void)
 {
     ColChild *child = (ColChild *)europe_window_object;
@@ -7193,8 +7229,6 @@ static void run_EuropeWin_dtor_cases(void)
     SImageButton *image = (SImageButton *)(buttons + 3);
     GRPort *picture = (GRPort *)(image + 1);
     DlgControl *controls[EUROPE_WINDOW_CONTROLS];
-    int number;
-    int first;
 
     controls[0] = (DlgControl *)child->btn;
     controls[1] = (DlgControl *)region;
@@ -7204,22 +7238,84 @@ static void run_EuropeWin_dtor_cases(void)
     controls[5] = (DlgControl *)image;
     while (read_system_case()) {
         set_child_window_to_end(child, sizeof europe_window_object);
-        for (number = 1; number < EUROPE_WINDOW_CONTROLS; number++) {
-            controls[number - 1]->next = (struct DlgControl *)controls[number];
-            controls[number]->id = given.numbers[2] + number;
-            controls[number]->hwnd = given.handle + number - 1;
-            controls[number]->win = controls[0]->win;
-        }
-        ((GRPort *)image->up)->win = (void *)RELEASED_PICTURE_SURFACE;
-        ((GRPort *)image->down)->win = (void *)PRESSED_PICTURE_SURFACE;
+        link_controls_to_end(controls, EUROPE_WINDOW_CONTROLS);
+        give_image_button_picture_surfaces(image);
         picture->win = (void *)EUROPE_PICTURE_SURFACE;
         unmake_europe_window(europe_window_object);
-        window_object = *(DialogWin *)((GameWin *)child->gamewin)->dialog;
-        first = window_object.first_ctl == 0 ? 0 : EUROPE_WINDOW_CONTROLS + 1;
-        for (number = 0; number < EUROPE_WINDOW_CONTROLS; number++)
-            if (window_object.first_ctl == (struct DlgControl *)controls[number])
-                first = number + 1;
-        write_system_answer(first);
+        write_first_control_ended(child, controls, EUROPE_WINDOW_CONTROLS);
+    }
+}
+
+/* ColonyWin_ctor: as ColChild_ctor_1008_e67b, for the colony window. The answer adds,
+ * before the count of other bytes changed, the region as the class holds it, the
+ * background and terrain pictures, the three image buttons that choose the panel, the
+ * buttons that buy and change, and the image button that leaves, each picture without the
+ * pointer to its class's routines.
+ *
+ * ColonyWin_dtor: as EuropeWin_dtor, for the colony window, whose controls in the order
+ * the object holds them are the button that makes it small, the region, the three image
+ * buttons, the two buttons and the last image button. */
+#define COLONY_WINDOW_BYTES 0xa14
+#define COLONY_WINDOW_REGION 0x77a
+#define COLONY_WINDOW_FLAGS 0xa08
+#define COLONY_PANEL_BUTTONS 3
+#define COLONY_WINDOW_CONTROLS 8
+#define COLONY_BACKGROUND_SURFACE 0x0b0b0006
+#define COLONY_TERRAIN_SURFACE 0x0b0b0007
+static unsigned char colony_window_object[COLONY_WINDOW_BYTES] __attribute__((aligned(4)));
+extern void make_colony_window(void *window) __asm__("_ZN9ColonyWinC1Ev");
+extern void unmake_colony_window(void *window) __asm__("_ZN9ColonyWinD1Ev");
+
+static void write_colony_window_parts(const void *region, int count)
+{
+    const GRPort *background = (const GRPort *)((const char *)region + sizeof(SRegion));
+    const SImageButton *panel_buttons = (const SImageButton *)(background + 2);
+    const SButton *buttons = (const SButton *)(panel_buttons + COLONY_PANEL_BUTTONS);
+    int number;
+
+    (void)count;
+    write_exactly(region, sizeof(SRegion));
+    write_picture(background, sizeof(GRPort));
+    write_picture(background + 1, sizeof(GRPort));
+    for (number = 0; number < COLONY_PANEL_BUTTONS; number++)
+        write_image_button(&panel_buttons[number]);
+    write_exactly(buttons, 2 * sizeof(SButton));
+    write_image_button((const SImageButton *)(buttons + 2));
+}
+
+CHILD_WINDOW_MAKING_RUNNER(ColonyWin_ctor, colony_window_object, make_colony_window,
+                           COLONY_WINDOW_REGION, COLONY_WINDOW_FLAGS - COLONY_WINDOW_REGION,
+                           write_colony_window_parts)
+
+static void run_ColonyWin_dtor_cases(void)
+{
+    ColChild *child = (ColChild *)colony_window_object;
+    char *region = (char *)colony_window_object + COLONY_WINDOW_REGION;
+    GRPort *background = (GRPort *)(region + sizeof(SRegion));
+    GRPort *terrain = background + 1;
+    SImageButton *panel_buttons = (SImageButton *)(terrain + 1);
+    SButton *buttons = (SButton *)(panel_buttons + COLONY_PANEL_BUTTONS);
+    SImageButton *exit_button = (SImageButton *)(buttons + 2);
+    DlgControl *controls[COLONY_WINDOW_CONTROLS];
+    int number;
+
+    controls[0] = (DlgControl *)child->btn;
+    controls[1] = (DlgControl *)region;
+    for (number = 0; number < COLONY_PANEL_BUTTONS; number++)
+        controls[2 + number] = (DlgControl *)&panel_buttons[number];
+    controls[5] = (DlgControl *)&buttons[0];
+    controls[6] = (DlgControl *)&buttons[1];
+    controls[7] = (DlgControl *)exit_button;
+    while (read_system_case()) {
+        set_child_window_to_end(child, sizeof colony_window_object);
+        link_controls_to_end(controls, COLONY_WINDOW_CONTROLS);
+        for (number = 0; number < COLONY_PANEL_BUTTONS; number++)
+            give_image_button_picture_surfaces(&panel_buttons[number]);
+        give_image_button_picture_surfaces(exit_button);
+        background->win = (void *)COLONY_BACKGROUND_SURFACE;
+        terrain->win = (void *)COLONY_TERRAIN_SURFACE;
+        unmake_colony_window(colony_window_object);
+        write_first_control_ended(child, controls, COLONY_WINDOW_CONTROLS);
     }
 }
 
@@ -7844,6 +7940,8 @@ const struct oracle_runner window_system_runners[] = {
     { "Customize_ctor", run_Customize_ctor_cases },
     { "EuropeWin_ctor", run_EuropeWin_ctor_cases },
     { "EuropeWin_dtor", run_EuropeWin_dtor_cases },
+    { "ColonyWin_ctor", run_ColonyWin_ctor_cases },
+    { "ColonyWin_dtor", run_ColonyWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },
     { "SetDifficulty_ctor", run_SetDifficulty_ctor_cases },
     { "SetDifficulty_dtor", run_SetDifficulty_dtor_cases },
