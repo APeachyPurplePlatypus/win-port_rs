@@ -32,6 +32,27 @@ impl Rect {
         self.bottom.wrapping_sub(self.top)
     }
 
+    /// Whether the area holds no point, as the system's rectangle routines judge it.
+    pub fn is_empty(&self) -> bool {
+        self.left >= self.right || self.top >= self.bottom
+    }
+
+    /// The smallest area holding both areas, as the system's `UnionRect` makes it: an empty
+    /// area is left out, and two give an area of nothing at the origin.
+    pub fn united_with(&self, other: &Rect) -> Rect {
+        match (self.is_empty(), other.is_empty()) {
+            (true, true) => Rect::default(),
+            (true, false) => *other,
+            (false, true) => *self,
+            (false, false) => Rect {
+                left: self.left.min(other.left),
+                top: self.top.min(other.top),
+                right: self.right.max(other.right),
+                bottom: self.bottom.max(other.bottom),
+            },
+        }
+    }
+
     /// The area grown by `reach` on every side, as the system's `InflateRect` grows it.
     pub fn grown_by(&self, reach: i16) -> Rect {
         Rect {

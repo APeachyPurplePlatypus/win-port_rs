@@ -8469,6 +8469,46 @@ static void hold_the_button_from(int first)
     mouse_script = &drawn.more[first + 1];
 }
 
+/* drag_sprite: the window's port is numbers[0] wide and numbers[1] tall, the picture's
+ * bounds start at numbers[4] across, and the drag starts at numbers[2], numbers[3]. The
+ * button is held from more[0]. Answers where the mouse was let go. */
+__attribute__((weak)) void UnionRect(RECT *united, RECT *first, RECT *second)
+{
+    int first_empty = first->left >= first->right || first->top >= first->bottom;
+    int second_empty = second->left >= second->right || second->top >= second->bottom;
+    RECT both;
+
+    if (first_empty || second_empty) {
+        static const RECT nothing;
+        *united = first_empty ? (second_empty ? nothing : *second) : *first;
+        return;
+    }
+    both.left = first->left < second->left ? first->left : second->left;
+    both.top = first->top < second->top ? first->top : second->top;
+    both.right = first->right > second->right ? first->right : second->right;
+    both.bottom = first->bottom > second->bottom ? first->bottom : second->bottom;
+    *united = both;
+}
+
+static void draw_drag_sprite(void)
+{
+    GRPort *port = (GRPort *)drawn_window;
+    Sprite picture;
+    int let_go_x, let_go_y;
+
+    port->w = drawn.numbers[0];
+    port->h = drawn.numbers[1];
+    __builtin_memset(&picture, 0, sizeof picture);
+    picture.bounds.left = drawn.numbers[4];
+    hold_the_button_from(0);
+    drag_sprite(drawn_window, &picture, drawn.numbers[2], drawn.numbers[3], &let_go_x,
+                &let_go_y);
+    mouse_script = 0;
+    drawn_result = (i16)let_go_x;
+    second_drawn_result = (i16)let_go_y;
+}
+static void run_drag_sprite_cases(void) { run_drawn_cases(draw_drag_sprite); }
+
 /* The dialog is the window whose event is being handled while a click is, if `is_it`. */
 static void click_as_the_event_window(int is_it, void (*click)(int, int))
 {
@@ -12367,6 +12407,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ParseFancyTextAndShow", run_ParseFancyTextAndShow_cases },
     { "draw_wrapped_text", run_draw_wrapped_text_cases },
     { "DoFancyText", run_DoFancyText_cases },
+    { "drag_sprite", run_drag_sprite_cases },
     { "draw_text_resource", run_draw_text_resource_cases },
     { "PediaWin_DoBuildingsArticle", run_PediaWin_DoBuildingsArticle_cases },
     { "PediaWin_DoCargoArticle", run_PediaWin_DoCargoArticle_cases },

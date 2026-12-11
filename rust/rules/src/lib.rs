@@ -186,6 +186,7 @@ pub mod settlement;
 pub mod shutdown;
 pub mod sighting;
 pub mod sound;
+pub mod sprite_drag;
 pub mod sprite_sheet;
 pub mod stack;
 pub mod strategy;
