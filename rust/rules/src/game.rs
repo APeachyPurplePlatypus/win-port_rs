@@ -14,6 +14,7 @@ use crate::colony_facts::{
 use crate::colony_fields::{FieldsReached, MAP_STATUS_COUNT};
 use crate::colony_rows::SLOT_KINDS;
 use crate::combat_strength::CombatSides;
+use crate::congress_hall::FatherSeats;
 use crate::control_look::ControlLook;
 use crate::current::CurrentRecords;
 use crate::data_words::{DataTables, DataWords};
@@ -302,6 +303,7 @@ pub struct Game {
     pub buildings: BuildingTable,
     pub specialties: SpecialtyTable,
     pub fathers: FatherTable,
+    pub father_seats: FatherSeats,
     pub strategies: StrategyTable,
     /// How the computer judges each European power to stand on each body of land.
     pub region_states: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
@@ -613,6 +615,7 @@ impl Game {
             buildings: [Building::BLANK; BUILDING_COUNT as usize],
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],
             fathers: [Father::BLANK; FATHER_COUNT],
+            father_seats: FatherSeats::BLANK,
             strategies: [Plan::BLANK; STRATEGY_COUNT],
             region_states: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
             plans: [Plan::BLANK; PLAN_COUNT],

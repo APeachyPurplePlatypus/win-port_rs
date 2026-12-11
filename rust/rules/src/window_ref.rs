@@ -12,6 +12,9 @@ pub struct WindowRef(pub u32);
 
 impl WindowRef {
     pub const NONE: WindowRef = WindowRef(0);
+    /// Where the port keeps a window object that the original keeps on the stack of the
+    /// routine that shows it: a segment far above those of the original's own data.
+    pub const ON_THE_STACK: WindowRef = WindowRef(0x8200_0000);
 }
 
 /// The part of every window object that says which window of the system it draws in.
