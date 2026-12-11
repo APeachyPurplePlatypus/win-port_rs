@@ -15,6 +15,8 @@ pub const OVERLAYS_PER_SQUARE: usize = 4;
 /// The pictures the map is drawn from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapArt {
+    /// The pictures drawn over the ground: forests, hills, mountains, rivers, roads, bonus
+    /// resources and water.
     pub terrain: [Sprite; TERRAIN_SPRITE_COUNT],
     /// The edges of what the viewing nation has seen, by the sides left unseen.
     pub edges: [Sprite; EDGE_SPRITE_COUNT],

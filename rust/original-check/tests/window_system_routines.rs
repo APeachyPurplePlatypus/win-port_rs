@@ -23118,11 +23118,11 @@ fn set_up_the_terrains(game: &mut Game, yielding_jobs: i16, bonus: i16) {
         *name = RESOURCE_NAMES_FROM + number;
     }
     game.feature_words[FEATURE_FOREST_WORD] = FOREST_WORD;
-    for (ground, number) in game.terrain_base_sprites.iter_mut().zip(0i16..) {
+    for (ground, number) in game.map_art.bases.iter_mut().zip(0i16..) {
         *ground = Sprite::EMPTY;
         ground.bounds.left = GROUNDS_MARKED_FROM + number;
     }
-    for (picture, number) in game.terrain_sprites.iter_mut().zip(0i16..) {
+    for (picture, number) in game.map_art.terrain.iter_mut().zip(0i16..) {
         *picture = Sprite::EMPTY;
         picture.bounds.left = TERRAIN_PICTURES_MARKED_FROM + number;
     }
