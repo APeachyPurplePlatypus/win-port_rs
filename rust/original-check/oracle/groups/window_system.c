@@ -149,6 +149,9 @@ enum system_call {
     INIT_SPRITE,
     DISABLE_PARENT,
     ENABLE_PARENT,
+    OPEN_CURTAIN,
+    CURTAIN_UNCOVERS,
+    FILL_GAME_PALETTE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -312,6 +315,41 @@ static void note_area(struct noted_call *note, const RECT *area)
     note->edges[1] = area->top;
     note->edges[2] = area->right;
     note->edges[3] = area->bottom;
+}
+
+/* The colours are noted by a sum of their bytes, each added to 31 times the sum before it.
+ * A table other than the game's palette is noted by its address. */
+#define BYTES_OF_A_COLOR 3
+
+__attribute__((weak)) CTable g_game_palette;
+
+__attribute__((weak)) void CTable_Fill(CTable *table, int first, int count, unsigned char *rgb)
+{
+    struct noted_call *note = note_call(FILL_GAME_PALETTE, 0);
+    unsigned short sum = 0;
+    int place;
+
+    for (place = 0; place < count * BYTES_OF_A_COLOR; place++)
+        sum = (unsigned short)(sum * 31 + rgb[place]);
+    if (table != &g_game_palette)
+        note->long_number = (far_ref)table;
+    note->numbers[0] = first;
+    note->numbers[1] = count;
+    note->numbers[2] = (i16)sum;
+}
+
+__attribute__((weak)) void wing_curtain_open_h_at(GrafRec *covering, GrafRec *uncovered,
+                                                 MSWin *window, RECT *area, int across, int down,
+                                                 int step)
+{
+    struct noted_call *note = note_call(OPEN_CURTAIN, window);
+
+    note->long_number = (far_ref)covering;
+    note->numbers[0] = across;
+    note->numbers[1] = down;
+    note->numbers[2] = step;
+    note_area(note, area);
+    note_call(CURTAIN_UNCOVERS, uncovered);
 }
 
 /* A size the system gives is the case's desktop. */
@@ -4660,6 +4698,9 @@ static void draw_map_draw_square(void)
 }
 static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
 
+/* The surface of a picture a window is drawn from, told from the window's own. */
+#define PICTURE_SURFACE_MARK 0x11110000u
+
 /* GenerateTerrainMapRegion
  * Each case is followed by a map as for map_draw_square. The seam block has the handle
  * REGION_SEAM_HANDLE and holds REGION_SEAM_BYTES bytes, the one at each place being the
@@ -4667,7 +4708,7 @@ static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_squa
  * numbers: the region's first column and row, its width and height, the nation it is drawn
  *          for; the map mode.
  * more: unused; the scenery seed; the column and row the map is centred on; the width and
- *       height of the map window's frame; the map window's zoom.
+ *       height of the map window's frame; the map window's zoom; the frame's left and top.
  * Written before what is drawn: the view, where the last square drawn was and how far
  * across and down, the seen mask, where the plane bytes were read last, and the square's
  * state as for map_draw_square. */
@@ -4687,14 +4728,14 @@ static void set_up_map_window_of_the_region(void)
     __builtin_memset(&g_map_window, 0, sizeof g_map_window);
     g_map_center_x = drawn.more[2];
     g_map_center_y = drawn.more[3];
-    child->rect.left = 0;
-    child->rect.top = 0;
-    child->rect.right = drawn.more[4];
-    child->rect.bottom = drawn.more[5];
+    child->rect.left = drawn.more[7];
+    child->rect.top = drawn.more[8];
+    child->rect.right = drawn.more[7] + drawn.more[4];
+    child->rect.bottom = drawn.more[8] + drawn.more[5];
     g_map_window.zoom = drawn.more[6];
 }
 
-static void draw_GenerateTerrainMapRegion(void)
+static void set_up_drawn_region(void)
 {
     int place;
 
@@ -4707,8 +4748,10 @@ static void draw_GenerateTerrainMapRegion(void)
     }
     memory_by_handle[REGION_SEAM_HANDLE] = seam_block_of_the_region;
     g_seam_handle = REGION_SEAM_HANDLE;
-    GenerateTerrainMapRegion(drawn.numbers[0], drawn.numbers[1], drawn.numbers[2],
-                             drawn.numbers[3], drawn.numbers[4]);
+}
+
+static void write_drawn_region(void)
+{
     write_i16(g_view_w);
     write_i16(g_view_h);
     write_i16(g_view_x0);
@@ -4735,9 +4778,61 @@ static void draw_GenerateTerrainMapRegion(void)
     write_exactly(&g_icon_dx, 1);
     write_exactly(&g_icon_dy, 1);
 }
+
+static void draw_GenerateTerrainMapRegion(void)
+{
+    set_up_drawn_region();
+    GenerateTerrainMapRegion(drawn.numbers[0], drawn.numbers[1], drawn.numbers[2],
+                             drawn.numbers[3], drawn.numbers[4]);
+    write_drawn_region();
+}
 static void run_GenerateTerrainMapRegion_cases(void)
 {
     run_drawn_cases(draw_GenerateTerrainMapRegion);
+}
+
+/* GenerateTerrainMap
+ * As for GenerateTerrainMapRegion, of which only the nation is used. */
+extern void GenerateTerrainMap(int nation);
+
+static void draw_GenerateTerrainMap(void)
+{
+    set_up_drawn_region();
+    GenerateTerrainMap(drawn.numbers[4]);
+    write_drawn_region();
+}
+static void run_GenerateTerrainMap_cases(void) { run_drawn_cases(draw_GenerateTerrainMap); }
+
+/* MapWin_RevealHiddenTerrain
+ * As for GenerateTerrainMapRegion, of which only the nation and the map mode are used, and
+ * the game's map window is the case's window with the frame and zoom given. The map's
+ * picture is a surface of its own.
+ * numbers: whether the whole map is shown, then as for GenerateTerrainMapRegion.
+ * Written before what is drawn: as for GenerateTerrainMapRegion, then the map mode. */
+extern void MapWin_RevealHiddenTerrain(void *w);
+
+static void draw_MapWin_RevealHiddenTerrain(void)
+{
+    ColChild *child = (ColChild *)&g_map_window;
+    RECT frame;
+    int zoom;
+
+    set_up_drawn_region();
+    frame = child->rect;
+    zoom = g_map_window.zoom;
+    __builtin_memcpy(&g_map_window, drawn_window, sizeof g_map_window);
+    child->rect = frame;
+    g_map_window.zoom = zoom;
+    g_map_port.win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    g_game.reveal_all = drawn.numbers[0];
+    g_game.view_nation = drawn.numbers[4];
+    MapWin_RevealHiddenTerrain(&g_map_window);
+    write_drawn_region();
+    write_i16(g_map_mode);
+}
+static void run_MapWin_RevealHiddenTerrain_cases(void)
+{
+    run_drawn_cases(draw_MapWin_RevealHiddenTerrain);
 }
 
 /* Opening_DoMonsters, Opening_UnDoMonsters
@@ -5383,9 +5478,6 @@ static void draw_DrawMultiIconRow(void)
                      drawn.numbers[2], drawn.numbers[3]);
 }
 static void run_DrawMultiIconRow_cases(void) { run_drawn_cases(draw_DrawMultiIconRow); }
-
-/* The surface of a picture a window is drawn from, told from the window's own. */
-#define PICTURE_SURFACE_MARK 0x11110000u
 
 #define GOODS_KINDS 16
 
@@ -7028,6 +7120,36 @@ static void run_EventWin_Modal_cases(void)
         write_system_answer_with_pair(0, ((EventWin *)&window_object)->running, g_modal_win != 0);
     }
     do_task_listener = 0;
+}
+
+/* SuperWin_GoAway
+ * case:   as for a system case. The window as large as the desktop is the case's window
+ *         object, the window shown over it has the window SHOWN_OVER_DESKTOP, and each byte of
+ *         the colours saved is the low byte of its place.
+ * answer: as for a system case. */
+#define SHOWN_OVER_DESKTOP 0x53484f00
+#define SAVED_COLOR_BYTES (0xec * BYTES_OF_A_COLOR)
+
+static char window_going_away[PORT_SIZEOF_GAMEWIN + PORT_SIZEOF_EVENTWIN + SAVED_COLOR_BYTES];
+
+static void run_SuperWin_GoAway_cases(void)
+{
+    DialogWin *shown = (DialogWin *)(window_going_away + PORT_DIALOG_BASE);
+    DialogWin *backdrop = (DialogWin *)(window_going_away + PORT_SIZEOF_GAMEWIN);
+    unsigned char *saved_colors =
+        (unsigned char *)window_going_away + PORT_SIZEOF_GAMEWIN + PORT_SIZEOF_EVENTWIN;
+    int place;
+
+    while (read_system_case()) {
+        fill_with_pattern(window_going_away, sizeof window_going_away, 42);
+        shown->win = (void *)SHOWN_OVER_DESKTOP;
+        *backdrop = window_object;
+        for (place = 0; place < SAVED_COLOR_BYTES; place++)
+            saved_colors[place] = (unsigned char)place;
+        SuperWin_GoAway((SuperWin *)window_going_away);
+        window_object = *backdrop;
+        write_system_answer(0);
+    }
 }
 
 /* SuperWin_Execute
@@ -9185,6 +9307,9 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrainTile", run_GenerateTerrainTile_cases },
     { "map_draw_square", run_map_draw_square_cases },
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
+    { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
+    { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
+    { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "Opening_DoMonsters", run_Opening_DoMonsters_cases },
     { "Opening_UnDoMonsters", run_Opening_UnDoMonsters_cases },
     { "Opening_RefreshUpdatePort", run_Opening_RefreshUpdatePort_cases },

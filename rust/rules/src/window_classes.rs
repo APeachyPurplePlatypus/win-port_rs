@@ -50,6 +50,14 @@ pub fn debug_win_dtor(host: &mut (impl Drawing + WindowSystem), window: &mut Gam
     game_win_dtor_1008_d965(host, window);
 }
 
+/// The first colour of the palette that the game may change; those before it, and as many
+/// after the last it may change, are the system's.
+pub const FIRST_GAME_COLOR: i16 = 10;
+/// How many colours of the palette the game may change.
+pub const GAME_COLOR_COUNT: i16 = 0xec;
+/// The bytes of the colours the game may change, three to a colour.
+pub const GAME_COLOR_BYTES: usize = GAME_COLOR_COUNT as usize * 3;
+
 /// The parts of a window object that shows a picture over a window as large as the desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SuperWindowParts {
@@ -59,6 +67,8 @@ pub struct SuperWindowParts {
     pub backdrop_screen: Screen,
     pub backdrop_table: EventTable,
     pub backdrop_events: EventWindow,
+    /// The colours the game may change, as they are to be once the window goes.
+    pub saved_colors: [u8; GAME_COLOR_BYTES],
 }
 
 /// The original's `SuperWin_ctor_1020_ac8d`: module 1020's way of making a window object

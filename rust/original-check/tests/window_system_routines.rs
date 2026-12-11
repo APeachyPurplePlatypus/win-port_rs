@@ -9,7 +9,7 @@ use colonization_rules::advisor_reports::{
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
-    map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
+    map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
@@ -48,6 +48,7 @@ use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
 use colonization_rules::heap::{held_place_bytes, Heap, HELD_PLACE_BYTES};
+use colonization_rules::hidden_terrain::map_win_reveal_hidden_terrain;
 use colonization_rules::host::{
     CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
@@ -67,7 +68,7 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::MapPlanes;
-use colonization_rules::map_region::generate_terrain_map_region;
+use colonization_rules::map_region::{generate_terrain_map, generate_terrain_map_region};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -133,7 +134,7 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
-use colonization_rules::super_window::super_win_execute;
+use colonization_rules::super_window::{super_win_execute, super_win_go_away};
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::text::TextPool;
@@ -312,6 +313,19 @@ enum SystemCall {
     InitSprite,
     DisableParent,
     EnableParent,
+    OpenCurtain,
+    CurtainUncovers,
+    FillGamePalette,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const BYTES_OF_A_COLOR: usize = 3;
+
+/// The oracle's sum of the bytes of colours: each byte added to 31 times the sum before it.
+fn sum_of_colors(color_bytes: &[u8]) -> i16 {
+    color_bytes.iter().fold(0u16, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(u16::from(*byte))
+    }) as i16
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -1036,6 +1050,29 @@ impl Drawing for NotingSystem {
 
     fn reset_clip(&mut self, port: &Port) {
         self.note(SystemCall::ResetClip, port.window);
+    }
+
+    /// Matches the oracle's stand-in: the colours are noted by a sum of their bytes.
+    fn fill_game_palette(&mut self, first: i16, count: i16, colors: &[u8]) {
+        let color_bytes = &colors[..count as usize * BYTES_OF_A_COLOR];
+        self.note(SystemCall::FillGamePalette, WindowRef::NONE)
+            .numbers = [first, count, sum_of_colors(color_bytes)];
+    }
+
+    fn open_curtain(
+        &mut self,
+        covering: WindowRef,
+        uncovered: WindowRef,
+        window: WindowRef,
+        area: &Rect,
+        (across, down): (i16, i16),
+        step: i16,
+    ) {
+        let noted = self.note(SystemCall::OpenCurtain, window);
+        noted.long_number = covering.0;
+        noted.numbers = [across, down, step];
+        noted.area = Some(*area);
+        self.note(SystemCall::CurtainUncovers, uncovered);
     }
 
     fn set_sprite_scale(&mut self, numerator: i16, denominator: i16) {
@@ -8290,7 +8327,7 @@ fn map_win_update_terrain_matches_the_original() {
     }
     assert_drawn_as_the_original("MapWin_UpdateTerrain", &cases, |case, game, system| {
         let [x, y, width, height, ..] = case.numbers;
-        game.map_backdrop = picture_port_of(case);
+        game.map_drawing.port = picture_port_of(case);
         map_win_update_terrain(
             game,
             system,
@@ -8324,7 +8361,7 @@ fn map_win_update_terrain_all_matches_the_original() {
         });
     }
     assert_drawn_as_the_original("MapWin_UpdateTerrain_all", &cases, |case, game, system| {
-        game.map_backdrop = picture_port_of(case);
+        game.map_drawing.port = picture_port_of(case);
         map_win_update_terrain_all(game, system, &case.port(), &case.frame());
         NO_NUMBERS
     });
@@ -8348,7 +8385,7 @@ fn update_terrain_matches_the_original() {
         });
     }
     assert_drawn_as_the_original("UpdateTerrain", &cases, |case, game, system| {
-        game.map_backdrop = picture_port_of(case);
+        game.map_drawing.port = picture_port_of(case);
         game.map_window.port = case.port();
         game.map_window.child = case.frame();
         update_terrain(game, system);
@@ -9982,7 +10019,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 290] = [
+const THUNKS: [(&str, Thunk); 291] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10438,6 +10475,24 @@ const THUNKS: [(&str, Thunk); 290] = [
             *child = window.child;
         })
     }),
+    ("SuperWin_GoAway", |system, objects, _| {
+        let mut window = SuperWindowParts {
+            window: GameWindowParts {
+                screen: Screen {
+                    window: WindowRef(SHOWN_OVER_DESKTOP),
+                    ..Screen::default()
+                },
+                ..game_window_of(objects)
+            },
+            backdrop_screen: objects.screen,
+            backdrop_table: EventTable::EMPTY,
+            backdrop_events: EventWindow::NOT_RUNNING,
+            saved_colors: std::array::from_fn(|place| place as u8),
+        };
+        super_win_go_away(system, &mut window);
+        objects.screen = window.backdrop_screen;
+        nothing()
+    }),
     ("SuperWin_dtor", |system, objects, given| {
         let mut game = Game::blank();
         game.is_super_window_open = given.numbers[0] != 0;
@@ -10449,6 +10504,7 @@ const THUNKS: [(&str, Thunk); 290] = [
             },
             backdrop_table: EventTable::EMPTY,
             backdrop_events: EventWindow::NOT_RUNNING,
+            saved_colors: [0; GAME_COLOR_BYTES],
         };
         super_win_dtor(system, &mut game, &mut window);
         keep_game_window(objects, &window.window);
@@ -11392,6 +11448,9 @@ fn event_win_modal_matches_the_original() {
     assert_thunk_matches_answering("EventWin_Modal", thunk, &TASKS_BEFORE_THE_END);
 }
 
+/// Matches `oracle/groups/window_system.c`: the window shown over the desktop's window.
+const SHOWN_OVER_DESKTOP: u32 = 0x5348_4f00;
+
 /// Matches `oracle/groups/window_system.c`: where the super window's drawing port draws.
 const SUPER_WINDOW_SURFACE: u32 = 0x5355_5000;
 const SUPER_WINDOW_BOUNDS: Rect = Rect {
@@ -11431,6 +11490,7 @@ fn super_win_execute_matches_the_original() {
             backdrop_screen: Screen::default(),
             backdrop_table: EventTable::EMPTY,
             backdrop_events: EventWindow::NOT_RUNNING,
+            saved_colors: [0; GAME_COLOR_BYTES],
         };
         super_win_execute(&mut game, &mut system, &chained.controls, &mut window);
         let mut answer = system_answer_of(&chained.screen, &system);
@@ -12098,7 +12158,7 @@ const REGION_STARTS: [i16; 10] = [-1, 0, 1, 1, 2, 2, 3, 3, 4, 5];
 fn map_region_case(dice: &mut Dice, number: usize) -> MapSquareCase {
     let mut case = map_square_case(dice, number);
     let zoom = dice.pick(&[-4, -2, 0, 2]);
-    let square_size = (zoom + 8) * 4;
+    let square_size = square_size_at(zoom);
     let map_mode = case.drawn.numbers[5];
     case.drawn.numbers = [
         dice.pick(&REGION_STARTS),
@@ -12111,16 +12171,26 @@ fn map_region_case(dice: &mut Dice, number: usize) -> MapSquareCase {
     let more = &mut case.drawn.more;
     more[2] = dice.roll(8) as i16 - 1;
     more[3] = dice.roll(8) as i16 - 1;
-    more[4] = frame_side(dice, square_size);
-    more[5] = frame_side(dice, square_size);
+    more[4] = frame_side(dice, square_size, DRAWN_MAP_COLUMNS - 1);
+    more[5] = frame_side(dice, square_size, DRAWN_MAP_ROWS - 1);
     more[6] = zoom;
+    more[7] = dice.pick(&[0, 3, 120, -20]);
+    more[8] = dice.pick(&[0, 7, 90, -5]);
     case
 }
 
-/// A side of the map window's frame of at least a pixel, half the time one that shows all
-/// the squares inside the map's border.
-fn frame_side(dice: &mut Dice, square_size: i16) -> i16 {
-    let widest = (DRAWN_MAP_COLUMNS - 1) * square_size;
+/// The side of a square on the map at a zoom, in pixels.
+fn square_size_at(zoom: i16) -> i16 {
+    map_win_tile_size(&MapWindow {
+        zoom,
+        ..MapWindow::default()
+    })
+}
+
+/// A side of the map window's frame of at least a pixel, half the time one that shows as
+/// many squares as are asked for at most.
+fn frame_side(dice: &mut Dice, square_size: i16, most_squares: i16) -> i16 {
+    let widest = most_squares * square_size;
     if dice.one_in(2) {
         widest - dice.roll(square_size as u32) as i16
     } else {
@@ -12129,16 +12199,17 @@ fn frame_side(dice: &mut Dice, square_size: i16) -> i16 {
 }
 
 fn set_up_map_window_of_the_region(case: &DrawnCase, game: &mut Game) {
-    let [_, _, center_column, center_row, frame_width, frame_height, zoom, ..] = case.more;
+    let [_, _, center_column, center_row, frame_width, frame_height, zoom, frame_left, frame_top, _] =
+        case.more;
     game.view.center_column = center_column;
     game.view.center_row = center_row;
     game.map_window = MapWindowObject {
         child: ChildWindow {
             rect: Rect {
-                left: 0,
-                top: 0,
-                right: frame_width,
-                bottom: frame_height,
+                left: frame_left,
+                top: frame_top,
+                right: frame_left + frame_width,
+                bottom: frame_top + frame_height,
             },
             ..ChildWindow::default()
         },
@@ -12211,6 +12282,69 @@ fn generate_terrain_map_region_matches_the_original() {
             let [x, y, width, height, nation, _] = case.drawn.numbers;
             generate_terrain_map_region(game, system, x, y, width, height, nation);
             (NO_NUMBERS, drawn_region_state(game))
+        },
+    );
+}
+
+/// Views of up to three squares each way, so that what they draw stays within the calls
+/// compared, for each nation of the regions.
+fn map_view_cases(seed: u32) -> Vec<MapSquareCase> {
+    const CASES: usize = 1000;
+    const MOST_SQUARES_SHOWN: i16 = 3;
+
+    let mut dice = Dice(seed);
+    (0..CASES)
+        .map(|number| {
+            let mut case = map_region_case(&mut dice, number);
+            let more = &mut case.drawn.more;
+            let square_size = square_size_at(more[6]);
+            more[4] = frame_side(&mut dice, square_size, MOST_SQUARES_SHOWN);
+            more[5] = frame_side(&mut dice, square_size, MOST_SQUARES_SHOWN);
+            case
+        })
+        .collect()
+}
+
+/// The map window's whole view.
+#[test]
+fn generate_terrain_map_matches_the_original() {
+    let cases = map_view_cases(0x3a9);
+    assert_drawn_with_more_as_the_original("GenerateTerrainMap", &cases, |case, game, system| {
+        set_up_drawn_map(case, game);
+        set_up_map_window_of_the_region(&case.drawn, game);
+        generate_terrain_map(game, system, case.drawn.numbers[4]);
+        (NO_NUMBERS, drawn_region_state(game))
+    });
+}
+
+/// The game's map window's whole view as bare terrain, for each nation of the regions and
+/// with the whole map shown, as 1 and as another number that is not nought.
+#[test]
+fn map_win_reveal_hidden_terrain_matches_the_original() {
+    let mut dice = Dice(0x1d5);
+    let mut cases = map_view_cases(0x5e1);
+    for case in &mut cases {
+        case.drawn.numbers[0] = dice.pick(&[0, 0, 1, 0x100]);
+    }
+    assert_drawn_with_more_as_the_original(
+        "MapWin_RevealHiddenTerrain",
+        &cases,
+        |case, game, system| {
+            let drawn = &case.drawn;
+            set_up_drawn_map(case, game);
+            set_up_map_window_of_the_region(drawn, game);
+            game.map_window.port = drawn.port();
+            game.map_window.screen = drawn.screen();
+            game.map_drawing.port = picture_port_of(drawn);
+            let header = &mut game.header.0;
+            header[HEADER_REVEAL_ALL_OFFSET..][..2]
+                .copy_from_slice(&drawn.numbers[0].to_le_bytes());
+            header[HEADER_VIEW_NATION_OFFSET..][..2]
+                .copy_from_slice(&drawn.numbers[4].to_le_bytes());
+            map_win_reveal_hidden_terrain(game, system);
+            let mut state = drawn_region_state(game);
+            state.extend(game.map_mode.to_le_bytes());
+            (NO_NUMBERS, state)
         },
     );
 }
@@ -16343,6 +16477,7 @@ fn each_copy_of_super_win_ctor_matches_the_original() {
                 backdrop_screen: backdrop.screen,
                 backdrop_table: backdrop.table,
                 backdrop_events: backdrop.events,
+                saved_colors: [0; GAME_COLOR_BYTES],
             };
             make(&mut window);
             ported_results.extend(game_window_bytes(&window.window));

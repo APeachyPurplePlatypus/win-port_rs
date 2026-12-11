@@ -74,6 +74,7 @@ pub mod game_data;
 pub mod game_window;
 pub mod heap;
 pub mod held_text_lines;
+pub mod hidden_terrain;
 pub mod host;
 pub mod icon;
 pub mod icon_row;

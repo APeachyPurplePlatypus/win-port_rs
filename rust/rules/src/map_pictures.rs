@@ -36,6 +36,7 @@ impl MapArt {
 /// Where the map square being drawn goes on the map's drawing port.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MapDrawing {
+    /// The picture of the map that the map window is drawn from.
     pub port: Port,
     /// How far the square's pictures are moved across and down within the square.
     pub picture_shift_across: u8,

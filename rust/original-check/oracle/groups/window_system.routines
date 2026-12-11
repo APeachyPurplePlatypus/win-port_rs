@@ -388,3 +388,5 @@ EventWin_Modal
 SuperWin_Execute
 GenerateTerrainTile
 GenerateTerrainMapRegion
+GenerateTerrainMap
+SuperWin_GoAway
