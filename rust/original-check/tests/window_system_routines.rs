@@ -55,7 +55,10 @@ use colonization_rules::host::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::list_window::ListWindow;
-use colonization_rules::main_screen_layout::{main_win_default_desktop, MainScreenWindows};
+use colonization_rules::main_screen_layout::{
+    main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
+    WindowsDrawnAfresh,
+};
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
 use colonization_rules::map_clicks::{
@@ -16323,6 +16326,96 @@ fn main_win_default_desktop_matches_the_original() {
         }
     };
     assert_thunk_matches_answering("MainWin_DefaultDesktop", thunk, &MAIN_WINDOW_SIZES);
+}
+
+/// The main screen as `run_MainWin_ResetWindows_cases` sets it: the map and the small map
+/// laid out again when drawn, the panel not; the report and the encyclopedia as for
+/// `MainWin_DefaultDesktop`. The cursor and the game's flags are the numbers given, with
+/// the cheat menu's mark and without.
+#[test]
+fn main_win_reset_windows_matches_the_original() {
+    const MAP_OBJECT: WindowRef = WindowRef(1);
+    const PANEL_OBJECT: WindowRef = WindowRef(2);
+    const SMALL_MAP_OBJECT: WindowRef = WindowRef(3);
+    const GAME_FLAGS_OFFSET: usize = 2;
+    let thunk: Thunk = |system, objects, given| {
+        let mut game = Game::blank();
+        game.main_window.window = objects.screen.window;
+        game.modal_window = WindowRef(MODAL_WINDOW_MARK);
+        game.cursor.column = given.numbers[0];
+        game.cursor.row = given.numbers[1];
+        game.header.0[GAME_FLAGS_OFFSET..GAME_FLAGS_OFFSET + 2]
+            .copy_from_slice(&given.numbers[2].to_le_bytes());
+        let mut report = ReportWindowParts {
+            child: child_window_of_all_bytes(0).0,
+            close_button: filled_image_button(0),
+            report: ReportWindow {
+                kind: REPORT_SHOWN,
+                is_modal: given.long_number as u8,
+                ..ReportWindow::default()
+            },
+        };
+        report.child.window.screen.window = WindowRef(MAIN_REPORT_WINDOW);
+        report.child.window.events.running = 1;
+        let mut pedia = PediaWindow {
+            modal: objects.screen.disabled,
+            ..PediaWindow::default()
+        };
+        let pedia_screen = Screen {
+            window: WindowRef(MAIN_PEDIA_WINDOW),
+            ..Screen::default()
+        };
+        let mut pedia_events = EventWindow::NOT_RUNNING;
+        let (mut pedia_port, mut pedia_list_port) = (Port::default(), Port::default());
+        let mut map = main_screen_window(MAIN_MAP_WINDOW);
+        map.game.relayout = RELAYOUT_HANDLER;
+        let panel = main_screen_window(MAIN_PANEL_WINDOW);
+        let mut small_map = main_screen_window(MAIN_SMALL_MAP_WINDOW);
+        small_map.game.relayout = RELAYOUT_HANDLER;
+        let windows = WindowsDrawnAfresh {
+            map: MainScreenWindow {
+                object: MAP_OBJECT,
+                parts: &map,
+            },
+            small_map: MainScreenWindow {
+                object: SMALL_MAP_OBJECT,
+                parts: &small_map,
+            },
+            panel: MainScreenWindow {
+                object: PANEL_OBJECT,
+                parts: &panel,
+            },
+            report: &mut report,
+            pedia: PediaWindowParts {
+                window: &mut pedia,
+                screen: &pedia_screen,
+                event_window: &mut pedia_events,
+                window_port: &mut pedia_port,
+                list_port: &mut pedia_list_port,
+            },
+        };
+        let main_event_window = EventWindow {
+            menu: FarPointer(0x1108_0002),
+            ..EventWindow::NOT_RUNNING
+        };
+        main_win_reset_windows(
+            &mut game,
+            system,
+            &mut Controls::default(),
+            windows,
+            &objects.menu,
+            &main_event_window,
+        );
+        let flags = i16::from_le_bytes([
+            game.header.0[GAME_FLAGS_OFFSET],
+            game.header.0[GAME_FLAGS_OFFSET + 1],
+        ]);
+        Outcome {
+            result: (game.event_window.0 as i32) << 16 | i32::from(flags as u16),
+            pair: (game.view.center_column, game.view.center_row),
+        }
+    };
+    assert_thunk_matches_answering("MainWin_ResetWindows", thunk, &[0]);
 }
 
 /// BUG(1995) B83: with no window's event handled, the original would close a report at the
