@@ -141,6 +141,10 @@ ReportWin_Done
 label_remove_label
 europe_remove_label
 CloseBackdrop
+ReportWin_Close
+ReportWin_OnOKClick
+ReportWin_LeftMouseClick
+ReportWin_OnTradeRouteExtraClick
 PediaWin_ctor
 PediaWin_dtor
 LogWindow_ctor

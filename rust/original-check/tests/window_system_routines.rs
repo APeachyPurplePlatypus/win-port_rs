@@ -112,6 +112,7 @@ use colonization_rules::prefs_file::{
     game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
 };
 use colonization_rules::production_panel::colony_win_draw_production;
+use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
 use colonization_rules::screen_labels::{europe_remove_label, label_remove_label};
@@ -1530,16 +1531,33 @@ fn end_report_window(system: &mut NotingSystem, objects: &mut Objects, given: &G
 const REPORT_SHOWN: i16 = 4;
 const MODAL_WINDOW_MARK: u32 = 0x1060_7700;
 
+/// Where a test's report window is, for the window whose event is handled.
+const REPORT_WINDOW_OBJECT: WindowRef = WindowRef(0x1060_7a00);
+
+type ReportCloser = fn(&mut Game, &mut NotingSystem, &mut Controls, &mut ReportWindowParts) -> i16;
+
 /// A report window as [`report_window_to_end`] makes it, showing a report, whose modal loop
-/// runs, and which runs as a modal window when the long number's low byte is not nought.
-fn close_report_window(system: &mut NotingSystem, objects: &mut Objects, given: &Given) -> Outcome {
+/// runs, and which runs as a modal window when the long number's low byte is not nought,
+/// closed with `close`, which gives what the routine gives or nought. The report is the
+/// window whose event is handled when the objects have a window, or when the routine needs
+/// one.
+fn close_report_with(
+    system: &mut NotingSystem,
+    objects: &mut Objects,
+    given: &Given,
+    needs_event_window: bool,
+    close: ReportCloser,
+) -> Outcome {
     let (mut window, mut controls, order) = report_window_to_end(objects, given);
     window.report.is_modal = given.long_number as u8;
     window.report.kind = REPORT_SHOWN;
     window.child.window.events.running = 1;
     let mut game = Game::blank();
     game.modal_window = WindowRef(MODAL_WINDOW_MARK);
-    report_win_done(&mut game, system, &mut controls, &mut window);
+    if needs_event_window || objects.screen.window != WindowRef::NONE {
+        game.event_window = REPORT_WINDOW_OBJECT;
+    }
+    let given_back = close(&mut game, system, &mut controls, &mut window);
     keep_game_window(objects, &window.child.window);
     let still_running = u32::from(window.child.window.events.running != 0);
     let still_made: u32 = (window.report.made_buttons.in_order().iter())
@@ -1548,8 +1566,9 @@ fn close_report_window(system: &mut NotingSystem, objects: &mut Objects, given: 
         .map(|(place, _)| 2 << place)
         .sum();
     let first = first_control_among(window.child.window.dialog.first_control, &order).result;
+    let marks = game.modal_window.0 + still_running + ((given_back as u32) << 4) + still_made;
     Outcome {
-        result: (game.modal_window.0 + still_running + still_made) as i32,
+        result: marks as i32,
         pair: (first as i16, window.report.kind),
     }
 }
@@ -9842,7 +9861,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 285] = [
+const THUNKS: [(&str, Thunk); 289] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -10230,7 +10249,60 @@ const THUNKS: [(&str, Thunk); 285] = [
     ("CDControlWin_dtor", end_music_panel),
     ("PediaWin_dtor", end_pedia_window),
     ("ReportWin_dtor", end_report_window),
-    ("ReportWin_Done", close_report_window),
+    ("ReportWin_Done", |system, objects, given| {
+        close_report_with(
+            system,
+            objects,
+            given,
+            true,
+            |game, system, controls, report| {
+                report_win_done(game, system, controls, report);
+                0
+            },
+        )
+    }),
+    ("ReportWin_OnOKClick", |system, objects, given| {
+        close_report_with(
+            system,
+            objects,
+            given,
+            false,
+            |game, system, controls, report| {
+                report_win_on_okclick(game, system, controls, report);
+                0
+            },
+        )
+    }),
+    ("ReportWin_LeftMouseClick", |system, objects, given| {
+        close_report_with(
+            system,
+            objects,
+            given,
+            false,
+            |game, system, controls, report| {
+                report_win_left_mouse_click(game, system, controls, report);
+                0
+            },
+        )
+    }),
+    (
+        "ReportWin_OnTradeRouteExtraClick",
+        |system, objects, given| {
+            close_report_with(
+                system,
+                objects,
+                given,
+                true,
+                |game, system, controls, report| {
+                    report_win_on_trade_route_extra_click(game, system, controls, report);
+                    0
+                },
+            )
+        },
+    ),
+    ("ReportWin_Close", |system, objects, given| {
+        close_report_with(system, objects, given, false, report_win_close)
+    }),
     ("label_remove_label", remove_colony_label),
     ("europe_remove_label", remove_europe_label),
     ("CloseBackdrop", close_desktop_backdrop),
@@ -15274,6 +15346,26 @@ fn cdcontrol_win_ctor_matches_the_original() {
 }
 
 /// Every byte of the object the same before, as for a child window object.
+/// BUG(1995) B83: with no window's event handled, the original would close a report at the
+/// null pointer; the port stops.
+#[test]
+#[should_panic(expected = "ReportWin_OnTradeRouteExtraClick closes the report at the null pointer")]
+fn the_trade_route_extra_click_with_no_window_stops() {
+    let mut game = Game::blank();
+    let mut system = quiet_system();
+    let mut window = ReportWindowParts {
+        child: child_window_of_all_bytes(0).0,
+        close_button: image_button_to_end(),
+        report: ReportWindow::default(),
+    };
+    report_win_on_trade_route_extra_click(
+        &mut game,
+        &mut system,
+        &mut Controls::default(),
+        &mut window,
+    );
+}
+
 #[test]
 fn report_win_ctor_matches_the_original() {
     let mut oracle_input = Vec::new();
