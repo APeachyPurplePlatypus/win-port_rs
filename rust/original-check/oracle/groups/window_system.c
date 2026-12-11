@@ -8185,33 +8185,44 @@ static void draw_SetNations_DrawIt(void)
 }
 static void run_SetNations_DrawIt_cases(void) { run_drawn_cases(draw_SetNations_DrawIt); }
 
-/* A press is on box more[0], from one; the button is held for more[1] looks at the mouse,
- * which find it at more[2], more[3], then more[4], more[5] and so on. */
-static void hold_the_button_as_the_case_says(void)
+/* The button is held for more[first] looks at the mouse, which find it at more[first + 1],
+ * more[first + 2], then the next two and so on. */
+static void hold_the_button_from(int first)
 {
-    mouse_script = &drawn.more[2];
-    mouse_looks_left = drawn.more[1];
+    mouse_looks_left = drawn.more[first];
+    mouse_script = &drawn.more[first + 1];
+}
+
+/* The dialog is the window whose event is being handled while a click is, if `is_it`. */
+static void click_as_the_event_window(int is_it, void (*click)(int, int))
+{
+    void *before = g_current_window;
+
+    g_current_window = is_it ? drawn_window + PORT_DIALOG_BASE : 0;
+    hold_the_button_from(2);
+    click(drawn.more[0], drawn.more[1]);
+    g_current_window = before;
 }
 
 /* As SetDifficulty_DrawIt's, with the box the mouse was last over before the press as
- * numbers[1]; the first level's stored texts are 26 and 40. Answers the box the mouse was
- * last over and the level chosen. */
-static void press_a_choice_of_one(int box_count, void (*press)(void *, int))
+ * numbers[1]. A press is on box more[0], from one, and the button is held from more[1];
+ * a click is at more[0], more[1], the dialog is the window whose event is being handled
+ * if numbers[2] is not nought, and the button is held from more[2]. Answers the box the
+ * mouse was last over and the choice. */
+static void press_a_choice_of_one(int box_count, void (*press)(void))
 {
     i16 *last_over = (i16 *)((RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN) + box_count);
 
     set_up_choice_dialog(box_count, drawn.numbers[0]);
     *last_over = drawn.numbers[1];
-    hold_the_button_as_the_case_says();
-    press((void *)drawn_window, drawn.more[0]);
+    press();
     mouse_script = 0;
     drawn_result = last_over[0];
     second_drawn_result = last_over[1];
 }
 
-static void press_SetDifficulty(void *dialog, int box) { SetDifficulty_DoMessage(dialog, box); }
-
-static void draw_SetDifficulty_DoMessage(void)
+/* The first level's stored texts are 26 and 40. */
+static void give_the_levels_their_texts(void)
 {
     int level;
 
@@ -8219,6 +8230,16 @@ static void draw_SetDifficulty_DoMessage(void)
         g_difficulty_words[level] = (i16)(26 + level);
         g_misc_words[MISC_EASIEST + level] = (i16)(40 + level);
     }
+}
+
+static void press_SetDifficulty(void)
+{
+    hold_the_button_from(1);
+    SetDifficulty_DoMessage((void *)drawn_window, drawn.more[0]);
+}
+static void draw_SetDifficulty_DoMessage(void)
+{
+    give_the_levels_their_texts();
     press_a_choice_of_one(DIFFICULTY_LEVELS, press_SetDifficulty);
 }
 static void run_SetDifficulty_DoMessage_cases(void)
@@ -8226,10 +8247,22 @@ static void run_SetDifficulty_DoMessage_cases(void)
     run_drawn_cases(draw_SetDifficulty_DoMessage);
 }
 
-static void press_SetNations(void *dialog, int box) { SetNations_DoMessage(dialog, box); }
+static void click_SetDifficulty(void)
+{
+    click_as_the_event_window(drawn.numbers[2], SetDifficulty_LeftMouseClick);
+}
+static void draw_SetDifficulty_LeftMouseClick(void)
+{
+    give_the_levels_their_texts();
+    press_a_choice_of_one(DIFFICULTY_LEVELS, click_SetDifficulty);
+}
+static void run_SetDifficulty_LeftMouseClick_cases(void)
+{
+    run_drawn_cases(draw_SetDifficulty_LeftMouseClick);
+}
 
 /* The first power's stored texts are 26 and 40, and its colour 0x11. */
-static void draw_SetNations_DoMessage(void)
+static void give_the_powers_their_texts(void)
 {
     int power;
 
@@ -8238,14 +8271,40 @@ static void draw_SetNations_DoMessage(void)
         g_misc_words[MISC_IMMIGRATION + power] = (i16)(40 + power);
         g_nation_colour[power] = (unsigned char)(0x11 + power);
     }
+}
+
+static void press_SetNations(void)
+{
+    hold_the_button_from(1);
+    SetNations_DoMessage((void *)drawn_window, drawn.more[0]);
+}
+static void draw_SetNations_DoMessage(void)
+{
+    give_the_powers_their_texts();
     press_a_choice_of_one(EUROPEAN_NATION_COUNT, press_SetNations);
 }
 static void run_SetNations_DoMessage_cases(void) { run_drawn_cases(draw_SetNations_DoMessage); }
 
+static void click_SetNations(void)
+{
+    click_as_the_event_window(drawn.numbers[2], SetNations_LeftMouseClick);
+}
+static void draw_SetNations_LeftMouseClick(void)
+{
+    give_the_powers_their_texts();
+    press_a_choice_of_one(EUROPEAN_NATION_COUNT, click_SetNations);
+}
+static void run_SetNations_LeftMouseClick_cases(void)
+{
+    run_drawn_cases(draw_SetNations_LeftMouseClick);
+}
+
 /* As Customize_DrawIt's, with the box the mouse was last over in every family before the
- * press as numbers[5]. Writes, before what was drawn, the box the mouse was last over and
- * the box chosen in each family, and the family chosen in. */
-static void draw_Customize_DoMessage(void)
+ * press as numbers[5]; a press or a click as for the dialogs that ask for one choice, with
+ * the dialog always the window whose event is being handled. Writes, before what was
+ * drawn, the box the mouse was last over and the box chosen in each family, and the
+ * family chosen in. */
+static void press_customize(void (*press)(void))
 {
     i16 *last_over = (i16 *)((RECT *)(drawn_window + PORT_SIZEOF_GAMEWIN) + CUSTOMIZE_BOXES);
     GRPort *picture =
@@ -8256,14 +8315,27 @@ static void draw_Customize_DoMessage(void)
     draw_Customize_DrawIt_set_up();
     for (number = 0; number < CUSTOMIZE_CHOICES; number++)
         last_over[number] = drawn.numbers[5];
-    hold_the_button_as_the_case_says();
-    Customize_DoMessage((void *)drawn_window, drawn.more[0]);
+    press();
     mouse_script = 0;
     for (number = 0; number < 2 * CUSTOMIZE_CHOICES; number++)
         write_i16(last_over[number]);
     write_i16(*family);
 }
+
+static void press_Customize(void)
+{
+    hold_the_button_from(1);
+    Customize_DoMessage((void *)drawn_window, drawn.more[0]);
+}
+static void draw_Customize_DoMessage(void) { press_customize(press_Customize); }
 static void run_Customize_DoMessage_cases(void) { run_drawn_cases(draw_Customize_DoMessage); }
+
+static void click_Customize(void) { click_as_the_event_window(1, Customize_LeftMouseClick); }
+static void draw_Customize_LeftMouseClick(void) { press_customize(click_Customize); }
+static void run_Customize_LeftMouseClick_cases(void)
+{
+    run_drawn_cases(draw_Customize_LeftMouseClick);
+}
 
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
@@ -12092,6 +12164,9 @@ const struct oracle_runner window_system_runners[] = {
     { "SetDifficulty_DoMessage", run_SetDifficulty_DoMessage_cases },
     { "SetNations_DoMessage", run_SetNations_DoMessage_cases },
     { "Customize_DoMessage", run_Customize_DoMessage_cases },
+    { "SetDifficulty_LeftMouseClick", run_SetDifficulty_LeftMouseClick_cases },
+    { "SetNations_LeftMouseClick", run_SetNations_LeftMouseClick_cases },
+    { "Customize_LeftMouseClick", run_Customize_LeftMouseClick_cases },
     { "set_bar_page", run_set_bar_page_cases },
     { "UpdateTerrain", run_UpdateTerrain_cases },
     { "ColChild_ResizeCWin", run_ColChild_ResizeCWin_cases },

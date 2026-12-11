@@ -207,3 +207,6 @@ Customize_DoMessage
 SetDifficulty_TrackMouse
 SetNations_TrackMouse
 Customize_TrackMouse
+SetDifficulty_LeftMouseClick
+SetNations_LeftMouseClick
+Customize_LeftMouseClick

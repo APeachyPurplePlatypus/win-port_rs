@@ -11881,21 +11881,26 @@ fn press_paths(pressed: i16, count: i16) -> [Vec<i16>; 10] {
     ]
 }
 
-/// A press on box `pressed`, held while the mouse is at each of `places`, in the case's
-/// `more` as the oracle's runner reads it.
+/// The most looks at the mouse a case can give after the place of a click.
+const LOOKS_AFTER_A_CLICK: usize = 3;
+/// Where the script of looks at the mouse begins in a case's `more`, after the box pressed
+/// or after the place clicked.
+const LOOKS_AFTER_A_PRESS_AT: usize = 1;
+const LOOKS_AFTER_A_CLICK_AT: usize = 2;
+
+/// A press or a click that `given` says, held while the mouse is at each of `places`, in
+/// the case's `more` as the oracle's runner reads it.
 fn press_case(
     window: DrawnCase,
     numbers: [i16; 6],
-    pressed: i16,
+    given: &[i16],
     places: &[(i16, i16)],
 ) -> DrawnCase {
     let mut more = [0; 10];
-    more[0] = pressed;
-    more[1] = places.len() as i16;
-    for (number, &(x, y)) in places.iter().enumerate() {
-        more[2 + 2 * number] = x;
-        more[3 + 2 * number] = y;
-    }
+    let looks: Vec<i16> = places.iter().flat_map(|&(x, y)| [x, y]).collect();
+    let script = [&[places.len() as i16][..], &looks].concat();
+    let given_and_script = [given, &script].concat();
+    more[..given_and_script.len()].copy_from_slice(&given_and_script);
     DrawnCase {
         numbers,
         more,
@@ -11907,12 +11912,36 @@ fn pressed_box(case: &DrawnCase) -> i16 {
     case.more[0]
 }
 
-/// Holds the mouse's button for the looks the case gives.
-fn hold_the_button(system: &mut NotingSystem, case: &DrawnCase) {
-    let looks = case.more[1] as usize;
-    let places = case.more[2..2 + 2 * looks].chunks(2);
+fn clicked_place(case: &DrawnCase) -> (i16, i16) {
+    (case.more[0], case.more[1])
+}
+
+/// Holds the mouse's button for the looks the case gives from `script_at` on.
+fn hold_the_button(system: &mut NotingSystem, case: &DrawnCase, script_at: usize) {
+    let looks = case.more[script_at] as usize;
+    let first = script_at + 1;
+    let places = case.more[first..first + 2 * looks].chunks(2);
     system.mouse_looks = Some(places.map(|place| (place[0], place[1])).collect());
 }
+
+/// Each window with each box of `count` pressed and none, each followed along each path of
+/// at most `most_looks` looks.
+fn presses(count: i16, most_looks: usize) -> Vec<(DrawnCase, i16, Vec<i16>)> {
+    let mut presses = Vec::new();
+    for window in drawn_windows() {
+        for pressed in 0..=count {
+            for path in press_paths(pressed, count) {
+                if path.len() <= most_looks {
+                    presses.push((window, pressed, path));
+                }
+            }
+        }
+    }
+    presses
+}
+
+/// The dialog's object, as the window whose event is being handled.
+const CHOICE_DIALOG_OBJECT: WindowRef = WindowRef(0x0030_1000);
 
 fn choice_window_of(case: &DrawnCase) -> ChoiceWindowParts {
     ChoiceWindowParts {
@@ -11948,30 +11977,48 @@ const NATIONS_PLACES: [(i16, i16); 5] = [
     (0x200, 0x160),
 ];
 
-/// Each press on each box and on none, each followed along each path, with the choice and
-/// the box last over before it varied.
-fn choice_of_one_press_cases(places: &[(i16, i16)]) -> Vec<DrawnCase> {
+/// The choice and the box last over before a press, varied, and whether the dialog is the
+/// window whose event is being handled.
+fn choice_of_one_numbers(variant: usize, is_the_event_window: bool) -> [i16; 6] {
     const CHOSEN: [i16; 3] = [2, 4, 1];
     const LAST_OVER: [i16; 3] = [7, 0, 3];
+    [
+        cycled(&CHOSEN, variant),
+        cycled(&LAST_OVER, variant),
+        i16::from(is_the_event_window),
+        0,
+        0,
+        0,
+    ]
+}
+
+/// Each press on each box and on none, each followed along each path.
+fn choice_of_one_press_cases(places: &[(i16, i16)]) -> Vec<DrawnCase> {
     let count = places.len() as i16 - 1;
-    let mut cases = Vec::new();
-    for window in drawn_windows() {
-        for pressed in 0..=count {
-            for path in press_paths(pressed, count) {
-                let path_places: Vec<_> = path.iter().map(|&over| places[over as usize]).collect();
-                let numbers = [
-                    cycled(&CHOSEN, cases.len()),
-                    cycled(&LAST_OVER, cases.len()),
-                    0,
-                    0,
-                    0,
-                    0,
-                ];
-                cases.push(press_case(window, numbers, pressed, &path_places));
-            }
-        }
-    }
-    cases
+    let presses = presses(count, usize::MAX).into_iter().enumerate();
+    presses
+        .map(|(variant, (window, pressed, path))| {
+            let path_places: Vec<_> = path.iter().map(|&over| places[over as usize]).collect();
+            let numbers = choice_of_one_numbers(variant, true);
+            press_case(window, numbers, &[pressed], &path_places)
+        })
+        .collect()
+}
+
+/// Each click on each box and on none, each followed along each path short enough; a
+/// click on no box is made with no window's event being handled every other time.
+fn choice_of_one_click_cases(places: &[(i16, i16)]) -> Vec<DrawnCase> {
+    let count = places.len() as i16 - 1;
+    let presses = presses(count, LOOKS_AFTER_A_CLICK).into_iter().enumerate();
+    presses
+        .map(|(variant, (window, clicked, path))| {
+            let path_places: Vec<_> = path.iter().map(|&over| places[over as usize]).collect();
+            let is_the_event_window = clicked != NOWHERE || variant % 2 == 0;
+            let numbers = choice_of_one_numbers(variant, is_the_event_window);
+            let (x, y) = places[clicked as usize];
+            press_case(window, numbers, &[x, y], &path_places)
+        })
+        .collect()
 }
 
 fn choice_of_one(case: &DrawnCase) -> ChoiceOfOne {
@@ -11981,16 +12028,36 @@ fn choice_of_one(case: &DrawnCase) -> ChoiceOfOne {
     }
 }
 
+fn give_the_levels_their_texts(game: &mut Game) {
+    for number in 0..5 {
+        game.difficulty_words[number] = 26 + number as i16;
+        game.misc_words[MISC_EASIEST + number] = 40 + number as i16;
+    }
+}
+
+fn give_the_powers_their_texts(game: &mut Game) {
+    for number in 0..4 {
+        game.nation_names[number] = 26 + number as i16;
+        game.misc_words[MISC_IMMIGRATION + number] = 40 + number as i16;
+        game.nation_colours[number] = 0x11 + number as u8;
+    }
+}
+
+fn make_the_case_the_event_window(game: &mut Game, case: &DrawnCase) {
+    game.event_window = if case.numbers[2] != 0 {
+        CHOICE_DIALOG_OBJECT
+    } else {
+        WindowRef::NONE
+    };
+}
+
 /// The first level's stored texts are 26 and 40, as the runner sets them.
 #[test]
 fn set_difficulty_do_message_matches_the_original() {
     let cases = choice_of_one_press_cases(&DIFFICULTY_PLACES);
     assert_drawn_as_the_original("SetDifficulty_DoMessage", &cases, |case, game, system| {
-        for number in 0..5 {
-            game.difficulty_words[number] = 26 + number as i16;
-            game.misc_words[MISC_EASIEST + number] = 40 + number as i16;
-        }
-        hold_the_button(system, case);
+        give_the_levels_their_texts(game);
+        hold_the_button(system, case, LOOKS_AFTER_A_PRESS_AT);
         let mut choice = choice_of_one(case);
         set_difficulty_do_message(
             game,
@@ -12004,18 +12071,40 @@ fn set_difficulty_do_message_matches_the_original() {
     });
 }
 
+#[test]
+fn set_difficulty_left_mouse_click_matches_the_original() {
+    let cases = choice_of_one_click_cases(&DIFFICULTY_PLACES);
+    assert_drawn_as_the_original(
+        "SetDifficulty_LeftMouseClick",
+        &cases,
+        |case, game, system| {
+            give_the_levels_their_texts(game);
+            make_the_case_the_event_window(game, case);
+            hold_the_button(system, case, LOOKS_AFTER_A_CLICK_AT);
+            let mut choice = choice_of_one(case);
+            let (x, y) = clicked_place(case);
+            set_difficulty_left_mouse_click(
+                game,
+                system,
+                &choice_window_of(case),
+                &choice_boxes(case),
+                &mut choice,
+                x,
+                y,
+            );
+            [choice.last_over, choice.chosen]
+        },
+    );
+}
+
 /// The first power's stored texts are 26 and 40 and its colour 0x11, as the runner sets
 /// them.
 #[test]
 fn set_nations_do_message_matches_the_original() {
     let cases = choice_of_one_press_cases(&NATIONS_PLACES);
     assert_drawn_as_the_original("SetNations_DoMessage", &cases, |case, game, system| {
-        for number in 0..4 {
-            game.nation_names[number] = 26 + number as i16;
-            game.misc_words[MISC_IMMIGRATION + number] = 40 + number as i16;
-            game.nation_colours[number] = 0x11 + number as u8;
-        }
-        hold_the_button(system, case);
+        give_the_powers_their_texts(game);
+        hold_the_button(system, case, LOOKS_AFTER_A_PRESS_AT);
         let mut choice = choice_of_one(case);
         set_nations_do_message(
             game,
@@ -12024,6 +12113,28 @@ fn set_nations_do_message_matches_the_original() {
             &choice_boxes(case),
             &mut choice,
             pressed_box(case),
+        );
+        [choice.last_over, choice.chosen]
+    });
+}
+
+#[test]
+fn set_nations_left_mouse_click_matches_the_original() {
+    let cases = choice_of_one_click_cases(&NATIONS_PLACES);
+    assert_drawn_as_the_original("SetNations_LeftMouseClick", &cases, |case, game, system| {
+        give_the_powers_their_texts(game);
+        make_the_case_the_event_window(game, case);
+        hold_the_button(system, case, LOOKS_AFTER_A_CLICK_AT);
+        let mut choice = choice_of_one(case);
+        let (x, y) = clicked_place(case);
+        set_nations_left_mouse_click(
+            game,
+            system,
+            &choice_window_of(case),
+            &choice_boxes(case),
+            &mut choice,
+            x,
+            y,
         );
         [choice.last_over, choice.chosen]
     });
@@ -12057,47 +12168,101 @@ fn a_press_before_the_powers_is_refused() {
     );
 }
 
-/// Each press on each box and on none, each followed along each path, with the boxes
+#[test]
+#[should_panic(expected = "SetDifficulty_LeftMouseClick presses box 1 of no window")]
+fn a_click_on_a_level_of_no_window_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let (x, y) = DIFFICULTY_PLACES[1];
+    set_difficulty_left_mouse_click(
+        &case.game(),
+        &mut case.system(),
+        &choice_window_of(&case),
+        &choice_boxes(&case),
+        &mut ChoiceOfOne::default(),
+        x,
+        y,
+    );
+}
+
+#[test]
+#[should_panic(expected = "SetNations_LeftMouseClick presses box 4 of no window")]
+fn a_click_on_a_power_of_no_window_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let (x, y) = NATIONS_PLACES[4];
+    set_nations_left_mouse_click(
+        &case.game(),
+        &mut case.system(),
+        &choice_window_of(&case),
+        &choice_boxes(&case),
+        &mut ChoiceOfOne::default(),
+        x,
+        y,
+    );
+}
+
+/// Each press or click that `given` makes of the box pressed and its place, on each box and
+/// on none, each followed along each path of at most `most_looks` looks, with the boxes
 /// chosen, the family chosen in and the box last over before it varied. Box b's place is
 /// its lower right corner, which the boxes before it do not reach; the place outside them
 /// all is past the last.
-#[test]
-fn customize_do_message_matches_the_original() {
+fn customize_cases(
+    given: impl Fn(i16, (i16, i16)) -> Vec<i16>,
+    most_looks: usize,
+) -> Vec<DrawnCase> {
     const CHOSEN: [[i16; 4]; 4] = [[0, 3, 6, 9], [2, 5, 8, 11], [1, 4, 7, 10], [0, 1, 11, 11]];
     const CHOSEN_FAMILY: [i16; 3] = [0, 3, -1];
     const LAST_OVER: [i16; 3] = [0, 5, 12];
-    const BOXES: i16 = CUSTOMIZE_BOX_COUNT as i16;
-    let mut cases = Vec::new();
-    for window in drawn_windows() {
-        let [.., right, bottom] = window.inside;
-        let place_of = |over: i16| match over {
-            NOWHERE => (right + 100, bottom + 100),
-            _ => (right + 3 * (over - 1), bottom + 5 * (over - 1)),
-        };
-        for pressed in 0..=BOXES {
-            for path in press_paths(pressed, BOXES) {
-                let places: Vec<_> = path.iter().map(|&over| place_of(over)).collect();
-                let [first, second, third, fourth] = cycled(&CHOSEN, cases.len());
-                let numbers = [
-                    first,
-                    second,
-                    third,
-                    fourth,
-                    cycled(&CHOSEN_FAMILY, cases.len()),
-                    cycled(&LAST_OVER, cases.len()),
-                ];
-                cases.push(press_case(window, numbers, pressed, &places));
-            }
-        }
+    let presses = presses(CUSTOMIZE_BOX_COUNT as i16, most_looks)
+        .into_iter()
+        .enumerate();
+    presses
+        .map(|(variant, (window, pressed, path))| {
+            let [.., right, bottom] = window.inside;
+            let place_of = |over: i16| match over {
+                NOWHERE => (right + 100, bottom + 100),
+                _ => (right + 3 * (over - 1), bottom + 5 * (over - 1)),
+            };
+            let places: Vec<_> = path.iter().map(|&over| place_of(over)).collect();
+            let [first, second, third, fourth] = cycled(&CHOSEN, variant);
+            let numbers = [
+                first,
+                second,
+                third,
+                fourth,
+                cycled(&CHOSEN_FAMILY, variant),
+                cycled(&LAST_OVER, variant),
+            ];
+            press_case(window, numbers, &given(pressed, place_of(pressed)), &places)
+        })
+        .collect()
+}
+
+fn customize_state_of(case: &DrawnCase) -> CustomizeState {
+    let [first, second, third, fourth, chosen_family, last_over] = case.numbers;
+    CustomizeState {
+        last_over: [last_over; 4],
+        chosen_boxes: [first, second, third, fourth],
+        chosen_family,
     }
+}
+
+/// The boxes last over and chosen, and the family chosen in, as the runner writes them.
+fn customize_state_bytes(state: &CustomizeState) -> Vec<u8> {
+    state
+        .last_over
+        .iter()
+        .chain(&state.chosen_boxes)
+        .chain([&state.chosen_family])
+        .flat_map(|number| number.to_le_bytes())
+        .collect()
+}
+
+#[test]
+fn customize_do_message_matches_the_original() {
+    let cases = customize_cases(|pressed, _| vec![pressed], usize::MAX);
     assert_drawn_with_more_as_the_original("Customize_DoMessage", &cases, |case, game, system| {
-        let [first, second, third, fourth, chosen_family, last_over] = case.numbers;
-        let mut state = CustomizeState {
-            last_over: [last_over; 4],
-            chosen_boxes: [first, second, third, fourth],
-            chosen_family,
-        };
-        hold_the_button(system, case);
+        let mut state = customize_state_of(case);
+        hold_the_button(system, case, LOOKS_AFTER_A_PRESS_AT);
         customize_do_message(
             game,
             system,
@@ -12106,15 +12271,48 @@ fn customize_do_message_matches_the_original() {
             &mut state,
             pressed_box(case),
         );
-        let written = state
-            .last_over
-            .iter()
-            .chain(&state.chosen_boxes)
-            .chain([&state.chosen_family])
-            .flat_map(|number| number.to_le_bytes())
-            .collect();
-        (NO_NUMBERS, written)
+        (NO_NUMBERS, customize_state_bytes(&state))
     });
+}
+
+#[test]
+fn customize_left_mouse_click_matches_the_original() {
+    let cases = customize_cases(|_, (x, y)| vec![x, y], LOOKS_AFTER_A_CLICK);
+    assert_drawn_with_more_as_the_original(
+        "Customize_LeftMouseClick",
+        &cases,
+        |case, game, system| {
+            let mut state = customize_state_of(case);
+            game.event_window = CHOICE_DIALOG_OBJECT;
+            hold_the_button(system, case, LOOKS_AFTER_A_CLICK_AT);
+            let (x, y) = clicked_place(case);
+            customize_left_mouse_click(
+                game,
+                system,
+                &choice_window_of(case),
+                &choice_boxes(case),
+                &mut state,
+                x,
+                y,
+            );
+            (NO_NUMBERS, customize_state_bytes(&state))
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "Customize_LeftMouseClick looks for the boxes of no window")]
+fn a_customizing_click_of_no_window_is_refused() {
+    let case = DrawnCase::PLAIN;
+    customize_left_mouse_click(
+        &mut case.game(),
+        &mut case.system(),
+        &choice_window_of(&case),
+        &choice_boxes(&case),
+        &mut CustomizeState::default(),
+        0,
+        0,
+    );
 }
 
 #[test]

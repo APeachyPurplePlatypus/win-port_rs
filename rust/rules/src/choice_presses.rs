@@ -14,6 +14,7 @@ use crate::host::{Drawing, WindowSystem};
 use crate::nation::EUROPEAN_NATION_COUNT;
 use crate::screen_area::Rect;
 use crate::window_classes::ChoiceWindowParts;
+use crate::window_ref::WindowRef;
 use crate::window_system::{
     copy_rect_to_screen_1030_e699, get_mouse_pos_for, screen_lbutton_pressed,
 };
@@ -82,6 +83,49 @@ pub fn set_nations_do_message(
         &parts.screen,
         boxes,
         choice.chosen,
+    );
+}
+
+/// The original's `SetDifficulty_LeftMouseClick`: a click at `x`, `y` in the dialog that
+/// asks how hard the game is to be presses the box there, as
+/// [`set_difficulty_do_message`]. The dialog is the window whose event is being handled.
+///
+/// Panics for a click on a box while no window's event is being handled, where the
+/// original reads the box's place through a pointer to nothing.
+pub fn set_difficulty_left_mouse_click(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: &ChoiceWindowParts,
+    boxes: &[Rect; DIFFICULTY_LEVEL_COUNT],
+    choice: &mut ChoiceOfOne,
+    x: i16,
+    y: i16,
+) {
+    let box_number = set_difficulty_track_mouse(x, y);
+    refuse_a_box_of_no_window(game, box_number, "SetDifficulty_LeftMouseClick");
+    set_difficulty_do_message(game, host, window, boxes, choice, box_number);
+}
+
+/// The original's `SetNations_LeftMouseClick`: as [`set_difficulty_left_mouse_click`],
+/// for the dialog that asks which European power to play.
+pub fn set_nations_left_mouse_click(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: &ChoiceWindowParts,
+    boxes: &[Rect; EUROPEAN_NATION_COUNT as usize],
+    choice: &mut ChoiceOfOne,
+    x: i16,
+    y: i16,
+) {
+    let box_number = set_nations_track_mouse(x, y);
+    refuse_a_box_of_no_window(game, box_number, "SetNations_LeftMouseClick");
+    set_nations_do_message(game, host, window, boxes, choice, box_number);
+}
+
+fn refuse_a_box_of_no_window(game: &Game, box_number: i16, routine: &str) {
+    assert!(
+        box_number == NO_BOX || game.event_window != WindowRef::NONE,
+        "{routine} presses box {box_number} of no window"
     );
 }
 
@@ -158,6 +202,29 @@ pub fn customize_do_message(
         &parts.screen,
         &choices,
     );
+}
+
+/// The original's `Customize_LeftMouseClick`: a click at `x`, `y` in the dialog for
+/// customizing a game presses the box there, as [`customize_do_message`]. The dialog is
+/// the window whose event is being handled.
+///
+/// Panics while no window's event is being handled, where the original reads the boxes
+/// through a pointer to nothing.
+pub fn customize_left_mouse_click(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: &ChoiceWindowParts,
+    boxes: &[Rect; CUSTOMIZE_BOX_COUNT],
+    state: &mut CustomizeState,
+    x: i16,
+    y: i16,
+) {
+    assert!(
+        game.event_window != WindowRef::NONE,
+        "Customize_LeftMouseClick looks for the boxes of no window"
+    );
+    let box_number = customize_track_mouse(boxes, x, y);
+    customize_do_message(game, host, window, boxes, state, box_number);
 }
 
 fn box_area(boxes: &[Rect], box_number: i16, routine: &str) -> Rect {
