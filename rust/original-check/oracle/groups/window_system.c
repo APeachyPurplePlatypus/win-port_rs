@@ -3151,7 +3151,8 @@ static struct {
 } picture_given;
 
 /* The system loads a picture into a drawing port: noted with the picture, the first colour
- * and how many colours, and whether the colours go where the window's are kept. The port
+ * and how many colours, and whether the colours go where the window's are kept (one) or
+ * are the game's palette (two). The port
  * gets the size of the case's picture, the surface PICTURE_SURFACE, and the pixels and the
  * rows of the system's picture. */
 __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int first_color,
@@ -3162,7 +3163,7 @@ __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int firs
     note->numbers[0] = picture;
     note->numbers[1] = first_color;
     note->numbers[2] = color_count;
-    note->long_number = (void *)colors == SET_UP_COLORS;
+    note->long_number = (void *)colors == SET_UP_COLORS ? 1 : (void *)colors == (void *)&g_game_palette ? 2 : 0;
     port->w = picture_given.width;
     port->h = picture_given.height;
     port->win = PICTURE_SURFACE;
@@ -9803,6 +9804,26 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* EuropeWin_LoadEurope, given a window object of pattern bytes as large as the screens'.
+ * case:   one byte, not read
+ * answer: how many calls were made on the system (one byte) and the calls */
+extern void EuropeWin_LoadEurope(void *window);
+
+static void run_EuropeWin_LoadEurope_cases(void)
+{
+    static char europe[SCREEN_OBJECT_BYTES];
+    char unread;
+
+    while (read_exactly(&unread, 1)) {
+        fill_with_pattern(europe, sizeof europe, 49);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        EuropeWin_LoadEurope(europe);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* KingRoom
  * The texts served are those of woodcut_show, then KING_TEXTS. The window object the routine
  * keeps on its stack is adopted. Each task handled is noted with which of the window's
@@ -11584,6 +11605,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "ShowFloor", run_ShowFloor_cases },
+    { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },

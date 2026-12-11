@@ -165,8 +165,8 @@ use colonization_rules::screen_titles::{
 };
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
-    europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_on_okclick,
-    ColonyWindow, EuropeWindow, ScreenPicture,
+    europe_win_close, europe_win_done, europe_win_europe_show_big, europe_win_load_europe,
+    europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
@@ -1356,7 +1356,11 @@ impl Drawing for NotingSystem {
     ) -> i16 {
         let noted = self.note(SystemCall::LoadPicture, WindowRef::NONE);
         noted.numbers = [picture, first_color, color_count];
-        noted.long_number = u32::from(colors == SET_UP_COLORS);
+        noted.long_number = if colors == SET_UP_COLORS {
+            1
+        } else {
+            2 * u32::from(colors == GAME_PALETTE_AT)
+        };
         (port.width, port.height) = self.pair;
         port.window = PICTURE_SURFACE;
         port.pixels = PICTURE_PIXELS;
@@ -20616,4 +20620,16 @@ fn king_room_refuses_a_nation_past_the_european_powers() {
         ..king_cases().remove(0)
     };
     case.ported_answer();
+}
+
+/// The one call the routine makes. Which port the picture goes into is the caller's to
+/// give, so only the call is compared.
+#[test]
+fn europe_win_load_europe_matches_the_original() {
+    let mut system = noting_system(0);
+    let mut europe_picture = Port::default();
+    europe_win_load_europe(&mut system, &mut europe_picture);
+    let mut ported_results = Vec::new();
+    extend_with_calls(&mut ported_results, &system);
+    assert_matches_original("EuropeWin_LoadEurope", &[0], &ported_results);
 }
