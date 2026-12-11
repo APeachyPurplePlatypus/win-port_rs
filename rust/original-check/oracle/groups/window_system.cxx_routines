@@ -160,6 +160,7 @@ SScrollBar_dtor
 SEditBox_dtor_1050_8171
 SListBox_dtor
 SImageButton_dtor_1008_e8ee
+SRadioSet_dtor_1050_80a3
 ReportWin_TradeRoute2
 ColonyWin_DrawATree
 DrawKingo

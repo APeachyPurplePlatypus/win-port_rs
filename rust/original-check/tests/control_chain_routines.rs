@@ -341,6 +341,14 @@ impl SystemControls for NotingButtonMaker {
         panic!("no routine checked here holds memory");
     }
 
+    fn unlock_memory(&mut self, _: i16) {
+        panic!("no routine checked here holds memory");
+    }
+
+    fn dispose_radio_buttons(&mut self, _: i16, _: i16) {
+        panic!("no routine checked here lets go of radio buttons");
+    }
+
     fn init_region(&mut self, _: &Rect, _: FarPointer) -> u16 {
         panic!("no routine checked here has the system make a region");
     }

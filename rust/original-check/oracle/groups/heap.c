@@ -18,7 +18,7 @@
 static char block[BLOCK_BYTES];
 static MemBlock heap;
 static unsigned char blocks_given_up;
-static unsigned char unlocks_asked;
+unsigned char unlocks_asked;
 static unsigned long size_last_asked_for;
 
 /* The record the heap routines hand the empty reporters; the oracle's globals lack it. */
