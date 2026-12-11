@@ -16,7 +16,7 @@ use crate::game::{Game, GOODS_NAME_WORD_COUNT};
 use crate::host::{Drawing, Resources, WindowSystem};
 use crate::pedia_entries::{pedia_win_current_entry, PediaEntries};
 use crate::record::{field_position, table_byte, table_i16};
-use crate::screen_area::Rect;
+use crate::screen_area::{Point, Rect};
 use crate::text::{
     append_text, close_string, colon_string, open_string, say_number, say_string, terminated_text,
 };
@@ -116,6 +116,72 @@ const MADE_FROM_RAW: i16 = 8;
 /// What a line of the cargo article names for its goods or its expert where it has none.
 const NOTHING: i16 = -1;
 
+/// The window an article is written in, and the routine writing it.
+struct Page<'a> {
+    port: &'a Port,
+    frame: &'a ChildWindow,
+    routine: &'static str,
+}
+
+impl Page<'_> {
+    /// The place `across` from the frame's left and `down` from its top.
+    fn at(&self, across: i16, down: i16) -> Point {
+        Point {
+            x: self.frame.rect.left.wrapping_add(across),
+            y: self.frame.rect.top.wrapping_add(down),
+        }
+    }
+
+    fn draw_picture(&self, host: &mut impl Drawing, picture: &Sprite, place: Point) {
+        host.draw_sprite(picture, self.port, place.x, place.y);
+    }
+
+    /// Writes a text in white at a place, left-aligned.
+    fn write_white(&self, host: &mut impl Drawing, font: &Font, text: &[u8], place: Point) {
+        host.set_text_color(WHITE);
+        host.draw_text(self.port, font, text, place.x, place.y, LEFT_ALIGNED);
+    }
+
+    /// Writes the stored text `name` in white at a place, left-aligned.
+    fn write_name(
+        &self,
+        game: &Game,
+        host: &mut impl Drawing,
+        font: &Font,
+        name: i16,
+        place: Point,
+    ) {
+        let line = said(game, name);
+        self.write_white(host, font, self.terminated(&line), place);
+    }
+
+    /// Writes the stored text `name` as [`Page::write_name`] does. Returns how wide it is.
+    fn write_measured_name(
+        &self,
+        game: &Game,
+        host: &mut (impl Drawing + WindowSystem),
+        font: &Font,
+        name: i16,
+        place: Point,
+    ) -> i16 {
+        let line = said(game, name);
+        let text = self.terminated(&line);
+        self.write_white(host, font, text, place);
+        msget_text_length_1060_6977(host, font, text)
+    }
+
+    fn terminated<'line>(&self, line: &'line [u8]) -> &'line [u8] {
+        terminated_text(line, 0, self.routine)
+    }
+}
+
+/// A stored text, said into a line of its own.
+fn said(game: &Game, name: i16) -> [u8; LINE_BYTES] {
+    let mut line = [0u8; LINE_BYTES];
+    say_string(&mut line, &game.text_pool, name);
+    line
+}
+
 /// The original's `PediaWin_DoFathersArticle`: for the chosen entry, a founding father,
 /// writes the father's name and what the encyclopedia's words call a founding father, in
 /// parentheses, from the middle of the window's top, and the father's article below it.
@@ -130,7 +196,11 @@ pub fn pedia_win_do_fathers_article(
     frame: &ChildWindow,
     entries: &mut PediaEntries,
 ) {
-    const ROUTINE: &str = "PediaWin_DoFathersArticle";
+    let page = Page {
+        port,
+        frame,
+        routine: "PediaWin_DoFathersArticle",
+    };
     let (numerator, denominator) = FULL_SIZE;
     host.set_sprite_scale(numerator, denominator);
     let Some(chosen) = pedia_win_current_entry(entries) else {
@@ -140,10 +210,9 @@ pub fn pedia_win_do_fathers_article(
     let name = table_i16(
         &game.fathers,
         field_position::<Father>(father, fathers::NAME_OFFSET),
-        ROUTINE,
+        page.routine,
     );
-    let heading_bottom =
-        write_heading(game, host, port, frame, name, FOUNDING_FATHER_LINE, ROUTINE);
+    let heading_bottom = write_heading(game, host, &page, name, FOUNDING_FATHER_LINE);
     let article = Article {
         name_prefix: FATHER_ARTICLE_PREFIX,
         number: father,
@@ -151,7 +220,7 @@ pub fn pedia_win_do_fathers_article(
         margin_below: FATHER_ARTICLE_MARGIN_BELOW,
         font: HEADING_FONT_AT,
     };
-    write_article(game, host, port, frame, &article, ROUTINE);
+    write_article(game, host, &page, &article);
     host.set_sprite_scale(numerator, denominator);
 }
 
@@ -170,14 +239,18 @@ pub fn pedia_win_do_cargo_article(
     frame: &ChildWindow,
     entries: &mut PediaEntries,
 ) {
-    const ROUTINE: &str = "PediaWin_DoCargoArticle";
+    let page = Page {
+        port,
+        frame,
+        routine: "PediaWin_DoCargoArticle",
+    };
     let Some(chosen) = pedia_win_current_entry(entries) else {
         return;
     };
     let goods = entries.entry(chosen).index;
     host.set_text_color(HEADING_COLOR);
-    let name = goods_name_word(game, goods, ROUTINE);
-    let heading_bottom = write_heading(game, host, port, frame, name, CARGO_LINE, ROUTINE);
+    let name = goods_name_word(game, goods, page.routine);
+    let heading_bottom = write_heading(game, host, &page, name, CARGO_LINE);
     let mut line_top = heading_bottom.wrapping_add(CARGO_GAP_ABOVE_THE_LINES);
     for (line_goods, specialty) in cargo_lines(goods) {
         pedia_win_cargo_line(game, host, port, frame, line_goods, specialty, line_top);
@@ -190,7 +263,7 @@ pub fn pedia_win_do_cargo_article(
         margin_below: CARGO_ARTICLE_MARGIN_BELOW,
         font: NUMBER_FONT_AT,
     };
-    write_article(game, host, port, frame, &article, ROUTINE);
+    write_article(game, host, &page, &article);
     let (numerator, denominator) = FULL_SIZE;
     host.set_sprite_scale(numerator, denominator);
 }
@@ -210,28 +283,31 @@ pub fn pedia_win_do_job_article(
     frame: &ChildWindow,
     entries: &mut PediaEntries,
 ) {
+    let page = Page {
+        port,
+        frame,
+        routine: "PediaWin_DoJobArticle",
+    };
     let mut building_picture = Sprite::EMPTY;
-    write_job_article(game, host, port, frame, entries, &mut building_picture);
+    write_job_article(game, host, &page, entries, &mut building_picture);
     host.dispose_sprite(&mut building_picture);
 }
 
 fn write_job_article(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + Resources),
-    port: &Port,
-    frame: &ChildWindow,
+    page: &Page,
     entries: &mut PediaEntries,
     building_picture: &mut Sprite,
 ) {
-    const ROUTINE: &str = "PediaWin_DoJobArticle";
     let (numerator, denominator) = FULL_SIZE;
     host.set_sprite_scale(numerator, denominator);
     let Some(chosen) = pedia_win_current_entry(entries) else {
         return;
     };
     let job = entries.entry(chosen).index;
-    let name = specialty_word(game, job, colonist::NAME_OFFSET, ROUTINE);
-    let heading_bottom = write_heading(game, host, port, frame, name, JOBS_LINE, ROUTINE);
+    let name = specialty_word(game, job, colonist::NAME_OFFSET, page.routine);
+    let heading_bottom = write_heading(game, host, page, name, JOBS_LINE);
     let first_building = building_of_job(&game.building_of_job, job);
     let has_buildings = first_building >= 0;
     let mut line_top = heading_bottom.wrapping_add(JOB_GAP_ABOVE_THE_LINES);
@@ -241,11 +317,12 @@ fn write_job_article(
     // BUG(1995) B89: the expert is placed by the height of the row picture numbered as the
     // job's first building, not by the building's own picture.
     let mut text_lowered = if has_buildings {
-        text_beside(icon(game, first_building, ROUTINE))
+        text_beside(icon(game, first_building, page.routine))
     } else {
         0
     };
-    let buildings_left = write_expert(game, host, port, frame, job, line_top, text_lowered);
+    let text_top = line_top.wrapping_add(text_lowered);
+    let buildings_left = write_expert(game, host, page, job, text_top);
     let lines_top = line_top;
     let mut produce_left = if has_buildings {
         NOT_PLACED
@@ -266,31 +343,17 @@ fn write_job_article(
         } else {
             line_top
         };
-        host.draw_sprite(
-            building_picture,
-            port,
-            frame.rect.left.wrapping_add(buildings_left),
-            frame.rect.top.wrapping_add(picture_top),
-        );
+        page.draw_picture(host, building_picture, page.at(buildings_left, picture_top));
         let name_left = buildings_left
             .wrapping_add(sprite_width_1060_60c4(building_picture))
             .wrapping_add(GAP_AFTER_A_BUILDING);
-        let name = building_name(game, building, ROUTINE);
+        let name = building_name(game, building, page.routine);
+        let name_top = line_top
+            .wrapping_add(text_lowered)
+            .wrapping_add(NAME_LOWERED);
         let info_font = game.fonts.info_large;
-        let name_width = write_measured_name(
-            game,
-            host,
-            port,
-            &info_font,
-            name,
-            frame.rect.left.wrapping_add(name_left),
-            frame
-                .rect
-                .top
-                .wrapping_add(line_top)
-                .wrapping_add(text_lowered)
-                .wrapping_add(NAME_LOWERED),
-        );
+        let name_width =
+            page.write_measured_name(game, host, &info_font, name, page.at(name_left, name_top));
         if produce_left < 0 {
             produce_left = name_left
                 .wrapping_add(name_width)
@@ -299,16 +362,12 @@ fn write_job_article(
         line_top = line_top
             .wrapping_add(picture_height)
             .wrapping_add(GAP_BELOW_A_BUILDING);
-        building = greater_building(game, building, ROUTINE);
+        building = greater_building(game, building, page.routine);
     }
     host.set_sprite_scale(EXPERT_SIZE.0, EXPERT_SIZE.1);
     if job < JOBS_THAT_MAKE_SOMETHING {
-        let top = frame
-            .rect
-            .top
-            .wrapping_add(lines_top)
-            .wrapping_add(text_lowered);
-        write_what_the_job_makes(game, host, port, frame, job, produce_left, top);
+        let text_top = lines_top.wrapping_add(text_lowered);
+        write_what_the_job_makes(game, host, page, job, page.at(produce_left, text_top));
     }
     let article_top = if has_buildings {
         line_top.wrapping_sub(ARTICLE_RAISED_AFTER_BUILDINGS)
@@ -322,7 +381,7 @@ fn write_job_article(
         margin_below: JOB_ARTICLE_MARGIN_BELOW,
         font: NUMBER_FONT_AT,
     };
-    write_article(game, host, port, frame, &article, ROUTINE);
+    write_article(game, host, page, &article);
     host.set_sprite_scale(numerator, denominator);
 }
 
@@ -330,71 +389,48 @@ fn write_job_article(
 const NOT_PLACED: i16 = -1;
 
 /// Draws the job's expert at its size from the left of the window, with the expert's name
-/// beside it. Returns how far from the window's left the buildings' line starts.
+/// beside it, `text_top` from the frame's top. Returns how far from the window's left the
+/// buildings' line starts.
 fn write_expert(
     game: &Game,
     host: &mut (impl Drawing + WindowSystem),
-    port: &Port,
-    frame: &ChildWindow,
+    page: &Page,
     job: i16,
-    line_top: i16,
-    text_lowered: i16,
+    text_top: i16,
 ) -> i16 {
-    const ROUTINE: &str = "PediaWin_DoJobArticle";
     let picture = if job == CONVERT {
         CONVERT_PICTURE
     } else {
         job.wrapping_add(EXPERT_PICTURES)
     };
     host.set_sprite_scale(EXPERT_SIZE.0, EXPERT_SIZE.1);
-    let text_top = frame
-        .rect
-        .top
-        .wrapping_add(line_top)
-        .wrapping_add(text_lowered);
-    host.draw_sprite(
-        icon(game, picture, ROUTINE),
-        port,
-        frame
-            .rect
-            .left
-            .wrapping_add(EXPERT_LEFT)
-            .wrapping_add(EXPERT_PICTURE_INSET),
+    let picture_place = page.at(
+        EXPERT_LEFT.wrapping_add(EXPERT_PICTURE_INSET),
         text_top.wrapping_sub(EXPERT_PICTURE_RAISED),
     );
+    page.draw_picture(host, icon(game, picture, page.routine), picture_place);
     let name_left = EXPERT_LEFT.wrapping_add(PICTURE_WIDTH);
-    let name = specialty_word(game, job, colonist::EXPERT_NAME_OFFSET, ROUTINE);
-    let heading_font = game.fonts.heading;
-    let name_width = write_measured_name(
-        game,
-        host,
-        port,
-        &heading_font,
-        name,
-        frame
-            .rect
-            .left
-            .wrapping_add(name_left)
-            .wrapping_add(EXPERT_NAME_INSET),
+    let name = specialty_word(game, job, colonist::EXPERT_NAME_OFFSET, page.routine);
+    let name_place = page.at(
+        name_left.wrapping_add(EXPERT_NAME_INSET),
         text_top.wrapping_add(NAME_LOWERED),
     );
+    let heading_font = game.fonts.heading;
+    let name_width = page.write_measured_name(game, host, &heading_font, name, name_place);
     name_left
         .wrapping_add(name_width)
         .wrapping_add(GAP_AFTER_A_NAME)
 }
 
-/// Draws the picture of what the job makes, `left` from the window's left, with its name
-/// beside it.
+/// Draws the picture of what the job makes with its name beside it, from `place`, the
+/// top of the text beside the pictures.
 fn write_what_the_job_makes(
     game: &Game,
     host: &mut (impl Drawing + WindowSystem),
-    port: &Port,
-    frame: &ChildWindow,
+    page: &Page,
     job: i16,
-    left: i16,
-    text_top: i16,
+    place: Point,
 ) {
-    const ROUTINE: &str = "PediaWin_DoJobArticle";
     let (picture, made) = match job {
         FISHERMAN => (FISH_PICTURE, FOOD),
         CARPENTER => (HAMMERS_PICTURE, HAMMERS),
@@ -402,66 +438,22 @@ fn write_what_the_job_makes(
         STATESMAN => (BELLS_PICTURE, BELLS),
         goods => (goods.wrapping_add(GOODS_PICTURES), goods),
     };
-    host.draw_sprite(
-        icon(game, picture, ROUTINE),
-        port,
-        frame.rect.left.wrapping_add(left),
-        text_top.wrapping_sub(PRODUCE_PICTURE_RAISED),
-    );
+    let picture_place = Point {
+        y: place.y.wrapping_sub(PRODUCE_PICTURE_RAISED),
+        ..place
+    };
+    page.draw_picture(host, icon(game, picture, page.routine), picture_place);
     let name = if job == FISHERMAN {
         game.misc_words[MISC_FISH]
     } else {
-        goods_name_word(game, made, ROUTINE)
+        goods_name_word(game, made, page.routine)
+    };
+    let name_place = Point {
+        x: place.x.wrapping_add(PICTURE_WIDTH),
+        y: place.y.wrapping_add(PRODUCE_NAME_LOWERED),
     };
     let number_font = game.fonts.number;
-    write_name(
-        game,
-        host,
-        port,
-        &number_font,
-        name,
-        frame
-            .rect
-            .left
-            .wrapping_add(left)
-            .wrapping_add(PICTURE_WIDTH),
-        text_top.wrapping_add(PRODUCE_NAME_LOWERED),
-    );
-}
-
-/// Writes the stored text `name` in white at a place, left-aligned.
-fn write_name(
-    game: &Game,
-    host: &mut impl Drawing,
-    port: &Port,
-    font: &Font,
-    name: i16,
-    left: i16,
-    top: i16,
-) -> [u8; LINE_BYTES] {
-    let mut line = [0u8; LINE_BYTES];
-    say_string(&mut line, &game.text_pool, name);
-    host.set_text_color(WHITE);
-    host.draw_text(port, font, terminated(&line), left, top, LEFT_ALIGNED);
-    line
-}
-
-/// Writes the stored text `name` as [`write_name`] does. Returns how wide it is.
-fn write_measured_name(
-    game: &Game,
-    host: &mut (impl Drawing + WindowSystem),
-    port: &Port,
-    font: &Font,
-    name: i16,
-    left: i16,
-    top: i16,
-) -> i16 {
-    let line = write_name(game, host, port, font, name, left, top);
-    msget_text_length_1060_6977(host, font, terminated(&line))
-}
-
-fn terminated(line: &[u8]) -> &[u8] {
-    terminated_text(line, 0, "PediaWin_DoJobArticle")
+    page.write_name(game, host, &number_font, name, name_place);
 }
 
 /// How far below a line's top the text beside a picture goes: from a little above the
@@ -539,28 +531,26 @@ fn goods_name_word(game: &Game, goods: i16, routine: &str) -> i16 {
 fn write_heading(
     game: &mut Game,
     host: &mut (impl Drawing + Resources),
-    port: &Port,
-    frame: &ChildWindow,
+    page: &Page,
     name: i16,
     pedia_line: i16,
-    routine: &str,
 ) -> i16 {
     let mut heading = [0u8; LINE_BYTES];
     open_string(&mut heading);
     say_string(&mut heading, &game.text_pool, name);
     colon_string(&mut heading);
     text_search(&mut game.text_reader, host, Some(PEDIA_WORDS), pedia_line);
-    let kind_of_entry = terminated_text(&game.text_reader.line, 0, routine);
-    append_text(&mut heading, kind_of_entry, routine);
+    let kind_of_entry = page.terminated(&game.text_reader.line);
+    append_text(&mut heading, kind_of_entry, page.routine);
     close_string(&mut heading);
     host.set_text_color(HEADING_COLOR);
     let heading_font = game.fonts.heading;
     host.draw_text(
-        port,
+        page.port,
         &heading_font,
-        terminated_text(&heading, 0, routine),
-        port_width_1060_6886(port) / 2,
-        frame.rect.top.wrapping_add(HEADING_TOP),
+        page.terminated(&heading),
+        port_width_1060_6886(page.port) / 2,
+        page.frame.rect.top.wrapping_add(HEADING_TOP),
         HEADING_ALIGNMENT,
     );
     HEADING_TOP
@@ -584,20 +574,19 @@ struct Article {
 fn write_article(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + Resources),
-    port: &Port,
-    frame: &ChildWindow,
+    page: &Page,
     article: &Article,
-    routine: &str,
 ) {
     let mut name = [0u8; LINE_BYTES];
-    append_text(&mut name, article.name_prefix, routine);
+    append_text(&mut name, article.name_prefix, page.routine);
     say_number(&mut name, article.number);
+    let frame = &page.frame.rect;
     let area = Rect {
-        left: frame.rect.left.wrapping_add(ARTICLE_MARGIN_ACROSS),
-        top: frame.rect.top.wrapping_add(article.top),
-        right: frame.rect.right.wrapping_sub(ARTICLE_MARGIN_ACROSS),
-        bottom: frame.rect.bottom.wrapping_sub(article.margin_below),
+        left: frame.left.wrapping_add(ARTICLE_MARGIN_ACROSS),
+        top: frame.top.wrapping_add(article.top),
+        right: frame.right.wrapping_sub(ARTICLE_MARGIN_ACROSS),
+        bottom: frame.bottom.wrapping_sub(article.margin_below),
     };
     set_wrap_font(game, article.font);
-    draw_text_resource(game, host, port, terminated_text(&name, 0, routine), &area);
+    draw_text_resource(game, host, page.port, page.terminated(&name), &area);
 }
