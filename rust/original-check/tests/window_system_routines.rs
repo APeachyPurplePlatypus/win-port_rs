@@ -194,7 +194,8 @@ use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
 use colonization_rules::window_making_copies::*;
 use colonization_rules::window_marks::{
-    set_done_flag_1008_b362, SET_DONE_FLAG_1008_B362, SET_DONE_FLAG_1008_B37C,
+    set_done_flag_1008_b362, work_buffer_dismiss_handler, SET_DONE_FLAG_1008_B362,
+    SET_DONE_FLAG_1008_B37C,
 };
 use colonization_rules::window_object::{
     build_movie_window_1060_a56b, build_movie_window_1060_a5ef, build_window_owned,
@@ -218,6 +219,7 @@ use colonization_rules::window_ref::{
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
 use colonization_rules::woodcut_showing::{woodcut, woodcut_show};
+use colonization_rules::work_buffer::{show_work_buffer_dialog, WORK_BUFFER_DISMISS_HANDLER};
 use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
     filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
@@ -793,9 +795,11 @@ impl WindowSystem for NotingSystem {
         self.answer as i16
     }
 
-    /// Matches the oracle's runner of KingRoom: each task is noted with which of the
-    /// window's and the backdrop's handlers send the window away, and once as many tasks as
-    /// the answer says have been handled, a handler says the dialog is done.
+    /// Matches the oracle's runners of KingRoom and show_work_buffer_dialog: each task is
+    /// noted with which of the window's and the backdrop's handlers send the window away,
+    /// and whether closing the window sends the work buffer away. Once as many tasks as the
+    /// answer says have been handled, the window is closed where that sends the work buffer
+    /// away, and otherwise a handler says the dialog is done.
     fn do_dialog_task(&mut self, game: &mut Game, table: &EventTable) -> i16 {
         let backdrop_sends_away = match game.backdrop {
             Some(backdrop) if game.backdrop_window != WindowRef::NONE => {
@@ -803,16 +807,25 @@ impl WindowSystem for NotingSystem {
             }
             _ => 0,
         };
+        let closing_sends_away =
+            table.handlers[Event::Close as usize] == WORK_BUFFER_DISMISS_HANDLER;
         let noted = self.note(SystemCall::DoTask, WindowRef::NONE);
-        noted.numbers[0] = sends_away_on_click_or_key(table);
-        noted.numbers[1] = backdrop_sends_away;
+        noted.numbers = [
+            sends_away_on_click_or_key(table),
+            backdrop_sends_away,
+            i16::from(closing_sends_away),
+        ];
         let tasks_handled = self
             .calls
             .iter()
             .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
             .count();
         if tasks_handled == self.answer as usize {
-            set_done_flag_1008_b362(game);
+            if closing_sends_away {
+                work_buffer_dismiss_handler(game);
+            } else {
+                set_done_flag_1008_b362(game);
+            }
         }
         self.answer as i16
     }
@@ -21284,4 +21297,45 @@ fn opening_timer_proc_matches_the_original() {
             tick_answer(game, &opening, system)
         },
     );
+}
+
+/// Map ports of the screen's size, of no size, below nought across, as large as 16 bits
+/// hold and one pixel wide; on each of the windows, under main windows that differ; and the
+/// window closed after one, two and three tasks.
+#[test]
+fn show_work_buffer_dialog_matches_the_original() {
+    const SIZES: [(i16, i16); 5] = [(640, 480), (0, 0), (-1, 5), (0x7fff, 0x7fff), (1, 0x1e0)];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for (width, height) in SIZES {
+        for map_window in WINDOWS {
+            for answer in [1u32, 2, 3] {
+                variant += 1;
+                let main_window = cycled(&WINDOWS, variant);
+                oracle_input.extend(width.to_le_bytes());
+                oracle_input.extend(height.to_le_bytes());
+                oracle_input.extend(map_window.to_le_bytes());
+                oracle_input.extend(main_window.to_le_bytes());
+                oracle_input.extend(answer.to_le_bytes());
+
+                let mut game = DrawnCase::PLAIN.game();
+                game.main_window = Screen {
+                    window: WindowRef(main_window),
+                    ..Screen::default()
+                };
+                game.map_drawing.port = Port {
+                    width,
+                    height,
+                    window: WindowRef(map_window),
+                    ..Port::default()
+                };
+                let mut system = noting_system(answer);
+                show_work_buffer_dialog(&mut game, &mut system, &Controls::default());
+                ported_results.extend(i16::from(game.is_work_buffer_dismissed).to_le_bytes());
+                extend_with_calls(&mut ported_results, &system);
+            }
+        }
+    }
+    assert_matches_original("show_work_buffer_dialog", &oracle_input, &ported_results);
 }

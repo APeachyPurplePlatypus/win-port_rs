@@ -10240,6 +10240,68 @@ static void run_KingRoom_cases(void) { run_king_cases(speak_in_the_kings_room); 
 /* KingHowdy, given the cases of KingRoom, whose scene and mode it does not read. */
 static void run_KingHowdy_cases(void) { run_king_cases(greet_the_viceroy); }
 
+/* show_work_buffer_dialog
+ * The window object the routine keeps on its stack is adopted. Each task handled is noted as
+ * for KingRoom, with whether the window's handler of its closing is
+ * work_buffer_dismiss_handler as the third number; the window is closed, through that
+ * handler, after as many tasks as the system answers. No backdrop is open.
+ * case:   the map port's width and height (16-bit each), its window and the main window's
+ *         (32-bit each), and what the system answers (32-bit)
+ * answer: whether the work buffer is sent away afterwards (16-bit); how many calls were
+ *         made on the system (one byte) and the calls */
+extern void show_work_buffer_dialog(void);
+extern int work_buffer_dismiss_handler(void);
+extern int g_work_buffer_dismissed;
+
+static void close_the_work_buffer_after_the_tasks_asked(struct noted_call *note)
+{
+    EventTable *table = (EventTable *)((char *)adopted_dialog_part + PORT_SCREEN_DSIZE);
+
+    note->numbers[0] = sends_away_on_click_or_key(adopted_dialog_part);
+    note->numbers[2] = table->on_close == (void *)work_buffer_dismiss_handler;
+    if (++tasks_handled == (int)given.system_answer)
+        work_buffer_dismiss_handler();
+}
+
+static void run_show_work_buffer_dialog_cases(void)
+{
+    struct {
+        i16 width;
+        i16 height;
+        far_ref map_window;
+        far_ref main_window;
+        u32 answer;
+    } __attribute__((packed)) buffer_given;
+
+    do_task_listener = close_the_work_buffer_after_the_tasks_asked;
+    copy_to_port_listener = note_copy_to_port;
+    adopting_a_stack_window = 1;
+    g_backdrop_win = 0;
+    while (read_exactly(&buffer_given, sizeof buffer_given)) {
+        adopted_dialog_part = 0;
+        tasks_handled = 0;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 51);
+        ((Screen *)&g_main_win)->win = (void *)buffer_given.main_window;
+        __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+        g_map_port.w = buffer_given.width;
+        g_map_port.h = buffer_given.height;
+        g_map_port.win = (void *)buffer_given.map_window;
+        g_work_buffer_dismissed = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = buffer_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        show_work_buffer_dialog();
+        write_i16((i16)g_work_buffer_dismissed);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    adopting_a_stack_window = 0;
+    adopted_dialog_part = 0;
+    do_task_listener = 0;
+    copy_to_port_listener = 0;
+}
+
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
  * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
@@ -11929,6 +11991,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },
     { "KingHowdy", run_KingHowdy_cases },
+    { "show_work_buffer_dialog", run_show_work_buffer_dialog_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },
