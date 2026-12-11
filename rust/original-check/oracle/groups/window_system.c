@@ -8264,6 +8264,89 @@ static void run_MainWin_DefaultDesktop_cases(void)
     }
 }
 
+/* MainWin_ResetWindows
+ * The main window object handed over is main_window_to_reset, its windows where the 1995
+ * program's class places them, which the oracle's 32-bit build keeps. The map, the panel
+ * and the small map are game windows of nought holding MAIN_MAP_WINDOW,
+ * MAIN_PANEL_WINDOW and MAIN_SMALL_MAP_WINDOW, the map and the small map laid out again by
+ * lay_out_again; the report and the encyclopedia are as set_main_screen_windows sets the
+ * game's. The game's main window is the objects' window and has a menu.
+ * case:   as for a system case: the cursor's column and row and the game's flags are the
+ *         three numbers, the report's modal mark the 32-bit number and the encyclopedia's
+ *         the byte
+ * answer: as for a system case, the number being which window's event is handled (1 the
+ *         map, 2 the panel, 3 the small map) above the game's flags, and the pair where
+ *         the map is centred */
+#define RESET_MAP_PLACE 0x8e
+#define RESET_SMALL_MAP_PLACE 0x816
+#define RESET_PANEL_PLACE 0xf9c
+#define RESET_REPORT_PLACE 0x173c
+#define RESET_PEDIA_PLACE 0x32b2
+#define RESET_MAIN_WINDOW_BYTES (RESET_PEDIA_PLACE + sizeof(PediaWin))
+_Static_assert(RESET_SMALL_MAP_PLACE - RESET_MAP_PLACE == sizeof(MapWin), "the map's size");
+_Static_assert(RESET_PANEL_PLACE - RESET_SMALL_MAP_PLACE == sizeof(MiniWin),
+               "the small map's size");
+_Static_assert(RESET_REPORT_PLACE - RESET_PANEL_PLACE == STAT_WINDOW_BYTES, "the panel's size");
+enum { RESET_MAP = 1, RESET_PANEL, RESET_SMALL_MAP };
+
+extern void MainWin_ResetWindows(MainWin *window);
+
+static unsigned char main_window_to_reset[RESET_MAIN_WINDOW_BYTES];
+
+static GameWin *game_window_at(int place)
+{
+    return (GameWin *)(main_window_to_reset + place);
+}
+
+static void set_up_window_to_reset(int place, far_ref window, int has_relayout)
+{
+    dialog_part_of(game_window_at(place))->win = (void *)window;
+    game_window_at(place)->relayout = has_relayout ? (void *)lay_out_again : 0;
+}
+
+static int window_reset_last(void)
+{
+    if (g_current_window == (void *)dialog_part_of(game_window_at(RESET_MAP_PLACE)))
+        return RESET_MAP;
+    if (g_current_window == (void *)dialog_part_of(game_window_at(RESET_PANEL_PLACE)))
+        return RESET_PANEL;
+    if (g_current_window == (void *)dialog_part_of(game_window_at(RESET_SMALL_MAP_PLACE)))
+        return RESET_SMALL_MAP;
+    return 0;
+}
+
+static void run_MainWin_ResetWindows_cases(void)
+{
+    ReportWin *report = (ReportWin *)(main_window_to_reset + RESET_REPORT_PLACE);
+    PediaWin *pedia = (PediaWin *)(main_window_to_reset + RESET_PEDIA_PLACE);
+
+    while (read_system_case()) {
+        __builtin_memset(main_window_to_reset, 0, sizeof main_window_to_reset);
+        set_up_window_to_reset(RESET_MAP_PLACE, MAIN_MAP_WINDOW, 1);
+        set_up_window_to_reset(RESET_PANEL_PLACE, MAIN_PANEL_WINDOW, 0);
+        set_up_window_to_reset(RESET_SMALL_MAP_PLACE, MAIN_SMALL_MAP_WINDOW, 1);
+        report->kind = REPORT_SHOWN;
+        report->modal = (unsigned char)given.long_number;
+        dialog_part_of(report)->running = 1;
+        dialog_part_of(report)->win = (void *)MAIN_REPORT_WINDOW;
+        pedia->modal = given.disabled;
+        dialog_part_of(pedia)->win = (void *)MAIN_PEDIA_WINDOW;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)given.window;
+        ((EventWin *)&g_main_win)->menu = (void *)&g_menu_owner;
+        g_modal_win = (EventWin *)MODAL_WINDOW_MARK;
+        g_cursor_x = given.numbers[0];
+        g_cursor_y = given.numbers[1];
+        g_game.game_flags = given.numbers[2];
+        g_map_center_x = 0;
+        g_map_center_y = 0;
+        g_current_window = 0;
+        MainWin_ResetWindows((MainWin *)main_window_to_reset);
+        write_system_answer_with_pair(window_reset_last() * 0x10000 + (u16)g_game.game_flags,
+                                      g_map_center_x, g_map_center_y);
+    }
+}
+
 /* LogWindow_ctor, LogWindow_dtor: making and letting go of the sink for warnings, every
  * byte of which held the same byte before.
  * case:   that byte
@@ -9093,6 +9176,7 @@ const struct oracle_runner window_system_runners[] = {
     { "europe_remove_label", run_europe_remove_label_cases },
     { "CloseBackdrop", run_CloseBackdrop_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
+    { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
     { "PediaWin_dtor", run_PediaWin_dtor_cases },
     { "Customize_dtor", run_Customize_dtor_cases },

@@ -1,4 +1,5 @@
-//! Reading a map from its file into the planes made for it.
+//! Sizing the map from its file and making its planes, and reading a map from its file into
+//! the planes made for it.
 
 use crate::byte_order::swap_word_identity_1038_e4e2;
 use crate::files::{
@@ -7,7 +8,8 @@ use crate::files::{
 };
 use crate::game::Game;
 use crate::host::FileSystem;
-use crate::map::map_check;
+use crate::map::{map_check, MapSize};
+use crate::map_memory::allocate_map_memory;
 use crate::text::terminated_text;
 
 /// The only version of the map file taken once a map has been read.
@@ -27,6 +29,19 @@ pub const MAP_PLANE_CUT_SHORT: i16 = 4;
 const NO_MAP_ERROR: i16 = 0;
 
 const ROUTINE: &str = "load_map_file";
+const STARTUP_ROUTINE: &str = "map_startup";
+
+/// What [`map_startup`] gives.
+pub const MAP_STARTED: i16 = 0;
+pub const MAP_NOT_STARTED: i16 = 1;
+/// The game's map error where the map's planes could not be made.
+pub const MAP_PLANES_NOT_MADE: i16 = 0x13;
+/// The size of the game's standard map, which a map file may change.
+const STANDARD_MAP_SIZE: MapSize = MapSize {
+    width: 120,
+    height: 75,
+};
+const PLANES_GIVEN: i16 = 0;
 /// How many bytes the original copies the file's name into.
 const NAME_BYTES: usize = 0x14;
 const NO_ERROR_ANSWER: i16 = 0;
@@ -66,6 +81,48 @@ pub fn load_map_file(game: &mut Game, files: &mut impl FileSystem) -> i16 {
     }
 }
 
+/// The original's `map_startup`: sizes the map, at the standard size unless the map file
+/// the game names gives another in its first four bytes, then makes the map's planes, of a
+/// fixed size where `big` is not nought. Gives [`MAP_STARTED`], or [`MAP_NOT_STARTED`] with
+/// [`MAP_PLANES_NOT_MADE`] noted where the planes could not be made. The file is closed
+/// where it was opened, and again as it ceases to be.
+///
+/// The original reads the file only while a mark that nothing in the game ever sets is
+/// clear; the port always reads it.
+pub fn map_startup(game: &mut Game, files: &mut impl FileSystem, big: i16) -> i16 {
+    let mut file = DiskFile::default();
+    let name = terminated_text(&game.map_file_name, 0, STARTUP_ROUTINE);
+    let is_opened = file_msopen_file_1038_e492(files, &mut file, name) != 0;
+    game.map_size = STANDARD_MAP_SIZE;
+    count_map_cells(game);
+    if is_opened && read_map_size(game, files, &file) {
+        count_map_cells(game);
+    }
+    let outcome = make_map_planes(game, big);
+    if is_opened {
+        msclose_file_1038_e4f7(files, &mut file);
+    }
+    disk_file_dtor(files, &mut file);
+    outcome
+}
+
+/// The map's count of squares, worked out in 32 bits from its size.
+fn count_map_cells(game: &mut Game) {
+    let size = game.map_size;
+    game.map_cells = i32::from(size.width) * i32::from(size.height);
+}
+
+fn make_map_planes(game: &mut Game, big: i16) -> i16 {
+    if map_check() != 0 {
+        return MAP_NOT_STARTED;
+    }
+    if allocate_map_memory(game, big) != PLANES_GIVEN {
+        game.map_load_error = MAP_PLANES_NOT_MADE;
+        return MAP_NOT_STARTED;
+    }
+    MAP_STARTED
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MapRead {
     Loaded,
@@ -97,7 +154,7 @@ fn read_map(
         return MapRead::Failed(MAP_VERSION_REFUSED);
     }
     game.map_version = version;
-    game.map_cells = i32::from(game.map_size.width) * i32::from(game.map_size.height);
+    count_map_cells(game);
     if map_check() != 0 {
         return MapRead::RefusedByCheck;
     }

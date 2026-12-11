@@ -1,15 +1,24 @@
-//! Putting the windows of the main screen back where a game starts them.
+//! Putting the windows of the main screen back where a game starts them, and drawing them
+//! afresh for a new game.
 
 use crate::control_chain::Controls;
 use crate::drawing::{port_height_1048_d7c5, port_width_1048_d4f6};
 use crate::game::Game;
-use crate::host::{Drawing, WindowSystem};
+use crate::game_window::game_win_redraw;
+use crate::host::{Drawing, Handlers, WindowSystem};
+use crate::map_window::{map_win_recenter, MapWindowParts};
+use crate::menu_items::start_cheat;
 use crate::pedia_window::{pedia_win_done, PediaWindowParts};
+use crate::placeholders::mini_win_change_scale;
 use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b, Rect};
 use crate::window_classes::{report_win_done, ReportWindowParts};
 use crate::window_making::GameWindowParts;
-use crate::window_object::{win_client_height_1048_e5aa, win_client_width_1048_e585};
-use crate::window_system::{mshide_window_of_1048_d4d5, show_window_1048_dd42, win_move_to_rect};
+use crate::window_object::{win_client_height_1048_e5aa, win_client_width_1048_e585, Menu};
+use crate::window_ref::{EventWindow, WindowRef};
+use crate::window_system::{
+    mshide_window_of_1048_d4d5, show_window_1048_dd42, win_move_to_rect,
+    win_show_and_focus_1048_d8f7,
+};
 
 /// A desktop as wide as this, or as tall as the next, is small: the small map is shortened
 /// there to keep the panel inside the main window.
@@ -101,4 +110,71 @@ fn main_screen_places(
             bottom: small_map_height.wrapping_add(panel_height),
         },
     }
+}
+
+/// The scale the small map is asked to show a new game at.
+const SMALL_MAP_SCALE: i16 = 3;
+
+/// A game window of the main screen, with where the original keeps its window object.
+pub struct MainScreenWindow<'a> {
+    pub object: WindowRef,
+    pub parts: &'a GameWindowParts,
+}
+
+/// The windows of the main screen that a new game draws afresh.
+pub struct WindowsDrawnAfresh<'a> {
+    pub map: MainScreenWindow<'a>,
+    pub small_map: MainScreenWindow<'a>,
+    /// The panel that tells about the selected unit or square.
+    pub panel: MainScreenWindow<'a>,
+    pub report: &'a mut ReportWindowParts,
+    pub pedia: PediaWindowParts<'a>,
+}
+
+/// The original's `MainWin_ResetWindows`: centres the map on the cursor, draws the map,
+/// the panel and the small map afresh, closes the encyclopedia and the report, and gives
+/// the map the input. The cheat menu is then put on the menu bar again as the game's
+/// flags say, by turning their mark over before `StartCheat` turns it back.
+pub fn main_win_reset_windows(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem),
+    controls: &mut Controls,
+    windows: WindowsDrawnAfresh,
+    menu_owner: &Menu,
+    main_event_window: &EventWindow,
+) {
+    let map = &windows.map.parts;
+    let map_parts = MapWindowParts {
+        window_object: windows.map.object,
+        window: &map.game,
+        port: &map.port,
+        screen: &map.screen,
+    };
+    let (column, row) = (game.cursor.column, game.cursor.row);
+    map_win_recenter(game, host, &map_parts, column, row);
+    redraw(game, host, &windows.map);
+    redraw(game, host, &windows.panel);
+    mini_win_change_scale(SMALL_MAP_SCALE);
+    redraw(game, host, &windows.small_map);
+    pedia_win_done(game, host, windows.pedia);
+    report_win_done(game, host, controls, windows.report);
+    win_show_and_focus_1048_d8f7(host, controls, &map.screen, &map.dialog);
+    game.header.toggle_cheat_menu();
+    start_cheat(game, host, menu_owner, main_event_window);
+}
+
+fn redraw(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem),
+    window: &MainScreenWindow,
+) {
+    let parts = window.parts;
+    game_win_redraw(
+        game,
+        host,
+        window.object,
+        &parts.game,
+        &parts.port,
+        &parts.screen,
+    );
 }

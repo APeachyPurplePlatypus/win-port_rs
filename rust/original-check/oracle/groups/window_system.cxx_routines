@@ -166,3 +166,4 @@ DrawKingo
 Popup_clear
 MapWin_RevealHiddenTerrain
 load_game_file
+MainWin_ResetWindows
