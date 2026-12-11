@@ -2,3 +2,4 @@ buffer_put
 buffer_get
 buffer_fill
 buffer_rect_fill
+buffer_draw_box

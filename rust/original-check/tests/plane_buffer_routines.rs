@@ -7,7 +7,9 @@
 //! in the oracle's wider `int` as they did in 1995.
 
 use colonization_rules::map::MapSize;
-use colonization_rules::plane_buffer::{buffer_fill, buffer_get, buffer_put, buffer_rect_fill};
+use colonization_rules::plane_buffer::{
+    buffer_draw_box, buffer_fill, buffer_get, buffer_put, buffer_rect_fill,
+};
 use original_check::{assert_matches_original, pattern_byte};
 
 /// Matches `oracle/groups/plane_buffer.c`.
@@ -159,6 +161,65 @@ fn buffer_rect_fill_matches_the_original() {
         }
     }
     assert_matches_original("buffer_rect_fill", &oracle_input, &ported_results);
+}
+
+/// Whether every byte a box is drawn on lies in the plane.
+fn box_stays_in_the_plane(width: i16, x: i16, y: i16, columns: i16, rows: i16) -> bool {
+    let start_of = |column: i16, row: i32| row * i32::from(width) + i32::from(column);
+    let lies_in_the_plane =
+        |start: i32, byte_count: i32| start >= 0 && start + byte_count <= PLANE_BYTES as i32;
+    let rows_drawn = [i32::from(y), i32::from(y) + i32::from(rows)];
+    let rows_stay = columns == 0
+        || rows_drawn
+            .iter()
+            .all(|&row| lies_in_the_plane(start_of(x, row), columns.into()));
+    let side_rows = (1..i32::from(rows) - 1).map(|side| i32::from(y) + side);
+    let sides_stay = side_rows
+        .flat_map(|row| [start_of(x, row), start_of(x + columns, row)])
+        .all(|start| lies_in_the_plane(start, 1));
+    rows_stay && sides_stay
+}
+
+/// Boxes of fewer rows than none, none, one, two, three and many; of no bytes across, one,
+/// many and a map's width; starting in the first row and column, in the middle, and as
+/// build_map draws its frames, so that the bottom row is the plane's last.
+///
+/// Left out: a box with a byte before or past the plane, which the port refuses.
+#[test]
+fn buffer_draw_box_matches_the_original() {
+    const STARTS: [(i16, i16); 4] = [(0, 0), (2, 0), (5, 1), (30, 20)];
+    const ROW_COUNTS: [i16; 7] = [-1, 0, 1, 2, 3, 9, 71];
+    const BYTE_COUNTS: [i16; 5] = [0, 1, 7, 39, 57];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for width in WIDTHS {
+        for (x, y) in STARTS {
+            for rows in ROW_COUNTS {
+                for columns in BYTE_COUNTS {
+                    if !box_stays_in_the_plane(width, x, y, columns, rows) {
+                        continue;
+                    }
+                    for number in [width, x, y, columns, rows, 0x1c3] {
+                        oracle_input.extend(number.to_le_bytes());
+                    }
+                    let mut plane = patterned_plane();
+                    buffer_draw_box(&mut plane, map_of_width(width), x, y, columns, rows, 0xc3);
+                    ported_results.extend(plane);
+                }
+            }
+        }
+    }
+    assert_matches_original("buffer_draw_box", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(
+    expected = "buffer_draw_box writes bytes 4176 to 4234 of a map plane that holds 4176"
+)]
+fn a_box_past_the_plane_is_refused() {
+    let mut plane = patterned_plane();
+    buffer_draw_box(&mut plane, map_of_width(58), 0, 70, 58, 2, 1);
 }
 
 #[test]

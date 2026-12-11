@@ -65,13 +65,54 @@ pub fn buffer_rect_fill(
     value: u8,
 ) {
     for row in 0..rows {
-        let start = usize::from(position_of_square(map_size, x, y.wrapping_add(row)));
-        let end = start + usize::from(columns);
-        assert!(
-            end <= plane.len(),
-            "buffer_rect_fill writes bytes {start} to {end} of a map plane that holds {}",
-            plane.len()
-        );
-        plane[start..end].fill(value);
+        let start = position_of_square(map_size, x, y.wrapping_add(row));
+        fill_row(plane, start, columns, value, "buffer_rect_fill");
     }
+}
+
+/// The original's `buffer_draw_box`: draws the edges of a box in a plane in one value. The
+/// top row is `columns` bytes from a square, and so is the row `rows` below it. Between
+/// them, the sides run down from the row after the top for two fewer rows than `rows`, at
+/// the box's first column and at the one after its last. Nothing is checked against the
+/// map's size.
+///
+/// Panics for a byte that is not in the plane.
+pub fn buffer_draw_box(
+    plane: &mut [u8],
+    map_size: MapSize,
+    x: i16,
+    y: i16,
+    columns: i16,
+    rows: i16,
+    value: u8,
+) {
+    const ROUTINE: &str = "buffer_draw_box";
+
+    let bytes_of_a_row = columns as u16;
+    for row in [y, y.wrapping_add(rows)] {
+        let start = position_of_square(map_size, x, row);
+        fill_row(plane, start, bytes_of_a_row, value, ROUTINE);
+    }
+    let first_side_row = y.wrapping_add(1);
+    for column in [x, x.wrapping_add(columns)] {
+        for row in 0..rows.wrapping_sub(2) {
+            let start = position_of_square(map_size, column, first_side_row.wrapping_add(row));
+            fill_row(plane, start, 1, value, ROUTINE);
+        }
+    }
+}
+
+/// Filling no bytes writes nothing, wherever it starts.
+fn fill_row(plane: &mut [u8], start: u16, byte_count: u16, value: u8, routine: &str) {
+    if byte_count == 0 {
+        return;
+    }
+    let start = usize::from(start);
+    let end = start + usize::from(byte_count);
+    assert!(
+        end <= plane.len(),
+        "{routine} writes bytes {start} to {end} of a map plane that holds {}",
+        plane.len()
+    );
+    plane[start..end].fill(value);
 }
