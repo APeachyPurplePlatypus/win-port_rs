@@ -12,6 +12,15 @@ use crate::screen_area::{Rect, ScreenBox};
 use crate::system_resources::{ResourceKind, ResourceRef};
 use crate::window_ref::{Screen, WindowRef};
 
+/// The kinds of window the game makes in the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowKind {
+    /// A window that the game draws in itself.
+    Drawn,
+    /// A window that plays films.
+    Film,
+}
+
 /// Shows the player one of the game's messages and returns the player's answer.
 pub trait MessageBoard {
     /// `text_key` names an entry of the game's text file. `original_argument` is the second
@@ -67,11 +76,12 @@ pub trait WindowSystem {
     fn validate_rect(&mut self, window: WindowRef, area: Option<&Rect>);
     /// Closes a window, and gives what the original keeps in its place afterwards.
     fn dispose_window(&mut self, window: WindowRef) -> WindowRef;
-    /// Makes a window of the game's own kind, with a title given without the zero byte that
-    /// ends it in the original, in a style of the game's, over a place on the screen, inside
-    /// `parent` or none. Gives the window.
+    /// Makes a window of a kind, with a title given without the zero byte that ends it in the
+    /// original, in a style of the game's, over a place on the screen, inside `parent` or
+    /// none. Gives the window.
     fn create_window(
         &mut self,
+        kind: WindowKind,
         title: &[u8],
         style: i16,
         place: &ScreenBox,

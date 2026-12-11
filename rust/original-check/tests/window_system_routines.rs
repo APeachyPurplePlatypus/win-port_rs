@@ -50,7 +50,8 @@ use colonization_rules::game_window::{
 use colonization_rules::heap::{held_place_bytes, Heap, HELD_PLACE_BYTES};
 use colonization_rules::hidden_terrain::map_win_reveal_hidden_terrain;
 use colonization_rules::host::{
-    CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowSystem,
+    CdPlayer, Drawing, FileSystem, Handlers, SoundPlayer, SystemControls, TickClock, WindowKind,
+    WindowSystem,
 };
 use colonization_rules::icon_drag::{col_child_drag_icon_move, col_child_drag_icon_mup, IconDrag};
 use colonization_rules::icon_row::IconRowPlace;
@@ -156,6 +157,7 @@ use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
 use colonization_rules::window_making_copies::*;
 use colonization_rules::window_object::{
+    build_movie_window_1060_a56b, build_movie_window_1060_a5ef, build_window_owned,
     call_handler_slot_1894, call_relayout_handler, call_repaint_handler, col_child_center,
     col_child_extract_sprite, col_child_resize_cwin, cursor_load, eventwin_set_menu, menu_init,
     menu_insert_1048_e260, menu_insert_auto, port_release_capture, port_set_capture, screen_init,
@@ -327,6 +329,7 @@ enum SystemCall {
     IsRightButtonDown,
     CreateWindow,
     AttachObject,
+    CreateFilmWindow,
 }
 
 /// Matches `oracle/groups/window_system.c`.
@@ -660,12 +663,17 @@ impl WindowSystem for NotingSystem {
     /// Matches the oracle's stand-in, which notes the place as the edges of an area.
     fn create_window(
         &mut self,
+        kind: WindowKind,
         title: &[u8],
         style: i16,
         place: &ScreenBox,
         parent: WindowRef,
     ) -> WindowRef {
-        let noted = self.note_text(SystemCall::CreateWindow, parent, title);
+        let call = match kind {
+            WindowKind::Drawn => SystemCall::CreateWindow,
+            WindowKind::Film => SystemCall::CreateFilmWindow,
+        };
+        let noted = self.note_text(call, parent, title);
         noted.numbers[0] = style;
         noted.area = Some(Rect {
             left: place.x,
@@ -4559,11 +4567,21 @@ fn obj_forward_and_count_matches_the_original() {
 /// is kept.
 const INITIALISED_SCREEN_AT: WindowRef = WindowRef(0x1060_a4d4);
 
+/// What a routine that makes a window object's window is given besides the system.
+struct WindowBuilding<'a> {
+    screen: &'a mut Screen,
+    making: &'a WindowMaking<'a>,
+    colors: &'a ColorTable,
+    owner: &'a Screen,
+}
+
+/// Matches `oracle/groups/window_system.c`: where the table of colours given is kept.
+const BUILDING_COLORS_AT: FarPointer = FarPointer(0x1060_5000);
+
 /// Each window, among them none, with styles, titles, places and palettes at the ends of
-/// what 16 bits hold and between, and windows made that are and are not none.
-#[test]
-fn screen_init_matches_the_original() {
-    const COLORS_AT: FarPointer = FarPointer(0x1060_5000);
+/// what 16 bits hold and between, windows made that are and are not none, and owners with
+/// and without a window.
+fn assert_window_building_matches(routine: &str, build: fn(&mut NotingSystem, WindowBuilding)) {
     const OTHER_BYTES_CHANGED: i16 = 0;
     const PLACES: [ScreenBox; 3] = [
         ScreenBox {
@@ -4596,6 +4614,7 @@ fn screen_init_matches_the_original() {
                 let place = cycled(&PLACES, variant);
                 let palette = cycled(&[0u16, 0x0b21, 0xffff], variant + 1);
                 let window_made = cycled(&ANSWERS, variant + 2);
+                let owner_window = cycled(&WINDOWS, variant + 1);
                 let mut title_bytes = [0u8; TITLE_BYTES];
                 title_bytes[..title.len()].copy_from_slice(title);
                 oracle_input.extend(window.to_le_bytes());
@@ -4606,6 +4625,7 @@ fn screen_init_matches_the_original() {
                 }
                 oracle_input.extend(palette.to_le_bytes());
                 oracle_input.extend(window_made.to_le_bytes());
+                oracle_input.extend(owner_window.to_le_bytes());
 
                 let mut system = noting_system(window_made);
                 let mut screen = Screen {
@@ -4616,18 +4636,22 @@ fn screen_init_matches_the_original() {
                     unread_word: 0x5a5a,
                 };
                 let screen_before = screen;
-                let making = WindowMaking {
-                    title,
-                    style,
-                    place,
+                let owner = Screen {
+                    window: WindowRef(owner_window),
+                    ..screen_before
                 };
-                screen_init(
+                build(
                     &mut system,
-                    &mut screen,
-                    INITIALISED_SCREEN_AT,
-                    &making,
-                    COLORS_AT,
-                    &ColorTable { palette },
+                    WindowBuilding {
+                        screen: &mut screen,
+                        making: &WindowMaking {
+                            title,
+                            style,
+                            place,
+                        },
+                        colors: &ColorTable { palette },
+                        owner: &owner,
+                    },
                 );
                 assert_eq!(
                     screen,
@@ -4638,7 +4662,7 @@ fn screen_init_matches_the_original() {
                         ..screen_before
                     }
                 );
-                let table_kept = if screen.color_table == COLORS_AT {
+                let table_kept = if screen.color_table == BUILDING_COLORS_AT {
                     0
                 } else {
                     screen.color_table.0
@@ -4651,7 +4675,56 @@ fn screen_init_matches_the_original() {
             }
         }
     }
-    assert_matches_original("Screen_Init", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn screen_init_matches_the_original() {
+    assert_window_building_matches("Screen_Init", |system, built| {
+        screen_init(
+            system,
+            built.screen,
+            INITIALISED_SCREEN_AT,
+            built.making,
+            BUILDING_COLORS_AT,
+            built.colors,
+        );
+    });
+}
+
+#[test]
+fn build_window_owned_matches_the_original() {
+    assert_window_building_matches("build_window_owned", |system, built| {
+        build_window_owned(
+            system,
+            built.screen,
+            INITIALISED_SCREEN_AT,
+            built.making,
+            BUILDING_COLORS_AT,
+            built.colors,
+            built.owner,
+        );
+    });
+}
+
+#[test]
+fn build_movie_window_1060_a56b_matches_the_original() {
+    assert_window_building_matches("build_movie_window_1060_a56b", |system, built| {
+        build_movie_window_1060_a56b(system, built.screen, INITIALISED_SCREEN_AT, built.making);
+    });
+}
+
+#[test]
+fn build_movie_window_1060_a5ef_matches_the_original() {
+    assert_window_building_matches("build_movie_window_1060_a5ef", |system, built| {
+        build_movie_window_1060_a5ef(
+            system,
+            built.screen,
+            INITIALISED_SCREEN_AT,
+            built.making,
+            built.owner,
+        );
+    });
 }
 
 /// Each window with palettes at the ends of what 16 bits hold and between.

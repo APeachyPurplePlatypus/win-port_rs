@@ -5,7 +5,7 @@ use crate::control::{ctl_move, range_is_at_least, Button, Control};
 use crate::drawing::{port_height_1048_d7c5, port_width_1048_d4f6, Port};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
-use crate::host::{Handlers, WindowSystem};
+use crate::host::{Handlers, WindowKind, WindowSystem};
 use crate::screen_area::{rect_height_1048_d6ba, rect_width_1048_d69b, Rect, ScreenBox};
 use crate::window_ref::{
     get_win_1008_e4e5, get_win_1038_e372, get_win_1048_e6d0, get_win_1060_ab6e, ColorTable,
@@ -501,14 +501,79 @@ pub fn screen_init(
     colors_at: FarPointer,
     colors: &ColorTable,
 ) {
+    remake_window(
+        system,
+        screen,
+        object,
+        making,
+        WindowKind::Drawn,
+        WindowRef::NONE,
+    );
+    screen_set_ctable(system, screen, colors_at, colors);
+}
+
+/// The original's `build_window_owned`: as `screen_init` does, with the new window inside
+/// the window of the object `owner`.
+pub fn build_window_owned(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    object: WindowRef,
+    making: &WindowMaking,
+    colors_at: FarPointer,
+    colors: &ColorTable,
+    owner: &Screen,
+) {
+    let parent = get_win_1060_ab6e(owner);
+    remake_window(system, screen, object, making, WindowKind::Drawn, parent);
+    screen_set_ctable(system, screen, colors_at, colors);
+}
+
+/// The original's `build_movie_window_1060_a56b`: makes a window object's window anew as one
+/// that plays films, closing the one it had, and has the new window's events go to the
+/// object the original keeps at `object`.
+pub fn build_movie_window_1060_a56b(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    object: WindowRef,
+    making: &WindowMaking,
+) {
+    remake_window(
+        system,
+        screen,
+        object,
+        making,
+        WindowKind::Film,
+        WindowRef::NONE,
+    );
+}
+
+/// The original's `build_movie_window_1060_a5ef`: as `build_movie_window_1060_a56b` does,
+/// with the new window inside the window of the object `owner`.
+pub fn build_movie_window_1060_a5ef(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    object: WindowRef,
+    making: &WindowMaking,
+    owner: &Screen,
+) {
+    let parent = get_win_1060_ab6e(owner);
+    remake_window(system, screen, object, making, WindowKind::Film, parent);
+}
+
+fn remake_window(
+    system: &mut impl WindowSystem,
+    screen: &mut Screen,
+    object: WindowRef,
+    making: &WindowMaking,
+    kind: WindowKind,
+    parent: WindowRef,
+) {
     screen.style = making.style;
     if screen.window != WindowRef::NONE {
         screen.window = system.dispose_window(screen.window);
     }
-    screen.window =
-        system.create_window(making.title, making.style, &making.place, WindowRef::NONE);
+    screen.window = system.create_window(kind, making.title, making.style, &making.place, parent);
     system.attach_object(screen.window, object);
-    screen_set_ctable(system, screen, colors_at, colors);
 }
 
 const CHILD_TILE_WIDTH: i16 = 0x3e;

@@ -156,6 +156,7 @@ enum system_call {
     IS_RIGHT_BUTTON_DOWN,
     CREATE_WINDOW,
     ATTACH_OBJECT,
+    CREATE_FILM_WINDOW,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -630,10 +631,10 @@ static Screen initialised_screen;
 #define NOT_THE_INITIALISED_SCREEN 0xffffffffu
 
 /* The place is noted as the area's edges: across, down, wide and high. */
-__attribute__((weak)) MSWin *create_MSWindowClass_window(char *title, unsigned flag_word, int x,
-                                                         int y, int w, int h, MSWin *parent)
+static MSWin *note_window_made(enum system_call call, char *title, unsigned flag_word, int x,
+                               int y, int w, int h, MSWin *parent)
 {
-    struct noted_call *note = note_call(CREATE_WINDOW, parent);
+    struct noted_call *note = note_call(call, parent);
 
     note->numbers[0] = flag_word;
     note_text(note, title);
@@ -643,6 +644,18 @@ __attribute__((weak)) MSWin *create_MSWindowClass_window(char *title, unsigned f
     note->edges[2] = w;
     note->edges[3] = h;
     return (MSWin *)given.system_answer;
+}
+
+__attribute__((weak)) MSWin *create_MSWindowClass_window(char *title, unsigned flag_word, int x,
+                                                         int y, int w, int h, MSWin *parent)
+{
+    return note_window_made(CREATE_WINDOW, title, flag_word, x, y, w, h, parent);
+}
+
+__attribute__((weak)) MSWin *create_MSMovieClass_window(char *title, unsigned flag_word, int x,
+                                                        int y, int w, int h, MSWin *parent)
+{
+    return note_window_made(CREATE_FILM_WINDOW, title, flag_word, x, y, w, h, parent);
 }
 
 __attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
@@ -2157,58 +2170,81 @@ static void run_popup_get_first_edit_text_cases(void)
 
 /* case:   the window object's window (32-bit); the style (16-bit); the title in TITLE_BYTES
  *         bytes ended by a zero byte; the place across, down, wide and high and the handle
- *         of the palette (16-bit each); the window the system makes (32-bit)
+ *         of the palette (16-bit each); the window the system makes and the window of the
+ *         object that owns the new one (32-bit each)
  * answer: the object's window and style (32-bit, 16-bit); where its table of colours is
  *         (32-bit, nought when it is the table given); how many other bytes of the object
  *         changed (16-bit); how many calls were made on the system (one byte) and the calls */
-static void run_Screen_Init_cases(void)
-{
-    static CTable colors;
-    struct {
-        far_ref window;
-        i16 style;
-        char title[TITLE_BYTES];
-        i16 place[4];
-        u16 palette;
-        far_ref window_made;
-    } __attribute__((packed)) init_given;
-    Screen screen_before;
-    far_ref table_kept;
-    far_ref window_kept;
-    i16 style_kept;
-    int position;
-    int changed_bytes;
+static struct {
+    far_ref window;
+    i16 style;
+    char title[TITLE_BYTES];
+    i16 place[4];
+    u16 palette;
+    far_ref window_made;
+    far_ref owner_window;
+} __attribute__((packed)) init_given;
+static CTable init_colors;
+static Screen init_owner;
+static Screen init_screen_before;
 
-    while (read_exactly(&init_given, sizeof init_given)) {
-        __builtin_memset(&initialised_screen, UNTOUCHED_BYTE, sizeof initialised_screen);
-        initialised_screen.win = (void *)init_given.window;
-        screen_before = initialised_screen;
-        fill_with_pattern(&colors, sizeof colors, 54);
-        colors.hpal = init_given.palette;
-        given.system_answer = init_given.window_made;
-        __builtin_memset(noted, 0, sizeof noted);
-        calls_made = 0;
-        Screen_Init(&initialised_screen, init_given.title, init_given.style, init_given.place[0],
-                    init_given.place[1], init_given.place[2], init_given.place[3], &colors);
-        window_kept = (far_ref)initialised_screen.win;
-        style_kept = initialised_screen.style;
-        table_kept =
-            initialised_screen.ctable == (void *)&colors ? 0 : (far_ref)initialised_screen.ctable;
-        initialised_screen.win = screen_before.win;
-        initialised_screen.style = screen_before.style;
-        initialised_screen.ctable = screen_before.ctable;
-        changed_bytes = 0;
-        for (position = 0; position < (int)sizeof initialised_screen; position++)
-            changed_bytes +=
-                ((char *)&initialised_screen)[position] != ((char *)&screen_before)[position];
-        write_exactly(&window_kept, sizeof window_kept);
-        write_i16(style_kept);
-        write_exactly(&table_kept, sizeof table_kept);
-        write_i16(changed_bytes);
-        write_exactly(&calls_made, 1);
-        write_exactly(noted, sizeof noted);
-    }
+static int read_window_making_case(void)
+{
+    if (!read_exactly(&init_given, sizeof init_given))
+        return 0;
+    __builtin_memset(&initialised_screen, UNTOUCHED_BYTE, sizeof initialised_screen);
+    initialised_screen.win = (void *)init_given.window;
+    init_screen_before = initialised_screen;
+    fill_with_pattern(&init_owner, sizeof init_owner, 55);
+    init_owner.win = (void *)init_given.owner_window;
+    fill_with_pattern(&init_colors, sizeof init_colors, 54);
+    init_colors.hpal = init_given.palette;
+    given.system_answer = init_given.window_made;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    return 1;
 }
+
+static void write_window_making_answer(void)
+{
+    far_ref window_kept = (far_ref)initialised_screen.win;
+    i16 style_kept = initialised_screen.style;
+    far_ref table_kept = initialised_screen.ctable == (void *)&init_colors
+                             ? 0
+                             : (far_ref)initialised_screen.ctable;
+    int position;
+    int changed_bytes = 0;
+
+    initialised_screen.win = init_screen_before.win;
+    initialised_screen.style = init_screen_before.style;
+    initialised_screen.ctable = init_screen_before.ctable;
+    for (position = 0; position < (int)sizeof initialised_screen; position++)
+        changed_bytes +=
+            ((char *)&initialised_screen)[position] != ((char *)&init_screen_before)[position];
+    write_exactly(&window_kept, sizeof window_kept);
+    write_i16(style_kept);
+    write_exactly(&table_kept, sizeof table_kept);
+    write_i16(changed_bytes);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+#define WINDOW_MAKING_ARGUMENTS                                                                \
+    &initialised_screen, init_given.title, init_given.style, init_given.place[0],              \
+        init_given.place[1], init_given.place[2], init_given.place[3]
+#define WINDOW_MAKING_RUNNER(routine, ...)                                                     \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        while (read_window_making_case()) {                                                    \
+            routine(WINDOW_MAKING_ARGUMENTS __VA_ARGS__);                                      \
+            write_window_making_answer();                                                      \
+        }                                                                                      \
+    }
+
+WINDOW_MAKING_RUNNER(Screen_Init, , &init_colors)
+WINDOW_MAKING_RUNNER(build_window_owned, , &init_colors, &init_owner)
+WINDOW_MAKING_RUNNER(build_movie_window_1060_a56b)
+WINDOW_MAKING_RUNNER(build_movie_window_1060_a5ef, , &init_owner)
 
 /* case:   the window object's window and where its table of colours is afterwards
  *         (32-bit each); the handle of the palette of those colours (16-bit)
@@ -9895,6 +9931,9 @@ const struct oracle_runner window_system_runners[] = {
     { "popup_get_first_edit_text", run_popup_get_first_edit_text_cases },
     { "screen_set_ctable", run_screen_set_ctable_cases },
     { "Screen_Init", run_Screen_Init_cases },
+    { "build_window_owned", run_build_window_owned_cases },
+    { "build_movie_window_1060_a56b", run_build_movie_window_1060_a56b_cases },
+    { "build_movie_window_1060_a5ef", run_build_movie_window_1060_a5ef_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
     { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },
