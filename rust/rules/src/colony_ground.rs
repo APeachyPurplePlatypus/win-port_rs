@@ -17,7 +17,7 @@ const FIRST_GROUND_PICTURE: i16 = 0x15e;
 /// The original's `ColonyWin_DrawATree`: draws the ground of a kind of site at a place in
 /// the colony window, unless the kind has none.
 #[allow(clippy::too_many_arguments)]
-pub fn colony_win_draw_a_tree(
+pub fn colony_win_draw_atree(
     game: &mut Game,
     drawing: &mut impl Drawing,
     window_port: &Port,

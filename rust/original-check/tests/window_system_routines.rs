@@ -14,7 +14,7 @@ use colonization_rules::child_window::{
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET};
 use colonization_rules::colony_facts::get_production_cost;
-use colonization_rules::colony_ground::colony_win_draw_a_tree;
+use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::construction_menu::colony_win_build_list_add;
@@ -8853,7 +8853,7 @@ fn a_slot_past_the_kinds_is_refused() {
 /// Colonies within the count and past it; every kind of site, those with ground and the one
 /// without; places at the window's origin and away from it either way.
 #[test]
-fn colony_win_draw_a_tree_matches_the_original() {
+fn colony_win_draw_atree_matches_the_original() {
     const COLONIES: [[i16; 2]; 3] = [[0, 1], [2, 4], [3, 2]];
     const SITE_KINDS: i16 = 5;
     const PLACES: [[i16; 2]; 3] = [[0, 0], [0x6c, 0x2a], [-20, 40]];
@@ -8876,7 +8876,7 @@ fn colony_win_draw_a_tree_matches_the_original() {
         game.header.0[HEADER_COLONY_COUNT_OFFSET..HEADER_COLONY_COUNT_OFFSET + 2]
             .copy_from_slice(&colony_count.to_le_bytes());
         let window = ColonyWindow { colony, panel: 0 };
-        colony_win_draw_a_tree(
+        colony_win_draw_atree(
             game,
             system,
             &case.port(),
@@ -8897,7 +8897,7 @@ fn colony_win_draw_a_tree_matches_the_original() {
 #[should_panic(expected = "ColonyWin_DrawATree reads the ground of site kind 5 of 5")]
 fn a_site_kind_past_the_table_is_refused() {
     let case = DrawnCase::PLAIN;
-    colony_win_draw_a_tree(
+    colony_win_draw_atree(
         &mut case.game(),
         &mut case.system(),
         &case.port(),
