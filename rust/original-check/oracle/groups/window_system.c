@@ -8941,6 +8941,107 @@ static void run_child_making_cases(child_maker make)
     object_initialised = &initialised_screen;
 }
 
+/* PediaWin_Init: the encyclopedia's window, every byte of it untouched but for its window,
+ * its drawing port's width, its list's port's surface, which is PEDIA_LIST_SURFACE, and an
+ * empty chain of controls.
+ * case:   the window, the main window's and the parent's window (32-bit each); whether
+ *         the window is opened to be answered first (one byte); the drawing port's width
+ *         (16-bit); the drawing colour (one byte); the desktop's edges and the pictures'
+ *         width and height (16-bit each); what the system answers (32-bit)
+ * answer: the window's category, kind, chosen entry, count and page (16-bit each); whether
+ *         its scroll bar is made, whether it is modal and whether it is set up (one byte
+ *         each); whether the keys move between its controls (one byte); its title in 0x80
+ *         bytes, its placement window (16-bit) and whether it has no minimize button (one
+ *         byte); which control is first in the chain and which follows the minimize button
+ *         (one byte each: 1 the minimize button, 2 the close button, 0 another); the close
+ *         button's kind, id and handle (16-bit each), whether it is in the window and
+ *         whether a click on it reaches PediaWin_OnOKClick (one byte each), its area
+ *         (16-bit each) and whether it ends the chain (one byte); how many calls were made
+ *         on the system (one byte) and the calls */
+#define PEDIA_LIST_SURFACE 0x0b0b0008
+extern void PediaWin_Init(PediaWin *o, int flag, EventWin *parent);
+
+static int which_control(void *control, PediaWin *pedia)
+{
+    if (control == (void *)((ColChild *)pedia)->btn)
+        return 1;
+    if (control == (void *)pedia->button)
+        return 2;
+    return 0;
+}
+
+static void run_PediaWin_Init_cases(void)
+{
+    static char pedia_bytes[SCREEN_OBJECT_BYTES];
+    static Screen parent;
+    struct {
+        far_ref window;
+        far_ref main_window;
+        far_ref parent_window;
+        signed char modal;
+        i16 port_width;
+        unsigned char draw_color;
+        i16 desktop[4];
+        i16 picture[2];
+        far_ref answer;
+    } __attribute__((packed)) pedia_given;
+    PediaWin *pedia = (PediaWin *)pedia_bytes;
+    ColChild *child = (ColChild *)pedia_bytes;
+    DialogWin *dialog = (DialogWin *)(pedia_bytes + PORT_DIALOG_BASE);
+    DlgControl *minimize_button = (DlgControl *)child->btn;
+    DlgControl *close_button = (DlgControl *)pedia->button;
+    unsigned char chain[2];
+
+    game_window_initialised = pedia_bytes;
+    object_initialised = dialog;
+    while (read_exactly(&pedia_given, sizeof pedia_given)) {
+        __builtin_memset(pedia_bytes, UNTOUCHED_BYTE, sizeof pedia_bytes);
+        dialog->win = (void *)pedia_given.window;
+        dialog->first_ctl = 0;
+        ((GRPort *)pedia_bytes)->w = pedia_given.port_width;
+        ((GRPort *)pedia->port)->win = (void *)PEDIA_LIST_SURFACE;
+        g_game_palette.hpal = CHILD_GAME_PALETTE;
+        g_draw_color = pedia_given.draw_color;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)pedia_given.main_window;
+        __builtin_memset(&parent, UNTOUCHED_BYTE, sizeof parent);
+        parent.win = (void *)pedia_given.parent_window;
+        __builtin_memcpy(given.desktop, pedia_given.desktop, sizeof given.desktop);
+        picture_given.width = pedia_given.picture[0];
+        picture_given.height = pedia_given.picture[1];
+        given.system_answer = pedia_given.answer;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        PediaWin_Init(pedia, pedia_given.modal, (EventWin *)&parent);
+        write_i16(pedia->category);
+        write_i16(pedia->kind);
+        write_i16(pedia->sel);
+        write_i16(pedia->count);
+        write_i16(pedia->page);
+        write_exactly(&pedia->scrollbar_built, 1);
+        write_exactly(&pedia->modal, 1);
+        write_exactly(&pedia->initialised, 1);
+        write_exactly(&dialog->keyboard_nav, 1);
+        write_exactly(child->title, sizeof child->title);
+        write_i16(child->which);
+        write_exactly(&child->noclose, 1);
+        chain[0] = (unsigned char)which_control(dialog->first_ctl, pedia);
+        chain[1] = (unsigned char)which_control(minimize_button->next, pedia);
+        write_exactly(chain, sizeof chain);
+        write_i16(close_button->kind);
+        write_i16(close_button->id);
+        write_i16(close_button->hwnd);
+        write_flag(close_button->win == (void *)dialog);
+        write_flag(((SImageButton *)pedia->button)->on_click == (intptr_t)PediaWin_OnOKClick);
+        write_exactly(&close_button->rect, sizeof close_button->rect);
+        write_flag(close_button->next == 0);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+}
+
 static void run_ColChild_InitCWin_style_ncparent_cases(void)
 {
     run_child_making_cases(make_with_style_and_parent);
@@ -10015,6 +10116,7 @@ const struct oracle_runner window_system_runners[] = {
     { "init_and_set_1060_9f01", run_init_and_set_1060_9f01_cases },
     { "init_and_set_1060_a1f6", run_init_and_set_1060_a1f6_cases },
     { "SuperWin_Init", run_SuperWin_Init_cases },
+    { "PediaWin_Init", run_PediaWin_Init_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },
