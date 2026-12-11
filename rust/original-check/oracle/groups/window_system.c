@@ -145,6 +145,7 @@ enum system_call {
     RELEASE_EDIT_BOX,
     RELEASE_LIST_BOX,
     RELEASE_IMAGE_BUTTON,
+    INIT_BUTTON,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6200,6 +6201,71 @@ static void draw_ReportWin_TradeRoute1(void)
 }
 static void run_ReportWin_TradeRoute1_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute1); }
 
+/* ReportWin_TradeRoute2: on a report window whose dialog part has no controls yet. The
+ * background tile is the first number given wide and the second tall, and the report has
+ * made its close button already where the third is not nought. The system's buttons are
+ * noted as its check boxes are.
+ * answer before the drawn answer (16-bit each): whether a button was made, and of it: its
+ * kind, id, whether it is the report's dialog part's, its area's edges, its handle, whether
+ * it is the first of the dialog part's controls and the last, whether it takes the keyboard
+ * first, its key, where the key's letter is, whether it is enabled, whether it calls
+ * ReportWin_OnTradeRouteExtraClick and its colour; nought for each where none was made. */
+#define CLOSE_BUTTON_MADE_BEFORE ((void *)0x0c105e00)
+#define MADE_CLOSE_BUTTON_NUMBERS 16
+
+extern unsigned (*init_button_listener)(RECT *area, SButton *made_for, const char *title,
+                                        int shown);
+extern void ReportWin_TradeRoute2(ReportWin *report);
+
+static unsigned note_button_made(RECT *area, SButton *made_for, const char *title, int shown)
+{
+    note_text(note_control_made(INIT_BUTTON, area, made_for, shown), title);
+    return (unsigned short)given.system_answer;
+}
+
+static void write_made_close_button(const SButton *button, const DialogWin *dialog)
+{
+    int number;
+
+    write_i16(button != 0);
+    if (button == 0) {
+        for (number = 0; number < MADE_CLOSE_BUTTON_NUMBERS; number++)
+            write_i16(0);
+        return;
+    }
+    write_i16(button->kind);
+    write_i16(button->id);
+    write_i16(button->win == (const char *)dialog);
+    write_exactly(&button->rect, sizeof button->rect);
+    write_i16(button->hwnd);
+    write_i16((const void *)dialog->first_ctl == button);
+    write_i16(button->next == 0);
+    write_i16(button->initial_focus);
+    write_i16(button->hotkey);
+    write_i16(button->hotkey_pos);
+    write_i16(button->enabled);
+    write_i16(button->action == (long)ReportWin_OnTradeRouteExtraClick);
+    write_i16(button->colour);
+}
+
+static void draw_ReportWin_TradeRoute2(void)
+{
+    ReportWin *report = (ReportWin *)drawn_window;
+    DialogWin *dialog = (DialogWin *)(drawn_window + PORT_DIALOG_BASE);
+    void *made_before = drawn.numbers[2] != 0 ? CLOSE_BUTTON_MADE_BEFORE : 0;
+
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    g_background_tile.area.right = drawn.numbers[0];
+    g_background_tile.area.bottom = drawn.numbers[1];
+    dialog->first_ctl = 0;
+    report->extra_btn = made_before;
+    init_button_listener = note_button_made;
+    ReportWin_TradeRoute2(report);
+    init_button_listener = 0;
+    write_made_close_button(report->extra_btn != made_before ? report->extra_btn : 0, dialog);
+}
+static void run_ReportWin_TradeRoute2_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute2); }
+
 /* draw_colonies_view: as DrawColoniesRegion, over the part of the map the main window shows,
  * of numbers[3] columns and numbers[4] rows. */
 extern void draw_colonies_view(void);
@@ -8770,6 +8836,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_EconReport2", run_ReportWin_EconReport2_cases },
     { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
     { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },
+    { "ReportWin_TradeRoute2", run_ReportWin_TradeRoute2_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },
     { "InfoTerrain2", run_InfoTerrain2_cases },
