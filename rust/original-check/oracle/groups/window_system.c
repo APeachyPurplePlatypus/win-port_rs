@@ -6390,7 +6390,7 @@ static struct {
 
 extern void ColonyWin_DrawTitle(void *window);
 
-static void draw_ColonyWin_DrawTitle(void)
+static ColChild *set_up_colony_title(void)
 {
     ColChild *child = set_up_titled_child();
     Colony *colony = &g_colonies[drawn.numbers[5]];
@@ -6433,11 +6433,35 @@ static void draw_ColonyWin_DrawTitle(void)
     child->msg_timer = drawn.numbers[4];
     __builtin_memcpy(drawn_window + COLONY_SCREEN_COLONY_OFFSET, &drawn.numbers[5], 2);
     g_cur_colony_idx = COLONY_REQUESTED_BEFORE_THE_TITLE;
+    return child;
+}
+static void draw_ColonyWin_DrawTitle(void)
+{
+    ColChild *child = set_up_colony_title();
+
     ColonyWin_DrawTitle((void *)drawn_window);
     drawn_result = weighted_title(child);
     second_drawn_result = g_cur_colony_idx;
 }
 static void run_ColonyWin_DrawTitle_cases(void) { run_drawn_cases(draw_ColonyWin_DrawTitle); }
+
+/* colony_window_draw_status: as ColonyWin_DrawTitle, on the game's colony window, whose
+ * storage window_refs.c gives at the colony window's size. */
+#define COLONY_SCREEN_BYTES 0xa14
+extern char colony_screen_object[] __asm__("g_colony_window");
+extern void colony_window_draw_status(void);
+static void draw_colony_window_draw_status(void)
+{
+    ColChild *child = set_up_colony_title();
+
+    run_on_a_game_window(colony_screen_object, COLONY_SCREEN_BYTES, colony_window_draw_status);
+    drawn_result = weighted_title(child);
+    second_drawn_result = g_cur_colony_idx;
+}
+static void run_colony_window_draw_status_cases(void)
+{
+    run_drawn_cases(draw_colony_window_draw_status);
+}
 
 
 /* EuropeWin_DrawTransitUnit
@@ -8526,6 +8550,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawColonies", run_DrawColonies_cases },
     { "EuropeWin_DrawTitle", run_EuropeWin_DrawTitle_cases },
     { "ColonyWin_DrawTitle", run_ColonyWin_DrawTitle_cases },
+    { "colony_window_draw_status", run_colony_window_draw_status_cases },
     { "DrawColoniesRegion", run_DrawColoniesRegion_cases },
     { "draw_colonies_view", run_draw_colonies_view_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },

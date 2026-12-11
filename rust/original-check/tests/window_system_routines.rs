@@ -114,7 +114,7 @@ use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::route::set_dest;
 use colonization_rules::screen_area::{in_rect, Rect, ScreenBox};
 use colonization_rules::screen_titles::{
-    colony_win_draw_title, europe_redraw_status, europe_win_draw_title,
+    colony_win_draw_title, colony_window_draw_status, europe_redraw_status, europe_win_draw_title,
 };
 use colonization_rules::screen_windows::{
     colony_win_close, colony_win_done, colony_win_on_okclick, colony_win_timer_proc,
@@ -13789,7 +13789,16 @@ fn set_up_titled_colony(case: &ColonyTitleCase, game: &mut Game) {
     colony[PLANNING_COUNTS_OFFSET..][..4].copy_from_slice(&given.planning_counts);
 }
 
+type ColonyTitleRoutine = fn(&mut Game, &mut NotingSystem, TitledWindow, &ColonyWindow);
+
+/// `ColonyWin_DrawTitle`, and the routine that calls it on the game's colony window.
+const COLONY_TITLE_ROUTINES: [(&str, ColonyTitleRoutine); 2] = [
+    ("ColonyWin_DrawTitle", colony_win_draw_title),
+    ("colony_window_draw_status", colony_window_draw_status),
+];
+
 fn draw_colony_title_case(
+    draw_title: ColonyTitleRoutine,
     case: &ColonyTitleCase,
     game: &mut Game,
     system: &mut NotingSystem,
@@ -13808,7 +13817,7 @@ fn draw_colony_title_case(
         ..ColonyWindow::default()
     };
     game.current.colony_requested = COLONY_REQUESTED_BEFORE_THE_TITLE;
-    colony_win_draw_title(game, system, window, &colony_window);
+    draw_title(game, system, window, &colony_window);
     let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
         sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
     });
@@ -13890,7 +13899,11 @@ fn colony_win_draw_title_matches_the_original() {
             });
         }
     }
-    assert_drawn_with_more_as_the_original("ColonyWin_DrawTitle", &cases, draw_colony_title_case);
+    for (routine, draw_title) in COLONY_TITLE_ROUTINES {
+        assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+            draw_colony_title_case(draw_title, case, game, system)
+        });
+    }
 }
 
 /// A colony the first power's computer runs, on land inside the border unless moved.
@@ -13924,7 +13937,7 @@ fn computer_colony_title_case() -> ColonyTitleCase {
 fn draw_refused_colony_title(case: &ColonyTitleCase) {
     let mut game = case.drawn.game();
     let mut system = case.drawn.system();
-    draw_colony_title_case(case, &mut game, &mut system);
+    draw_colony_title_case(colony_win_draw_title, case, &mut game, &mut system);
 }
 
 /// The original reads the last strategy's byte, before the table of states.
