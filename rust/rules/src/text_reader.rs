@@ -82,7 +82,7 @@ impl TextReader {
     }
 }
 
-const TEXT_KIND: ResourceKind = ResourceKind(*b"TEXT");
+pub(crate) const TEXT_KIND: ResourceKind = ResourceKind(*b"TEXT");
 const RESOURCE_NAME_BYTES: usize = 0x20;
 /// What [`text_open`] gives when it did not fail.
 pub const TEXT_OPENED: i16 = 0;
@@ -93,6 +93,20 @@ fn end_of_loaded_text(resource_size: u32) -> usize {
         "text_open would end a text of {resource_size} bytes past the {LOADED_TEXT_BYTES} bytes the game keeps for it"
     );
     resource_size as usize
+}
+
+/// A text's name as the system is handed it to look the text up: copied into bytes of its
+/// own, ended by a zero byte. Panics for a name too long for them, which the original
+/// copies past their end.
+pub(crate) fn name_to_look_up(name: &[u8], routine: &str) -> [u8; RESOURCE_NAME_BYTES] {
+    assert!(
+        name.len() < RESOURCE_NAME_BYTES,
+        "{routine} would copy a name of {} letters into {RESOURCE_NAME_BYTES} bytes",
+        name.len()
+    );
+    let mut name_as_looked_up = [TERMINATOR; RESOURCE_NAME_BYTES];
+    name_as_looked_up[..name.len()].copy_from_slice(name);
+    name_as_looked_up
 }
 
 /// The original's `text_open`: loads the text the game's resources hold under a name over
@@ -114,13 +128,7 @@ pub fn text_open(
     let Some(name) = name else {
         return TEXT_OPENED;
     };
-    assert!(
-        name.len() < RESOURCE_NAME_BYTES,
-        "text_open would copy a name of {} letters into {RESOURCE_NAME_BYTES} bytes",
-        name.len()
-    );
-    let mut name_as_looked_up = [TERMINATOR; RESOURCE_NAME_BYTES];
-    name_as_looked_up[..name.len()].copy_from_slice(name);
+    let mut name_as_looked_up = name_to_look_up(name, "text_open");
     let resource = resource_find_1040_a976(resources, &TEXT_KIND, &mut name_as_looked_up);
     if resource == ResourceRef::NONE {
         return TEXT_OPENED;

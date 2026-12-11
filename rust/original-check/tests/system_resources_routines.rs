@@ -17,6 +17,7 @@ use colonization_rules::system_objects::{
 };
 use colonization_rules::system_resources::*;
 use colonization_rules::text::{text_at, TextPlace, TextPool};
+use colonization_rules::text_copies::copy_text_resource;
 use colonization_rules::text_reader::{
     great, meek, text_get, text_item_get, text_open, text_search, TextReader, LOADED_TEXT_BYTES,
     READER_BUFFER_BYTES,
@@ -913,18 +914,18 @@ const STRING_LIST_BYTES: usize = 64;
 const UNTOUCHED_STRING_BYTE: u8 = 0x5a;
 const LIST_HELD_AT: FarPointer = FarPointer(0x4000);
 
-/// A list of strings among the system's resources, found under the answer. Its calls are
-/// noted and logged as the oracle's stand-ins note and log them; reading the list's bytes
-/// is neither, as the original reads them where they are held.
-struct StringListResources {
+/// A resource among the system's, found under the answer, which holding in place gives
+/// the bytes of. Its calls are noted and logged as the oracle's stand-ins note and log
+/// them; reading its bytes is neither, as the original reads them where they are held.
+struct HeldResources {
     noted: NotingResources,
     logged: LoggingResources,
-    list: [u8; STRING_LIST_BYTES],
+    held: Vec<u8>,
 }
 
-impl StringListResources {
-    fn holding(list: [u8; STRING_LIST_BYTES], found: u32) -> StringListResources {
-        StringListResources {
+impl HeldResources {
+    fn holding(held: &[u8], found: u32) -> HeldResources {
+        HeldResources {
             noted: NotingResources {
                 answer: found,
                 ..NotingResources::default()
@@ -932,14 +933,14 @@ impl StringListResources {
             logged: LoggingResources {
                 found,
                 held_at: LIST_HELD_AT.0,
-                size: STRING_LIST_BYTES as u32,
+                size: held.len() as u32,
                 text: [0; RESOURCE_TEXT_BYTES],
                 calls: Vec::new(),
                 name: Vec::new(),
                 kind: [0; 4],
                 bytes_copied: 0,
             },
-            list,
+            held: held.to_vec(),
         }
     }
 
@@ -950,13 +951,16 @@ impl StringListResources {
     }
 }
 
-impl Resources for StringListResources {
+impl Resources for HeldResources {
     fn resource(&mut self, kind: &ResourceKind, number: i16) -> ResourceRef {
         self.noted.resource(kind, number)
     }
 
-    fn named_resource(&mut self, _kind: &ResourceKind, _name: &mut [u8]) -> ResourceRef {
-        unreachable!("a list of strings is found by its number")
+    /// Matches the oracle's stand-in: logged with the kind and the name as far as its zero
+    /// byte, and noted with the kind and the name's first bytes.
+    fn named_resource(&mut self, kind: &ResourceKind, name: &mut [u8]) -> ResourceRef {
+        self.logged.named_resource(kind, name);
+        self.noted.named_resource(kind, &mut name[..NAME_BYTES])
     }
 
     fn lock_resource(&mut self, resource: ResourceRef) -> FarPointer {
@@ -973,12 +977,15 @@ impl Resources for StringListResources {
     }
 
     fn resource_size(&mut self, _resource: ResourceRef) -> u32 {
-        STRING_LIST_BYTES as u32
+        self.held.len() as u32
     }
 
     fn copy_resource_bytes(&mut self, place: FarPointer, into: &mut [u8]) {
-        assert_eq!(place, LIST_HELD_AT, "the list is read where it is held");
-        into.copy_from_slice(&self.list[..into.len()]);
+        assert_eq!(
+            place, LIST_HELD_AT,
+            "the bytes are read where they are held"
+        );
+        into.copy_from_slice(&self.held[..into.len()]);
     }
 
     fn open_resource_file(&mut self, _name: &[u8]) -> i16 {
@@ -1032,7 +1039,7 @@ fn string_lists() -> [([u8; STRING_LIST_BYTES], &'static [i16]); 4] {
 fn assert_strings_load_as_the_original(
     routine: &str,
     counted_from: i16,
-    load: fn(&mut StringListResources, &mut [u8; LOADED_STRING_BYTES], i16, i16),
+    load: fn(&mut HeldResources, &mut [u8; LOADED_STRING_BYTES], i16, i16),
 ) {
     const FOUND: [u32; 3] = [0, 0x21, 0xfedc_ba98];
     const LISTS: [i16; 3] = [0, 7, -1];
@@ -1050,7 +1057,7 @@ fn assert_strings_load_as_the_original(
                 oracle_input.extend(found.to_le_bytes());
                 oracle_input.extend(list_bytes);
 
-                let mut resources = StringListResources::holding(list_bytes, found);
+                let mut resources = HeldResources::holding(&list_bytes, found);
                 let mut string = [UNTOUCHED_STRING_BYTE; LOADED_STRING_BYTES];
                 load(&mut resources, &mut string, list, asked);
                 ported_results.extend(string);
@@ -1081,4 +1088,49 @@ fn load_string_matches_the_original() {
         load_string(&mut game, resources, list, index);
         *string = game.loaded_string;
     });
+}
+
+/// Names of no letter, one, with a space, and the 31 that fit; texts found and not; counts
+/// of nought, one, short of the text's zero byte, past it and of all the bytes; texts with
+/// a zero byte at once, later, and none, copied only as far as their bytes go.
+///
+/// Left out: names of 32 letters and more, counts past 64 and below nought, which the
+/// port refuses, as the original writes past the bytes it is given.
+#[test]
+fn copy_text_resource_matches_the_original() {
+    const NAMES: [&[u8]; 4] = [b"", b"A", b"TWO WORDS", b"ABCDEFGHIJKLMNOPQRSTUVWXYZ01234"];
+    const FOUND: [u32; 2] = [0, 0x21];
+    const COUNTS: [i16; 5] = [0, 1, 4, 9, RESOURCE_TEXT_BYTES as i16];
+    let texts: [Vec<u8>; 3] = [
+        b"\0rest".to_vec(),
+        b"hello\0world".to_vec(),
+        vec![b'#'; RESOURCE_TEXT_BYTES],
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for name in NAMES {
+        for found in FOUND {
+            for count in COUNTS {
+                for text in &texts {
+                    let mut held = text.clone();
+                    held.resize(RESOURCE_TEXT_BYTES, b'*');
+                    let mut name_bytes = name.to_vec();
+                    name_bytes.resize(LOGGED_NAME_BYTES, 0);
+                    oracle_input.extend(name_bytes);
+                    oracle_input.extend(found.to_le_bytes());
+                    oracle_input.extend(count.to_le_bytes());
+                    oracle_input.extend(&held);
+
+                    let mut resources = HeldResources::holding(&held, found);
+                    let mut into = [UNTOUCHED_STRING_BYTE; RESOURCE_TEXT_BYTES];
+                    let copied = copy_text_resource(&mut resources, name, &mut into, count);
+                    ported_results.extend(copied.to_le_bytes());
+                    ported_results.extend(into);
+                    ported_results.extend(resources.logged.log_bytes());
+                    ported_results.extend(resources.noted.noted_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original("copy_text_resource", &oracle_input, &ported_results);
 }

@@ -20,3 +20,4 @@ get_colony_name
 load_popup_labels
 load_string_resource
 load_string
+copy_text_resource
