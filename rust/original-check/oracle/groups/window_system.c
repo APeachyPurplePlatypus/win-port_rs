@@ -9533,7 +9533,8 @@ static void run_HallOfFame_cases(void) { run_fame_cases(HallOfFame); }
  *         (one byte) and the calls */
 #define WOODCUT_TEXTS                                                                        \
     FAME_INDEPENDENT_TEXTS "WOODCUT\0THE NEW WORLD\nA\n  FIRST  COLONY \nMEETING_THE "   \
-                           "NATIVES\nAB\nTHE KING DEMANDS GOLD FROM ALL\n\0"
+                           "NATIVES\nAB\nTHE KING DEMANDS GOLD FROM ALL\nB\nC\nD\nE\nF\nG\n"  \
+                           "H\nI\nJ\nK\nL\n\0"
 
 extern int woodcut_show(int index);
 
@@ -9575,6 +9576,109 @@ static void run_woodcut_show_cases(void)
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         woodcut_show(woodcut_given.index);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    serve_named_texts(0);
+    picture_width_of = 0;
+    do_task_listener = 0;
+    adopting_a_stack_super_window = 0;
+    adopted_super_window = 0;
+}
+/* woodcut
+ * As for woodcut_show, with the game's music and the notes of the woodcuts shown set from the
+ * case. The game's disc is in the drive, and the game is neither tried out nor independent.
+ * case:   the woodcut's number (16-bit), the byte of the game before the notes of the
+ *         woodcuts shown, where a woodcut numbered nought would be noted, and the notes of
+ *         the first sixteen woodcuts (three bytes), what the system answers, the game's random numbers and the tick count
+ *         the clock reports (32-bit each); whether tunes and the music of events are played, whether a change of tune was
+ *         asked for, the tracks the player counts, the tune asked for, the tune playing, the
+ *         mood and the mood before (16-bit each)
+ * answer: the byte before the notes and the notes, whether a change of tune is still asked for, the
+ *         notes of the game's disc and of another disc, the tune asked for, the tune playing,
+ *         the mood and the mood before, how many calls were made on the players of the disc
+ *         and of sounds, how many tracks were played and the last of them (16-bit each); the
+ *         game's random numbers after (32-bit), how many calls were made on the system (one
+ *         byte) and the calls */
+extern int woodcut(int index);
+extern int g_sound_event_music;
+extern int g_sound_effects;
+extern int g_music_change;
+extern int g_pending_track;
+extern int g_cur_track;
+extern int g_prev_group;
+extern char g_debug_mode;
+extern i16 disc_tracks;
+extern i16 player_calls_made;
+
+static void run_woodcut_cases(void)
+{
+    struct {
+        i16 index;
+        unsigned char shown[3];
+        u32 answer;
+        u32 random;
+        i32 ticks;
+        i16 music;
+        i16 event_music;
+        i16 change;
+        i16 tracks;
+        i16 pending;
+        i16 playing;
+        i16 mood;
+        i16 mood_before;
+    } __attribute__((packed)) woodcut_given;
+
+    adopting_a_stack_super_window = 1;
+    do_task_listener = end_the_super_window_after_the_tasks_asked;
+    picture_width_of = woodcut_picture_width;
+    serve_named_texts(WOODCUT_TEXTS);
+    while (read_exactly(&woodcut_given, sizeof woodcut_given)) {
+        adopted_super_window = 0;
+        tasks_handled = 0;
+        g_modal_win = 0;
+        g_modal_done = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = woodcut_given.answer;
+        given.desktop[2] = 640;
+        given.desktop[3] = 480;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        generator_state = woodcut_given.random;
+        ticks_to_report = woodcut_given.ticks;
+        __builtin_memcpy(g_game.woodcuts_seen - 1, woodcut_given.shown, 3);
+        g_game.game_flags = 0;
+        g_debug_mode = 0;
+        g_sound_music = woodcut_given.music;
+        g_sound_event_music = woodcut_given.event_music;
+        g_sound_effects = 0;
+        g_music_change = woodcut_given.change;
+        g_cd_is_game_disc = 1;
+        g_cd_wrong_disc = 0;
+        disc_tracks = woodcut_given.tracks;
+        g_pending_track = woodcut_given.pending;
+        g_cur_track = woodcut_given.playing;
+        g_mood = woodcut_given.mood;
+        g_next_mood = 0;
+        g_prev_group = woodcut_given.mood_before;
+        player_calls_made = 0;
+        tracks_played = 0;
+        last_track_played = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        woodcut(woodcut_given.index);
+        write_exactly(g_game.woodcuts_seen - 1, 3);
+        write_i16(g_music_change);
+        write_i16(g_cd_is_game_disc);
+        write_i16(g_cd_wrong_disc);
+        write_i16(g_pending_track);
+        write_i16(g_cur_track);
+        write_i16(g_mood);
+        write_i16(g_prev_group);
+        write_i16(player_calls_made);
+        write_i16(tracks_played);
+        write_i16(last_track_played);
         write_exactly(&generator_state, 4);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
@@ -11184,6 +11288,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PieceInit", run_piece_init_over_the_case_cases },
     { "preload_pictures", run_preload_pictures_over_the_case_cases },
     { "woodcut_show", run_woodcut_show_cases },
+    { "woodcut", run_woodcut_cases },
     { "wipe_rows", run_wipe_rows_cases },
     { "DoFizzle", run_DoFizzle_cases },
     { "ShowHallOfFame", run_ShowHallOfFame_cases },

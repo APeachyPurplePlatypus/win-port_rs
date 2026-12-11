@@ -6,7 +6,8 @@ use crate::desktop_backdrop::GAME_PALETTE_AT;
 use crate::drawing::{sprite_width_1060_60c4, Port, Sprite};
 use crate::event_table::EventTable;
 use crate::game::Game;
-use crate::host::{Drawing, Resources, WindowSystem};
+use crate::host::{CdPlayer, Drawing, Resources, SoundPlayer, TickClock, WindowSystem};
+use crate::music::{force_mood, force_music, new_mood, plays_only_event_music};
 use crate::port_making::grport_ctor;
 use crate::row_wipe::{do_fizzle, Wipe};
 use crate::screen_area::Rect;
@@ -23,6 +24,7 @@ use crate::window_system::{
     copy_all_to_screen_1060_610c, msdo_all_tasks_1060_6149, show_window_1060_612a,
     win_center_1060_60e7,
 };
+use crate::woodcut::{woodcut_get, woodcut_set};
 
 /// Where the port keeps the woodcut's window object, which the original keeps on its stack:
 /// a segment far above those of the original's own data.
@@ -109,6 +111,70 @@ impl Caption {
         *self.bytes.get(place).unwrap_or_else(|| {
             panic!("woodcut_show reads byte {place} of a caption copied into {CAPTION_BYTES}")
         })
+    }
+}
+
+/// The woodcuts, counted from nought, that bring music of their own.
+const A_NEW_WORLD: i16 = 0;
+const DISCOVERY_OF_THE_NEW_WORLD: i16 = 1;
+const BUILDING_A_COLONY: i16 = 2;
+const MEETING_THE_NATIVES: i16 = 3;
+const THE_AZTEC_EMPIRE: i16 = 4;
+const THE_INCA_NATION: i16 = 5;
+const DISCOVERY_OF_THE_PACIFIC_OCEAN: i16 = 6;
+const CARGO_FROM_THE_NEW_WORLD: i16 = 9;
+
+const NEW_WORLD_MOOD: i16 = 2;
+const MEETING_THE_NATIVES_TUNE: i16 = 0x33;
+const THE_AZTEC_EMPIRE_TUNE: i16 = 0x35;
+const THE_INCA_NATION_TUNE: i16 = 0x36;
+const DISCOVERY_OF_THE_PACIFIC_OCEAN_TUNE: i16 = 0x39;
+
+const IS_SHOWN: i16 = 1;
+
+/// The original's `woodcut`: shows the woodcut numbered `index` with its music, once in a
+/// game. A woodcut above nought that has been shown is not shown again; one of nought or
+/// below is shown every time it is asked for.
+///
+/// The original returns a number that no caller reads.
+pub fn woodcut(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + Resources + CdPlayer + SoundPlayer),
+    clock: &mut dyn TickClock,
+    controls: &Controls,
+    index: i16,
+) {
+    if index > 0 {
+        if woodcut_get(game, index) != 0 {
+            return;
+        }
+        woodcut_set(game, index, IS_SHOWN);
+    }
+    play_the_music_of_woodcut(game, host, clock, index);
+    woodcut_show(game, host, controls, index);
+}
+
+fn play_the_music_of_woodcut(
+    game: &mut Game,
+    host: &mut (impl CdPlayer + SoundPlayer),
+    clock: &mut dyn TickClock,
+    index: i16,
+) {
+    match index {
+        A_NEW_WORLD | DISCOVERY_OF_THE_NEW_WORLD => {
+            if plays_only_event_music(game) {
+                force_mood(game, host, clock, NEW_WORLD_MOOD);
+            }
+        }
+        BUILDING_A_COLONY => new_mood(game, host, clock, NEW_WORLD_MOOD),
+        MEETING_THE_NATIVES => force_music(game, host, clock, MEETING_THE_NATIVES_TUNE),
+        THE_AZTEC_EMPIRE => force_music(game, host, clock, THE_AZTEC_EMPIRE_TUNE),
+        THE_INCA_NATION => force_music(game, host, clock, THE_INCA_NATION_TUNE),
+        DISCOVERY_OF_THE_PACIFIC_OCEAN => {
+            force_music(game, host, clock, DISCOVERY_OF_THE_PACIFIC_OCEAN_TUNE)
+        }
+        CARGO_FROM_THE_NEW_WORLD => force_mood(game, host, clock, NEW_WORLD_MOOD),
+        _ => {}
     }
 }
 
