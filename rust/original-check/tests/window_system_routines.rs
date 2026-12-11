@@ -1324,8 +1324,6 @@ fn end_game_window(
     nothing()
 }
 
-type ChildWindowEnding = fn(&mut NotingSystem, &mut Controls, &mut ChildWindowParts, FarPointer);
-
 /// Lets go of a child window whose game window the objects hold, and whose button that makes
 /// it small has the first number given as its handle, is in the window when the second
 /// number given is not nought, and has the third number given as its id.
@@ -1333,7 +1331,7 @@ fn end_child_window(
     system: &mut NotingSystem,
     objects: &mut Objects,
     given: &Given,
-    end: ChildWindowEnding,
+    end: impl FnOnce(&mut NotingSystem, &mut Controls, &mut ChildWindowParts, FarPointer),
 ) -> Outcome {
     let button_address = FarPointer(MINIMIZE_BUTTON_ADDRESS);
     let mut window = ChildWindowParts {
@@ -9406,7 +9404,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 270] = [
+const THUNKS: [(&str, Thunk); 273] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -9763,6 +9761,35 @@ const THUNKS: [(&str, Thunk); 270] = [
     ("ColChild_dtor_1048_eb4a", |system, objects, given| {
         end_child_window(system, objects, given, |s, c, w, a| {
             col_child_dtor_1048_eb4a(s, c, w, a)
+        })
+    }),
+    ("StatWin_dtor", |system, objects, given| {
+        end_child_window(system, objects, given, |s, c, child, a| {
+            let mut window = StatWindowParts {
+                child: *child,
+                picture: Port {
+                    window: WindowRef(STAT_PICTURE_SURFACE),
+                    ..Port::default()
+                },
+            };
+            stat_win_dtor(s, c, &mut window, a);
+            *child = window.child;
+        })
+    }),
+    ("MapWin_dtor", |system, objects, given| {
+        end_child_window(system, objects, given, |s, c, w, a| {
+            map_win_dtor(s, c, w, a)
+        })
+    }),
+    ("MiniWin_dtor", |system, objects, given| {
+        let menu = objects.menu;
+        end_child_window(system, objects, given, |s, c, child, a| {
+            let mut window = MiniWindowObject {
+                child: *child,
+                menu,
+            };
+            mini_win_dtor(s, c, &mut window, a);
+            *child = window.child;
         })
     }),
     ("SuperWin_dtor", |system, objects, given| {
@@ -14547,50 +14574,107 @@ fn each_maker_of_a_game_window_object_matches_the_original() {
     }
 }
 
+/// A child window object every byte of which is `byte`, and its button that makes it small.
+fn child_window_of_all_bytes(byte: u8) -> (ChildWindowParts, Control) {
+    let long = u32::from_le_bytes([byte; 4]);
+    let window = ChildWindowParts {
+        window: game_window_of_all_bytes(byte),
+        frame: ChildWindow::default(),
+        message: OwnMessage {
+            is_active: true,
+            kind: byte,
+            ..OwnMessage::BLANK
+        },
+        minimize_button: ImageButton {
+            on_click: Handler(long),
+            on_right_click: Handler(long),
+            released_face: filled_port(byte),
+            pressed_face: filled_port(byte),
+            colors: FarPointer(long),
+            remakes_faces: true,
+        },
+    };
+    (window, filled_control(byte))
+}
+
+/// A child window object's parts as the oracle writes them, where every byte of the
+/// object was `byte` before it was made.
+fn child_window_bytes(window: &ChildWindowParts, minimize_control: &Control, byte: u8) -> Vec<u8> {
+    let mut bytes = game_window_bytes(&window.window);
+    bytes.push(u8::from(window.message.is_active));
+    bytes.push(window.message.kind);
+    bytes.extend(image_button_bytes(
+        minimize_control,
+        &window.minimize_button,
+        byte,
+    ));
+    bytes
+}
+
+const OTHER_CHILD_WINDOW_BYTES_CHANGED: i16 = 0;
+
 /// Every byte of the object the same before, as for a game window object.
 #[test]
 fn each_copy_of_col_child_ctor_matches_the_original() {
-    const OTHER_BYTES_CHANGED: i16 = 0;
-    let makers: [(&str, MakeChildWindow); 2] = [
+    let makers: [(&str, MakeChildWindow); 3] = [
         ("ColChild_ctor_1008_e67b", col_child_ctor_1008_e67b),
         ("ColChild_ctor_1048_e93b", col_child_ctor_1048_e93b),
+        ("MapWin_ctor", map_win_ctor),
     ];
     for (routine, make) in makers {
         let mut oracle_input = Vec::new();
         let mut ported_results = Vec::new();
         for byte in BYTES_BEFORE_MAKING {
             oracle_input.push(byte);
-            let mut minimize_control = filled_control(byte);
-            let mut window = ChildWindowParts {
-                window: game_window_of_all_bytes(byte),
-                frame: ChildWindow::default(),
-                message: OwnMessage {
-                    is_active: true,
-                    kind: byte,
-                    ..OwnMessage::BLANK
-                },
-                minimize_button: ImageButton {
-                    on_click: Handler(u32::from_le_bytes([byte; 4])),
-                    on_right_click: Handler(u32::from_le_bytes([byte; 4])),
-                    released_face: filled_port(byte),
-                    pressed_face: filled_port(byte),
-                    colors: FarPointer(u32::from_le_bytes([byte; 4])),
-                    remakes_faces: true,
-                },
-            };
+            let (mut window, mut minimize_control) = child_window_of_all_bytes(byte);
             make(&mut window, &mut minimize_control);
-            ported_results.extend(game_window_bytes(&window.window));
-            ported_results.push(u8::from(window.message.is_active));
-            ported_results.push(window.message.kind);
-            ported_results.extend(image_button_bytes(
-                &minimize_control,
-                &window.minimize_button,
-                byte,
-            ));
-            ported_results.extend(OTHER_BYTES_CHANGED.to_le_bytes());
+            ported_results.extend(child_window_bytes(&window, &minimize_control, byte));
+            ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
         }
         assert_matches_original(routine, &oracle_input, &ported_results);
     }
+}
+
+/// Every byte of the object the same before, as for a child window object.
+#[test]
+fn stat_win_ctor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (child, mut minimize_control) = child_window_of_all_bytes(byte);
+        let mut window = StatWindowParts {
+            child,
+            picture: filled_port(byte),
+        };
+        stat_win_ctor(&mut window, &mut minimize_control);
+        ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));
+        ported_results.extend(port_bytes(&window.picture));
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("StatWin_ctor", &oracle_input, &ported_results);
+}
+
+/// Every byte of the object the same before, as for a child window object.
+#[test]
+fn mini_win_ctor_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (child, mut minimize_control) = child_window_of_all_bytes(byte);
+        let mut window = MiniWindowObject {
+            child,
+            menu: Menu {
+                handle: i16::from_le_bytes([byte; 2]),
+            },
+        };
+        mini_win_ctor(&mut window, &mut minimize_control);
+        ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));
+        ported_results.extend(window.menu.handle.to_le_bytes());
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    }
+    assert_matches_original("MiniWin_ctor", &oracle_input, &ported_results);
 }
 
 /// Every byte of the object the same before, as for a game window object.
@@ -14735,6 +14819,8 @@ fn control_endings(chains: &[Vec<usize>]) -> Vec<ControlEndingCase> {
 /// Matches `oracle/groups/window_system.c`: the surfaces of an image button's pictures.
 const RELEASED_PICTURE_SURFACE: u32 = 0x0b0b_0001;
 const PRESSED_PICTURE_SURFACE: u32 = 0x0b0b_0002;
+/// Matches `oracle/groups/window_system.c`: the surface of the information panel's picture.
+const STAT_PICTURE_SURFACE: u32 = 0x0b0b_0003;
 
 /// An image button whose pictures show which is let go of when.
 fn image_button_to_end() -> ImageButton {

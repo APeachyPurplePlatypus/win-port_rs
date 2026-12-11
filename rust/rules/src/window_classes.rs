@@ -6,17 +6,20 @@ use crate::control::{Control, ImageButton};
 use crate::control_chain::Controls;
 use crate::control_making::simage_button_ctor_1008_e6e9;
 use crate::control_release::simage_button_dtor_1008_e8ee;
+use crate::drawing::Port;
 use crate::event_table::EventTable;
 use crate::far_pointer::FarPointer;
 use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
+use crate::port_making::grport_ctor;
+use crate::system_objects::{menu_class_ctor, menu_class_dtor};
 use crate::window_making::{game_win_ctor_1008_d8ee, game_win_dtor_1008_d965, GameWindowParts};
 use crate::window_making_copies::{
     event_win_ctor_1020_af50, event_win_ctor_1038_8a1d, event_win_ctor_1060_6a56,
     event_win_dtor_1050_9013, game_win_ctor_1020_aa4a, game_win_ctor_1038_89a6,
     game_win_ctor_1060_69df, game_win_dtor_1050_8044,
 };
-use crate::window_object::ChildWindow;
+use crate::window_object::{ChildWindow, Menu};
 use crate::window_ref::{EventWindow, Screen};
 
 /// The original's `DebugWin_ctor`: a window object for the debugging window, which has
@@ -143,4 +146,70 @@ pub fn col_child_dtor_1048_eb4a(
     minimize_control: FarPointer,
 ) {
     col_child_dtor_1008_e972(host, controls, window, minimize_control);
+}
+
+/// The parts of the information panel's window object: a child window's and the picture of
+/// its frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatWindowParts {
+    pub child: ChildWindowParts,
+    pub picture: Port,
+}
+
+/// The original's `StatWin_ctor`: a child window object for the information panel, with a
+/// picture of no size.
+pub fn stat_win_ctor(window: &mut StatWindowParts, minimize_control: &mut Control) {
+    col_child_ctor_1008_e67b(&mut window.child, minimize_control);
+    grport_ctor(&mut window.picture);
+}
+
+/// The original's `StatWin_dtor`: lets go of the picture, then of the child window.
+pub fn stat_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut StatWindowParts,
+    minimize_control: FarPointer,
+) {
+    host.dispose_port(&mut window.picture);
+    col_child_dtor_1008_e972(host, controls, &mut window.child, minimize_control);
+}
+
+/// The original's `MapWin_ctor`: a child window object for the map, which makes nothing
+/// besides a child window's parts.
+pub fn map_win_ctor(window: &mut ChildWindowParts, minimize_control: &mut Control) {
+    col_child_ctor_1008_e67b(window, minimize_control);
+}
+
+/// The original's `MapWin_dtor`: lets go of the map's child window object.
+pub fn map_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut ChildWindowParts,
+    minimize_control: FarPointer,
+) {
+    col_child_dtor_1008_e972(host, controls, window, minimize_control);
+}
+
+/// The parts of the small map's window object: a child window's and its menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MiniWindowObject {
+    pub child: ChildWindowParts,
+    pub menu: Menu,
+}
+
+/// The original's `MiniWin_ctor`: a child window object for the small map, holding no menu.
+pub fn mini_win_ctor(window: &mut MiniWindowObject, minimize_control: &mut Control) {
+    col_child_ctor_1008_e67b(&mut window.child, minimize_control);
+    menu_class_ctor(&mut window.menu);
+}
+
+/// The original's `MiniWin_dtor`: lets go of the menu, then of the child window.
+pub fn mini_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut MiniWindowObject,
+    minimize_control: FarPointer,
+) {
+    menu_class_dtor(host, &window.menu);
+    col_child_dtor_1008_e972(host, controls, &mut window.child, minimize_control);
 }
