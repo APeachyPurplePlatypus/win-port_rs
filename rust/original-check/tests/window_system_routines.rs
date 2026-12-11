@@ -14389,6 +14389,10 @@ fn blank_opening() -> Opening {
     Opening {
         window: Port::default(),
         scene: Port::default(),
+        screen: Screen::default(),
+        behind_ship: Port::default(),
+        behind_ship_area: Rect::default(),
+        ship_area: Rect::default(),
         monster_events: Vec::new(),
         scroll: 0,
         monster_slots: [MonsterSlot::default(); MONSTER_SLOT_COUNT],
@@ -20667,4 +20671,85 @@ fn colony_win_load_colony_matches_the_original() {
         }
     }
     assert_matches_original("ColonyWin_LoadColony", &oracle_input, &ported_results);
+}
+
+/// Each scroll of the title band, in every state of the opening from its making to past its
+/// last scene, on two windows.
+///
+/// Left out: scrolls below -0x7000, as for Opening_RefreshUpdatePort.
+#[test]
+fn opening_do_pan_matches_the_original() {
+    let cases: Vec<DrawnCase> = REFRESH_SCROLLS
+        .iter()
+        .flat_map(|scroll| OPENING_STATES.map(|state| (*scroll, state)))
+        .enumerate()
+        .map(|(number, (scroll, state))| DrawnCase {
+            numbers: [scroll, state, 0, 0, 0, 0],
+            ..drawn_windows()[number % 2]
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("Opening_DoPan", &cases, |case, _, system| {
+        let mut opening = Opening {
+            screen: Screen {
+                window: WindowRef(case.window),
+                ..Screen::default()
+            },
+            scene: Port {
+                window: WindowRef(case.surface),
+                ..Port::default()
+            },
+            scroll: case.numbers[0],
+            state: case.numbers[1],
+            ..blank_opening()
+        };
+        opening_do_pan(&mut opening, system);
+        ([opening.scroll, 0], Vec::new())
+    });
+}
+
+/// Areas of what is behind the ship and of the ship on the scene, at and away from the
+/// origin, empty and turned inside out, on two windows.
+#[test]
+fn opening_un_do_ship_matches_the_original() {
+    const AREAS: [[i16; 4]; 4] = [
+        [0, 0, 0x30, 0x20],
+        [0x1e0, 0x9f, 0x214, 0xc3],
+        [5, 5, 5, 5],
+        [-0x10, 0x7fff, -0x7fff, 3],
+    ];
+    let mut cases = Vec::new();
+    for (number, behind) in AREAS.into_iter().enumerate() {
+        for ship in AREAS {
+            let mut more = [0; 10];
+            more[..4].copy_from_slice(&behind);
+            more[4..8].copy_from_slice(&ship);
+            cases.push(DrawnCase {
+                more,
+                ..drawn_windows()[number % 2]
+            });
+        }
+    }
+    assert_drawn_with_more_as_the_original("Opening_UnDoShip", &cases, |case, _, system| {
+        let area = |edges: &[i16]| Rect {
+            left: edges[0],
+            top: edges[1],
+            right: edges[2],
+            bottom: edges[3],
+        };
+        let opening = Opening {
+            scene: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            behind_ship: Port {
+                window: WindowRef(case.surface),
+                ..Port::default()
+            },
+            behind_ship_area: area(&case.more[..4]),
+            ship_area: area(&case.more[4..8]),
+            ..blank_opening()
+        };
+        opening_un_do_ship(&opening, system);
+        ([0, 0], Vec::new())
+    });
 }

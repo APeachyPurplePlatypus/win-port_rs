@@ -6,6 +6,7 @@ use crate::host::{CdPlayer, Drawing, SoundPlayer};
 use crate::opening_monsters::{MonsterEvent, MonsterSlot};
 use crate::screen_area::Rect;
 use crate::sound::sound_play;
+use crate::window_ref::Screen;
 
 pub const MONSTER_SLOT_COUNT: usize = 7;
 pub const TIMED_MONSTER_FRAMES: usize = 8;
@@ -23,6 +24,14 @@ pub struct Opening {
     pub window: Port,
     /// The port the scene is drawn on.
     pub scene: Port,
+    /// The window's screen part, onto which the scene is copied while it pans.
+    pub screen: Screen,
+    /// What the ship last covered on the scene, kept to be put back.
+    pub behind_ship: Port,
+    /// The area of `behind_ship` that holds what the ship covered.
+    pub behind_ship_area: Rect,
+    /// The area of the scene the ship covered.
+    pub ship_area: Rect,
     /// The events as the game's resource lists them, the last with a time of
     /// [`END_OF_EVENTS`](crate::opening_monsters::END_OF_EVENTS).
     pub monster_events: Vec<MonsterEvent>,
@@ -51,6 +60,8 @@ pub struct Opening {
 
 /// The opening's state while its window is still being made.
 pub const NOT_STARTED: i16 = -1;
+/// The opening's state once the title screen is put together, after the ship's voyage.
+pub const TITLE_SCREEN_SCENE: i16 = 3;
 /// The opening's state once the ship has arrived.
 pub const LAST_SCENE: i16 = 4;
 const SET: i8 = 1;
@@ -75,6 +86,8 @@ const LOWER_BAND: Rect = Rect {
     bottom: LOWER_BAND_BOTTOM,
 };
 const OPENING_TUNE: u16 = 0x25;
+/// How far the scene scrolls each time it pans.
+const PAN_STEP: i16 = 2;
 
 /// How far the scene is still to scroll before the title band is in view.
 fn scroll_left(opening: &Opening) -> i16 {
@@ -83,6 +96,40 @@ fn scroll_left(opening: &Opening) -> i16 {
     } else {
         0
     }
+}
+
+/// The title band of the scene, `shift` across.
+fn title_band_scrolled_by(shift: i16) -> Rect {
+    Rect {
+        left: shift,
+        right: shift.wrapping_add(BANDS_WIDTH),
+        ..TITLE_BAND
+    }
+}
+
+/// The original's `Opening_DoPan`: until the title screen is put together, copies the
+/// title band, as far as it has scrolled, onto the window; then scrolls the scene on.
+pub fn opening_do_pan(opening: &mut Opening, host: &mut impl Drawing) {
+    if opening.state < TITLE_SCREEN_SCENE {
+        let title_band_scrolled = title_band_scrolled_by(scroll_left(opening));
+        host.copy_to_screen(
+            &opening.scene,
+            &opening.screen,
+            &title_band_scrolled,
+            &TITLE_BAND,
+        );
+    }
+    opening.scroll = opening.scroll.wrapping_add(PAN_STEP);
+}
+
+/// The original's `Opening_UnDoShip`: puts back on the scene what the ship last covered.
+pub fn opening_un_do_ship(opening: &Opening, host: &mut impl Drawing) {
+    host.copy_to_port(
+        &opening.behind_ship,
+        &opening.scene,
+        &opening.behind_ship_area,
+        &opening.ship_area,
+    );
 }
 
 /// The original's `Opening_RefreshUpdatePort`: copies the title band, as far as it has
@@ -94,15 +141,10 @@ pub fn opening_refresh_update_port(
     host: &mut (impl Drawing + CdPlayer + SoundPlayer),
 ) {
     let shift = scroll_left(opening);
-    let title_band_scrolled = Rect {
-        left: shift,
-        right: shift.wrapping_add(BANDS_WIDTH),
-        ..TITLE_BAND
-    };
     host.copy_to_port(
         &opening.scene,
         &opening.window,
-        &title_band_scrolled,
+        &title_band_scrolled_by(shift),
         &TITLE_BAND,
     );
     host.copy_to_port(&opening.scene, &opening.window, &LOWER_BAND, &LOWER_BAND);
