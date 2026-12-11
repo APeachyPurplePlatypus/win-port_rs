@@ -147,6 +147,8 @@ enum system_call {
     RELEASE_IMAGE_BUTTON,
     INIT_BUTTON,
     INIT_SPRITE,
+    DISABLE_PARENT,
+    ENABLE_PARENT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -245,11 +247,20 @@ __attribute__((weak)) void MSShowWindow(MSWin *window) { note_call(SHOW_WINDOW, 
 __attribute__((weak)) void MSHideWindow(MSWin *window) { note_call(HIDE_WINDOW, window); }
 __attribute__((weak)) void MSSetFocus(MSWin *window) { note_call(SET_FOCUS, window); }
 
+/* A runner may watch each task handled, to do what a handler would. */
+static void (*do_task_listener)(struct noted_call *note);
+
 __attribute__((weak)) int MSDoTask(void)
 {
-    note_call(DO_TASK, 0);
+    struct noted_call *note = note_call(DO_TASK, 0);
+
+    if (do_task_listener)
+        do_task_listener(note);
     return (i16)given.system_answer;
 }
+
+__attribute__((weak)) void disable_parent(MSWin *window) { note_call(DISABLE_PARENT, window); }
+__attribute__((weak)) void enable_parent(MSWin *window) { note_call(ENABLE_PARENT, window); }
 
 __attribute__((weak)) void MSWaitTicks(int ticks)
 {
@@ -6872,6 +6883,73 @@ WINDOW_RUNNER(MSShowWindow_of_1010_29c1)
 WINDOW_RUNNER(MSShowWindow_of_1050_8ff2)
 WINDOW_RUNNER(MSShowWindow_of_1060_8623)
 WINDOW_RUNNER(dialog_dispose_window_1050_906a)
+
+/* EventWin_Modal
+ * case:   as for a system case, the window object's being the window whose loop runs; the
+ *         system's answer is how many tasks are handled before a handler ends the loop.
+ * answer: as for a system case, the pair being whether the window's loop still runs and
+ *         whether the game has a modal window afterwards; each task noted with the game's
+ *         modal window, WINDOW_OBJECT_MARK for the window object.
+ * The handler ends both the window's loop and the game's modal wait, so that one handler
+ * serves every modal loop. */
+#define WINDOW_OBJECT_MARK 0x57494e00
+
+static int tasks_handled;
+static EventWin *window_of_the_loop;
+
+static void end_modal_after_the_tasks_asked(struct noted_call *note)
+{
+    note->long_number = g_modal_win == (EventWin *)&window_object ? WINDOW_OBJECT_MARK
+                                                                   : (far_ref)g_modal_win;
+    if (++tasks_handled != (int)given.system_answer)
+        return;
+    EventWin_EndModal(window_of_the_loop);
+    g_modal_done = 1;
+}
+
+static void run_EventWin_Modal_cases(void)
+{
+    do_task_listener = end_modal_after_the_tasks_asked;
+    window_of_the_loop = (EventWin *)&window_object;
+    while (read_system_case()) {
+        tasks_handled = 0;
+        EventWin_Modal((EventWin *)&window_object);
+        write_system_answer_with_pair(0, ((EventWin *)&window_object)->running, g_modal_win != 0);
+    }
+    do_task_listener = 0;
+}
+
+/* SuperWin_Execute
+ * case:   as for a focus case, then how many tasks are handled before a handler ends the
+ *         game's modal wait (one byte). The window's drawing port draws on
+ *         SUPER_WINDOW_SURFACE over SUPER_WINDOW_BOUNDS.
+ * answer: as for a system case, the pair being whether the window's own loop still runs and
+ *         whether the game's modal wait is done afterwards. */
+#define SUPER_WINDOW_SURFACE 0x53555000
+
+static const RECT super_window_bounds = { 0, 0, 640, 480 };
+
+static void run_SuperWin_Execute_cases(void)
+{
+    unsigned char tasks;
+    EventWin *events = (EventWin *)game_window.dialog;
+
+    do_task_listener = end_modal_after_the_tasks_asked;
+    window_of_the_loop = events;
+    while (read_focus_case() && read_exactly(&tasks, 1)) {
+        __builtin_memset(&game_window, 0, sizeof game_window);
+        ((GRPort *)game_window.port)->win = (void *)SUPER_WINDOW_SURFACE;
+        ((GRPort *)game_window.port)->bounds = super_window_bounds;
+        *(DialogWin *)game_window.dialog = window_object;
+        given.system_answer = tasks;
+        tasks_handled = 0;
+        g_modal_done = 0;
+        SuperWin_Execute((SuperWin *)&game_window);
+        window_object = *(DialogWin *)game_window.dialog;
+        write_system_answer_with_pair(0, events->running, g_modal_done);
+    }
+    do_task_listener = 0;
+}
 WINDOW_RUNNER(win_center_1008_dacd)
 WINDOW_RUNNER(win_center_1010_299c)
 WINDOW_RUNNER(win_center_1020_abcb)
@@ -8207,6 +8285,109 @@ static void run_Popup_set_font_cases(void)
 }
 FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
 
+/* Popup_clear
+ * case:   the popup font's handle and height (16-bit each); the line height the system
+ *         answers (32-bit); the popup text, highlight, third and fourth colours (one byte
+ *         each)
+ * answer: every field the routine sets, as 16-bit numbers in the order below, a pointer as
+ *         whether it is set; then the fields it leaves, the row height it sizes for the
+ *         font, and how many calls on the system were made (one byte). The popup starts
+ *         with every byte POPUP_BEFORE_CLEARING, so that every pointer is set.
+ * Left out: the pointers to the destination port, the check boxes, the buttons and the
+ *         list box, and the fields at 0x98, 0x9c and 0x35c, which no routine reads. */
+#define POPUP_BEFORE_CLEARING 0x5a
+
+struct popup_clear_case {
+    i16 font_handle;
+    i16 font_height;
+    far_ref line_height;
+    unsigned char colours[4];
+} __attribute__((packed));
+
+static void write_set(const void *pointer) { write_i16(pointer != 0); }
+
+static void run_Popup_clear_cases(void)
+{
+    struct popup_clear_case clearing;
+
+    while (read_exactly(&clearing, sizeof clearing)) {
+        __builtin_memset(&popup, POPUP_BEFORE_CLEARING, sizeof popup);
+        font.hfont = clearing.font_handle;
+        font.height = clearing.font_height;
+        g_popup_font = &font;
+        given.system_answer = clearing.line_height;
+        g_popup_text_color = clearing.colours[0];
+        g_popup_hilite_color = clearing.colours[1];
+        g_popup_m2 = clearing.colours[2];
+        g_popup_m3 = clearing.colours[3];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        Popup_clear(&popup);
+        write_set(popup.win);
+        write_i16(popup.framed);
+        write_i16(popup.font == &font);
+        write_i16(popup.n_lines);
+        write_i16(popup.n_edits);
+        write_i16(popup.n_items);
+        write_i16(popup.n_sprites);
+        write_i16(popup.n_buttons);
+        write_i16(popup.n_extra);
+        write_i16(popup.flags);
+        write_i16(popup.pos_x);
+        write_i16(popup.pos_y);
+        write_i16(popup.org_x);
+        write_i16(popup.org_y);
+        write_i16(popup.box_w);
+        write_i16(popup.box_h);
+        write_i16(popup.win_x);
+        write_i16(popup.win_y);
+        write_i16(popup.win_w);
+        write_i16(popup.win_h);
+        write_i16(popup.box_x);
+        write_i16(popup.box_y);
+        write_i16(popup.req_x);
+        write_i16(popup.req_y);
+        write_i16(popup.min_height);
+        write_i16(popup.label_w);
+        write_i16(popup.text_color);
+        write_i16(popup.hilite_color);
+        write_i16(popup.f94);
+        write_i16(popup.item_w);
+        write_i16(popup.width);
+        write_i16(popup.sprite_w);
+        write_i16(popup.edit_w);
+        write_set(popup.sel_item);
+        write_set(popup.first_sprite);
+        write_set(popup.items);
+        write_set(popup.last_item);
+        write_set(popup.lines);
+        write_set(popup.sprites);
+        write_set(popup.edit_items);
+        write_i16(popup.pad_y);
+        write_i16(popup.pad_x);
+        write_i16(popup.gap_y);
+        write_i16(popup.gap_x);
+        write_i16(popup.item_margin);
+        write_i16(popup.cols);
+        write_set(popup.title);
+        write_set(popup.radios);
+        write_set(popup.edit_boxes);
+        write_set(popup.regions);
+        write_set((void *)popup.draw_sprite);
+        write_set((void *)popup.on_click);
+        write_i16(popup.result);
+        write_i16(popup.extra_button);
+        write_set(popup.cur_sprite);
+        write_i16(popup.list_w);
+        write_i16(popup.list_h);
+        write_i16(popup.list_rows);
+        write_i16(popup.text_x);
+        write_i16(popup.text_y);
+        write_i16(popup.row_h);
+        write_exactly(&calls_made, 1);
+    }
+}
+
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
  *         for (16-bit each); what the system answers (32-bit): the low half is a font made,
@@ -8436,6 +8617,8 @@ const struct oracle_runner window_system_runners[] = {
     { "MSShowWindow_of_1050_8ff2", run_MSShowWindow_of_1050_8ff2_cases },
     { "MSShowWindow_of_1060_8623", run_MSShowWindow_of_1060_8623_cases },
     { "dialog_dispose_window_1050_906a", run_dialog_dispose_window_1050_906a_cases },
+    { "EventWin_Modal", run_EventWin_Modal_cases },
+    { "SuperWin_Execute", run_SuperWin_Execute_cases },
     { "win_center_1008_dacd", run_win_center_1008_dacd_cases },
     { "win_center_1010_299c", run_win_center_1010_299c_cases },
     { "win_center_1020_abcb", run_win_center_1020_abcb_cases },
@@ -8815,6 +8998,7 @@ const struct oracle_runner window_system_runners[] = {
     { "eventwin_set_menu", run_eventwin_set_menu_cases },
     { "Popup_item_y_size", run_Popup_item_y_size_cases },
     { "Popup_set_font", run_Popup_set_font_cases },
+    { "Popup_clear", run_Popup_clear_cases },
     { "ColonyWin_build_list_add", run_ColonyWin_build_list_add_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },

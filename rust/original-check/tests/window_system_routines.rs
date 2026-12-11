@@ -27,6 +27,7 @@ use colonization_rules::control_chain::{
     controls_invalidate, dialog_win_set_default_control_focus, Controls,
 };
 use colonization_rules::control_copies::*;
+use colonization_rules::control_look::ControlLook;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::desktop_backdrop::close_backdrop;
@@ -79,6 +80,7 @@ use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::nation::NationControl;
 use colonization_rules::opening::*;
 use colonization_rules::opening_monsters::*;
@@ -99,6 +101,7 @@ use colonization_rules::popup::{
     PouredLines, ANSWERED_FLAG, BUTTON_SLOTS, POURED_LINE_SLOTS,
 };
 use colonization_rules::popup_background::popup_fill_area;
+use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
 use colonization_rules::popup_king::draw_kingo;
 use colonization_rules::popup_lists::{
@@ -129,6 +132,7 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
+use colonization_rules::super_window::super_win_execute;
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::text::TextPool;
@@ -157,7 +161,8 @@ use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
 };
 use colonization_rules::window_ref::{
-    ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
+    event_win_end_modal, ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT,
+    REPORT_WINDOW_DIALOG,
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
@@ -304,6 +309,8 @@ enum SystemCall {
     ReleaseImageButton,
     InitButton,
     InitSprite,
+    DisableParent,
+    EnableParent,
 }
 
 /// One call on the system, as the oracle's stand-ins note it.
@@ -515,6 +522,31 @@ impl WindowSystem for NotingSystem {
     fn do_task(&mut self) -> i16 {
         self.note(SystemCall::DoTask, WindowRef::NONE);
         self.answer as i16
+    }
+
+    /// Matches the oracle's runners of modal loops: each task is noted with the game's
+    /// modal window, and once as many tasks as the answer says have been handled, a handler
+    /// ends both the window's loop and the game's modal wait.
+    fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16 {
+        self.note(SystemCall::DoTask, WindowRef::NONE).long_number = game.modal_window.0;
+        let tasks_handled = self
+            .calls
+            .iter()
+            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
+            .count();
+        if tasks_handled == self.answer as usize {
+            event_win_end_modal(game, window.events());
+            game.is_modal_done = true;
+        }
+        self.answer as i16
+    }
+
+    fn disable_parent(&mut self, window: WindowRef) {
+        self.note(SystemCall::DisableParent, window);
+    }
+
+    fn enable_parent(&mut self, window: WindowRef) {
+        self.note(SystemCall::EnableParent, window);
     }
 
     fn flush_input(&mut self) {
@@ -11315,6 +11347,301 @@ fn popup_set_font_matches_the_original() {
         }
     };
     assert_thunk_matches_answering("Popup_set_font", thunk, &LINE_HEIGHTS);
+}
+
+/// Matches `oracle/groups/window_system.c`: what the game's modal window is noted as while
+/// it is the window object.
+const WINDOW_OBJECT_MARK: u32 = 0x5749_4e00;
+
+/// The window object of a system case, as a window whose modal loop runs.
+struct ModalObject {
+    screen: Screen,
+    events: EventWindow,
+}
+
+impl ModalWindow for ModalObject {
+    fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    fn events(&mut self) -> &mut EventWindow {
+        &mut self.events
+    }
+}
+
+/// Each window, with loops ended after one task, two and five.
+#[test]
+fn event_win_modal_matches_the_original() {
+    const TASKS_BEFORE_THE_END: [u32; 3] = [1, 2, 5];
+    let thunk: Thunk = |system, objects, _| {
+        let mut game = Game::blank();
+        let mut window = ModalObject {
+            screen: objects.screen,
+            events: EventWindow::default(),
+        };
+        event_win_modal(
+            &mut game,
+            system,
+            &mut window,
+            WindowRef(WINDOW_OBJECT_MARK),
+        );
+        let has_modal_window = game.modal_window != WindowRef::NONE;
+        pair((window.events.running, i16::from(has_modal_window)))
+    };
+    assert_thunk_matches_answering("EventWin_Modal", thunk, &TASKS_BEFORE_THE_END);
+}
+
+/// Matches `oracle/groups/window_system.c`: where the super window's drawing port draws.
+const SUPER_WINDOW_SURFACE: u32 = 0x5355_5000;
+const SUPER_WINDOW_BOUNDS: Rect = Rect {
+    left: 0,
+    top: 0,
+    right: 640,
+    bottom: 480,
+};
+
+/// Every chained window, with the wait ended after one task, two and five.
+#[test]
+fn super_win_execute_matches_the_original() {
+    const TASKS_BEFORE_THE_END: [u8; 3] = [1, 2, 5];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, chained) in every_chained_window().into_iter().enumerate() {
+        let tasks = cycled(&TASKS_BEFORE_THE_END, variant);
+        oracle_input.extend(&chained.case_bytes);
+        oracle_input.push(tasks);
+
+        let mut game = Game::blank();
+        let mut system = quiet_system();
+        system.answer = u32::from(tasks);
+        let mut window = SuperWindowParts {
+            window: GameWindowParts {
+                port: Port {
+                    window: WindowRef(SUPER_WINDOW_SURFACE),
+                    bounds: SUPER_WINDOW_BOUNDS,
+                    ..Port::default()
+                },
+                screen: chained.screen,
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+                dialog: chained.dialog,
+                game: GameWindow::default(),
+            },
+            backdrop_screen: Screen::default(),
+            backdrop_table: EventTable::EMPTY,
+            backdrop_events: EventWindow::NOT_RUNNING,
+        };
+        super_win_execute(&mut game, &mut system, &chained.controls, &mut window);
+        let mut answer = system_answer_of(&chained.screen, &system);
+        answer[4..6].copy_from_slice(&window.window.events.running.to_le_bytes());
+        answer[6..8].copy_from_slice(&i16::from(game.is_modal_done).to_le_bytes());
+        ported_results.extend(answer);
+    }
+    assert_matches_original("SuperWin_Execute", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: every byte of the popup before it is cleared.
+const POPUP_BEFORE_CLEARING: i16 = 0x5a5a;
+
+/// A popup with every number the runner's bytes make and every pointer set.
+fn popup_before_clearing() -> Popup {
+    const PLACE: Option<usize> = Some(0x5a5a_5a5a);
+    const NUMBER: i16 = POPUP_BEFORE_CLEARING;
+    const ROUTINE: Handler = Handler(0x5a5a_5a5a);
+    Popup {
+        min_height: NUMBER,
+        line_count: NUMBER,
+        edit_count: NUMBER,
+        item_count: NUMBER,
+        extra_button_count: NUMBER,
+        button_count: NUMBER,
+        extra_button_chosen: NUMBER,
+        radios: Some(RadioSet::default()),
+        edit_boxes: vec![Control::default()],
+        columns: NUMBER,
+        flags: NUMBER,
+        list_width: NUMBER,
+        list_height: NUMBER,
+        list_rows: NUMBER,
+        item_margin: NUMBER,
+        vertical_padding: NUMBER,
+        horizontal_padding: NUMBER,
+        horizontal_gap: NUMBER,
+        vertical_gap: NUMBER,
+        text_color: NUMBER,
+        alternate_color: NUMBER,
+        highlight_color: NUMBER,
+        result: NUMBER,
+        label_width: NUMBER,
+        item_width: NUMBER,
+        width: NUMBER,
+        text_left: NUMBER,
+        text_top: NUMBER,
+        edit_width: NUMBER,
+        row_height: NUMBER,
+        title: PLACE,
+        chosen_item: PLACE,
+        first_item: PLACE,
+        last_item: PLACE,
+        first_line: PLACE,
+        first_edit: PLACE,
+        first_picture: PLACE,
+        chosen_picture: PLACE,
+        current_picture: PLACE,
+        picture_count: NUMBER,
+        picture_width: NUMBER,
+        on_click: ROUTINE,
+        draw_sprite: ROUTINE,
+        window: PopupWindow {
+            screen: Screen {
+                window: WindowRef(0x5a5a_5a5a),
+                ..Screen::default()
+            },
+            ..PopupWindow::default()
+        },
+        window_width: NUMBER,
+        window_left: NUMBER,
+        window_top: NUMBER,
+        window_height: NUMBER,
+        position_left: NUMBER,
+        position_top: NUMBER,
+        requested_left: NUMBER,
+        requested_top: NUMBER,
+        origin_left: NUMBER,
+        origin_top: NUMBER,
+        box_left: NUMBER,
+        box_top: NUMBER,
+        box_width: NUMBER,
+        box_height: NUMBER,
+        framed: NUMBER,
+        regions: vec![Control::default()],
+        ..Popup::default()
+    }
+}
+
+/// What the oracle's runner writes of a cleared popup: every field `popup_clear` sets, then
+/// the fields it leaves.
+fn cleared_popup_bytes(popup: &Popup, font: Font) -> Vec<u8> {
+    let is_set = |set: bool| i16::from(set);
+    let numbers = [
+        is_set(popup.window != PopupWindow::default()),
+        popup.framed,
+        is_set(popup.font == font),
+        popup.line_count,
+        popup.edit_count,
+        popup.item_count,
+        popup.picture_count,
+        popup.button_count,
+        popup.extra_button_count,
+        popup.flags,
+        popup.position_left,
+        popup.position_top,
+        popup.origin_left,
+        popup.origin_top,
+        popup.box_width,
+        popup.box_height,
+        popup.window_left,
+        popup.window_top,
+        popup.window_width,
+        popup.window_height,
+        popup.box_left,
+        popup.box_top,
+        popup.requested_left,
+        popup.requested_top,
+        popup.min_height,
+        popup.label_width,
+        popup.text_color,
+        popup.highlight_color,
+        popup.alternate_color,
+        popup.item_width,
+        popup.width,
+        popup.picture_width,
+        popup.edit_width,
+        is_set(popup.chosen_item.is_some()),
+        is_set(popup.chosen_picture.is_some()),
+        is_set(popup.first_item.is_some()),
+        is_set(popup.last_item.is_some()),
+        is_set(popup.first_line.is_some()),
+        is_set(popup.first_picture.is_some()),
+        is_set(popup.first_edit.is_some()),
+        popup.vertical_padding,
+        popup.horizontal_padding,
+        popup.vertical_gap,
+        popup.horizontal_gap,
+        popup.item_margin,
+        popup.columns,
+        is_set(popup.title.is_some()),
+        is_set(popup.radios.is_some()),
+        is_set(!popup.edit_boxes.is_empty()),
+        is_set(!popup.regions.is_empty()),
+        is_set(popup.draw_sprite != Handler::NONE),
+        is_set(popup.on_click != Handler::NONE),
+        popup.result,
+        popup.extra_button_chosen,
+        is_set(popup.current_picture.is_some()),
+        popup.list_width,
+        popup.list_height,
+        popup.list_rows,
+        popup.text_left,
+        popup.text_top,
+        popup.row_height,
+    ];
+    numbers.into_iter().flat_map(i16::to_le_bytes).collect()
+}
+
+/// Fonts of two handles and heights; line heights that size the rows of a list below, at
+/// and above an item's width, and past 16 bits; colours of nought, below and above 0x80,
+/// and 0xff, each in each of the four places.
+///
+/// Left out, as the runner says: the pointers the port does not hold yet and the fields no
+/// routine reads.
+#[test]
+fn popup_clear_matches_the_original() {
+    const FONTS: [Font; 2] = [
+        Font {
+            handle: 0x123,
+            height: 14,
+        },
+        Font {
+            handle: -1,
+            height: 0,
+        },
+    ];
+    const LINE_HEIGHTS: [u32; 5] = [0, 12, 26, 33, 0xffff];
+    const COLOURS: [[u8; 4]; 4] = [
+        [0, 0, 0, 0],
+        [0x4b, 0x80, 0xff, 7],
+        [0xff, 1, 0x7f, 0x80],
+        [0x80, 0xff, 0, 0x4b],
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for font in FONTS {
+        for line_height in LINE_HEIGHTS {
+            for colours in COLOURS {
+                oracle_input.extend(font.handle.to_le_bytes());
+                oracle_input.extend(font.height.to_le_bytes());
+                oracle_input.extend(line_height.to_le_bytes());
+                oracle_input.extend(colours);
+
+                let [text, highlight, third, fourth] = colours;
+                let look = ControlLook {
+                    popup_text_color: text,
+                    popup_hilite_color: highlight,
+                    popup_third_setting: third,
+                    popup_fourth_setting: fourth,
+                    ..ControlLook::UNSET
+                };
+                let mut system = noting_system(line_height);
+                let mut popup = popup_before_clearing();
+                popup_clear(&mut system, &mut popup, font, &look);
+                ported_results.extend(cleared_popup_bytes(&popup, font));
+                ported_results.push(system.calls.len() as u8);
+            }
+        }
+    }
+    assert_matches_original("Popup_clear", &oracle_input, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: each table of the map's pictures numbered from

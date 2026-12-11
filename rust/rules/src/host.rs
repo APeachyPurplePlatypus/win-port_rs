@@ -6,6 +6,8 @@ use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
 use crate::far_pointer::FarPointer;
 use crate::files::DiskFile;
+use crate::game::Game;
+use crate::modal_loop::ModalWindow;
 use crate::screen_area::Rect;
 use crate::system_resources::{ResourceKind, ResourceRef};
 use crate::window_ref::{Screen, WindowRef};
@@ -39,6 +41,13 @@ pub trait WindowSystem {
     fn do_all_tasks(&mut self);
     /// Handles one waiting event. What the number given back says is not established yet.
     fn do_task(&mut self) -> i16;
+    /// Handles one waiting event while a window's modal loop runs, giving whatever the event
+    /// calls the game and that window, through which a handler ends the loop.
+    fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16;
+    /// Stops the window that owns a system's window from taking input, where there is one.
+    fn disable_parent(&mut self, window: WindowRef);
+    /// Lets the window that owns a system's window take input again, where there is one.
+    fn enable_parent(&mut self, window: WindowRef);
     /// Throws away the keys and clicks that are waiting.
     fn flush_input(&mut self);
     fn wait_ticks(&mut self, ticks: i16);
