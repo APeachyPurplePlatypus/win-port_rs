@@ -7846,7 +7846,7 @@ static unsigned note_button_made(RECT *area, SButton *made_for, const char *titl
     return (unsigned short)given.system_answer;
 }
 
-static void write_made_close_button(const SButton *button, const DialogWin *dialog)
+static void write_made_report_button(const SButton *button, const DialogWin *dialog, long action)
 {
     int number;
 
@@ -7867,7 +7867,7 @@ static void write_made_close_button(const SButton *button, const DialogWin *dial
     write_i16(button->hotkey);
     write_i16(button->hotkey_pos);
     write_i16(button->enabled);
-    write_i16(button->action == (long)ReportWin_OnTradeRouteExtraClick);
+    write_i16(button->action == action);
     write_i16(button->colour);
 }
 
@@ -7885,7 +7885,8 @@ static void draw_ReportWin_TradeRoute2(void)
     init_button_listener = note_button_made;
     ReportWin_TradeRoute2(report);
     init_button_listener = 0;
-    write_made_close_button(report->extra_btn != made_before ? report->extra_btn : 0, dialog);
+    write_made_report_button(report->extra_btn != made_before ? report->extra_btn : 0, dialog,
+                             (long)ReportWin_OnTradeRouteExtraClick);
 }
 static void run_ReportWin_TradeRoute2_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute2); }
 
@@ -10559,6 +10560,75 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* ReportWin_ReportsContinental: on a report window whose dialog part has no controls yet,
+ * drawn once or twice, so that the second drawing deletes the button the first made. Misc
+ * words are numbered as number_the_misc_words does, father f is named by text
+ * f % STORED_TEXTS, unit kind k is drawn with row picture 0x40 + k and row picture p is
+ * 8 and p's remainder by 5 high.
+ * numbers: the power, the game's flags, the power's bells, the father they go toward, the
+ *          rebels' share in hundredths, the power's population.
+ * more after the case: the power's bits of founding fathers (four bytes), how many it has,
+ *          the intervening power, the Crown's forces and the intervening power's (four
+ *          each), how many times the report is drawn (16-bit each).
+ * answer before the drawn answer: as for ReportWin_TradeRoute2, of the button made last,
+ *          whether it calls ShowFloor.
+ * answer's numbers: the power whose floor the button shows, whether counts are drawn over
+ *          rows afterwards. */
+#define CONGRESS_UNIT_PICTURES 0x40
+
+__attribute__((weak)) unsigned char g_nation_population[4];
+
+extern void ReportWin_ReportsContinental(ReportWin *report, int nation);
+
+static void draw_ReportWin_ReportsContinental(void)
+{
+    struct {
+        unsigned char father_bits[FATHER_NOTE_BYTES];
+        i16 father_count;
+        i16 intervention_nation;
+        i16 royal_forces[4];
+        i16 intervention_forces[4];
+        i16 drawings;
+    } __attribute__((packed)) congress_given;
+    ReportWin *report = (ReportWin *)drawn_window;
+    DialogWin *dialog = (DialogWin *)(drawn_window + PORT_DIALOG_BASE);
+    i16 nation = drawn.numbers[0];
+    Nation *record = &g_nations[nation];
+    int entry;
+
+    read_exactly(&congress_given, sizeof congress_given);
+    for (entry = 0; entry < FATHER_SEATS; entry++)
+        g_fathers[entry].name = (i16)(entry % STORED_TEXTS);
+    for (entry = 0; entry < UNIT_KINDS; entry++)
+        g_unit_types[entry].icon = (unsigned char)(CONGRESS_UNIT_PICTURES + entry);
+    for (entry = 0; entry < ROW_PICTURES; entry++)
+        g_icon_sprites[entry].area.bottom = 8 + entry % 5;
+    number_the_misc_words();
+    g_game.game_flags = drawn.numbers[1];
+    record->bells = drawn.numbers[2];
+    record->next_father = drawn.numbers[3];
+    g_game.rebel_sentiment = drawn.numbers[4];
+    g_nation_population[nation] = (unsigned char)drawn.numbers[5];
+    __builtin_memcpy(record->father_bits, congress_given.father_bits, FATHER_NOTE_BYTES);
+    record->fathers = (unsigned char)congress_given.father_count;
+    g_game.intervention_nation = congress_given.intervention_nation;
+    __builtin_memcpy(g_game.royal_forces, congress_given.royal_forces, sizeof g_game.royal_forces);
+    __builtin_memcpy(g_game.force, congress_given.intervention_forces, sizeof g_game.force);
+    dialog->first_ctl = 0;
+    report->extra_btn = 0;
+    init_button_listener = note_button_made;
+    for (entry = 0; entry < congress_given.drawings; entry++)
+        ReportWin_ReportsContinental(report, nation);
+    init_button_listener = 0;
+    write_made_report_button(report->extra_btn, dialog, (long)ShowFloor);
+    drawn_result = g_congress_nation;
+    second_drawn_result = g_draw_labels;
+}
+static void run_ReportWin_ReportsContinental_cases(void)
+{
+    run_drawn_cases(draw_ReportWin_ReportsContinental);
+}
+
 /* ColonyWin_LoadColony, given a window object of nought bytes as large as the screens'.
  * The trade routes' panel is told from the popups' tile by its left edge, ROUTE_PANEL_LEFT
  * against BACKGROUND_TILE_LEFT.
@@ -12559,6 +12629,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_EconReport2", run_ReportWin_EconReport2_cases },
     { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
     { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },
+    { "ReportWin_ReportsContinental", run_ReportWin_ReportsContinental_cases },
     { "ReportWin_TradeRoute2", run_ReportWin_TradeRoute2_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },

@@ -38,6 +38,7 @@ use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
+use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
 use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
@@ -75,7 +76,7 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{
-    Game, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
+    Game, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
 };
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
@@ -17665,19 +17666,221 @@ fn report_win_trade_route2_matches_the_original() {
             report_win_trade_route2(game, system, &mut controls, &mut window);
             let made = window.report.made_buttons.extra;
             let made_close_button = (made != given_button).then_some(made);
-            let answer =
-                made_close_button_answer(&controls, &window.child.window.dialog, made_close_button);
+            let answer = made_report_button_answer(
+                &controls,
+                &window.child.window.dialog,
+                made_close_button,
+                TRADE_ROUTE_EXTRA_CLICK,
+            );
             ([0, 0], answer)
         },
     );
 }
 
+/// The congress's report as a case gives it, beyond the drawn case's numbers.
+struct CongressCase {
+    drawn: DrawnCase,
+    father_bits: [u8; 4],
+    father_count: i16,
+    intervention_nation: i16,
+    royal_forces: [i16; FORCE_KINDS],
+    intervention_forces: [i16; FORCE_KINDS],
+    drawings: i16,
+}
+
+impl DrawnCaseWithMore for CongressCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let numbers = [self.father_count, self.intervention_nation]
+            .into_iter()
+            .chain(self.royal_forces)
+            .chain(self.intervention_forces)
+            .chain([self.drawings]);
+        self.father_bits
+            .into_iter()
+            .chain(numbers.flat_map(i16::to_le_bytes))
+            .collect()
+    }
+}
+
+/// Each power; independence and the intervention declared and not, with the cheat menu
+/// shown and not; bells none, few and negative, and in a narrow report more than needed; no next father, the
+/// first and the last; shares of rebels at both ends and between; populations of none,
+/// one and several; fathers none, a line's worth, more than a line and their count;
+/// forces none, of every kind, and with counts that sum to nought; the report drawn once
+/// and, without forces, twice.
+///
+/// Left out: rows long enough to draw more pictures than the calls compared, which leaves
+/// out many bells in a wide report, and bells or forces whose sums would not fit 16 bits.
+#[test]
+fn report_win_reports_continental_matches_the_original() {
+    const INDEPENDENCE_DECLARED: i16 = 0x0001;
+    const INTERVENTION_DECLARED: i16 = 0x0002;
+    const CHEAT_MENU_SHOWN: i16 = 0x2000;
+    const GAME_FLAGS: [i16; 6] = [
+        0,
+        INDEPENDENCE_DECLARED,
+        INDEPENDENCE_DECLARED | INTERVENTION_DECLARED,
+        INTERVENTION_DECLARED,
+        CHEAT_MENU_SHOWN,
+        INDEPENDENCE_DECLARED | CHEAT_MENU_SHOWN,
+    ];
+    const BELLS: [i16; 5] = [0, 1, 4, 9, -3];
+    const BELLS_IN_A_NARROW_ROW: [i16; 3] = [30, 200, 3000];
+    const NARROW_WIDTH: i16 = 60;
+    const NEXT_FATHERS: [i16; 3] = [-1, 0, 24];
+    const REBEL_SHARES: [i16; 3] = [0, 37, 100];
+    const POPULATIONS: [i16; 4] = [0, 1, 3, 6];
+    const FATHER_BITS: [[u8; 4]; 4] = [
+        [0, 0, 0, 0],
+        [0x0f, 0, 0, 0],
+        [0x81, 0x40, 0x22, 0x01],
+        [0, 0, 0, 0x01],
+    ];
+    const FORCES: [[i16; FORCE_KINDS]; 4] = [[0; 4], [1, 1, 2, 1], [1, -1, 0, 0], [0, 0, 0, 3]];
+
+    let mut dice = Dice(0xc0de);
+    let mut cases = Vec::new();
+    let [plain, other] = drawn_windows();
+    let mut narrow = DrawnCase::PLAIN;
+    narrow.inside[2] = narrow.inside[0] + NARROW_WIDTH;
+    let windows = [
+        (plain, &BELLS[..]),
+        (other, &BELLS[..]),
+        (narrow, &BELLS_IN_A_NARROW_ROW[..]),
+    ];
+    for (window, bells) in windows {
+        for game_flags in GAME_FLAGS {
+            for drawings in [1, 2] {
+                for _ in 0..12 {
+                    let nation = dice.roll(4) as i16;
+                    let pick = |dice: &mut Dice, choices: &[i16]| {
+                        choices[dice.roll(choices.len() as u32) as usize]
+                    };
+                    let numbers = [
+                        nation,
+                        game_flags,
+                        pick(&mut dice, bells),
+                        pick(&mut dice, &NEXT_FATHERS),
+                        pick(&mut dice, &REBEL_SHARES),
+                        pick(&mut dice, &POPULATIONS),
+                    ];
+                    let mut case = CongressCase {
+                        drawn: DrawnCase { numbers, ..window },
+                        father_bits: FATHER_BITS[dice.roll(4) as usize],
+                        father_count: dice.roll(3) as i16,
+                        intervention_nation: dice.roll(4) as i16,
+                        royal_forces: FORCES[dice.roll(4) as usize],
+                        intervention_forces: FORCES[dice.roll(4) as usize],
+                        drawings,
+                    };
+                    if drawings > 1 {
+                        case.royal_forces = FORCES[0];
+                        case.intervention_forces = FORCES[0];
+                    }
+                    cases.push(case);
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original(
+        "ReportWin_ReportsContinental",
+        &cases,
+        |case, game, system| {
+            use colonization_rules::nation::{
+                BELLS_OFFSET, FATHER_BITS_OFFSET, FATHER_COUNT_OFFSET, NEXT_FATHER_OFFSET,
+            };
+            const HEADER_REBEL_SENTIMENT_OFFSET: usize = 80;
+            const HEADER_INTERVENTION_NATION_OFFSET: usize = 84;
+            const HEADER_ROYAL_FORCES_OFFSET: usize = 90;
+            const HEADER_INTERVENTION_FORCES_OFFSET: usize = 98;
+            const UNIT_PICTURES: u8 = 0x40;
+
+            let [nation, game_flags, bells, next_father, rebel_share, population] =
+                case.drawn.numbers;
+            name_the_fathers(game);
+            for (record, kind) in game.unit_types.iter_mut().zip(0u8..) {
+                record.0[colonization_rules::unit_type::ICON_OFFSET] = UNIT_PICTURES + kind;
+            }
+            for (picture, number) in game.icon_sprites.iter_mut().zip(0i16..) {
+                picture.area.bottom = 8 + number % 5;
+            }
+            number_the_misc_words(game);
+            let header = &mut game.header.0;
+            write_i16(header, HEADER_GAME_FLAGS_OFFSET, game_flags);
+            write_i16(header, HEADER_REBEL_SENTIMENT_OFFSET, rebel_share);
+            write_i16(
+                header,
+                HEADER_INTERVENTION_NATION_OFFSET,
+                case.intervention_nation,
+            );
+            let forces = [
+                (HEADER_ROYAL_FORCES_OFFSET, case.royal_forces),
+                (HEADER_INTERVENTION_FORCES_OFFSET, case.intervention_forces),
+            ];
+            for (offset, counts) in forces {
+                for (kind, count) in counts.into_iter().enumerate() {
+                    write_i16(header, offset + 2 * kind, count);
+                }
+            }
+            let record = &mut game.nations[nation as usize].0;
+            write_i16(record, BELLS_OFFSET, bells);
+            write_i16(record, NEXT_FATHER_OFFSET, next_father);
+            record[FATHER_BITS_OFFSET..][..4].copy_from_slice(&case.father_bits);
+            record[FATHER_COUNT_OFFSET] = case.father_count as u8;
+            game.nation_populations[nation as usize] = population as u8;
+
+            let mut window = ReportWindowParts {
+                child: child_window_of_all_bytes(0).0,
+                close_button: filled_image_button(0),
+                report: ReportWindow::default(),
+            };
+            window.child.window.port = case.drawn.port();
+            window.child.frame = case.drawn.frame();
+            window.child.window.dialog.first_control = FarPointer::NONE;
+            let mut controls = Controls::default();
+            for _ in 0..case.drawings {
+                report_win_reports_continental(game, system, &mut controls, &mut window, nation);
+            }
+            let made = window.report.made_buttons.extra;
+            let answer = made_report_button_answer(
+                &controls,
+                &window.child.window.dialog,
+                (made != FarPointer::NONE).then_some(made),
+                SHOW_FLOOR,
+            );
+            ([game.congress_nation, game.draw_labels], answer)
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "ReportWin_ReportsContinental reads byte 1282 of a table that holds 1264"
+)]
+fn a_congress_report_past_the_powers_is_refused() {
+    let mut game = DrawnCase::PLAIN.game();
+    let mut system = DrawnCase::PLAIN.system();
+    let mut window = ReportWindowParts {
+        child: child_window_of_all_bytes(0).0,
+        close_button: filled_image_button(0),
+        report: ReportWindow::default(),
+    };
+    window.child.window.dialog.first_control = FarPointer::NONE;
+    let mut controls = Controls::default();
+    report_win_reports_continental(&mut game, &mut system, &mut controls, &mut window, 4);
+}
+
 /// Matches `oracle/groups/window_system.c`: whether a button was made, then what it holds,
-/// or noughts where none was made.
-fn made_close_button_answer(
+/// or noughts where none was made; of its action, whether it is `action`.
+fn made_report_button_answer(
     controls: &Controls,
     dialog: &DialogWindow,
     made: Option<FarPointer>,
+    action: Handler,
 ) -> Vec<u8> {
     const MADE_CLOSE_BUTTON_NUMBERS: usize = 16;
 
@@ -17708,7 +17911,7 @@ fn made_close_button_answer(
         i16::from(control.hotkey),
         control.hotkey_position,
         button.enabled,
-        i16::from(button.action == TRADE_ROUTE_EXTRA_CLICK),
+        i16::from(button.action == action),
         button.color,
     ];
     numbers.into_iter().flat_map(i16::to_le_bytes).collect()

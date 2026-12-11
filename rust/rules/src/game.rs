@@ -106,11 +106,18 @@ const COLONY_COUNT_OFFSET: usize = 30;
 const TRADE_ROUTE_COUNT_OFFSET: usize = 32;
 const IS_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
 const DIFFICULTY_OFFSET: usize = 38;
+const REBEL_SENTIMENT_OFFSET: usize = 80;
 const MOTHER_COUNTRY_OFFSET: usize = 82;
+const INTERVENTION_NATION_OFFSET: usize = 84;
+const ROYAL_FORCES_OFFSET: usize = 90;
+const INTERVENTION_FORCES_OFFSET: usize = 98;
+/// The kinds of unit a force is counted in: regulars, cavalry, artillery and men-of-war.
+pub const FORCE_KINDS: usize = 4;
 /// Four bytes of bits, one bit for each full-screen picture already shown.
 pub const WOODCUTS_SEEN_OFFSET: usize = 138;
 
 const INDEPENDENCE_DECLARED_FLAG: i16 = 0x0001;
+const INTERVENTION_DECLARED_FLAG: i16 = 0x0002;
 const CHEAT_MENU_FLAG: i16 = 0x2000;
 
 /// The game's own record of itself: the turn, the options, and how many of each thing exist.
@@ -234,6 +241,35 @@ impl GameHeader {
     pub fn mother_country(&self) -> i16 {
         read_i16(&self.0, MOTHER_COUNTRY_OFFSET)
     }
+
+    /// Whether the foreign power has come to the rebels' aid.
+    pub fn is_intervention_declared(&self) -> bool {
+        read_i16(&self.0, GAME_FLAGS_OFFSET) & INTERVENTION_DECLARED_FLAG != 0
+    }
+
+    /// The share of the player's colonists, in percent, who back independence.
+    pub fn rebel_sentiment(&self) -> i16 {
+        read_i16(&self.0, REBEL_SENTIMENT_OFFSET)
+    }
+
+    /// The foreign power that comes to the rebels' aid.
+    pub fn intervention_nation(&self) -> i16 {
+        read_i16(&self.0, INTERVENTION_NATION_OFFSET)
+    }
+
+    /// The Crown's expeditionary force still to come, by kind of unit.
+    pub fn royal_forces(&self) -> [i16; FORCE_KINDS] {
+        forces_at(&self.0, ROYAL_FORCES_OFFSET)
+    }
+
+    /// The force the foreign power sends to the rebels' aid, by kind of unit.
+    pub fn intervention_forces(&self) -> [i16; FORCE_KINDS] {
+        forces_at(&self.0, INTERVENTION_FORCES_OFFSET)
+    }
+}
+
+fn forces_at(header: &[u8], offset: usize) -> [i16; FORCE_KINDS] {
+    std::array::from_fn(|kind| read_i16(header, offset + 2 * kind))
 }
 
 /// The square of the colony screen's map that a colonist is about to be put to work on,
@@ -450,6 +486,8 @@ pub struct Game {
     pub tribe_strengths: [u8; TRIBE_COUNT],
     /// How many people live in each tribe's settlements.
     pub tribe_populations: [u8; TRIBE_COUNT],
+    /// How many colonists each European power has.
+    pub nation_populations: [u8; EUROPEAN_NATION_COUNT as usize],
     /// The attack strength of each tribe's units on each body of land, 255 at most.
     pub tribe_region_strengths: [[u8; REGION_COUNT]; TRIBE_COUNT],
     /// The number of the stored text that names each kind of goods.
@@ -734,6 +772,7 @@ impl Game {
             tribe_settlement_counts: [0; TRIBE_COUNT],
             tribe_strengths: [0; TRIBE_COUNT],
             tribe_populations: [0; TRIBE_COUNT],
+            nation_populations: [0; EUROPEAN_NATION_COUNT as usize],
             tribe_region_strengths: [[0; REGION_COUNT]; TRIBE_COUNT],
             goods_name_words: [0; GOODS_NAME_WORD_COUNT],
             pedia_count: 0,
