@@ -141,6 +141,7 @@ pub mod resources;
 pub mod route;
 pub mod saved_game;
 pub mod screen_area;
+pub mod screen_labels;
 pub mod screen_titles;
 pub mod screen_windows;
 pub mod scroll_bar_setup;
