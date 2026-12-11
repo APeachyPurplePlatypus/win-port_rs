@@ -1,5 +1,6 @@
 //! How the controls of every window look: the fonts they are written in and their colours.
 
+use crate::drawing::Font;
 use crate::far_pointer::FarPointer;
 use crate::game::Game;
 
@@ -91,6 +92,38 @@ pub fn reset_popup_font(game: &mut Game) {
 /// The original's `set_wrap_font`: names the font wrapped text is measured in.
 pub fn set_wrap_font(game: &mut Game, font: FarPointer) {
     game.control_look.wrap_font = font;
+}
+
+/// Where the original keeps each of the game's fonts, as `import/addresses.json` records
+/// them.
+pub const TITLE_FONT_AT: FarPointer = FarPointer((34 << 16) | 19206);
+pub const REPORT_SMALL_FONT_AT: FarPointer = FarPointer((34 << 16) | 19210);
+pub const TINY_FONT_AT: FarPointer = FarPointer((34 << 16) | 19214);
+pub const INFO_SMALL_FONT_AT: FarPointer = FarPointer((34 << 16) | 19218);
+pub const INFO_LARGE_FONT_AT: FarPointer = FarPointer((34 << 16) | 19222);
+pub const NUMBER_FONT_AT: FarPointer = FarPointer((34 << 16) | 19226);
+pub const SMALL_FONT_AT: FarPointer = FarPointer((34 << 16) | 19230);
+pub const HEADING_FONT_AT: FarPointer = FarPointer((34 << 16) | 19234);
+pub const REPORT_FONT_AT: FarPointer = FarPointer((34 << 16) | 19238);
+
+/// The font wrapped text is measured in, for `routine`.
+///
+/// Panics where the font named is none of the game's, which the original would read
+/// through its pointer all the same.
+pub fn wrap_font(game: &Game, routine: &str) -> Font {
+    let fonts = &game.fonts;
+    match game.control_look.wrap_font {
+        TITLE_FONT_AT => fonts.title,
+        REPORT_SMALL_FONT_AT => fonts.report_small,
+        TINY_FONT_AT => fonts.tiny,
+        INFO_SMALL_FONT_AT => fonts.info_small,
+        INFO_LARGE_FONT_AT => fonts.info_large,
+        NUMBER_FONT_AT => fonts.number,
+        SMALL_FONT_AT => fonts.small,
+        HEADING_FONT_AT => fonts.heading,
+        REPORT_FONT_AT => fonts.report,
+        other => panic!("{routine} writes in the font at {other:?}, which is none of the game's"),
+    }
 }
 
 /// The original's `set_ptr_2504`: sets a pointer kept beside the popup colours, which nothing
