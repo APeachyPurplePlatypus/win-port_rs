@@ -75,3 +75,26 @@ fn icon_at(game: &Game, picture: i16) -> &Sprite {
             )
         })
 }
+
+/// The original's `map_draw_marker`: [`draw_marker`] on the game's map window.
+pub fn map_draw_marker(
+    game: &Game,
+    drawing: &mut impl Drawing,
+    picture: i16,
+    x: i16,
+    y: i16,
+    marks: i16,
+) {
+    let window = &game.map_window;
+    draw_marker(
+        game,
+        drawing,
+        &window.port,
+        &window.child,
+        &window.map,
+        picture,
+        x,
+        y,
+        marks,
+    );
+}

@@ -92,7 +92,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
-use colonization_rules::map_marker::{draw_marker, WITH_THE_PICTURE};
+use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
@@ -21482,8 +21482,7 @@ fn draw_palette_chart_matches_the_original() {
 /// can choose and the smallest, on two windows with two colours drawn with.
 ///
 /// Left out: icons past the game's, which draw_marker refuses.
-#[test]
-fn draw_marker_matches_the_original() {
+fn marker_cases() -> Vec<DrawnCase> {
     const PLACES: [(i16, i16); 3] = [(0, 0), (0x30, 0x58), (-5, -1)];
     const ZOOMS: [i16; 10] = [-8, -4, -3, -2, -1, 0, 1, 2, 3, 4];
     let last_icon = ICON_SPRITE_COUNT as i16 - 1;
@@ -21501,7 +21500,12 @@ fn draw_marker_matches_the_original() {
             }
         }
     }
-    assert_drawn_as_the_original("draw_marker", &cases, |case, game, system| {
+    cases
+}
+
+#[test]
+fn draw_marker_matches_the_original() {
+    assert_drawn_as_the_original("draw_marker", &marker_cases(), |case, game, system| {
         let [picture, x, y, marks, zoom, _] = case.numbers;
         let map_window = MapWindow {
             zoom,
@@ -21518,6 +21522,24 @@ fn draw_marker_matches_the_original() {
             y,
             marks,
         );
+        NO_NUMBERS
+    });
+}
+
+#[test]
+fn map_draw_marker_matches_the_original() {
+    assert_drawn_as_the_original("map_draw_marker", &marker_cases(), |case, game, system| {
+        let [picture, x, y, marks, zoom, _] = case.numbers;
+        game.map_window = MapWindowObject {
+            port: case.port(),
+            child: case.frame(),
+            map: MapWindow {
+                zoom,
+                ..MapWindow::default()
+            },
+            ..MapWindowObject::default()
+        };
+        map_draw_marker(game, system, picture, x, y, marks);
         NO_NUMBERS
     });
 }

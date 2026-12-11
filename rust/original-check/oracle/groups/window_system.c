@@ -6469,6 +6469,21 @@ static void draw_draw_marker(void)
 }
 static void run_draw_marker_cases(void) { run_drawn_cases(draw_draw_marker); }
 
+/* map_draw_marker, given the cases of draw_marker; the game's map window, cleared, has the
+ * port and the frame of the case's window. */
+extern void map_draw_marker(int picture, int x, int y, int marks);
+
+static void draw_map_draw_marker(void)
+{
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    ((GRPort *)&g_map_window)->win = (void *)drawn.surface;
+    ((GRPort *)&g_map_window)->w = drawn.port_width;
+    ((ColChild *)&g_map_window)->rect = ((ColChild *)drawn_window)->rect;
+    g_map_window.zoom = drawn.numbers[4];
+    map_draw_marker(drawn.numbers[0], drawn.numbers[1], drawn.numbers[2], drawn.numbers[3]);
+}
+static void run_map_draw_marker_cases(void) { run_drawn_cases(draw_map_draw_marker); }
+
 /* The system sets a dot of a drawing port: noted with the port's surface, the dot's place
  * across and down and the colour as the three numbers. */
 __attribute__((weak)) void SetPixel(void *port, int x, int y, int color)
@@ -11939,6 +11954,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
     { "map_draw_tile_rect", run_map_draw_tile_rect_cases },
     { "draw_marker", run_draw_marker_cases },
+    { "map_draw_marker", run_map_draw_marker_cases },
     { "draw_palette_chart", run_draw_palette_chart_cases },
     { "MapWin_PieceIconDraw", run_MapWin_PieceIconDraw_cases },
     { "map_draw_unit_marks", run_map_draw_unit_marks_cases },
