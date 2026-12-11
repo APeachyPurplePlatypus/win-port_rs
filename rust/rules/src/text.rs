@@ -52,13 +52,29 @@ pub(crate) fn terminated_text<'a>(bytes: &'a [u8], start: usize, reader: &str) -
     &following[..length]
 }
 
+/// Where a text the original points at lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextPlace {
+    /// In the pool's block, starting this many bytes in.
+    Stored(usize),
+    /// The pool's text for a number past the count.
+    BeyondCount,
+    /// A text that is part of the game's program file.
+    Fixed(&'static [u8]),
+}
+
 /// The original's `strings`: the text with the given number, counted from zero in the order
 /// the texts were stored, without its terminator.
 pub fn strings(pool: &TextPool, number: i16) -> &[u8] {
+    text_at(pool, place_of_string(pool, number), "strings")
+}
+
+/// Where the text [`strings`] gives for `number` lies.
+pub fn place_of_string(pool: &TextPool, number: i16) -> TextPlace {
     const READER: &str = "strings";
 
     if number > pool.count {
-        return terminated_text(&pool.beyond_count_text, 0, READER);
+        return TextPlace::BeyondCount;
     }
     // BUG(1995) B60: a number equal to the count is let through, and a negative one is
     // counted down through zero as an unsigned 16-bit count of texts to step over.
@@ -68,7 +84,18 @@ pub fn strings(pool: &TextPool, number: i16) -> &[u8] {
     for _ in 0..texts_to_step_over {
         start += terminated_text(stored, start, READER).len() + 1;
     }
-    terminated_text(stored, start, READER)
+    TextPlace::Stored(start)
+}
+
+/// The text at `place`, without its terminator.
+///
+/// Panics, naming `reader`, when the pool's block is not locked or no terminator follows.
+pub fn text_at<'a>(pool: &'a TextPool, place: TextPlace, reader: &str) -> &'a [u8] {
+    match place {
+        TextPlace::Stored(start) => terminated_text(pool.heap.locked_memory(reader), start, reader),
+        TextPlace::BeyondCount => terminated_text(&pool.beyond_count_text, 0, reader),
+        TextPlace::Fixed(text) => text,
+    }
 }
 
 /// What the text pool's heap is numbered as among the game's heaps.

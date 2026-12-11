@@ -48,6 +48,7 @@ use crate::native_trade::VillagePrices;
 use crate::orders_menu::ORDER_COUNT;
 use crate::pedia_entries::PEDIA_WORD_COUNT;
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
+use crate::popup_labels::{DEFAULT_POPUP_LABELS, POPUP_LABEL_COUNT};
 use crate::production_row::ProductionRow;
 use crate::purchase::{Purchase, PurchaseTable, PURCHASE_COUNT};
 use crate::random::RandomGenerator;
@@ -59,7 +60,7 @@ use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
 use crate::strategy::{Plan, PlanTable, StrategyTable, PLAN_COUNT, STRATEGY_COUNT};
 use crate::terrain::{TerrainFacts, TerrainFactsTable, TERRAIN_FACTS_COUNT};
-use crate::text::TextPool;
+use crate::text::{TextPlace, TextPool};
 use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
@@ -459,6 +460,9 @@ pub struct Game {
     /// Whose portrait the next popup shows: a figure of the game's own, a power or a
     /// tribe, the first that is not [`NO_PORTRAIT`](crate::popup_portrait::NO_PORTRAIT).
     pub popup_figure: i16,
+    /// The labels of a popup's buttons, and the number of the text each was read as.
+    pub popup_labels: [TextPlace; POPUP_LABEL_COUNT],
+    pub popup_label_numbers: [i16; POPUP_LABEL_COUNT],
     pub popup_nation: i16,
     pub popup_tribe: i16,
     /// The picture a popup's box is tiled with.
@@ -701,6 +705,8 @@ impl Game {
             draw_color: 0,
             text_color: 0,
             popup_figure: 0,
+            popup_labels: DEFAULT_POPUP_LABELS,
+            popup_label_numbers: [0; POPUP_LABEL_COUNT],
             popup_nation: 0,
             popup_tribe: 0,
             background_tile: Sprite::EMPTY,

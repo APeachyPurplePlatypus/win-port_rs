@@ -499,7 +499,101 @@ static void run_get_colony_name_cases(void)
     }
 }
 
+#define POOL_HANDLE 7
+#define POOL_BLOCK_BYTES 128
+#define POPUP_LABELS 3
+#define POPUP_LABEL_SHOWN 16
+#define LABEL_BEYOND_COUNT (-1)
+#define LABEL_ELSEWHERE (-100)
+
+extern void load_popup_labels(void);
+
+/* load_popup_labels: as a case of text_search, with no name read and the first three lines
+ * read into a pool whose block holds three letters and a zero byte over and over: the slot
+ * is how many of its bytes are handed out and the line how many texts it holds. Each case
+ * starts from the labels the program file holds.
+ * answer: as for text_search, without what text_search gives; the number of each label's
+ *         text (16-bit each); for each label where it points (16-bit): its place in the
+ *         pool's block, LABEL_BEYOND_COUNT at the text for a number past the count,
+ *         -2 - k at the program file's k-th label, LABEL_ELSEWHERE anywhere else; then its
+ *         first POPUP_LABEL_SHOWN bytes, or noughts where it points elsewhere; the count of
+ *         stored texts and how much of the block is handed out (16-bit each); the block */
+static void run_load_popup_labels_cases(void)
+{
+    static char pool_block[POOL_BLOCK_BYTES];
+    char *program_labels[POPUP_LABELS];
+    int label;
+    int position;
+
+    __builtin_memcpy(program_labels, g_popup_label, sizeof program_labels);
+    while (read_lines_case()) {
+        for (position = 0; position < POOL_BLOCK_BYTES; position++)
+            pool_block[position] = position % 4 == 3 ? 0 : 'p';
+        memory_by_handle[POOL_HANDLE] = pool_block;
+        g_text_pool.handle = POOL_HANDLE;
+        g_text_pool.ptr = 0;
+        g_text_pool.used = lines_given.slot;
+        g_text_pool.size = POOL_BLOCK_BYTES;
+        g_text_pool.avail = (u16)(POOL_BLOCK_BYTES - lines_given.slot);
+        g_text_count = lines_given.line;
+        __builtin_memcpy(g_popup_label, program_labels, sizeof program_labels);
+        __builtin_memset(g_popup_label_id, 0, POPUP_LABELS * sizeof g_popup_label_id[0]);
+        load_popup_labels();
+        write_lines_answer();
+        for (label = 0; label < POPUP_LABELS; label++)
+            write_i16(g_popup_label_id[label]);
+        for (label = 0; label < POPUP_LABELS; label++) {
+            char *text = g_popup_label[label];
+            char shown[POPUP_LABEL_SHOWN];
+            int place = LABEL_ELSEWHERE;
+
+            if (text >= pool_block && text < pool_block + POOL_BLOCK_BYTES)
+                place = (int)(text - pool_block);
+            else if (text == g_str_null)
+                place = LABEL_BEYOND_COUNT;
+            for (position = 0; position < POPUP_LABELS; position++)
+                if (text == program_labels[position])
+                    place = -2 - position;
+            __builtin_memset(shown, 0, sizeof shown);
+            if (place != LABEL_ELSEWHERE)
+                for (position = 0; position < POPUP_LABEL_SHOWN - 1 && text[position] != 0;
+                     position++)
+                    shown[position] = text[position];
+            write_i16(place);
+            write_exactly(shown, sizeof shown);
+        }
+        write_i16(g_text_count);
+        write_i16(g_text_pool.used);
+        write_exactly(pool_block, sizeof pool_block);
+    }
+}
+
+/* The labels the program file holds, before any are loaded.
+ * case:   one byte, not read
+ * answer: each label's first POPUP_LABEL_SHOWN bytes */
+static void run_popup_labels_before_loading_cases(void)
+{
+    unsigned char unread;
+    int label;
+    int position;
+
+    while (read_exactly(&unread, 1)) {
+        for (label = 0; label < POPUP_LABELS; label++) {
+            char shown[POPUP_LABEL_SHOWN];
+
+            __builtin_memset(shown, 0, sizeof shown);
+            for (position = 0;
+                 position < POPUP_LABEL_SHOWN - 1 && g_popup_label[label][position] != 0;
+                 position++)
+                shown[position] = g_popup_label[label][position];
+            write_exactly(shown, sizeof shown);
+        }
+    }
+}
+
 const struct oracle_runner system_resources_runners[] = {
+    { "popup_labels_before_loading", run_popup_labels_before_loading_cases },
+    { "load_popup_labels", run_load_popup_labels_cases },
     { "get_colony_name", run_get_colony_name_cases },
     { "meek", run_meek_cases },
     { "text_search", run_text_search_cases },

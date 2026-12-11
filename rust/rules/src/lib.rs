@@ -123,6 +123,7 @@ pub mod plane_buffer;
 pub mod popup;
 pub mod popup_background;
 pub mod popup_clicks;
+pub mod popup_labels;
 pub mod popup_lists;
 pub mod popup_portrait;
 pub mod port;

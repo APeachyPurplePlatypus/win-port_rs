@@ -2,16 +2,20 @@
 
 use colonization_rules::colony_name::get_colony_name;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::game::Game;
+use colonization_rules::heap::Heap;
 use colonization_rules::host::Resources;
 use colonization_rules::message_arguments::MessageArguments;
 use colonization_rules::nation::{
     NationText, NationTextTable, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
 };
+use colonization_rules::popup_labels::{load_popup_labels, DEFAULT_POPUP_LABELS};
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::{
     resource_file_ctor_1008_cf5a, resource_file_dtor_1008_cfa3, ResourceFile,
 };
 use colonization_rules::system_resources::*;
+use colonization_rules::text::{text_at, TextPlace, TextPool};
 use colonization_rules::text_reader::{
     great, meek, text_get, text_item_get, text_open, text_search, TextReader, LOADED_TEXT_BYTES,
     READER_BUFFER_BYTES,
@@ -795,4 +799,110 @@ fn get_colony_name_refuses_a_nation_without_names() {
         case.slot,
         &mut [0; READER_BUFFER_BYTES],
     );
+}
+
+const POOL_BLOCK_BYTES: usize = 128;
+const POPUP_LABEL_SHOWN: usize = 16;
+const LABEL_BEYOND_COUNT: i16 = -1;
+
+/// A pool not locked yet, `used` bytes of its block handed out and `count` texts stored,
+/// its block three letters and a zero byte over and over.
+fn pool_of_short_texts(used: i16, count: i16) -> TextPool {
+    let block = (0..POOL_BLOCK_BYTES)
+        .map(|position| if position % 4 == 3 { 0 } else { b'p' })
+        .collect();
+    let mut pool = TextPool::empty();
+    pool.heap = Heap::locked_over(block);
+    pool.heap.is_locked = false;
+    pool.heap.used = used as u16;
+    pool.heap.avail = POOL_BLOCK_BYTES as u16 - used as u16;
+    pool.count = count;
+    pool
+}
+
+/// Matches `oracle/groups/system_resources.c`: where a label points, and its first bytes.
+fn label_answer(pool: &TextPool, label: TextPlace) -> Vec<u8> {
+    let place = match label {
+        TextPlace::Stored(start) => start as i16,
+        TextPlace::BeyondCount => LABEL_BEYOND_COUNT,
+        TextPlace::Fixed(_) => {
+            let program_label = DEFAULT_POPUP_LABELS
+                .iter()
+                .position(|default| *default == label)
+                .expect("a fixed label is one of the program file's");
+            -2 - program_label as i16
+        }
+    };
+    let text = text_at(pool, label, "the check");
+    let mut shown = [0; POPUP_LABEL_SHOWN];
+    let letters = text.len().min(POPUP_LABEL_SHOWN - 1);
+    shown[..letters].copy_from_slice(&text[..letters]);
+    let mut bytes = place.to_le_bytes().to_vec();
+    bytes.extend(shown);
+    bytes
+}
+
+/// Texts of three lines and more, of fewer lines, of no bytes, and with a label longer than
+/// is compared; read into an empty pool and one with bytes handed out and texts stored.
+///
+/// Left out: lines long enough to fill the pool's block, which the port refuses.
+#[test]
+fn load_popup_labels_matches_the_original() {
+    const TEXTS: [&[u8]; 4] = [
+        b"Fine\nAide\nAnnuler\nextra",
+        b"Only one\n",
+        b"",
+        b"A label longer than shown\nB\nC",
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for text in TEXTS {
+        for used in [0, 8] {
+            for count in [0, 2] {
+                let case = LinesCase {
+                    name: None,
+                    slot: used,
+                    line: count,
+                    size: text.len() as u32,
+                    text,
+                };
+                oracle_input.extend(case.bytes());
+                let mut resources = case.resources();
+                let mut game = Game::blank();
+                game.text_reader = reader_before_a_case();
+                game.text_pool = pool_of_short_texts(used, count);
+                load_popup_labels(&mut game, &mut resources);
+                extend_with_lines_answer(
+                    &mut ported_results,
+                    &resources,
+                    &game.text_reader,
+                    &patterned_arguments(),
+                );
+                for number in game.popup_label_numbers {
+                    ported_results.extend(number.to_le_bytes());
+                }
+                for label in game.popup_labels {
+                    ported_results.extend(label_answer(&game.text_pool, label));
+                }
+                ported_results.extend(game.text_pool.count.to_le_bytes());
+                ported_results.extend(game.text_pool.heap.used.to_le_bytes());
+                ported_results.extend(game.text_pool.heap.memory.as_ref().expect("a block"));
+            }
+        }
+    }
+    assert_matches_original("load_popup_labels", &oracle_input, &ported_results);
+}
+
+#[test]
+fn the_popup_labels_before_loading_are_the_originals() {
+    let game = Game::blank();
+    let mut ported_results = Vec::new();
+    for label in game.popup_labels {
+        let text = text_at(&game.text_pool, label, "the check");
+        let mut shown = [0; POPUP_LABEL_SHOWN];
+        shown[..text.len()].copy_from_slice(text);
+        ported_results.extend(shown);
+    }
+    assert_matches_original("popup_labels_before_loading", &[0], &ported_results);
 }
