@@ -204,6 +204,7 @@ use colonization_rules::window_ref::{
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
+use colonization_rules::woodcut_showing::woodcut_show;
 use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
     filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
@@ -495,6 +496,9 @@ struct NotingSystem {
     cd_closings: i16,
     /// How often the hold on memory was let go of.
     memory_unlocks: u8,
+    /// How wide each picture loaded from its number is, where a runner gives them a width,
+    /// as the right of their area.
+    picture_widths: Option<fn(i16) -> i16>,
 }
 
 /// The calls on files as `oracle/groups/files.c` notes them: which was the last, how many
@@ -637,11 +641,20 @@ impl FileSystem for NotingSystem {
     }
 }
 
-/// Matches `serve_named_texts` as the HallOfFame runner of `oracle/groups/window_system.c`
-/// sets it: one text, served as the resource numbered one.
-const SERVED_TEXT_NAME: &[u8] = b"INDEPENDENT";
-const SERVED_TEXT: &[u8] = b"Republica\nFreeState\nUnion\nLiberty\n";
-const SERVED_TEXT_RESOURCE: ResourceRef = ResourceRef(1);
+/// Matches `serve_named_texts` as the runners of HallOfFame and woodcut_show in
+/// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
+/// counted from one.
+const SERVED_TEXTS: [(&[u8], &[u8]); 2] = [
+    (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
+    (
+        b"WOODCUT",
+        b"THE NEW WORLD\nA\n  FIRST  COLONY \nMEETING_THE NATIVES\nAB\nTHE KING DEMANDS GOLD FROM ALL\n",
+    ),
+];
+
+fn served_text(resource: u32) -> &'static [u8] {
+    SERVED_TEXTS[resource as usize - 1].1
+}
 
 impl Resources for NotingSystem {
     fn resource(&mut self, _: &ResourceKind, _: i16) -> ResourceRef {
@@ -653,10 +666,10 @@ impl Resources for NotingSystem {
             .iter()
             .position(|letter| *letter == 0)
             .unwrap_or(name.len());
-        if &name[..name_length] == SERVED_TEXT_NAME {
-            return SERVED_TEXT_RESOURCE;
-        }
-        ResourceRef::NONE
+        SERVED_TEXTS
+            .iter()
+            .position(|(served_name, _)| &name[..name_length] == *served_name)
+            .map_or(ResourceRef::NONE, |place| ResourceRef(place as u32 + 1))
     }
 
     fn lock_resource(&mut self, resource: ResourceRef) -> FarPointer {
@@ -667,12 +680,12 @@ impl Resources for NotingSystem {
 
     fn release_resource(&mut self, _: ResourceRef) {}
 
-    fn resource_size(&mut self, _: ResourceRef) -> u32 {
-        SERVED_TEXT.len() as u32
+    fn resource_size(&mut self, resource: ResourceRef) -> u32 {
+        served_text(resource.0).len() as u32
     }
 
-    fn copy_resource_bytes(&mut self, _: FarPointer, into: &mut [u8]) {
-        into.copy_from_slice(&SERVED_TEXT[..into.len()]);
+    fn copy_resource_bytes(&mut self, held_at: FarPointer, into: &mut [u8]) {
+        into.copy_from_slice(&served_text(held_at.0)[..into.len()]);
     }
 
     fn open_resource_file(&mut self, _: &[u8]) -> i16 {
@@ -1285,6 +1298,8 @@ impl Drawing for NotingSystem {
         noted.long_number = u32::from(colors == SET_UP_COLORS);
         (port.width, port.height) = self.pair;
         port.window = PICTURE_SURFACE;
+        port.pixels = PICTURE_PIXELS;
+        port.rows = PICTURE_ROWS;
         1
     }
 
@@ -1409,6 +1424,9 @@ impl Drawing for NotingSystem {
     fn init_sprite(&mut self, sprite: &mut Sprite, resource: i16) {
         *sprite = Sprite::EMPTY;
         sprite.bounds.left = resource;
+        if let Some(width_of) = self.picture_widths {
+            sprite.area.right = width_of(resource);
+        }
         self.note(SystemCall::InitSprite, WindowRef::NONE).numbers[0] = resource;
     }
 
@@ -3032,6 +3050,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 files: NotedFileCalls::default(),
                 cd_closings: 0,
                 memory_unlocks: 0,
+                picture_widths: None,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -3444,6 +3463,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -3540,6 +3560,7 @@ fn map_win_show_map_matches_the_original() {
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
                             memory_unlocks: 0,
+                            picture_widths: None,
                         };
                         map_win_show_map(
                             &mut system,
@@ -3666,6 +3687,7 @@ fn show_map_region_matches_the_original() {
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
                                 memory_unlocks: 0,
+                                picture_widths: None,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -3825,6 +3847,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
                                 memory_unlocks: 0,
+                                picture_widths: None,
                             };
                             ported_routine(
                                 &mut game,
@@ -3905,6 +3928,7 @@ fn the_scroll_page_routines_match_the_original() {
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
                         memory_unlocks: 0,
+                        picture_widths: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -3970,6 +3994,7 @@ fn set_bar_page_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
                 };
                 let control = Control {
                     system_window: handle,
@@ -4058,6 +4083,7 @@ fn the_closing_screens_match_the_original() {
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
                         memory_unlocks: 0,
+                        picture_widths: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4145,6 +4171,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
                             memory_unlocks: 0,
+                            picture_widths: None,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -4220,6 +4247,7 @@ fn win_clamp_client_size_matches_the_original() {
                         files: NotedFileCalls::default(),
                         cd_closings: 0,
                         memory_unlocks: 0,
+                        picture_widths: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4298,6 +4326,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -4535,6 +4564,7 @@ fn assert_placement_handler_matches(
                                 files: NotedFileCalls::default(),
                                 cd_closings: 0,
                                 memory_unlocks: 0,
+                                picture_widths: None,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -4597,6 +4627,7 @@ fn quiet_system() -> NotingSystem {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
     }
 }
 
@@ -5247,6 +5278,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
     }
 }
 
@@ -6190,6 +6222,8 @@ fn assert_control_setup_matches<Own: Default>(
 /// Matches `oracle/groups/window_system.c`.
 const SET_UP_COLORS: FarPointer = FarPointer(0x1060_3300);
 const PICTURE_SURFACE: WindowRef = WindowRef(0x1060_3400);
+const PICTURE_PIXELS: FarPointer = FarPointer(0x1060_3500);
+const PICTURE_ROWS: FarPointer = FarPointer(0x1060_3600);
 
 /// As `assert_control_setup_matches`, with each case run once for each size of the
 /// picture the system loads, where the routine has it load one.
@@ -6839,6 +6873,7 @@ fn the_ok_clicks_match_the_original() {
                             files: NotedFileCalls::default(),
                             cd_closings: 0,
                             memory_unlocks: 0,
+                            picture_widths: None,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -6906,6 +6941,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     files: NotedFileCalls::default(),
                     cd_closings: 0,
                     memory_unlocks: 0,
+                    picture_widths: None,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -7198,6 +7234,7 @@ fn script_system(script: &Script) -> NotingSystem {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
     }
 }
 
@@ -8358,6 +8395,7 @@ impl DrawnCase {
             files: NotedFileCalls::default(),
             cd_closings: 0,
             memory_unlocks: 0,
+            picture_widths: None,
         }
     }
 
@@ -12905,6 +12943,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         files: NotedFileCalls::default(),
         cd_closings: 0,
         memory_unlocks: 0,
+        picture_widths: None,
     };
     list_hide_items(&mut system, &list);
 }
@@ -15596,6 +15635,50 @@ fn drag_over_the_window(
         .chain([drag.dropped_x, drag.dropped_y, child.dropped])
         .flat_map(i16::to_le_bytes)
         .collect()
+}
+
+/// Matches `oracle/groups/window_system.c`: how wide the pictures woodcut_show loads are.
+fn woodcut_picture_width(resource: i16) -> i16 {
+    3 + resource % 11
+}
+
+/// Each line of the served WOODCUT text, with the modal wait ended after one task, two and
+/// three, and the game's random numbers starting from several states. The lines hold a
+/// single letter, two, doubled and outer spaces, an underscore read as a space, and many
+/// words.
+#[test]
+fn woodcut_show_matches_the_original() {
+    const ANSWERS: [u32; 3] = [1, 2, 3];
+    const RANDOM_STATES: [u32; 3] = [0, 0x56da_ebe3, 0x1234_5678];
+    const LINES: i16 = 6;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for index in 0..LINES {
+        for (variant, answer) in ANSWERS.into_iter().enumerate() {
+            let random = RANDOM_STATES[(variant + index as usize) % RANDOM_STATES.len()];
+            oracle_input.extend(index.to_le_bytes());
+            oracle_input.extend(answer.to_le_bytes());
+            oracle_input.extend(random.to_le_bytes());
+
+            let mut game = Game::blank();
+            game.random.state = random;
+            let mut system = noting_system(answer);
+            system.pair = (640, 480);
+            system.picture_widths = Some(woodcut_picture_width);
+            woodcut_show(&mut game, &mut system, &Controls::default(), index);
+            ported_results.extend(game.random.state.to_le_bytes());
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("woodcut_show", &oracle_input, &ported_results);
+}
+
+#[test]
+#[should_panic(expected = "woodcut_show reads no line for woodcut -1")]
+fn woodcut_show_refuses_a_woodcut_below_nought() {
+    let mut game = Game::blank();
+    let mut system = noting_system(1);
+    woodcut_show(&mut game, &mut system, &Controls::default(), -1);
 }
 
 /// A case of wipe_rows and DoFizzle, as `oracle/groups/window_system.c` reads it.
