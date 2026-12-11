@@ -142,6 +142,7 @@ use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::super_window::{super_win_execute, super_win_go_away};
 use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
+use colonization_rules::terrain_square::generate_terrain;
 use colonization_rules::text::TextPool;
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
@@ -12313,7 +12314,13 @@ fn set_up_map_window_of_the_region(case: &DrawnCase, game: &mut Game) {
         },
         ..MapWindowObject::default()
     };
-    let seams = (0..REGION_SEAM_BYTES)
+    game.seam_block = Some(region_seam_block());
+}
+
+/// Matches `oracle/groups/window_system.c`: each place holds its own number modulo the
+/// kinds, or none where that is past the overlays.
+fn region_seam_block() -> Vec<u8> {
+    (0..REGION_SEAM_BYTES)
         .map(|place| {
             let overlay = place % REGION_OVERLAY_KINDS;
             if overlay < OVERLAY_SPRITE_COUNT {
@@ -12322,8 +12329,52 @@ fn set_up_map_window_of_the_region(case: &DrawnCase, game: &mut Game) {
                 NO_OVERLAY
             }
         })
+        .collect()
+}
+
+fn tile_square_state(game: &Game) -> Vec<u8> {
+    let squares = &game.drawn_squares;
+    let around = &squares.tile_surroundings;
+    let mut state = vec![
+        around.terrain,
+        around.terrain_class,
+        around.land_neighbours,
+        around.land_mask,
+    ];
+    state.extend(around.corner_bits);
+    for position in [squares.tile_terrain_position, squares.tile_feature_position] {
+        state.extend((position as i16).to_le_bytes());
+    }
+    state
+}
+
+/// Squares of small maps as for map_draw_square, each drawn onto the case's window at the
+/// place the case gives, at each size of square.
+#[test]
+fn generate_terrain_matches_the_original() {
+    const CASES: usize = 1500;
+
+    let mut dice = Dice(0x6e7e);
+    let cases: Vec<MapSquareCase> = (0..CASES)
+        .map(|number| map_square_case(&mut dice, number))
         .collect();
-    game.seam_block = Some(seams);
+    assert_drawn_with_more_as_the_original("GenerateTerrain", &cases, |case, game, system| {
+        set_up_drawn_map(case, game);
+        game.seam_block = Some(region_seam_block());
+        let [_, _, _, across, down, _] = case.drawn.numbers;
+        let [_, _, column, row, _, _, _, _, size, _] = case.drawn.more;
+        generate_terrain(
+            game,
+            system,
+            &case.drawn.port(),
+            column,
+            row,
+            across,
+            down,
+            size,
+        );
+        (NO_NUMBERS, tile_square_state(game))
+    });
 }
 
 fn drawn_region_state(game: &Game) -> Vec<u8> {

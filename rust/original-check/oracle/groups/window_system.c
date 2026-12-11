@@ -4699,6 +4699,45 @@ static void draw_map_draw_square(void)
 }
 static void run_map_draw_square_cases(void) { run_drawn_cases(draw_map_draw_square); }
 
+/* GenerateTerrain
+ * Each case is followed by a map as for map_draw_square, drawn on the case's window. The
+ * seam block is the region's, as for GenerateTerrainMapRegion.
+ * numbers: as for map_draw_square, where the square is drawn being where the picture goes.
+ * more: as for map_draw_square, the width of a square being the size of the square drawn;
+ *       the overlays are unused.
+ * Written before what is drawn: the square's terrain and class bytes, the land around it
+ * as the scan of its coast leaves it, and where in the terrain and feature planes the
+ * square is. */
+extern unsigned char g_tile_terrain;
+extern unsigned char g_tile_terrain_class;
+extern unsigned char g_tile_land_neighbours;
+extern unsigned char g_tile_land_mask;
+extern unsigned char g_tile_corner_bits[];
+extern unsigned char *g_tile_map_loc;
+extern unsigned char *g_tile_feature_loc;
+
+static void set_up_seam_block_of_the_region(void);
+
+static void draw_GenerateTerrain(void)
+{
+    set_up_drawn_map_square();
+    set_up_drawn_map();
+    set_up_seam_block_of_the_region();
+    g_tile_terrain = g_tile_terrain_class = 0;
+    g_tile_land_neighbours = g_tile_land_mask = 0;
+    __builtin_memset(g_tile_corner_bits, 0, 4);
+    g_tile_map_loc = g_tile_feature_loc = 0;
+    GenerateTerrain((GRPort *)drawn_window, g_draw_x, g_draw_y, g_draw_px, g_draw_py, g_tile_w);
+    write_exactly(&g_tile_terrain, 1);
+    write_exactly(&g_tile_terrain_class, 1);
+    write_exactly(&g_tile_land_neighbours, 1);
+    write_exactly(&g_tile_land_mask, 1);
+    write_exactly(g_tile_corner_bits, 4);
+    write_i16((i16)(g_tile_map_loc - drawn_map[0]));
+    write_i16((i16)(g_tile_feature_loc - drawn_map[1]));
+}
+static void run_GenerateTerrain_cases(void) { run_drawn_cases(draw_GenerateTerrain); }
+
 /* The surface of a picture a window is drawn from, told from the window's own. */
 #define PICTURE_SURFACE_MARK 0x11110000u
 
@@ -4736,19 +4775,24 @@ static void set_up_map_window_of_the_region(void)
     g_map_window.zoom = drawn.more[6];
 }
 
-static void set_up_drawn_region(void)
+static void set_up_seam_block_of_the_region(void)
 {
     int place;
 
-    set_up_drawn_map_square();
-    set_up_drawn_map();
-    set_up_map_window_of_the_region();
     for (place = 0; place < REGION_SEAM_BYTES; place++) {
         int overlay = place % REGION_OVERLAY_KINDS;
         seam_block_of_the_region[place] = overlay < OVERLAY_PICTURES ? overlay : NO_OVERLAY;
     }
     memory_by_handle[REGION_SEAM_HANDLE] = seam_block_of_the_region;
     g_seam_handle = REGION_SEAM_HANDLE;
+}
+
+static void set_up_drawn_region(void)
+{
+    set_up_drawn_map_square();
+    set_up_drawn_map();
+    set_up_map_window_of_the_region();
+    set_up_seam_block_of_the_region();
 }
 
 static void write_drawn_region(void)
@@ -9583,6 +9627,7 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_tile_with_overlays", run_draw_tile_with_overlays_cases },
     { "GenerateTerrainTile", run_GenerateTerrainTile_cases },
     { "map_draw_square", run_map_draw_square_cases },
+    { "GenerateTerrain", run_GenerateTerrain_cases },
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },

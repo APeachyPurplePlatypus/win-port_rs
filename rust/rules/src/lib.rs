@@ -171,6 +171,7 @@ pub mod system_objects;
 pub mod system_resources;
 pub mod teaching;
 pub mod terrain;
+pub mod terrain_square;
 pub mod text;
 pub mod text_edit;
 pub mod text_reader;

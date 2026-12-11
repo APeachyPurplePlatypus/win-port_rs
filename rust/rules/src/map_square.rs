@@ -17,48 +17,49 @@ use crate::terrain::terrain_fix_2;
 
 const ROUTINE: &str = "map_draw_square";
 
-const HIGH_GROUND: u8 = 0x20;
-const RIVER: u8 = 0x40;
+pub(crate) const HIGH_GROUND: u8 = 0x20;
+pub(crate) const RIVER: u8 = 0x40;
 /// With high ground, mountains rather than hills; with a river, a major river.
-const MOUNTAINS_OR_MAJOR_RIVER: u8 = 0x80;
-const RIVER_BITS: u8 = RIVER | MOUNTAINS_OR_MAJOR_RIVER;
-const RELIEF_BITS: u8 = HIGH_GROUND | MOUNTAINS_OR_MAJOR_RIVER;
+pub(crate) const MOUNTAINS_OR_MAJOR_RIVER: u8 = 0x80;
+pub(crate) const RIVER_BITS: u8 = RIVER | MOUNTAINS_OR_MAJOR_RIVER;
+pub(crate) const RELIEF_BITS: u8 = HIGH_GROUND | MOUNTAINS_OR_MAJOR_RIVER;
 
-const PLOWED: u8 = 0x40;
-const SETTLEMENT_OR_ROAD: i16 = 0x0a;
+pub(crate) const PLOWED: u8 = 0x40;
+pub(crate) const SETTLEMENT_OR_ROAD: i16 = 0x0a;
 
 const FIRST_FOREST: u8 = 8;
-const ARCTIC: u8 = 24;
+pub(crate) const ARCTIC: u8 = 24;
 const OCEAN: u8 = 25;
 const SEA_LANE: u8 = 26;
-const DESERT: u8 = 1;
-const KIND_WITHIN_BAND_MASK: u8 = 7;
+pub(crate) const DESERT: u8 = 1;
+pub(crate) const KIND_WITHIN_BAND_MASK: u8 = 7;
 
 /// The map mode that shows resources, rumours and roads.
-const MAP_MODE_SHOWING_EVERYTHING: i16 = 0;
-const NO_RESOURCE: i16 = -1;
+pub(crate) const MAP_MODE_SHOWING_EVERYTHING: i16 = 0;
+pub(crate) const NO_RESOURCE: i16 = -1;
 
 const FOG_PICTURE: usize = 149;
-const SCRUB_FOREST_GROUND: u8 = 0x11;
-const FIRST_FOREST_EDGE_PICTURE: i16 = 0x41;
-const PLOWED_PICTURE: u8 = 0x96;
-const FIRST_MOUNTAINS_PICTURE: i16 = 0x21;
-const FIRST_HILLS_PICTURE: i16 = 0x31;
-const FIRST_MAJOR_RIVER_PICTURE: i16 = 0x01;
-const FIRST_MINOR_RIVER_PICTURE: i16 = 0x11;
-const FIRST_RESOURCE_PICTURE: i16 = 0x5a;
-const LOST_CITY_PICTURE: u8 = 0x68;
-const LONE_ROAD_PICTURE: u8 = 0x51;
-const FIRST_ROAD_PICTURE: u8 = 0x52;
-const ROAD_DIRECTIONS: u8 = 8;
-const FIRST_SHORE_CORNER_PICTURE: i16 = 0x6d;
-const FIRST_STRAIGHT_SHORE_PICTURE: u8 = 0x97;
-const FIRST_MAJOR_RIVER_MOUTH_PICTURE: u8 = 0x8d;
-const FIRST_MINOR_RIVER_MOUTH_PICTURE: u8 = 0x91;
+pub(crate) const SCRUB_FOREST_GROUND: u8 = 0x11;
+pub(crate) const FIRST_FOREST_EDGE_PICTURE: i16 = 0x41;
+pub(crate) const PLOWED_PICTURE: u8 = 0x96;
+pub(crate) const FIRST_MOUNTAINS_PICTURE: i16 = 0x21;
+pub(crate) const FIRST_HILLS_PICTURE: i16 = 0x31;
+pub(crate) const FIRST_MAJOR_RIVER_PICTURE: i16 = 0x01;
+pub(crate) const FIRST_MINOR_RIVER_PICTURE: i16 = 0x11;
+pub(crate) const FIRST_RESOURCE_PICTURE: i16 = 0x5a;
+pub(crate) const LOST_CITY_PICTURE: u8 = 0x68;
+pub(crate) const LONE_ROAD_PICTURE: u8 = 0x51;
+pub(crate) const FIRST_ROAD_PICTURE: u8 = 0x52;
+pub(crate) const ROAD_DIRECTIONS: u8 = 8;
+pub(crate) const FIRST_SHORE_CORNER_PICTURE: i16 = 0x6d;
+pub(crate) const FIRST_STRAIGHT_SHORE_PICTURE: u8 = 0x97;
+pub(crate) const FIRST_MAJOR_RIVER_MOUTH_PICTURE: u8 = 0x8d;
+pub(crate) const FIRST_MINOR_RIVER_MOUTH_PICTURE: u8 = 0x91;
 
 /// For each straight piece of shore, which directions of land it looks at and which of
 /// them must be land. No two can fit the same coast.
-const STRAIGHT_SHORES: [(u8, u8); 4] = [(0xdd, 0xc1), (0x77, 0x07), (0x77, 0x70), (0xdd, 0x1c)];
+pub(crate) const STRAIGHT_SHORES: [(u8, u8); 4] =
+    [(0xdd, 0xc1), (0x77, 0x07), (0x77, 0x70), (0xdd, 0x1c)];
 
 /// The original's `map_draw_square`: draws the map square the region maker is on, from its
 /// terrain, features and site, onto the map's drawing port. A square the viewing nation has
@@ -133,11 +134,11 @@ fn is_unseen(game: &Game) -> bool {
     seen_mask != 0 && game.drawn_squares.region_site & seen_mask == 0
 }
 
-fn water_kind(class: u8) -> Option<u8> {
+pub(crate) fn water_kind(class: u8) -> Option<u8> {
     [OCEAN, SEA_LANE].contains(&class).then_some(class)
 }
 
-fn is_forest(class: u8) -> bool {
+pub(crate) fn is_forest(class: u8) -> bool {
     (FIRST_FOREST..ARCTIC).contains(&class)
 }
 
