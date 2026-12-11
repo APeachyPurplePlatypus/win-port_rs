@@ -114,6 +114,7 @@ use colonization_rules::mini_window::{
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::nation::NationControl;
 use colonization_rules::opening::*;
+use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
@@ -14393,6 +14394,10 @@ fn blank_opening() -> Opening {
         behind_ship: Port::default(),
         behind_ship_area: Rect::default(),
         ship_area: Rect::default(),
+        credit_cues: Vec::new(),
+        credit_banners: [Sprite::EMPTY; CREDIT_BANNER_COUNT],
+        credit_index: 0,
+        credit_shown: 0,
         monster_events: Vec::new(),
         scroll: 0,
         monster_slots: [MonsterSlot::default(); MONSTER_SLOT_COUNT],
@@ -20766,4 +20771,108 @@ fn opening_un_do_ship_matches_the_original() {
         opening_un_do_ship(&opening, system);
         ([0, 0], Vec::new())
     });
+}
+
+/// Matches the runner of Opening_DoCredits and Opening_UnDoCredits in
+/// `oracle/groups/window_system.c`.
+const CREDIT_BANNER_PICTURE: i16 = 0x900;
+const CREDITS_SCREEN_BITS: u32 = 0x10101;
+const CREDIT_CUES: [CreditCue; 5] = [
+    CreditCue {
+        start: 0x10,
+        end: 0x30,
+    },
+    CreditCue {
+        start: 0x30,
+        end: 0x30,
+    },
+    CreditCue {
+        start: -0x20,
+        end: 0x7fff,
+    },
+    CreditCue {
+        start: END_OF_CREDITS,
+        end: 0x10,
+    },
+    CreditCue {
+        start: 0x500,
+        end: END_OF_CREDITS,
+    },
+];
+
+/// Each credit counted to, not shown, shown and with other marks, at scrolls that are and
+/// are not each credit's start and end, on two windows.
+///
+/// Left out: credits past those listed, which the routines refuse.
+fn credit_cases() -> Vec<DrawnCase> {
+    const SCROLLS: [i16; 7] = [0x10, 0x30, -0x20, 0x7fff, -1, 0x500, 0x11];
+    let mut more = [0; 10];
+    for (place, cue) in CREDIT_CUES.iter().enumerate() {
+        more[2 * place] = cue.start;
+        more[2 * place + 1] = cue.end;
+    }
+    let mut cases = Vec::new();
+    for index in 0..CREDIT_CUES.len() as i16 {
+        for shown in [0, 1, 2, -1] {
+            for scroll in SCROLLS {
+                cases.push(DrawnCase {
+                    numbers: [scroll, index, shown, 0, 0, 0],
+                    more,
+                    ..drawn_windows()[cases.len() % 2]
+                });
+            }
+        }
+    }
+    cases
+}
+
+fn assert_credits_shown_as_the_original(routine: &str, show: fn(&mut Opening, &mut NotingSystem)) {
+    assert_drawn_with_more_as_the_original(routine, &credit_cases(), |case, _, system| {
+        let mut opening = Opening {
+            window: Port {
+                window: WindowRef(case.window),
+                ..Port::default()
+            },
+            screen: Screen {
+                window: WindowRef(case.window ^ CREDITS_SCREEN_BITS),
+                ..Screen::default()
+            },
+            scene: Port {
+                window: WindowRef(case.surface),
+                ..Port::default()
+            },
+            credit_cues: CREDIT_CUES.to_vec(),
+            scroll: case.numbers[0],
+            credit_index: case.numbers[1],
+            credit_shown: case.numbers[2] as i8,
+            ..blank_opening()
+        };
+        number_pictures(&mut opening.credit_banners, CREDIT_BANNER_PICTURE);
+        show(&mut opening, system);
+        (
+            [opening.credit_index, i16::from(opening.credit_shown)],
+            Vec::new(),
+        )
+    });
+}
+
+#[test]
+fn opening_do_credits_matches_the_original() {
+    assert_credits_shown_as_the_original("Opening_DoCredits", opening_do_credits);
+}
+
+#[test]
+fn opening_un_do_credits_matches_the_original() {
+    assert_credits_shown_as_the_original("Opening_UnDoCredits", opening_un_do_credits);
+}
+
+#[test]
+#[should_panic(expected = "Opening_DoCredits reads credit 5 of the 5 the game lists")]
+fn opening_do_credits_refuses_a_credit_past_those_listed() {
+    let mut opening = Opening {
+        credit_cues: CREDIT_CUES.to_vec(),
+        credit_index: 5,
+        ..blank_opening()
+    };
+    opening_do_credits(&mut opening, &mut noting_system(0));
 }

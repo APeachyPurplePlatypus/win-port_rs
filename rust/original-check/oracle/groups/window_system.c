@@ -5461,12 +5461,15 @@ static void run_MapWin_RevealHiddenTerrain_cases(void)
 /* The opening screen's object as the game lays it out, with only the fields the two
  * routines use named. Opening is a C++ class, so the C runner cannot name it. */
 #define OPENING_BYTES 0x1e88
+#define CREDIT_BANNERS 0x15
 
 static struct {
     char before_port1[0xc4];
     GRPort port1;
     GRPort port2;
-    char before_monster_events[0x54a - 0x110];
+    char before_credit_times[0x542 - 0x110];
+    CreditCue *credit_times;
+    char before_monster_events[0x54a - 0x546];
     AnimEvent *monster_events;
     i16 frame;
     i16 state;
@@ -5484,12 +5487,14 @@ static struct {
     Sprite timed_monster[8];
     Sprite monster5[0xb];
     Sprite monster6[0xd];
-    char before_monster_slots[0x1e4c - 0x1bac];
+    Sprite credit_banners[CREDIT_BANNERS];
     MonsterSlot monster_slots[MONSTER_SLOTS];
     char sequence_done;
     char before_scroll;
     i16 scroll;
-    char before_ship_sprite[0x1e7e - 0x1e7a];
+    i16 credit_index;
+    char credit_shown;
+    char before_ship_sprite;
     Sprite *ship_sprite;
     i16 ship_x;
     i16 ship_y;
@@ -5504,6 +5509,12 @@ _Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
                "the opening's note of its tune is not where the game has it");
 _Static_assert(__builtin_offsetof(__typeof__(opening), port2) == 0xea,
                "the opening's port of what is behind the ship is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), credit_times) == 0x542,
+               "the opening's credits are not where the game has them");
+_Static_assert(__builtin_offsetof(__typeof__(opening), credit_banners) == 0x1bac,
+               "the opening's credits' banners are not where the game has them");
+_Static_assert(__builtin_offsetof(__typeof__(opening), credit_index) == 0x1e7a,
+               "the opening's credit shown is not where the game has it");
 _Static_assert(__builtin_offsetof(__typeof__(opening), source_rect) == 0x552,
                "the opening's areas of the ship are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), skip) == 0x56a,
@@ -5640,6 +5651,45 @@ static void draw_Opening_UnDoShip(void)
     Opening_UnDoShip(&opening);
 }
 static void run_Opening_UnDoShip_cases(void) { run_drawn_cases(draw_Opening_UnDoShip); }
+
+/* Opening_DoCredits, Opening_UnDoCredits
+ * The opening's own port is on the case's window, its dialog part on the case's window with
+ * each bit of CREDITS_SCREEN_BITS turned over, and its scene on the case's surface. Each
+ * banner is numbered from CREDIT_BANNER_PICTURE.
+ * numbers: the scroll, the credit counted to and whether it is shown
+ * more: CREDIT_CUES credits' start and end
+ * answer: the credit counted to and whether it is shown, afterwards */
+#define CREDIT_CUES 5
+#define CREDIT_BANNER_PICTURE 0x900
+#define CREDITS_SCREEN_BITS 0x10101u
+
+extern void Opening_DoCredits(void *opening);
+extern void Opening_UnDoCredits(void *opening);
+
+static void show_credits(void (*show)(void *opening))
+{
+    static CreditCue cues[CREDIT_CUES];
+
+    __builtin_memcpy(cues, drawn.more, sizeof cues);
+    __builtin_memset(&opening, 0, sizeof opening);
+    ((GRPort *)&opening)->win = (void *)drawn.window;
+    ((Screen *)((char *)&opening + PORT_DIALOG_BASE))->win =
+        (void *)(drawn.window ^ CREDITS_SCREEN_BITS);
+    opening.port1.win = (void *)drawn.surface;
+    opening.credit_times = cues;
+    number_pictures(opening.credit_banners, CREDIT_BANNERS, CREDIT_BANNER_PICTURE);
+    opening.scroll = drawn.numbers[0];
+    opening.credit_index = drawn.numbers[1];
+    opening.credit_shown = (char)drawn.numbers[2];
+    show(&opening);
+    drawn_result = opening.credit_index;
+    second_drawn_result = opening.credit_shown;
+}
+
+static void draw_Opening_DoCredits(void) { show_credits(Opening_DoCredits); }
+static void run_Opening_DoCredits_cases(void) { run_drawn_cases(draw_Opening_DoCredits); }
+static void draw_Opening_UnDoCredits(void) { show_credits(Opening_UnDoCredits); }
+static void run_Opening_UnDoCredits_cases(void) { run_drawn_cases(draw_Opening_UnDoCredits); }
 
 /* Opening_OpeningKeys, Opening_OpeningMouse
  * As for Opening_RefreshUpdatePort, the opening being the game's.
@@ -11704,6 +11754,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ShowFloor", run_ShowFloor_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
+    { "Opening_DoCredits", run_Opening_DoCredits_cases },
+    { "Opening_UnDoCredits", run_Opening_UnDoCredits_cases },
     { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },

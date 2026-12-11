@@ -194,3 +194,5 @@ EuropeWin_LoadEurope
 ColonyWin_LoadColony
 Opening_DoPan
 Opening_UnDoShip
+Opening_DoCredits
+Opening_UnDoCredits

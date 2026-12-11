@@ -122,6 +122,7 @@ pub mod nation_words;
 pub mod native_trade;
 pub mod nearest;
 pub mod opening;
+pub mod opening_credits;
 pub mod opening_monsters;
 pub mod orders_menu;
 pub mod ownership;

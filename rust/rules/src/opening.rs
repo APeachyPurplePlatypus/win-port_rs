@@ -3,6 +3,7 @@
 use crate::drawing::{Port, Sprite};
 use crate::game::Game;
 use crate::host::{CdPlayer, Drawing, SoundPlayer};
+use crate::opening_credits::CreditCue;
 use crate::opening_monsters::{MonsterEvent, MonsterSlot};
 use crate::screen_area::Rect;
 use crate::sound::sound_play;
@@ -16,6 +17,7 @@ pub const MONSTER3_FRAMES: usize = 0xe;
 pub const MONSTER4_FRAMES: usize = 0x16;
 pub const MONSTER5_FRAMES: usize = 0xb;
 pub const MONSTER6_FRAMES: usize = 0xd;
+pub const CREDIT_BANNER_COUNT: usize = 0x15;
 
 /// The parts of the opening window that its routines use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +34,14 @@ pub struct Opening {
     pub behind_ship_area: Rect,
     /// The area of the scene the ship covered.
     pub ship_area: Rect,
+    /// When each credit comes up and goes, as the game's resource lists them, the last with
+    /// a start of [`END_OF_CREDITS`](crate::opening_credits::END_OF_CREDITS).
+    pub credit_cues: Vec<CreditCue>,
+    pub credit_banners: [Sprite; CREDIT_BANNER_COUNT],
+    /// The credit that is up, or the next to come up.
+    pub credit_index: i16,
+    /// Set while a credit is up.
+    pub credit_shown: i8,
     /// The events as the game's resource lists them, the last with a time of
     /// [`END_OF_EVENTS`](crate::opening_monsters::END_OF_EVENTS).
     pub monster_events: Vec<MonsterEvent>,
