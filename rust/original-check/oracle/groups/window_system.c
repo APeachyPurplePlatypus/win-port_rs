@@ -2613,6 +2613,76 @@ static void run_SuperWin_Init_cases(void)
     super_backdrop_initialised = 0;
 }
 
+/* PopupBoxDraw
+ * The window object is made as for SuperWin_Init's; the background tile's pictures are
+ * numbered from BACKGROUND_TILE_PICTURE. Each slot of the window's table of handlers is
+ * written as BORDERED_SLOT_EMPTY, _CLICK, _KEY or _OTHER, for no handler,
+ * bordered_win_dismiss_1020_667c, bordered_win_dismiss_1020_665a or any other.
+ * case:   where the window is, across and down, and its width and height (16-bit each); the
+ *         window the system makes and the main window (32-bit each); the game's palette
+ *         (16-bit)
+ * answer: whether the bordered window is sent away afterwards (16-bit); each slot of the
+ *         table (one byte each); how many calls were made on the system (one byte) and the
+ *         calls */
+#define BORDERED_SLOT_EMPTY 0
+#define BORDERED_SLOT_CLICK 1
+#define BORDERED_SLOT_KEY 2
+#define BORDERED_SLOT_OTHER 3
+#define BACKGROUND_TILE_PICTURE 0x920
+
+static void number_pictures(Sprite *pictures, int count, int first_number);
+__attribute__((weak)) int g_4bec;
+__attribute__((weak)) void bordered_win_dismiss_1020_667c(void) {}
+__attribute__((weak)) void bordered_win_dismiss_1020_665a(void) {}
+
+static void run_PopupBoxDraw_cases(void)
+{
+    static GameWin window;
+    struct {
+        i16 place[4];
+        far_ref window_made;
+        far_ref main_window;
+        u16 palette;
+    } __attribute__((packed)) box_given;
+    char *dialog_part = (char *)&window + PORT_DIALOG_BASE;
+    void **slots = (void **)(dialog_part + PORT_SCREEN_DSIZE);
+    int slot;
+
+    game_window_initialised = (char *)&window;
+    object_initialised = dialog_part;
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    while (read_exactly(&box_given, sizeof box_given)) {
+        __builtin_memset(&window, UNTOUCHED_BYTE, sizeof window);
+        ((GRPort *)&window)->win = (void *)GAME_WINDOW_SURFACE;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 51);
+        ((Screen *)&g_main_win)->win = (void *)box_given.main_window;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = box_given.window_made;
+        g_game_palette.hpal = box_given.palette;
+        g_4bec = 1;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        PopupBoxDraw((char *)&window, box_given.place[0], box_given.place[1],
+                     box_given.place[2], box_given.place[3]);
+        write_i16((i16)g_4bec);
+        for (slot = 0; slot < (int)(sizeof(EventTable) / sizeof(void *)); slot++) {
+            unsigned char kind = BORDERED_SLOT_OTHER;
+
+            if (slots[slot] == 0)
+                kind = BORDERED_SLOT_EMPTY;
+            else if (slots[slot] == (void *)bordered_win_dismiss_1020_667c)
+                kind = BORDERED_SLOT_CLICK;
+            else if (slots[slot] == (void *)bordered_win_dismiss_1020_665a)
+                kind = BORDERED_SLOT_KEY;
+            write_exactly(&kind, 1);
+        }
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+}
+
 EVENT_WINDOW_MENU_MAKING_RUNNER(init_and_set_1060_9e4d)
 EVENT_WINDOW_MENU_MAKING_RUNNER(init_and_set_1060_988e)
 EVENT_WINDOW_MENU_MAKING_RUNNER(init_and_set_1060_9931, , &init_owner)
@@ -6176,7 +6246,6 @@ static void run_Popup_DrawDude_cases(void) { run_drawn_cases(draw_Popup_DrawDude
  * more: how wide the window is, how tall the box is, whether the popup is framed, and how
  *       wide and tall its port is */
 #define WINDOW_TILE_PICTURE 0x910
-#define BACKGROUND_TILE_PICTURE 0x920
 
 extern void Popup_fill_area(Popup *popup, int unused1, int unused2, int unused3, int unused4);
 /* The picture popups tile their boxes with. */
@@ -11717,6 +11786,7 @@ const struct oracle_runner window_system_runners[] = {
     { "init_and_set_1060_9f01", run_init_and_set_1060_9f01_cases },
     { "init_and_set_1060_a1f6", run_init_and_set_1060_a1f6_cases },
     { "SuperWin_Init", run_SuperWin_Init_cases },
+    { "PopupBoxDraw", run_PopupBoxDraw_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
     { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },

@@ -7,6 +7,7 @@ pub mod advisor_reports;
 pub mod arithmetic;
 pub mod army;
 pub mod backdrop_window;
+pub mod bordered_window;
 pub mod building;
 pub mod building_arrival;
 pub mod building_sites;
