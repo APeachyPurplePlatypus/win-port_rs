@@ -122,6 +122,7 @@ use colonization_rules::opening_tick::opening_timer_proc;
 use colonization_rules::orders_menu::{
     main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
 };
+use colonization_rules::palette_chart::draw_palette_chart;
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
 use colonization_rules::pedia_window::{
@@ -383,6 +384,7 @@ enum SystemCall {
     DeletePalette,
     GetHotSpot,
     WipeRowsPass,
+    SetPixel,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1614,6 +1616,10 @@ impl Drawing for NotingSystem {
 
     fn draw_line(&mut self, port: &Port, ends: &Rect) {
         self.note(SystemCall::DrawLine, port.window).area = Some(*ends);
+    }
+
+    fn set_pixel(&mut self, port: &Port, x: i16, y: i16, color: i16) {
+        self.note(SystemCall::SetPixel, port.window).numbers = [x, y, color];
     }
 
     fn draw_sprite(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16) -> Rect {
@@ -21421,5 +21427,49 @@ fn map_draw_tile_rect_matches_the_original() {
             rows,
         );
         (NO_NUMBERS, game.random.state.to_le_bytes().to_vec())
+    });
+}
+
+/// Stretches of the calls from the first dot, across each change of block down a column and
+/// across, through the middle, and to the last dot and the showing of the port, on two
+/// windows, with the port's bounds the screen's. Between them they set every colour's block.
+#[test]
+fn draw_palette_chart_matches_the_original() {
+    const DOTS: i32 = 0x100 * 0x100;
+    let stretches = [
+        0,
+        0xf0,
+        0x1000 - 0x50,
+        0x2000 + 0xe0,
+        DOTS / 2 - 0x50,
+        DOTS - 0x80,
+    ];
+    let mut first_dots: Vec<i32> = stretches.to_vec();
+    first_dots.extend((0..0x100).map(|column| column * 0x100 + 0x80));
+    let mut cases = Vec::new();
+    for (number, first) in first_dots.into_iter().enumerate() {
+        let mut more = [0; 10];
+        more[0] = first as i16;
+        more[1] = (first >> 16) as i16;
+        cases.push(DrawnCase {
+            more,
+            ..drawn_windows()[number % 2]
+        });
+    }
+    assert_drawn_with_more_as_the_original("draw_palette_chart", &cases, |case, _, system| {
+        let port = Port {
+            bounds: Rect {
+                left: 0,
+                top: 0,
+                right: 640,
+                bottom: 480,
+            },
+            ..case.port()
+        };
+        draw_palette_chart(system, &port, &case.screen());
+        let first = joined_halves(case.more[0], case.more[1]) as usize;
+        system.calls.drain(..first.min(system.calls.len()));
+        system.calls.truncate(NOTED_CALLS);
+        (NO_NUMBERS, Vec::new())
     });
 }

@@ -166,6 +166,7 @@ enum system_call {
     DELETE_PALETTE,
     GET_HOT_SPOT,
     WIPE_ROWS_PASS,
+    SET_PIXEL,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6455,6 +6456,33 @@ static void draw_map_draw_tile_rect(void)
 }
 static void run_map_draw_tile_rect_cases(void) { run_drawn_cases(draw_map_draw_tile_rect); }
 
+/* The system sets a dot of a drawing port: noted with the port's surface, the dot's place
+ * across and down and the colour as the three numbers. */
+__attribute__((weak)) void SetPixel(void *port, int x, int y, int color)
+{
+    struct noted_call *note = note_call(SET_PIXEL, ((GRPort *)port)->win);
+
+    note->numbers[0] = x;
+    note->numbers[1] = y;
+    note->numbers[2] = color;
+}
+
+/* draw_palette_chart
+ * The calls are noted a stretch at a time, and the port's bounds are the screen's.
+ * more: the first call noted, low word first */
+extern void draw_palette_chart(void *port);
+
+static void draw_draw_palette_chart(void)
+{
+    noting_a_stretch = 1;
+    first_call_noted = (int)((u32)(unsigned short)drawn.more[0] | (u32)(unsigned short)drawn.more[1] << 16);
+    calls_passed_over = 0;
+    SetRect(&((GRPort *)drawn_window)->bounds, 0, 0, 640, 480);
+    draw_palette_chart(drawn_window);
+    noting_a_stretch = 0;
+}
+static void run_draw_palette_chart_cases(void) { run_drawn_cases(draw_draw_palette_chart); }
+
 /* MapWin_PieceIconDraw
  * The picture drawn is PIECE_PICTURE.
  * numbers: where the picture is drawn in the window's frame, across and down; the parts
@@ -11897,6 +11925,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_UpdateTerrain_all", run_MapWin_UpdateTerrain_all_cases },
     { "MapWin_DrawCursor", run_MapWin_DrawCursor_cases },
     { "map_draw_tile_rect", run_map_draw_tile_rect_cases },
+    { "draw_palette_chart", run_draw_palette_chart_cases },
     { "MapWin_PieceIconDraw", run_MapWin_PieceIconDraw_cases },
     { "map_draw_unit_marks", run_map_draw_unit_marks_cases },
     { "InfoCargo", run_InfoCargo_cases },
