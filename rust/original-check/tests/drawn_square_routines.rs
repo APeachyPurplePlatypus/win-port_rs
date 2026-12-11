@@ -15,6 +15,7 @@ use colonization_rules::drawn_square::{
     DrawnSquares, Surroundings,
 };
 use colonization_rules::game::Game;
+use colonization_rules::seam_block::setup_dither_map;
 use original_check::assert_matches_original;
 
 const DIRECTION_STEPS: usize = 9;
@@ -405,4 +406,79 @@ fn a_read_before_the_plane_stops_with_the_routine_named() {
     case.row_steps = [0; DIRECTION_STEPS];
     case.positions = [0; 5];
     neighbor_bits(&case.game(), 0xff, 0);
+}
+
+/// Matches `oracle/groups/drawn_square.c`.
+const SIDE_STEPS: usize = 5;
+const SIDE_COLUMN_STEPS: [i8; SIDE_STEPS] = [0, 1, 0, -1, 0];
+const SIDE_ROW_STEPS: [i8; SIDE_STEPS] = [-1, 0, 1, 0, 0];
+const SEAM_HANDLE_BEFORE: i16 = 7;
+const SEAM_HANDLE_GIVEN: i16 = 5;
+const SEAM_BLOCK_BYTES: usize = PLANE_BYTES * 4;
+const NOT_WRITTEN: u8 = 0xa5;
+const BLOCK_PATTERN: usize = 0x5a;
+
+/// A map of the size given, whose edges are not ocean, so that the ocean scan around a
+/// square of ocean beside a square drawn reads inside the plane.
+fn terrain_with_no_ocean_on_the_edges(dice: &mut Dice, width: i16, height: i16) -> Vec<u8> {
+    let mut terrain = Vec::with_capacity(PLANE_BYTES);
+    for position in 0..PLANE_BYTES as i16 {
+        let (column, row) = (position % width.max(1), position / width.max(1));
+        let is_on_an_edge = column == 0 || row == 0 || column == width - 1 || row >= height - 1;
+        let mut square = dice.terrain();
+        while is_on_an_edge && square & !TERRAIN_FLAGS == OCEAN {
+            square = dice.terrain();
+        }
+        terrain.push(square);
+    }
+    terrain
+}
+
+/// Maps of every shape that fits the plane, one square, and none; with a seam block and
+/// without; terrain of every kind, half of it water.
+#[test]
+fn setup_dither_map_matches_the_original() {
+    const SIZES: [(i16, i16); 7] = [(8, 8), (5, 6), (10, 6), (3, 7), (1, 1), (6, 1), (0, 4)];
+    const MAPS_OF_EACH_SIZE: usize = 40;
+    let mut dice = Dice(0x5eed);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (width, height) in SIZES {
+        for map in 0..MAPS_OF_EACH_SIZE {
+            let has_block = map % 2 == 0;
+            let terrain = terrain_with_no_ocean_on_the_edges(&mut dice, width, height);
+            oracle_input.extend(width.to_le_bytes());
+            oracle_input.extend(height.to_le_bytes());
+            oracle_input.push(u8::from(has_block));
+            oracle_input.extend(&terrain);
+
+            let mut game = Game::blank();
+            game.steps.column_steps = COMPASS_COLUMN_STEPS;
+            game.steps.row_steps = COMPASS_ROW_STEPS;
+            game.steps.side_column_steps = SIDE_COLUMN_STEPS;
+            game.steps.side_row_steps = SIDE_ROW_STEPS;
+            game.map_size.width = width;
+            game.map_size.height = height;
+            game.map.terrain = terrain;
+            game.seam_block = has_block.then(|| {
+                (0..SEAM_BLOCK_BYTES)
+                    .map(|place| (place ^ BLOCK_PATTERN) as u8)
+                    .collect()
+            });
+            setup_dither_map(&mut game);
+            let handle = if has_block {
+                SEAM_HANDLE_BEFORE
+            } else {
+                SEAM_HANDLE_GIVEN
+            };
+            let mut seams = game.seam_block.expect("the routine leaves a seam block");
+            if !has_block {
+                assert_eq!(seams.len(), (width * height) as usize * 4);
+            }
+            seams.resize(SEAM_BLOCK_BYTES, NOT_WRITTEN);
+            ported_results.extend(handle.to_le_bytes());
+            ported_results.extend(seams);
+        }
+    }
+    assert_matches_original("SetupDitherMap", &oracle_input, &ported_results);
 }
