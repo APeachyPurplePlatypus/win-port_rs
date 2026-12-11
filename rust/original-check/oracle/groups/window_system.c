@@ -8605,6 +8605,10 @@ static void run_OpenBackdrop_cases(void)
  *         byte each); the button's kind, id and handle (16-bit each), whether it is in the
  *         child (one byte) and its area (16-bit each); how many calls were made on the
  *         system (one byte) and the calls */
+extern void ColChild_InitCWin_style_nc(ColChild *o, char *title, int which, int x, int y, int w,
+                                       int h, int style, char save, char noclose);
+extern void ColChild_InitCWin_nc_parent(ColChild *o, char *title, int which, int x, int y, int w,
+                                        int h, int save, int noclose, void *parent);
 extern void ColChild_InitCWin_style_ncparent(ColChild *o, char *title, int which, int x, int y,
                                              int w, int h, int style, char save, char noclose,
                                              void *parent);
@@ -8617,28 +8621,57 @@ static void write_flag(int flag)
 
 #define CHILD_GAME_PALETTE 0x0b21
 
-static void run_ColChild_InitCWin_style_ncparent_cases(void)
+static struct {
+    far_ref window;
+    far_ref main_window;
+    far_ref parent_window;
+    signed char has_parent;
+    char title[TITLE_BYTES];
+    i16 which;
+    i16 place[4];
+    i16 style;
+    signed char save;
+    signed char noclose;
+    i16 port_width;
+    i16 count;
+    i16 placed[PLACED_WINDOWS];
+    i16 parent_size[4];
+    i16 picture[2];
+    far_ref answer;
+} __attribute__((packed)) child_given;
+
+typedef void (*child_maker)(ColChild *child, Screen *parent);
+
+static void make_with_style_and_parent(ColChild *child, Screen *parent)
+{
+    ColChild_InitCWin_style_ncparent(child, child_given.title, child_given.which,
+                                     child_given.place[0], child_given.place[1],
+                                     child_given.place[2], child_given.place[3],
+                                     child_given.style, child_given.save, child_given.noclose,
+                                     parent);
+}
+
+static void make_with_style(ColChild *child, Screen *parent)
+{
+    (void)parent;
+    ColChild_InitCWin_style_nc(child, child_given.title, child_given.which,
+                               child_given.place[0], child_given.place[1],
+                               child_given.place[2], child_given.place[3], child_given.style,
+                               child_given.save, child_given.noclose);
+}
+
+static void make_with_parent(ColChild *child, Screen *parent)
+{
+    ColChild_InitCWin_nc_parent(child, child_given.title, child_given.which,
+                                child_given.place[0], child_given.place[1],
+                                child_given.place[2], child_given.place[3], child_given.save,
+                                child_given.noclose, parent);
+}
+
+static void run_child_making_cases(child_maker make)
 {
     static char child_bytes[SCREEN_OBJECT_BYTES];
     static Screen parent;
-    struct {
-        far_ref window;
-        far_ref main_window;
-        far_ref parent_window;
-        signed char has_parent;
-        char title[TITLE_BYTES];
-        i16 which;
-        i16 place[4];
-        i16 style;
-        signed char save;
-        signed char noclose;
-        i16 port_width;
-        i16 count;
-        i16 placed[PLACED_WINDOWS];
-        i16 parent_size[4];
-        i16 picture[2];
-        far_ref answer;
-    } __attribute__((packed)) child_given;
     ColChild *child = (ColChild *)child_bytes;
     DialogWin *dialog = (DialogWin *)(child_bytes + PORT_DIALOG_BASE);
     EventTable *table = (EventTable *)(child_bytes + PORT_DIALOG_BASE + PORT_SCREEN_DSIZE);
@@ -8668,12 +8701,7 @@ static void run_ColChild_InitCWin_style_ncparent_cases(void)
         given.system_answer = child_given.answer;
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        ColChild_InitCWin_style_ncparent(child, child_given.title, child_given.which,
-                                         child_given.place[0], child_given.place[1],
-                                         child_given.place[2], child_given.place[3],
-                                         child_given.style, child_given.save,
-                                         child_given.noclose,
-                                         child_given.has_parent ? &parent : 0);
+        make(child, child_given.has_parent ? &parent : 0);
         write_exactly(&g_prefs_root, sizeof g_prefs_root);
         write_i16(child->which);
         write_exactly(&child->save_flag, 1);
@@ -8702,6 +8730,18 @@ static void run_ColChild_InitCWin_style_ncparent_cases(void)
     }
     game_window_initialised = 0;
     object_initialised = &initialised_screen;
+}
+
+static void run_ColChild_InitCWin_style_ncparent_cases(void)
+{
+    run_child_making_cases(make_with_style_and_parent);
+}
+
+static void run_ColChild_InitCWin_style_nc_cases(void) { run_child_making_cases(make_with_style); }
+
+static void run_ColChild_InitCWin_nc_parent_cases(void)
+{
+    run_child_making_cases(make_with_parent);
 }
 
 /* MainWin_DefaultDesktop: as a system case, on the main screen's windows, every byte of
@@ -9748,6 +9788,8 @@ const struct oracle_runner window_system_runners[] = {
     { "CloseBackdrop", run_CloseBackdrop_cases },
     { "OpenBackdrop", run_OpenBackdrop_cases },
     { "ColChild_InitCWin_style_ncparent", run_ColChild_InitCWin_style_ncparent_cases },
+    { "ColChild_InitCWin_style_nc", run_ColChild_InitCWin_style_nc_cases },
+    { "ColChild_InitCWin_nc_parent", run_ColChild_InitCWin_nc_parent_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },
     { "MainWin_ResetWindows", run_MainWin_ResetWindows_cases },
     { "PediaWin_ctor", run_PediaWin_ctor_cases },

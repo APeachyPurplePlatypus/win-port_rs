@@ -12,6 +12,7 @@ use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
 use colonization_rules::child_window_making::{
+    col_child_init_cwin_nc_parent, col_child_init_cwin_style_nc,
     col_child_init_cwin_style_ncparent, ChildWindowLook, NewChildWindow, COL_CHILD_DRAW_ALL,
     COL_CHILD_MIN_BUTTON, COL_CHILD_ON_MOVE, COL_CHILD_ON_SIZE,
 };
@@ -1897,6 +1898,15 @@ fn open_desktop_backdrop(
 /// Matches `oracle/groups/window_system.c`: the handle of the game's own colours.
 const CHILD_GAME_PALETTE: u16 = 0x0b21;
 
+type MakeChild = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    NewChildWindow,
+    &ChildWindowLook,
+    Option<&Screen>,
+);
+
 /// A child window made with what a case gives.
 struct ChildMaking {
     window: u32,
@@ -1948,8 +1958,9 @@ impl ChildMaking {
         bytes.extend(self.answer.to_le_bytes());
     }
 
-    /// Makes the child window as the oracle's runner does, and gives its answer.
-    fn ported_answer(&self) -> Vec<u8> {
+    /// Makes the child window with `make` as the oracle's runner does, and gives its
+    /// answer.
+    fn ported_answer(&self, make: MakeChild) -> Vec<u8> {
         const UNTOUCHED: u8 = 0x5a;
         let button_address = FarPointer(MINIMIZE_BUTTON_ADDRESS);
         let mut game = Game::blank();
@@ -1987,7 +1998,7 @@ impl ChildMaking {
         system.desktop = self.parent_size;
         system.pair = self.picture;
         let mut controls = Controls::default();
-        col_child_init_cwin_style_ncparent(
+        make(
             &mut game,
             &mut system,
             &mut controls,
@@ -2071,8 +2082,7 @@ impl ChildMaking {
 ///
 /// Left out: titles that do not fit the window's copy, where the original writes past it,
 /// and places whose frame passes 16 bits, which the oracle's wider `int` would not wrap.
-#[test]
-fn col_child_init_cwin_style_ncparent_matches_the_original() {
+fn assert_child_making_matches(routine: &str, make: MakeChild) {
     const WITHOUT_BUTTON_BYTES: [i8; 3] = [0, 1, -1];
     const KEPT_BYTES: [i8; 3] = [0, 1, -1];
     const PLACEMENTS: [(i16, [i16; PLACED_WINDOWS]); 3] =
@@ -2120,17 +2130,36 @@ fn col_child_init_cwin_style_ncparent_matches_the_original() {
                             answer: cycled(&ANSWERS, variant),
                         };
                         making.extend_case(&mut oracle_input);
-                        ported_results.extend(making.ported_answer());
+                        ported_results.extend(making.ported_answer(make));
                     }
                 }
             }
         }
     }
-    assert_matches_original(
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn col_child_init_cwin_style_ncparent_matches_the_original() {
+    assert_child_making_matches(
         "ColChild_InitCWin_style_ncparent",
-        &oracle_input,
-        &ported_results,
+        col_child_init_cwin_style_ncparent,
     );
+}
+
+#[test]
+fn col_child_init_cwin_style_nc_matches_the_original() {
+    assert_child_making_matches(
+        "ColChild_InitCWin_style_nc",
+        |game, system, controls, child, look, _| {
+            col_child_init_cwin_style_nc(game, system, controls, child, look);
+        },
+    );
+}
+
+#[test]
+fn col_child_init_cwin_nc_parent_matches_the_original() {
+    assert_child_making_matches("ColChild_InitCWin_nc_parent", col_child_init_cwin_nc_parent);
 }
 
 #[test]
@@ -2158,7 +2187,7 @@ fn a_child_title_past_its_copy_is_refused() {
         picture: (0, 0),
         answer: 0,
     };
-    making.ported_answer();
+    making.ported_answer(col_child_init_cwin_style_ncparent);
 }
 
 /// Where the colony window's controls are, in the order the object holds them.

@@ -102,6 +102,8 @@ EuropeWin_DrawLandUnit
 ColChild_OnSize
 ColChild_DrawAll
 ColChild_InitCWin_style_ncparent
+ColChild_InitCWin_style_nc
+ColChild_InitCWin_nc_parent
 ColChild_DragIconMUp
 ColChild_DragIconMove
 MapWin_RightMouseClick
