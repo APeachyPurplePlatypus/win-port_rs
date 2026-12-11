@@ -314,6 +314,8 @@ pub struct PediaWindow {
     pub kind: i16,
     /// Which group of entries the window shows, -1 once it is closed.
     pub category: i16,
+    /// Not nought once the window's scroll bar is made.
+    pub scroll_bar_made: i8,
     /// Not nought where the window was opened to be answered before anything else.
     pub modal: i8,
     pub initialised: i8,

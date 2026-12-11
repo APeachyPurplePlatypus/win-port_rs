@@ -105,7 +105,10 @@ use colonization_rules::orders_menu::{
 };
 use colonization_rules::pedia_entries::{pedia_win_add_string, PediaEntries};
 use colonization_rules::pedia_index::pedia_win_fill_list_area;
-use colonization_rules::pedia_window::{pedia_win_done, pedia_win_on_okclick, PediaWindowParts};
+use colonization_rules::pedia_window::{
+    pedia_win_done, pedia_win_init, pedia_win_init_default, pedia_win_on_okclick, NewPediaWindow,
+    PediaWindowParts, PEDIA_WIN_ON_OKCLICK,
+};
 use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
 use colonization_rules::placement_handlers::{
     col_child_draw_all, col_child_min_button, col_child_on_move, col_child_on_size,
@@ -2003,6 +2006,203 @@ fn super_win_init_matches_the_original() {
 
 /// Matches `oracle/groups/window_system.c`: the handle of the game's own colours.
 const CHILD_GAME_PALETTE: u16 = 0x0b21;
+
+/// Where the encyclopedia's close button is.
+const PEDIA_CLOSE_BUTTON_ADDRESS: u32 = 0x1060_4100;
+
+/// What `oracle/groups/window_system.c` reports of a control in the encyclopedia's chain.
+fn pedia_control_number(control: FarPointer) -> u8 {
+    match control.0 {
+        MINIMIZE_BUTTON_ADDRESS => 1,
+        PEDIA_CLOSE_BUTTON_ADDRESS => 2,
+        _ => 0,
+    }
+}
+
+type MakePedia =
+    fn(&mut Game, &mut NotingSystem, &mut Controls, NewPediaWindow, i8, Option<&Screen>);
+
+/// The encyclopedia's window set up with what a case gives.
+struct PediaMaking {
+    window: u32,
+    main_window: u32,
+    parent_window: u32,
+    modal: i8,
+    port_width: i16,
+    draw_color: u8,
+    desktop: Rect,
+    picture: (i16, i16),
+    answer: u32,
+}
+
+impl PediaMaking {
+    fn extend_case(&self, bytes: &mut Vec<u8>) {
+        bytes.extend(self.window.to_le_bytes());
+        bytes.extend(self.main_window.to_le_bytes());
+        bytes.extend(self.parent_window.to_le_bytes());
+        bytes.push(self.modal as u8);
+        bytes.extend(self.port_width.to_le_bytes());
+        bytes.push(self.draw_color);
+        extend_with_edges(bytes, self.desktop);
+        bytes.extend(self.picture.0.to_le_bytes());
+        bytes.extend(self.picture.1.to_le_bytes());
+        bytes.extend(self.answer.to_le_bytes());
+    }
+
+    /// Sets the window up with `make` as the oracle's runner does, and gives its answer.
+    fn ported_answer(&self, make: MakePedia) -> Vec<u8> {
+        const UNTOUCHED: u8 = 0x5a;
+        let untouched_word = i16::from_le_bytes([UNTOUCHED; 2]);
+        let mut game = Game::blank();
+        game.main_window = Screen {
+            window: WindowRef(self.main_window),
+            ..Screen::default()
+        };
+        game.game_palette = ColorTable {
+            palette: CHILD_GAME_PALETTE,
+        };
+        game.draw_color = self.draw_color;
+        let mut child = ChildWindowParts {
+            window: game_window_of_all_bytes(UNTOUCHED),
+            frame: ChildWindow::default(),
+            message: OwnMessage::BLANK,
+            minimize_button: ImageButton::default(),
+        };
+        child.window.screen.window = WindowRef(self.window);
+        child.window.dialog.first_control = FarPointer::NONE;
+        child.window.port.width = self.port_width;
+        let mut entries = PediaEntries::new();
+        entries.chosen = untouched_word;
+        entries.count = untouched_word;
+        entries.page = untouched_word;
+        let mut object = PediaWindowObject {
+            child,
+            close_button: ImageButton::default(),
+            scroll_bar: ScrollBar::default(),
+            list_port: picture_on(PEDIA_LIST_SURFACE),
+            entries,
+            window: PediaWindow {
+                kind: untouched_word,
+                category: untouched_word,
+                scroll_bar_made: UNTOUCHED as i8,
+                modal: UNTOUCHED as i8,
+                initialised: UNTOUCHED as i8,
+            },
+        };
+        let mut title = [UNTOUCHED; CHILD_TITLE_BYTES];
+        let parent = Screen {
+            window: WindowRef(self.parent_window),
+            ..Screen::default()
+        };
+        let mut system = noting_system(self.answer);
+        system.desktop = self.desktop;
+        system.pair = self.picture;
+        let mut controls = Controls::default();
+        make(
+            &mut game,
+            &mut system,
+            &mut controls,
+            NewPediaWindow {
+                object: &mut object,
+                title: &mut title,
+                address: INITIALISED_SCREEN_AT,
+                minimize_button_address: FarPointer(MINIMIZE_BUTTON_ADDRESS),
+                close_button_address: FarPointer(PEDIA_CLOSE_BUTTON_ADDRESS),
+            },
+            self.modal,
+            Some(&parent),
+        );
+
+        let pedia = &object.window;
+        let mut bytes = Vec::new();
+        for number in [
+            pedia.category,
+            pedia.kind,
+            object.entries.chosen,
+            object.entries.count,
+            object.entries.page,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.push(pedia.scroll_bar_made as u8);
+        bytes.push(pedia.modal as u8);
+        bytes.push(pedia.initialised as u8);
+        bytes.push(object.child.window.dialog.keyboard_nav as u8);
+        bytes.extend(title);
+        let frame = &object.child.frame;
+        bytes.extend(frame.placement_window.to_le_bytes());
+        bytes.push(frame.without_minimize_button as u8);
+        bytes.push(pedia_control_number(
+            object.child.window.dialog.first_control,
+        ));
+        let after_minimize_button = controls
+            .get(FarPointer(MINIMIZE_BUTTON_ADDRESS))
+            .map_or(FarPointer::NONE, |button| button.next);
+        bytes.push(pedia_control_number(after_minimize_button));
+        let close = controls
+            .get(FarPointer(PEDIA_CLOSE_BUTTON_ADDRESS))
+            .copied()
+            .expect("the close button is made");
+        bytes.extend(close.kind.to_le_bytes());
+        bytes.extend(close.id.to_le_bytes());
+        bytes.extend(close.system_window.to_le_bytes());
+        bytes.push(u8::from(
+            close.window == WindowRef(INITIALISED_SCREEN_AT.0 + 0x26),
+        ));
+        bytes.push(u8::from(
+            object.close_button.on_click == PEDIA_WIN_ON_OKCLICK,
+        ));
+        extend_with_edges(&mut bytes, close.area);
+        bytes.push(u8::from(close.next == FarPointer::NONE));
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// Windows opened to be answered first and not, among windows, main windows and parents
+/// that are and are not none, ports of different widths, drawing colours at the ends of a
+/// byte, and system answers that do and do not make what is asked.
+fn assert_pedia_making_matches(routine: &str, make: MakePedia) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for modal in [0i8, 1, -1] {
+        for window in WINDOWS {
+            for answer in ANSWERS {
+                variant += 1;
+                let making = PediaMaking {
+                    window,
+                    main_window: cycled(&WINDOWS, variant + 1),
+                    parent_window: cycled(&WINDOWS, variant + 2),
+                    modal,
+                    port_width: cycled(&[0, 640, -1], variant),
+                    draw_color: cycled(&[0, 0x80, 0xff], variant + 1),
+                    desktop: cycled(&DESKTOPS, variant),
+                    picture: cycled(&[(0, 0), (40, 96), (-1, i16::MAX)], variant),
+                    answer,
+                };
+                making.extend_case(&mut oracle_input);
+                ported_results.extend(making.ported_answer(make));
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn pedia_win_init_matches_the_original() {
+    assert_pedia_making_matches("PediaWin_Init", pedia_win_init);
+}
+
+#[test]
+fn pedia_win_init_default_matches_the_original() {
+    assert_pedia_making_matches(
+        "PediaWin_Init_default",
+        |game, system, controls, pedia, _, _| {
+            pedia_win_init_default(game, system, controls, pedia);
+        },
+    );
+}
 
 type MakeChild = fn(
     &mut Game,
@@ -4521,6 +4721,7 @@ fn assert_pedia_close_matches(
                 let mut pedia = PediaWindow {
                     kind: UNTOUCHED,
                     category: UNTOUCHED,
+                    scroll_bar_made: UNTOUCHED_BYTE,
                     modal,
                     initialised: UNTOUCHED_BYTE,
                 };
@@ -17791,6 +17992,7 @@ fn pedia_win_ctor_matches_the_original() {
             window: PediaWindow {
                 kind: word,
                 category: word,
+                scroll_bar_made: byte as i8,
                 modal: byte as i8,
                 initialised: byte as i8,
             },
