@@ -22,6 +22,7 @@ use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
 };
+use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
@@ -20632,4 +20633,38 @@ fn europe_win_load_europe_matches_the_original() {
     let mut ported_results = Vec::new();
     extend_with_calls(&mut ported_results, &system);
     assert_matches_original("EuropeWin_LoadEurope", &[0], &ported_results);
+}
+
+/// Matches the runner of ColonyWin_LoadColony in `oracle/groups/window_system.c`.
+const ROUTE_PANEL_LEFT: i16 = 0x180;
+const BACKGROUND_TILE_LEFT: i16 = 0x17f;
+
+/// Bottom pictures of their own size, of no size, of a size below nought across, and of
+/// sizes whose place under the halves passes the greatest 16-bit number. The calls are
+/// compared a stretch at a time.
+#[test]
+fn colony_win_load_colony_matches_the_original() {
+    const PICTURES: [(i16, i16); 5] = [(640, 96), (0, 0), (-3, 7), (5, 0x7f00), (0x7fff, -1)];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for picture in PICTURES {
+        for first_call_noted in [0, NOTED_CALLS] {
+            for number in [picture.0, picture.1, first_call_noted as i16] {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            let mut game = Game::blank();
+            game.route_panel_sprite.bounds.left = ROUTE_PANEL_LEFT;
+            game.background_tile.bounds.left = BACKGROUND_TILE_LEFT;
+            let mut system = noting_system(0);
+            system.pair = picture;
+            let mut backdrop = Port::default();
+            colony_win_load_colony(&game, &mut system, &mut backdrop);
+            system
+                .calls
+                .drain(..first_call_noted.min(system.calls.len()));
+            system.calls.truncate(NOTED_CALLS);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("ColonyWin_LoadColony", &oracle_input, &ported_results);
 }

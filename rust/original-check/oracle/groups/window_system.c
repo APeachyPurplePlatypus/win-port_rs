@@ -9804,6 +9804,46 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* ColonyWin_LoadColony, given a window object of nought bytes as large as the screens'.
+ * The trade routes' panel is told from the popups' tile by its left edge, ROUTE_PANEL_LEFT
+ * against BACKGROUND_TILE_LEFT.
+ * case:   the width and height of the picture loaded, and the first call noted (16-bit
+ *         each; see note_call)
+ * answer: how many calls were noted (one byte) and the calls */
+#define ROUTE_PANEL_LEFT 0x180
+#define BACKGROUND_TILE_LEFT 0x17f
+
+__attribute__((weak)) Sprite g_route_panel_sprite;
+extern void ColonyWin_LoadColony(void *window);
+
+static void run_ColonyWin_LoadColony_cases(void)
+{
+    static char colony[SCREEN_OBJECT_BYTES];
+    i16 colony_given[3];
+
+    copy_to_port_listener = note_copy_to_port;
+    noting_a_stretch = 1;
+    while (read_exactly(colony_given, sizeof colony_given)) {
+        __builtin_memset(colony, 0, sizeof colony);
+        __builtin_memset(&g_route_panel_sprite, 0, sizeof g_route_panel_sprite);
+        g_route_panel_sprite.bounds.left = ROUTE_PANEL_LEFT;
+        __builtin_memset(&g_background_tile, 0, sizeof g_background_tile);
+        g_background_tile.bounds.left = BACKGROUND_TILE_LEFT;
+        picture_given.width = colony_given[0];
+        picture_given.height = colony_given[1];
+        first_call_noted = colony_given[2];
+        calls_passed_over = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        ColonyWin_LoadColony(colony);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    noting_a_stretch = 0;
+    copy_to_port_listener = 0;
+}
+
 /* EuropeWin_LoadEurope, given a window object of pattern bytes as large as the screens'.
  * case:   one byte, not read
  * answer: how many calls were made on the system (one byte) and the calls */
@@ -11605,6 +11645,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "ShowFloor", run_ShowFloor_cases },
+    { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },
     { "wipe_rows", run_wipe_rows_cases },

@@ -191,3 +191,4 @@ show_fathers
 ColonyWin_DoBuildingFizzle
 KingRoom
 EuropeWin_LoadEurope
+ColonyWin_LoadColony
