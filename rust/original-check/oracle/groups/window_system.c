@@ -173,6 +173,9 @@ enum system_call {
     UNPAUSE_CD,
     OPEN_CD_TRAY,
     CLOSE_CD_TRAY,
+    PUSH_BUTTON,
+    CLICK_CHECK_BOX,
+    CLICK_RADIO_BUTTON,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -12379,6 +12382,115 @@ static void run_SRadioSet_Show_cases(void)
     }
 }
 
+/* dialog_mnemonic, on a dialog window with a chain of CHAINED_CONTROLS controls.
+ * case:   the key (one byte); which control is the window's first and which comes after
+ *         each (one byte each, -1 for none); for each control its kind, key, where its key
+ *         is in its title (16-bit, one byte, 16-bit), whether it can be pressed (16-bit; a
+ *         push button's or a check box's, by its kind), and for a set of radio buttons how
+ *         many it has (16-bit) and the mark of their memory (one byte).
+ *         Control k's handle in the system is FIRST_CHAINED_HANDLE + k. The window of the
+ *         button at place p of a set is the mark times RADIO_MARK_STEP plus p, and its key
+ *         is mnemonic_radio_keys[] at the two bits of the mark from bit 2p.
+ * answer: whether a control was pressed (16-bit), how many calls on the system were made
+ *         (one byte) and the calls */
+#define MNEMONIC_RADIO_BUTTONS 4
+
+struct mnemonic_control {
+    i16 kind;
+    signed char hotkey;
+    i16 hotkey_pos;
+    i16 enabled;
+    i16 radio_count;
+    unsigned char radio_mark;
+} __attribute__((packed));
+
+struct mnemonic_case {
+    signed char key;
+    signed char first;
+    signed char next[CHAINED_CONTROLS];
+    struct mnemonic_control controls[CHAINED_CONTROLS];
+} __attribute__((packed));
+
+static const struct {
+    char key;
+    int accel;
+} mnemonic_radio_keys[4] = { { 'a', 0 }, { 'a', -1 }, { 'b', 3 }, { (char)0xe1, 1 } };
+
+static unsigned char mnemonic_controls[CHAINED_CONTROLS][LARGEST_CONTROL_BYTES];
+static RadioItem mnemonic_radio_items[CHAINED_CONTROLS][MNEMONIC_RADIO_BUTTONS];
+
+static DlgControl *mnemonic_control(int which)
+{
+    return which < 0 ? 0 : (DlgControl *)mnemonic_controls[which];
+}
+
+/* The run-time library lower-cases the letters A to Z alone. */
+__attribute__((weak)) char *STRLWR(char *text)
+{
+    char *letter;
+
+    for (letter = text; *letter != 0; letter++)
+        if (*letter >= 'A' && *letter <= 'Z')
+            *letter += 'a' - 'A';
+    return text;
+}
+__attribute__((weak)) void MSPushButton(unsigned h) { note_call(PUSH_BUTTON, 0)->numbers[0] = h; }
+__attribute__((weak)) void checkbox_click(unsigned h) { note_call(CLICK_CHECK_BOX, 0)->numbers[0] = h; }
+__attribute__((weak)) void radio_click(unsigned h) { note_call(CLICK_RADIO_BUTTON, 0)->numbers[0] = h; }
+
+static void set_up_mnemonic_radio_buttons(int which, const struct mnemonic_control *given_control)
+{
+    SRadioSet *radios = (SRadioSet *)mnemonic_control(which);
+    RadioItem *items = mnemonic_radio_items[which];
+    int place;
+
+    fill_with_pattern(items, sizeof mnemonic_radio_items[which], 47 + which);
+    for (place = 0; place < MNEMONIC_RADIO_BUTTONS; place++) {
+        int keys = (given_control->radio_mark >> (2 * place)) & 3;
+
+        items[place].hwnd = given_control->radio_mark * RADIO_MARK_STEP + place;
+        items[place].key = mnemonic_radio_keys[keys].key;
+        items[place].accel = mnemonic_radio_keys[keys].accel;
+    }
+    radios->count = given_control->radio_count;
+    radios->items = items;
+}
+
+static void run_dialog_mnemonic_cases(void)
+{
+    struct mnemonic_case given;
+    i16 pressed;
+    int which;
+
+    while (read_exactly(&given, sizeof given)) {
+        fill_with_pattern(&window_object, sizeof window_object, 43);
+        window_object.first_ctl = mnemonic_control(given.first);
+        for (which = 0; which < CHAINED_CONTROLS; which++) {
+            const struct mnemonic_control *given_control = &given.controls[which];
+            DlgControl *control = mnemonic_control(which);
+
+            fill_with_pattern(control, LARGEST_CONTROL_BYTES, 44 + which);
+            control->next = mnemonic_control(given.next[which]);
+            control->kind = given_control->kind;
+            control->hotkey = given_control->hotkey;
+            control->hotkey_pos = given_control->hotkey_pos;
+            control->hwnd = FIRST_CHAINED_HANDLE + which;
+            if (given_control->kind == 6)
+                ((SButton *)control)->enabled = given_control->enabled;
+            else if (given_control->kind == 2)
+                ((SCheckBox *)control)->enabled = given_control->enabled;
+            else if (given_control->kind == 3)
+                set_up_mnemonic_radio_buttons(which, given_control);
+        }
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        pressed = (i16)dialog_mnemonic(&window_object, given.key);
+        write_exactly(&pressed, sizeof pressed);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 #define CONTROL_ENDING_RUNNER(routine, end) \
     static void run_##routine##_cases(void) \
     { \
@@ -12698,6 +12810,7 @@ const struct oracle_runner window_system_runners[] = {
     { "SCheckBox_dtor", run_SCheckBox_dtor_cases },
     { "SRadioSet_dtor_1050_80a3", run_SRadioSet_dtor_1050_80a3_cases },
     { "SRadioSet_Show", run_SRadioSet_Show_cases },
+    { "dialog_mnemonic", run_dialog_mnemonic_cases },
     { "SRegion_dtor_1008_ea2c", run_SRegion_dtor_1008_ea2c_cases },
     { "SScrollBar_dtor", run_SScrollBar_dtor_cases },
     { "SEditBox_dtor_1050_8171", run_SEditBox_dtor_1050_8171_cases },

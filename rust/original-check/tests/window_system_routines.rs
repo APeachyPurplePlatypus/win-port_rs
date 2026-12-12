@@ -43,12 +43,13 @@ use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
     msset_eblimit, msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control,
-    EditBox, ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
+    EditBox, Hotkey, ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{
     controls_invalidate, dialog_win_set_default_control_focus, Controls,
 };
 use colonization_rules::control_copies::*;
+use colonization_rules::control_keys::{dialog_mnemonic, ControlParts};
 use colonization_rules::control_look::{
     ControlLook, HEADING_FONT_AT, INFO_LARGE_FONT_AT, INFO_SMALL_FONT_AT, NUMBER_FONT_AT,
     REPORT_FONT_AT, REPORT_SMALL_FONT_AT, SMALL_FONT_AT, TINY_FONT_AT, TITLE_FONT_AT,
@@ -427,6 +428,9 @@ enum SystemCall {
     UnpauseCd,
     OpenCdTray,
     CloseCdTray,
+    PushButton,
+    ClickCheckBox,
+    ClickRadioButton,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1919,6 +1923,27 @@ impl SystemControls for NotingSystem {
     fn radio_button_window(&mut self, buttons: FarPointer, place: i16) -> i16 {
         let mark = buttons.0.wrapping_sub(RADIO_BUTTONS_ADDRESS) as i16;
         mark.wrapping_mul(RADIO_MARK_STEP).wrapping_add(place)
+    }
+
+    /// Matches the oracle's set of buttons: the key of each is one of `RADIO_HOTKEYS`, picked
+    /// by the two bits of the set's mark from twice its place.
+    fn radio_button_hotkey(&mut self, buttons: FarPointer, place: i16) -> Hotkey {
+        let mark = buttons.0.wrapping_sub(RADIO_BUTTONS_ADDRESS);
+        RADIO_HOTKEYS[(mark >> (2 * place)) as usize % RADIO_HOTKEYS.len()]
+    }
+
+    fn push_button(&mut self, button_window: i16) {
+        self.note(SystemCall::PushButton, WindowRef::NONE).numbers[0] = button_window;
+    }
+
+    fn click_check_box(&mut self, check_box_window: i16) {
+        self.note(SystemCall::ClickCheckBox, WindowRef::NONE)
+            .numbers[0] = check_box_window;
+    }
+
+    fn click_radio_button(&mut self, button_window: i16) {
+        self.note(SystemCall::ClickRadioButton, WindowRef::NONE)
+            .numbers[0] = button_window;
     }
 
     /// Matches the oracle's stand-in: the handle, the count, and how often memory was let
@@ -20908,6 +20933,271 @@ fn sradio_set_show_matches_the_original() {
         }
     }
     assert_matches_original("SRadioSet_Show", &oracle_input, &ported_results);
+}
+
+/// Matches the keys `oracle/groups/window_system.c` gives the buttons of its sets.
+const RADIO_HOTKEYS: [Hotkey; 4] = [
+    Hotkey {
+        key: b'a' as i8,
+        position: 0,
+    },
+    Hotkey {
+        key: b'a' as i8,
+        position: -1,
+    },
+    Hotkey {
+        key: b'b' as i8,
+        position: 3,
+    },
+    Hotkey {
+        key: 0xe1_u8 as i8,
+        position: 1,
+    },
+];
+const MNEMONIC_RADIO_BUTTONS: i16 = 4;
+const PUSH_BUTTON_KIND: i16 = 6;
+const NO_KEY: i16 = -1;
+
+/// One control of a dialog window that `dialog_mnemonic` is checked on, as the oracle's
+/// `mnemonic_control` gives it.
+#[derive(Clone, Copy)]
+struct MnemonicControl {
+    kind: i16,
+    hotkey: i8,
+    hotkey_position: i16,
+    enabled: i16,
+    radio_count: i16,
+    radio_mark: u8,
+}
+
+impl MnemonicControl {
+    const REGION: MnemonicControl = MnemonicControl {
+        kind: REGION_KIND,
+        hotkey: b'a' as i8,
+        hotkey_position: 0,
+        enabled: 1,
+        radio_count: 0,
+        radio_mark: 0,
+    };
+
+    fn case_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(self.kind.to_le_bytes());
+        bytes.extend(self.hotkey.to_le_bytes());
+        bytes.extend(self.hotkey_position.to_le_bytes());
+        bytes.extend(self.enabled.to_le_bytes());
+        bytes.extend(self.radio_count.to_le_bytes());
+        bytes.push(self.radio_mark);
+        bytes
+    }
+}
+
+/// The parts after their common one of the chained controls, each of which may be read only
+/// as the kind of control it is.
+struct MnemonicParts {
+    kinds: [i16; CHAINED_CONTROLS],
+    buttons: [Button; CHAINED_CONTROLS],
+    check_boxes: [CheckBox; CHAINED_CONTROLS],
+    radio_sets: [RadioSet; CHAINED_CONTROLS],
+}
+
+impl MnemonicParts {
+    fn which_of_kind(&self, address: FarPointer, kind: i16) -> usize {
+        let which = chained_control_at(address) as usize;
+        assert_eq!(
+            self.kinds[which], kind,
+            "control {which} is read as a kind it is not"
+        );
+        which
+    }
+}
+
+impl ControlParts for MnemonicParts {
+    fn button(&self, address: FarPointer) -> &Button {
+        &self.buttons[self.which_of_kind(address, PUSH_BUTTON_KIND)]
+    }
+
+    fn check_box(&self, address: FarPointer) -> &CheckBox {
+        &self.check_boxes[self.which_of_kind(address, CHECK_BOX_KIND)]
+    }
+
+    fn radio_set(&self, address: FarPointer) -> &RadioSet {
+        &self.radio_sets[self.which_of_kind(address, RADIO_SET_KIND)]
+    }
+}
+
+/// Gathers the oracle's case and the port's answer for `key` pressed in a window whose
+/// controls follow one another in the order of `chain`.
+fn press_mnemonic(
+    key: u8,
+    chain: &[usize],
+    given: &[MnemonicControl; CHAINED_CONTROLS],
+    oracle_input: &mut Vec<u8>,
+    ported_results: &mut Vec<u8>,
+) {
+    let next_of = |which: usize| {
+        let place = chain.iter().position(|&chained| chained == which)?;
+        chain.get(place + 1).copied()
+    };
+    oracle_input.push(key);
+    oracle_input.push(chain_byte(chain.first().copied()));
+    oracle_input.extend((0..CHAINED_CONTROLS).map(|which| chain_byte(next_of(which))));
+    for control in given {
+        oracle_input.extend(control.case_bytes());
+    }
+
+    let mut controls = Controls::default();
+    for (which, control) in given.iter().enumerate() {
+        controls.keep_at(
+            address_of_chained_control(Some(which)),
+            Control {
+                kind: control.kind,
+                hotkey: control.hotkey,
+                hotkey_position: control.hotkey_position,
+                next: address_of_chained_control(next_of(which)),
+                system_window: FIRST_CHAINED_HANDLE + which as i16,
+                ..Control::default()
+            },
+        );
+    }
+    let parts = MnemonicParts {
+        kinds: given.map(|control| control.kind),
+        buttons: given.map(|control| Button {
+            enabled: control.enabled,
+            ..Button::default()
+        }),
+        check_boxes: given.map(|control| CheckBox {
+            enabled: control.enabled,
+            ..CheckBox::default()
+        }),
+        radio_sets: given.map(|control| RadioSet {
+            count: control.radio_count,
+            items: FarPointer(RADIO_BUTTONS_ADDRESS + u32::from(control.radio_mark)),
+            ..RadioSet::default()
+        }),
+    };
+    let window = DialogWindow {
+        first_control: address_of_chained_control(chain.first().copied()),
+        ..DialogWindow::default()
+    };
+    let mut system = noting_system(0);
+    let pressed = dialog_mnemonic(&mut system, &controls, &parts, &window, key as i8);
+    ported_results.extend(pressed.to_le_bytes());
+    extend_with_calls(ported_results, &system);
+}
+
+/// Keys in both cases, letters outside A to Z in both cases, no key, and a key nothing has.
+const MNEMONIC_KEYS: [u8; 8] = [b'a', b'A', b'b', b'B', 0xc1, 0xe1, 0, b'z'];
+
+/// One control of each kind, with each key, its letter marked or not, pressable or not, for
+/// each key pressed.
+#[test]
+fn dialog_mnemonic_matches_the_original_for_one_control() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for kind in [
+        REGION_KIND,
+        CHECK_BOX_KIND,
+        RADIO_SET_KIND,
+        PUSH_BUTTON_KIND,
+    ] {
+        for hotkey in [b'a', b'A', b'b', 0xc1] {
+            for hotkey_position in [0, 5, NO_KEY] {
+                for enabled in [0, 1, -1] {
+                    for key in MNEMONIC_KEYS {
+                        let alone = MnemonicControl {
+                            kind,
+                            hotkey: hotkey as i8,
+                            hotkey_position,
+                            enabled,
+                            radio_count: 2,
+                            radio_mark: 0x0e,
+                        };
+                        let given = [alone, MnemonicControl::REGION, MnemonicControl::REGION];
+                        press_mnemonic(key, &[0], &given, &mut oracle_input, &mut ported_results);
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("dialog_mnemonic", &oracle_input, &ported_results);
+}
+
+/// Sets of fewer buttons than none, none, and one to all of the oracle's, with every key
+/// each of their buttons can have, for each key a button can have and one none has.
+#[test]
+fn dialog_mnemonic_matches_the_original_for_radio_buttons() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for radio_count in -1..=MNEMONIC_RADIO_BUTTONS {
+        let telling_bits = 2 * radio_count.max(0) as u32;
+        for radio_mark in 0..(1u32 << telling_bits) {
+            for key in [b'a', b'b', 0xe1, 0xc1] {
+                let radios = MnemonicControl {
+                    kind: RADIO_SET_KIND,
+                    hotkey: b'a' as i8,
+                    hotkey_position: NO_KEY,
+                    enabled: 1,
+                    radio_count,
+                    radio_mark: radio_mark as u8,
+                };
+                let given = [radios, MnemonicControl::REGION, MnemonicControl::REGION];
+                press_mnemonic(key, &[0], &given, &mut oracle_input, &mut ported_results);
+            }
+        }
+    }
+    assert_matches_original("dialog_mnemonic", &oracle_input, &ported_results);
+}
+
+/// Controls the key presses and controls it does not, in every order of all three, and
+/// in every chain of some of them.
+#[test]
+fn dialog_mnemonic_matches_the_original_along_a_chain() {
+    let button = |hotkey: u8, enabled: i16| MnemonicControl {
+        kind: PUSH_BUTTON_KIND,
+        hotkey: hotkey as i8,
+        enabled,
+        ..MnemonicControl::REGION
+    };
+    let setups = [
+        button(b'a', 1),
+        button(b'a', 0),
+        MnemonicControl {
+            kind: CHECK_BOX_KIND,
+            ..MnemonicControl::REGION
+        },
+        MnemonicControl {
+            kind: RADIO_SET_KIND,
+            hotkey_position: NO_KEY,
+            radio_count: 2,
+            radio_mark: 0b10,
+            ..MnemonicControl::REGION
+        },
+        MnemonicControl::REGION,
+        button(b'b', 1),
+    ];
+    let chains = every_chain();
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for chain in chains
+        .iter()
+        .filter(|chain| chain.len() == CHAINED_CONTROLS)
+    {
+        for pattern in 0..setups.len().pow(CHAINED_CONTROLS as u32) {
+            let given: [MnemonicControl; CHAINED_CONTROLS] = std::array::from_fn(|which| {
+                setups[pattern / setups.len().pow(which as u32) % setups.len()]
+            });
+            press_mnemonic(b'a', chain, &given, &mut oracle_input, &mut ported_results);
+        }
+    }
+    for (chain_number, chain) in chains.iter().enumerate() {
+        for first_setup in 0..setups.len() {
+            let given = std::array::from_fn(|which| setups[(first_setup + which) % setups.len()]);
+            let key = cycled(b"ab", chain_number);
+            press_mnemonic(key, chain, &given, &mut oracle_input, &mut ported_results);
+        }
+    }
+    assert_matches_original("dialog_mnemonic", &oracle_input, &ported_results);
 }
 
 /// Each control ending of some chains, for sets of no buttons, of some and of as many as 16
