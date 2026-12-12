@@ -306,6 +306,7 @@ build_window_1060_98d7
 GameWin_Init
 build_window_with_port
 sprite_extract_from_sheet
+init_water_sprites
 scrollbar_init
 sregion_init_1010_e8bc
 sregion_init_1048_dfb0

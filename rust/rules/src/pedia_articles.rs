@@ -890,10 +890,10 @@ fn draw_terrain_picture(
             for picture in look.pictures_on(game, row, column) {
                 let sprite = match picture {
                     TerrainPicture::Ground(ground) => {
-                        sprite_of(&game.terrain_base_sprites, ground, "grounds", page.routine)
+                        sprite_of(&game.map_art.bases, ground, "grounds", page.routine)
                     }
                     TerrainPicture::Over(over) => sprite_of(
-                        &game.terrain_sprites,
+                        &game.map_art.terrain,
                         over,
                         "terrain pictures",
                         page.routine,
@@ -1040,7 +1040,7 @@ fn write_bonus(
     spacer(&mut line, GAP_BEFORE_A_BONUS);
     pen.write(host, &line);
     let picture = sprite_of(
-        &game.terrain_sprites,
+        &game.map_art.terrain,
         BONUS_SPRITES.wrapping_add(bonus),
         "terrain pictures",
         routine,

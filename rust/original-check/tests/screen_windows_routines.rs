@@ -194,6 +194,14 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here makes a drawing port anew");
     }
 
+    fn lock_port(&mut self, _: &mut Port) {
+        panic!("no routine checked here locks a drawing port's surface");
+    }
+
+    fn unlock_port(&mut self, _: &mut Port) {
+        panic!("no routine checked here unlocks a drawing port's surface");
+    }
+
     fn init_port_sized(&mut self, _: &mut Port, _: i16, _: i16) -> i16 {
         panic!("no routine checked here makes a drawing port anew");
     }

@@ -339,6 +339,12 @@ pub trait Drawing {
     /// As `init_port` does over an area of a width and a height that starts at the
     /// origin.
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16;
+    /// Holds a drawing port's surface in place and gives the port where its pixels and its
+    /// rows are, so that they can be read and written directly, as the original's
+    /// `MSLockGraf` does. A port already held is left as it is.
+    fn lock_port(&mut self, port: &mut Port);
+    /// Lets a surface held by `lock_port` go, as the original's `MSUnlockGraf` does.
+    fn unlock_port(&mut self, port: &mut Port);
     /// Loads one of the game's pictures into a drawing port, which gets a surface of the
     /// picture's size, and puts `color_count` of the picture's colours from `first_color`
     /// on into the colours kept at `colors`. Gives 0 when the picture cannot be loaded.

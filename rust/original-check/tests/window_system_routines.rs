@@ -224,6 +224,7 @@ use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::vlist::VList;
+use colonization_rules::water_pictures::init_water_sprites;
 use colonization_rules::window_caption::*;
 use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
@@ -418,6 +419,8 @@ enum SystemCall {
     GetHotSpot,
     WipeRowsPass,
     SetPixel,
+    LockPort,
+    UnlockPort,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -557,6 +560,9 @@ struct NotingSystem {
     /// Whether the ports the system makes are given rows: `MADE_PORT_ROWS` over an area and
     /// `SIZED_PORT_ROWS` over a width and a height.
     made_ports_get_rows: bool,
+    /// Whether a picture cut out of a port is marked with the place it was cut from: its
+    /// bounds become the place across and down, the width and the height.
+    marks_cut_pictures: bool,
     disc: DiscPlayer,
     /// Where the mouse is at each look while a runner holds the button down, as the
     /// oracle's `mouse_script` gives them: the button comes up once no looks are left.
@@ -1503,7 +1509,7 @@ impl Drawing for NotingSystem {
 
     fn extract_sprite(
         &mut self,
-        _: &mut Sprite,
+        sprite: &mut Sprite,
         from: &Port,
         transparent: u8,
         x: i16,
@@ -1511,6 +1517,14 @@ impl Drawing for NotingSystem {
         width: i16,
         height: i16,
     ) {
+        if self.marks_cut_pictures {
+            sprite.bounds = Rect {
+                left: x,
+                top: y,
+                right: width,
+                bottom: height,
+            };
+        }
         let noted = self.note(SystemCall::ExtractSprite, from.window);
         noted.numbers = [x, y, width];
         noted.long_number = u32::from(height as u16) | u32::from(transparent) << 16;
@@ -1547,6 +1561,14 @@ impl Drawing for NotingSystem {
 
     fn dispose_port(&mut self, port: &mut Port) {
         self.note(SystemCall::DisposePort, port.window);
+    }
+
+    fn lock_port(&mut self, port: &mut Port) {
+        self.note(SystemCall::LockPort, port.window);
+    }
+
+    fn unlock_port(&mut self, port: &mut Port) {
+        self.note(SystemCall::UnlockPort, port.window);
     }
 
     fn init_port_sized(&mut self, port: &mut Port, width: i16, height: i16) -> i16 {
@@ -3308,6 +3330,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 picture_widths: None,
                 picture_heights: None,
                 made_ports_get_rows: false,
+                marks_cut_pictures: false,
                 disc: DiscPlayer::default(),
                 mouse_looks: None,
             };
@@ -3725,6 +3748,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
                 };
@@ -3826,6 +3850,7 @@ fn map_win_show_map_matches_the_original() {
                             picture_widths: None,
                             picture_heights: None,
                             made_ports_get_rows: false,
+                            marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
                         };
@@ -3957,6 +3982,7 @@ fn show_map_region_matches_the_original() {
                                 picture_widths: None,
                                 picture_heights: None,
                                 made_ports_get_rows: false,
+                                marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
                             };
@@ -4121,6 +4147,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 picture_widths: None,
                                 picture_heights: None,
                                 made_ports_get_rows: false,
+                                marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
                             };
@@ -4206,6 +4233,7 @@ fn the_scroll_page_routines_match_the_original() {
                         picture_widths: None,
                         picture_heights: None,
                         made_ports_get_rows: false,
+                        marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
                     };
@@ -4276,6 +4304,7 @@ fn set_bar_page_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
                 };
@@ -4369,6 +4398,7 @@ fn the_closing_screens_match_the_original() {
                         picture_widths: None,
                         picture_heights: None,
                         made_ports_get_rows: false,
+                        marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
                     };
@@ -4461,6 +4491,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             picture_widths: None,
                             picture_heights: None,
                             made_ports_get_rows: false,
+                            marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
                         };
@@ -4541,6 +4572,7 @@ fn win_clamp_client_size_matches_the_original() {
                         picture_widths: None,
                         picture_heights: None,
                         made_ports_get_rows: false,
+                        marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
                     };
@@ -4624,6 +4656,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
                 };
@@ -4866,6 +4899,7 @@ fn assert_placement_handler_matches(
                                 picture_widths: None,
                                 picture_heights: None,
                                 made_ports_get_rows: false,
+                                marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
                             };
@@ -4933,6 +4967,7 @@ fn quiet_system() -> NotingSystem {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
     }
@@ -5588,6 +5623,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
     }
@@ -7187,6 +7223,7 @@ fn the_ok_clicks_match_the_original() {
                             picture_widths: None,
                             picture_heights: None,
                             made_ports_get_rows: false,
+                            marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
                         };
@@ -7259,6 +7296,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
                 };
@@ -7556,6 +7594,7 @@ fn script_system(script: &Script) -> NotingSystem {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
     }
@@ -8721,6 +8760,7 @@ impl DrawnCase {
             picture_widths: None,
             picture_heights: None,
             made_ports_get_rows: false,
+            marks_cut_pictures: false,
             disc: DiscPlayer::default(),
             mouse_looks: None,
         }
@@ -12059,6 +12099,56 @@ fn hold_the_button(system: &mut NotingSystem, case: &DrawnCase, script_at: usize
     system.mouse_looks = Some(places.map(|place| (place[0], place[1])).collect());
 }
 
+/// Each ground and terrain picture numbered by its place in the one table they make, from
+/// nought, as the oracle's runner numbers them.
+fn number_the_grounds_and_terrain(art: &mut MapArt) {
+    let pictures = art.bases.iter_mut().chain(art.terrain.iter_mut());
+    for (picture, place) in pictures.zip(0i16..) {
+        *picture = Sprite::EMPTY;
+        picture.bounds.left = place;
+    }
+}
+
+/// Sheets on two surfaces, of the water picture's size, of none and of the most 16 bits
+/// hold. Every ground and terrain picture is written, so that a picture cut into the wrong
+/// place shows.
+#[test]
+fn init_water_sprites_matches_the_original() {
+    const SHEETS: [(u32, (i16, i16)); 3] = [
+        (0x2200_0010, (0x280, 0x1e0)),
+        (0, (0, 0)),
+        (0x7fff_fff1, (i16::MAX, -1)),
+    ];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (surface, (width, height)) in SHEETS {
+        oracle_input.extend(surface.to_le_bytes());
+        oracle_input.extend(width.to_le_bytes());
+        oracle_input.extend(height.to_le_bytes());
+
+        let mut game = Game::blank();
+        number_the_grounds_and_terrain(&mut game.map_art);
+        game.sprite_sheet = Port {
+            window: WindowRef(surface),
+            ..Port::default()
+        };
+        let mut system = NotingSystem {
+            pair: (width, height),
+            marks_cut_pictures: true,
+            ..noting_system(0)
+        };
+        init_water_sprites(&mut game, &mut system);
+        let art = &game.map_art;
+        for picture in art.bases.iter().chain(art.terrain.iter()) {
+            ported_results.extend(area_bytes(&picture.bounds));
+        }
+        ported_results.extend(port_bytes(&game.sprite_sheet));
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("init_water_sprites", &oracle_input, &ported_results);
+}
+
 /// Matches `oracle/groups/window_system.c`: where the mouse script starts in a drag's case.
 const DRAG_LOOKS_AT: usize = 0;
 
@@ -13926,6 +14016,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
     };
@@ -23118,11 +23209,11 @@ fn set_up_the_terrains(game: &mut Game, yielding_jobs: i16, bonus: i16) {
         *name = RESOURCE_NAMES_FROM + number;
     }
     game.feature_words[FEATURE_FOREST_WORD] = FOREST_WORD;
-    for (ground, number) in game.terrain_base_sprites.iter_mut().zip(0i16..) {
+    for (ground, number) in game.map_art.bases.iter_mut().zip(0i16..) {
         *ground = Sprite::EMPTY;
         ground.bounds.left = GROUNDS_MARKED_FROM + number;
     }
-    for (picture, number) in game.terrain_sprites.iter_mut().zip(0i16..) {
+    for (picture, number) in game.map_art.terrain.iter_mut().zip(0i16..) {
         *picture = Sprite::EMPTY;
         picture.bounds.left = TERRAIN_PICTURES_MARKED_FROM + number;
     }
