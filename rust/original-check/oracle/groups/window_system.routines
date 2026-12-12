@@ -639,3 +639,8 @@ GenerateActiveUnit
 GenerateUnit
 unit_is_active
 move_rate
+GenerateUnitsRegion
+ConformToView
+max_int_1040_445d
+min_int_1040_4483
+site_get

@@ -1,9 +1,11 @@
-//! Draws a unit on the map window at its square, solid or blinking with the selected unit.
+//! Draws units on the map window at their squares, solid or blinking with the selected unit.
 
 use crate::control_chain::Controls;
 use crate::game::Game;
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
+use crate::map_planes::site_get;
 use crate::map_searches::find_colony;
+use crate::map_view::conform_to_view;
 use crate::nation::{NationControl, EUROPEAN_NATION_COUNT};
 use crate::popup_text::PopupFonts;
 use crate::unit::Unit;
@@ -151,4 +153,56 @@ fn selected_unit(game: &Game, selected_index: i16) -> Unit {
         .unwrap_or_else(|| {
             panic!("GenerateUnit reads selected unit {selected_index}, past the unit table")
         })
+}
+
+/// How far a nation's bit is moved up, both in a square's site byte, where it says the nation
+/// has seen the square, and in a unit's flags, where it says the nation has seen the unit.
+const SEEN_BITS_SHIFT: u16 = 4;
+
+/// The original's `GenerateUnitsRegion`: draws the unit at the head of each stack inside a
+/// rectangle of the map, clipped to the view, that the viewing nation can see: its own units
+/// where it has seen the square, others where it has seen the unit, or every unit while the
+/// whole map is shown.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_units_region(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    first_column: i16,
+    first_row: i16,
+    columns: i16,
+    rows: i16,
+    fonts: PopupFonts,
+) {
+    let (mut left, mut top) = (first_column, first_row);
+    let mut right = first_column.wrapping_add(columns).wrapping_sub(1);
+    let mut bottom = first_row.wrapping_add(rows).wrapping_sub(1);
+    conform_to_view(&game.view, &mut left, &mut top, &mut right, &mut bottom);
+    let viewer = game.header.view_nation() as u8;
+    let seen_bit = seen_bit_of(viewer);
+
+    let mut unit_index = 0;
+    while unit_index < game.header.unit_count() {
+        let unit = *unit_record(game, unit_index);
+        let (column, row) = (i16::from(unit.x()), i16::from(unit.y()));
+        let is_inside = (left..=right).contains(&column) && (top..=bottom).contains(&row);
+        if unit.unit_above() < 0 && is_inside {
+            let is_seen = if unit.owner_nation() == viewer {
+                site_get(game, column, row) & seen_bit != 0
+            } else {
+                unit.owner_and_flags() & seen_bit != 0
+            };
+            if is_seen || game.header.is_whole_map_shown() {
+                generate_unit(game, host, controls, report, unit_index, fonts);
+            }
+        }
+        unit_index += 1;
+    }
+}
+
+/// A nation's bit among the seen bits; nations past the four powers have none.
+fn seen_bit_of(nation: u8) -> u8 {
+    let nation_bit = 1u16.checked_shl(u32::from(nation)).unwrap_or(0);
+    (nation_bit << SEEN_BITS_SHIFT) as u8
 }
