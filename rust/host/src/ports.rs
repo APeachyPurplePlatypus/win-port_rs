@@ -176,7 +176,7 @@ fn lock_for_a_moment(system: &mut DrawingSystem, port: &mut Port) -> bool {
 
 /// How the blitters are told a port's pixels lie: rows `row_bytes` apart, counted from the
 /// last in memory where the surface is not top-down.
-fn bitmap_shape(system: &DrawingSystem, port: &Port) -> BitmapShape {
+pub(crate) fn bitmap_shape(system: &DrawingSystem, port: &Port) -> BitmapShape {
     let direction = if msgraf_orient(system, port.window) != 0 {
         1
     } else {

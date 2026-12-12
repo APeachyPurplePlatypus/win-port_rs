@@ -1,0 +1,17 @@
+SetGlobalSpriteScale
+GetGlobalSpriteScale
+scale_cache_reset
+ScaleMult
+Sprite_DrawSprite
+Sprite_DrawMonoSprite
+sprite_draw
+Sprite_DrawMono
+sprite_draw_in_colour
+sprite_draw9_in_colour
+sprite_draw_colour_fe
+sprite_width_1068_9abd
+sprite_height_1068_9ae0
+rect_width_1068_99a9
+rect_height_1068_99c8
+max_int_1068_98e4
+MSGetTicks_1068_990a
