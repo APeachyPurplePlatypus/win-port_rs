@@ -10,6 +10,9 @@
  * routine that only a C++ compiler builds, because it reaches into the base of a window
  * object, is listed in NAME.cxx_routines instead; a runner calls it as it calls any other.
  *
+ * The groups in groups/ stand in for routines of the drawing library, so the drawing
+ * library's own groups, in drawing_groups/, are built into a second oracle program.
+ *
  * `int` is 32 bits here and was 16 in the 1995 program. Cases must keep every intermediate
  * value inside 16 bits, where the two agree.
  *

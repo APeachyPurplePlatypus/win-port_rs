@@ -1,13 +1,16 @@
-//! Builds the oracle: a 32-bit C program that runs the original routines.
+//! Builds the oracles: 32-bit C programs that run the original routines.
 //!
-//! The oracle is made of groups. A group is `oracle/groups/NAME.c`, which holds the runners
-//! for some original routines, and `oracle/groups/NAME.routines`, which lists the original
-//! routines to link for it, one name a line. Adding a group means adding those two files and
-//! nothing else: this script finds every group, links the routines they list, and writes the
-//! table the oracle looks runners up in.
+//! An oracle is made of groups. A group is `NAME.c` in the oracle's groups directory, which
+//! holds the runners for some original routines, and `NAME.routines` beside it, which lists
+//! the original routines to link for it, one name a line. Adding a group means adding those
+//! two files and nothing else: this script finds every group, links the routines they list,
+//! and writes the table the oracle looks runners up in.
 //!
 //! A group whose routines include some that only a C++ compiler builds (those that reach into
-//! the base of a window object) lists them in `oracle/groups/NAME.cxx_routines` instead.
+//! the base of a window object) lists them in `NAME.cxx_routines` instead.
+//!
+//! The game's groups stand in for the drawing library's routines, so the drawing library's
+//! own groups are built into an oracle of their own.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -17,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const ORACLE_DIRECTORY: &str = "oracle";
-const GROUPS_DIRECTORY: &str = "oracle/groups";
 const SHARED_ORACLE_SOURCES: [&str; 2] = ["oracle/oracle_main.c", "oracle/host_stubs.c"];
 /// The layers of the original program a listed routine may come from, searched in this order.
 const ORIGINAL_LAYERS: [&str; 3] = ["game", "gfx", "platform"];
@@ -28,51 +30,84 @@ const C_LINKAGE_MARK: &str = "extern \"C\"";
 /// Globals that live inside another global: `name container offset` on each line.
 const GLOBAL_ALIASES: &str = "src/gen/aliases.txt";
 
+/// One oracle program: where its groups are, what it is called, and the variable that tells
+/// the tests where it is.
+struct OracleProgram {
+    groups_directory: &'static str,
+    program_name: &'static str,
+    location_variable: &'static str,
+}
+
+const ORACLE_PROGRAMS: [OracleProgram; 2] = [
+    OracleProgram {
+        groups_directory: "oracle/groups",
+        program_name: "oracle",
+        location_variable: "ORIGINAL_ORACLE",
+    },
+    OracleProgram {
+        groups_directory: "oracle/drawing_groups",
+        program_name: "drawing_oracle",
+        location_variable: "ORIGINAL_DRAWING_ORACLE",
+    },
+];
+
 fn main() {
     let repository_root = repository_root();
     let output_directory = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let group_names = find_group_names();
+    println!("cargo:rerun-if-changed={ORACLE_DIRECTORY}");
+    println!("cargo:rerun-if-env-changed=CC");
+    println!("cargo:rerun-if-env-changed=CXX");
+    for program in &ORACLE_PROGRAMS {
+        let location = build_oracle_program(&repository_root, &output_directory, program);
+        println!(
+            "cargo:rustc-env={}={}",
+            program.location_variable,
+            location.display()
+        );
+    }
+}
 
-    let group_table = output_directory.join("oracle_group_table.c");
+/// Builds one oracle program from its groups, and gives where it is.
+fn build_oracle_program(
+    repository_root: &Path,
+    output_directory: &Path,
+    program: &OracleProgram,
+) -> PathBuf {
+    let groups_directory = Path::new(program.groups_directory);
+    let group_names = find_group_names(groups_directory);
+
+    let group_table = output_directory.join(format!("{}_group_table.c", program.program_name));
     fs::write(&group_table, render_group_table(&group_names))
         .unwrap_or_else(|error| panic!("could not write {}: {error}", group_table.display()));
 
     let mut sources: Vec<PathBuf> = SHARED_ORACLE_SOURCES.iter().map(PathBuf::from).collect();
     sources.push(repository_root.join(GLOBALS_SOURCE));
     for group_name in &group_names {
-        sources.push(Path::new(GROUPS_DIRECTORY).join(format!("{group_name}.c")));
+        sources.push(groups_directory.join(format!("{group_name}.c")));
     }
-
-    println!("cargo:rerun-if-changed={ORACLE_DIRECTORY}");
-    println!("cargo:rerun-if-env-changed=CC");
     for source in &sources {
         println!("cargo:rerun-if-changed={}", source.display());
     }
     // Written by this script on every run, so it is not among the files that start one.
     sources.push(group_table);
-    for routine in routines_listed_by(&group_names) {
-        let original = find_original_routine(&repository_root, &routine);
+    for routine in routines_listed_by(groups_directory, &group_names) {
+        let original = find_original_routine(repository_root, &routine);
         println!("cargo:rerun-if-changed={}", original.display());
-        sources.push(c_source_of(&original, &output_directory));
+        sources.push(c_source_of(&original, output_directory));
     }
-
-    println!("cargo:rerun-if-env-changed=CXX");
-    for routine in cxx_routines_listed_by(&group_names) {
-        let original = find_original_routine(&repository_root, &routine);
+    for routine in cxx_routines_listed_by(groups_directory, &group_names) {
+        let original = find_original_routine(repository_root, &routine);
         println!("cargo:rerun-if-changed={}", original.display());
         sources.push(compile_cxx_routine(
-            &repository_root,
+            repository_root,
             &original,
-            &output_directory,
+            output_directory,
         ));
     }
 
-    let oracle_program = output_directory.join("oracle");
-    compile_oracle(&repository_root, &sources, &oracle_program);
-    println!(
-        "cargo:rustc-env=ORIGINAL_ORACLE={}",
-        oracle_program.display()
-    );
+    let oracle_program = output_directory.join(program.program_name);
+    compile_oracle(repository_root, &sources, &oracle_program);
+    oracle_program
 }
 
 fn repository_root() -> PathBuf {
@@ -86,9 +121,9 @@ fn repository_root() -> PathBuf {
 }
 
 /// The name of every group, sorted so that the build does not depend on directory order.
-fn find_group_names() -> Vec<String> {
-    let entries = fs::read_dir(GROUPS_DIRECTORY)
-        .unwrap_or_else(|error| panic!("could not list {GROUPS_DIRECTORY}: {error}"));
+fn find_group_names(groups_directory: &Path) -> Vec<String> {
+    let entries = fs::read_dir(groups_directory)
+        .unwrap_or_else(|error| panic!("could not list {}: {error}", groups_directory.display()));
     let mut group_names: Vec<String> = entries
         .map(|entry| entry.expect("a readable directory entry").path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "c"))
@@ -104,10 +139,10 @@ fn find_group_names() -> Vec<String> {
 }
 
 /// Every original routine the groups list, once each however many groups list it.
-fn routines_listed_by(group_names: &[String]) -> BTreeSet<String> {
+fn routines_listed_by(groups_directory: &Path, group_names: &[String]) -> BTreeSet<String> {
     let mut routines = BTreeSet::new();
     for group_name in group_names {
-        let list = Path::new(GROUPS_DIRECTORY).join(format!("{group_name}.routines"));
+        let list = groups_directory.join(format!("{group_name}.routines"));
         let listed = fs::read_to_string(&list).unwrap_or_else(|error| {
             panic!(
                 "group `{group_name}` needs its routine list {}: {error}",
@@ -121,10 +156,10 @@ fn routines_listed_by(group_names: &[String]) -> BTreeSet<String> {
 
 /// Every original routine the groups list as needing the C++ compiler. A group need not
 /// have such a list.
-fn cxx_routines_listed_by(group_names: &[String]) -> BTreeSet<String> {
+fn cxx_routines_listed_by(groups_directory: &Path, group_names: &[String]) -> BTreeSet<String> {
     let mut routines = BTreeSet::new();
     for group_name in group_names {
-        let list = Path::new(GROUPS_DIRECTORY).join(format!("{group_name}.cxx_routines"));
+        let list = groups_directory.join(format!("{group_name}.cxx_routines"));
         if !list.exists() {
             continue;
         }

@@ -7,6 +7,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 const ORACLE_PROGRAM: &str = env!("ORIGINAL_ORACLE");
+const DRAWING_ORACLE_PROGRAM: &str = env!("ORIGINAL_DRAWING_ORACLE");
 /// The oracle reads the routine's name from a field of this size, padded with zeros.
 const ROUTINE_NAME_BYTES: usize = 48;
 
@@ -15,11 +16,15 @@ const ROUTINE_NAME_BYTES: usize = 48;
 ///
 /// Panics when the oracle cannot be run or does not know the routine.
 pub fn run_original_routine(routine: &str, cases: &[u8]) -> Vec<u8> {
-    let mut oracle = Command::new(ORACLE_PROGRAM)
+    run_oracle_program(ORACLE_PROGRAM, routine, cases)
+}
+
+fn run_oracle_program(oracle_program: &str, routine: &str, cases: &[u8]) -> Vec<u8> {
+    let mut oracle = Command::new(oracle_program)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .unwrap_or_else(|error| panic!("could not start the oracle {ORACLE_PROGRAM}: {error}"));
+        .unwrap_or_else(|error| panic!("could not start the oracle {oracle_program}: {error}"));
 
     let mut oracle_input = oracle.stdin.take().expect("the oracle's input is piped");
     let request = oracle_request(routine, cases);
@@ -55,13 +60,24 @@ fn oracle_request(routine: &str, cases: &[u8]) -> Vec<u8> {
 /// `ported_results`.
 pub fn assert_matches_original(routine: &str, oracle_input: &[u8], ported_results: &[u8]) {
     let original_results = run_original_routine(routine, oracle_input);
+    assert_same_results(routine, &original_results, ported_results);
+}
+
+/// As [`assert_matches_original`], for a routine of the drawing library, which runs in an
+/// oracle of its own.
+pub fn assert_drawing_matches_original(routine: &str, oracle_input: &[u8], ported_results: &[u8]) {
+    let original_results = run_oracle_program(DRAWING_ORACLE_PROGRAM, routine, oracle_input);
+    assert_same_results(routine, &original_results, ported_results);
+}
+
+fn assert_same_results(routine: &str, original_results: &[u8], ported_results: &[u8]) {
     assert!(!ported_results.is_empty(), "`{routine}` was given no cases");
     assert_eq!(
         original_results.len(),
         ported_results.len(),
         "the oracle answered a different number of bytes for `{routine}`"
     );
-    if let Some(first_difference) = first_differing_byte(&original_results, ported_results) {
+    if let Some(first_difference) = first_differing_byte(original_results, ported_results) {
         panic!(
             "`{routine}` differs from the original at result byte {first_difference}: \
              the original gives {:#04x}, the port {:#04x}",

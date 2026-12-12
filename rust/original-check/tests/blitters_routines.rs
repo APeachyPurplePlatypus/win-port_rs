@@ -9,7 +9,7 @@ use colonization_host::blitters::{
     asm_copy_bits, asm_draw_mono_sprite, asm_draw_sprite, asm_fill_rect, asm_wipe_rows, Area,
     BitmapShape, CopyBitmaps, SpriteBlit, WipeRows,
 };
-use original_check::{assert_matches_original, pattern_byte};
+use original_check::{assert_drawing_matches_original, pattern_byte};
 
 const BITMAP_BYTES: usize = 768;
 const BITMAP_WIDTH: i16 = 32;
@@ -94,7 +94,7 @@ fn asm_fill_rect_matches_the_original() {
             ported_results.extend(bitmap);
         }
     }
-    assert_matches_original("asm_fill_rect", &oracle_input, &ported_results);
+    assert_drawing_matches_original("asm_fill_rect", &oracle_input, &ported_results);
 }
 
 struct CopyCase {
@@ -188,7 +188,7 @@ fn asm_copy_bits_matches_the_original() {
         );
         ported_results.extend(onto);
     }
-    assert_matches_original("asm_copy_bits", &oracle_input, &ported_results);
+    assert_drawing_matches_original("asm_copy_bits", &oracle_input, &ported_results);
 }
 
 const SPRITE_ROW_COUNT: i16 = 12;
@@ -334,7 +334,7 @@ fn check_sprite_drawing(routine: &str, draw: impl Fn(&SpriteBlit, &mut [u8], u8)
         case_count > 300,
         "only {case_count} cases kept for `{routine}`"
     );
-    assert_matches_original(routine, &oracle_input, &ported_results);
+    assert_drawing_matches_original(routine, &oracle_input, &ported_results);
 }
 
 #[test]
@@ -437,5 +437,5 @@ fn asm_wipe_rows_matches_the_original() {
         case_count += 1;
     }
     assert!(case_count > 150, "only {case_count} wipe cases kept");
-    assert_matches_original("asm_wipe_rows", &oracle_input, &ported_results);
+    assert_drawing_matches_original("asm_wipe_rows", &oracle_input, &ported_results);
 }
