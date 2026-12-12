@@ -205,7 +205,11 @@ use colonization_rules::popup_lists::{
 };
 use colonization_rules::popup_making::{popup_ctor, popup_init, PopupPlace};
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
-use colonization_rules::popup_running::{popup_exec, DRAWN_ONLY_FLAG};
+use colonization_rules::popup_running::{
+    popup_exec, popup_run_thunk_1008_cd83, popup_run_thunk_1010_e4b1, popup_run_thunk_1018_b44f,
+    popup_run_thunk_1020_a903, popup_run_thunk_1028_e46b, popup_run_thunk_1030_ebe7,
+    popup_run_thunk_1048_de13, DRAWN_ONLY_FLAG,
+};
 use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT, SIZED};
 use colonization_rules::popup_window::{
     popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
@@ -27930,7 +27934,12 @@ struct ExecPopupCase {
     answer_before: i16,
     run: PopupRun,
     has_text: bool,
+    /// The thunk the popup is run with, which gives no text; `Popup_exec` where none.
+    thunk: Option<PopupRunThunk>,
 }
+
+type PopupRunThunk =
+    fn(&mut Game, &mut NotingSystem, &mut Controls, &mut Popup, &ReportWindowParts) -> i16;
 
 /// Matches `oracle/groups/window_system.c`: how many items a case's answer gives the flags
 /// of, how long the text copied into is, and the byte it and the name slots start as.
@@ -27979,14 +27988,17 @@ impl ExecPopupCase {
         let mut text = [EXEC_FILL; EXEC_TEXT_BYTES];
         let mut controls = Controls::default();
         system.calls.clear();
-        let answer = popup_exec(
-            &mut game,
-            &mut system,
-            &mut controls,
-            &mut popup,
-            &report,
-            self.has_text.then_some(&mut text[..]),
-        );
+        let answer = match self.thunk {
+            Some(thunk) => thunk(&mut game, &mut system, &mut controls, &mut popup, &report),
+            None => popup_exec(
+                &mut game,
+                &mut system,
+                &mut controls,
+                &mut popup,
+                &report,
+                self.has_text.then_some(&mut text[..]),
+            ),
+        };
         (answer, game, system, popup, text)
     }
 
@@ -28113,6 +28125,7 @@ fn random_exec_popup_case(dice: &mut Dice) -> ExecPopupCase {
                 tick_step: dice.pick(&[1, 4, 15, 16]),
             },
             has_text: dice.one_in(2),
+            thunk: None,
         };
         if shown.window_object.is_none() {
             case.added_flags |= DRAWN_ONLY_FLAG;
@@ -28121,17 +28134,44 @@ fn random_exec_popup_case(dice: &mut Dice) -> ExecPopupCase {
     }
 }
 
-#[test]
-fn popup_exec_matches_the_original() {
-    let mut dice = Dice(0xe8ec);
-    let cases: Vec<ExecPopupCase> = (0..1200)
-        .map(|_| random_exec_popup_case(&mut dice))
-        .flat_map(ExecPopupCase::in_stretches)
-        .collect();
+/// The cases of a run of popups: each case once for each stretch of calls it makes.
+fn assert_popups_run_as_the_original(routine: &str, cases: impl Iterator<Item = ExecPopupCase>) {
+    let cases: Vec<ExecPopupCase> = cases.flat_map(ExecPopupCase::in_stretches).collect();
     let oracle_input: Vec<u8> = cases.iter().flat_map(ExecPopupCase::oracle_input).collect();
     let ported_results: Vec<u8> = cases
         .iter()
         .flat_map(ExecPopupCase::ported_answer)
         .collect();
-    assert_matches_original("Popup_exec", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn popup_exec_matches_the_original() {
+    let mut dice = Dice(0xe8ec);
+    let cases = (0..1200).map(|_| random_exec_popup_case(&mut dice));
+    assert_popups_run_as_the_original("Popup_exec", cases);
+}
+
+#[test]
+fn popup_run_thunks_match_the_original() {
+    let thunks: [(&str, PopupRunThunk); 7] = [
+        ("popup_run_thunk_1008_cd83", popup_run_thunk_1008_cd83),
+        ("popup_run_thunk_1010_e4b1", popup_run_thunk_1010_e4b1),
+        ("popup_run_thunk_1018_b44f", popup_run_thunk_1018_b44f),
+        ("popup_run_thunk_1020_a903", popup_run_thunk_1020_a903),
+        ("popup_run_thunk_1028_e46b", popup_run_thunk_1028_e46b),
+        ("popup_run_thunk_1030_ebe7", popup_run_thunk_1030_ebe7),
+        ("popup_run_thunk_1048_de13", popup_run_thunk_1048_de13),
+    ];
+    let mut dice = Dice(0x7a1c);
+    for (routine, thunk) in thunks {
+        let cases: Vec<ExecPopupCase> = (0..150)
+            .map(|_| ExecPopupCase {
+                has_text: false,
+                thunk: Some(thunk),
+                ..random_exec_popup_case(&mut dice)
+            })
+            .collect();
+        assert_popups_run_as_the_original(routine, cases.into_iter());
+    }
 }
