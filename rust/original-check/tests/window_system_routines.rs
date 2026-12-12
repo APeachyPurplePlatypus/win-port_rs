@@ -141,6 +141,7 @@ use colonization_rules::nation::{NationControl, NATION_TEXT_RECORD_BYTES};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
+use colonization_rules::opening_pages::show_ship;
 use colonization_rules::opening_ship::opening_do_ship;
 use colonization_rules::opening_tick::opening_timer_proc;
 use colonization_rules::orders_menu::{
@@ -235,8 +236,8 @@ use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
 use colonization_rules::window_making_copies::*;
 use colonization_rules::window_marks::{
-    set_done_flag_1008_b362, work_buffer_dismiss_handler, SET_DONE_FLAG_1008_B362,
-    SET_DONE_FLAG_1008_B37C,
+    set_done_flag_1008_b362, work_buffer_dismiss_handler, OPENING_DISMISS_1040_7D80,
+    OPENING_DISMISS_1040_7D94, SET_DONE_FLAG_1008_B362, SET_DONE_FLAG_1008_B37C,
 };
 use colonization_rules::window_object::{
     build_movie_window_1060_a56b, build_movie_window_1060_a5ef, build_window_owned,
@@ -433,6 +434,7 @@ enum SystemCall {
     PushButton,
     ClickCheckBox,
     ClickRadioButton,
+    SetGamePaletteColor,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -777,7 +779,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 63] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 70] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -855,6 +857,13 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 63] = [
     (b"TERRAIN26", b"Sea lane\0"),
     (b"TERRAIN27", b"Mountains\0"),
     (b"TERRAIN28", b"Hills\0"),
+    (b"BUILD1", b"The credits\n"),
+    (b"BUILD2", b"You are\nunread\n"),
+    (b"BUILD3", b"Sailing from\nfor riches\n"),
+    (b"BUILD4", b"By order of\nthe crown\n, go\n"),
+    (b"BUILD5", b"A plain page\n"),
+    (b"BUILD6", b"Another page\n"),
+    (b"BUILD7", b"For the glory of\n"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -1629,6 +1638,12 @@ impl Drawing for NotingSystem {
         let color_bytes = &colors[..count as usize * BYTES_OF_A_COLOR];
         self.note(SystemCall::FillGamePalette, WindowRef::NONE)
             .numbers = [first, count, sum_of_colors(color_bytes)];
+    }
+
+    fn set_game_palette_color(&mut self, index: i16, red: u8, green: u8, blue: u8) {
+        let noted = self.note(SystemCall::SetGamePaletteColor, WindowRef::NONE);
+        noted.numbers = [index, i16::from(red), i16::from(green)];
+        noted.long_number = u32::from(blue);
     }
 
     fn copy_palette_colors(
@@ -17592,6 +17607,163 @@ fn declaration_of_independence_matches_the_original() {
         &oracle_input,
         &ported_results,
     );
+}
+
+/// Matches the runner of show_ship in `oracle/groups/window_system.c`.
+const SHIP_HEADER_DIFFICULTY_OFFSET: usize = 38;
+const SHIP_DIFFICULTY_WORDS: i16 = 30;
+const SHIP_HOME_PORTS: i16 = 40;
+const SHIP_COUNTRIES: i16 = 50;
+
+/// A case of show_ship, as `oracle/groups/window_system.c` reads it.
+#[derive(Clone, Copy)]
+struct ShipCase {
+    pages: [i16; 2],
+    nation: i16,
+    difficulty: u8,
+    has_backdrop: bool,
+    main_window: u32,
+    backdrop_window: u32,
+    random: u32,
+    first_call: i16,
+}
+
+impl ShipCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for number in [self.pages[0], self.pages[1], self.nation] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.push(self.difficulty);
+        bytes.push(u8::from(self.has_backdrop));
+        for number in [self.main_window, self.backdrop_window, self.random] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.first_call.to_le_bytes());
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = DrawnCase::PLAIN.game();
+        for (level, word) in game.difficulty_words.iter_mut().enumerate() {
+            *word = SHIP_DIFFICULTY_WORDS + level as i16;
+        }
+        for nation in 0..4 {
+            game.data_words.home_ports[nation] = SHIP_HOME_PORTS + nation as i16;
+            game.nation_names[nation] = SHIP_COUNTRIES + nation as i16;
+            let leader = &mut game.nation_texts[nation].0;
+            leader.fill(0);
+            leader[..7].copy_from_slice(b"Leader\0");
+            leader[6] = b'A' + nation as u8;
+        }
+        write_i16(&mut game.header.0, HEADER_PLAYER_NATION_OFFSET, self.nation);
+        game.header.0[SHIP_HEADER_DIFFICULTY_OFFSET] = self.difficulty;
+        game.random.state = self.random;
+        game.main_window = Screen {
+            window: WindowRef(self.main_window),
+            ..Screen::default()
+        };
+        if self.has_backdrop {
+            game.backdrop_window = BACKDROP_OBJECT;
+            game.backdrop = Some(EventWindowParts {
+                screen: Screen {
+                    window: WindowRef(self.backdrop_window),
+                    ..Screen::default()
+                },
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+            });
+        }
+        game
+    }
+
+    fn system(&self) -> NotingSystem {
+        let mut system = noting_system(0);
+        system.pair = (640, 480);
+        system.made_ports_get_rows = true;
+        system
+    }
+
+    /// Shows the two pages and gives the game and the system afterwards.
+    fn shown(&self) -> (Game, NotingSystem) {
+        let mut game = self.game();
+        let mut system = self.system();
+        for page in self.pages {
+            show_ship(&mut game, &mut system, &Controls::default(), page);
+        }
+        (game, system)
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let (game, mut system) = self.shown();
+        let mut answer = game.random.state.to_le_bytes().to_vec();
+        answer.extend(opening_dismissals(&game).to_le_bytes());
+        let first_call = (self.first_call as usize).min(system.calls.len());
+        system.calls.drain(..first_call);
+        system.calls.truncate(NOTED_CALLS);
+        extend_with_calls(&mut answer, &system);
+        answer
+    }
+}
+
+/// Which handlers send the opening away, as the runner of show_ship gives them.
+fn opening_dismissals(game: &Game) -> i16 {
+    let opening = &game.opening_window.table.handlers;
+    let mut dismissals = i16::from(opening[Event::KeyDown as usize] == OPENING_DISMISS_1040_7D80)
+        | i16::from(opening[Event::LeftButtonDown as usize] == OPENING_DISMISS_1040_7D94) << 1;
+    if let Some(backdrop) = &game.backdrop {
+        let backdrop = &backdrop.table.handlers;
+        dismissals |= i16::from(backdrop[Event::LeftClick as usize] == OPENING_DISMISS_1040_7D94)
+            << 2
+            | i16::from(backdrop[Event::RightClick as usize] == OPENING_DISMISS_1040_7D94) << 3
+            | i16::from(backdrop[Event::KeyDownAfter as usize] == OPENING_DISMISS_1040_7D80) << 4;
+    }
+    dismissals
+}
+
+/// The first page and then each page from one below the first to one past the last, with
+/// no text served for those two; each page twice, as a later page shown without the first
+/// before it; every European power, the Dutch and the others named apart; every difficulty
+/// level; over the main window and over a backdrop. Each case is compared a stretch of
+/// calls at a time.
+///
+/// Left out: a nation past the European powers and a difficulty past the last, whose words
+/// the original would read from beside their tables.
+#[test]
+fn show_ship_matches_the_original() {
+    let mut cases = Vec::new();
+    let mut variant = 0;
+    let page_pairs = (-1..=7)
+        .map(|page| [0, page])
+        .chain((1..=6).map(|page| [page, page]));
+    for pages in page_pairs {
+        for nation in 0..4 {
+            variant += 1;
+            let mut case = ShipCase {
+                pages,
+                nation,
+                difficulty: (variant % 5) as u8,
+                has_backdrop: variant % 2 == 0,
+                main_window: cycled(&WINDOWS, variant),
+                backdrop_window: cycled(&WINDOWS, variant + 1),
+                random: (variant as u32).wrapping_mul(0x9e37_79b9),
+                first_call: 0,
+            };
+            let calls_made = case.shown().1.calls.len();
+            for first_call in (0..=calls_made).step_by(NOTED_CALLS) {
+                case.first_call = first_call as i16;
+                cases.push(case);
+            }
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in &cases {
+        oracle_input.extend(case.oracle_input());
+        ported_results.extend(case.ported_answer());
+    }
+    assert_matches_original("show_ship", &oracle_input, &ported_results);
 }
 
 #[test]

@@ -315,6 +315,8 @@ pub trait Drawing {
     /// `colors`, three bytes to a colour: red, green and blue. Colours past the palette's
     /// last are not set.
     fn fill_game_palette(&mut self, first: i16, count: i16, colors: &[u8]);
+    /// Sets the colour of the game's palette numbered `index` from its red, green and blue.
+    fn set_game_palette_color(&mut self, index: i16, red: u8, green: u8, blue: u8);
     /// Copies `count` colours of the palette of `colors` from the one numbered `first` into
     /// `into`, three bytes to a colour: red, green and blue.
     fn copy_palette_colors(&mut self, colors: &ColorTable, first: i16, count: i16, into: &mut [u8]);

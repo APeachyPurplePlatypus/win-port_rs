@@ -32,6 +32,17 @@ pub fn write_i32(record_bytes: &mut [u8], offset: usize, value: i32) {
     record_bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+/// The text that starts at `byte_position` of a table, up to the zero byte that ends it,
+/// which may lie in a later record.
+///
+/// Panics, naming `reader`, when the text runs out of the table, as [`table_byte`] does.
+pub fn table_text<R: Record>(table: &[R], byte_position: i32, reader: &str) -> Vec<u8> {
+    (byte_position..)
+        .map(|position| table_byte(table, position, reader))
+        .take_while(|&byte| byte != 0)
+        .collect()
+}
+
 /// The byte at `byte_position` counted from the start of the table's first record.
 ///
 /// Panics, naming `reader`, when the position is outside the table: the original would read

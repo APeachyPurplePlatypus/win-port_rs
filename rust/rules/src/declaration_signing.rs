@@ -7,8 +7,7 @@ use crate::drawing::{Port, Sprite};
 use crate::event_table::EventTable;
 use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
-use crate::nation::NATION_TEXT_RECORD_BYTES;
-use crate::record::table_byte;
+use crate::nation::leader_name;
 use crate::screen_area::rect_width_1038_87fa;
 use crate::super_window::{super_win_execute, super_win_go_away, super_win_init};
 use crate::window_classes::{
@@ -98,15 +97,9 @@ fn new_window() -> SuperWindowParts {
     window
 }
 
-/// The leader's name, read from the player's record of the leader names' table up to its
-/// terminator, which may lie in the records after it.
+/// The player's leader's name, as the original copies it into its buffer.
 fn leader_name_of_the_player(game: &Game) -> Vec<u8> {
-    let record_bytes = NATION_TEXT_RECORD_BYTES as i32;
-    let start = i32::from(game.header.player_nation()) * record_bytes;
-    let name: Vec<u8> = (start..)
-        .map(|position| table_byte(&game.nation_texts, position, ROUTINE))
-        .take_while(|&byte| byte != 0)
-        .collect();
+    let name = leader_name(&game.nation_texts, game.header.player_nation(), ROUTINE);
     assert!(
         name.len() < NAME_BUFFER_BYTES,
         "{ROUTINE} copies a name of {} bytes and its terminator into a buffer of {NAME_BUFFER_BYTES}",

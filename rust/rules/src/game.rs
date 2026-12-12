@@ -22,6 +22,7 @@ use crate::directions::StepTables;
 use crate::drawing::{Fonts, Port, Sprite};
 use crate::drawn_icons::IconGrid;
 use crate::drawn_square::DrawnSquares;
+use crate::event_table::EventTable;
 use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
 use crate::file_names::DataFolder;
@@ -70,7 +71,8 @@ use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
 use crate::window_making::{EventWindowParts, GameWindowParts};
-use crate::window_object::Cursor;
+use crate::window_making_copies::game_win_ctor_1040_a6a2;
+use crate::window_object::{Cursor, DialogWindow, GameWindow};
 use crate::window_placement::GamePrefs;
 use crate::window_ref::{ColorTable, EventWindow, Screen, WindowRef};
 
@@ -530,6 +532,9 @@ pub struct Game {
     pub is_dialog_done: bool,
     pub is_quitting: bool,
     pub is_opening_dismissed: bool,
+    /// The window the opening's pages are shown in, an object of the program's data that
+    /// lasts as long as the program.
+    pub opening_window: GameWindowParts,
     pub is_viewer_dismissed: bool,
     pub is_work_buffer_dismissed: bool,
     pub is_bordered_window_dismissed: bool,
@@ -801,6 +806,7 @@ impl Game {
             is_dialog_done: false,
             is_quitting: false,
             is_opening_dismissed: false,
+            opening_window: opening_window_made(),
             is_viewer_dismissed: false,
             is_work_buffer_dismissed: false,
             is_bordered_window_dismissed: false,
@@ -865,4 +871,18 @@ impl Game {
             data_tables: DataTables::BLANK,
         }
     }
+}
+
+/// The opening's window as the program makes it when it starts.
+fn opening_window_made() -> GameWindowParts {
+    let mut window = GameWindowParts {
+        port: Port::default(),
+        screen: Screen::default(),
+        table: EventTable::EMPTY,
+        events: EventWindow::default(),
+        dialog: DialogWindow::default(),
+        game: GameWindow::default(),
+    };
+    game_win_ctor_1040_a6a2(&mut window);
+    window
 }
