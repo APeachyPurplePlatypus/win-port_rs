@@ -41,6 +41,7 @@ use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
+use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
 use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
@@ -28209,6 +28210,7 @@ struct AskCase {
     ports: Option<PortAsking>,
     trade: Option<TradeCase>,
     threat: Option<MenaceCase>,
+    sight: Option<SightCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -29154,6 +29156,56 @@ fn random_menaced_square(dice: &mut Dice) -> i16 {
 fn random_menaced_flags(dice: &mut Dice) -> i16 {
     let nation = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16;
     nation | dice.pick(&TRIBES_ASKED_ABOUT) << SQUARE_ROW_SHIFT
+}
+
+/// The sight's case of `coronado_colony`: the village's case, with the site plane and the
+/// bytes of each colony's population and buildings each power has seen.
+#[derive(Clone)]
+struct SightCase {
+    village: VillageCase,
+    sites: [u8; VILLAGE_MAP_BYTES],
+    seen: [[[u8; SEEN_BYTES]; 2]; VILLAGE_COLONIES],
+}
+
+const SEEN_BYTES: usize = 4;
+/// Bytes seen: not yet, seen, and others.
+const SEEN_BYTES_GIVEN: [u8; 4] = [0, 0, 1, 0xa5];
+
+impl SightCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        bytes.extend(self.sites);
+        bytes.extend(self.seen.as_flattened().as_flattened());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.village.set_up(game);
+        game.map.sites = self.sites.to_vec();
+        for (record, [population, buildings]) in game.colonies.iter_mut().zip(self.seen) {
+            record.0[colony::POPULATION_SEEN_OFFSET..][..SEEN_BYTES].copy_from_slice(&population);
+            record.0[colony::BUILDINGS_SEEN_OFFSET..][..SEEN_BYTES].copy_from_slice(&buildings);
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.map.sites[..VILLAGE_MAP_BYTES].to_vec();
+        for record in &game.colonies[..VILLAGE_COLONIES] {
+            bytes.extend(&record.0[colony::POPULATION_SEEN_OFFSET..][..SEEN_BYTES]);
+            bytes.extend(&record.0[colony::BUILDINGS_SEEN_OFFSET..][..SEEN_BYTES]);
+        }
+        bytes
+    }
+}
+
+fn random_sight_case(dice: &mut Dice) -> SightCase {
+    SightCase {
+        village: random_village_case(dice),
+        sites: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        seen: std::array::from_fn(|_| {
+            std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&SEEN_BYTES_GIVEN)))
+        }),
+    }
 }
 
 /// Matches `oracle/groups/window_system.c`: the colony screen's map and the bonus resource
@@ -30702,6 +30754,9 @@ impl AskCase {
         if let Some(threat) = &self.threat {
             bytes.extend(threat.oracle_input());
         }
+        if let Some(sight) = &self.sight {
+            bytes.extend(sight.oracle_input());
+        }
         bytes
     }
 
@@ -30785,6 +30840,9 @@ impl AskCase {
         }
         if let Some(threat) = &self.threat {
             threat.set_up(&mut game);
+        }
+        if let Some(sight) = &self.sight {
+            sight.set_up(&mut game);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -30888,6 +30946,9 @@ impl AskCase {
         }
         if self.threat.is_some() {
             bytes.extend(MenaceCase::written(&game));
+        }
+        if self.sight.is_some() {
+            bytes.extend(SightCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -31008,6 +31069,9 @@ enum Asking {
     /// A square given as the letters a box takes looked at for threats to the nation given
     /// as the flags, which may run a popup for each neighbour's units.
     Menacing,
+    /// The power given as the flags comes to see round the colony given as the letters a
+    /// box takes, which may run a popup for each square with a colony.
+    Sighting,
     /// The unit given as the letters a box takes trades with a village for the power given
     /// as the flags, which may run a popup for each offer.
     Trading,
@@ -31142,6 +31206,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
+        Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
     };
     let kind = loop {
         let kind = match asking {
@@ -31159,6 +31224,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::Trading => dice.pick(&TRADE_POWERS),
             Asking::Menacing => random_menaced_flags(dice),
+            Asking::Sighting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -31286,6 +31352,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Menacing => Some(random_menace_case(dice)),
         _ => None,
     };
+    let sight = match asking {
+        Asking::Sighting => Some(random_sight_case(dice)),
+        _ => None,
+    };
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
@@ -31340,6 +31410,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         ports,
         trade,
         threat,
+        sight,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
@@ -32308,6 +32379,20 @@ fn menaced_matches_the_original() {
         Asking::Menacing,
         4000,
         0x5e20,
+    );
+}
+
+#[test]
+fn coronado_colony_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "coronado_colony",
+        |game, system, controls, report, text, nation, fonts| {
+            coronado_colony(game, system, controls, report, text.chosen, nation, fonts);
+            0
+        },
+        Asking::Sighting,
+        3000,
+        0x5e30,
     );
 }
 
