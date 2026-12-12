@@ -14729,6 +14729,8 @@ extern Font *g_popup_font_small;
     "UNITFLAG\0The map shows units here.\n\0"                                                  \
     "TAXOPTIONS\0Pay the %NUMBER0 more\nDump %STRING3 at %NUMBER1%%\n\0"                           \
     "TEAPARTY\0%NUMBER0 %STRING0 thrown in at %STRING1 by %STRING2\n\0"                           \
+    "TRADENONE\0No trade routes.\n\0"                                                           \
+    "TRADENONE2\0No %STRING0 routes.\n\0"                                                       \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16034,6 +16036,55 @@ static int taxes_changed(void *name, int change, void *typed, int flags)
 
 static void run_raise_taxes_cases(void) { run_popup_ask_cases(taxes_changed); }
 
+/* route_get
+ * Run as popup_ask's runner runs its routines, the text asked with given as the case's
+ * text, the route chosen to begin with as its letters and the kind of route as its flags.
+ * The case goes on with the routes' own case:
+ * case:   how many routes the game counts (16-bit); whether each route goes by sea (one
+ *         byte each). Route N is named PICKED_ROUTE_NAMES[N], and each route label is the
+ *         first of SEARCH_POOL's texts for an even number and the second for an odd one.
+ * answer: before popup_ask's answer, the current route and where its record starts within
+ *         the table of routes (16-bit each). */
+#define PICKED_ROUTES 4
+#define ROUTE_LABELS 7
+
+static const char *const picked_route_names[PICKED_ROUTES] = {
+    "Sugar run", "", "Furs to Boston", "A route named thirty-one long..",
+};
+
+struct route_case {
+    i16 route_count;
+    unsigned char by_sea[PICKED_ROUTES];
+} __attribute__((packed));
+
+static int route_picked(void *name, int route, void *typed, int kind)
+{
+    struct route_case routes;
+    int index;
+    int picked;
+
+    (void)typed;
+    if (!read_exactly(&routes, sizeof routes))
+        exit(1);
+    serve_the_search_pool();
+    __builtin_memset(g_routes, 0, PICKED_ROUTES * sizeof g_routes[0]);
+    g_game.trade_route_count = routes.route_count;
+    for (index = 0; index < PICKED_ROUTES; index++) {
+        __builtin_strcpy(g_routes[index].name, picked_route_names[index]);
+        g_routes[index].sea = routes.by_sea[index];
+    }
+    for (index = 0; index < ROUTE_LABELS; index++)
+        g_route_label[index] = index % 2;
+    g_cur_route = 0;
+    g_cur_route_rec = &g_routes[0];
+    picked = route_get(kind, route, name);
+    write_i16(g_cur_route);
+    write_i16((i16)((char *)g_cur_route_rec - (char *)g_routes));
+    return picked;
+}
+
+static void run_route_get_cases(void) { run_popup_ask_cases(route_picked); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -17178,6 +17229,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_field", run_set_field_cases },
     { "pick_up_colonist", run_pick_up_colonist_cases },
     { "raise_taxes", run_raise_taxes_cases },
+    { "route_get", run_route_get_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },

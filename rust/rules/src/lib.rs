@@ -196,6 +196,7 @@ pub mod report_buttons;
 pub mod report_closing;
 pub mod resources;
 pub mod route;
+pub mod route_picking;
 pub mod row_wipe;
 pub mod saved_game;
 pub mod saved_game_loading;

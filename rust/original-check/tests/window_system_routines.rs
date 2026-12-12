@@ -250,6 +250,7 @@ use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
+use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
 use colonization_rules::saved_game_loading::load_game_file;
@@ -912,7 +913,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 92] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 94] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1040,6 +1041,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 92] = [
     (b"UNITFLAG", b"The map shows units here.\n\0"),
     (b"TAXOPTIONS", b"Pay the %NUMBER0 more\nDump %STRING3 at %NUMBER1%%\n\0"),
     (b"TEAPARTY", b"%NUMBER0 %STRING0 thrown in at %STRING1 by %STRING2\n\0"),
+    (b"TRADENONE", b"No trade routes.\n\0"),
+    (b"TRADENONE2", b"No %STRING0 routes.\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -28171,6 +28174,7 @@ struct AskCase {
     workplaces: Option<[i8; WORKPLACE_BYTES]>,
     market: Option<MarketCase>,
     tax: Option<TaxCase>,
+    routes: Option<RoutesListed>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -29468,6 +29472,71 @@ fn random_tax_case(dice: &mut Dice) -> TaxCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the routes listed and their names.
+const PICKED_ROUTES: usize = 4;
+const PICKED_ROUTE_NAMES: [&[u8]; PICKED_ROUTES] = [
+    b"Sugar run",
+    b"",
+    b"Furs to Boston",
+    b"A route named thirty-one long..",
+];
+
+/// The routes the game counts, and whether each goes by sea.
+#[derive(Clone)]
+struct RoutesListed {
+    route_count: i16,
+    by_sea: [u8; PICKED_ROUTES],
+}
+
+impl RoutesListed {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.route_count.to_le_bytes().to_vec();
+        bytes.extend(self.by_sea);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.header.set_trade_route_count(self.route_count);
+        for ((record, name), by_sea) in game
+            .routes
+            .iter_mut()
+            .zip(PICKED_ROUTE_NAMES)
+            .zip(self.by_sea)
+        {
+            record.0[..name.len()].copy_from_slice(name);
+            record.0[ROUTE_BY_SEA_OFFSET] = by_sea;
+        }
+        game.data_words.route_labels = std::array::from_fn(|label| label as i16 % 2);
+        set_dest(game, 0);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[
+            game.current.route,
+            game.current.route_record_position as i16,
+        ])
+    }
+}
+
+const ROUTE_BY_SEA_OFFSET: usize = 0x20;
+/// Routes counted: none, one, and every route listed. Left out: more routes than are
+/// listed, whose records the case does not give.
+const ROUTE_COUNTS: [i16; 5] = [0, 1, 2, 4, -1];
+/// Whether a route goes by sea: by land, by sea, and a byte that is neither.
+const ROUTES_BY_SEA: [u8; 3] = [0, 1, 2];
+/// Routes chosen to begin with: none, each route, and one past them.
+const ROUTES_CHOSEN: [i16; 6] = [-1, 0, 1, 2, 3, 4];
+/// Kinds of route asked for: every route, by land, by sea, and one more.
+const ROUTE_KINDS: [i16; 4] = [0, 1, 2, 3];
+
+fn random_routes_listed(dice: &mut Dice) -> RoutesListed {
+    RoutesListed {
+        route_count: dice.pick(&ROUTE_COUNTS),
+        by_sea: std::array::from_fn(|_| dice.pick(&ROUTES_BY_SEA)),
+    }
+}
+
 /// The goods moved: all, each group's first and last, horses, tools and muskets, the first,
 /// and one past the last.
 const GOODS_MOVED: [i16; 11] = [-1, -1, -1, 1, 4, 9, 12, 8, 14, 15, 16];
@@ -29616,6 +29685,9 @@ impl AskCase {
         if let Some(tax) = &self.tax {
             bytes.extend(tax.oracle_input());
         }
+        if let Some(routes) = &self.routes {
+            bytes.extend(routes.oracle_input());
+        }
         bytes
     }
 
@@ -29681,6 +29753,9 @@ impl AskCase {
         }
         if let Some(tax) = &self.tax {
             tax.set_up(&mut game);
+        }
+        if let Some(routes) = &self.routes {
+            routes.set_up(&mut game);
         }
         game
     }
@@ -29758,6 +29833,9 @@ impl AskCase {
         }
         if self.tax.is_some() {
             bytes.extend(TaxCase::written(&game, &system, tracks_played));
+        }
+        if self.routes.is_some() {
+            bytes.extend(RoutesListed::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -29858,6 +29936,9 @@ enum Asking {
     /// The current power's tax changed by the letters a box takes, told with the case's
     /// text, which may run a popup and one more.
     ChangingTaxes,
+    /// A trade route picked, the route chosen to begin with given as the letters a box
+    /// takes and the kind of route as the flags, which may run a popup once.
+    PickingRoute,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -29981,6 +30062,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingUpColonist => dice.pick(&COLONISTS_PICKED_UP),
         Asking::AdjustingPrices => dice.pick(&GOODS_MOVED),
         Asking::ChangingTaxes => dice.pick(&TAX_CHANGES),
+        Asking::PickingRoute => dice.pick(&ROUTES_CHOSEN),
     };
     let kind = loop {
         let kind = match asking {
@@ -29993,6 +30075,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::ThreateningVillage => dice.roll(2) as i16,
             Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
             Asking::AdjustingPrices => i16::from(dice.roll(4) == 0),
+            Asking::PickingRoute => dice.pick(&ROUTE_KINDS),
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -30089,6 +30172,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ChangingTaxes => Some(random_tax_case(dice)),
         _ => None,
     };
+    let routes = match asking {
+        Asking::PickingRoute => Some(random_routes_listed(dice)),
+        _ => None,
+    };
     AskCase {
         text,
         letter_limit,
@@ -30126,6 +30213,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         workplaces,
         market,
         tax,
+        routes,
     }
 }
 
@@ -30946,6 +31034,29 @@ fn raise_taxes_matches_the_original() {
         Asking::ChangingTaxes,
         4000,
         0x5cb0,
+    );
+}
+
+/// The popup's answers are scripted, so the item route_get makes active is not seen here.
+#[test]
+fn route_get_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "route_get",
+        |game, system, controls, report, text, kind, fonts| {
+            route_get(
+                game,
+                system,
+                controls,
+                report,
+                kind,
+                text.chosen,
+                text.name,
+                fonts,
+            )
+        },
+        Asking::PickingRoute,
+        3000,
+        0x5cc0,
     );
 }
 
