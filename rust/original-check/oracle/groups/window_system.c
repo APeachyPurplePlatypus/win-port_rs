@@ -15631,6 +15631,197 @@ static int village_threatened(void *name, int settlement, void *typed, int is_st
 
 static void run_village_anger_cases(void) { run_popup_ask_cases(village_threatened); }
 
+/* set_field
+ * Run as village_anger's runner runs it, the place of the colony screen's map given as the
+ * case's letters (its column) and flags (its row). The village's case goes on with the
+ * field's own case:
+ * case:   the colonist put there (one byte); whether colonists are only tried (one byte); the
+ *         current colony (one byte); each place's claim, by column and then row (one byte
+ *         each); each power's gold (32-bit) and founding fathers (four bytes); how many
+ *         settlements the game counts, the nation whose turn it is, the scenery seed and the
+ *         bonus resource of every kind of terrain (16-bit each); each power's colonists, each
+ *         tribe's land sold and each settlement's flags (one byte each); each tribe's alarm at
+ *         each power (16-bit each); the generator's state (32-bit). Settlement 0 and its
+ *         tribe are current.
+ * answer: before popup_ask's answer, the current colony's workplaces (one byte each); the
+ *         feature and continent planes; the claims; each tribe's land sold (one byte each);
+ *         each power's gold (32-bit); each tribe's alarm at each power (16-bit each); each
+ *         settlement's mission (one byte each); the generator's state (32-bit); the current
+ *         settlement and the distance last found (16-bit each). */
+#define COLONY_MAP_SIDE 5
+#define WORKPLACES 20
+#define FATHER_BYTES 4
+
+struct field_case {
+    signed char colonist;
+    unsigned char is_trial;
+    unsigned char colony;
+    signed char claims[COLONY_MAP_SIDE][COLONY_MAP_SIDE];
+    i32 gold[4];
+    unsigned char father_bits[4][FATHER_BYTES];
+    i16 settlement_count;
+    i16 turn_nation;
+    i16 scenery_seed;
+    i16 bonus_resource;
+    unsigned char populations[4];
+    unsigned char land_sales[TRIBE_RECORDS];
+    unsigned char settlement_flags[VILLAGE_SETTLEMENTS];
+    i16 angers[TRIBE_RECORDS][4];
+    u32 generator_state;
+} __attribute__((packed));
+
+static int field_set(void *name, int column, void *typed, int row)
+{
+    struct field_case field;
+    int index;
+    int nation;
+    i16 number;
+    u32 state;
+
+    (void)name;
+    (void)typed;
+    set_up_the_village();
+    if (!read_exactly(&field, sizeof field))
+        exit(1);
+    __builtin_memcpy(g_tile_tribe, field.claims, sizeof field.claims);
+    g_trial_placement = (char)field.is_trial;
+    for (nation = 0; nation < 4; nation++) {
+        g_nations[nation].gold = field.gold[nation];
+        __builtin_memcpy(g_nations[nation].father_bits, field.father_bits[nation], FATHER_BYTES);
+        g_nation_population[nation] = field.populations[nation];
+    }
+    g_game.settlement_count = field.settlement_count;
+    g_game.turn_nation = field.turn_nation;
+    g_scenery_seed = field.scenery_seed;
+    for (index = 0; index < 32; index++)
+        g_terrain_bonus[index] = field.bonus_resource;
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        g_tribes[index].count = field.land_sales[index];
+        for (nation = 0; nation < 4; nation++)
+            g_tribes[index].anger[nation] = field.angers[index][nation];
+    }
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++)
+        g_settlements[index].flags = field.settlement_flags[index];
+    generator_state = field.generator_state;
+    g_nearest_dist = 0;
+    set_colony(field.colony);
+    set_village(0);
+    set_field(column, row, field.colonist);
+    write_exactly(g_cur_colony_rec->slots, WORKPLACES);
+    write_exactly(village_planes[1], VILLAGE_MAP_BYTES);
+    write_exactly(village_planes[2], VILLAGE_MAP_BYTES);
+    write_exactly(g_tile_tribe, sizeof field.claims);
+    for (index = 0; index < TRIBE_RECORDS; index++)
+        write_exactly(&g_tribes[index].count, 1);
+    for (nation = 0; nation < 4; nation++) {
+        i32 gold = (i32)g_nations[nation].gold;
+        write_exactly(&gold, 4);
+    }
+    for (index = 0; index < TRIBE_RECORDS; index++)
+        write_exactly(g_tribes[index].anger, 4 * sizeof(i16));
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++)
+        write_exactly(&g_settlements[index].mission, 1);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    number = (i16)g_cur_settlement;
+    write_exactly(&number, 2);
+    number = (i16)g_nearest_dist;
+    write_exactly(&number, 2);
+    return 0;
+}
+
+static void run_set_field_cases(void) { run_popup_ask_cases(field_set); }
+
+/* europe_adjust_prices
+ * Run as popup_ask's runner runs its routines, the one goods moved given as the case's
+ * letters and whether prices are reset as its flags. The case goes on with the market's own
+ * case:
+ * case:   the current power, the year and the turn (16-bit each); the level of difficulty
+ *         and each power's control byte (one byte each); the market's own sales of each goods
+ *         (16-bit each); each power's sales of each goods (32-bit each); the current power's
+ *         price (one byte) and pressure (16-bit) for each goods; for each goods its least and
+ *         most price, rise, fall and drift (one byte each). The text pool holds SEARCH_POOL's
+ *         texts: each goods' name and each power's name is the first for an even number and
+ *         the second for an odd one.
+ * answer: before popup_ask's answer, the market's own sales (16-bit each); the current
+ *         power's prices (one byte each) and pressures (16-bit each); its goods' values (one
+ *         byte each). */
+#define MARKET_GOODS 16
+
+struct market_goods {
+    signed char least;
+    signed char most;
+    signed char rise;
+    signed char fall;
+    signed char drift;
+} __attribute__((packed));
+
+struct market_case {
+    i16 nation;
+    i16 year;
+    i16 turn;
+    unsigned char difficulty;
+    unsigned char controls[4];
+    i16 base_sales[MARKET_GOODS];
+    i32 sold[4][MARKET_GOODS];
+    signed char prices[MARKET_GOODS];
+    i16 pressures[MARKET_GOODS];
+    struct market_goods goods[MARKET_GOODS];
+} __attribute__((packed));
+
+static int prices_adjusted(void *name, int only, void *typed, int reset)
+{
+    struct market_case market;
+    Nation *current;
+    int index;
+    int nation;
+
+    (void)name;
+    (void)typed;
+    if (!read_exactly(&market, sizeof market))
+        exit(1);
+    serve_the_search_pool();
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    for (nation = 0; nation < 4; nation++) {
+        g_nation_text[nation].control = market.controls[nation];
+        g_nation_name_word[nation] = nation % 2;
+        for (index = 0; index < MARKET_GOODS; index++)
+            g_nations[nation].sold[index] = market.sold[nation][index];
+    }
+    g_cur_nation = market.nation;
+    g_cur_nation_rec = &g_nations[market.nation];
+    current = g_cur_nation_rec;
+    g_game.year = market.year;
+    g_game.turn_counter = market.turn;
+    g_game.difficulty = market.difficulty;
+    for (index = 0; index < MARKET_GOODS; index++) {
+        g_game.base_sales[index] = market.base_sales[index];
+        current->price[index] = market.prices[index];
+        current->drift[index] = market.pressures[index];
+        g_goods[index].price_min = market.goods[index].least;
+        g_goods[index].price_max = market.goods[index].most;
+        g_goods[index].up = market.goods[index].rise;
+        g_goods[index].down = market.goods[index].fall;
+        g_goods[index].drift = market.goods[index].drift;
+        g_goods_name_word[index] = index % 2;
+        g_goods_value[market.nation][index] = 0;
+    }
+    europe_adjust_prices(reset, only);
+    for (index = 0; index < MARKET_GOODS; index++) {
+        i16 sales = (i16)g_game.base_sales[index];
+        write_exactly(&sales, 2);
+    }
+    write_exactly(current->price, MARKET_GOODS);
+    for (index = 0; index < MARKET_GOODS; index++) {
+        i16 pressure = (i16)current->drift[index];
+        write_exactly(&pressure, 2);
+    }
+    write_exactly(g_goods_value[market.nation], MARKET_GOODS);
+    return 0;
+}
+
+static void run_europe_adjust_prices_cases(void) { run_popup_ask_cases(prices_adjusted); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -16772,6 +16963,8 @@ const struct oracle_runner window_system_runners[] = {
     { "tribe_burn_missions", run_tribe_burn_missions_cases },
     { "piss_off", run_piss_off_cases },
     { "village_anger", run_village_anger_cases },
+    { "set_field", run_set_field_cases },
+    { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
     { "nth_land_unit", run_nth_land_unit_cases },

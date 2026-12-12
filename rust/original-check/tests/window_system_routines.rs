@@ -61,6 +61,7 @@ use colonization_rules::control_look::{
 use colonization_rules::control_making::sedit_box_ctor_1050_89e7;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
+use colonization_rules::current::{set_colony, set_village};
 use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop as popup_backdrop;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
@@ -113,6 +114,7 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::king_room::{king_howdy, king_room};
+use colonization_rules::land_taking::set_field;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -146,6 +148,9 @@ use colonization_rules::map_window::{
     map_win_update_terrain, map_win_update_terrain_all, map_win_zoom_in, map_win_zoom_out,
     recenter_map_on_cursor, show_map, show_map_region, update_terrain, MapWindowObject,
     MapWindowParts, MAP_WINDOW_OBJECT,
+};
+use colonization_rules::market::{
+    DRIFT_OFFSET, FALL_OFFSET, LEAST_PRICE_OFFSET, MOST_PRICE_OFFSET, RISE_OFFSET,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
@@ -237,6 +242,7 @@ use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_
 use colonization_rules::prefs_file::{
     game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
 };
+use colonization_rules::price_drift::europe_adjust_prices;
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::record::write_i16;
@@ -28157,6 +28163,8 @@ struct AskCase {
     burn: Option<BurnCase>,
     alarm: Option<AlarmCase>,
     village: Option<VillageCase>,
+    field: Option<FieldCase>,
+    market: Option<MarketCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -29009,6 +29017,296 @@ fn random_village_case(dice: &mut Dice) -> VillageCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the colony screen's map and the bonus resource
+/// table.
+const COLONY_MAP_SIDE: usize = 5;
+const WORKPLACE_BYTES: usize = 20;
+const FATHER_BYTES: usize = 4;
+
+/// A colonist put to work around a colony of a village case.
+#[derive(Clone)]
+struct FieldCase {
+    village: VillageCase,
+    colonist: i8,
+    is_trial: u8,
+    colony: u8,
+    claims: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+    gold: [i32; 4],
+    father_bits: [[u8; FATHER_BYTES]; 4],
+    settlement_count: i16,
+    turn_nation: i16,
+    scenery_seed: i16,
+    bonus_resource: i16,
+    populations: [u8; 4],
+    land_sales: [u8; TRIBE_COUNT],
+    settlement_flags: [u8; VILLAGE_SETTLEMENTS],
+    angers: [[i16; 4]; TRIBE_COUNT],
+    generator_state: u32,
+}
+
+const FIELD_CASE_WRITER: &str = "the field case";
+
+impl FieldCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        bytes.extend([self.colonist as u8, self.is_trial, self.colony]);
+        bytes.extend(self.claims.concat().iter().map(|claim| *claim as u8));
+        for gold in self.gold {
+            bytes.extend(gold.to_le_bytes());
+        }
+        bytes.extend(self.father_bits.concat());
+        bytes.extend(numbers_bytes(&[
+            self.settlement_count,
+            self.turn_nation,
+            self.scenery_seed,
+            self.bonus_resource,
+        ]));
+        bytes.extend(self.populations);
+        bytes.extend(self.land_sales);
+        bytes.extend(self.settlement_flags);
+        bytes.extend(numbers_bytes(&self.angers.concat()));
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.village.set_up(game);
+        game.land_claims = self.claims;
+        game.is_placing_on_trial = self.is_trial != 0;
+        for (nation, record) in game.nations.iter_mut().enumerate() {
+            record.0[nation::GOLD_OFFSET..][..4].copy_from_slice(&self.gold[nation].to_le_bytes());
+            record.0[nation::FATHER_BITS_OFFSET..][..FATHER_BYTES]
+                .copy_from_slice(&self.father_bits[nation]);
+        }
+        game.standings.populations = self.populations;
+        game.header.set_settlement_count(self.settlement_count);
+        game.header.set_turn_nation(self.turn_nation);
+        game.scenery_seed = self.scenery_seed;
+        game.terrain_bonuses.fill(self.bonus_resource);
+        for (tribe, record) in game.tribes.iter_mut().enumerate() {
+            record.0[tribe::LAND_SALES_OFFSET] = self.land_sales[tribe];
+        }
+        for (tribe, angers) in self.angers.iter().enumerate() {
+            for (nation, anger) in angers.iter().enumerate() {
+                set_anger(
+                    &mut game.tribes,
+                    tribe as i16,
+                    nation as i16,
+                    *anger,
+                    FIELD_CASE_WRITER,
+                );
+            }
+        }
+        for (record, flags) in game.settlements.iter_mut().zip(self.settlement_flags) {
+            record.0[settlement::FLAGS_OFFSET] = flags;
+        }
+        game.random.state = self.generator_state;
+        game.nearest_distance = 0;
+        set_colony(game, i16::from(self.colony));
+        set_village(game, 0);
+        COLONIST_PUT.with(|put| put.set(self.colonist));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let colony = &game.colonies[game.current.colony_record];
+        let mut bytes = colony.0[colony::WORKPLACES_OFFSET..][..WORKPLACE_BYTES].to_vec();
+        bytes.extend(&game.map.features);
+        bytes.extend(&game.map.continents);
+        bytes.extend(game.land_claims.concat().iter().map(|claim| *claim as u8));
+        bytes.extend(game.tribes.map(|record| record.0[tribe::LAND_SALES_OFFSET]));
+        for record in &game.nations {
+            bytes.extend(&record.0[nation::GOLD_OFFSET..][..4]);
+        }
+        for tribe in 0..TRIBE_COUNT as i16 {
+            for nation in 0..i16::from(EUROPEAN_NATION_COUNT) {
+                bytes.extend(pissed(&game.tribes, tribe, nation).to_le_bytes());
+            }
+        }
+        for record in &game.settlements[..VILLAGE_SETTLEMENTS] {
+            bytes.push(record.0[settlement::MISSION_OFFSET]);
+        }
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes.extend(numbers_bytes(&[
+            game.current.settlement_requested,
+            game.nearest_distance,
+        ]));
+        bytes
+    }
+}
+
+thread_local! {
+    static COLONIST_PUT: Cell<i8> = const { Cell::new(0) };
+}
+
+/// Places of the colony screen's map: each column and row, and one each side of it.
+const COLONY_MAP_PLACES: [i16; 7] = [-1, 0, 1, 2, 3, 4, 5];
+const COLONISTS_PUT: [i8; 4] = [-1, 0, 3, 7];
+/// Claims: none, and tribes' nations.
+const CLAIMS_GIVEN: [i8; 5] = [-1, 4, 5, 7, 11];
+const GOLD_GIVEN: [i32; 6] = [0, 50, 300, 1000, 100_000, -5];
+const FIELD_SCENERY_SEEDS: [i16; 4] = [0, 1, 0x1234, -1];
+const BONUS_RESOURCES: [i16; 3] = [0, 1, 5];
+const POPULATIONS_GIVEN: [u8; 4] = [0, 2, 9, 30];
+/// Settlement flags: none, a capital, and every flag.
+const SETTLEMENT_FLAGS_GIVEN: [u8; 3] = [0, 0x04, 0xff];
+const ANGERS_GIVEN: [i16; 6] = [0, 10, 30, 60, 80, 100];
+const SETTLEMENT_COUNTS_GIVEN: [i16; 3] = [0, 1, 2];
+
+/// Left out: claims of no tribe's nation, whose alarm the original reads outside the tribes'
+/// records, and turns of no European power, whose alarm `village_bribe` reads past the last
+/// tribe's record.
+fn random_field_case(dice: &mut Dice) -> FieldCase {
+    FieldCase {
+        village: random_village_case(dice),
+        colonist: dice.pick(&COLONISTS_PUT),
+        is_trial: u8::from(dice.roll(4) == 0),
+        colony: dice.roll(VILLAGE_COLONIES as u32) as u8,
+        claims: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&CLAIMS_GIVEN))),
+        gold: std::array::from_fn(|_| dice.pick(&GOLD_GIVEN)),
+        father_bits: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+        settlement_count: dice.pick(&SETTLEMENT_COUNTS_GIVEN),
+        turn_nation: dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+        scenery_seed: dice.pick(&FIELD_SCENERY_SEEDS),
+        bonus_resource: dice.pick(&BONUS_RESOURCES),
+        populations: std::array::from_fn(|_| dice.pick(&POPULATIONS_GIVEN)),
+        land_sales: std::array::from_fn(|_| dice.roll(4) as u8),
+        settlement_flags: std::array::from_fn(|_| dice.pick(&SETTLEMENT_FLAGS_GIVEN)),
+        angers: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&ANGERS_GIVEN))),
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the goods of the market.
+const MARKET_GOODS: usize = 16;
+const HEADER_TURN_OFFSET: usize = 14;
+
+/// The current power's market and every power's sales.
+#[derive(Clone)]
+struct MarketCase {
+    nation: i16,
+    year: i16,
+    turn: i16,
+    difficulty: u8,
+    controls: [u8; 4],
+    base_sales: [i16; MARKET_GOODS],
+    sold: [[i32; MARKET_GOODS]; 4],
+    prices: [i8; MARKET_GOODS],
+    pressures: [i16; MARKET_GOODS],
+    /// Each goods' least and most price, rise, fall and drift.
+    goods: [[i8; 5]; MARKET_GOODS],
+}
+
+const MARKET_GOODS_OFFSETS: [usize; 5] = [
+    LEAST_PRICE_OFFSET,
+    MOST_PRICE_OFFSET,
+    RISE_OFFSET,
+    FALL_OFFSET,
+    DRIFT_OFFSET,
+];
+
+impl MarketCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.nation, self.year, self.turn]);
+        bytes.push(self.difficulty);
+        bytes.extend(self.controls);
+        bytes.extend(numbers_bytes(&self.base_sales));
+        for sales in self.sold.concat() {
+            bytes.extend(sales.to_le_bytes());
+        }
+        bytes.extend(self.prices.map(|price| price as u8));
+        bytes.extend(numbers_bytes(&self.pressures));
+        bytes.extend(self.goods.concat().iter().map(|byte| *byte as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        for (nation, record) in game.nations.iter_mut().take(4).enumerate() {
+            for (goods, sales) in self.sold[nation].iter().enumerate() {
+                record.0[nation::SOLD_AMOUNT_OFFSET + 4 * goods..][..4]
+                    .copy_from_slice(&sales.to_le_bytes());
+            }
+        }
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control as i8));
+        }
+        game.nation_names = std::array::from_fn(|power| power as i16 % 2);
+        game.current.nation = self.nation;
+        game.header.0[HEADER_YEAR_OFFSET..][..2].copy_from_slice(&self.year.to_le_bytes());
+        game.header.0[HEADER_TURN_OFFSET..][..2].copy_from_slice(&self.turn.to_le_bytes());
+        game.header.set_difficulty(self.difficulty);
+        let current = &mut game.nations[self.nation as usize];
+        for goods in 0..MARKET_GOODS {
+            game.header.set_base_sales(goods, self.base_sales[goods]);
+            current.0[nation::PRICES_OFFSET + goods] = self.prices[goods] as u8;
+            current.0[nation::PRICE_PRESSURE_OFFSET + 2 * goods..][..2]
+                .copy_from_slice(&self.pressures[goods].to_le_bytes());
+            for (offset, byte) in MARKET_GOODS_OFFSETS.iter().zip(self.goods[goods]) {
+                game.goods_trade[goods].0[*offset] = byte as u8;
+            }
+            game.goods_name_words[goods] = goods as i16 % 2;
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let nation = game.current.nation as usize;
+        let current = &game.nations[nation];
+        let mut bytes = Vec::new();
+        for goods in 0..MARKET_GOODS {
+            bytes.extend(game.header.base_sales(goods).to_le_bytes());
+        }
+        bytes.extend(&current.0[nation::PRICES_OFFSET..][..MARKET_GOODS]);
+        bytes.extend(&current.0[nation::PRICE_PRESSURE_OFFSET..][..2 * MARKET_GOODS]);
+        bytes.extend(game.goods_values[nation]);
+        bytes
+    }
+}
+
+/// The goods moved: all, each group's first and last, horses, tools and muskets, the first,
+/// and one past the last.
+const GOODS_MOVED: [i16; 11] = [-1, -1, -1, 1, 4, 9, 12, 8, 14, 15, 16];
+const YEARS_GIVEN: [i16; 7] = [1500, 1599, 1600, 1650, 1699, 1700, 1800];
+/// Turns: odd and even, each side of the turns that lower a computer's caps, and below nought.
+const TURNS_GIVEN: [i16; 8] = [0, 1, 2, 301, 599, 600, 700, -5];
+/// Sales small enough that every target fits sixteen bits, as the original computes it.
+const BASE_SALES_GIVEN: [i16; 4] = [-20, 0, 5, 300];
+const POWER_SALES_GIVEN: [i32; 5] = [-50, 0, 1, 30, 400];
+/// Prices: below nought, every price near the targets, and high.
+const PRICES_GIVEN: [i8; 19] = [
+    -5, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 30, 60,
+];
+const PRESSURES_GIVEN: [i16; 9] = [-3000, -500, -100, -1, 0, 1, 100, 450, 3000];
+const LEAST_PRICES: [i8; 3] = [0, 1, 5];
+const MOST_PRICES: [i8; 4] = [2, 20, 50, 127];
+const RISES_AND_FALLS: [i8; 5] = [-1, 0, 1, 2, 5];
+const DRIFTS_GIVEN: [i8; 4] = [-3, 0, 1, 4];
+const MARKET_DIFFICULTIES: u32 = 6;
+
+/// Left out: sales whose targets do not fit sixteen bits, which the original cuts and the
+/// oracle does not.
+fn random_market_case(dice: &mut Dice) -> MarketCase {
+    MarketCase {
+        nation: dice.roll(4) as i16,
+        year: dice.pick(&YEARS_GIVEN),
+        turn: dice.pick(&TURNS_GIVEN),
+        difficulty: dice.roll(MARKET_DIFFICULTIES) as u8,
+        controls: std::array::from_fn(|_| dice.pick(&CONTROLS_GIVEN)),
+        base_sales: std::array::from_fn(|_| dice.pick(&BASE_SALES_GIVEN)),
+        sold: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&POWER_SALES_GIVEN))),
+        prices: std::array::from_fn(|_| dice.pick(&PRICES_GIVEN)),
+        pressures: std::array::from_fn(|_| dice.pick(&PRESSURES_GIVEN)),
+        goods: std::array::from_fn(|_| {
+            [
+                dice.pick(&LEAST_PRICES),
+                dice.pick(&MOST_PRICES),
+                dice.pick(&RISES_AND_FALLS),
+                dice.pick(&RISES_AND_FALLS),
+                dice.pick(&DRIFTS_GIVEN),
+            ]
+        }),
+    }
+}
+
 /// Links the records into stacks that each record's links agree on, each record under the
 /// one before it or starting a stack of its own: a unit is taken off its stack by the links
 /// it holds, and links that disagree could join a stack into a loop.
@@ -29100,6 +29398,12 @@ impl AskCase {
         if let Some(village) = &self.village {
             bytes.extend(village.oracle_input());
         }
+        if let Some(field) = &self.field {
+            bytes.extend(field.oracle_input());
+        }
+        if let Some(market) = &self.market {
+            bytes.extend(market.oracle_input());
+        }
         bytes
     }
 
@@ -29151,6 +29455,12 @@ impl AskCase {
         }
         if let Some(village) = &self.village {
             village.set_up(&mut game);
+        }
+        if let Some(field) = &self.field {
+            field.set_up(&mut game);
+        }
+        if let Some(market) = &self.market {
+            market.set_up(&mut game);
         }
         game
     }
@@ -29215,6 +29525,12 @@ impl AskCase {
         }
         if self.village.is_some() {
             bytes.extend(STRENGTH_FOUND.with(|found| found.get()).to_le_bytes());
+        }
+        if self.field.is_some() {
+            bytes.extend(FieldCase::written(&game));
+        }
+        if self.market.is_some() {
+            bytes.extend(MarketCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -29302,6 +29618,13 @@ enum Asking {
     /// A settlement given as the letters a box takes, the threat to which is found, its
     /// strength asked for when the flags are 1, which may run a popup for each square around.
     ThreateningVillage,
+    /// A colonist put on a place of the colony screen's map given as the letters a box takes
+    /// (its column) and the flags (its row), which may run a popup for each square around a
+    /// settlement and one more.
+    SettingField,
+    /// The current power's prices moved, the one goods moved given as the letters a box
+    /// takes and whether prices are reset as the flags, which may run a popup for each goods.
+    AdjustingPrices,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -29421,6 +29744,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::BurningMissions => dice.pick(&TRIBES_BURNING),
         Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
         Asking::ThreateningVillage => dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
+        Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
+        Asking::AdjustingPrices => dice.pick(&GOODS_MOVED),
     };
     let kind = loop {
         let kind = match asking {
@@ -29431,6 +29756,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::BurningMissions => dice.pick(&POWERS_BURNED),
             Asking::RaisingAlarm => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::ThreateningVillage => dice.roll(2) as i16,
+            Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
+            Asking::AdjustingPrices => i16::from(dice.roll(4) == 0),
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -29511,6 +29838,14 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ThreateningVillage => Some(random_village_case(dice)),
         _ => None,
     };
+    let field = match asking {
+        Asking::SettingField => Some(random_field_case(dice)),
+        _ => None,
+    };
+    let market = match asking {
+        Asking::AdjustingPrices => Some(random_market_case(dice)),
+        _ => None,
+    };
     AskCase {
         text,
         letter_limit,
@@ -29544,6 +29879,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         burn,
         alarm,
         village,
+        field,
+        market,
     }
 }
 
@@ -30290,6 +30627,44 @@ fn village_anger_matches_the_original() {
         Asking::ThreateningVillage,
         4000,
         0x5c80,
+    );
+}
+
+#[test]
+fn set_field_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "set_field",
+        |game, system, controls, report, text, row, fonts| {
+            let colonist = COLONIST_PUT.with(|put| put.get());
+            set_field(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                row,
+                colonist,
+                fonts,
+            );
+            0
+        },
+        Asking::SettingField,
+        3000,
+        0x5c90,
+    );
+}
+
+#[test]
+fn europe_adjust_prices_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "europe_adjust_prices",
+        |game, system, controls, report, text, reset, fonts| {
+            europe_adjust_prices(game, system, controls, report, reset, text.chosen, fonts);
+            0
+        },
+        Asking::AdjustingPrices,
+        4000,
+        0x5ca0,
     );
 }
 
