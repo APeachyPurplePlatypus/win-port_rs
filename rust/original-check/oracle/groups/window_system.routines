@@ -284,6 +284,7 @@ StartCheat
 draw_sprite_with_shadow
 PieceIconDraw
 PopGuy
+ReportWin_Score
 DrawIconRow
 DrawMultiIconRow
 PediaWin_CargoLine

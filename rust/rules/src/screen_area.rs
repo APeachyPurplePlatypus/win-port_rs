@@ -53,6 +53,16 @@ impl Rect {
         }
     }
 
+    /// The area moved `across` and `down`, as the system's `OffsetRect` moves it.
+    pub fn offset_by(&self, across: i16, down: i16) -> Rect {
+        Rect {
+            left: self.left.wrapping_add(across),
+            top: self.top.wrapping_add(down),
+            right: self.right.wrapping_add(across),
+            bottom: self.bottom.wrapping_add(down),
+        }
+    }
+
     /// The area grown by `reach` on every side, as the system's `InflateRect` grows it.
     pub fn grown_by(&self, reach: i16) -> Rect {
         Rect {

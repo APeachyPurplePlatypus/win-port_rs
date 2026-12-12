@@ -104,6 +104,8 @@ const COLONY_COUNT_OFFSET: usize = 30;
 const TRADE_ROUTE_COUNT_OFFSET: usize = 32;
 const IS_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
 const DIFFICULTY_OFFSET: usize = 38;
+const DECLARATION_HUNDREDS_OFFSET: usize = 39;
+const DECLARATION_REST_OFFSET: usize = 40;
 const REBEL_SENTIMENT_OFFSET: usize = 80;
 const MOTHER_COUNTRY_OFFSET: usize = 82;
 const INTERVENTION_NATION_OFFSET: usize = 84;
@@ -116,6 +118,8 @@ pub const WOODCUTS_SEEN_OFFSET: usize = 138;
 
 const INDEPENDENCE_DECLARED_FLAG: i16 = 0x0001;
 const INTERVENTION_DECLARED_FLAG: i16 = 0x0002;
+const REVOLUTION_WON_FLAG: i16 = 0x0008;
+const SCORING_COMPLETE_FLAG: i16 = 0x0010;
 const CHEAT_MENU_FLAG: i16 = 0x2000;
 
 /// The game's own record of itself: the turn, the options, and how many of each thing exist.
@@ -243,6 +247,24 @@ impl GameHeader {
     /// Whether the foreign power has come to the rebels' aid.
     pub fn is_intervention_declared(&self) -> bool {
         read_i16(&self.0, GAME_FLAGS_OFFSET) & INTERVENTION_DECLARED_FLAG != 0
+    }
+
+    /// Whether the war of independence has been won.
+    pub fn is_revolution_won(&self) -> bool {
+        read_i16(&self.0, GAME_FLAGS_OFFSET) & REVOLUTION_WON_FLAG != 0
+    }
+
+    /// Whether the game has been scored at its end.
+    pub fn is_scoring_complete(&self) -> bool {
+        read_i16(&self.0, GAME_FLAGS_OFFSET) & SCORING_COMPLETE_FLAG != 0
+    }
+
+    /// The year independence was declared: its hundreds and the rest, a signed byte each.
+    pub fn declaration_year(&self) -> (i8, i8) {
+        (
+            self.0[DECLARATION_HUNDREDS_OFFSET] as i8,
+            self.0[DECLARATION_REST_OFFSET] as i8,
+        )
     }
 
     /// The share of the player's colonists, in percent, who back independence.

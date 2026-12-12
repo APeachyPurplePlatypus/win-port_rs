@@ -218,7 +218,7 @@ fn tax_rate(game: &Game, nation: i16) -> i8 {
 
 /// Panics, naming `routine`, for an entry outside the table: the original would read the
 /// tables that lie beside it, and no routine has been shown to ask for one.
-fn word_of(words: &[i16], entry: i16, routine: &str) -> i16 {
+pub(crate) fn word_of(words: &[i16], entry: i16, routine: &str) -> i16 {
     let word = usize::try_from(entry)
         .ok()
         .and_then(|entry| words.get(entry));
