@@ -1957,6 +1957,86 @@ static void run_MainWin_MenuReleaseOrders_cases(void)
     }
 }
 
+/* MainWin_CheckMenuItems
+ * Before each case the orders' flags hold their pattern, and units 0 and 1 are the same unit
+ * on a map MENU_MAP_COLUMNS by MENU_MAP_ROWS whose squares are all nought but the unit's.
+ * case:   the handle of the main window's menu; the view mode; the unit selected; the unit's
+ *         kind, specialty and cargo count; its column | row<<8; its square's terrain byte
+ *         and feature | holder<<8; the colonies recorded; the column | row<<8 of the first
+ *         (the second is on the unit's square); and the job and holds of the unit's kind
+ *         (16-bit each)
+ * answer: the orders' flags afterwards (one byte each), how many calls were made on the
+ *         system (one byte) and the calls */
+#define MENU_MAP_COLUMNS 40
+#define MENU_MAP_ROWS 70
+
+static unsigned char menu_planes[3][MENU_MAP_COLUMNS * MENU_MAP_ROWS];
+
+static void run_MainWin_CheckMenuItems_cases(void)
+{
+    struct {
+        i16 handle;
+        i16 view_mode;
+        i16 selected_unit;
+        i16 kind;
+        i16 specialty;
+        i16 cargo_count;
+        i16 place;
+        i16 terrain;
+        i16 feature_and_holder;
+        i16 colony_count;
+        i16 colony_place;
+        i16 job;
+        i16 holds;
+    } menu;
+    int x;
+    int y;
+    int unit;
+
+    while (read_exactly(&menu, sizeof menu)) {
+        fill_with_pattern(&orders_window, sizeof orders_window, 73);
+        fill_with_pattern(g_order_flags, sizeof g_order_flags, 74);
+        orders_window.menu.hmenu = menu.handle;
+        g_map_size.w = MENU_MAP_COLUMNS;
+        g_map_size.h = MENU_MAP_ROWS;
+        __builtin_memset(menu_planes, 0, sizeof menu_planes);
+        g_plane0 = menu_planes[0];
+        g_plane1 = menu_planes[1];
+        g_plane2 = menu_planes[2];
+        x = menu.place & 0xff;
+        y = (menu.place >> 8) & 0xff;
+        if (x < MENU_MAP_COLUMNS && y < MENU_MAP_ROWS) {
+            menu_planes[0][y * MENU_MAP_COLUMNS + x] = (unsigned char)menu.terrain;
+            menu_planes[1][y * MENU_MAP_COLUMNS + x] = (unsigned char)menu.feature_and_holder;
+            menu_planes[2][y * MENU_MAP_COLUMNS + x] = (unsigned char)(menu.feature_and_holder >> 8);
+        }
+        for (unit = 0; unit < 2; unit++) {
+            __builtin_memset(&g_units[unit], 0, sizeof g_units[unit]);
+            g_units[unit].type = (unsigned char)menu.kind;
+            g_units[unit].spec = (char)menu.specialty;
+            g_units[unit].cargo_count = (unsigned char)menu.cargo_count;
+            g_units[unit].x = (unsigned char)x;
+            g_units[unit].y = (unsigned char)y;
+        }
+        g_unit_types[menu.kind].holds = (unsigned char)menu.holds;
+        g_unit_type_class[menu.kind] = (signed char)menu.job;
+        __builtin_memset(&g_colonies[0], 0, 2 * sizeof g_colonies[0]);
+        g_colonies[0].x = (unsigned char)menu.colony_place;
+        g_colonies[0].y = (unsigned char)(menu.colony_place >> 8);
+        g_colonies[1].x = (unsigned char)x;
+        g_colonies[1].y = (unsigned char)y;
+        g_game.colony_count = menu.colony_count;
+        g_game.view_mode = menu.view_mode;
+        g_game.selected_unit = menu.selected_unit;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        MainWin_CheckMenuItems(&orders_window);
+        write_exactly(g_order_flags, sizeof g_order_flags);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 /* The main window's event is handled.
  * case:   the main window's window (32-bit); the handle of its menu, the menu the system
  *         gives as opening from it, and where the click was, across and down (16-bit each)
@@ -18334,6 +18414,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GamePrefs_Default", run_GamePrefs_Default_cases },
     { "ColChild_ExtractSprite", run_ColChild_ExtractSprite_cases },
     { "MainWin_MenuReleaseOrders", run_MainWin_MenuReleaseOrders_cases },
+    { "MainWin_CheckMenuItems", run_MainWin_CheckMenuItems_cases },
     { "MainWin_RightMouseClick", run_MainWin_RightMouseClick_cases },
     { "ColonyWin_TimerProc", run_ColonyWin_TimerProc_cases },
     { "GameWin_ResizePort", run_GameWin_ResizePort_cases },

@@ -182,7 +182,8 @@ use colonization_rules::opening_pages::{build_check, show_ship};
 use colonization_rules::opening_ship::opening_do_ship;
 use colonization_rules::opening_tick::opening_timer_proc;
 use colonization_rules::orders_menu::{
-    main_win_menu_release_orders, main_win_right_mouse_click, ORDER_COUNT,
+    main_win_check_menu_items, main_win_menu_release_orders, main_win_right_mouse_click,
+    ORDER_COUNT,
 };
 use colonization_rules::palette_chart::draw_palette_chart;
 use colonization_rules::pedia_articles::{
@@ -7550,6 +7551,196 @@ fn main_win_menu_release_orders_matches_the_original() {
     }
     assert_eq!(ORDER_COUNT, 17);
     assert_matches_original("MainWin_MenuReleaseOrders", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const MENU_MAP_COLUMNS: i16 = 40;
+const MENU_MAP_ROWS: i16 = 70;
+
+/// The selected unit for `MainWin_CheckMenuItems`, as in its runner: the menu's handle; the
+/// view mode; the unit selected; the unit's kind, specialty and cargo count; its column |
+/// row<<8; its square's terrain byte and feature | holder<<8; the colonies recorded; the
+/// column | row<<8 of the first (the second is on the unit's square); and the job and holds
+/// of the unit's kind.
+#[derive(Clone, Copy)]
+struct CheckMenuCase {
+    handle: i16,
+    view_mode: i16,
+    selected_unit: i16,
+    kind: i16,
+    specialty: i16,
+    cargo_count: i16,
+    place: i16,
+    terrain: i16,
+    feature_and_holder: i16,
+    colony_count: i16,
+    colony_place: i16,
+    job: i16,
+    holds: i16,
+}
+
+impl CheckMenuCase {
+    fn numbers(&self) -> [i16; 13] {
+        [
+            self.handle,
+            self.view_mode,
+            self.selected_unit,
+            self.kind,
+            self.specialty,
+            self.cargo_count,
+            self.place,
+            self.terrain,
+            self.feature_and_holder,
+            self.colony_count,
+            self.colony_place,
+            self.job,
+            self.holds,
+        ]
+    }
+
+    fn square(&self) -> Option<usize> {
+        let (column, row) = (low_byte(self.place), high_byte(self.place));
+        let is_on_map = column < MENU_MAP_COLUMNS && row < MENU_MAP_ROWS;
+        is_on_map.then(|| (row * MENU_MAP_COLUMNS + column) as usize)
+    }
+
+    /// Whether the map shows a European colony on the unit's square that no colony recorded
+    /// stands on, which the original reports in a message the menu's cases leave out.
+    fn is_colony_unrecorded(&self) -> bool {
+        let shows_colony = low_byte(self.feature_and_holder) & SETTLEMENT_BIT != 0
+            && (high_byte(self.feature_and_holder) as u8) >> 4 < EUROPEAN_POWERS as u8;
+        let is_recorded =
+            self.colony_count >= 2 || (self.colony_count == 1 && self.colony_place == self.place);
+        self.square().is_some() && shows_colony && !is_recorded
+    }
+}
+
+/// Every kind of unit the menu tells apart (colonists, pioneers, ships, wagons), with jobs
+/// and without, converts, cargo and holds or none; on forests of both bands and their edges,
+/// hills, mountains, sea lanes and ocean, off the map; on colonies and settlements recorded
+/// or not. A colony the map shows with none recorded on its square is left out: the original
+/// reports it in a message box.
+fn check_menu_cases() -> Vec<CheckMenuCase> {
+    const HILLS_BYTE: i16 = 0x23;
+    const MOUNTAINS_BYTE: i16 = 0xa3;
+
+    let mut dice = Dice(0x5e90);
+    (0..3000)
+        .map(|_| {
+            let place = dice.pick(&[
+                byte_pair(5, 7),
+                byte_pair(0, 0),
+                byte_pair(39, 69),
+                byte_pair(40, 3),
+            ]);
+            let mut case = CheckMenuCase {
+                handle: dice.pick(&[0, 0x0456]),
+                view_mode: dice.pick(&[0, 0, 0, 1]),
+                selected_unit: dice.pick(&[0, 1]),
+                kind: dice.pick(&[0, 2, 2, 12, 13, 15, 18, 4, 21]),
+                specialty: dice.pick(&[0, 27, 27, 20, -1]),
+                cargo_count: dice.pick(&[0, 0, 1, 3]),
+                place,
+                terrain: dice.pick(&[
+                    0,
+                    7,
+                    8,
+                    15,
+                    16,
+                    23,
+                    24,
+                    25,
+                    26,
+                    26,
+                    HILLS_BYTE,
+                    MOUNTAINS_BYTE,
+                    0x1f,
+                ]),
+                feature_and_holder: byte_pair(
+                    dice.pick(&[0, 2, 3, 0xfd]),
+                    dice.pick(&[0, 1, 3, 4, 8]) << 4,
+                ),
+                colony_count: dice.pick(&[0, 1, 2]),
+                colony_place: dice.pick(&[place, byte_pair(2, 3)]),
+                job: dice.pick(&[-1, -1, 0, 5, 27]),
+                holds: dice.pick(&[0, 0, 1, 4]),
+            };
+            if case.is_colony_unrecorded() {
+                case.colony_count = 2;
+            }
+            case
+        })
+        .collect()
+}
+
+fn check_menu_items_of(case: &CheckMenuCase) -> Vec<u8> {
+    use colonization_rules::unit::{CARGO_COUNT_OFFSET, SPECIALTY_OFFSET};
+
+    let mut game = Game::blank();
+    game.order_flags = std::array::from_fn(|order| pattern_byte(order, ORDER_FLAGS_SALT));
+    game.map_size = MapSize {
+        width: MENU_MAP_COLUMNS,
+        height: MENU_MAP_ROWS,
+    };
+    let mut planes = MapPlanes::with_byte_count((MENU_MAP_COLUMNS * MENU_MAP_ROWS) as usize);
+    if let Some(square) = case.square() {
+        planes.terrain[square] = case.terrain as u8;
+        planes.features[square] = low_byte(case.feature_and_holder) as u8;
+        planes.continents[square] = high_byte(case.feature_and_holder) as u8;
+    }
+    game.map = planes;
+    for unit in game.units.records.iter_mut().take(2) {
+        *unit = Unit::BLANK;
+        unit.set_kind(UnitKind(case.kind as u8));
+        unit.0[SPECIALTY_OFFSET] = case.specialty as u8;
+        unit.0[CARGO_COUNT_OFFSET] = case.cargo_count as u8;
+        unit.set_position(low_byte(case.place) as u8, high_byte(case.place) as u8);
+    }
+    game.unit_types[case.kind as usize].0[HOLDS_OFFSET] = case.holds as u8;
+    game.unit_type_jobs[case.kind as usize].0[0] = case.job as u8;
+    let colony_squares = [case.colony_place, case.place];
+    for (index, place) in colony_squares.into_iter().enumerate() {
+        let colony = &mut game.colonies[index];
+        *colony = colony::Colony::BLANK;
+        colony.0[colony::X_OFFSET] = low_byte(place) as u8;
+        colony.0[colony::Y_OFFSET] = high_byte(place) as u8;
+    }
+    game.header.set_colony_count(case.colony_count);
+    game.header.set_view_mode(case.view_mode);
+    game.header.set_selected_unit(case.selected_unit);
+
+    let mut system = quiet_system();
+    let mut controls = Controls::default();
+    let report = report_window_showing(-1);
+    let menu = Menu {
+        handle: case.handle,
+    };
+    main_win_check_menu_items(
+        &mut game,
+        &mut system,
+        &mut controls,
+        &report,
+        &menu,
+        START_FONTS[0],
+    );
+    let mut results = game.order_flags.to_vec();
+    extend_with_calls(&mut results, &system);
+    results
+}
+
+#[test]
+fn main_win_check_menu_items_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in check_menu_cases() {
+        oracle_input.extend(
+            case.numbers()
+                .iter()
+                .flat_map(|number| number.to_le_bytes()),
+        );
+        ported_results.extend(check_menu_items_of(&case));
+    }
+    assert_matches_original("MainWin_CheckMenuItems", &oracle_input, &ported_results);
 }
 
 /// Each window, with menus, the menus that open from them and clicks that differ in every
@@ -17352,7 +17543,7 @@ fn is_colony_unrecorded(case: &UnitStackCase) -> bool {
     let [.., feature_and_holder, colony_count, first_colony_place] = case.stack;
     let is_on_map = column < STACK_MAP_COLUMNS && row < STACK_MAP_ROWS;
     let shows_colony = low_byte(feature_and_holder) & SETTLEMENT_BIT != 0
-        && high_byte(feature_and_holder) >> 4 < EUROPEAN_POWERS;
+        && (high_byte(feature_and_holder) as u8) >> 4 < EUROPEAN_POWERS as u8;
     let is_recorded =
         colony_count >= 2 || (colony_count == 1 && first_colony_place == case.drawn.numbers[5]);
     is_on_map && shows_colony && !is_recorded
