@@ -169,6 +169,10 @@ enum system_call {
     SET_PIXEL,
     LOCK_PORT,
     UNLOCK_PORT,
+    PAUSE_CD,
+    UNPAUSE_CD,
+    OPEN_CD_TRAY,
+    CLOSE_CD_TRAY,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -4833,6 +4837,53 @@ static void run_CDControlWin_DrawTrack_cases(void) { run_drawn_cases(draw_CDCont
 
 static void draw_CDControlWin_DrawTime(void) { CDControlWin_DrawTime((CDControlWin *)drawn_window); }
 static void run_CDControlWin_DrawTime_cases(void) { run_drawn_cases(draw_CDControlWin_DrawTime); }
+
+/* The system pauses the disc, goes on with it, and opens and closes its tray: noted. */
+__attribute__((weak)) void MSPauseCD(void) { note_call(PAUSE_CD, 0); }
+__attribute__((weak)) void MSUnPauseCD(void) { note_call(UNPAUSE_CD, 0); }
+__attribute__((weak)) void MSOpenCDTray(void) { note_call(OPEN_CD_TRAY, 0); }
+__attribute__((weak)) void MSCloseCDTray(void) { note_call(CLOSE_CD_TRAY, 0); }
+
+/* CDControlWin_ButtonProc, on the music window whose event is being handled, or on none
+ * where numbers[5] is nought.
+ * numbers: the button; the window's track, and whether it is paused, stopped and works the
+ *          tray open (one each); whether the window's event is being handled; the disc's
+ *          tracks are more[0].
+ * answer, before the drawn answer (16-bit each): whether the window is paused, stopped and
+ *          works the tray open afterwards; how many tracks were played and how many calls
+ *          were made on the disc player.
+ * answer's numbers: the track afterwards, and the last track played. */
+extern i16 disc_tracks;
+extern i16 tracks_played;
+extern i16 last_track_played;
+extern i16 player_calls_made;
+extern void CDControlWin_ButtonProc(int button);
+
+static void draw_CDControlWin_ButtonProc(void)
+{
+    CDControlWin *window = (CDControlWin *)drawn_window;
+    void *before = g_current_window;
+
+    window->track = drawn.numbers[1];
+    window->paused = (i16)(drawn.numbers[2] & 1);
+    window->stopped = (i16)(drawn.numbers[2] >> 1 & 1);
+    window->tray_open = (i16)(drawn.numbers[2] >> 2 & 1);
+    g_current_window = drawn.numbers[5] ? drawn_window + PORT_DIALOG_BASE : 0;
+    disc_tracks = drawn.more[0];
+    tracks_played = 0;
+    last_track_played = 0;
+    player_calls_made = 0;
+    CDControlWin_ButtonProc(drawn.numbers[0]);
+    g_current_window = before;
+    write_i16(window->paused);
+    write_i16(window->stopped);
+    write_i16(window->tray_open);
+    write_i16(tracks_played);
+    write_i16(player_calls_made);
+    drawn_result = window->track;
+    second_drawn_result = last_track_played;
+}
+static void run_CDControlWin_ButtonProc_cases(void) { run_drawn_cases(draw_CDControlWin_ButtonProc); }
 
 /* numbers: the number of the text that is the title. */
 static void draw_ReportWin_ColonyReportTop(void)
@@ -12888,6 +12939,7 @@ const struct oracle_runner window_system_runners[] = {
     { "win_clamp_client_size", run_win_clamp_client_size_cases },
     { "PutLabel", run_PutLabel_cases },
     { "CDControlWin_DrawTrack", run_CDControlWin_DrawTrack_cases },
+    { "CDControlWin_ButtonProc", run_CDControlWin_ButtonProc_cases },
     { "CDControlWin_DrawTime", run_CDControlWin_DrawTime_cases },
     { "ReportWin_ColonyReportTop", run_ReportWin_ColonyReportTop_cases },
     { "ReportWin_ShipReportTop", run_ReportWin_ShipReportTop_cases },

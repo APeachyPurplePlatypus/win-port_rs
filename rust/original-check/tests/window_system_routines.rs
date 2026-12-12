@@ -134,6 +134,7 @@ use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
+use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::NationControl;
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
@@ -422,6 +423,10 @@ enum SystemCall {
     SetPixel,
     LockPort,
     UnlockPort,
+    PauseCd,
+    UnpauseCd,
+    OpenCdTray,
+    CloseCdTray,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1984,6 +1989,22 @@ impl CdPlayer for NotingSystem {
 
     fn call_load_tray_when_a_track_ends(&mut self) {
         panic!("no routine compared here asks to be told when a track ends")
+    }
+
+    fn pause_cd(&mut self) {
+        self.note(SystemCall::PauseCd, WindowRef::NONE);
+    }
+
+    fn unpause_cd(&mut self) {
+        self.note(SystemCall::UnpauseCd, WindowRef::NONE);
+    }
+
+    fn open_cd_tray(&mut self) {
+        self.note(SystemCall::OpenCdTray, WindowRef::NONE);
+    }
+
+    fn close_cd_tray(&mut self) {
+        self.note(SystemCall::CloseCdTray, WindowRef::NONE);
     }
 }
 
@@ -8950,6 +8971,100 @@ fn cdcontrol_win_draw_track_matches_the_original() {
         );
         NO_NUMBERS
     });
+}
+
+/// The music window's buttons, from one before the first to one past the last, each with
+/// tracks at the ends of the disc and between, and every state of the window; the disc of
+/// none, one and 27 tracks. The window's event is being handled in all but the cases of a
+/// button the window does not have.
+#[test]
+fn cdcontrol_win_button_proc_matches_the_original() {
+    const BUTTONS: std::ops::RangeInclusive<i16> = 0x63..=0x6a;
+    const TRACKS: [i16; 4] = [1, 2, 27, 0x101];
+    const DISCS: [i16; 3] = [0, 1, 27];
+    let mut cases = Vec::new();
+    let mut variant = 0;
+    for button in BUTTONS {
+        for track in TRACKS {
+            for states in 0..8 {
+                let is_the_event_window = (0x64..=0x69).contains(&button) || states & 1 == 0;
+                let window = cycled(&drawn_windows(), variant);
+                let mut more = [0; 10];
+                more[0] = cycled(&DISCS, variant);
+                cases.push(DrawnCase {
+                    numbers: [button, track, states, 0, 0, i16::from(is_the_event_window)],
+                    more,
+                    ..window
+                });
+                variant += 1;
+            }
+        }
+    }
+
+    assert_drawn_with_more_as_the_original(
+        "CDControlWin_ButtonProc",
+        &cases,
+        |case, game, system| {
+            let [button, track, states, _, _, is_the_event_window] = case.numbers;
+            if is_the_event_window != 0 {
+                game.event_window = CLICKED_WINDOW_OBJECT;
+            }
+            system.disc.track_count = case.more[0];
+            let parts = music_window_parts(case);
+            let mut window = CdControlWindow {
+                track,
+                paused: states & 1,
+                stopped: states >> 1 & 1,
+                tray_open: states >> 2 & 1,
+                ..CdControlWindow::default()
+            };
+            cdcontrol_win_button_proc(game, system, &parts, &mut window, button);
+            let (tracks_played, last_track) = take_tracks_played(system);
+            let more = [
+                window.paused,
+                window.stopped,
+                window.tray_open,
+                tracks_played,
+                system.disc.player_calls,
+            ];
+            (
+                [window.track, last_track],
+                more.into_iter().flat_map(i16::to_le_bytes).collect(),
+            )
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "CDControlWin_ButtonProc works the disc for no window")]
+fn a_music_button_of_no_window_is_refused() {
+    let case = DrawnCase::PLAIN;
+    let parts = music_window_parts(&case);
+    let mut window = CdControlWindow::default();
+    cdcontrol_win_button_proc(
+        &Game::blank(),
+        &mut case.system(),
+        &parts,
+        &mut window,
+        0x64,
+    );
+}
+
+/// The music window as the case draws it.
+fn music_window_parts(case: &DrawnCase) -> ChildWindowParts {
+    ChildWindowParts {
+        window: GameWindowParts {
+            port: case.port(),
+            screen: case.screen(),
+            table: EventTable::EMPTY,
+            events: EventWindow::NOT_RUNNING,
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        },
+        frame: case.frame(),
+        message: OwnMessage::BLANK,
+        minimize_button: ImageButton::default(),
+    }
 }
 
 /// A time that is not known; seconds below ten, ten, and above; minutes of nought, one

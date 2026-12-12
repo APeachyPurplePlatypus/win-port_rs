@@ -123,6 +123,7 @@ pub mod message_buffer;
 pub mod mini_window;
 pub mod modal_loop;
 pub mod music;
+pub mod music_window;
 pub mod named_lines;
 pub mod nation;
 pub mod nation_words;

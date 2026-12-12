@@ -16,12 +16,20 @@ pub struct ChoiceDialog {
     pub cancelled: i16,
 }
 
-/// What the window that plays music keeps about whether it has ended.
+/// What the window that plays music keeps of its own: whether it has ended, and the
+/// state of the disc as its buttons left it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CdControlWindow {
     pub done: i16,
+    /// Not nought while the track is paused.
+    pub paused: i16,
     /// The number of the track being played.
     pub track: i16,
+    /// Not nought while no track is being played.
+    pub stopped: i16,
+    /// Which way the tray button works next: not nought where its next press stops the
+    /// disc and opens the tray, nought where it closes the tray.
+    pub tray_open: i16,
 }
 
 fn refuse_without_event_window(game: &Game, routine: &str) {

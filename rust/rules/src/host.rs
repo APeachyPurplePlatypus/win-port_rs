@@ -479,6 +479,14 @@ pub trait CdPlayer {
     fn play_cd_track(&mut self, track: u8) -> i32;
     /// Stops the disc.
     fn close_cd(&mut self);
+    /// Pauses the track being played.
+    fn pause_cd(&mut self);
+    /// Goes on with a track paused.
+    fn unpause_cd(&mut self);
+    /// Opens the drive's tray.
+    fn open_cd_tray(&mut self);
+    /// Closes the drive's tray.
+    fn close_cd_tray(&mut self);
     /// Has the player call the game's `LoadTray` each time a track it plays ends.
     fn call_load_tray_when_a_track_ends(&mut self);
 }
