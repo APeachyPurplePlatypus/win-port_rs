@@ -59,6 +59,10 @@ impl Tribe {
         self.0[MUSKETS_OFFSET] as i8
     }
 
+    pub fn set_muskets(&mut self, muskets: i8) {
+        self.0[MUSKETS_OFFSET] = muskets as u8;
+    }
+
     pub fn horse_herds(&self) -> i8 {
         self.0[HORSE_HERDS_OFFSET] as i8
     }
@@ -87,6 +91,15 @@ impl Tribe {
             "the tribe has no drift for goods {goods}"
         );
         self.i16_at(GOODS_DRIFT_OFFSET + goods * GOODS_DRIFT_ENTRY_BYTES)
+    }
+
+    pub fn set_goods_drift(&mut self, goods: usize, drift: i16) {
+        assert!(
+            goods < GOODS_DRIFT_COUNT,
+            "the tribe has no drift for goods {goods}"
+        );
+        let offset = GOODS_DRIFT_OFFSET + goods * GOODS_DRIFT_ENTRY_BYTES;
+        self.0[offset..][..2].copy_from_slice(&drift.to_le_bytes());
     }
 
     fn i16_at(&self, offset: usize) -> i16 {

@@ -14739,6 +14739,20 @@ extern Font *g_popup_font_small;
     "SAILPORT\0Sail to which port?\n\0"                                                         \
     "TRAVELPLACE\0Travel to which colony?\n\0"                                                  \
     "TRADESTART\0Select destination number %NUMBER0 for route\n\0"                              \
+    "TRADEWHICH\0Sell which cargo?\n\0" \
+    "BADCARGO\0No %STRING0, %STRING1 or %STRING2 wanted\n\0" \
+    "BADHAGGLE0\0No more haggling over %STRING1\n\0" \
+    "BADHAGGLE1\0No %STRING0 again\n\0" \
+    "BADHAGGLE2\0No haggling at %NUMBER0\n\0" \
+    "BADHAGGLE3\0No trade with you\n\0" \
+    "TRADE0\0%STRING0 %STRING1 for %NUMBER0, at most %NUMBER1\n\0" \
+    "TRADE1\0Then %NUMBER0 for %STRING1\n\0" \
+    "BRING\0Bring %STRING0, %STRING1 and %STRING2\n\0" \
+    "DEFICIT\0Nothing brought\n\0" \
+    "BUYWHICH\0Buy %STRING0, %STRING1 or %STRING2?\n\0" \
+    "BUY0\0%NUMBER2 %STRING0 by %STRING1 for %NUMBER0 of %NUMBER3, %NUMBER1 at least\n\0" \
+    "BUY1\0Then %NUMBER0 for %STRING0\n\0" \
+    "NOTENOUGH\0Only %NUMBER0 gold\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16412,6 +16426,134 @@ static int port_asked(void *name, int unit, void *typed, int kind)
 
 static void run_ask_port_cases(void) { run_popup_ask_cases(port_asked); }
 
+/* tribe_trade
+ * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
+ * the unit given as the case's letters and the power, one of the four or none, as its flags.
+ * The village is settlement TRADE_VILLAGE, on a map of TRADE_MAP_COLUMNS by TRADE_MAP_ROWS
+ * with no colonies, and the field steps are ring_columns and ring_rows. Every other tribe
+ * is nought and counts no settlements. Goods name G is the first of SEARCH_POOL's texts for
+ * an even G and the second for an odd one; value word N the other way round; "Nothing" and "holds" are the first, "wagons" the second. The mood, the
+ * prices and the four numbers of the message are TRADE_UNSET before the routine runs.
+ * case:   the generator's state (32-bit); the tribe, its nation number as tribe_trade is
+ *         given it, the level of difficulty and the amount of the last cargo moved (16-bit
+ *         each); how many settlements the tribe counts (one byte); the map's terrain; the
+ *         village's, the tribe's, the four powers' and the unit's records; each unit kind's
+ *         holds (one byte each); what each power values each goods at (one byte each).
+ * answer: before popup_ask's answer, the village's, the tribe's, the four powers' and the
+ *         unit's records; what the village asks for and pays for each goods; the amount of
+ *         the last cargo moved (16-bit); the generator's state (32-bit); the mood (16-bit);
+ *         the four numbers of the message (32-bit each). */
+#define TRADE_MAP_COLUMNS 8
+#define TRADE_MAP_ROWS 8
+#define TRADE_MAP_BYTES (TRADE_MAP_COLUMNS * TRADE_MAP_ROWS)
+#define TRADE_VILLAGE 1
+#define TRADE_UNIT_KINDS 24
+#define TRADE_GOODS 16
+#define TRADE_GOODS_NAMES 20
+#define TRADE_VALUE_WORDS 4
+#define TRADE_POWERS 4
+#define TRADE_MESSAGE_NUMBERS 4
+#define TRADE_UNSET 0x5a5a
+#define TRADE_MISC_NOTHING 32
+#define TRADE_MISC_WAGONS 41
+#define TRADE_MISC_HOLDS 42
+
+struct trade_case {
+    u32 generator_state;
+    i16 tribe;
+    i16 tribe_nation;
+    i16 difficulty;
+    i16 cargo_amount;
+    unsigned char settlement_count;
+    unsigned char terrain[TRADE_MAP_BYTES];
+    Settlement village;
+    Tribe tribe_record;
+    Nation powers[TRADE_POWERS];
+    Unit unit;
+    unsigned char holds[TRADE_UNIT_KINDS];
+    unsigned char goods_values[TRADE_POWERS][TRADE_GOODS];
+} __attribute__((packed));
+
+static unsigned char trade_terrain[TRADE_MAP_BYTES];
+
+static void set_up_the_trade(const struct trade_case *trade, int unit)
+{
+    int index;
+
+    __builtin_memcpy(trade_terrain, trade->terrain, TRADE_MAP_BYTES);
+    g_plane0 = trade_terrain;
+    g_map_size.w = TRADE_MAP_COLUMNS;
+    g_map_size.h = TRADE_MAP_ROWS;
+    __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+    __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+    g_game.colony_count = 0;
+    g_debug_flags = 0;
+    g_settlements[TRADE_VILLAGE] = trade->village;
+    g_cur_settlement = TRADE_VILLAGE;
+    g_cur_settlement_rec = &g_settlements[TRADE_VILLAGE];
+    __builtin_memset(g_tribes, 0, TRIBE_RECORDS * sizeof g_tribes[0]);
+    __builtin_memset(g_tribe_settlement_count, 0, TRIBE_RECORDS);
+    g_tribes[trade->tribe] = trade->tribe_record;
+    g_tribe_settlement_count[trade->tribe] = trade->settlement_count;
+    g_cur_tribe = trade->tribe;
+    g_cur_tribe_rec = &g_tribes[trade->tribe];
+    __builtin_memcpy(g_nations, trade->powers, sizeof trade->powers);
+    g_units[unit] = trade->unit;
+    for (index = 0; index < TRADE_UNIT_KINDS; index++)
+        g_unit_types[index].holds = trade->holds[index];
+    __builtin_memcpy(g_goods_value, trade->goods_values, sizeof trade->goods_values);
+    for (index = 0; index < TRADE_GOODS_NAMES; index++)
+        g_goods_name_word[index] = (i16)(index % 2);
+    for (index = 0; index < TRADE_VALUE_WORDS; index++)
+        g_value_word[index] = (i16)((index + 1) % 2);
+    g_misc_words[TRADE_MISC_NOTHING] = 0;
+    g_misc_words[TRADE_MISC_WAGONS] = 1;
+    g_misc_words[TRADE_MISC_HOLDS] = 0;
+    g_game.difficulty = trade->difficulty;
+    g_cargo_amount = trade->cargo_amount;
+    generator_state = trade->generator_state;
+    g_mood = TRADE_UNSET;
+    for (index = 0; index < TRADE_GOODS; index++) {
+        g_native_sell[index] = TRADE_UNSET;
+        g_native_buy[index] = TRADE_UNSET;
+    }
+    for (index = 0; index < TRADE_MESSAGE_NUMBERS; index++)
+        g_text_args[index] = TRADE_UNSET;
+}
+
+static int traded(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    int index;
+    u32 state;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    tribe_trade(unit, TRADE_VILLAGE, nation, trade.tribe_nation);
+    write_the_missions();
+    write_exactly(&g_settlements[TRADE_VILLAGE], sizeof g_settlements[0]);
+    write_exactly(&g_tribes[trade.tribe], sizeof g_tribes[0]);
+    write_exactly(g_nations, TRADE_POWERS * sizeof g_nations[0]);
+    write_exactly(&g_units[unit], sizeof g_units[0]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_sell[index]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_buy[index]);
+    write_i16((i16)g_cargo_amount);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    write_i16((i16)g_mood);
+    for (index = 0; index < TRADE_MESSAGE_NUMBERS; index++)
+        write_exactly(&g_text_args[index], 4);
+    return 0;
+}
+
+static void run_tribe_trade_cases(void) { run_popup_ask_cases(traded); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -17615,6 +17757,7 @@ const struct oracle_runner window_system_runners[] = {
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
     { "ask_port", run_ask_port_cases },
+    { "tribe_trade", run_tribe_trade_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },

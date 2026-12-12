@@ -620,3 +620,14 @@ max_ptr_1048_efef
 get_defense
 compute_colony_dynamic
 valid_port
+indian_supply_and_demand
+set_mood
+stow_cargo
+unload_cargo
+sort_16x16
+random_activate
+set_text_arg_l_1030_ec2f
+max_ptr_1030_f4a6
+min_int_1030_eb20
+get_cargo
+get_cargo_amount
