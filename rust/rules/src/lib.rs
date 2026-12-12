@@ -53,6 +53,7 @@ pub mod control_look;
 pub mod control_making;
 pub mod control_release;
 pub mod control_setups;
+pub mod crown_purchases;
 pub mod current;
 pub mod custom_house;
 pub mod data_files;

@@ -10,9 +10,9 @@ const REGULAR_CAVALRY: UnitKind = UnitKind(8);
 const CONTINENTAL_ARMY: UnitKind = UnitKind(9);
 const MAN_O_WAR: UnitKind = UnitKind::LAST_SHIP;
 
-const MOUNTED_ARM: i16 = 1;
-const NAVAL_ARM: i16 = 2;
-const ARTILLERY_ARM: i16 = 3;
+pub const MOUNTED_ARM: i16 = 1;
+pub const NAVAL_ARM: i16 = 2;
+pub const ARTILLERY_ARM: i16 = 3;
 
 /// The original's `type_of_army`: the kind of unit a nation fields for an arm: ships,
 /// artillery, mounted troops, or foot for any other number. A power a person plays fields
