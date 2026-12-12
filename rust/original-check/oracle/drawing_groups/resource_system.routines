@@ -1,0 +1,9 @@
+MSGetResource
+MSGetNamedResource
+MSLockResource
+MSUnlockResource
+MSReleaseResource
+MSOpenResFile
+close_resource_dll
+MSBlockSize
+block_size

@@ -102,6 +102,16 @@ impl Memory {
     }
 }
 
+/// The original's `MSBlockSize`: how many bytes a block of memory holds.
+pub fn msblock_size(memory: &Memory, block: FarPointer) -> i32 {
+    memory.bytes(block, "MSBlockSize").len() as i32
+}
+
+/// The original's `block_size`: how many bytes a loaded resource holds.
+pub fn block_size(memory: &Memory, resource: FarPointer) -> u32 {
+    msblock_size(memory, resource) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
