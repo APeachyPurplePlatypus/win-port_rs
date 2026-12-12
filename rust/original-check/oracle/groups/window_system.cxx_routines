@@ -228,3 +228,4 @@ Customize_Init
 set_nation
 set_difficulty
 customize
+Popup_compute_size

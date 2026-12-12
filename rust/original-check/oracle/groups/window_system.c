@@ -177,6 +177,7 @@ enum system_call {
     CLICK_CHECK_BOX,
     CLICK_RADIO_BUTTON,
     SET_GAME_PALETTE_COLOR,
+    LOAD_GAME_PALETTE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -4498,6 +4499,187 @@ static void run_Popup_sprite_cases(void)
         width_of_a_letter = 0;
     }
 }
+
+/* Popup_compute_size
+ * case: a script of the popup's contents, as for the scripts above; then its width,
+ *       columns, list height, row height, padding down and across, gaps down and across,
+ *       least height, the place asked for and its origin (across, then down, each), the
+ *       figure, tribe and nation it speaks for, the player's nation, the tribe's anger
+ *       with the player, the desktop's left, top, right and bottom, how many pictures it is
+ *       given, and for each of PICTURE_SLOTS pictures the game's icon it shows, whether it
+ *       has a text, and the icon's width and height (16-bit each)
+ * Each slot of the lines laid out holds a stale text first.
+ * answer: what the routine gives, then the popup's measures as write_sized_popup writes
+ *         them, how many calls on the system were made (one byte) and the calls.
+ * The frames' portraits and tiles are FRAME_PICTURE_WIDTH and FRAME_PICTURE_HEIGHT of their
+ * resource. */
+extern int Popup_compute_size(Popup *popup);
+
+/* As Sprite_Init's stand-in below reads them. */
+static int (*picture_width_of)(int resource);
+static int (*picture_height_of)(int resource);
+
+#define PICTURE_SLOTS 3
+#define FIGURE_FRAMES 6
+#define NATION_FRAMES 4
+#define TEXT_OF_A_PICTURE "pic"
+
+struct sized_picture {
+    i16 icon;
+    i16 has_text;
+    i16 width;
+    i16 height;
+};
+
+struct size_layout {
+    i16 width;
+    i16 columns;
+    i16 list_height;
+    i16 row_height;
+    i16 padding_down;
+    i16 padding_across;
+    i16 gap_down;
+    i16 gap_across;
+    i16 least_height;
+    i16 asked_left;
+    i16 asked_top;
+    i16 origin_left;
+    i16 origin_top;
+    i16 figure;
+    i16 tribe;
+    i16 nation;
+    i16 player_nation;
+    i16 anger;
+    i16 desktop[4];
+    i16 picture_count;
+    struct sized_picture pictures[PICTURE_SLOTS];
+};
+
+static const int figure_frame_tops[FIGURE_FRAMES] = { -171, -189, -188, -206, -132, -147 };
+static const int nation_frame_tops[NATION_FRAMES] = { -138, -188, -143, -137 };
+static char *const own_button_labels[3] = { "~OK", "~Help", "~Cancel" };
+
+static int frame_picture_width(int resource) { return 0x20 + resource % 0x41; }
+static int frame_picture_height(int resource) { return (resource * 37) % 0x180; }
+
+/* The game's palette's colours, loaded from a colour resource: noted with the resource and
+ * whether the table is the game's palette. */
+__attribute__((weak)) void CTable_Init(CTable *table, int resource)
+{
+    struct noted_call *note = note_call(LOAD_GAME_PALETTE, 0);
+
+    note->numbers[0] = resource;
+    note->numbers[1] = table == &g_game_palette;
+}
+
+static void set_up_sized_popup(const struct size_layout *layout)
+{
+    int place;
+
+    for (place = 0; place < FIGURE_FRAMES; place++)
+        g_frame_top_text[place] = figure_frame_tops[place];
+    for (place = 0; place < NATION_FRAMES; place++)
+        g_frame_top_sel[place] = nation_frame_tops[place];
+    for (place = 0; place < 3; place++)
+        g_popup_label[place] = own_button_labels[place];
+    for (place = 0; place < layout->picture_count && place < PICTURE_SLOTS; place++) {
+        const struct sized_picture *picture = &layout->pictures[place];
+        Sprite *sprite = &g_icon_sprites[picture->icon];
+
+        __builtin_memset(sprite, 0, sizeof *sprite);
+        sprite->bounds.right = sprite->area.right = picture->width;
+        sprite->bounds.bottom = sprite->area.bottom = picture->height;
+        Popup_sprite(&popup, sprite, place, picture->has_text ? TEXT_OF_A_PICTURE : 0);
+    }
+    popup.width = layout->width;
+    popup.cols = layout->columns;
+    popup.list_h = layout->list_height;
+    popup.row_h = layout->row_height;
+    popup.pad_y = layout->padding_down;
+    popup.pad_x = layout->padding_across;
+    popup.gap_y = layout->gap_down;
+    popup.gap_x = layout->gap_across;
+    popup.min_height = layout->least_height;
+    popup.req_x = layout->asked_left;
+    popup.req_y = layout->asked_top;
+    popup.org_x = layout->origin_left;
+    popup.org_y = layout->origin_top;
+    g_popup_dude = layout->figure;
+    g_popup_tribe = layout->tribe;
+    g_popup_nation = layout->nation;
+    g_game.player_nation = layout->player_nation;
+    if (layout->tribe >= 0 && layout->tribe < 8 && layout->player_nation >= 0
+        && layout->player_nation < EUROPEAN_NATION_COUNT)
+        g_tribes[layout->tribe].anger[layout->player_nation] = layout->anger;
+    given.desktop[0] = layout->desktop[0];
+    given.desktop[1] = layout->desktop[1];
+    given.desktop[2] = layout->desktop[2];
+    given.desktop[3] = layout->desktop[3];
+}
+
+static void write_bounds(const Sprite *sprite)
+{
+    write_i16(sprite->bounds.left);
+    write_i16(sprite->bounds.top);
+    write_i16(sprite->bounds.right);
+    write_i16(sprite->bounds.bottom);
+}
+
+/* Writes the popup's count of boxes, its place, box size, the places of its text, items,
+ * boxes and pictures, its widths, how its pictures' row wraps and how tall it is, its
+ * count of buttons, their width and top, its window's place and size, its box's place in
+ * the window and whether it is framed (16-bit each); each button slot's command and across
+ * (16-bit each); the places of its first box and of its first line as laid out (32-bit
+ * each); the bounds of its portrait and its tile (16-bit each). */
+static void write_sized_popup(void)
+{
+    int slot;
+    const i16 measures[] = {
+        popup.n_edits, popup.pos_x, popup.pos_y, popup.box_w, popup.box_h,
+        popup.text_x, popup.text_y, popup.item_x, popup.item_y, popup.edit_x, popup.edit_y,
+        popup.sprite_x, popup.sprite_y, popup.width, popup.item_w, popup.edit_w,
+        popup.sprite_wraps, popup.sprites_h, popup.n_buttons, popup.button_w, popup.button_y,
+        popup.win_x, popup.win_y, popup.win_w, popup.win_h, popup.box_x, popup.box_y,
+        popup.framed,
+    };
+
+    for (slot = 0; slot < (int)(sizeof measures / sizeof measures[0]); slot++)
+        write_i16(measures[slot]);
+    for (slot = 0; slot < 6; slot++) {
+        write_i16(popup.btn[slot].cmd);
+        write_i16(popup.btn[slot].x);
+    }
+    write_place(popup.edit_items);
+    write_place(popup.line[0]);
+    write_bounds(&popup.portrait);
+    write_bounds(&popup.tile);
+}
+
+static void run_compute_size_cases(void)
+{
+    struct popup_script script;
+    struct size_layout layout;
+    int step;
+
+    picture_width_of = frame_picture_width;
+    picture_height_of = frame_picture_height;
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        set_up_sized_popup(&layout);
+        fill_poured_slots();
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        write_i16(Popup_compute_size(&popup));
+        write_sized_popup();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        width_of_a_letter = 0;
+    }
+    picture_width_of = 0;
+    picture_height_of = 0;
+}
+
 
 /* Popup_set_heap
  * case:   how much of the popup's block is handed out, how large it is, how much is left
@@ -14283,6 +14465,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_find_item", run_popup_script_cases },
     { "Popup_string", run_popup_script_cases },
     { "Popup_StringPourCalculate", run_string_pour_calculate_cases },
+    { "Popup_compute_size", run_compute_size_cases },
     { "Popup_StringPourDraw", run_string_pour_draw_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },

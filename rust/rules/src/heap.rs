@@ -142,6 +142,12 @@ impl Heap {
             .copy_from_slice(&held_place_bytes(held));
     }
 
+    /// The far pointer the block holds at `place`.
+    pub(crate) fn far_pointer_at(&self, place: usize, reader: &str) -> FarPointer {
+        let bytes = self.bytes_at(place, FAR_POINTER_BYTES, reader);
+        FarPointer(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
     /// Puts a far pointer in the block at `place`.
     pub(crate) fn set_far_pointer_at(&mut self, place: usize, pointer: FarPointer, writer: &str) {
         self.bytes_at_mut(place, FAR_POINTER_BYTES, writer)
