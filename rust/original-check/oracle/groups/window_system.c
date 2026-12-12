@@ -14239,10 +14239,25 @@ static void write_picture_areas(const Sprite *picture)
     write_exactly(&picture->area, sizeof picture->area);
 }
 
+/* The popup's block: its kind, whether it owns its handle, has one and is locked (one byte
+ * each), what is handed out, its size and what is left (16-bit each). */
+static void write_popup_arena(void)
+{
+    unsigned char arena[4];
+
+    arena[0] = popup.arena.kind;
+    arena[1] = (unsigned char)popup.arena.owns_handle;
+    arena[2] = popup.arena.handle != 0;
+    arena[3] = popup.arena.ptr != 0;
+    write_exactly(arena, sizeof arena);
+    write_i16(popup.arena.used);
+    write_i16(popup.arena.size);
+    write_i16(popup.arena.avail);
+}
+
 static void run_Popup_ctor_cases(void)
 {
     struct popup_ctor_case making;
-    unsigned char arena[4];
 
     while (read_exactly(&making, sizeof making)) {
         __builtin_memset(&popup, POPUP_BEFORE_CLEARING, sizeof popup);
@@ -14259,14 +14274,7 @@ static void run_Popup_ctor_cases(void)
         calls_made = 0;
         make_popup(&popup, making.size);
         write_cleared_popup();
-        arena[0] = popup.arena.kind;
-        arena[1] = (unsigned char)popup.arena.owns_handle;
-        arena[2] = popup.arena.handle != 0;
-        arena[3] = popup.arena.ptr != 0;
-        write_exactly(arena, sizeof arena);
-        write_i16(popup.arena.used);
-        write_i16(popup.arena.size);
-        write_i16(popup.arena.avail);
+        write_popup_arena();
         write_exactly((char *)&popup.port + sizeof popup.port.vptr,
             sizeof popup.port - sizeof popup.port.vptr);
         write_picture_areas(&popup.portrait);
@@ -14275,6 +14283,146 @@ static void run_Popup_ctor_cases(void)
         write_exactly(noted, sizeof noted);
     }
 }
+
+/* Popup_init
+ * case:   as for Popup_make_controls; whether the popup was shown, its window and controls
+ *         made and its flags marking it drawn; whether it is given GIVEN_POPUP_WINDOW;
+ *         whether it is given an area, and the area's edges; the flags it is given; the
+ *         popup font's handle and height (16-bit each); the popup text, highlight, third and
+ *         fourth colours (one byte each); the answer the popup holds before (16-bit)
+ * answer: the popup as Popup_clear's runner writes it; whether its window is the one it was
+ *         given and whether it is the current popup (16-bit each); for a popup shown, its
+ *         block as Popup_ctor's runner writes it; how many calls on the system were made
+ *         (one byte) and the calls.
+ * Left out: the port it is given, which nothing reads, and the block of a popup not shown,
+ *         which the routine leaves and whose records this oracle's 32-bit int lays out
+ *         wider than the game's.
+ *
+ * Popup_dtor, called through its C++ name
+ * case:   as for Popup_init, whose window, area, flags and answer before it are not used;
+ *         the window popups open over takes no input before
+ * answer: the popup as Popup_init's runner writes it; its block's kind, whether it owns
+ *         its handle and is locked (one byte each), what is handed out, its size and what is
+ *         left; whether the window popups open over takes no input (16-bit each); how many
+ *         calls on the system were made (one byte) and the calls.
+ * Left out: the block's handle, left as it was, as heap_destroy's runner says. */
+extern void Popup_init(Popup *popup, GameWin *win, GRPort *port, RECT *r, int kind);
+extern void destroy_popup(Popup *popup) __asm__("_ZN5PopupD1Ev");
+
+#define GIVEN_POPUP_WINDOW ((GameWin *)0x0e0e0e00)
+#define DRAWN_POPUP 0x20
+
+struct popup_init_case {
+    i16 shown;
+    i16 given_window;
+    i16 given_area;
+    RECT area;
+    i16 kind;
+    i16 font_handle;
+    i16 font_height;
+    unsigned char colours[4];
+    i16 answer_before;
+} __attribute__((packed));
+
+/* Gives each case's popup to `finish`, which runs the routine and writes what the routine
+ * makes beyond the popup's fields. */
+static void run_started_popup_cases(void (*finish)(const struct popup_init_case *starting,
+                                                   GameWin *window))
+{
+    struct popup_script script;
+    struct size_layout layout;
+    i16 more_items;
+    struct popup_init_case starting;
+    GameWin *window;
+    int step;
+
+    picture_width_of = frame_picture_width;
+    picture_height_of = frame_picture_height;
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)
+           && read_exactly(&more_items, sizeof more_items)
+           && read_exactly(&starting, sizeof starting)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        set_up_sized_popup(&layout);
+        for (step = 0; step < more_items; step++)
+            Popup_item(&popup, MORE_ITEM_TEXT, FIRST_MORE_ITEM_ID + step);
+        Popup_compute_size(&popup);
+        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+        ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+        g_backdrop_win = 0;
+        g_popup_owner = (EventWin *)&g_main_win;
+        popup.win = 0;
+        g_cur_dialog = 0;
+        if (starting.shown) {
+            Popup_make_window(&popup);
+            init_button_listener = note_button_made;
+            Popup_make_controls(&popup);
+            init_button_listener = 0;
+            number_control_windows();
+            popup.flags |= DRAWN_POPUP;
+        }
+        font.hfont = starting.font_handle;
+        font.height = starting.font_height;
+        g_popup_font = &font;
+        g_popup_text_color = starting.colours[0];
+        g_popup_hilite_color = starting.colours[1];
+        g_popup_m2 = starting.colours[2];
+        g_popup_m3 = starting.colours[3];
+        window = starting.given_window ? GIVEN_POPUP_WINDOW : 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        unlocks_asked = 0;
+        finish(&starting, window);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        g_cur_dialog = 0;
+        popup.win = 0;
+        width_of_a_letter = 0;
+    }
+    picture_width_of = 0;
+    picture_height_of = 0;
+}
+
+static void write_started_popup(GameWin *window)
+{
+    write_cleared_popup();
+    write_i16(popup.win == window);
+    write_i16(g_cur_dialog == &popup);
+}
+
+static void start_popup(const struct popup_init_case *starting, GameWin *window)
+{
+    RECT area = starting->area;
+
+    popup.result = starting->answer_before;
+    Popup_init(&popup, window, 0, starting->given_area ? &area : 0, starting->kind);
+    write_started_popup(window);
+    if (starting->shown)
+        write_popup_arena();
+}
+
+static void destroy_started_popup(const struct popup_init_case *starting, GameWin *window)
+{
+    unsigned char block[3];
+
+    (void)starting;
+    (void)window;
+    ((Screen *)&g_main_win)->disabled = 1;
+
+    destroy_popup(&popup);
+    write_started_popup(0);
+    block[0] = popup.arena.kind;
+    block[1] = (unsigned char)popup.arena.owns_handle;
+    block[2] = popup.arena.ptr != 0;
+    write_exactly(block, sizeof block);
+    write_i16(popup.arena.used);
+    write_i16(popup.arena.size);
+    write_i16(popup.arena.avail);
+    write_i16(((Screen *)&g_main_win)->disabled);
+}
+
+static void run_Popup_init_cases(void) { run_started_popup_cases(start_popup); }
+static void run_Popup_dtor_cases(void) { run_started_popup_cases(destroy_started_popup); }
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -15093,6 +15241,8 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_set_font", run_Popup_set_font_cases },
     { "Popup_clear", run_Popup_clear_cases },
     { "Popup_ctor", run_Popup_ctor_cases },
+    { "Popup_init", run_Popup_init_cases },
+    { "Popup_dtor", run_Popup_dtor_cases },
     { "init_water_sprites", run_init_water_sprites_cases },
     { "init_cloak_sprites", run_init_cloak_sprites_cases },
     { "init_sprites", run_init_sprites_cases },

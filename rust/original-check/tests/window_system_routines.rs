@@ -188,12 +188,12 @@ use colonization_rules::popup::{
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
-use colonization_rules::popup_closing::{popup_close, LEAVES_WINDOW_FLAG};
+use colonization_rules::popup_closing::{popup_close, popup_dtor, LEAVES_WINDOW_FLAG};
 use colonization_rules::popup_controls::{
     popup_make_controls, BUTTON_CLICK, CONTROLS_MADE_FLAG, FIRST_REGION_ID, RADIO_DOUBLE_CLICK,
     SPRITE_CLICK,
 };
-use colonization_rules::popup_drawing::{popup_draw, port_update};
+use colonization_rules::popup_drawing::{popup_draw, port_update, DRAWN_FLAG};
 use colonization_rules::popup_king::draw_kingo;
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
@@ -202,7 +202,7 @@ use colonization_rules::popup_lists::{
     ITEM_ID, ITEM_NEXT, ITEM_TEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA, PICTURE_ID,
     PICTURE_NEXT, PICTURE_PREVIOUS,
 };
-use colonization_rules::popup_making::popup_ctor;
+use colonization_rules::popup_making::{popup_ctor, popup_init, PopupPlace};
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT, SIZED};
 use colonization_rules::popup_window::{
@@ -14743,7 +14743,7 @@ fn popup_before_clearing() -> Popup {
 fn cleared_popup_bytes(popup: &Popup, font: Font) -> Vec<u8> {
     let is_set = |set: bool| i16::from(set);
     let numbers = [
-        is_set(popup.window != PopupWindow::default()),
+        is_set(popup.window_object.is_some()),
         popup.framed,
         is_set(popup.font == font),
         popup.line_count,
@@ -27422,6 +27422,201 @@ fn popup_close_matches_the_original() {
     let oracle_input: Vec<u8> = cases.iter().flat_map(CloseCase::oracle_input).collect();
     let ported_results: Vec<u8> = cases.iter().flat_map(CloseCase::ported_answer).collect();
     assert_matches_original("Popup_close", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: the window a popup is given to draw in.
+const GIVEN_POPUP_WINDOW: WindowRef = WindowRef(0x0e0e_0e00);
+
+/// A case of `Popup_init` or `Popup_dtor`: a popup given all it holds, shown or not, then
+/// started afresh or destroyed.
+///
+/// Left out, as the runner says: the block of a popup not shown, whose records the oracle
+/// lays out wider than the game.
+struct InitCase {
+    made: MakeControlsCase,
+    shown: bool,
+    place: PopupPlace,
+    kind: i16,
+    font: Font,
+    /// The popup text, highlight, third and fourth colours.
+    colours: [u8; 4],
+    answer_before: i16,
+}
+
+impl InitCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.made.oracle_input();
+        let area = self.place.area.unwrap_or_default();
+        bytes.extend(numbers_bytes(&[
+            i16::from(self.shown),
+            i16::from(self.place.window.is_some()),
+            i16::from(self.place.area.is_some()),
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            self.kind,
+            self.font.handle,
+            self.font.height,
+        ]));
+        bytes.extend(self.colours);
+        bytes.extend(self.answer_before.to_le_bytes());
+        bytes
+    }
+
+    /// The game, the system, the controls and the popup, shown or not, as the routine is
+    /// given them, with no calls on the system yet.
+    fn given(&self) -> (Game, NotingSystem, Controls, Popup) {
+        let (mut game, mut system, mut popup, _) = self.made.sized();
+        let mut controls = Controls::default();
+        if self.shown {
+            popup_make_window(&game, &mut system, &mut popup);
+            popup_make_controls(&mut game, &mut system, &mut controls, &mut popup);
+            number_control_windows(&mut controls, &popup);
+            popup.flags |= DRAWN_FLAG;
+        }
+        let [text, highlight, third, fourth] = self.colours;
+        game.control_look.popup_text_color = text;
+        game.control_look.popup_hilite_color = highlight;
+        game.control_look.popup_third_setting = third;
+        game.control_look.popup_fourth_setting = fourth;
+        system.calls.clear();
+        system.memory_unlocks = 0;
+        (game, system, controls, popup)
+    }
+
+    /// What the oracle's runner writes of a popup the routine has done with, before what is
+    /// the routine's own.
+    fn started_popup_bytes(
+        &self,
+        game: &Game,
+        popup: &Popup,
+        window: Option<WindowRef>,
+    ) -> Vec<u8> {
+        let mut bytes = cleared_popup_bytes(popup, self.font);
+        bytes.extend(numbers_bytes(&[
+            i16::from(popup.window_object == window),
+            i16::from(game.popup_is_current),
+        ]));
+        bytes
+    }
+
+    fn started_answer(&self) -> Vec<u8> {
+        let (mut game, mut system, mut controls, mut popup) = self.given();
+        popup.result = self.answer_before;
+        popup_init(
+            &mut game,
+            &mut system,
+            &mut controls,
+            &mut popup,
+            self.place,
+            self.kind,
+            self.font,
+        );
+        let mut bytes = self.started_popup_bytes(&game, &popup, self.place.window);
+        if self.shown {
+            bytes.extend(popup_arena_bytes(&popup.arena));
+        }
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+
+    fn destroyed_answer(&self) -> Vec<u8> {
+        let (mut game, mut system, mut controls, mut popup) = self.given();
+        game.main_window.disabled = 1;
+        popup_dtor(&mut game, &mut system, &mut controls, &mut popup, self.font);
+        let mut bytes = self.started_popup_bytes(&game, &popup, None);
+        let arena = &popup.arena;
+        bytes.extend([
+            arena.kind,
+            u8::from(arena.owns_memory),
+            u8::from(arena.is_locked),
+        ]);
+        bytes.extend(numbers_bytes(&[
+            arena.used as i16,
+            arena.size as i16,
+            arena.avail as i16,
+            i16::from(game.main_window.disabled),
+        ]));
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// Areas whose corner is nought, below and above it, and whose width and height are
+/// nought, small, past the usual width and turned inside out.
+const GIVEN_AREAS: [Rect; 4] = [
+    Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    },
+    Rect {
+        left: 12,
+        top: 30,
+        right: 212,
+        bottom: 130,
+    },
+    Rect {
+        left: -40,
+        top: -9,
+        right: 600,
+        bottom: 470,
+    },
+    Rect {
+        left: 300,
+        top: 200,
+        right: 100,
+        bottom: 50,
+    },
+];
+
+/// Flags with and without each that the routine tells apart: the window kept, and drawn.
+const GIVEN_KINDS: [i16; 7] = [0, 1, 4, 0x10, 0x20, 0x1000, -1];
+
+fn random_init_case(dice: &mut Dice) -> InitCase {
+    let made = random_make_controls_case(dice);
+    let is_sized = made.sized().3;
+    InitCase {
+        made,
+        shown: is_sized && dice.one_in(2),
+        place: PopupPlace {
+            window: dice.one_in(2).then_some(GIVEN_POPUP_WINDOW),
+            area: dice.one_in(2).then(|| dice.pick(&GIVEN_AREAS)),
+        },
+        kind: dice.pick(&GIVEN_KINDS),
+        font: dice.pick(&[
+            Font {
+                handle: 0x123,
+                height: 14,
+            },
+            Font {
+                handle: -1,
+                height: 0,
+            },
+        ]),
+        colours: [0x4b, 0x80, 0xff, 7].map(|colour| colour ^ dice.roll(0x100) as u8),
+        answer_before: dice.pick(&[0, 1, -1, 0x2d]),
+    }
+}
+
+#[test]
+fn popup_init_matches_the_original() {
+    let mut dice = Dice(0x1417);
+    let cases: Vec<InitCase> = (0..1500).map(|_| random_init_case(&mut dice)).collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(InitCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(InitCase::started_answer).collect();
+    assert_matches_original("Popup_init", &oracle_input, &ported_results);
+}
+
+#[test]
+fn popup_dtor_matches_the_original() {
+    let mut dice = Dice(0xd7a5);
+    let cases: Vec<InitCase> = (0..1000).map(|_| random_init_case(&mut dice)).collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(InitCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(InitCase::destroyed_answer).collect();
+    assert_matches_original("Popup_dtor", &oracle_input, &ported_results);
 }
 
 /// A case of `Popup_draw` or `port_update`: a popup given all it holds, drawn once or twice,

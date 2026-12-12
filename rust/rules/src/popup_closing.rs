@@ -1,16 +1,22 @@
-//! Closing a popup: letting go of its window and of every control it made.
+//! Closing a popup, letting go of its window and of every control it made, and destroying
+//! it.
 
 use crate::control_chain::{Controls, MadeControls};
 use crate::control_copies::{sbutton_dtor_1050_81cd, sregion_dtor_1050_8285};
 use crate::control_release::{
     scheck_box_dtor, sedit_box_dtor_1050_8171, slist_box_dtor, sradio_set_dtor_1050_80a3,
 };
+use crate::drawing::Font;
 use crate::far_pointer::FarPointer;
 use crate::game::Game;
+use crate::heap::heap_destroy;
 use crate::host::{Drawing, SystemControls, WindowSystem};
 use crate::popup::Popup;
+use crate::popup_clearing::popup_clear;
+use crate::popup_window::popup_owner_screen_mut;
 use crate::window_making_copies::game_win_dtor_1050_8044;
 use crate::window_object::DialogWindow;
+use crate::window_system::win_enable_1050_82e1;
 
 /// Set in a popup's flags when its window is not its own to let go of: one it was given,
 /// or one it has let go of already.
@@ -110,4 +116,24 @@ fn end_made_controls<Host, T>(
     for index in (0..made.parts.len()).rev() {
         end(host, controls, window, made.address_of(index));
     }
+}
+
+/// The original's `Popup::~Popup`: closes the popup, lets go of its block, empties it, lets
+/// the window popups open over take input again, and lets go of its pictures and of the port
+/// it keeps parts of its window in, as the compiler does with those parts. The original reads
+/// the popup font through the game's pointer to it.
+pub fn popup_dtor(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    popup_font: Font,
+) {
+    popup_close(game, host, controls, popup);
+    heap_destroy(&mut popup.arena);
+    popup_clear(host, popup, popup_font, &game.control_look);
+    win_enable_1050_82e1(host, popup_owner_screen_mut(game, "Popup_dtor"));
+    host.dispose_sprite(&mut popup.tile);
+    host.dispose_sprite(&mut popup.portrait);
+    host.dispose_port(&mut popup.saved);
 }
