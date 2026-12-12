@@ -15704,6 +15704,45 @@ static int menaced_asked(void *name, int square, void *typed, int flags)
 
 static void run_menaced_cases(void) { run_popup_ask_cases(menaced_asked); }
 
+/* coronado_colony
+ * Run as village_anger's runner runs it, the colony given as the case's letters and the power
+ * as its flags. The village's case goes on with the sight's own case:
+ * case:   the site plane (VILLAGE_MAP_BYTES); for each colony, the bytes of its population
+ *         and of its buildings each power has seen (four each).
+ * answer: before popup_ask's answer, the site plane and the colonies' bytes seen. */
+#define SEEN_BYTES 4
+
+struct sight_case {
+    unsigned char sites[VILLAGE_MAP_BYTES];
+    unsigned char seen[VILLAGE_COLONIES][2][SEEN_BYTES];
+} __attribute__((packed));
+
+static int colony_sighted(void *name, int colony, void *typed, int nation)
+{
+    struct sight_case sight;
+    int index;
+
+    (void)name;
+    (void)typed;
+    set_up_the_village();
+    if (!read_exactly(&sight, sizeof sight))
+        exit(1);
+    __builtin_memcpy(village_planes[3], sight.sites, VILLAGE_MAP_BYTES);
+    for (index = 0; index < VILLAGE_COLONIES; index++) {
+        __builtin_memcpy(g_colonies[index].hist_pop, sight.seen[index][0], SEEN_BYTES);
+        __builtin_memcpy(g_colonies[index].hist_bld, sight.seen[index][1], SEEN_BYTES);
+    }
+    coronado_colony(colony, nation);
+    write_exactly(village_planes[3], VILLAGE_MAP_BYTES);
+    for (index = 0; index < VILLAGE_COLONIES; index++) {
+        write_exactly(g_colonies[index].hist_pop, SEEN_BYTES);
+        write_exactly(g_colonies[index].hist_bld, SEEN_BYTES);
+    }
+    return 0;
+}
+
+static void run_coronado_colony_cases(void) { run_popup_ask_cases(colony_sighted); }
+
 /* set_field
  * Run as village_anger's runner runs it, the place of the colony screen's map given as the
  * case's letters (its column) and flags (its row). The village's case goes on with the
@@ -17825,6 +17864,7 @@ const struct oracle_runner window_system_runners[] = {
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },
     { "menaced", run_menaced_cases },
+    { "coronado_colony", run_coronado_colony_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
     { "ask_port", run_ask_port_cases },
