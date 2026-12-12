@@ -41,6 +41,7 @@ use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::colony_site_scores::map_analysis;
+use colonization_rules::combat_strength::CombatSides;
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
 use colonization_rules::construction_menu::colony_win_build_list_add;
@@ -98,6 +99,7 @@ use colonization_rules::game_setup_dialogs::{
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
 };
+use colonization_rules::ground_defence::get_defense;
 use colonization_rules::hall_of_fame::{
     hall_of_fame, hall_of_fame_with_entry, show_hall_of_fame, FameEntry, FAME_ENTRY_BYTES,
 };
@@ -121,7 +123,7 @@ use colonization_rules::main_screen_layout::{
     WindowsDrawnAfresh,
 };
 use colonization_rules::make_list::colony_win_draw_make_list;
-use colonization_rules::map::MapSize;
+use colonization_rules::map::{on_map, MapSize};
 use colonization_rules::map_building::build_map;
 use colonization_rules::map_clicks::{
     map_win_left_mouse_down, map_win_right_mouse_click, map_win_track_mouse, MapClickParts,
@@ -250,6 +252,7 @@ use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
+use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
 use colonization_rules::saved_game_loading::load_game_file;
@@ -314,7 +317,8 @@ use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::tribe::{self, pissed, set_anger, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::unit::{
-    Orders, Unit, UnitKind, CONDITION_FLAGS_OFFSET, OWNER_AND_FLAGS_OFFSET,
+    Orders, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
+    OWNER_AND_FLAGS_OFFSET, SPECIALTY_OFFSET,
 };
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
@@ -912,7 +916,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 92] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 94] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1040,6 +1044,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 92] = [
     (b"UNITFLAG", b"The map shows units here.\n\0"),
     (b"TAXOPTIONS", b"Pay the %NUMBER0 more\nDump %STRING3 at %NUMBER1%%\n\0"),
     (b"TEAPARTY", b"%NUMBER0 %STRING0 thrown in at %STRING1 by %STRING2\n\0"),
+    (b"TRADENONE", b"No trade routes.\n\0"),
+    (b"TRADENONE2", b"No %STRING0 routes.\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -28171,6 +28177,8 @@ struct AskCase {
     workplaces: Option<[i8; WORKPLACE_BYTES]>,
     market: Option<MarketCase>,
     tax: Option<TaxCase>,
+    routes: Option<RoutesListed>,
+    defence: Option<DefenceCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -29468,6 +29476,298 @@ fn random_tax_case(dice: &mut Dice) -> TaxCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the routes listed and their names.
+const PICKED_ROUTES: usize = 4;
+const PICKED_ROUTE_NAMES: [&[u8]; PICKED_ROUTES] = [
+    b"Sugar run",
+    b"",
+    b"Furs to Boston",
+    b"A route named thirty-one long..",
+];
+
+/// The routes the game counts, and whether each goes by sea.
+#[derive(Clone)]
+struct RoutesListed {
+    route_count: i16,
+    by_sea: [u8; PICKED_ROUTES],
+}
+
+impl RoutesListed {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.route_count.to_le_bytes().to_vec();
+        bytes.extend(self.by_sea);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.header.set_trade_route_count(self.route_count);
+        for ((record, name), by_sea) in game
+            .routes
+            .iter_mut()
+            .zip(PICKED_ROUTE_NAMES)
+            .zip(self.by_sea)
+        {
+            record.0[..name.len()].copy_from_slice(name);
+            record.0[ROUTE_BY_SEA_OFFSET] = by_sea;
+        }
+        game.data_words.route_labels = std::array::from_fn(|label| label as i16 % 2);
+        set_dest(game, 0);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[
+            game.current.route,
+            game.current.route_record_position as i16,
+        ])
+    }
+}
+
+const ROUTE_BY_SEA_OFFSET: usize = 0x20;
+/// Routes counted: none, one, and every route listed. Left out: more routes than are
+/// listed, whose records the case does not give.
+const ROUTE_COUNTS: [i16; 5] = [0, 1, 2, 4, -1];
+/// Whether a route goes by sea: by land, by sea, and a byte that is neither.
+const ROUTES_BY_SEA: [u8; 3] = [0, 1, 2];
+/// Routes chosen to begin with: none, each route, and one past them.
+const ROUTES_CHOSEN: [i16; 6] = [-1, 0, 1, 2, 3, 4];
+/// Kinds of route asked for: every route, by land, by sea, and one more.
+const ROUTE_KINDS: [i16; 4] = [0, 1, 2, 3];
+
+fn random_routes_listed(dice: &mut Dice) -> RoutesListed {
+    RoutesListed {
+        route_count: dice.pick(&ROUTE_COUNTS),
+        by_sea: std::array::from_fn(|_| dice.pick(&ROUTES_BY_SEA)),
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the kinds of terrain whose defence is given.
+const DEFENCE_TERRAIN_KINDS: usize = 29;
+const SECOND_FATHERS_BYTE: usize = 1;
+const SETTLEMENT_FEATURE: u8 = 0x02;
+const HOLDER_SHIFT: u32 = 4;
+const REGION_MASK: u8 = 0x0f;
+const HOLDER_OF_NOBODY: u8 = 0x0f;
+
+/// What a village case's unit brings to a fight.
+#[derive(Clone, Copy)]
+struct DefendingUnit {
+    orders: u8,
+    specialty: i8,
+    condition: u8,
+    cargo_count: u8,
+}
+
+/// A fight between two units of a village case.
+#[derive(Clone)]
+struct DefenceCase {
+    village: VillageCase,
+    units: [DefendingUnit; VILLAGE_UNITS],
+    defences: [u8; UNIT_KINDS_ARMED],
+    settlement_count: i16,
+    settlement_flags: [u8; VILLAGE_SETTLEMENTS],
+    terrain_defences: [u8; DEFENCE_TERRAIN_KINDS],
+    second_fathers_bytes: [u8; 4],
+    game_flags: i16,
+    view_nation: i16,
+    combat: CombatSides,
+}
+
+impl DefenceCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        for unit in &self.units {
+            bytes.extend([
+                unit.orders,
+                unit.specialty as u8,
+                unit.condition,
+                unit.cargo_count,
+            ]);
+        }
+        bytes.extend(self.defences);
+        bytes.extend(self.settlement_count.to_le_bytes());
+        bytes.extend(self.settlement_flags);
+        bytes.extend(self.terrain_defences);
+        bytes.extend(self.second_fathers_bytes);
+        let combat = &self.combat;
+        bytes.extend(numbers_bytes(&[
+            self.game_flags,
+            self.view_nation,
+            combat.flags[0],
+            combat.flags[1],
+            combat.base_strengths[0],
+            combat.base_strengths[1],
+            combat.unused_terrain_defence,
+            combat.defending_settlement,
+            combat.defending_colony,
+        ]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.village.set_up(game);
+        for (record, given) in game.units.records.iter_mut().zip(&self.units) {
+            record.0[ORDERS_OFFSET] = given.orders;
+            record.0[SPECIALTY_OFFSET] = given.specialty as u8;
+            record.0[CONDITION_FLAGS_OFFSET] = given.condition;
+            record.0[CARGO_COUNT_OFFSET] = given.cargo_count;
+        }
+        for (record, defence) in game.unit_types.iter_mut().zip(self.defences) {
+            record.0[UNIT_TYPE_DEFENCE_OFFSET] = defence;
+        }
+        game.header.set_settlement_count(self.settlement_count);
+        for (record, flags) in game.settlements.iter_mut().zip(self.settlement_flags) {
+            record.0[settlement::FLAGS_OFFSET] = flags;
+        }
+        for (record, defence) in game.terrain_facts.iter_mut().zip(self.terrain_defences) {
+            record.0[TERRAIN_DEFENCE_OFFSET] = defence;
+        }
+        for (record, fathers) in game.nations.iter_mut().zip(self.second_fathers_bytes) {
+            record.0[nation::FATHER_BITS_OFFSET + SECOND_FATHERS_BYTE] = fathers;
+        }
+        game.header.0[HEADER_GAME_FLAGS_OFFSET..][..2]
+            .copy_from_slice(&self.game_flags.to_le_bytes());
+        game.header.0[HEADER_VIEW_NATION_OFFSET..][..2]
+            .copy_from_slice(&self.view_nation.to_le_bytes());
+        game.combat = self.combat;
+        set_colony(game, 0);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let combat = &game.combat;
+        let current = &game.current;
+        numbers_bytes(&[
+            combat.flags[0],
+            combat.base_strengths[0],
+            combat.flags[1],
+            combat.base_strengths[1],
+            combat.unused_terrain_defence,
+            combat.defending_settlement,
+            combat.defending_colony,
+            current.colony_requested,
+            i16::from(current.is_colony_of_viewing_player),
+            current.colony_record as i16,
+        ])
+    }
+}
+
+/// Orders: none, fortifying, fortified, and every bit.
+const DEFENDERS_ORDERS: [u8; 5] = [0, 5, 6, 6, 0xff];
+/// Specialties: none, a veteran soldier's, and another.
+const SPECIALTIES_DEFENDING: [i8; 4] = [-1, 0, 21, 21];
+/// Cargo carried: none, some, and the most a ship holds.
+const CARGO_COUNTS_DEFENDING: [u8; 4] = [0, 1, 2, 6];
+/// Defences of a unit kind and of terrain.
+const DEFENCES_GIVEN: [u8; 6] = [0, 1, 2, 3, 4, 6];
+const TERRAIN_DEFENCES_GIVEN: [u8; 8] = [0, 1, 2, 3, 4, 5, 0x7f, 0xff];
+const SETTLEMENT_COUNTS_DEFENDED: [i16; 4] = [0, 1, 2, 2];
+/// Game flags: none, independence declared, every other flag, and every flag.
+const GAME_FLAGS_DEFENDING: [i16; 4] = [0, 1, 0x7ffe, -1];
+/// What the combat report noted before: nothing, none, and other numbers.
+const NOTES_GIVEN: [i16; 5] = [0, -1, 3, 0x1234, -0x800];
+/// The squares a unit is put on: where the village case put it, a settlement's or a
+/// colony's.
+const ON_A_SETTLEMENT: u32 = 0;
+const IN_A_COLONY: u32 = 1;
+const PLACES_TO_DEFEND: u32 = 4;
+
+/// The square's place in the planes when it lies inside the map's border.
+fn inner_square(map_size: MapSize, x: u8, y: u8) -> Option<usize> {
+    let (x, y) = (i16::from(x), i16::from(y));
+    on_map(map_size, x, y).then(|| (y * map_size.width + x) as usize)
+}
+
+/// Marks the square inside the map's border as holding a settlement or colony of a nation.
+fn mark_city(village: &mut VillageCase, x: u8, y: u8, holder: u8) {
+    let Some(square) = inner_square(village.map_size, x, y) else {
+        return;
+    };
+    village.planes[1][square] |= SETTLEMENT_FEATURE;
+    let continent = &mut village.planes[2][square];
+    *continent = holder << HOLDER_SHIFT | (*continent & REGION_MASK);
+}
+
+/// Clears the city marked on the square when no colony or settlement the game counts is
+/// recorded there for the nation holding it.
+fn clear_unrecorded_city(village: &mut VillageCase, settlement_count: i16, x: u8, y: u8) {
+    let Some(square) = inner_square(village.map_size, x, y) else {
+        return;
+    };
+    let holder = village.planes[2][square] >> HOLDER_SHIFT;
+    let is_marked_a_city =
+        village.planes[1][square] & SETTLEMENT_FEATURE != 0 && holder != HOLDER_OF_NOBODY;
+    let counted = |count: i16| usize::try_from(count).unwrap_or(0);
+    let is_recorded = if holder < EUROPEAN_NATION_COUNT {
+        village.colonies[..counted(village.colony_count)]
+            .iter()
+            .any(|colony| colony.x == x && colony.y == y)
+    } else {
+        village.settlements[..counted(settlement_count)]
+            .iter()
+            .any(|settlement| settlement.x == x && settlement.y == y)
+    };
+    if is_marked_a_city && !is_recorded {
+        village.planes[1][square] &= !SETTLEMENT_FEATURE;
+    }
+}
+
+/// A village case whose units stand where it put them, on its settlements or in its
+/// colonies, the map marking those squares as the settlement's or colony's.
+///
+/// Left out: a square marked a city where none the game counts is recorded, where the
+/// original reads the record before the first settlement, or the buildings of the record
+/// before the first colony. The defences are kept small enough
+/// that the strength times the bonus fits sixteen bits, which the original's sum does not
+/// leave.
+fn random_defence_case(dice: &mut Dice) -> DefenceCase {
+    let mut village = random_village_case(dice);
+    for index in 0..VILLAGE_UNITS {
+        let (x, y, holder) = match dice.roll(PLACES_TO_DEFEND) {
+            ON_A_SETTLEMENT => {
+                let settlement =
+                    village.settlements[dice.roll(VILLAGE_SETTLEMENTS as u32) as usize];
+                (settlement.x, settlement.y, settlement.owner)
+            }
+            IN_A_COLONY => {
+                let colony = village.colonies[dice.roll(VILLAGE_COLONIES as u32) as usize];
+                (colony.x, colony.y, colony.nation)
+            }
+            _ => continue,
+        };
+        village.units[index].x = x;
+        village.units[index].y = y;
+        mark_city(&mut village, x, y, holder);
+    }
+    let settlement_count = dice.pick(&SETTLEMENT_COUNTS_DEFENDED);
+    for index in 0..VILLAGE_UNITS {
+        let unit = village.units[index];
+        clear_unrecorded_city(&mut village, settlement_count, unit.x, unit.y);
+    }
+    DefenceCase {
+        village,
+        units: std::array::from_fn(|_| DefendingUnit {
+            orders: dice.pick(&DEFENDERS_ORDERS),
+            specialty: dice.pick(&SPECIALTIES_DEFENDING),
+            condition: dice.roll(0x100) as u8,
+            cargo_count: dice.pick(&CARGO_COUNTS_DEFENDING),
+        }),
+        defences: std::array::from_fn(|_| dice.pick(&DEFENCES_GIVEN)),
+        settlement_count,
+        settlement_flags: std::array::from_fn(|_| dice.pick(&SETTLEMENT_FLAGS_GIVEN)),
+        terrain_defences: std::array::from_fn(|_| dice.pick(&TERRAIN_DEFENCES_GIVEN)),
+        second_fathers_bytes: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        game_flags: dice.pick(&GAME_FLAGS_DEFENDING),
+        view_nation: dice.roll(u32::from(EUROPEAN_NATION_COUNT) + 1) as i16,
+        combat: CombatSides {
+            flags: std::array::from_fn(|_| dice.roll(0x10000) as i16),
+            base_strengths: std::array::from_fn(|_| dice.pick(&NOTES_GIVEN)),
+            unused_terrain_defence: dice.pick(&NOTES_GIVEN),
+            defending_settlement: dice.pick(&NOTES_GIVEN),
+            defending_colony: dice.pick(&NOTES_GIVEN),
+        },
+    }
+}
+
 /// The goods moved: all, each group's first and last, horses, tools and muskets, the first,
 /// and one past the last.
 const GOODS_MOVED: [i16; 11] = [-1, -1, -1, 1, 4, 9, 12, 8, 14, 15, 16];
@@ -29616,6 +29916,12 @@ impl AskCase {
         if let Some(tax) = &self.tax {
             bytes.extend(tax.oracle_input());
         }
+        if let Some(routes) = &self.routes {
+            bytes.extend(routes.oracle_input());
+        }
+        if let Some(defence) = &self.defence {
+            bytes.extend(defence.oracle_input());
+        }
         bytes
     }
 
@@ -29681,6 +29987,12 @@ impl AskCase {
         }
         if let Some(tax) = &self.tax {
             tax.set_up(&mut game);
+        }
+        if let Some(routes) = &self.routes {
+            routes.set_up(&mut game);
+        }
+        if let Some(defence) = &self.defence {
+            defence.set_up(&mut game);
         }
         game
     }
@@ -29758,6 +30070,12 @@ impl AskCase {
         }
         if self.tax.is_some() {
             bytes.extend(TaxCase::written(&game, &system, tracks_played));
+        }
+        if self.routes.is_some() {
+            bytes.extend(RoutesListed::written(&game));
+        }
+        if self.defence.is_some() {
+            bytes.extend(DefenceCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -29858,6 +30176,12 @@ enum Asking {
     /// The current power's tax changed by the letters a box takes, told with the case's
     /// text, which may run a popup and one more.
     ChangingTaxes,
+    /// A trade route picked, the route chosen to begin with given as the letters a box
+    /// takes and the kind of route as the flags, which may run a popup once.
+    PickingRoute,
+    /// A defender given as the letters a box takes attacked by a unit given as the flags,
+    /// which may run a popup once.
+    Defending,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -29981,6 +30305,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingUpColonist => dice.pick(&COLONISTS_PICKED_UP),
         Asking::AdjustingPrices => dice.pick(&GOODS_MOVED),
         Asking::ChangingTaxes => dice.pick(&TAX_CHANGES),
+        Asking::PickingRoute => dice.pick(&ROUTES_CHOSEN),
+        Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
     };
     let kind = loop {
         let kind = match asking {
@@ -29993,6 +30319,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::ThreateningVillage => dice.roll(2) as i16,
             Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
             Asking::AdjustingPrices => i16::from(dice.roll(4) == 0),
+            Asking::PickingRoute => dice.pick(&ROUTE_KINDS),
+            Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -30089,6 +30417,14 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ChangingTaxes => Some(random_tax_case(dice)),
         _ => None,
     };
+    let routes = match asking {
+        Asking::PickingRoute => Some(random_routes_listed(dice)),
+        _ => None,
+    };
+    let defence = match asking {
+        Asking::Defending => Some(random_defence_case(dice)),
+        _ => None,
+    };
     AskCase {
         text,
         letter_limit,
@@ -30126,6 +30462,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         workplaces,
         market,
         tax,
+        routes,
+        defence,
     }
 }
 
@@ -30946,6 +31284,42 @@ fn raise_taxes_matches_the_original() {
         Asking::ChangingTaxes,
         4000,
         0x5cb0,
+    );
+}
+
+#[test]
+fn get_defense_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "get_defense",
+        |game, system, controls, report, text, kind, fonts| {
+            get_defense(game, system, controls, report, text.chosen, kind, fonts)
+        },
+        Asking::Defending,
+        4000,
+        0x5cd0,
+    );
+}
+
+/// The popup's answers are scripted, so the item route_get makes active is not seen here.
+#[test]
+fn route_get_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "route_get",
+        |game, system, controls, report, text, kind, fonts| {
+            route_get(
+                game,
+                system,
+                controls,
+                report,
+                kind,
+                text.chosen,
+                text.name,
+                fonts,
+            )
+        },
+        Asking::PickingRoute,
+        3000,
+        0x5cc0,
     );
 }
 

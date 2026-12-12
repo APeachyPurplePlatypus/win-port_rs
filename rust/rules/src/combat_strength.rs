@@ -21,12 +21,20 @@ pub struct CombatSides {
     pub flags: [i16; 2],
     /// Each side's strength before any bonus.
     pub base_strengths: [i16; 2],
+    /// The terrain's defence when it did not apply to the defender, for the report to say so.
+    pub unused_terrain_defence: i16,
+    /// The native settlement and the colony last defended.
+    pub defending_settlement: i16,
+    pub defending_colony: i16,
 }
 
 impl CombatSides {
     pub const NOTHING_NOTED: CombatSides = CombatSides {
         flags: [0; 2],
         base_strengths: [0; 2],
+        unused_terrain_defence: 0,
+        defending_settlement: 0,
+        defending_colony: 0,
     };
 }
 
