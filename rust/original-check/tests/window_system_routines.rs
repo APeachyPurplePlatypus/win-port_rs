@@ -269,6 +269,24 @@ use colonization_rules::terrain::{
 };
 use colonization_rules::terrain_square::generate_terrain;
 use colonization_rules::text::TextPool;
+use colonization_rules::text_dialogs::{
+    game_text_dialog, show_plain_dialog_1008_cd53, show_plain_dialog_1010_ec06,
+    show_plain_dialog_1018_b41f, show_plain_dialog_1020_a8d3, show_plain_dialog_1028_e43b,
+    show_plain_dialog_1030_ebb7, show_plain_dialog_1048_dde3, show_plain_step_1010_e484,
+    show_plain_step_1048_e8e4, show_text_dialog_1008_cdf3, show_text_dialog_1010_e528,
+    show_text_dialog_1018_b3d1, show_text_dialog_1020_aa02, show_text_dialog_1020_e73b,
+    show_text_dialog_1028_e48e, show_text_dialog_1030_ec0a, show_text_dialog_1038_865b,
+    show_text_dialog_1048_e35c, show_text_dialog_1048_e3ae, show_text_dialog_a,
+    text_dialog_1008_db8c, text_dialog_1008_e651, text_dialog_1008_ebd0, text_dialog_1010_ed45,
+    text_dialog_1010_f0c1, text_dialog_1010_f161, text_dialog_1018_b496, text_dialog_1018_b4fb,
+    text_dialog_1018_b525, text_dialog_1020_ad65, text_dialog_1020_b05e, text_dialog_1020_b169,
+    text_dialog_1020_e760, text_dialog_1020_e787, text_dialog_1020_e7b1, text_dialog_1028_e547,
+    text_dialog_1028_e56e, text_dialog_1028_e598, text_dialog_1030_ef58, text_dialog_1030_f158,
+    text_dialog_1030_f2a8, text_dialog_1038_8940, text_dialog_1038_8b3c, text_dialog_1038_8c3c,
+    text_dialog_1048_e6ed, text_dialog_1048_e911, text_dialog_1048_ecef, text_dialog_1050_8e85,
+    text_dialog_dude, text_dialog_nation, text_dialog_sel_b0, text_dialog_tribe,
+    text_plain_step_1010_ed15, text_plain_step_1048_de5f,
+};
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
@@ -28270,7 +28288,14 @@ enum Asking {
     ForNumber,
     /// Run once, with no text to type and the popup's flags given.
     Once,
+    /// Run once, with no text to type and a figure, nation or tribe to frame it given in
+    /// place of its flags.
+    OnceFramed,
 }
+
+/// The figures, nations and tribes a popup run once may be framed with: none, and numbers
+/// that all three have.
+const FRAMES_GIVEN: [i16; 4] = [NO_FRAME, 0, 2, 3];
 
 /// Matches `oracle/groups/window_system.c`: the text served whose items are check boxes.
 const TEXT_OF_CHECK_BOXES: i16 = 2;
@@ -28313,11 +28338,12 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     let letter_limit = match asking {
         Asking::ForText => dice.pick(&[0, 0, 3, 12]),
         Asking::ForNumber => dice.pick(&NUMBERS_ASKED),
-        Asking::Once => dice.pick(&CHOSEN_ITEMS),
+        Asking::Once | Asking::OnceFramed => dice.pick(&CHOSEN_ITEMS),
     };
     let kind = loop {
         let kind = match asking {
             Asking::Once => dice.pick(&GIVEN_KINDS),
+            Asking::OnceFramed => dice.pick(&FRAMES_GIVEN),
             _ => 0,
         };
         if text == TEXT_OF_A_LIST || kind & HAS_LIST_FLAG == 0 {
@@ -28325,7 +28351,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         }
     };
     let check_marks = match asking {
-        Asking::Once => dice.roll(0x10000) as i16,
+        Asking::Once | Asking::OnceFramed => dice.roll(0x10000) as i16,
         _ => 0,
     };
     let has_check_boxes = text == TEXT_OF_CHECK_BOXES && kind & HAS_LIST_FLAG == 0;
@@ -28370,10 +28396,11 @@ fn assert_popups_asked_as_the_original(
     routine: &str,
     ask: AskingRoutine,
     asking: Asking,
+    case_count: usize,
     seed: u32,
 ) {
     let mut dice = Dice(seed);
-    let cases: Vec<AskCase> = (0..400)
+    let cases: Vec<AskCase> = (0..case_count)
         .map(|_| random_ask_case(&mut dice, asking))
         .flat_map(|case| case.in_stretches(ask))
         .collect();
@@ -28393,6 +28420,7 @@ fn popup_ask_matches_the_original() {
             popup_ask(game, system, controls, report, text, fonts)
         },
         Asking::ForText,
+        400,
         0xa5c1,
     );
 }
@@ -28405,6 +28433,7 @@ fn popup_ask_nocancel_matches_the_original() {
             popup_ask_nocancel(game, system, controls, report, text, fonts)
         },
         Asking::ForText,
+        400,
         0xa5c2,
     );
 }
@@ -28425,6 +28454,7 @@ fn popup_ask_number_matches_the_original() {
             )
         },
         Asking::ForNumber,
+        400,
         0xa5c3,
     );
 }
@@ -28443,6 +28473,7 @@ fn run_text_dialog_matches_the_original() {
             )
         },
         Asking::Once,
+        400,
         0xa5c4,
     );
 }
@@ -28461,6 +28492,477 @@ fn text_dialogs_plain_match_the_original() {
     let mut dice = Dice(0x7d1a);
     for (routine, start) in starts {
         let cases: Vec<StartCase> = (0..300)
+            .map(|_| StartCase {
+                typed: NO_TYPED_TEXT,
+                place: PopupPlace::default(),
+                plain_start: Some(start),
+                ..random_start_case(&mut dice)
+            })
+            .collect();
+        let oracle_input: Vec<u8> = cases.iter().flat_map(StartCase::oracle_input).collect();
+        let ported_results: Vec<u8> = cases.iter().flat_map(StartCase::ported_answer).collect();
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
+/// Every caller of the small functions that run a text dialog once places its popup
+/// nowhere, and `Popup_start`'s check covers the places it is given.
+#[test]
+fn text_dialogs_run_once_match_the_original() {
+    let dialogs: [(&str, AskingRoutine); 38] = [
+        (
+            "text_dialog_1008_ebd0",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1008_ebd0(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1010_f161",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1010_f161(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1018_b525",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1018_b525(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1020_b169",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1020_b169(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1020_e7b1",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1020_e7b1(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1028_e598",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1028_e598(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1030_f2a8",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1030_f2a8(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1038_8c3c",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1038_8c3c(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1048_ecef",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1048_ecef(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1050_8e85",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1050_8e85(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    kind,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_1008_e651",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1008_e651(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1010_f0c1",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1010_f0c1(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1018_b4fb",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1018_b4fb(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1020_b05e",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1020_b05e(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1020_e787",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1020_e787(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1028_e56e",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1028_e56e(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1030_f158",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1030_f158(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1038_8b3c",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1038_8b3c(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1048_e911",
+            |game, system, controls, report, text, kind, fonts| {
+                text_dialog_1048_e911(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1048_e3ae",
+            |game, system, controls, report, text, kind, fonts| {
+                show_text_dialog_1048_e3ae(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_a",
+            |game, system, controls, report, text, kind, fonts| {
+                show_text_dialog_a(game, system, controls, report, text.name, kind, fonts)
+            },
+        ),
+        (
+            "text_dialog_1008_db8c",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1008_db8c(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1010_ed45",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1010_ed45(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1018_b496",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1018_b496(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1020_ad65",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1020_ad65(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1020_e760",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1020_e760(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1028_e547",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1028_e547(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1030_ef58",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1030_ef58(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1038_8940",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1038_8940(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "text_dialog_1048_e6ed",
+            |game, system, controls, report, text, _, fonts| {
+                text_dialog_1048_e6ed(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1008_cdf3",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1008_cdf3(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1010_e528",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1010_e528(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1018_b3d1",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1018_b3d1(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1020_aa02",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1020_aa02(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1020_e73b",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1020_e73b(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1028_e48e",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1028_e48e(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1030_ec0a",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1030_ec0a(game, system, controls, report, text.name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1038_865b",
+            |game, system, controls, report, text, _, fonts| {
+                show_text_dialog_1038_865b(game, system, controls, report, text.name, fonts)
+            },
+        ),
+    ];
+    for (seed, (routine, dialog)) in (0xd1a0..).zip(dialogs) {
+        assert_popups_asked_as_the_original(routine, dialog, Asking::Once, 100, seed);
+    }
+}
+
+#[test]
+fn text_dialogs_framed_match_the_original() {
+    let dialogs: [(&str, AskingRoutine); 5] = [
+        (
+            "game_text_dialog",
+            |game, system, controls, report, text, _, fonts| {
+                game_text_dialog(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.name,
+                    text.chosen,
+                    fonts,
+                )
+            },
+        ),
+        (
+            "text_dialog_sel_b0",
+            |game, system, controls, report, text, nation, fonts| {
+                text_dialog_sel_b0(game, system, controls, report, text.name, nation, fonts)
+            },
+        ),
+        (
+            "text_dialog_dude",
+            |game, system, controls, report, text, figure, fonts| {
+                let (name, chosen) = (text.name, text.chosen);
+                text_dialog_dude(game, system, controls, report, name, chosen, figure, fonts)
+            },
+        ),
+        (
+            "text_dialog_nation",
+            |game, system, controls, report, text, nation, fonts| {
+                let (name, chosen) = (text.name, text.chosen);
+                text_dialog_nation(game, system, controls, report, name, chosen, nation, fonts)
+            },
+        ),
+        (
+            "text_dialog_tribe",
+            |game, system, controls, report, text, tribe, fonts| {
+                let (name, chosen) = (text.name, text.chosen);
+                text_dialog_tribe(game, system, controls, report, name, chosen, tribe, fonts)
+            },
+        ),
+    ];
+    for (seed, (routine, dialog)) in (0xf7a0..).zip(dialogs) {
+        assert_popups_asked_as_the_original(routine, dialog, Asking::OnceFramed, 200, seed);
+    }
+}
+
+#[test]
+fn text_dialogs_started_match_the_original() {
+    let starts: [(&str, PlainPopupStart); 12] = [
+        (
+            "show_plain_dialog_1008_cd53",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                show_plain_dialog_1008_cd53(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "show_plain_dialog_1010_ec06",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                show_plain_dialog_1010_ec06(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "show_plain_dialog_1018_b41f",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                show_plain_dialog_1018_b41f(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "show_plain_dialog_1020_a8d3",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                show_plain_dialog_1020_a8d3(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "show_plain_dialog_1028_e43b",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                show_plain_dialog_1028_e43b(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "show_plain_dialog_1030_ebb7",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                show_plain_dialog_1030_ebb7(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "show_plain_dialog_1048_dde3",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                show_plain_dialog_1048_dde3(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "text_plain_step_1010_ed15",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                text_plain_step_1010_ed15(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "text_plain_step_1048_de5f",
+            |game, system, controls, popup, name, _, kind, fonts| {
+                text_plain_step_1048_de5f(game, system, controls, popup, name, kind, fonts)
+            },
+        ),
+        (
+            "show_plain_step_1010_e484",
+            |game, system, controls, popup, name, _, _, fonts| {
+                show_plain_step_1010_e484(game, system, controls, popup, name, fonts)
+            },
+        ),
+        (
+            "show_plain_step_1048_e8e4",
+            |game, system, controls, popup, name, _, _, fonts| {
+                show_plain_step_1048_e8e4(game, system, controls, popup, name, fonts)
+            },
+        ),
+        (
+            "show_text_dialog_1048_e35c",
+            |game, system, controls, popup, name, _, _, fonts| {
+                show_text_dialog_1048_e35c(game, system, controls, popup, name, fonts)
+            },
+        ),
+    ];
+    let mut dice = Dice(0x5a17);
+    for (routine, start) in starts {
+        let cases: Vec<StartCase> = (0..100)
             .map(|_| StartCase {
                 typed: NO_TYPED_TEXT,
                 place: PopupPlace::default(),
