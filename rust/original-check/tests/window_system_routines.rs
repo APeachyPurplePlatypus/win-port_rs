@@ -186,6 +186,7 @@ use colonization_rules::popup::{
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
+use colonization_rules::popup_closing::{popup_close, LEAVES_WINDOW_FLAG};
 use colonization_rules::popup_controls::{
     popup_make_controls, BUTTON_CLICK, CONTROLS_MADE_FLAG, RADIO_DOUBLE_CLICK, SPRITE_CLICK,
 };
@@ -27205,4 +27206,117 @@ fn popup_make_controls_matches_the_original() {
         .flat_map(MakeControlsCase::ported_answer)
         .collect();
     assert_matches_original("Popup_make_controls", &oracle_input, &ported_results);
+}
+
+/// How a case of `Popup_close` closes its popup. Matches `oracle/groups/window_system.c`.
+#[derive(Clone, Copy)]
+enum Closing {
+    Once = 0,
+    InAWindowNotItsOwn = 1,
+    Twice = 2,
+    BeforeShown = 3,
+}
+
+const CLOSINGS: [Closing; 4] = [
+    Closing::Once,
+    Closing::InAWindowNotItsOwn,
+    Closing::Twice,
+    Closing::BeforeShown,
+];
+
+/// Matches `oracle/groups/window_system.c`: the system window the first control along a
+/// popup's chain is given before it is closed, and each after it one more, so that the
+/// order they are let go of in shows.
+const FIRST_NUMBERED_CONTROL_WINDOW: i16 = 0x700;
+
+fn number_control_windows(controls: &mut Controls, popup: &Popup) {
+    let mut address = popup.window.dialog.first_control;
+    let mut system_window = FIRST_NUMBERED_CONTROL_WINDOW;
+    while let Some(control) = controls.get(address).copied() {
+        controls.keep_at(
+            address,
+            Control {
+                system_window,
+                ..control
+            },
+        );
+        system_window += 1;
+        address = control.next;
+    }
+}
+
+/// A case of `Popup_close`: a popup, with its window and controls made unless it is closed
+/// before it is shown, closed.
+struct CloseCase {
+    made: MakeControlsCase,
+    closing: Closing,
+}
+
+impl CloseCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.made.oracle_input();
+        bytes.extend((self.closing as i16).to_le_bytes());
+        bytes
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let (mut game, mut system, mut popup, _) = self.made.sized();
+        let mut controls = Controls::default();
+        if !matches!(self.closing, Closing::BeforeShown) {
+            popup_make_window(&game, &mut system, &mut popup);
+            popup_make_controls(&mut game, &mut system, &mut controls, &mut popup);
+            number_control_windows(&mut controls, &popup);
+        }
+        let shown = popup.clone();
+        if let Closing::InAWindowNotItsOwn = self.closing {
+            popup.flags |= LEAVES_WINDOW_FLAG;
+        }
+        system.calls.clear();
+        system.memory_unlocks = 0;
+        popup_close(&mut game, &mut system, &mut controls, &mut popup);
+        if let Closing::Twice = self.closing {
+            popup_close(&mut game, &mut system, &mut controls, &mut popup);
+        }
+        let still_held = [
+            popup.window_object.is_some(),
+            popup.radios.is_some(),
+            popup.check_boxes.is_some(),
+            popup.edit_boxes.is_some(),
+            popup.button_controls.is_some(),
+            popup.list_box.is_some(),
+            popup.regions.is_some(),
+            game.popup_is_current,
+        ];
+        let first_control_left = match popup.window_object {
+            Some(_) => popup_control_name(&shown, popup.window.dialog.first_control),
+            None => 0,
+        };
+        let mut bytes = popup.flags.to_le_bytes().to_vec();
+        for held in still_held {
+            bytes.extend(i16::from(held).to_le_bytes());
+        }
+        bytes.extend(first_control_left.to_le_bytes());
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+#[test]
+fn popup_close_matches_the_original() {
+    let mut dice = Dice(0xc105);
+    let mut made: Vec<MakeControlsCase> = (0..1500)
+        .map(|_| random_make_controls_case(&mut dice))
+        .collect();
+    made.extend(popups_of_many_items(&mut dice));
+    made.retain(|case| case.sized().3);
+    let cases: Vec<CloseCase> = made
+        .into_iter()
+        .map(|made| CloseCase {
+            closing: dice.pick(&CLOSINGS),
+            made,
+        })
+        .collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(CloseCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(CloseCase::ported_answer).collect();
+    assert_matches_original("Popup_close", &oracle_input, &ported_results);
 }
