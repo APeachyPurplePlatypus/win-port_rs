@@ -37,6 +37,7 @@ use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
+use colonization_rules::colony_site_scores::map_analysis;
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
 use colonization_rules::construction_menu::colony_win_build_list_add;
@@ -18044,9 +18045,10 @@ const TERRAIN_PATTERN_SALT: usize = 37;
 const OCEAN_BYTE: u8 = 25;
 const HIGH_GROUND_BIT: u8 = 0x20;
 const RIVER_BIT: u8 = 0x40;
+const MOUNTAINS_BIT: u8 = 0x80;
 
-/// A map of a land in an ocean, or of land to its edges, its kinds of land, high ground and
-/// rivers drawn from the pattern; the bytes past the map hold the pattern itself.
+/// A map of a land in an ocean, or of land to its edges, its kinds of land, hills,
+/// mountains and rivers drawn from the pattern; the bytes past the map hold the pattern itself.
 fn land_in_an_ocean(map_size: MapSize, is_land_to_the_edges: bool) -> Vec<u8> {
     let (width, height) = (i32::from(map_size.width), i32::from(map_size.height));
     let mut terrain: Vec<u8> = (0..SITES_BYTES)
@@ -18062,6 +18064,8 @@ fn land_in_an_ocean(map_size: MapSize, is_land_to_the_edges: bool) -> Vec<u8> {
             let seed = terrain[position];
             terrain[position] = if !is_land {
                 OCEAN_BYTE
+            } else if seed.is_multiple_of(14) {
+                (seed % 24) | HIGH_GROUND_BIT | MOUNTAINS_BIT
             } else if seed.is_multiple_of(7) {
                 (seed % 24) | HIGH_GROUND_BIT
             } else if seed.is_multiple_of(23) {
@@ -18145,6 +18149,113 @@ fn do_rivers_matches_the_original() {
         }
     }
     assert_matches_original("do_rivers", &oracle_input, &ported_results);
+}
+
+const FEATURES_PATTERN_SALT: usize = 53;
+const CONTINENTS_PATTERN_SALT: usize = 59;
+const TERRAIN_TABLE_PATTERN_SALT: usize = 61;
+const OPEN_SEA_REGION: u8 = 1;
+const TERRAIN_VALUE_OFFSET: usize = 5;
+const SCENERY_SEEDS: [i16; 3] = [0, 1, 0x2b5d];
+
+/// A plane of the pattern's bytes.
+fn patterned_plane(salt: usize) -> Vec<u8> {
+    (0..SITES_BYTES)
+        .map(|position| pattern_byte(position, salt))
+        .collect()
+}
+
+/// Continents of the pattern, where ocean squares are mostly of the open sea.
+fn continents_of(terrain: &[u8]) -> Vec<u8> {
+    let mut continents = patterned_plane(CONTINENTS_PATTERN_SALT);
+    for (continent, terrain_byte) in continents.iter_mut().zip(terrain) {
+        let is_open_sea = *terrain_byte == OCEAN_BYTE && *continent % 3 != 0;
+        if is_open_sea {
+            *continent = (*continent & 0xf0) | OPEN_SEA_REGION;
+        }
+    }
+    continents
+}
+
+/// Two map sizes each with a land in an ocean and with land to its edges; features,
+/// continents, sites and the terrain table of the pattern, but for values as small as the
+/// game's, so that scores spread over their range, or large enough to reach the highest;
+/// no scenery seed, so no
+/// resources, and two that place them; each kind of terrain with a resource of its own, or
+/// none so that the kind's own stands in.
+#[test]
+fn map_analysis_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    let resource_values: [u8; 14] = std::array::from_fn(|resource| (resource * 3 % 7) as u8);
+    let features = patterned_plane(FEATURES_PATTERN_SALT);
+    let sites = patterned_plane(SITES_PATTERN_SALT);
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let maps = MAP_SIZES
+        .into_iter()
+        .flat_map(|map_size| [(map_size, false), (map_size, true)]);
+    for (map_size, is_land_to_the_edges) in maps {
+        let terrain = land_in_an_ocean(map_size, is_land_to_the_edges);
+        let continents = continents_of(&terrain);
+        let cases = SCENERY_SEEDS
+            .into_iter()
+            .enumerate()
+            .flat_map(|(variant, seed)| [(variant, seed, 4), (variant, seed, 12)]);
+        for (variant, scenery_seed, value_kinds) in cases {
+            let mut terrain_table = patterned_plane(TERRAIN_TABLE_PATTERN_SALT)[..29 * 16].to_vec();
+            for (kind, row) in terrain_table.chunks_mut(16).enumerate() {
+                row[TERRAIN_VALUE_OFFSET] = (kind % value_kinds) as u8;
+            }
+            let terrain_resources: [i16; 32] =
+                std::array::from_fn(|kind| ((kind + variant) % 15) as i16 % 14);
+            let is_sent_away = variant == 1;
+            for number in [
+                map_size.width,
+                map_size.height,
+                scenery_seed,
+                i16::from(is_sent_away),
+            ]
+            .into_iter()
+            .chain(terrain_resources)
+            {
+                oracle_input.extend(number.to_le_bytes());
+            }
+            oracle_input.extend(resource_values);
+            oracle_input.extend(&terrain_table);
+            for plane in [&terrain, &features, &continents, &sites] {
+                oracle_input.extend(plane);
+            }
+            let mut game = game_with_patterned_sites(map_size, is_sent_away);
+            game.map.terrain = terrain.clone();
+            game.map.features = features.clone();
+            game.map.continents = continents.clone();
+            game.steps.column_steps = COMPASS_COLUMN_STEPS;
+            game.steps.row_steps = COMPASS_ROW_STEPS;
+            game.steps.field_column_steps = RING_COLUMN_STEPS;
+            game.steps.field_row_steps = RING_ROW_STEPS;
+            game.scenery_seed = scenery_seed;
+            game.terrain_bonuses = terrain_resources;
+            game.data_tables.resource_values = resource_values;
+            for (facts, bytes) in game.terrain_facts.iter_mut().zip(terrain_table.chunks(16)) {
+                facts.0.copy_from_slice(bytes);
+            }
+            let mut system = noting_system(0);
+            map_analysis(&mut game, &mut system, &Controls::default());
+            ported_results.extend(sites_and_calls(&game, &system));
+            ported_results.extend(game.ocean_x.to_le_bytes());
+            ported_results.extend(game.ocean_y.to_le_bytes());
+        }
+    }
+    assert_matches_original("map_analysis", &oracle_input, &ported_results);
 }
 
 /// Up to twelve checks in a row from the first page, with the clock moving on by more and

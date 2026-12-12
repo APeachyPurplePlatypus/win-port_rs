@@ -11127,6 +11127,73 @@ static void run_do_rivers_cases(void)
     }
 }
 
+/* map_analysis
+ * On the four planes given, the compass's and the colony ring's steps, the terrain's
+ * resources, the resources' and the terrain's values given, the opening's pages not due.
+ * case:   the map's width and height, the scenery seed, whether the player has sent the
+ *         opening away, the resource of each kind of terrain (16-bit each), the value of
+ *         each resource, the terrain table's bytes, then the terrain, feature, continent and
+ *         site planes' bytes
+ * answer: as for bloop, then the ocean square water_access last noted (16-bit each) */
+#define FEATURES_HANDLE 13
+#define CONTINENTS_HANDLE 14
+#define TERRAIN_KINDS_WITH_RESOURCES 32
+#define RESOURCE_VALUES 14
+#define TERRAIN_TABLE_BYTES (29 * 16)
+
+extern void map_analysis(void);
+
+static unsigned char features_plane[SITES_BYTES];
+static unsigned char continents_plane[SITES_BYTES];
+
+static void run_map_analysis_cases(void)
+{
+    struct {
+        i16 width;
+        i16 height;
+        i16 scenery_seed;
+        i16 sent_away;
+        i16 terrain_resources[TERRAIN_KINDS_WITH_RESOURCES];
+        unsigned char resource_values[RESOURCE_VALUES];
+        unsigned char terrain_table[TERRAIN_TABLE_BYTES];
+    } analysis_given;
+    int kind;
+
+    while (read_exactly(&analysis_given, sizeof analysis_given)) {
+        set_up_the_sites_plane(analysis_given.width, analysis_given.height,
+                               analysis_given.sent_away);
+        read_exactly(terrain_plane, sizeof terrain_plane);
+        read_exactly(features_plane, sizeof features_plane);
+        read_exactly(continents_plane, sizeof continents_plane);
+        read_exactly(sites_plane, sizeof sites_plane);
+        memory_by_handle[TERRAIN_HANDLE] = terrain_plane;
+        memory_by_handle[FEATURES_HANDLE] = features_plane;
+        memory_by_handle[CONTINENTS_HANDLE] = continents_plane;
+        g_plane0_handle = TERRAIN_HANDLE;
+        g_plane1_handle = FEATURES_HANDLE;
+        g_plane2_handle = CONTINENTS_HANDLE;
+        g_plane0 = terrain_plane;
+        g_plane1 = features_plane;
+        g_plane2 = continents_plane;
+        g_plane3 = sites_plane;
+        __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+        __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+        __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+        __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+        g_scenery_seed = analysis_given.scenery_seed;
+        for (kind = 0; kind < TERRAIN_KINDS_WITH_RESOURCES; kind++)
+            g_terrain_bonus[kind] = analysis_given.terrain_resources[kind];
+        __builtin_memcpy(g_resource_value, analysis_given.resource_values, RESOURCE_VALUES);
+        __builtin_memcpy(g_terrain_rows, analysis_given.terrain_table, TERRAIN_TABLE_BYTES);
+        g_ocean_x = 0;
+        g_ocean_y = 0;
+        map_analysis();
+        write_the_sites_plane_and_the_calls();
+        write_exactly(&g_ocean_x, 2);
+        write_exactly(&g_ocean_y, 2);
+    }
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -13815,6 +13882,7 @@ const struct oracle_runner window_system_runners[] = {
     { "blob", run_blob_cases },
     { "blob2", run_blob2_cases },
     { "do_rivers", run_do_rivers_cases },
+    { "map_analysis", run_map_analysis_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

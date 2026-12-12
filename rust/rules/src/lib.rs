@@ -34,6 +34,7 @@ pub mod colony_panels;
 pub mod colony_people;
 pub mod colony_production;
 pub mod colony_rows;
+pub mod colony_site_scores;
 pub mod colony_yield;
 pub mod color_tables;
 pub mod combat_strength;

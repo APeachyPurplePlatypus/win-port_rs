@@ -443,6 +443,13 @@ terrain_is_ocean
 map_get
 on_map
 map_index_in_range
+map_analysis
+terrain_at
+resource_at
+water_access
+continent_at
+site_loc
+minimax
 KingHowdy
 draw_palette_chart
 map_draw_marker
