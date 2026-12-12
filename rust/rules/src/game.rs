@@ -588,6 +588,9 @@ pub struct Game {
     /// Not nought while rows of icons are drawn with their counts.
     pub draw_labels: i16,
     pub icon_grid: IconGrid,
+    /// The colour each ground and two more kinds of terrain are shown in on the small map,
+    /// read off the sheet of pictures.
+    pub terrain_colours: [u8; TERRAIN_COLOUR_COUNT],
     /// The picture the game cuts its sprites from.
     pub sprite_sheet: Port,
     pub regions: RegionCensus,
@@ -665,6 +668,8 @@ pub struct Game {
 /// How many pictures the original keeps for drawing in rows.
 pub const ICON_SPRITE_COUNT: usize = 0x84;
 pub const FLAG_ART_COUNT: usize = 0x12;
+/// The bytes the original keeps for the terrain colours, up to the sprite sheet's port.
+pub const TERRAIN_COLOUR_COUNT: usize = 0x1e;
 
 impl Game {
     /// A game with every record zeroed, as the original's data is before a game is set up.
@@ -851,6 +856,7 @@ impl Game {
             production_row: ProductionRow::default(),
             draw_labels: 0,
             icon_grid: IconGrid { x: 0, y: 0 },
+            terrain_colours: [0; TERRAIN_COLOUR_COUNT],
             sprite_sheet: Port::default(),
             regions: RegionCensus::BLANK,
             fields_reached: [0; MAP_STATUS_COUNT],
