@@ -15090,6 +15090,90 @@ static void run_popup_ask_nocancel_cases(void) { run_popup_ask_cases(ask_without
 static void run_popup_ask_number_cases(void) { run_popup_ask_cases(ask_for_a_number); }
 static void run_run_text_dialog_cases(void) { run_popup_ask_cases(run_a_text_dialog); }
 
+/* The small functions each module of the original has to show a popup from a text: those
+ * that run it once through run_text_dialog are run as popup_ask's runner runs it, those that
+ * start it as Popup_start's runner starts it. */
+#define DIALOG_RUNNER(routine, call)                                                            \
+    static int run_dialog_through_##routine(void *name, int chosen, void *typed, int kind)     \
+    {                                                                                          \
+        (void)name;                                                                            \
+        (void)chosen;                                                                          \
+        (void)typed;                                                                           \
+        (void)kind;                                                                            \
+        return call;                                                                           \
+    }                                                                                          \
+    static void run_##routine##_cases(void) { run_popup_ask_cases(run_dialog_through_##routine); }
+
+#define STARTING_RUNNER(routine, call)                                                          \
+    static int start_popup_through_##routine(const struct popup_start_case *starting,          \
+                                             char *name, char *typed, GameWin *window,         \
+                                             RECT *area)                                       \
+    {                                                                                          \
+        (void)starting;                                                                        \
+        (void)typed;                                                                           \
+        (void)window;                                                                          \
+        (void)area;                                                                            \
+        return call;                                                                           \
+    }                                                                                          \
+    static void run_##routine##_cases(void) { run_popup_start_cases(start_popup_through_##routine); }
+
+DIALOG_RUNNER(text_dialog_1008_ebd0, text_dialog_1008_ebd0(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1010_f161, text_dialog_1010_f161(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1018_b525, text_dialog_1018_b525(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1020_b169, text_dialog_1020_b169(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1020_e7b1, text_dialog_1020_e7b1(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1028_e598, text_dialog_1028_e598(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1030_f2a8, text_dialog_1030_f2a8(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1038_8c3c, text_dialog_1038_8c3c(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1048_ecef, text_dialog_1048_ecef(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1050_8e85, text_dialog_1050_8e85(0, name, chosen, kind))
+DIALOG_RUNNER(text_dialog_1008_e651, text_dialog_1008_e651(0, name, kind))
+DIALOG_RUNNER(text_dialog_1010_f0c1, text_dialog_1010_f0c1(0, name, kind))
+DIALOG_RUNNER(text_dialog_1018_b4fb, text_dialog_1018_b4fb(0, name, kind))
+DIALOG_RUNNER(text_dialog_1020_b05e, text_dialog_1020_b05e(0, name, kind))
+DIALOG_RUNNER(text_dialog_1020_e787, text_dialog_1020_e787(0, name, kind))
+DIALOG_RUNNER(text_dialog_1028_e56e, text_dialog_1028_e56e(0, name, kind))
+DIALOG_RUNNER(text_dialog_1030_f158, text_dialog_1030_f158(0, name, kind))
+DIALOG_RUNNER(text_dialog_1038_8b3c, text_dialog_1038_8b3c(0, name, kind))
+DIALOG_RUNNER(text_dialog_1048_e911, text_dialog_1048_e911(0, name, kind))
+DIALOG_RUNNER(show_text_dialog_1048_e3ae, show_text_dialog_1048_e3ae(name, kind))
+DIALOG_RUNNER(show_text_dialog_a, show_text_dialog_a(name, kind))
+DIALOG_RUNNER(text_dialog_1008_db8c, text_dialog_1008_db8c(0, name))
+DIALOG_RUNNER(text_dialog_1010_ed45, text_dialog_1010_ed45(0, name))
+DIALOG_RUNNER(text_dialog_1018_b496, text_dialog_1018_b496(0, name))
+DIALOG_RUNNER(text_dialog_1020_ad65, text_dialog_1020_ad65(0, name))
+DIALOG_RUNNER(text_dialog_1020_e760, text_dialog_1020_e760(0, name))
+DIALOG_RUNNER(text_dialog_1028_e547, text_dialog_1028_e547(0, name))
+DIALOG_RUNNER(text_dialog_1030_ef58, text_dialog_1030_ef58(0, name))
+DIALOG_RUNNER(text_dialog_1038_8940, text_dialog_1038_8940(0, name))
+DIALOG_RUNNER(text_dialog_1048_e6ed, text_dialog_1048_e6ed(0, name))
+DIALOG_RUNNER(show_text_dialog_1008_cdf3, show_text_dialog_1008_cdf3(name))
+DIALOG_RUNNER(show_text_dialog_1010_e528, show_text_dialog_1010_e528(name))
+DIALOG_RUNNER(show_text_dialog_1018_b3d1, show_text_dialog_1018_b3d1(name))
+DIALOG_RUNNER(show_text_dialog_1020_aa02, show_text_dialog_1020_aa02(name))
+DIALOG_RUNNER(show_text_dialog_1020_e73b, show_text_dialog_1020_e73b(name))
+DIALOG_RUNNER(show_text_dialog_1028_e48e, show_text_dialog_1028_e48e(name))
+DIALOG_RUNNER(show_text_dialog_1030_ec0a, show_text_dialog_1030_ec0a(name))
+DIALOG_RUNNER(show_text_dialog_1038_865b, show_text_dialog_1038_865b(name))
+STARTING_RUNNER(show_plain_dialog_1008_cd53, show_plain_dialog_1008_cd53(&popup, name, starting->kind))
+STARTING_RUNNER(show_plain_dialog_1010_ec06, show_plain_dialog_1010_ec06(&popup, name, starting->kind))
+STARTING_RUNNER(show_plain_dialog_1018_b41f, show_plain_dialog_1018_b41f(&popup, name, starting->kind))
+STARTING_RUNNER(show_plain_dialog_1020_a8d3, show_plain_dialog_1020_a8d3(&popup, name, starting->kind))
+STARTING_RUNNER(show_plain_dialog_1028_e43b, show_plain_dialog_1028_e43b(&popup, name, starting->kind))
+STARTING_RUNNER(show_plain_dialog_1030_ebb7, show_plain_dialog_1030_ebb7(&popup, name, starting->kind))
+STARTING_RUNNER(show_plain_dialog_1048_dde3, show_plain_dialog_1048_dde3(&popup, name, starting->kind))
+STARTING_RUNNER(text_plain_step_1010_ed15, text_plain_step_1010_ed15(&popup, 0, name, starting->kind))
+STARTING_RUNNER(text_plain_step_1048_de5f, text_plain_step_1048_de5f(&popup, 0, name, starting->kind))
+STARTING_RUNNER(show_plain_step_1010_e484, show_plain_step_1010_e484(&popup, 0, name))
+STARTING_RUNNER(show_plain_step_1048_e8e4, show_plain_step_1048_e8e4(&popup, 0, name))
+STARTING_RUNNER(show_text_dialog_1048_e35c, show_text_dialog_1048_e35c(&popup, name))
+/* Those that frame the popup are given the frame as the case's flags. */
+DIALOG_RUNNER(game_text_dialog, game_text_dialog((char *)name, chosen))
+DIALOG_RUNNER(text_dialog_sel_b0, text_dialog_sel_b0(name, kind))
+DIALOG_RUNNER(text_dialog_dude, text_dialog_dude(name, chosen, kind))
+DIALOG_RUNNER(text_dialog_nation, text_dialog_nation(name, chosen, kind))
+DIALOG_RUNNER(text_dialog_tribe, text_dialog_tribe(name, chosen, kind))
+
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
  *         for (16-bit each); what the system answers (32-bit): the low half is a font made,
@@ -15915,6 +15999,61 @@ const struct oracle_runner window_system_runners[] = {
     { "popup_ask_nocancel", run_popup_ask_nocancel_cases },
     { "popup_ask_number", run_popup_ask_number_cases },
     { "run_text_dialog", run_run_text_dialog_cases },
+    { "text_dialog_1008_ebd0", run_text_dialog_1008_ebd0_cases },
+    { "text_dialog_1010_f161", run_text_dialog_1010_f161_cases },
+    { "text_dialog_1018_b525", run_text_dialog_1018_b525_cases },
+    { "text_dialog_1020_b169", run_text_dialog_1020_b169_cases },
+    { "text_dialog_1020_e7b1", run_text_dialog_1020_e7b1_cases },
+    { "text_dialog_1028_e598", run_text_dialog_1028_e598_cases },
+    { "text_dialog_1030_f2a8", run_text_dialog_1030_f2a8_cases },
+    { "text_dialog_1038_8c3c", run_text_dialog_1038_8c3c_cases },
+    { "text_dialog_1048_ecef", run_text_dialog_1048_ecef_cases },
+    { "text_dialog_1050_8e85", run_text_dialog_1050_8e85_cases },
+    { "text_dialog_1008_e651", run_text_dialog_1008_e651_cases },
+    { "text_dialog_1010_f0c1", run_text_dialog_1010_f0c1_cases },
+    { "text_dialog_1018_b4fb", run_text_dialog_1018_b4fb_cases },
+    { "text_dialog_1020_b05e", run_text_dialog_1020_b05e_cases },
+    { "text_dialog_1020_e787", run_text_dialog_1020_e787_cases },
+    { "text_dialog_1028_e56e", run_text_dialog_1028_e56e_cases },
+    { "text_dialog_1030_f158", run_text_dialog_1030_f158_cases },
+    { "text_dialog_1038_8b3c", run_text_dialog_1038_8b3c_cases },
+    { "text_dialog_1048_e911", run_text_dialog_1048_e911_cases },
+    { "show_text_dialog_1048_e3ae", run_show_text_dialog_1048_e3ae_cases },
+    { "show_text_dialog_a", run_show_text_dialog_a_cases },
+    { "text_dialog_1008_db8c", run_text_dialog_1008_db8c_cases },
+    { "text_dialog_1010_ed45", run_text_dialog_1010_ed45_cases },
+    { "text_dialog_1018_b496", run_text_dialog_1018_b496_cases },
+    { "text_dialog_1020_ad65", run_text_dialog_1020_ad65_cases },
+    { "text_dialog_1020_e760", run_text_dialog_1020_e760_cases },
+    { "text_dialog_1028_e547", run_text_dialog_1028_e547_cases },
+    { "text_dialog_1030_ef58", run_text_dialog_1030_ef58_cases },
+    { "text_dialog_1038_8940", run_text_dialog_1038_8940_cases },
+    { "text_dialog_1048_e6ed", run_text_dialog_1048_e6ed_cases },
+    { "show_text_dialog_1008_cdf3", run_show_text_dialog_1008_cdf3_cases },
+    { "show_text_dialog_1010_e528", run_show_text_dialog_1010_e528_cases },
+    { "show_text_dialog_1018_b3d1", run_show_text_dialog_1018_b3d1_cases },
+    { "show_text_dialog_1020_aa02", run_show_text_dialog_1020_aa02_cases },
+    { "show_text_dialog_1020_e73b", run_show_text_dialog_1020_e73b_cases },
+    { "show_text_dialog_1028_e48e", run_show_text_dialog_1028_e48e_cases },
+    { "show_text_dialog_1030_ec0a", run_show_text_dialog_1030_ec0a_cases },
+    { "show_text_dialog_1038_865b", run_show_text_dialog_1038_865b_cases },
+    { "show_plain_dialog_1008_cd53", run_show_plain_dialog_1008_cd53_cases },
+    { "show_plain_dialog_1010_ec06", run_show_plain_dialog_1010_ec06_cases },
+    { "show_plain_dialog_1018_b41f", run_show_plain_dialog_1018_b41f_cases },
+    { "show_plain_dialog_1020_a8d3", run_show_plain_dialog_1020_a8d3_cases },
+    { "show_plain_dialog_1028_e43b", run_show_plain_dialog_1028_e43b_cases },
+    { "show_plain_dialog_1030_ebb7", run_show_plain_dialog_1030_ebb7_cases },
+    { "show_plain_dialog_1048_dde3", run_show_plain_dialog_1048_dde3_cases },
+    { "text_plain_step_1010_ed15", run_text_plain_step_1010_ed15_cases },
+    { "text_plain_step_1048_de5f", run_text_plain_step_1048_de5f_cases },
+    { "show_plain_step_1010_e484", run_show_plain_step_1010_e484_cases },
+    { "show_plain_step_1048_e8e4", run_show_plain_step_1048_e8e4_cases },
+    { "show_text_dialog_1048_e35c", run_show_text_dialog_1048_e35c_cases },
+    { "game_text_dialog", run_game_text_dialog_cases },
+    { "text_dialog_sel_b0", run_text_dialog_sel_b0_cases },
+    { "text_dialog_dude", run_text_dialog_dude_cases },
+    { "text_dialog_nation", run_text_dialog_nation_cases },
+    { "text_dialog_tribe", run_text_dialog_tribe_cases },
     { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
     { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
     { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },

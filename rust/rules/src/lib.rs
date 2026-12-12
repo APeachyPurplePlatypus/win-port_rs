@@ -221,6 +221,7 @@ pub mod terrain;
 pub mod terrain_square;
 pub mod text;
 pub mod text_copies;
+pub mod text_dialogs;
 pub mod text_edit;
 pub mod text_reader;
 pub mod title_bar;
