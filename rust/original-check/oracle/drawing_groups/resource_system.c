@@ -23,16 +23,18 @@ struct stand_in_resource {
     const char *contents;
 };
 
-/* The program's picture numbered 5000 holds a case's bytes. */
+/* The program's sprite and picture numbered 5000 hold a case's bytes: as many as a sprite
+ * case carries, or as a picture case gives `use_case_picture`. */
 #define CASE_PICTURE 5000
 #define PICTURE_BYTES 256
-static unsigned char case_picture[PICTURE_BYTES];
+#define CASE_PICTURE_CAPACITY 0x1000
+static unsigned char case_picture[CASE_PICTURE_CAPACITY];
 static unsigned case_picture_length;
 
 /* Module 0 is the program; 1 to 3 the libraries, opened by the names below. */
 static const struct stand_in_resource modules[MODULE_COUNT][RESOURCES_PER_MODULE] = {
     { { "SPRT", 1, 0, "program sprite one" }, { "TEXT", 0, "ABANDON", "program text" },
-      { "CVPC", 7, 0, "program picture" }, { "SPRT", CASE_PICTURE, 0, "" } },
+      { "CVPC", 7, 0, "program picture" }, { "SPRT", CASE_PICTURE, 0, "" }, { "CVPC", CASE_PICTURE, 0, "" } },
     { { "SPRT", 1, 0, "first library sprite one" }, { "SPRT", 2, 0, "first library sprite two" },
       { "TEXT", 0, "NEW_WORLD", "first library new world" }, { "TEXT", 0, "KING_S_MEN", "the king's men" } },
     { { "SPRT", 2, 0, "second library two" }, { "SPRT", 3, 0, "second library three" },
@@ -224,6 +226,19 @@ __attribute__((weak)) unsigned GlobalFree(unsigned handle)
     return 0;
 }
 
+/* Has the program's case picture hold `length` bytes; other groups' cases give them. */
+void use_case_picture(const unsigned char *bytes, unsigned length)
+{
+    __builtin_memcpy(case_picture, bytes, length);
+    case_picture_length = length;
+}
+
+/* How many resources were released; other groups report it. */
+unsigned resources_freed_so_far(void)
+{
+    return resources_freed;
+}
+
 /* How many blocks are lent; other groups report it. */
 unsigned blocks_lent(void)
 {
@@ -308,7 +323,7 @@ static void run_sprite_init_cases(void)
     i16 a[4];
     Sprite sprite;
 
-    while (read_exactly(a, sizeof a) && read_exactly(case_picture, sizeof case_picture)) {
+    while (read_exactly(a, sizeof a) && read_exactly(case_picture, PICTURE_BYTES)) {
         unsigned freed, resources_released;
         int i;
 

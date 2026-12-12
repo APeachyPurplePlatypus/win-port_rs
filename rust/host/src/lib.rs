@@ -9,6 +9,7 @@ pub mod color_tables;
 pub mod library_fields;
 pub mod memory;
 pub mod picture_decoding;
+pub mod picture_loading;
 pub mod ports;
 pub mod resource_library;
 pub mod resources;

@@ -397,6 +397,9 @@ __attribute__((weak)) unsigned WinGCreateBitmap(unsigned hdc, BITMAPINFO *bi, vo
     bitmap_bytes_asked[bitmaps_made] = bytes;
     bitmap_deleted[bitmaps_made] = 0;
     pixels_of_bitmap[bitmaps_made] = surface_pool[bitmaps_made - 1];
+    /* WinG left a new surface's pixels unspecified; the port and this stand-in both clear them,
+     * so that the gaps a picture leaves at the ends of its rows compare alike. */
+    __builtin_memset(pixels_of_bitmap[bitmaps_made], 0, bytes);
     return bitmaps_made;
 }
 
@@ -567,6 +570,94 @@ static void run_wing_dib_flip_cases(void)
     }
 }
 
+/* A drawing port's own way to resize, which only the C++ compiler builds, under the name it
+ * gives it; a case can have the port refuse instead. */
+extern int resize_port_alone(void *port, RECT *area) __asm__("_ZN6GRPort14ResizePort_ownEP4RECT");
+static int resize_refuses;
+
+/* The one routine the original looks up in a drawing port. */
+int resize_port_by_class(GRPort *port, RECT *area) __asm__("_ZN6GRPort10ResizePortEP4RECT");
+__attribute__((weak)) int resize_port_by_class(GRPort *port, RECT *area)
+{
+    return resize_refuses ? 0 : resize_port_alone(port, area);
+}
+
+/* The program's case picture, and how many resources were released; resource_system.c
+ * keeps them. */
+extern void use_case_picture(const unsigned char *bytes, unsigned length);
+extern unsigned resources_freed_so_far(void);
+
+#define CASE_PICTURE 5000
+#define LOADED_PICTURE_BYTES 0x1000
+#define CTABLE_BYTES 0x41e
+#define SHOWN_PIXELS 0x800
+
+struct load_case {
+    i16 recommended_height;
+    i16 orientation;
+    i16 picture;
+    i16 resize_refuses;
+    i16 first;
+    i16 count;
+    i16 port_seed;
+    i16 picture_length;
+    u32 generator;
+};
+
+/* case: how WinG recommends surfaces lie and the orientation the game asks for, the picture
+ * asked for, whether the port refuses to resize, the first colour and how many, the seed the
+ * port took colours with last, the length of the program's case picture (16-bit each), the
+ * random generator (32-bit), the case picture, the colour table
+ * answer: what the routine gives, the library's error (16-bit each); the port's width,
+ * height, stride and seed (16-bit each); whether it is locked and has a surface (1 byte
+ * each); its first SHOWN_PIXELS bytes of pixels, or noughts; the colour table afterwards;
+ * the random generator (32-bit); the resources found and not released (16-bit) */
+static void run_grport_load_picture_cases(void)
+{
+    static unsigned char picture[LOADED_PICTURE_BYTES];
+    static unsigned char table[CTABLE_BYTES];
+    unsigned char shown[SHOWN_PIXELS];
+    struct load_case described;
+    GRPort port;
+    unsigned released_before;
+    long pixel_bytes;
+
+    while (read_exactly(&described, sizeof described) && read_exactly(picture, sizeof picture)
+           && read_exactly(table, sizeof table)) {
+        start_case();
+        device_contexts_made = 0;
+        bitmaps_made = 0;
+        recommended_height = described.recommended_height;
+        set_wing_orientation(described.orientation);
+        resize_refuses = described.resize_refuses;
+        use_case_picture(picture, (unsigned)described.picture_length);
+        __builtin_memcpy(&g_picture_resource_type, "CvPc", sizeof g_picture_resource_type);
+        generator_state = described.generator;
+        g_gr_error = -1;
+        __builtin_memset(&port, 0, sizeof port);
+        port.current = described.port_seed;
+        released_before = resources_freed_so_far();
+        write_i16(GRPort_LoadPicture(&port, described.picture, described.first, described.count,
+                                     (struct logpal *)table));
+        write_i16(g_gr_error);
+        write_i16(port.w);
+        write_i16(port.h);
+        write_i16(port.stride);
+        write_i16(port.current);
+        write_truth(port.bits != 0);
+        write_truth(port.win != 0);
+        __builtin_memset(shown, 0, sizeof shown);
+        pixel_bytes = (long)port.stride * port.h;
+        if (port.bits != 0)
+            __builtin_memcpy(shown, port.bits, pixel_bytes < SHOWN_PIXELS ? pixel_bytes : SHOWN_PIXELS);
+        write_exactly(shown, sizeof shown);
+        write_exactly(table, sizeof table);
+        write_generator_state();
+        write_i16((described.picture == CASE_PICTURE) - (int)(resources_freed_so_far() - released_before));
+        GRPort_Init(&port, 0);
+    }
+}
+
 const struct oracle_runner port_pixels_runners[] = {
     { "GRPort_IsLocked", run_grport_is_locked_cases },
     { "GRPort_GetClip", run_grport_get_clip_cases },
@@ -580,5 +671,6 @@ const struct oracle_runner port_pixels_runners[] = {
     { "GRPort_Init", run_grport_init_cases },
     { "byte_swap_1068_97f1", run_byte_swap_cases },
     { "wing_dib_flip", run_wing_dib_flip_cases },
+    { "GRPort_LoadPicture", run_grport_load_picture_cases },
 };
 const unsigned port_pixels_runner_count = sizeof port_pixels_runners / sizeof port_pixels_runners[0];

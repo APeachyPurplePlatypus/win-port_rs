@@ -9,143 +9,18 @@
 //! or define a 4097th code are left out: the original reads and writes past its memory
 //! there, where the port stops.
 
-use std::collections::HashMap;
-
 use colonization_host::memory::Memory;
 use colonization_host::picture_decoding::{asm_lzw_decode, mspic_decompress};
 use colonization_rules::far_pointer::FarPointer;
+use original_check::gif_codes::{in_sub_blocks, CodeStream, SubBlocks};
 use original_check::{assert_drawing_matches_original, pattern_byte};
 
 const SOURCE_BYTES: usize = 0x6000;
 const BITMAP_BYTES: usize = 0x3000;
 const TABLE_WORDS: usize = 0x1000;
 const TABLES_BYTES: usize = 3 * TABLE_WORDS * 2;
-const MOST_CODES: u16 = 0x1000;
-const LONGEST_CODE_BITS: u16 = 12;
 const LONGEST_SUB_BLOCK: usize = 255;
 const BITMAP_PATTERN_SALT: usize = 41;
-
-/// The codes of a picture as the decoder will read them: each with the number of bits the
-/// decoder reads it in, which grows as the decoder defines strings.
-struct CodeStream {
-    code_size: u16,
-    codes: Vec<(u16, u16)>,
-    code_bits: u16,
-    next_free: u16,
-    is_after_a_clear: bool,
-}
-
-impl CodeStream {
-    fn new(code_size: u16) -> Self {
-        CodeStream {
-            code_size,
-            codes: Vec::new(),
-            code_bits: code_size + 1,
-            next_free: (1 << code_size) + 2,
-            is_after_a_clear: true,
-        }
-    }
-
-    fn clear(&self) -> u16 {
-        1 << self.code_size
-    }
-
-    fn end_of_information(&self) -> u16 {
-        self.clear() + 1
-    }
-
-    /// Adds a code, and follows the strings the decoder defines on reading it.
-    fn push(&mut self, code: u16) {
-        self.codes.push((code, self.code_bits));
-        if code == self.clear() {
-            self.code_bits = self.code_size + 1;
-            self.next_free = self.clear() + 2;
-            self.is_after_a_clear = true;
-        } else if code == self.end_of_information() {
-        } else if self.is_after_a_clear {
-            self.is_after_a_clear = false;
-        } else {
-            self.next_free += 1;
-            if self.next_free > (1 << self.code_bits) - 1 && self.code_bits != LONGEST_CODE_BITS {
-                self.code_bits += 1;
-            }
-        }
-    }
-
-    /// Adds the codes of a picture's colour indices, encoded as GIF files encode them,
-    /// clearing the strings when all codes are defined.
-    fn push_picture(&mut self, indices: &[u8]) {
-        self.push(self.clear());
-        let mut strings: HashMap<(u16, u8), u16> = HashMap::new();
-        let mut next_free = self.clear() + 2;
-        let mut current = u16::from(indices[0]);
-        for &index in &indices[1..] {
-            if let Some(&longer) = strings.get(&(current, index)) {
-                current = longer;
-                continue;
-            }
-            self.push(current);
-            if next_free < MOST_CODES {
-                strings.insert((current, index), next_free);
-                next_free += 1;
-            } else {
-                self.push(self.clear());
-                strings.clear();
-                next_free = self.clear() + 2;
-            }
-            current = u16::from(index);
-        }
-        self.push(current);
-    }
-
-    /// The codes packed least significant bit first.
-    fn packed(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        let mut buffer: u32 = 0;
-        let mut buffered_bits = 0;
-        for &(code, bits) in &self.codes {
-            buffer |= u32::from(code) << buffered_bits;
-            buffered_bits += bits;
-            while buffered_bits >= 8 {
-                bytes.push(buffer as u8);
-                buffer >>= 8;
-                buffered_bits -= 8;
-            }
-        }
-        bytes.push(buffer as u8);
-        bytes
-    }
-}
-
-/// How the packed codes are cut into sub-blocks.
-#[derive(Clone, Copy)]
-enum SubBlocks {
-    /// Of at most so many bytes each.
-    Longest(usize),
-    /// One of so many bytes, then one of none, after which the decoder takes every byte
-    /// for a code's, lengths included.
-    EmptyAfter(usize),
-}
-
-fn in_sub_blocks(packed: &[u8], cut: SubBlocks) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    match cut {
-        SubBlocks::Longest(longest) => {
-            for block in packed.chunks(longest) {
-                bytes.push(block.len() as u8);
-                bytes.extend(block);
-            }
-            bytes.push(0);
-        }
-        SubBlocks::EmptyAfter(first) => {
-            bytes.push(first as u8);
-            bytes.extend(&packed[..first]);
-            bytes.push(0);
-            bytes.extend(&packed[first..]);
-        }
-    }
-    bytes
-}
 
 /// A picture to decode: its size, where its rows are, its codes and the colour its index
 /// nought stands for.
@@ -330,7 +205,7 @@ fn past_the_end_cases() -> Vec<DecodeCase> {
                     codes.push(2);
                 }
                 PastTheEnd::KnownString => codes.push(5),
-                PastTheEnd::NewString => codes.push(codes.next_free),
+                PastTheEnd::NewString => codes.push(codes.next_free()),
                 PastTheEnd::ShortPicture => {}
             }
             codes.push(codes.end_of_information());
@@ -350,7 +225,7 @@ fn hand_made_cases() -> Vec<DecodeCase> {
 
     let mut undefined_after_clear = CodeStream::new(code_size);
     undefined_after_clear.push(undefined_after_clear.clear());
-    undefined_after_clear.push(undefined_after_clear.next_free + 1);
+    undefined_after_clear.push(undefined_after_clear.next_free() + 1);
     cases.push(undefined_after_clear);
 
     let mut undefined_later = CodeStream::new(code_size);
@@ -358,7 +233,7 @@ fn hand_made_cases() -> Vec<DecodeCase> {
     for code in [1, 2, 3, 6] {
         undefined_later.push(code);
     }
-    undefined_later.push(undefined_later.next_free + 1);
+    undefined_later.push(undefined_later.next_free() + 1);
     cases.push(undefined_later);
 
     let mut stale_first_code = CodeStream::new(code_size);
@@ -367,7 +242,7 @@ fn hand_made_cases() -> Vec<DecodeCase> {
         stale_first_code.push(code);
     }
     stale_first_code.push(stale_first_code.clear());
-    stale_first_code.push(stale_first_code.next_free);
+    stale_first_code.push(stale_first_code.next_free());
     stale_first_code.push(0);
     stale_first_code.push(stale_first_code.end_of_information());
     cases.push(stale_first_code);
