@@ -504,6 +504,9 @@ pub struct Game {
     pub is_map_left_press_handled: bool,
     /// Whether the left button was last pressed on the selected unit's square.
     pub is_press_on_selected_unit: bool,
+    /// Whether the selected unit blinks on the map, so that it is drawn only on the blink's
+    /// frame.
+    pub is_unit_blinking: bool,
     /// Which pointer the map window shows, so that it is set only when it changes.
     pub map_pointer_state: i16,
     /// The game's own mouse pointers, loaded when it starts.
@@ -847,6 +850,7 @@ impl Game {
             is_map_right_click_handled: false,
             is_map_left_press_handled: false,
             is_press_on_selected_unit: false,
+            is_unit_blinking: false,
             map_pointer_state: 0,
             cursors: [Cursor::default(); CURSOR_COUNT],
             modal_window: WindowRef::NONE,

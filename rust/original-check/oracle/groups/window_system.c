@@ -8586,13 +8586,12 @@ struct unit_stack_case {
 static unsigned char stack_features[STACK_MAP_COLUMNS * STACK_MAP_ROWS];
 static unsigned char stack_holders[STACK_MAP_COLUMNS * STACK_MAP_ROWS];
 
-static void draw_GenerateUnitStack(void)
+static void set_up_unit_stack(struct unit_stack_case *given_stack)
 {
-    struct unit_stack_case stack;
+    struct unit_stack_case stack = *given_stack;
     int x;
     int y;
 
-    read_exactly(&stack, sizeof stack);
     put_piece_case();
     __builtin_memcpy(&g_map_window, drawn_window, sizeof g_map_window);
     g_map_window.zoom = drawn.numbers[3];
@@ -8617,11 +8616,37 @@ static void draw_GenerateUnitStack(void)
     g_tile_w = stack.square_width;
     g_tile_h = stack.square_height;
     g_icon_h = stack.picture_height;
+}
+
+static void draw_GenerateUnitStack(void)
+{
+    struct unit_stack_case stack;
+
+    read_exactly(&stack, sizeof stack);
+    set_up_unit_stack(&stack);
     GenerateUnitStack(0, stack.active, stack.blink);
 }
 static void run_GenerateUnitStack_cases(void)
 {
     run_drawn_cases(draw_GenerateUnitStack);
+}
+
+/* GenerateActiveUnit
+ * As GenerateUnitStack, with unit 0 selected; the two flags are whether the selected unit
+ * blinks and the routine's own flag. */
+static void draw_GenerateActiveUnit(void)
+{
+    struct unit_stack_case stack;
+
+    read_exactly(&stack, sizeof stack);
+    set_up_unit_stack(&stack);
+    g_game.selected_unit = 0;
+    g_unit_blinking = stack.active;
+    GenerateActiveUnit(stack.blink);
+}
+static void run_GenerateActiveUnit_cases(void)
+{
+    run_drawn_cases(draw_GenerateActiveUnit);
 }
 
 /* The system answers the clip of a drawing port with the desktop it is given. */
@@ -18093,6 +18118,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PieceDraw", run_PieceDraw_cases },
     { "PieceDraw_noport", run_PieceDraw_noport_cases },
     { "GenerateUnitStack", run_GenerateUnitStack_cases },
+    { "GenerateActiveUnit", run_GenerateActiveUnit_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },

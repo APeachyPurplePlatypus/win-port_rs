@@ -1,4 +1,4 @@
-//! Draws a unit on the map window at its square.
+//! Draws a unit on the map window at its square, the selected unit solid or blinking.
 
 use crate::control_chain::Controls;
 use crate::game::Game;
@@ -62,4 +62,36 @@ pub fn generate_unit_stack(
         .wrapping_mul(view.square_height);
     let x = (view.square_width >> 1).wrapping_add(left);
     piece_draw_noport(game, host, unit_index, flags, x, top);
+}
+
+/// The selected unit's ways of being drawn, as `GenerateUnitStack`'s two flags: solid; the
+/// frame its blink hides it in, which draws nothing; and the frame it is shown in.
+const SOLID: (i16, i16) = (0, 0);
+const BLINK_HIDDEN: (i16, i16) = (1, 0);
+const BLINK_SHOWN: (i16, i16) = (1, 1);
+
+/// The original's `GenerateActiveUnit`: draws the selected unit. While it blinks it is drawn
+/// only when `blink` is set; otherwise it is drawn solid.
+pub fn generate_active_unit(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    blink: i16,
+    fonts: PopupFonts,
+) {
+    let mut draw_selected = |game: &mut Game, (active, blinking): (i16, i16)| {
+        let selected = game.header.selected_unit();
+        generate_unit_stack(
+            game, host, controls, report, selected, active, blinking, fonts,
+        );
+    };
+    if !game.is_unit_blinking {
+        draw_selected(game, SOLID);
+        return;
+    }
+    draw_selected(game, BLINK_HIDDEN);
+    if blink != 0 {
+        draw_selected(game, BLINK_SHOWN);
+    }
 }

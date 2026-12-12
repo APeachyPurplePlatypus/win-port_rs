@@ -145,7 +145,7 @@ use colonization_rules::map_region::{
 use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
-use colonization_rules::map_unit_picture::generate_unit_stack;
+use colonization_rules::map_unit_picture::{generate_active_unit, generate_unit_stack};
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
@@ -17394,18 +17394,14 @@ fn unit_stack_cases() -> Vec<UnitStackCase> {
     cases
 }
 
-fn draw_unit_stack_case(
-    case: &UnitStackCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
+fn set_up_unit_stack_case(case: &UnitStackCase, game: &mut Game, system: &mut NotingSystem) {
     let drawn = &case.drawn;
     put_piece_case_into(game, system, drawn);
     game.map_window.port = drawn.port();
     game.map_window.child = drawn.frame();
     game.map_window.map.zoom = drawn.numbers[3];
 
-    let [active, blink, first_column, first_row, square_width, square_height, _, feature_and_holder, colony_count, first_colony_place] =
+    let [_, _, first_column, first_row, square_width, square_height, _, feature_and_holder, colony_count, first_colony_place] =
         case.stack;
     let mut planes = MapPlanes::with_byte_count((STACK_MAP_COLUMNS * STACK_MAP_ROWS) as usize);
     let (column, row) = case.unit_square();
@@ -17430,9 +17426,17 @@ fn draw_unit_stack_case(
     game.view.first_row = first_row;
     game.view.square_width = square_width;
     game.view.square_height = square_height;
+}
 
-    let mut controls = Controls::default();
+fn draw_unit_stack_case(
+    case: &UnitStackCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_unit_stack_case(case, game, system);
+    let [active, blink, ..] = case.stack;
     let report = report_window_showing(-1);
+    let mut controls = Controls::default();
     generate_unit_stack(
         game,
         system,
@@ -17446,6 +17450,22 @@ fn draw_unit_stack_case(
     (NO_NUMBERS, Vec::new())
 }
 
+/// The case's two flags are whether the selected unit, unit 0, blinks and the routine's own.
+fn draw_active_unit_case(
+    case: &UnitStackCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_unit_stack_case(case, game, system);
+    let [is_blinking, blink, ..] = case.stack;
+    game.header.set_selected_unit(0);
+    game.is_unit_blinking = is_blinking != 0;
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    generate_active_unit(game, system, &mut controls, &report, blink, START_FONTS[0]);
+    (NO_NUMBERS, Vec::new())
+}
+
 /// Three things passed on are not seen here, because `PieceDraw_noport` ignores them: the
 /// picture's height, the stack bit (its test has an empty body) and the bit for another
 /// nation's unit (it clears it first).
@@ -17455,6 +17475,15 @@ fn generate_unit_stack_matches_the_original() {
         "GenerateUnitStack",
         &unit_stack_cases(),
         draw_unit_stack_case,
+    );
+}
+
+#[test]
+fn generate_active_unit_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "GenerateActiveUnit",
+        &unit_stack_cases(),
+        draw_active_unit_case,
     );
 }
 
