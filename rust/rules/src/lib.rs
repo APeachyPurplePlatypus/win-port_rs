@@ -232,6 +232,7 @@ pub mod stack_counts;
 pub mod stack_defence;
 pub mod stack_order;
 pub mod stack_placing;
+pub mod stop_picking;
 pub mod strategy;
 pub mod string_lists;
 pub mod super_window;

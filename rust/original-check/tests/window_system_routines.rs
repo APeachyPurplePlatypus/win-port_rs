@@ -296,6 +296,7 @@ use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_
 use colonization_rules::stack_placing::{
     make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
 };
+use colonization_rules::stop_picking::dest_get;
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
     SUPER_WIN_LEFT_MOUSE_DOWN, SUPER_WIN_RIGHT_MOUSE_DOWN,
@@ -29135,6 +29136,7 @@ struct AskCase {
     threat: Option<MenaceCase>,
     sight: Option<SightCase>,
     strength: Option<StrengthCase>,
+    stops: Option<StopsCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -31958,6 +31960,9 @@ impl AskCase {
         if let Some(strength) = &self.strength {
             bytes.extend(strength.oracle_input());
         }
+        if let Some(stops) = &self.stops {
+            bytes.extend(stops.oracle_input());
+        }
         bytes
     }
 
@@ -32056,6 +32061,9 @@ impl AskCase {
         }
         if let Some(strength) = &self.strength {
             strength.set_up(&mut game);
+        }
+        if let Some(stops) = &self.stops {
+            stops.set_up(&mut game);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -32311,6 +32319,9 @@ enum Asking {
     CountingStrength,
     /// A kind of goods is picked from the list of all sixteen, which runs a popup once.
     ChoosingCargo,
+    /// A stop of the current trade route is picked, the one given as the letters a box takes
+    /// chosen to begin with, which runs a popup once.
+    PickingStop,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32448,6 +32459,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Intervening | Asking::ChoosingCargo => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning => dice.pick(&TRADE_UNITS),
+        Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
     };
     let kind = loop {
         let kind = match asking {
@@ -32485,7 +32497,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         && kind & HAS_LIST_FLAG == 0
         && !matches!(
             asking,
-            Asking::PickingPort | Asking::Trading | Asking::Learning
+            Asking::PickingPort | Asking::Trading | Asking::Learning | Asking::PickingStop
         );
     let flipped_checks = match has_check_boxes {
         true => dice.roll(0x10) as u16,
@@ -32617,6 +32629,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::CountingStrength => Some(random_strength_case(dice)),
         _ => None,
     };
+    let stops = match asking {
+        Asking::PickingStop => Some(random_stops_case(dice)),
+        _ => None,
+    };
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
@@ -32676,6 +32692,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         threat,
         sight,
         strength,
+        stops,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
@@ -33890,6 +33907,84 @@ fn choose_cargo_matches_the_original() {
         Asking::ChoosingCargo,
         3000,
         0x5cc1,
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: the stops a case gives, and the colonies they
+/// name.
+const ROUTE_STOPS: usize = 4;
+const STOP_COLONY_NAMES: [&[u8]; 4] = [b"Jamestown", b"", b"Plymouth", b"Twenty-three letters..."];
+const STOP_BY_SEA_OFFSET: usize = 0x20;
+const STOP_COUNT_OFFSET: usize = 0x21;
+const FIRST_STOP_OFFSET: usize = 0x22;
+const STOP_BYTES: usize = 10;
+
+/// The current route's own case: whether it goes by sea, its count of stops, the colony of
+/// each stop, and the nation on turn.
+#[derive(Clone)]
+struct StopsCase {
+    by_sea: u8,
+    count: u8,
+    colonies: [i16; ROUTE_STOPS],
+    turn_nation: i16,
+}
+
+impl StopsCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.by_sea, self.count];
+        bytes.extend(numbers_bytes(&self.colonies));
+        bytes.extend(self.turn_nation.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        for (record, name) in game.colonies.iter_mut().zip(STOP_COLONY_NAMES) {
+            record.0[colony::NAME_OFFSET..][..name.len()].copy_from_slice(name);
+        }
+        let route = &mut game.routes[0].0;
+        route[STOP_BY_SEA_OFFSET] = self.by_sea;
+        route[STOP_COUNT_OFFSET] = self.count;
+        for (stop, colony) in self.colonies.iter().enumerate() {
+            route[FIRST_STOP_OFFSET + stop * STOP_BYTES..][..2]
+                .copy_from_slice(&colony.to_le_bytes());
+        }
+        game.header.set_turn_nation(self.turn_nation);
+        game.data_words.home_ports = std::array::from_fn(|power| power as i16 % 2);
+        set_dest(game, 0);
+    }
+}
+
+/// Stops counted: none, one, some, all four, and one more, read from the next route, which
+/// is all zeros. Left out: counts further on, whose stops the case does not give.
+const STOP_COUNTS: [u8; 5] = [0, 1, 2, 4, 5];
+/// Colonies of the stops: each named colony and the port in Europe. Left out: colonies
+/// below nought, whose names the original reads from before its table.
+const STOP_COLONIES: [i16; 5] = [0, 1, 2, 3, 0x3e7];
+/// Stops chosen to begin with: none, the first, one between, the last given, one past.
+const STOPS_CHOSEN: [i16; 5] = [-1, 0, 1, 3, 4];
+
+fn random_stops_case(dice: &mut Dice) -> StopsCase {
+    StopsCase {
+        by_sea: dice.pick(&[0, 1, 2]),
+        count: dice.pick(&STOP_COUNTS),
+        colonies: std::array::from_fn(|_| dice.pick(&STOP_COLONIES)),
+        turn_nation: dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+    }
+}
+
+/// The popup's answers are scripted, so the item dest_get makes active, and the ids it gives
+/// its items, are not seen here.
+#[test]
+fn dest_get_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "dest_get",
+        |game, system, controls, report, text, _, fonts| {
+            dest_get(game, system, controls, report, text.chosen, fonts)
+        },
+        Asking::PickingStop,
+        3000,
+        0x5cc2,
     );
 }
 
