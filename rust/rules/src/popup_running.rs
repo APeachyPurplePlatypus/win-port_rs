@@ -77,6 +77,32 @@ pub fn popup_exec(
     report: &ReportWindowParts,
     text: Option<&mut [u8]>,
 ) -> i16 {
+    let destination = match text {
+        Some(text) => TypedTextDestination::Text(text),
+        None => TypedTextDestination::Nowhere,
+    };
+    run_popup(game, host, controls, popup, report, destination)
+}
+
+/// Where a popup's run copies what was typed into its first box.
+pub(crate) enum TypedTextDestination<'text> {
+    Nowhere,
+    Text(&'text mut [u8]),
+    /// The first name slot, which the run also copies each box's text to where there is more
+    /// than one box.
+    FirstNameSlot,
+}
+
+/// Runs the popup as [`popup_exec`] does, copying what was typed into its first box to
+/// `destination`.
+pub(crate) fn run_popup(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+    destination: TypedTextDestination,
+) -> i16 {
     if game.popup_is_current {
         return 0;
     }
@@ -88,7 +114,7 @@ pub fn popup_exec(
             animate_king(host, popup);
         }
         wait_for_answer(game, host, controls, popup);
-        read_answers(game, host, controls, popup, text);
+        read_answers(game, host, controls, popup, destination);
         if popup.flags & KEPT_OPEN_FLAG == 0 {
             popup_close(game, host, controls, popup);
             msdo_all_tasks_1050_8be7(host);
@@ -185,9 +211,9 @@ fn read_answers(
     host: &mut impl WindowSystem,
     controls: &Controls,
     popup: &mut Popup,
-    text: Option<&mut [u8]>,
+    destination: TypedTextDestination,
 ) {
-    read_typed_texts(game, host, controls, popup, text);
+    read_typed_texts(game, host, controls, popup, destination);
     if popup.flags & HAS_LIST_FLAG != 0 {
         if popup.result == 0 {
             if let Some(id) = picked_item_id(host, controls, popup) {
@@ -199,29 +225,40 @@ fn read_answers(
     }
 }
 
-/// Copies what was typed into the first box to `text`, and, where there is more than one
-/// box, what was typed into each to the name slot of its place.
+/// Copies what was typed into the first box to `destination`, and, where there is more
+/// than one box, what was typed into each to the name slot of its place.
 fn read_typed_texts(
     game: &mut Game,
     host: &mut impl WindowSystem,
     controls: &Controls,
     popup: &Popup,
-    text: Option<&mut [u8]>,
+    destination: TypedTextDestination,
 ) {
-    if let (Some(text), Some(_)) = (text, &popup.edit_boxes) {
-        ctl_get_text(host, edit_box_control(controls, popup, 0), text);
+    if popup.edit_boxes.is_some() {
+        let first_box = edit_box_control(controls, popup, 0);
+        match destination {
+            TypedTextDestination::Nowhere => {}
+            TypedTextDestination::Text(text) => ctl_get_text(host, first_box, text),
+            TypedTextDestination::FirstNameSlot => {
+                ctl_get_text(host, first_box, name_slot_mut(game, 0));
+            }
+        }
     }
     if popup.edit_count <= 1 {
         return;
     }
     for index in 0..popup.edit_count {
-        let slot = usize::try_from(index).unwrap();
-        if slot >= NAME_SLOT_COUNT {
-            panic!("{ROUTINE} copies a typed text past the {NAME_SLOT_COUNT} name slots");
-        }
-        let name = &mut game.message_arguments.names[slot * NAME_SLOT_BYTES..][..NAME_SLOT_BYTES];
+        let name = name_slot_mut(game, index);
         ctl_get_text(host, edit_box_control(controls, popup, index), name);
     }
+}
+
+fn name_slot_mut(game: &mut Game, index: i16) -> &mut [u8] {
+    let slot = usize::try_from(index).unwrap();
+    if slot >= NAME_SLOT_COUNT {
+        panic!("{ROUTINE} copies a typed text past the {NAME_SLOT_COUNT} name slots");
+    }
+    &mut game.message_arguments.names[slot * NAME_SLOT_BYTES..][..NAME_SLOT_BYTES]
 }
 
 fn edit_box_control<'controls>(

@@ -186,6 +186,7 @@ use colonization_rules::popup::{
     popup_get_first_edit_text, popup_item_y_size, popup_set_font, Popup, PopupWindow, PouredLine,
     PouredLines, ANSWERED_FLAG, BUTTON_SLOTS, POURED_LINE_SLOTS,
 };
+use colonization_rules::popup_asking::{popup_ask, popup_ask_nocancel};
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
@@ -636,18 +637,35 @@ struct NotingSystem {
     popup_run: Option<PopupRun>,
 }
 
-/// Matches the oracle's runner of `Popup_exec`: how many tasks the popup's modal loop
-/// handles, the task, counted over both of its loops, at which a handler answers it, what
-/// the handler gives, and what the clock says, moving on at each reading.
-#[derive(Clone, Copy, Debug)]
+/// Matches the oracle's runners of `Popup_exec` and `popup_ask`: how many tasks the popup's
+/// modal loop handles, the task, counted over both of its loops, at which a handler answers
+/// it, what the handler gives, and what the clock says, moving on at each reading. Each
+/// time the popup is run, the tasks are counted afresh.
+#[derive(Clone, Copy, Debug, Default)]
 struct PopupRun {
     modal_tasks: usize,
     answering_task: usize,
     answer: i16,
+    /// The answers of the second time the popup is run, and of every time after it.
+    later_answers: [i16; 2],
     /// Which of the popup's check boxes the handler changes, a bit each from the lowest.
     flipped_checks: u16,
     ticks: i32,
     tick_step: i32,
+    times_answered: usize,
+    tasks_before_this_time: usize,
+    /// How many of the copies of a box's text to come give an empty text.
+    empty_texts: u16,
+}
+
+impl PopupRun {
+    fn answer_this_time(&self) -> i16 {
+        match self.times_answered {
+            0 => self.answer,
+            1 => self.later_answers[0],
+            _ => self.later_answers[1],
+        }
+    }
 }
 
 /// The player of the disc as the music group's stand-ins have it: the tracks it counts and
@@ -846,7 +864,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 86] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 88] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -965,6 +983,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 86] = [
         b"POPHIGH",
         b"@WIDTH=\xff77\n@YES 5\n@xray=6\n@Columns\nText\n\0",
     ),
+    (
+        b"POPFORM",
+        b"Fill in\n@OPTIONS\nOne:\nTwo:\nThree:\nFour:\nFive:\n\0",
+    ),
+    (b"POPNAME", b"Name the colony\n@PROMPT\nName:\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -1036,11 +1059,11 @@ impl NotingSystem {
 
 /// What the handler of the oracle's runner of `Popup_exec` does: answers the popup, and
 /// changes the check boxes asked.
-fn answer_popup(popup: &mut Popup, run: &PopupRun) {
-    popup.result = run.answer;
+fn answer_popup(popup: &mut Popup, answer: i16, flipped_checks: u16) {
+    popup.result = answer;
     popup.flags |= ANSWERED_FLAG;
     for check in 0..popup.item_count.min(u16::BITS as i16) {
-        if run.flipped_checks & (1 << check) == 0 {
+        if flipped_checks & (1 << check) == 0 {
             continue;
         }
         let check_box = &mut popup
@@ -1084,9 +1107,9 @@ impl WindowSystem for NotingSystem {
     /// ends both the window's loop and the game's modal wait.
     fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16 {
         self.note(SystemCall::DoTask, WindowRef::NONE).long_number = game.modal_window.0;
-        let tasks_ending_the_loop = self
-            .popup_run
-            .map_or(self.answer as usize, |run| run.modal_tasks);
+        let tasks_ending_the_loop = self.popup_run.map_or(self.answer as usize, |run| {
+            run.tasks_before_this_time + run.modal_tasks
+        });
         if self.tasks_handled() == tasks_ending_the_loop {
             event_win_end_modal(game, window.events());
             game.is_modal_done = true;
@@ -1104,12 +1127,16 @@ impl WindowSystem for NotingSystem {
         popup: &mut Popup,
     ) -> i16 {
         self.note(SystemCall::DoTask, WindowRef::NONE).long_number = game.modal_window.0;
+        let tasks_handled = self.tasks_handled();
         let run = self
             .popup_run
+            .as_mut()
             .expect("a popup waits for its answer outside a run of Popup_exec");
-        if self.tasks_handled() == run.answering_task {
-            answer_popup(popup, &run);
+        if tasks_handled == run.tasks_before_this_time + run.answering_task {
+            answer_popup(popup, run.answer_this_time(), run.flipped_checks);
             number_control_windows(controls, popup);
+            run.times_answered += 1;
+            run.tasks_before_this_time = tasks_handled;
         }
         self.answer as i16
     }
@@ -1616,6 +1643,12 @@ impl WindowSystem for NotingSystem {
     fn copy_window_text(&mut self, control_window: i16, text: &mut [u8]) {
         self.note(SystemCall::CopyWindowText, WindowRef::NONE)
             .numbers[0] = control_window;
+        let empty_text_to_give = self.popup_run.as_mut().filter(|run| run.empty_texts > 0);
+        if let Some(run) = empty_text_to_give {
+            run.empty_texts -= 1;
+            text[0] = 0;
+            return;
+        }
         text[..TEXT_OF_EVERY_CONTROL.len()].copy_from_slice(TEXT_OF_EVERY_CONTROL);
     }
 
@@ -27788,7 +27821,7 @@ fn popup_dtor_matches_the_original() {
 
 /// Matches `oracle/groups/window_system.c`: the texts `Popup_start`'s runner asks for by
 /// number, the last of them one it does not serve, and the texts it may give for typing.
-const START_TEXT_NAMES: [&[u8]; 14] = [
+const START_TEXT_NAMES: [&[u8]; 16] = [
     b"POPTEXT",
     b"POPOPTS",
     b"POPCHECK",
@@ -27802,6 +27835,8 @@ const START_TEXT_NAMES: [&[u8]; 14] = [
     b"POPTEXTBACK",
     b"POPEDITS",
     b"POPHIGH",
+    b"POPFORM",
+    b"POPNAME",
     b"NOSUCH",
 ];
 const TYPED_TEXTS: [&[u8]; 3] = [b"", b"Jamestown", b"Far too long for the box given"];
@@ -28020,6 +28055,255 @@ fn popup_start_matches_the_original() {
     let oracle_input: Vec<u8> = cases.iter().flat_map(StartCase::oracle_input).collect();
     let ported_results: Vec<u8> = cases.iter().flat_map(StartCase::ported_answer).collect();
     assert_matches_original("Popup_start", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: the text `popup_ask`'s runner serves that has
+/// nothing to show, whose popup the original would wait on without a window, and the list
+/// popup that, given a text to type, has boxes for typing and no list, whose picked line the
+/// original reads through no list box. The port stops at both.
+const TEXT_WITH_NOTHING_TO_SHOW: i16 = 9;
+const TEXT_OF_A_LIST: i16 = 3;
+/// The texts whose items are radio buttons where no text to type is given.
+const TEXTS_OF_RADIO_BUTTONS: [i16; 8] = [0, 1, 4, 6, 10, 11, 13, 14];
+/// The routine the cases of `popup_ask`'s runner are asked through.
+type AskingRoutine = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    &ReportWindowParts,
+    PopupText,
+    PopupFonts,
+) -> i16;
+const NO_FRAME: i16 = -1;
+
+/// A case of `popup_ask` or `popup_ask_nocancel`: a popup started from one of the texts
+/// served and run until it is cancelled or the first name slot holds something, with its
+/// calls noted from `first_call` on.
+#[derive(Clone)]
+struct AskCase {
+    text: i16,
+    letter_limit: i16,
+    typed: i16,
+    is_first_name_empty: bool,
+    run: PopupRun,
+    figure: i16,
+    nation: i16,
+    fonts: PopupFonts,
+    first_call: i16,
+    system_answer: u32,
+    letter_width: i16,
+    /// The popup text, highlight, third and fourth colours.
+    colours: [u8; 4],
+    desktop: Rect,
+}
+
+impl AskCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.text,
+            self.letter_limit,
+            self.typed,
+            i16::from(self.is_first_name_empty),
+            self.run.empty_texts as i16,
+            self.run.modal_tasks as i16,
+            self.run.answering_task as i16,
+            self.run.answer,
+            self.run.later_answers[0],
+            self.run.later_answers[1],
+            self.figure,
+            self.nation,
+            self.fonts.normal.handle,
+            self.fonts.normal.height,
+            self.fonts.small.handle,
+            self.fonts.small.height,
+            self.first_call,
+        ]);
+        bytes.extend(self.system_answer.to_le_bytes());
+        bytes.extend(self.letter_width.to_le_bytes());
+        bytes.extend(self.colours);
+        bytes.extend(numbers_bytes(&[
+            self.desktop.left,
+            self.desktop.top,
+            self.desktop.right,
+            self.desktop.bottom,
+        ]));
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        game.main_window.window = MADE_CONTROLS_OWNER;
+        game.popup_parent = MAIN_WINDOW_OBJECT;
+        game.popup_figure = self.figure;
+        game.popup_tribe = NO_FRAME;
+        game.popup_nation = self.nation;
+        let look = &mut game.control_look;
+        [
+            look.popup_text_color,
+            look.popup_hilite_color,
+            look.popup_third_setting,
+            look.popup_fourth_setting,
+        ] = self.colours;
+        for slot in 0..NAME_SLOT_COUNT {
+            let name = format!("Slot {slot}");
+            set_name_slot(&mut game.message_arguments, slot as i16, name.as_bytes());
+        }
+        if self.is_first_name_empty {
+            game.message_arguments.names[0] = 0;
+        }
+        game
+    }
+
+    fn system(&self) -> NotingSystem {
+        NotingSystem {
+            answer: self.system_answer,
+            letter_width: self.letter_width,
+            desktop: self.desktop,
+            picture_widths: Some(frame_picture_width),
+            picture_heights: Some(frame_picture_height),
+            focus_noted_by_id: true,
+            popup_run: Some(self.run),
+            ..script_system(&Script::of(&[]))
+        }
+    }
+
+    fn asked(&self, ask: AskingRoutine) -> (i16, Game, NotingSystem) {
+        let mut game = self.game();
+        let mut system = self.system();
+        let typed = usize::try_from(self.typed)
+            .ok()
+            .map(|typed| TYPED_TEXTS[typed]);
+        let text = PopupText {
+            name: START_TEXT_NAMES[self.text as usize],
+            chosen: self.letter_limit,
+            typed,
+        };
+        let report = report_window_showing(-1);
+        let answer = ask(
+            &mut game,
+            &mut system,
+            &mut Controls::default(),
+            &report,
+            text,
+            self.fonts,
+        );
+        (answer, game, system)
+    }
+
+    fn ported_answer(&self, ask: AskingRoutine) -> Vec<u8> {
+        let (answer, game, mut system) = self.asked(ask);
+        let first_call = (self.first_call as usize).min(system.calls.len());
+        system.calls.drain(..first_call);
+        system.calls.truncate(NOTED_CALLS);
+        let mut bytes = numbers_bytes(&[
+            answer,
+            game.popup_figure,
+            game.popup_tribe,
+            game.popup_nation,
+            i16::from(game.main_window.disabled),
+            i16::from(game.popup_is_current),
+        ]);
+        bytes.extend(game.message_arguments.names);
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+
+    /// The case once for each stretch of calls the routine makes.
+    fn in_stretches(self, ask: AskingRoutine) -> Vec<AskCase> {
+        let (_, _, system) = self.asked(ask);
+        (0..=system.calls.len())
+            .step_by(NOTED_CALLS)
+            .map(|first_call| AskCase {
+                first_call: first_call as i16,
+                ..self.clone()
+            })
+            .collect()
+    }
+}
+
+/// Answers the system gives and widths of a letter that size every text's popup to be
+/// shown, a popup not shown being waited on without a window, and that measure every word
+/// narrower than the narrowest text's popup, past which the original pours its text forever
+/// (B72).
+const ASK_MEASURES: [u32; 2] = [9, 20];
+const ASK_LETTER_WIDTHS: [i16; 2] = [0, 7];
+/// The answers a popup may be given: none, an item, cancelled, and past every item.
+const ASK_ANSWERS: [i16; 4] = [0, 2, -1, 0x65];
+const CANCELLED: i16 = -1;
+
+/// A case that always ends: the popup is cancelled the third time it is run, if the first
+/// name slot is still empty.
+///
+/// Left out: popups of radio buttons run more than once. The oracle counts among the unlocks
+/// it notes as the buttons are let go of the unlocking of the popup's own block as it is
+/// started again, which the port's heap holds without the system.
+fn random_ask_case(dice: &mut Dice) -> AskCase {
+    let text = loop {
+        let text = dice.roll(START_TEXT_NAMES.len() as u32) as i16;
+        if text != TEXT_WITH_NOTHING_TO_SHOW {
+            break text;
+        }
+    };
+    let mut typed = match dice.roll(2) {
+        0 => dice.roll(TYPED_TEXTS.len() as u32) as i16,
+        _ => NO_TYPED_TEXT,
+    };
+    if text == TEXT_OF_A_LIST {
+        typed = NO_TYPED_TEXT;
+    }
+    let has_radio_buttons = typed == NO_TYPED_TEXT && TEXTS_OF_RADIO_BUTTONS.contains(&text);
+    let modal_tasks = 1 + dice.roll(3) as usize;
+    let (figure, nation) = match dice.roll(3) {
+        0 => (dice.roll(6) as i16, NO_FRAME),
+        1 => (NO_FRAME, dice.roll(4) as i16),
+        _ => (NO_FRAME, NO_FRAME),
+    };
+    AskCase {
+        text,
+        letter_limit: dice.pick(&[0, 0, 3, 12]),
+        typed,
+        is_first_name_empty: !has_radio_buttons && dice.one_in(2),
+        run: PopupRun {
+            modal_tasks,
+            answering_task: modal_tasks + 1 + dice.roll(3) as usize,
+            answer: dice.pick(&ASK_ANSWERS),
+            later_answers: [dice.pick(&ASK_ANSWERS), CANCELLED],
+            empty_texts: dice.roll(4) as u16,
+            ..PopupRun::default()
+        },
+        figure,
+        nation,
+        fonts: dice.pick(&START_FONTS),
+        first_call: 0,
+        system_answer: dice.pick(&ASK_MEASURES),
+        letter_width: dice.pick(&ASK_LETTER_WIDTHS),
+        colours: [0x4b, 0x80, 0xff, 7].map(|colour| colour ^ dice.roll(0x100) as u8),
+        desktop: dice.pick(&DESKTOPS),
+    }
+}
+
+fn assert_popups_asked_as_the_original(routine: &str, ask: AskingRoutine, seed: u32) {
+    let mut dice = Dice(seed);
+    let cases: Vec<AskCase> = (0..400)
+        .map(|_| random_ask_case(&mut dice))
+        .flat_map(|case| case.in_stretches(ask))
+        .collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(AskCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases
+        .iter()
+        .flat_map(|case| case.ported_answer(ask))
+        .collect();
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn popup_ask_matches_the_original() {
+    assert_popups_asked_as_the_original("popup_ask", popup_ask, 0xa5c1);
+}
+
+#[test]
+fn popup_ask_nocancel_matches_the_original() {
+    assert_popups_asked_as_the_original("popup_ask_nocancel", popup_ask_nocancel, 0xa5c2);
 }
 
 #[test]
@@ -28463,6 +28747,7 @@ fn random_exec_popup_case(dice: &mut Dice) -> ExecPopupCase {
                 },
                 ticks: dice.pick(&[0, 1000, -20, 0x1234_5678]),
                 tick_step: dice.pick(&[1, 4, 15, 16]),
+                ..PopupRun::default()
             },
             has_text: dice.one_in(2),
             thunk: None,

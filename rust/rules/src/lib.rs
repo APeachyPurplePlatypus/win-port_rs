@@ -156,6 +156,7 @@ pub mod placeholders;
 pub mod placement_handlers;
 pub mod plane_buffer;
 pub mod popup;
+pub mod popup_asking;
 pub mod popup_background;
 pub mod popup_clearing;
 pub mod popup_clicks;
