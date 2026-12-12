@@ -16181,15 +16181,10 @@ static void set_up_the_defence(void)
     set_colony(0);
 }
 
-static int defended(void *name, int defender, void *typed, int attacker)
+static void write_the_defence(void)
 {
-    int strength;
     int index;
 
-    (void)name;
-    (void)typed;
-    set_up_the_defence();
-    strength = get_defense(defender, attacker);
     for (index = 0; index < 2; index++) {
         write_i16(g_combat_flags[index]);
         write_i16(g_combat_str[index]);
@@ -16200,10 +16195,38 @@ static int defended(void *name, int defender, void *typed, int attacker)
     write_i16(g_cur_colony_idx);
     write_i16(g_cur_colony_is_players);
     write_i16((i16)(g_cur_colony_rec - g_colonies));
+}
+
+static int defended(void *name, int defender, void *typed, int attacker)
+{
+    int strength;
+
+    (void)name;
+    (void)typed;
+    set_up_the_defence();
+    strength = get_defense(defender, attacker);
+    write_the_defence();
     return strength;
 }
 
 static void run_get_defense_cases(void) { run_popup_ask_cases(defended); }
+
+/* best_defender
+ * Run as get_defense's runner runs it, the unit whose stack defends given as the case's
+ * letters and the attacker as its flags, with the same case and answer. */
+static int best_defender_asked(void *name, int unit, void *typed, int attacker)
+{
+    int best;
+
+    (void)name;
+    (void)typed;
+    set_up_the_defence();
+    best = best_defender(unit, attacker);
+    write_the_defence();
+    return best;
+}
+
+static void run_best_defender_cases(void) { run_popup_ask_cases(best_defender_asked); }
 
 /* delete_village
  * Run as popup_ask's runner runs its routines, the settlement given as the case's letters.
@@ -17754,6 +17777,7 @@ const struct oracle_runner window_system_runners[] = {
     { "raise_taxes", run_raise_taxes_cases },
     { "route_get", run_route_get_cases },
     { "get_defense", run_get_defense_cases },
+    { "best_defender", run_best_defender_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
     { "ask_port", run_ask_port_cases },
