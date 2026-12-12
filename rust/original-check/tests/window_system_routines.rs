@@ -193,6 +193,7 @@ use colonization_rules::route::set_dest;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
 use colonization_rules::saved_game_loading::load_game_file;
+use colonization_rules::score_report::report_win_score;
 use colonization_rules::screen_area::{in_rect, Point, Rect, ScreenBox};
 use colonization_rules::screen_labels::{europe_remove_label, label_remove_label};
 use colonization_rules::screen_titles::{
@@ -18372,6 +18373,361 @@ fn a_congress_report_past_the_powers_is_refused() {
     window.child.window.dialog.first_control = FarPointer::NONE;
     let mut controls = Controls::default();
     report_win_reports_continental(&mut game, &mut system, &mut controls, &mut window, 4);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const SCORE_COLONIES: usize = 3;
+const SCORE_PEOPLE: usize = 4;
+const SCORE_UNITS: usize = 6;
+const SCORE_DIFFICULTY_WORDS: i16 = 40;
+const SCORE_SEASON_WORDS: i16 = 46;
+const SCORE_BELLS_WORD: i16 = 48;
+const SCORE_ADJECTIVES: i16 = 50;
+const SCORE_UNIT_PICTURES: u8 = 0x40;
+const SCORE_COLOUR: u8 = 7;
+const SCORE_UNIT_JOBS: [i8; 6] = [0, 1, 2, 3, 4, 5];
+
+/// A colony as a score case gives it: its power, its population and its people's
+/// specialities.
+#[derive(Clone, Copy)]
+struct ScoreColony {
+    nation: u8,
+    population: i8,
+    specialties: [u8; SCORE_PEOPLE],
+}
+
+/// A unit as a score case gives it: its owner and flags, its kind and its speciality.
+#[derive(Clone, Copy)]
+struct ScoreUnit {
+    owner_and_flags: u8,
+    kind: u8,
+    specialty: i8,
+}
+
+/// The score as a case gives it, beyond the drawn case's numbers.
+struct ScoreCase {
+    drawn: DrawnCase,
+    declaration: [i8; 2],
+    draw: i16,
+    power_flags: [u8; 4],
+    father_bits: [u8; 4],
+    gold: i32,
+    villages_burned: u8,
+    bells: i16,
+    colony_count: i16,
+    colonies: [ScoreColony; SCORE_COLONIES],
+    unit_count: i16,
+    units: [ScoreUnit; SCORE_UNITS],
+}
+
+impl DrawnCaseWithMore for ScoreCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes: Vec<u8> = self.declaration.iter().map(|&byte| byte as u8).collect();
+        bytes.extend(self.draw.to_le_bytes());
+        bytes.extend(self.power_flags);
+        bytes.extend(self.father_bits);
+        bytes.extend(self.gold.to_le_bytes());
+        bytes.push(self.villages_burned);
+        bytes.extend(self.bells.to_le_bytes());
+        bytes.extend(self.colony_count.to_le_bytes());
+        for colony in &self.colonies {
+            bytes.push(colony.nation);
+            bytes.push(colony.population as u8);
+            bytes.extend(colony.specialties);
+        }
+        bytes.extend(self.unit_count.to_le_bytes());
+        for unit in &self.units {
+            bytes.extend([unit.owner_and_flags, unit.kind, unit.specialty as u8]);
+        }
+        bytes
+    }
+}
+
+/// Sets the game up as the oracle's score runner does for `case`.
+fn set_up_score(game: &mut Game, case: &ScoreCase) {
+    use colonization_rules::colony::{NATION_OFFSET, POPULATION_OFFSET, SPECIALTIES_OFFSET};
+    use colonization_rules::nation::{
+        FATHER_BITS_OFFSET, GOLD_OFFSET, LEADER_NAME_OFFSET, VILLAGES_BURNED_OFFSET,
+    };
+    use colonization_rules::record::write_i32;
+    use colonization_rules::unit::{UnitKind, OWNER_AND_FLAGS_OFFSET, SPECIALTY_OFFSET};
+    const HEADER_YEAR_OFFSET: usize = 10;
+    const HEADER_SEASON_OFFSET: usize = 12;
+    const HEADER_PLAYER_NATION_OFFSET: usize = 24;
+    const HEADER_UNIT_COUNT_OFFSET: usize = 28;
+    const HEADER_COLONY_COUNT_OFFSET: usize = 30;
+    const HEADER_DIFFICULTY_OFFSET: usize = 38;
+    const HEADER_DECLARATION_OFFSET: usize = 39;
+    const HEADER_REBEL_SENTIMENT_OFFSET: usize = 80;
+    const HEADER_MOTHER_COUNTRY_OFFSET: usize = 82;
+
+    let [nation, game_flags, level_and_season, year, rebel_share, mother_country] =
+        case.drawn.numbers;
+    name_the_fathers(game);
+    number_the_misc_words(game);
+    for (word, level) in game.difficulty_words.iter_mut().zip(0i16..) {
+        *word = SCORE_DIFFICULTY_WORDS + level;
+    }
+    game.data_words.seasons = [SCORE_SEASON_WORDS, SCORE_SEASON_WORDS + 1];
+    game.goods_name_words[18] = SCORE_BELLS_WORD;
+    game.data_tables.colour_table[0] = SCORE_COLOUR;
+    for power in 0..4 {
+        game.nation_adjectives[power] = SCORE_ADJECTIVES + power as i16;
+        let leader = &mut game.nation_texts[power].0;
+        leader.fill(0);
+        leader[LEADER_NAME_OFFSET..][..7].copy_from_slice(b"Leader0");
+        leader[LEADER_NAME_OFFSET + 6] += power as u8;
+        game.nations[power].0.fill(0);
+        game.nations[power].0[0] = case.power_flags[power];
+    }
+    for (kind, (record, jobs)) in game
+        .unit_types
+        .iter_mut()
+        .zip(game.unit_type_jobs.iter_mut())
+        .enumerate()
+    {
+        record.0[colonization_rules::unit_type::ICON_OFFSET] = SCORE_UNIT_PICTURES + kind as u8;
+        jobs.0[0] = SCORE_UNIT_JOBS.get(kind).copied().unwrap_or(-1) as u8;
+    }
+    let header = &mut game.header.0;
+    write_i16(header, HEADER_PLAYER_NATION_OFFSET, nation);
+    write_i16(header, HEADER_GAME_FLAGS_OFFSET, game_flags);
+    header[HEADER_DIFFICULTY_OFFSET] = level_and_season as u8;
+    write_i16(header, HEADER_SEASON_OFFSET, level_and_season >> 8);
+    write_i16(header, HEADER_YEAR_OFFSET, year);
+    write_i16(header, HEADER_REBEL_SENTIMENT_OFFSET, rebel_share);
+    write_i16(header, HEADER_MOTHER_COUNTRY_OFFSET, mother_country);
+    header[HEADER_DECLARATION_OFFSET] = case.declaration[0] as u8;
+    header[HEADER_DECLARATION_OFFSET + 1] = case.declaration[1] as u8;
+    write_i16(header, HEADER_COLONY_COUNT_OFFSET, case.colony_count);
+    write_i16(header, HEADER_UNIT_COUNT_OFFSET, case.unit_count);
+    let record = &mut game.nations[nation as usize].0;
+    record[FATHER_BITS_OFFSET..][..4].copy_from_slice(&case.father_bits);
+    write_i32(record, GOLD_OFFSET, case.gold);
+    record[VILLAGES_BURNED_OFFSET] = case.villages_burned;
+    write_i16(record, colonization_rules::nation::BELLS_OFFSET, case.bells);
+    for (record, given) in game.colonies.iter_mut().zip(&case.colonies) {
+        record.0.fill(0);
+        record.0[NATION_OFFSET] = given.nation;
+        record.0[POPULATION_OFFSET] = given.population as u8;
+        record.0[SPECIALTIES_OFFSET..][..SCORE_PEOPLE].copy_from_slice(&given.specialties);
+    }
+    for (record, given) in game.units.records.iter_mut().zip(&case.units) {
+        record.0.fill(0);
+        record.0[OWNER_AND_FLAGS_OFFSET] = given.owner_and_flags;
+        record.set_kind(UnitKind(given.kind));
+        record.0[SPECIALTY_OFFSET] = given.specialty as u8;
+    }
+}
+
+/// Each power; independence declared, the intervention declared, the revolution won and the
+/// game scored, alone and together; the page drawn and not; every level, both seasons;
+/// rebels' shares of none, some and all; independence declared early, late and after 1780;
+/// other powers independent or not; fathers none, a line's worth and more; gold under,
+/// at and over a thousand and below nought; villages burned none, one and many; bells
+/// under, at and over a hundred and past the most that count; colonies of every power with
+/// people of every kind of speciality, and units of every kind with a job and some
+/// without, owned by each power, of colonists trained for their equipment and not; a third
+/// line of fathers' names at the lowest line written and just below it.
+///
+/// Left out: amounts whose score would not fit 16 bits, and games where a unit is scored
+/// before any colonist, whose speciality the original never sets (B90): the first colony
+/// is always the player's and has people.
+#[test]
+fn report_win_score_matches_the_original() {
+    const INDEPENDENCE: i16 = 0x0001;
+    const INTERVENTION: i16 = 0x0002;
+    const REVOLUTION_WON: i16 = 0x0008;
+    const SCORED: i16 = 0x0010;
+    const GAME_FLAGS: [i16; 9] = [
+        0,
+        INDEPENDENCE,
+        INDEPENDENCE | INTERVENTION,
+        INTERVENTION,
+        INDEPENDENCE | INTERVENTION | REVOLUTION_WON,
+        REVOLUTION_WON,
+        SCORED,
+        SCORED | REVOLUTION_WON,
+        INDEPENDENCE | 0x2000,
+    ];
+    const YEARS: [i16; 3] = [1492, 1600, 1777];
+    const REBEL_SHARES: [i16; 4] = [0, 1, 55, 100];
+    const DECLARATIONS: [[i8; 2]; 5] = [[17, 40], [17, 80], [17, 99], [0, 0], [18, 5]];
+    const POWER_FLAGS: [u8; 3] = [0, 4, 0x14];
+    const FATHER_BITS: [[u8; 4]; 4] = [
+        [0, 0, 0, 0],
+        [0x0f, 0, 0, 0],
+        [0xff, 0x7f, 0x22, 0x01],
+        [0, 0, 0, 0x01],
+    ];
+    const GOLD: [i32; 6] = [0, 999, 1000, 54_321, -5000, 9_999_999];
+    const VILLAGES_BURNED: [u8; 4] = [0, 1, 7, 200];
+    const BELLS: [i16; 6] = [0, 99, 100, 2550, 20000, -300];
+    const POPULATIONS: [i8; 5] = [0, 1, 2, 4, -1];
+    const SPECIALTIES: [u8; 12] = [0, 5, 19, 20, 21, 22, 24, 25, 26, 27, 28, 17];
+    const UNIT_KINDS: [u8; 8] = [0, 1, 2, 3, 4, 5, 11, 13];
+    /// The font height at which the third line of fathers' names is the lowest written.
+    const FATHER_LINE_REACHING_THE_LOWEST: i16 = 70;
+
+    let mut dice = Dice(0x5c0e);
+    let mut cases = Vec::new();
+    let [plain, other] = drawn_windows();
+    for window in [plain, other] {
+        for game_flags in GAME_FLAGS {
+            for draw in [0, 1] {
+                for _ in 0..16 {
+                    let pick = |dice: &mut Dice, choices: &[i16]| {
+                        choices[dice.roll(choices.len() as u32) as usize]
+                    };
+                    let level_and_season = dice.roll(5) as i16 | (dice.roll(2) as i16) << 8;
+                    let numbers = [
+                        dice.roll(4) as i16,
+                        game_flags,
+                        level_and_season,
+                        pick(&mut dice, &YEARS),
+                        pick(&mut dice, &REBEL_SHARES),
+                        dice.roll(4) as i16,
+                    ];
+                    let mut roll_of = |choices: usize| dice.roll(choices as u32) as usize;
+                    let mut colonies: [ScoreColony; SCORE_COLONIES] =
+                        std::array::from_fn(|_| ScoreColony {
+                            nation: roll_of(4) as u8,
+                            population: POPULATIONS[roll_of(POPULATIONS.len())],
+                            specialties: std::array::from_fn(|_| {
+                                SPECIALTIES[roll_of(SPECIALTIES.len())]
+                            }),
+                        });
+                    let units = std::array::from_fn(|_| ScoreUnit {
+                        owner_and_flags: (roll_of(4) | roll_of(2) << 4) as u8,
+                        kind: UNIT_KINDS[roll_of(UNIT_KINDS.len())],
+                        specialty: SPECIALTIES[roll_of(SPECIALTIES.len())] as i8,
+                    });
+                    colonies[0].nation = numbers[0] as u8;
+                    colonies[0].population = 1 + roll_of(SCORE_PEOPLE) as i8;
+                    cases.push(ScoreCase {
+                        drawn: DrawnCase { numbers, ..window },
+                        declaration: DECLARATIONS[roll_of(DECLARATIONS.len())],
+                        draw,
+                        power_flags: std::array::from_fn(|_| POWER_FLAGS[roll_of(3)]),
+                        father_bits: FATHER_BITS[roll_of(4)],
+                        gold: GOLD[roll_of(GOLD.len())],
+                        villages_burned: VILLAGES_BURNED[roll_of(VILLAGES_BURNED.len())],
+                        bells: BELLS[roll_of(BELLS.len())],
+                        colony_count: 1 + roll_of(SCORE_COLONIES) as i16,
+                        colonies,
+                        unit_count: [0, 3, SCORE_UNITS][roll_of(3)] as i16,
+                        units,
+                    });
+                }
+            }
+        }
+    }
+    for font_height in [
+        FATHER_LINE_REACHING_THE_LOWEST,
+        FATHER_LINE_REACHING_THE_LOWEST + 1,
+    ] {
+        for nation in 0..4 {
+            let player_colony = ScoreColony {
+                nation: nation as u8,
+                population: 1,
+                specialties: [0; SCORE_PEOPLE],
+            };
+            let no_unit = ScoreUnit {
+                owner_and_flags: 0,
+                kind: 0,
+                specialty: 0,
+            };
+            cases.push(ScoreCase {
+                drawn: DrawnCase {
+                    numbers: [nation, 0, 0, YEARS[0], 0, 0],
+                    font_height,
+                    ..plain
+                },
+                declaration: DECLARATIONS[0],
+                draw: 1,
+                power_flags: [0; 4],
+                father_bits: FATHER_BITS[2],
+                gold: 0,
+                villages_burned: 0,
+                bells: 0,
+                colony_count: 1,
+                colonies: [player_colony; SCORE_COLONIES],
+                unit_count: 0,
+                units: [no_unit; SCORE_UNITS],
+            });
+        }
+    }
+    assert_drawn_with_more_as_the_original("ReportWin_Score", &cases, |case, game, system| {
+        set_up_score(game, case);
+        let mut window = ReportWindowParts {
+            child: child_window_of_all_bytes(0).0,
+            close_button: filled_image_button(0),
+            report: ReportWindow::default(),
+        };
+        window.child.window.port = case.drawn.port();
+        window.child.frame = case.drawn.frame();
+        let score = report_win_score(game, system, &window, case.draw);
+        ([score, game.icon_grid.y], Vec::new())
+    });
+}
+
+/// A veteran soldier scored before any colonist is scored as speciality nought (B90): 4
+/// points. A soldier whose colonist is an indentured servant is scored by its own
+/// speciality: 1 point. A free colonist after it is scored by that servant's: 1 point.
+#[test]
+fn a_unit_scored_before_any_colonist_counts_as_a_specialist() {
+    const SOLDIERS: u8 = 1;
+    const COLONISTS: u8 = 0;
+    const VETERAN_SOLDIER: i8 = 21;
+    const INDENTURED_SERVANT: i8 = 25;
+    const FREE_COLONIST: i8 = 19;
+    let no_colony = ScoreColony {
+        nation: 1,
+        population: 0,
+        specialties: [0; SCORE_PEOPLE],
+    };
+    let unit = |kind, specialty| ScoreUnit {
+        owner_and_flags: 0,
+        kind,
+        specialty,
+    };
+    let case = ScoreCase {
+        drawn: DrawnCase::PLAIN,
+        declaration: [17, 80],
+        draw: 0,
+        power_flags: [0; 4],
+        father_bits: [0; 4],
+        gold: 0,
+        villages_burned: 0,
+        bells: 0,
+        colony_count: 0,
+        colonies: [no_colony; SCORE_COLONIES],
+        unit_count: 3,
+        units: [
+            unit(SOLDIERS, VETERAN_SOLDIER),
+            unit(SOLDIERS, INDENTURED_SERVANT),
+            unit(COLONISTS, FREE_COLONIST),
+            unit(SOLDIERS, VETERAN_SOLDIER),
+            unit(SOLDIERS, VETERAN_SOLDIER),
+            unit(SOLDIERS, VETERAN_SOLDIER),
+        ],
+    };
+    let mut game = case.drawn.game();
+    let mut system = case.drawn.system();
+    set_up_score(&mut game, &case);
+    let window = ReportWindowParts {
+        child: child_window_of_all_bytes(0).0,
+        close_button: filled_image_button(0),
+        report: ReportWindow::default(),
+    };
+    assert_eq!(
+        report_win_score(&mut game, &mut system, &window, case.draw),
+        6
+    );
 }
 
 /// Matches `oracle/groups/window_system.c`: whether a button was made, then what it holds,

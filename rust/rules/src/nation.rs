@@ -25,6 +25,8 @@ pub const BELLS_OFFSET: usize = 12;
 pub const NEXT_FATHER_OFFSET: usize = 18;
 /// How many founding fathers the nation has.
 pub const FATHER_COUNT_OFFSET: usize = 20;
+/// How many native villages the nation has burned, a byte.
+pub const VILLAGES_BURNED_OFFSET: usize = 24;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 pub const GOLD_OFFSET: usize = 42;
 /// The crosses a power has toward its next immigrant.

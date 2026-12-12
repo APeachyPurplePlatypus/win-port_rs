@@ -10877,6 +10877,124 @@ static void run_ReportWin_ReportsContinental_cases(void)
     run_drawn_cases(draw_ReportWin_ReportsContinental);
 }
 
+/* ReportWin_Score: on a report window, with SCORE_COLONIES colonies of SCORE_PEOPLE people
+ * and SCORE_UNITS units given. Misc words are numbered as number_the_misc_words does,
+ * father f is named by text f % STORED_TEXTS, difficulty level d by text
+ * SCORE_DIFFICULTY_WORDS + d, the two seasons by SCORE_SEASON_WORDS and the one after, the
+ * bells by SCORE_BELLS_WORD, power n's adjective by SCORE_ADJECTIVES + n and its leader by
+ * "Leader" and the digit n. Unit kind k is drawn with row picture SCORE_UNIT_PICTURES + k
+ * and does job score_unit_jobs[k].
+ * numbers: the player's power; the game's flags; its level (low byte) and season (high
+ *          byte); its year; the rebels' share; the mother country.
+ * more after the case: the year independence was declared, hundreds and rest (one signed
+ *          byte each); whether the page is drawn (16-bit); each European power's flags (a
+ *          byte each); the player's founding fathers (four bytes); its gold (32-bit); the
+ *          villages it burned (a byte); its bells (16-bit); how many colonies there are
+ *          (16-bit), and each colony's power and population (a byte each) and its people's
+ *          specialities (SCORE_PEOPLE bytes); how many units there are (16-bit), and each
+ *          unit's owner and flags, kind and speciality (a byte each).
+ * answer's numbers: the score; how far down the grid of people has reached. */
+#define SCORE_COLONIES 3
+#define SCORE_PEOPLE 4
+#define SCORE_UNITS 6
+#define SCORE_DIFFICULTY_WORDS 40
+#define SCORE_SEASON_WORDS 46
+#define SCORE_BELLS_WORD 48
+#define SCORE_ADJECTIVES 50
+#define SCORE_UNIT_PICTURES 0x40
+#define SCORE_DIFFICULTY_LEVELS 5
+#define SCORE_COLOUR 7
+#define SCORE_BELLS_GOODS 18
+
+static const signed char score_unit_jobs[UNIT_KINDS] = {
+    0, 1, 2, 3, 4, 5, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+};
+
+
+static void draw_ReportWin_Score(void)
+{
+    struct {
+        signed char declaration[2];
+        i16 draw;
+        unsigned char power_flags[4];
+        unsigned char father_bits[FATHER_NOTE_BYTES];
+        int32_t gold;
+        unsigned char villages_burned;
+        i16 bells;
+        i16 colony_count;
+        struct {
+            unsigned char nation;
+            signed char pop;
+            unsigned char spec[SCORE_PEOPLE];
+        } colonies[SCORE_COLONIES];
+        i16 unit_count;
+        struct {
+            unsigned char flags;
+            unsigned char type;
+            signed char spec;
+        } units[SCORE_UNITS];
+    } __attribute__((packed)) score_given;
+    i16 nation = drawn.numbers[0];
+    Nation *record = &g_nations[nation];
+    int entry;
+
+    read_exactly(&score_given, sizeof score_given);
+    for (entry = 0; entry < FATHER_SEATS; entry++)
+        g_fathers[entry].name = (i16)(entry % STORED_TEXTS);
+    number_the_misc_words();
+    for (entry = 0; entry < SCORE_DIFFICULTY_LEVELS; entry++)
+        g_difficulty_words[entry] = (i16)(SCORE_DIFFICULTY_WORDS + entry);
+    g_season_word[0] = SCORE_SEASON_WORDS;
+    g_season_word[1] = SCORE_SEASON_WORDS + 1;
+    g_goods_name_word[SCORE_BELLS_GOODS] = SCORE_BELLS_WORD;
+    g_colour_table[0] = SCORE_COLOUR;
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    __builtin_memset(g_nation_text, 0, 4 * sizeof g_nation_text[0]);
+    for (entry = 0; entry < 4; entry++) {
+        g_nation_adjective[entry] = (i16)(SCORE_ADJECTIVES + entry);
+        __builtin_memcpy(g_nation_text[entry].leader, "Leader", 6);
+        g_nation_text[entry].leader[6] = (char)('0' + entry);
+        g_nations[entry].flags = score_given.power_flags[entry];
+    }
+    for (entry = 0; entry < UNIT_KINDS; entry++) {
+        g_unit_types[entry].icon = (unsigned char)(SCORE_UNIT_PICTURES + entry);
+        g_unit_type_class[entry] = score_unit_jobs[entry];
+    }
+    g_game.player_nation = nation;
+    g_game.game_flags = drawn.numbers[1];
+    g_game.difficulty = (unsigned char)low_byte(drawn.numbers[2]);
+    g_game.season = high_byte(drawn.numbers[2]);
+    g_game.year = drawn.numbers[3];
+    g_game.rebel_sentiment = drawn.numbers[4];
+    g_game.mother_country_idx = drawn.numbers[5];
+    g_game.year_hi = score_given.declaration[0];
+    g_game.year_lo = score_given.declaration[1];
+    __builtin_memcpy(record->father_bits, score_given.father_bits, FATHER_NOTE_BYTES);
+    record->gold = score_given.gold;
+    record->villages_burned = score_given.villages_burned;
+    record->bells = score_given.bells;
+    g_game.colony_count = score_given.colony_count;
+    for (entry = 0; entry < SCORE_COLONIES; entry++) {
+        __builtin_memset(&g_colonies[entry], 0, sizeof g_colonies[entry]);
+        g_colonies[entry].nation = score_given.colonies[entry].nation;
+        g_colonies[entry].pop = score_given.colonies[entry].pop;
+        __builtin_memcpy(g_colonies[entry].spec, score_given.colonies[entry].spec, SCORE_PEOPLE);
+    }
+    g_game.unit_count = score_given.unit_count;
+    for (entry = 0; entry < SCORE_UNITS; entry++) {
+        __builtin_memset(&g_units[entry], 0, sizeof g_units[entry]);
+        g_units[entry].flags = score_given.units[entry].flags;
+        g_units[entry].type = score_given.units[entry].type;
+        g_units[entry].spec = score_given.units[entry].spec;
+    }
+    g_report_rect = &((ColChild *)drawn_window)->rect;
+    g_layout_x = 0;
+    g_layout_y = 0;
+    drawn_result = (i16)ReportWin_Score((ReportWin *)drawn_window, score_given.draw);
+    second_drawn_result = (i16)g_layout_y;
+}
+static void run_ReportWin_Score_cases(void) { run_drawn_cases(draw_ReportWin_Score); }
+
 /* ColonyWin_LoadColony, given a window object of nought bytes as large as the screens'.
  * The trade routes' panel is told from the popups' tile by its left edge, ROUTE_PANEL_LEFT
  * against BACKGROUND_TILE_LEFT.
@@ -13064,6 +13182,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_EconReport3", run_ReportWin_EconReport3_cases },
     { "ReportWin_TradeRoute1", run_ReportWin_TradeRoute1_cases },
     { "ReportWin_ReportsContinental", run_ReportWin_ReportsContinental_cases },
+    { "ReportWin_Score", run_ReportWin_Score_cases },
     { "ReportWin_TradeRoute2", run_ReportWin_TradeRoute2_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },

@@ -179,6 +179,7 @@ pub mod route;
 pub mod row_wipe;
 pub mod saved_game;
 pub mod saved_game_loading;
+pub mod score_report;
 pub mod screen_area;
 pub mod screen_labels;
 pub mod screen_titles;
