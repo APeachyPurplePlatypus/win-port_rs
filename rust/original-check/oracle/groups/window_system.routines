@@ -431,6 +431,8 @@ rect_height_1068_d7bb
 woodcut
 ShowFloor
 build_check
+bloop
+buffer_put
 KingHowdy
 draw_palette_chart
 map_draw_marker

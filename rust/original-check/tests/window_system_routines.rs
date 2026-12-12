@@ -112,6 +112,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
+use colonization_rules::map_making::bloop;
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -17881,6 +17882,63 @@ fn show_ship_matches_the_original() {
         ported_results.extend(case.ported_answer());
     }
     assert_matches_original("show_ship", &oracle_input, &ported_results);
+}
+
+/// Matches the runner of bloop in `oracle/groups/window_system.c`.
+const SITES_BYTES: usize = 4176;
+const SITES_PATTERN_SALT: usize = 91;
+
+/// A game whose sites plane holds the pattern's bytes, on a map of `map_size`, and whose
+/// opening's pages are not due.
+fn game_with_patterned_sites(map_size: MapSize, is_opening_sent_away: bool) -> Game {
+    let mut game = Game::blank();
+    game.is_opening_dismissed = is_opening_sent_away;
+    game.map.sites = (0..SITES_BYTES)
+        .map(|position| pattern_byte(position, SITES_PATTERN_SALT))
+        .collect();
+    game.map_size = map_size;
+    game
+}
+
+fn sites_and_calls(game: &Game, system: &NotingSystem) -> Vec<u8> {
+    let mut answer = game.map.sites.clone();
+    extend_with_calls(&mut answer, system);
+    answer
+}
+
+/// Squares off the map on each side, at its first and last column and row and just inside
+/// them, and in the middle, on a map as large as the plane and a smaller one; the opening
+/// sent away by the player or not.
+#[test]
+fn bloop_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for map_size in MAP_SIZES {
+        let (width, height) = (map_size.width, map_size.height);
+        for x in [-1, 0, 1, 2, 20, width - 2, width - 1, width] {
+            for y in [-1, 0, 1, 2, 14, height - 2, height - 1, height] {
+                let is_sent_away = (x + y) % 3 == 0;
+                for number in [width, height, x, y, i16::from(is_sent_away)] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                let mut game = game_with_patterned_sites(map_size, is_sent_away);
+                let mut system = noting_system(0);
+                bloop(&mut game, &mut system, &Controls::default(), x, y);
+                ported_results.extend(sites_and_calls(&game, &system));
+            }
+        }
+    }
+    assert_matches_original("bloop", &oracle_input, &ported_results);
 }
 
 /// Up to twelve checks in a row from the first page, with the clock moving on by more and

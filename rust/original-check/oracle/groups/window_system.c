@@ -10977,6 +10977,57 @@ static void run_show_ship_cases(void)
     finish_the_opening_runner();
 }
 
+/* bloop
+ * On a sites plane of the pattern's bytes, the opening's pages not due, so that build_check
+ * only lets the system handle its events, and closes the opening's window where it is asked
+ * to and the player has sent the opening away.
+ * case:   the map's width and height, the column and the row, whether the player has sent
+ *         the opening away (16-bit each)
+ * answer: the sites plane's bytes, how many calls were made on the system (one byte) and
+ *         the calls */
+#define SITES_BYTES 4176
+#define SITES_HANDLE 9
+#define SITES_PATTERN_SALT 91
+
+extern void bloop(int x, int y);
+
+static unsigned char sites_plane[SITES_BYTES];
+
+static void set_up_the_sites_plane(i16 width, i16 height, i16 sent_away)
+{
+    fill_with_pattern(sites_plane, sizeof sites_plane, SITES_PATTERN_SALT);
+    memory_by_handle[SITES_HANDLE] = sites_plane;
+    g_plane3_handle = SITES_HANDLE;
+    g_map_size.w = width;
+    g_map_size.h = height;
+    g_tick_done = 0;
+    g_tick_index = 0;
+    g_tick_last = 0;
+    g_opening_dismissed = sent_away;
+    ticks_to_report = 0;
+    __builtin_memset(&given, 0, sizeof given);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+}
+
+static void write_the_sites_plane_and_the_calls(void)
+{
+    write_exactly(sites_plane, sizeof sites_plane);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+static void run_bloop_cases(void)
+{
+    i16 bloop_given[5];
+
+    while (read_exactly(bloop_given, sizeof bloop_given)) {
+        set_up_the_sites_plane(bloop_given[0], bloop_given[1], bloop_given[4]);
+        bloop(bloop_given[2], bloop_given[3]);
+        write_the_sites_plane_and_the_calls();
+    }
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -13660,6 +13711,7 @@ const struct oracle_runner window_system_runners[] = {
     { "declaration_of_independence", run_declaration_of_independence_cases },
     { "show_ship", run_show_ship_cases },
     { "build_check", run_build_check_cases },
+    { "bloop", run_bloop_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },
