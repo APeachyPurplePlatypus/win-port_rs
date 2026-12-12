@@ -380,6 +380,16 @@ Popup_set_width
 Popup_set_height
 Popup_exec
 Popup_start
+popup_run_default
+popup_setup_plain_1008_ce18
+popup_setup_plain_1048_e387
+text_dialog_plain_1008_db4e
+text_dialog_plain_1010_ef3c
+text_dialog_plain_1018_b4bd
+text_dialog_plain_1020_ad27
+text_dialog_plain_1028_e509
+text_dialog_plain_1030_ef1a
+text_dialog_plain_1048_e7f3
 popup_run_thunk_1008_cd83
 popup_run_thunk_1010_e4b1
 popup_run_thunk_1018_b44f

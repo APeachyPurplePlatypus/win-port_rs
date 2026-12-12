@@ -376,3 +376,15 @@ pub fn popup_run_thunk_1048_de13(
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
+
+/// The original's `popup_run_default`: runs a popup and gives its answer, with nowhere to copy
+/// what was typed into it.
+pub fn popup_run_default(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}
