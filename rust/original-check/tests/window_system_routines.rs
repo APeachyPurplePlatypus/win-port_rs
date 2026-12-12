@@ -258,7 +258,10 @@ use colonization_rules::sheet_pictures::init_sprites;
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::stack_counts::{num_cargo_vessels, reset_colony_units, reset_europe_units};
-use colonization_rules::stack_placing::{put_down_unit, Square};
+use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_stack_by_class};
+use colonization_rules::stack_placing::{
+    make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
+};
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
     SUPER_WIN_LEFT_MOUSE_DOWN, SUPER_WIN_RIGHT_MOUSE_DOWN,
@@ -299,7 +302,7 @@ use colonization_rules::unit::{
 };
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
-use colonization_rules::unit_type::HOLDS_OFFSET;
+use colonization_rules::unit_type::{HOLDS_OFFSET, SIZE_OFFSET};
 use colonization_rules::vlist::VList;
 use colonization_rules::water_pictures::init_water_sprites;
 use colonization_rules::window_caption::*;
@@ -28224,6 +28227,7 @@ struct StackedUnit {
     kind: u8,
     holds: u8,
     job: i8,
+    size: u8,
     condition: u8,
     below: i16,
 }
@@ -28239,7 +28243,13 @@ impl StackSearch {
         bytes.extend([self.colony_square.0, self.colony_square.1]);
         bytes.extend(numbers_bytes(&[self.colony_picked, self.europe_picked]));
         for unit in &self.units {
-            bytes.extend([unit.kind, unit.holds, unit.job as u8, unit.condition]);
+            bytes.extend([
+                unit.kind,
+                unit.holds,
+                unit.job as u8,
+                unit.size,
+                unit.condition,
+            ]);
             bytes.extend(unit.below.to_le_bytes());
         }
         bytes
@@ -28270,6 +28280,7 @@ impl StackSearch {
             unit.as_mut()[CONDITION_FLAGS_OFFSET] = stacked.condition;
             game.unit_types[usize::from(stacked.kind)].as_mut()[HOLDS_OFFSET] = stacked.holds;
             game.unit_type_jobs[usize::from(stacked.kind)].0[0] = stacked.job as u8;
+            game.unit_types[usize::from(stacked.kind)].as_mut()[SIZE_OFFSET] = stacked.size;
         }
         game.colony_square_colonists = STACK_COUNT_BEFORE;
         game.colony_square_units = STACK_COUNT_BEFORE;
@@ -28286,9 +28297,12 @@ const EUROPE_SQUARE_OFFSET: i16 = 0x14;
 /// The powers made current: the four European powers, and numbers whose square in Europe is
 /// on the map or one of its borders.
 const STACKED_NATIONS: [i16; 7] = [0, 1, 3, 19, 20, 21, 25];
-/// Unit kinds stacked: a colonist, artillery, the last kind on land, the first and last
-/// ships, and kinds after them.
-const STACKED_KINDS: [u8; 8] = [0, 11, 12, 13, 15, 18, 19, 23];
+/// Unit kinds stacked: a colonist, a treasure train, artillery, the last kind on land, the
+/// first and last ships, and kinds after them.
+const STACKED_KINDS: [u8; 9] = [0, 10, 11, 12, 13, 15, 18, 19, 23];
+/// Sizes of the kinds stacked: none, the smallest and largest a stack is ordered by, one
+/// between, and one past them.
+const STACKED_SIZES: [u8; 5] = [0, 1, 3, 6, 7];
 const STACKED_HOLDS: [u8; 4] = [0, 0, 2, 6];
 /// Jobs of the kinds stacked: none, so not a colonist, and two jobs.
 const STACKED_JOBS: [i8; 3] = [-1, 0, 3];
@@ -28320,6 +28334,7 @@ fn random_stack_search(
         kind: dice.pick(&STACKED_KINDS),
         holds: dice.pick(&STACKED_HOLDS),
         job: dice.pick(&STACKED_JOBS),
+        size: dice.pick(&STACKED_SIZES),
         condition: dice.pick(&STACKED_CONDITIONS),
         below: random_record_after(dice, index),
     });
@@ -28337,6 +28352,9 @@ fn random_stack_search(
 /// every square holds, and the scenery seed.
 #[derive(Clone)]
 struct PutDown {
+    /// Whether the unit is made by the routine, its owner byte put in the record after the
+    /// one it takes.
+    is_made: bool,
     owner: u8,
     terrain: u8,
     scenery_seed: i16,
@@ -28348,8 +28366,21 @@ struct PutDown {
 const PUT_DOWN_RECORDS: usize = 6;
 const PUT_ON_THE_COLONY_SQUARE: i16 = 0;
 const PLANE_CHANGES_END: i16 = -1;
+const CARGO_COUNT_BEFORE_MADE: u8 = 2;
 /// Units put down: some of the stack, and one past it.
 const PUT_DOWN_UNITS: [i16; 4] = [0, 1, 3, 5];
+/// Units whose stacks are moved or reordered: each of the stack's, and one past it, linked
+/// to none; and for a reorder, none.
+const UNITS_MOVED: [i16; 5] = [0, 1, 2, 3, 5];
+const UNITS_SORTED: [i16; 6] = [-1, 0, 1, 2, 3, 5];
+/// The column and row a unit taken off the map is left on, as bytes.
+const OFF_THE_MAP: u8 = 0xff;
+/// Pictures given to a unit made for the moment, which are kinds to `make_fake_unit_2`:
+/// nought, low bytes of either sign, and one with a high byte.
+const PICTURES_OR_KINDS_MADE: [i16; 6] = [0, 1, 3, 0x41, 0x1ff, -1];
+/// Counts of units a unit is added after: none, within the records set, and the next
+/// record but one.
+const UNIT_COUNTS_ADDED_TO: [i16; 4] = [0, 1, 2, 4];
 /// Owner bytes of the unit put down: European powers, tribes, and a tribe in the high bits.
 const PUT_DOWN_OWNERS: [u8; 5] = [0x00, 0x03, 0x04, 0x0b, 0xf5];
 /// Terrain bytes: land, the arctic, the ocean, a sea lane, and land with the high bits set.
@@ -28365,9 +28396,23 @@ impl PutDown {
         bytes
     }
 
-    fn set_up(&self, game: &mut Game, unit_index: i16) {
+    fn set_up(&self, game: &mut Game, unit_given: i16) {
+        for unit in &mut game.units.records[SEARCHED_RECORDS..PUT_DOWN_RECORDS] {
+            unit.set_unit_above(NO_FRAME);
+            unit.set_unit_below(NO_FRAME);
+        }
         game.map.terrain = vec![self.terrain; SEARCH_PLANE_BYTES];
-        game.units.records[unit_index as usize].as_mut()[OWNER_AND_FLAGS_OFFSET] = self.owner;
+        let owned_unit = match self.is_made {
+            true => {
+                let record_taken = game.header.unit_count() as usize;
+                game.units.records[record_taken].set_cargo_count(CARGO_COUNT_BEFORE_MADE);
+                Some(record_taken + 1)
+            }
+            false => usize::try_from(unit_given).ok(),
+        };
+        if let Some(owned_unit) = owned_unit {
+            game.units.records[owned_unit].as_mut()[OWNER_AND_FLAGS_OFFSET] = self.owner;
+        }
         game.scenery_seed = self.scenery_seed;
     }
 
@@ -28376,6 +28421,7 @@ impl PutDown {
             .iter()
             .flat_map(|unit| unit.0)
             .collect();
+        bytes.extend(game.unit_types[usize::from(UnitKind::TEMPORARY.0)].0);
         bytes.extend(plane_changes(&game.map.features, square.features));
         bytes.extend(plane_changes(&game.map.continents, square.continent));
         bytes
@@ -28394,9 +28440,34 @@ fn plane_changes(plane: &[u8], given: u8) -> Vec<u8> {
     bytes
 }
 
+/// Left out of the cases that move whole stacks: squares with a column or row the bytes
+/// of which are those a unit taken off the map is left on. Records are placed on such a
+/// square only beside a square searched that has one, and a unit put down where it was
+/// taken off can find itself on top and be put under itself, after which the original walks
+/// the stack forever.
+fn touches_where_units_off_the_map_stand((x, y): (i16, i16)) -> bool {
+    x as u8 == OFF_THE_MAP || y as u8 == OFF_THE_MAP
+}
+
+/// Links the records into stacks that each record's links agree on, each record under the
+/// one before it or starting a stack of its own: a unit is taken off its stack by the links
+/// it holds, and links that disagree could join a stack into a loop.
+fn join_into_stacks(dice: &mut Dice, square: &mut SquareSearch, stack: &mut StackSearch) {
+    for index in 0..SEARCHED_RECORDS {
+        square.records[index].under = NO_FRAME;
+        stack.units[index].below = NO_FRAME;
+    }
+    for index in 1..SEARCHED_RECORDS {
+        if dice.roll(2) == 0 {
+            square.records[index].under = (index - 1) as i16;
+            stack.units[index - 1].below = index as i16;
+        }
+    }
+}
+
 /// A unit's case, half the time with the scenery seed that puts rumours of a lost city on
 /// the square it is put down on.
-fn random_put_down(dice: &mut Dice, (x, y): (i16, i16)) -> PutDown {
+fn random_put_down(dice: &mut Dice, (x, y): (i16, i16), is_made: bool) -> PutDown {
     let scenery_seed = match dice.roll(2) {
         0 => {
             let place_in_block = ((x & 3) << 2) + (y & 3);
@@ -28406,6 +28477,7 @@ fn random_put_down(dice: &mut Dice, (x, y): (i16, i16)) -> PutDown {
         _ => dice.pick(&[0, 5, 0x1234]),
     };
     PutDown {
+        is_made,
         owner: dice.pick(&PUT_DOWN_OWNERS),
         terrain: dice.pick(&PUT_DOWN_TERRAINS),
         scenery_seed,
@@ -28615,6 +28687,14 @@ enum Asking {
     /// A unit given as the letters a box takes put down on the current colony's square for
     /// flags of 0, the current power's in Europe otherwise, which may run a popup once.
     PuttingDown,
+    /// The same, with a unit added after the game's units, whose picture or kind is given
+    /// as the letters a box takes.
+    MakingUnit,
+    /// The same, with a whole stack moved or reordered, its squares never the one a unit
+    /// taken off the map stands on.
+    MovingStack,
+    /// The same, the unit given possibly none.
+    SortingStack,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -28718,13 +28798,19 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
         Asking::InStack => dice.pick(&STACK_NUMBERS),
         Asking::PuttingDown => dice.pick(&PUT_DOWN_UNITS),
+        Asking::MakingUnit => dice.pick(&PICTURES_OR_KINDS_MADE),
+        Asking::MovingStack => dice.pick(&UNITS_MOVED),
+        Asking::SortingStack => dice.pick(&UNITS_SORTED),
     };
     let kind = loop {
         let kind = match asking {
             Asking::Once => dice.pick(&GIVEN_KINDS),
             Asking::OnceFramed => dice.pick(&FRAMES_GIVEN),
             Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
-            Asking::PuttingDown => dice.roll(2) as i16,
+            Asking::PuttingDown
+            | Asking::MakingUnit
+            | Asking::MovingStack
+            | Asking::SortingStack => dice.roll(2) as i16,
             _ => 0,
         };
         if text == TEXT_OF_A_LIST || kind & HAS_LIST_FLAG == 0 {
@@ -28757,13 +28843,23 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             let (square, stack, _) = random_stack_search(dice, is_on_the_colony_square);
             (Some(square), Some(stack), None)
         }
-        Asking::PuttingDown => {
+        Asking::PuttingDown | Asking::MakingUnit | Asking::MovingStack | Asking::SortingStack => {
             let is_on_the_colony_square = kind == PUT_ON_THE_COLONY_SQUARE;
-            let (square, stack, place) = random_stack_search(dice, is_on_the_colony_square);
+            let is_moving = matches!(asking, Asking::MovingStack | Asking::SortingStack);
+            let (mut square, mut stack, place) = loop {
+                let searched = random_stack_search(dice, is_on_the_colony_square);
+                if !is_moving || !touches_where_units_off_the_map_stand(searched.2) {
+                    break searched;
+                }
+            };
+            join_into_stacks(dice, &mut square, &mut stack);
+            if asking == Asking::MakingUnit {
+                square.record_count = dice.pick(&UNIT_COUNTS_ADDED_TO);
+            }
             (
                 Some(square),
                 Some(stack),
-                Some(random_put_down(dice, place)),
+                Some(random_put_down(dice, place, asking == Asking::MakingUnit)),
             )
         }
         _ => (None, None, None),
@@ -29387,28 +29483,122 @@ fn stack_searches_match_the_original() {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the square the case's flags put a unit on.
+fn square_put_down_on(game: &Game, kind: i16) -> Square {
+    if kind == PUT_ON_THE_COLONY_SQUARE {
+        let colony = &game.colonies[game.current.colony_record];
+        return Square {
+            x: i16::from(colony.x()),
+            y: i16::from(colony.y()),
+        };
+    }
+    let place = game.current.nation.wrapping_sub(EUROPE_SQUARE_OFFSET);
+    Square { x: place, y: place }
+}
+
+/// Matches `oracle/groups/window_system.c`: the owner a unit made for the moment is given,
+/// the owner byte put in the record after the one it takes.
+fn owner_given(game: &Game) -> i16 {
+    let record_after = game.header.unit_count() as usize + 1;
+    i16::from(game.units.records[record_after].0[OWNER_AND_FLAGS_OFFSET])
+}
+
 #[test]
-fn put_down_unit_matches_the_original() {
+fn units_put_down_match_the_original() {
+    let placings: [(&str, AskingRoutine); 2] = [
+        (
+            "put_down_unit",
+            |game, system, controls, report, text, kind, fonts| {
+                let square = square_put_down_on(game, kind);
+                put_down_unit(game, system, controls, report, text.chosen, square, fonts);
+                0
+            },
+        ),
+        (
+            "relocate_unit",
+            |game, system, controls, report, text, kind, fonts| {
+                let square = square_put_down_on(game, kind);
+                relocate_unit(game, system, controls, report, text.chosen, square, fonts);
+                0
+            },
+        ),
+    ];
+    for (seed, (routine, placing)) in (0x5c20..).zip(placings) {
+        assert_popups_asked_as_the_original(routine, placing, Asking::PuttingDown, 400, seed);
+    }
+}
+
+#[test]
+fn stacks_moved_match_the_original() {
     assert_popups_asked_as_the_original(
-        "put_down_unit",
+        "relocate_stacked_units",
         |game, system, controls, report, text, kind, fonts| {
-            let square = match kind {
-                PUT_ON_THE_COLONY_SQUARE => Square {
-                    x: i16::from(game.colonies[0].x()),
-                    y: i16::from(game.colonies[0].y()),
-                },
-                _ => {
-                    let place = game.current.nation.wrapping_sub(EUROPE_SQUARE_OFFSET);
-                    Square { x: place, y: place }
-                }
-            };
-            put_down_unit(game, system, controls, report, text.chosen, square, fonts);
+            let square = square_put_down_on(game, kind);
+            relocate_stacked_units(game, system, controls, report, text.chosen, square, fonts);
             0
         },
-        Asking::PuttingDown,
+        Asking::MovingStack,
         400,
-        0x5c20,
+        0x5c40,
     );
+    assert_popups_asked_as_the_original(
+        "move_to_top",
+        |game, system, controls, report, text, _, fonts| {
+            move_to_top(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::MovingStack,
+        400,
+        0x5c41,
+    );
+    assert_popups_asked_as_the_original(
+        "sort_stack_by_class",
+        |game, system, controls, report, text, _, fonts| {
+            sort_stack_by_class(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::SortingStack,
+        400,
+        0x5c42,
+    );
+}
+
+#[test]
+fn units_made_for_the_moment_match_the_original() {
+    let makings: [(&str, AskingRoutine); 2] = [
+        (
+            "make_fake_unit",
+            |game, system, controls, report, text, kind, fonts| {
+                let square = square_put_down_on(game, kind);
+                let owner = owner_given(game);
+                let strength = game.scenery_seed;
+                let picture = text.chosen;
+                make_fake_unit(
+                    game, system, controls, report, picture, square, owner, strength, fonts,
+                )
+            },
+        ),
+        (
+            "make_fake_unit_2",
+            |game, system, controls, report, text, kind, fonts| {
+                let square = square_put_down_on(game, kind);
+                let owner = owner_given(game);
+                make_fake_unit_2(
+                    game,
+                    system,
+                    controls,
+                    report,
+                    text.chosen,
+                    square,
+                    owner,
+                    fonts,
+                )
+            },
+        ),
+    ];
+    for (seed, (routine, making)) in (0x5c30..).zip(makings) {
+        assert_popups_asked_as_the_original(routine, making, Asking::MakingUnit, 400, seed);
+    }
 }
 
 #[test]

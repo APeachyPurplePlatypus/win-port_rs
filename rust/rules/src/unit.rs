@@ -133,6 +133,10 @@ impl Unit {
         self.0[HOME_OFFSET] as i8
     }
 
+    pub fn set_home(&mut self, home: i8) {
+        self.0[HOME_OFFSET] = home as u8;
+    }
+
     pub fn kind(&self) -> UnitKind {
         UnitKind(self.0[KIND_OFFSET])
     }

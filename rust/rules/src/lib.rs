@@ -212,6 +212,7 @@ pub mod sprite_drag;
 pub mod sprite_sheet;
 pub mod stack;
 pub mod stack_counts;
+pub mod stack_order;
 pub mod stack_placing;
 pub mod strategy;
 pub mod string_lists;

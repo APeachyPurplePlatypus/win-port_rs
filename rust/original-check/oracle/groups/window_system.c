@@ -15293,10 +15293,10 @@ static void run_top_unit_in_square_cases(void) { run_popup_ask_cases(search_for_
  * The square's case goes on with the stack's own case:
  * case:   the current European power (16-bit); the current colony's column and row (one
  *         byte each); the unit picked on the colony's square and in Europe (16-bit each);
- *         for each of SEARCHED_RECORDS units, its kind, the holds and the job of that kind
+ *         for each of SEARCHED_RECORDS units, its kind, the holds, job and size of that kind
  *         and its condition flags (one byte each) and the record under it (16-bit). The current
- *         colony is the first colony record, and the kinds are given their holds and jobs
- *         in order.
+ *         colony is the first colony record, and the kinds are given their holds, jobs and
+ *         sizes in order.
  * answer: before popup_ask's answer, the colony square's colonists, units, units that
  *         cannot carry cargo, first unit and unit picked, and the land units in Europe and
  *         the one picked (16-bit each), the counts other than those picked starting at
@@ -15318,6 +15318,7 @@ struct stacked_unit {
     unsigned char kind;
     unsigned char holds;
     signed char job;
+    unsigned char size;
     unsigned char condition;
     i16 below;
 } __attribute__((packed));
@@ -15353,6 +15354,7 @@ static void set_up_the_stack(void)
         g_units[record].flags2 = stack.units[record].condition;
         g_unit_types[stack.units[record].kind].holds = stack.units[record].holds;
         g_unit_type_class[stack.units[record].kind] = stack.units[record].job;
+        g_unit_types[stack.units[record].kind].size = stack.units[record].size;
     }
     g_colonies[0].x = stack.colony_x;
     g_colonies[0].y = stack.colony_y;
@@ -15424,18 +15426,29 @@ STACK_RUNNER(num_cargo_vessels, count_cargo_vessels)
 STACK_RUNNER(reset_colony_units, count_colony_units)
 STACK_RUNNER(reset_europe_units, count_europe_units)
 
-/* put_down_unit
+/* put_down_unit, relocate_unit, make_fake_unit, make_fake_unit_2, relocate_stacked_units,
+ * move_to_top and sort_stack_by_class
  * Run as the stack's runners run, the unit put down given as the case's letters and the
  * square it is put down on as its flags: the current colony's square for 0, the current
- * power's in Europe otherwise. The stack's case goes on with the unit's own case:
+ * power's in Europe otherwise. The owner byte is the unit's, where there is one. make_fake_unit is given the
+ * letters as its picture, the owner byte as its owner and the scenery seed as its
+ * strength; make_fake_unit_2 the letters as its kind and the owner byte as its owner. For
+ * those two the owner byte is put in the record after the one the unit made takes, and
+ * the record it takes holds CARGO_COUNT_BEFORE_MADE. The stack's case goes on with the
+ * unit's own case:
  * case:   the unit's owner byte and the terrain byte every square of the map holds (one
  *         byte each); the scenery seed (16-bit).
- * answer: after the stack's counts, the first PUT_DOWN_RECORDS units' records, then for
+ * answer: after the stack's counts, the first PUT_DOWN_RECORDS units' records and the
+ *         record of the kind kept for the moment, then for
  *         the feature plane and the continent plane each byte that no longer holds what
  *         every square was given, as its place and the byte (16-bit and one byte), ended by
- *         a place of -1. */
+ *         a place of -1.
+ * The records after the stack's are linked to no unit. */
 #define PUT_DOWN_RECORDS 6
 #define PLANE_CHANGES_END -1
+#define TEMPORARY_UNIT_KIND 23
+#define NO_UNIT_LINKED -1
+#define CARGO_COUNT_BEFORE_MADE 2
 
 #define PUT_ON_THE_COLONY_SQUARE 0
 #define EUROPE_SQUARE_OFFSET 0x14
@@ -15459,37 +15472,71 @@ static void write_the_plane_changes(const unsigned char *plane, unsigned char gi
     write_i16(PLANE_CHANGES_END);
 }
 
-static int put_down_asked(void *name, int number, void *typed, int kind)
+#define PUT_DOWN_RUNNER(routine, is_made, call)                                            \
+    static int routine##_asked(void *name, int number, void *typed, int kind)              \
+    {                                                                                      \
+        struct put_down_case put;                                                          \
+        int x;                                                                             \
+        int y;                                                                             \
+        int answer;                                                                        \
+                                                                                           \
+        (void)name;                                                                        \
+        (void)typed;                                                                       \
+        set_up_the_square_put_down(&put, is_made, number, kind, &x, &y);                   \
+        answer = (call);                                                                   \
+        write_what_was_put_down();                                                         \
+        return answer;                                                                     \
+    }                                                                                      \
+    static void run_##routine##_cases(void) { run_popup_ask_cases(routine##_asked); }
+
+static void set_up_the_square_put_down(struct put_down_case *given, int is_made, int number,
+                                       int kind, int *x, int *y)
 {
     struct put_down_case put;
-    int x;
-    int y;
+    int record;
 
-    (void)name;
-    (void)typed;
     set_up_the_stack();
     if (!read_exactly(&put, sizeof put))
         exit(1);
+    *given = put;
     __builtin_memset(&g_units[SEARCHED_RECORDS], 0,
                      (PUT_DOWN_RECORDS - SEARCHED_RECORDS) * sizeof g_units[0]);
-    __builtin_memset(search_planes[0], put.terrain, SEARCH_PLANE_BYTES);
-    g_units[number].flags = put.owner;
-    g_scenery_seed = put.scenery_seed;
-    x = g_cur_nation - EUROPE_SQUARE_OFFSET;
-    y = x;
-    if (kind == PUT_ON_THE_COLONY_SQUARE) {
-        x = g_cur_colony_rec->x;
-        y = g_cur_colony_rec->y;
+    for (record = SEARCHED_RECORDS; record < PUT_DOWN_RECORDS; record++) {
+        g_units[record].link = NO_UNIT_LINKED;
+        g_units[record].link2 = NO_UNIT_LINKED;
     }
-    put_down_unit(number, x, y);
-    write_the_stack_counts();
-    write_exactly(g_units, PUT_DOWN_RECORDS * sizeof g_units[0]);
-    write_the_plane_changes(search_planes[SEARCH_FEATURE_PLANE], search_given.features);
-    write_the_plane_changes(search_planes[SEARCH_CONTINENT_PLANE], search_given.continent);
-    return 0;
+    __builtin_memset(search_planes[0], put.terrain, SEARCH_PLANE_BYTES);
+    if (is_made) {
+        g_units[g_game.unit_count].cargo_count = CARGO_COUNT_BEFORE_MADE;
+        g_units[g_game.unit_count + 1].flags = put.owner;
+    } else if (number >= 0) {
+        g_units[number].flags = put.owner;
+    }
+    g_scenery_seed = put.scenery_seed;
+    *x = g_cur_nation - EUROPE_SQUARE_OFFSET;
+    *y = *x;
+    if (kind == PUT_ON_THE_COLONY_SQUARE) {
+        *x = g_cur_colony_rec->x;
+        *y = g_cur_colony_rec->y;
+    }
 }
 
-static void run_put_down_unit_cases(void) { run_popup_ask_cases(put_down_asked); }
+static void write_what_was_put_down(void)
+{
+    write_the_stack_counts();
+    write_exactly(g_units, PUT_DOWN_RECORDS * sizeof g_units[0]);
+    write_exactly(&g_unit_types[TEMPORARY_UNIT_KIND], sizeof g_unit_types[0]);
+    write_the_plane_changes(search_planes[SEARCH_FEATURE_PLANE], search_given.features);
+    write_the_plane_changes(search_planes[SEARCH_CONTINENT_PLANE], search_given.continent);
+}
+
+PUT_DOWN_RUNNER(put_down_unit, 0, (put_down_unit(number, x, y), 0))
+PUT_DOWN_RUNNER(relocate_unit, 0, (relocate_unit(number, x, y), 0))
+PUT_DOWN_RUNNER(make_fake_unit, 1, make_fake_unit(number, x, y, put.owner, put.scenery_seed))
+PUT_DOWN_RUNNER(make_fake_unit_2, 1, make_fake_unit_2(number, x, y, put.owner))
+PUT_DOWN_RUNNER(relocate_stacked_units, 0, (relocate_stacked_units(number, x, y), 0))
+PUT_DOWN_RUNNER(move_to_top, 0, (move_to_top(number), 0))
+PUT_DOWN_RUNNER(sort_stack_by_class, 0, (sort_stack_by_class(number), 0))
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -16384,6 +16431,12 @@ const struct oracle_runner window_system_runners[] = {
     { "reset_colony_units", run_reset_colony_units_cases },
     { "reset_europe_units", run_reset_europe_units_cases },
     { "put_down_unit", run_put_down_unit_cases },
+    { "relocate_unit", run_relocate_unit_cases },
+    { "make_fake_unit", run_make_fake_unit_cases },
+    { "make_fake_unit_2", run_make_fake_unit_2_cases },
+    { "relocate_stacked_units", run_relocate_stacked_units_cases },
+    { "move_to_top", run_move_to_top_cases },
+    { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
     { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
     { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },
