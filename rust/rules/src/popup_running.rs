@@ -292,3 +292,87 @@ fn mark_checked_items(popup: &mut Popup) {
         item = popup.arena.place_at(place + ITEM_NEXT, ROUTINE);
     }
 }
+
+/// The original's `popup_run_thunk_1008_cd83`: runs a popup and gives its answer, with nowhere to
+/// copy what was typed into it.
+pub fn popup_run_thunk_1008_cd83(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}
+
+/// The original's `popup_run_thunk_1010_e4b1`: runs a popup and gives its answer, with nowhere to
+/// copy what was typed into it.
+pub fn popup_run_thunk_1010_e4b1(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}
+
+/// The original's `popup_run_thunk_1018_b44f`: runs a popup and gives its answer, with nowhere to
+/// copy what was typed into it.
+pub fn popup_run_thunk_1018_b44f(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}
+
+/// The original's `popup_run_thunk_1020_a903`: runs a popup and gives its answer, with nowhere to
+/// copy what was typed into it.
+pub fn popup_run_thunk_1020_a903(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}
+
+/// The original's `popup_run_thunk_1028_e46b`: runs a popup and gives its answer, with nowhere to
+/// copy what was typed into it.
+pub fn popup_run_thunk_1028_e46b(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}
+
+/// The original's `popup_run_thunk_1030_ebe7`: runs a popup and gives its answer, with nowhere to
+/// copy what was typed into it.
+pub fn popup_run_thunk_1030_ebe7(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}
+
+/// The original's `popup_run_thunk_1048_de13`: runs a popup and gives its answer, with nowhere to
+/// copy what was typed into it.
+pub fn popup_run_thunk_1048_de13(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    report: &ReportWindowParts,
+) -> i16 {
+    popup_exec(game, host, controls, popup, report, None)
+}

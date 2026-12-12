@@ -379,6 +379,13 @@ Popup_init
 Popup_set_width
 Popup_set_height
 Popup_exec
+popup_run_thunk_1008_cd83
+popup_run_thunk_1010_e4b1
+popup_run_thunk_1018_b44f
+popup_run_thunk_1020_a903
+popup_run_thunk_1028_e46b
+popup_run_thunk_1030_ebe7
+popup_run_thunk_1048_de13
 radio_double_click
 button_click
 map_draw_unit_marks

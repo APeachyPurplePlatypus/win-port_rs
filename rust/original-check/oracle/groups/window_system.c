@@ -13729,7 +13729,9 @@ static void write_exec_item_flags(void)
     }
 }
 
-static void run_Popup_exec_cases(void)
+/* Runs a case's popup with `run`, which copies what was typed into its first box to `text`
+ * where it can. */
+static void run_exec_cases(int (*run)(Popup *popup, char *text))
 {
     i16 drawings;
     i16 first_call;
@@ -13758,7 +13760,7 @@ static void run_Popup_exec_cases(void)
         palette_fills_noted = exec_given.report != TRADE_ROUTES_REPORT;
         unlocks_asked = 0;
         note_from(first_call);
-        answer = Popup_exec(&popup, exec_given.has_text ? text : 0);
+        answer = run(&popup, exec_given.has_text ? text : 0);
         noting_a_stretch = 0;
         palette_fills_noted = 1;
         ticks_step = 0;
@@ -13781,6 +13783,26 @@ static void run_Popup_exec_cases(void)
     do_task_listener = 0;
     stop_drawing_popups();
 }
+
+static void run_Popup_exec_cases(void) { run_exec_cases(Popup_exec); }
+
+/* popup_run_thunk_*
+ * case and answer: as for Popup_exec, with no text given. */
+#define POPUP_RUN_THUNK_RUNNER(routine)                                                         \
+    extern int routine(void *popup);                                                           \
+    static int run_##routine(Popup *popup, char *unused_text)                                  \
+    {                                                                                          \
+        (void)unused_text;                                                                     \
+        return routine(popup);                                                                 \
+    }                                                                                          \
+    static void run_##routine##_cases(void) { run_exec_cases(run_##routine); }
+POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1008_cd83)
+POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1010_e4b1)
+POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1018_b44f)
+POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1020_a903)
+POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1028_e46b)
+POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1030_ebe7)
+POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1048_de13)
 
 /* MainWin_ResetWindows
  * The main window object handed over is main_window_to_reset, its windows where the 1995
@@ -15424,6 +15446,13 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_init", run_Popup_init_cases },
     { "Popup_dtor", run_Popup_dtor_cases },
     { "Popup_exec", run_Popup_exec_cases },
+    { "popup_run_thunk_1008_cd83", run_popup_run_thunk_1008_cd83_cases },
+    { "popup_run_thunk_1010_e4b1", run_popup_run_thunk_1010_e4b1_cases },
+    { "popup_run_thunk_1018_b44f", run_popup_run_thunk_1018_b44f_cases },
+    { "popup_run_thunk_1020_a903", run_popup_run_thunk_1020_a903_cases },
+    { "popup_run_thunk_1028_e46b", run_popup_run_thunk_1028_e46b_cases },
+    { "popup_run_thunk_1030_ebe7", run_popup_run_thunk_1030_ebe7_cases },
+    { "popup_run_thunk_1048_de13", run_popup_run_thunk_1048_de13_cases },
     { "init_water_sprites", run_init_water_sprites_cases },
     { "init_cloak_sprites", run_init_cloak_sprites_cases },
     { "init_sprites", run_init_sprites_cases },
