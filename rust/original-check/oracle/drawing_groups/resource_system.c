@@ -188,7 +188,7 @@ __attribute__((weak)) unsigned long GlobalSize(unsigned found)
 
 /* Memory the system lends: a few blocks, each found by its handle, its number plus one. */
 #define BLOCK_COUNT 8
-#define BLOCK_BYTES 1024
+#define BLOCK_BYTES 0x6000
 static unsigned char blocks[BLOCK_COUNT][BLOCK_BYTES];
 static int block_lent[BLOCK_COUNT];
 static unsigned blocks_freed;
