@@ -192,6 +192,7 @@ use colonization_rules::prefs_file::{
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::record::write_i16;
+use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
@@ -18046,6 +18047,7 @@ const OCEAN_BYTE: u8 = 25;
 const HIGH_GROUND_BIT: u8 = 0x20;
 const RIVER_BIT: u8 = 0x40;
 const MOUNTAINS_BIT: u8 = 0x80;
+const FIRST_OPEN_LAND: u8 = 2;
 
 /// A map of a land in an ocean, or of land to its edges, its kinds of land, hills,
 /// mountains and rivers drawn from the pattern; the bytes past the map hold the pattern itself.
@@ -18256,6 +18258,121 @@ fn map_analysis_matches_the_original() {
         }
     }
     assert_matches_original("map_analysis", &oracle_input, &ported_results);
+}
+
+/// Islands of one square at every other column of every other row, more than the site
+/// plane's bytes can number, in an ocean.
+fn scattered_islands(map_size: MapSize) -> Vec<u8> {
+    let mut terrain = land_in_an_ocean(map_size, true);
+    let width = map_size.width as usize;
+    for (position, terrain_byte) in terrain.iter_mut().enumerate() {
+        let (x, y) = (position % width, position / width);
+        if x % 2 == 1 || y % 2 == 1 {
+            *terrain_byte = OCEAN_BYTE;
+        }
+    }
+    terrain
+}
+
+/// A map of land where `is_land` says, and ocean elsewhere.
+fn map_drawn_by(map_size: MapSize, is_land: impl Fn(usize, usize) -> bool) -> Vec<u8> {
+    let width = map_size.width as usize;
+    (0..SITES_BYTES)
+        .map(|position| {
+            let (x, y) = (position % width, position / width);
+            if is_land(x, y) {
+                FIRST_OPEN_LAND
+            } else {
+                OCEAN_BYTE
+            }
+        })
+        .collect()
+}
+
+/// Two arms of a U, whose regions are the first two numbered and join three rows on, and
+/// thirteen islands beside them numbered from 3 to 15: the second number is left free.
+fn joined_arms_beside_islands(x: usize, y: usize) -> bool {
+    let is_arm = (x == 56 || x == 54) && (3..=5).contains(&y);
+    let is_foot = (54..=56).contains(&x) && y == 5;
+    let is_island = y == 3 && (28..=52).contains(&x) && x.is_multiple_of(2);
+    is_arm || is_foot || is_island
+}
+
+/// Land with lakes too many to number at every third column of every third row, kept off
+/// the first and last rows inside the border so that the land is numbered in full.
+fn lakes_off_the_poles(map_size: MapSize) -> impl Fn(usize, usize) -> bool {
+    let last_land_row = map_size.height as usize - 4;
+    move |x, y| (3..=last_land_row).contains(&y) && (x % 3 != 0 || y % 3 != 0)
+}
+
+/// Land at stretches of the first and last rows inside the border, apart from the land
+/// between them.
+fn poles_apart(map_size: MapSize) -> impl Fn(usize, usize) -> bool {
+    let last_row = map_size.height as usize - 2;
+    move |x, y| {
+        let is_pole = (y == 1 || y == last_row) && (x % 9) < 4;
+        let is_middle = (y > 4 && y + 4 < last_row) && (8..30).contains(&x);
+        is_pole || is_middle
+    }
+}
+
+/// Lands in an ocean and land to the edges on two map sizes, whose first and last rows
+/// inside the border are poles of their own; islands too many to number; stripes of land
+/// that join only corner to corner; lakes too many to number; two regions joined while
+/// the numbers past them are taken; stretches of land on the poles apart from the rest;
+/// and a map of nothing but ocean. A region past 15 whose count is nought is not met: a
+/// region's count is odd after each square it gains, so no doubling brings it to nought.
+#[test]
+fn map_find_continents_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    let mut maps = Vec::new();
+    for map_size in MAP_SIZES {
+        maps.push((map_size, land_in_an_ocean(map_size, false)));
+        maps.push((map_size, land_in_an_ocean(map_size, true)));
+        maps.push((map_size, scattered_islands(map_size)));
+        maps.push((map_size, vec![OCEAN_BYTE; SITES_BYTES]));
+        maps.push((map_size, map_drawn_by(map_size, |x, y| (x + y) % 4 == 0)));
+        maps.push((
+            map_size,
+            map_drawn_by(map_size, lakes_off_the_poles(map_size)),
+        ));
+        maps.push((map_size, map_drawn_by(map_size, poles_apart(map_size))));
+    }
+    let large_map = MAP_SIZES[0];
+    maps.push((
+        large_map,
+        map_drawn_by(large_map, joined_arms_beside_islands),
+    ));
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, (map_size, terrain)) in maps.into_iter().enumerate() {
+        let is_sent_away = variant % 3 == 1;
+        for number in [map_size.width, map_size.height, i16::from(is_sent_away)] {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        oracle_input.extend(&terrain);
+        let mut game = game_with_patterned_sites(map_size, is_sent_away);
+        game.map.terrain = terrain;
+        game.map.continents = patterned_plane(SITES_PATTERN_SALT + 1);
+        let mut system = noting_system(0);
+        let answer = map_find_continents(&mut game, &mut system, &Controls::default());
+        ported_results.extend(answer.to_le_bytes());
+        for size in game.regions.sizes {
+            ported_results.extend(size.to_le_bytes());
+        }
+        ported_results.extend(&game.map.continents);
+        ported_results.extend(sites_and_calls(&game, &system));
+    }
+    assert_matches_original("map_find_continents", &oracle_input, &ported_results);
 }
 
 /// Up to twelve checks in a row from the first page, with the clock moving on by more and

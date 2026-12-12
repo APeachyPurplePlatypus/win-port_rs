@@ -14,7 +14,7 @@
 #define PLANE_PATTERN_SALT 97
 
 static unsigned char plane[PLANE_BYTES];
-static long bytes_the_system_reports;
+long bytes_the_system_reports;
 
 /* A stand-in for the system's answer to how long a block of memory is. */
 __attribute__((weak)) long MSBlockSize(int handle)

@@ -174,6 +174,7 @@ pub mod random;
 pub mod ranking;
 pub mod record;
 pub mod recruit;
+pub mod region_numbering;
 pub mod regions;
 pub mod report_buttons;
 pub mod report_closing;
