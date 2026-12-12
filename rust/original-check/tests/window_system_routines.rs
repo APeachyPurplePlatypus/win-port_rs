@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 
+use colonization_rules::about_pictures::{init_letter_sprites, AboutPictures, LETTER_COUNT};
 use colonization_rules::advisor_reports::{
     report_win_econ_report2, report_win_econ_report3, report_win_reports_religious,
     report_win_trade_route1,
@@ -12331,6 +12332,47 @@ fn init_cloak_sprites_matches_the_original() {
     }
     extend_with_calls(&mut ported_results, &system);
     assert_matches_original("init_cloak_sprites", &[UNUSED], &ported_results);
+}
+
+/// The window about the game filled with bytes the pictures loaded can be told from. The
+/// oracle finds each picture by the mark the stand-in leaves, and says how many pictures
+/// past the logo it landed; the letters past the window's own follow them in the order
+/// they are loaded.
+#[test]
+fn init_letter_sprites_matches_the_original() {
+    const FILLS: [u8; 2] = [0x5a, 0xff];
+    const LETTER_PICTURES_LOADED: i16 = 26;
+    const FIRST_LETTER_PICTURE: i16 = 2000;
+    let mut ported_results = Vec::new();
+    for _ in FILLS {
+        let mut system = noting_system(0);
+        let mut pictures = AboutPictures::EMPTY;
+        init_letter_sprites(&mut system, &mut pictures);
+        let logo_place: i16 = if pictures.logo.bounds.left == 1000 {
+            0
+        } else {
+            -1
+        };
+        ported_results.extend(logo_place.to_le_bytes());
+        let mut letters_past_the_window = 0;
+        for letter in 0..LETTER_PICTURES_LOADED {
+            let number = FIRST_LETTER_PICTURE + letter;
+            let held = pictures
+                .letters
+                .iter()
+                .position(|picture| picture.bounds.left == number);
+            let place = match held {
+                Some(held) => held + 1,
+                None => {
+                    letters_past_the_window += 1;
+                    LETTER_COUNT + letters_past_the_window
+                }
+            };
+            ported_results.extend((place as i16).to_le_bytes());
+        }
+        extend_with_calls(&mut ported_results, &system);
+    }
+    assert_matches_original("init_letter_sprites", &FILLS, &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: where the mouse script starts in a drag's case.

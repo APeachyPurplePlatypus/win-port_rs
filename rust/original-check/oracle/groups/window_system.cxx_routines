@@ -220,3 +220,4 @@ DoFancyText
 Popup_ctor
 drag_sprite
 init_cloak_sprites
+init_letter_sprites
