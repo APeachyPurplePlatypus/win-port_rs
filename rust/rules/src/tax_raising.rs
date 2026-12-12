@@ -407,7 +407,7 @@ fn dump_goods(
     let name = colony_name(game, colony);
     set_name_slot_1048_de36(&mut game.message_arguments, COLONY_SLOT, &name);
     let power = game.current.nation as usize;
-    popup_say(game, POWER_SLOT, game.nation_names[power]);
+    popup_say(game, POWER_SLOT, game.data_words.home_ports[power]);
     sound_play(game, host, SOUND_OF_THE_TEA_PARTY);
     popm(
         game,

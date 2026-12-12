@@ -255,7 +255,11 @@ fn announce_price(
 ) {
     let nation = game.current.nation;
     popup_say(game, GOODS_SLOT, game.goods_name_words[goods]);
-    popup_say(game, POWER_SLOT, game.nation_names[nation as usize]);
+    popup_say(
+        game,
+        POWER_SLOT,
+        game.data_words.home_ports[nation as usize],
+    );
     let bid = europe_bid_price(game, goods as i16);
     set_text_arg_i_1048_db6a(&mut game.message_arguments, BID_ARGUMENT, bid);
     popm(

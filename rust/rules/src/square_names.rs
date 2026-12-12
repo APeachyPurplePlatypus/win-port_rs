@@ -48,14 +48,14 @@ pub fn say_where(
     let Square { x, y } = square;
     if !on_map(game.map_size, x, y) {
         let word = match is_place_in_europe_of(asker.nation, x) {
-            true => nation_name_word(game, asker.nation),
+            true => home_port_word(game, asker.nation),
             false => game.misc_words[MISC_HIGH_SEAS],
         };
         say_string(line, &game.text_pool, word);
         return;
     }
     if terrain_at(game, x, y) == i16::from(SEA_LANE) && asker.names_sea_lanes {
-        let word = nation_name_word(game, asker.nation);
+        let word = home_port_word(game, asker.nation);
         say_string(line, &game.text_pool, word);
         return;
     }
@@ -80,11 +80,11 @@ fn is_place_in_europe_of(nation: i16, x: i16) -> bool {
     nation >= 0 && nation.wrapping_sub(EUROPE_SQUARE_OFFSET) as u8 == x as u8
 }
 
-fn nation_name_word(game: &Game, nation: i16) -> i16 {
+fn home_port_word(game: &Game, nation: i16) -> i16 {
     assert!(
         (0..i16::from(EUROPEAN_NATION_COUNT)).contains(&nation),
-        "say_where reads the name of nation {nation} in a table that holds \
+        "say_where reads the home port of nation {nation} in a table that holds \
          {EUROPEAN_NATION_COUNT}"
     );
-    game.nation_names[nation as usize]
+    game.data_words.home_ports[nation as usize]
 }

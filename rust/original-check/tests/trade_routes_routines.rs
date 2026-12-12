@@ -564,7 +564,7 @@ fn dest_name_matches_the_original() {
         .collect();
     patterned_game.text_pool.heap = Heap::locked_over(nation_texts);
     patterned_game.text_pool.count = NATION_TEXT_COUNT;
-    patterned_game.nation_names = NATION_NAMES;
+    patterned_game.data_words.home_ports = NATION_NAMES;
 
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
