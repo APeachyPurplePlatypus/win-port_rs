@@ -131,3 +131,25 @@ pub fn compute_europe_parameters(
     game.europe_ship_highlight = NO_SHIP_PICKED;
     reset_europe_units(game, host, controls, report, fonts);
 }
+
+/// The original's `colony_cargo_units`: how many units on the current colony's square can
+/// carry cargo, the wagon trains and ships the colony screen can load.
+pub fn colony_cargo_units(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) -> i16 {
+    let colony = &game.colonies[game.current.colony_record];
+    let (x, y) = (i16::from(colony.x()), i16::from(colony.y()));
+    let mut carriers: i16 = 0;
+    let mut unit_index = top_unit_in_square(game, host, controls, report, x, y, fonts);
+    while unit_index >= 0 {
+        if can_carry_cargo(game, unit_index) {
+            carriers = carriers.wrapping_add(1);
+        }
+        unit_index = next_unit(&game.units, unit_index);
+    }
+    carriers
+}

@@ -43,6 +43,7 @@ use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
+use colonization_rules::colony_strength::get_strength;
 use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
@@ -286,7 +287,8 @@ use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::square_names::{say_where, Asker};
 use colonization_rules::stack_counts::{
-    compute_europe_parameters, num_cargo_vessels, reset_colony_units, reset_europe_units,
+    colony_cargo_units, compute_europe_parameters, num_cargo_vessels, reset_colony_units,
+    reset_europe_units,
 };
 use colonization_rules::stack_defence::best_defender;
 use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_stack_by_class};
@@ -29131,6 +29133,7 @@ struct AskCase {
     learning: Option<LearningCase>,
     threat: Option<MenaceCase>,
     sight: Option<SightCase>,
+    strength: Option<StrengthCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -31951,6 +31954,9 @@ impl AskCase {
         if let Some(sight) = &self.sight {
             bytes.extend(sight.oracle_input());
         }
+        if let Some(strength) = &self.strength {
+            bytes.extend(strength.oracle_input());
+        }
         bytes
     }
 
@@ -32046,6 +32052,9 @@ impl AskCase {
         }
         if let Some(sight) = &self.sight {
             sight.set_up(&mut game);
+        }
+        if let Some(strength) = &self.strength {
+            strength.set_up(&mut game);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -32158,6 +32167,9 @@ impl AskCase {
         }
         if self.sight.is_some() {
             bytes.extend(SightCase::written(&game));
+        }
+        if self.strength.is_some() {
+            bytes.extend(StrengthCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -32293,6 +32305,9 @@ enum Asking {
     /// The unit given as the letters a box takes visits a village to learn for the power
     /// given as the flags, which may run a popup and one more.
     Learning,
+    /// The current colony's strength against an attack is counted over the stack's case and
+    /// the strength's, which may run a popup for the colony's square.
+    CountingStrength,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32404,7 +32419,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ForNumber => dice.pick(&NUMBERS_ASKED),
         Asking::Once | Asking::OnceFramed => dice.pick(&CHOSEN_ITEMS),
         Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
-        Asking::InStack | Asking::RefreshingColony => dice.pick(&STACK_NUMBERS),
+        Asking::InStack | Asking::RefreshingColony | Asking::CountingStrength => {
+            dice.pick(&STACK_NUMBERS)
+        }
         Asking::PuttingDown => dice.pick(&PUT_DOWN_UNITS),
         Asking::MakingUnit => dice.pick(&PICTURES_OR_KINDS_MADE),
         Asking::MovingStack => dice.pick(&UNITS_MOVED),
@@ -32483,7 +32500,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             None,
             None,
         ),
-        Asking::InStack | Asking::RefreshingColony => {
+        Asking::InStack | Asking::RefreshingColony | Asking::CountingStrength => {
             let is_on_the_colony_square = dice.roll(2) == 0;
             let (square, stack, _) = random_stack_search(dice, is_on_the_colony_square);
             (Some(square), Some(stack), None)
@@ -32593,6 +32610,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Sighting => Some(random_sight_case(dice)),
         _ => None,
     };
+    let strength = match asking {
+        Asking::CountingStrength => Some(random_strength_case(dice)),
+        _ => None,
+    };
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
@@ -32651,6 +32672,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         learning,
         threat,
         sight,
+        strength,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
@@ -33238,7 +33260,7 @@ fn top_unit_in_square_matches_the_original() {
 
 #[test]
 fn stack_searches_match_the_original() {
-    let searches: [(&str, AskingRoutine); 6] = [
+    let searches: [(&str, AskingRoutine); 7] = [
         (
             "nth_cargo_vessel",
             |game, system, controls, report, text, _, fonts| {
@@ -33278,6 +33300,12 @@ fn stack_searches_match_the_original() {
                 0
             },
         ),
+        (
+            "colony_cargo_units",
+            |game, system, controls, report, _, _, fonts| {
+                colony_cargo_units(game, system, controls, report, fonts)
+            },
+        ),
     ];
     for (seed, (routine, search)) in (0x5c10..).zip(searches) {
         assert_popups_asked_as_the_original(routine, search, Asking::InStack, 400, seed);
@@ -33310,6 +33338,103 @@ fn compute_europe_parameters_matches_the_original() {
         Asking::InStack,
         400,
         0x5c18,
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: the colonies whose buildings a strength's case
+/// gives, and what both sides of a fight have noted before the count.
+const STRENGTH_COLONIES: usize = 2;
+const COMBAT_NOTED_BEFORE: i16 = 0x77;
+const MUSKETS_STOCK_OFFSET: usize = STOCK_OFFSET + 15 * 2;
+
+/// The strength's own case: the muskets in store, the colony asked for last, the first
+/// byte of the buildings of the first two colonies, and each unit's kind, the attack of that
+/// kind and the unit's speciality, laid over the stack's case.
+#[derive(Clone)]
+struct StrengthCase {
+    muskets: i16,
+    colony_asked: i16,
+    buildings: [u8; STRENGTH_COLONIES],
+    units: [StrengthUnit; SEARCHED_RECORDS],
+}
+
+#[derive(Clone, Copy)]
+struct StrengthUnit {
+    kind: u8,
+    attack: u8,
+    specialty: u8,
+}
+
+impl StrengthCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.muskets, self.colony_asked]);
+        bytes.extend(self.buildings);
+        for unit in &self.units {
+            bytes.extend([unit.kind, unit.attack, unit.specialty]);
+        }
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        let current = game.current.colony_record;
+        game.colonies[current].as_mut()[MUSKETS_STOCK_OFFSET..][..2]
+            .copy_from_slice(&self.muskets.to_le_bytes());
+        game.current.colony_requested = self.colony_asked;
+        for (colony, buildings) in game.colonies.iter_mut().zip(self.buildings) {
+            colony.as_mut()[BUILDING_BITS_OFFSET] = buildings;
+        }
+        for (record, unit) in game.units.records.iter_mut().zip(self.units) {
+            record.set_kind(UnitKind(unit.kind));
+            record.0[SPECIALTY_OFFSET] = unit.specialty;
+            game.unit_types[usize::from(unit.kind)].as_mut()[ATTACK_OFFSET] = unit.attack;
+        }
+        game.combat.flags = [COMBAT_NOTED_BEFORE; 2];
+        game.combat.base_strengths = [COMBAT_NOTED_BEFORE; 2];
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&game.combat.flags);
+        bytes.extend(numbers_bytes(&game.combat.base_strengths));
+        bytes
+    }
+}
+
+/// Muskets in store: none, either side of each rounding, below nought on both sides of it,
+/// and the most whose rounding stays within 16 bits.
+const MUSKETS_STORED: [i16; 9] = [0, 49, 50, 149, 150, 1000, -51, -151, 32717];
+/// Colonists, soldiers, dragoons, artillery, a wagon train, the first, a middle and the last
+/// ship, and kinds past the ships.
+const STRENGTH_KINDS: [u8; 10] = [0, 1, 4, 11, 12, 13, 16, 18, 19, 23];
+/// Attacks that give nothing, part of a point, a point and more, and the most.
+const STRENGTH_ATTACKS: [u8; 6] = [0, 1, 2, 3, 5, 255];
+/// A soldier, its neighbour, and a soldier with the sign bit set.
+const STRENGTH_SPECIALTIES: [u8; 3] = [21, 20, 0x95];
+/// No walls, a stockade, a fort, a fortress, a fort and a fortress, and every building.
+const STRENGTH_BUILDINGS: [u8; 6] = [0, 1, 2, 4, 6, 0xff];
+
+fn random_strength_case(dice: &mut Dice) -> StrengthCase {
+    StrengthCase {
+        muskets: dice.pick(&MUSKETS_STORED),
+        colony_asked: dice.roll(STRENGTH_COLONIES as u32) as i16,
+        buildings: std::array::from_fn(|_| dice.pick(&STRENGTH_BUILDINGS)),
+        units: std::array::from_fn(|_| StrengthUnit {
+            kind: dice.pick(&STRENGTH_KINDS),
+            attack: dice.pick(&STRENGTH_ATTACKS),
+            specialty: dice.pick(&STRENGTH_SPECIALTIES),
+        }),
+    }
+}
+
+#[test]
+fn get_strength_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "get_strength",
+        |game, system, controls, report, _, _, fonts| {
+            get_strength(game, system, controls, report, fonts)
+        },
+        Asking::CountingStrength,
+        3000,
+        0x5c19,
     );
 }
 
