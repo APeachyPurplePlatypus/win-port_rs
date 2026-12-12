@@ -132,7 +132,7 @@ use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
-use colonization_rules::map_planes::MapPlanes;
+use colonization_rules::map_planes::{MapPlanes, OCEAN, SEA_LANE};
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -304,14 +304,15 @@ use colonization_rules::text_dialogs::{
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
-use colonization_rules::tribe::{pissed, set_anger, TRIBE_COUNT};
+use colonization_rules::tribe::{self, pissed, set_anger, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::unit::{
     Orders, Unit, UnitKind, CONDITION_FLAGS_OFFSET, OWNER_AND_FLAGS_OFFSET,
 };
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
-use colonization_rules::unit_type::{HOLDS_OFFSET, SIZE_OFFSET};
+use colonization_rules::unit_type::{ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
+use colonization_rules::village_threat::village_anger;
 use colonization_rules::vlist::VList;
 use colonization_rules::water_pictures::init_water_sprites;
 use colonization_rules::window_caption::*;
@@ -28155,6 +28156,7 @@ struct AskCase {
     said: Option<SayWhere>,
     burn: Option<BurnCase>,
     alarm: Option<AlarmCase>,
+    village: Option<VillageCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -28214,11 +28216,7 @@ impl SquareSearch {
             unit.set_position(record.x, record.y);
             unit.set_unit_above(record.under);
         }
-        let mut pool = SEARCH_POOL.to_vec();
-        pool.push(0);
-        game.text_pool.heap = Heap::locked_over(pool);
-        game.text_pool.count = SEARCH_POOL_TEXT_COUNT;
-        game.text_pool.beyond_count_text = SEARCH_BEYOND_COUNT_TEXT;
+        serve_the_search_pool(game);
     }
 }
 
@@ -28591,11 +28589,7 @@ impl BurnCase {
     }
 
     fn set_up(&self, game: &mut Game) {
-        let mut pool = SEARCH_POOL.to_vec();
-        pool.push(0);
-        game.text_pool.heap = Heap::locked_over(pool);
-        game.text_pool.count = SEARCH_POOL_TEXT_COUNT;
-        game.text_pool.beyond_count_text = SEARCH_BEYOND_COUNT_TEXT;
+        serve_the_search_pool(game);
         for words in &mut game.tribe_words {
             words.0[..2].copy_from_slice(&NAME_WORD.to_le_bytes());
             words.0[2..4].copy_from_slice(&ADJECTIVE_WORD.to_le_bytes());
@@ -28758,6 +28752,263 @@ fn random_alarm_case(dice: &mut Dice) -> AlarmCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the map, the records and the strength written
+/// when it is not asked for.
+const VILLAGE_MAP_BYTES: usize = 144;
+const VILLAGE_SETTLEMENTS: usize = 2;
+const VILLAGE_COLONIES: usize = 4;
+const VILLAGE_UNITS: usize = 6;
+const UNIT_KINDS_ARMED: usize = 23;
+const BUILDING_BIT_BYTES: usize = 6;
+const STRENGTH_NOT_ASKED: i16 = 0x7777;
+const VILLAGE_PLANES: usize = 3;
+
+#[derive(Clone)]
+struct VillageCase {
+    map_size: MapSize,
+    /// The terrain, feature and continent planes.
+    planes: [[u8; VILLAGE_MAP_BYTES]; VILLAGE_PLANES],
+    settlements: [VillageSettlement; VILLAGE_SETTLEMENTS],
+    tribe_levels: [u8; TRIBE_COUNT],
+    attacks: [u8; UNIT_KINDS_ARMED],
+    colony_count: i16,
+    colonies: [VillageColony; VILLAGE_COLONIES],
+    unit_count: i16,
+    units: [VillageUnit; VILLAGE_UNITS],
+    controls: [u8; 4],
+    third_fathers_bytes: [u8; 4],
+    difficulty: u8,
+}
+
+#[derive(Clone, Copy)]
+struct VillageSettlement {
+    x: u8,
+    y: u8,
+    owner: u8,
+    mission: i8,
+}
+
+#[derive(Clone, Copy)]
+struct VillageColony {
+    x: u8,
+    y: u8,
+    nation: u8,
+    colonists: i8,
+    buildings: [u8; BUILDING_BIT_BYTES],
+}
+
+#[derive(Clone, Copy)]
+struct VillageUnit {
+    x: u8,
+    y: u8,
+    owner: u8,
+    kind: u8,
+    above: i16,
+    below: i16,
+}
+
+impl VillageCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.map_size.width, self.map_size.height]);
+        bytes.extend(self.planes.concat());
+        for settlement in &self.settlements {
+            bytes.extend([
+                settlement.x,
+                settlement.y,
+                settlement.owner,
+                settlement.mission as u8,
+            ]);
+        }
+        bytes.extend(self.tribe_levels);
+        bytes.extend(self.attacks);
+        bytes.extend(self.colony_count.to_le_bytes());
+        for colony in &self.colonies {
+            bytes.extend([colony.x, colony.y, colony.nation, colony.colonists as u8]);
+            bytes.extend(colony.buildings);
+        }
+        bytes.extend(self.unit_count.to_le_bytes());
+        for unit in &self.units {
+            bytes.extend([unit.x, unit.y, unit.owner, unit.kind]);
+            bytes.extend(numbers_bytes(&[unit.above, unit.below]));
+        }
+        bytes.extend(self.controls);
+        bytes.extend(self.third_fathers_bytes);
+        bytes.push(self.difficulty);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = self.map_size;
+        let [terrain, features, continents] = self.planes.map(|plane| plane.to_vec());
+        game.map = MapPlanes {
+            terrain,
+            features,
+            continents,
+            sites: vec![0; VILLAGE_MAP_BYTES],
+        };
+        game.steps.field_column_steps = RING_COLUMN_STEPS;
+        game.steps.field_row_steps = RING_ROW_STEPS;
+        serve_the_search_pool(game);
+        for (record, given) in game.settlements.iter_mut().zip(&self.settlements) {
+            record.0[settlement::X_OFFSET] = given.x;
+            record.0[settlement::Y_OFFSET] = given.y;
+            record.0[settlement::OWNER_OFFSET] = given.owner;
+            record.0[settlement::MISSION_OFFSET] = given.mission as u8;
+        }
+        for (record, level) in game.tribes.iter_mut().zip(self.tribe_levels) {
+            record.0[tribe::LEVEL_OFFSET] = level;
+        }
+        for (record, attack) in game.unit_types.iter_mut().zip(self.attacks) {
+            record.0[ATTACK_OFFSET] = attack;
+        }
+        game.header.set_colony_count(self.colony_count);
+        for (record, given) in game.colonies.iter_mut().zip(&self.colonies) {
+            let bytes = record.as_mut();
+            bytes[colony::X_OFFSET] = given.x;
+            bytes[colony::Y_OFFSET] = given.y;
+            bytes[colony::NATION_OFFSET] = given.nation;
+            bytes[colony::POPULATION_OFFSET] = given.colonists as u8;
+            bytes[BUILDING_BITS_OFFSET..][..BUILDING_BIT_BYTES].copy_from_slice(&given.buildings);
+        }
+        game.header.set_unit_count(self.unit_count);
+        for (record, given) in game.units.records.iter_mut().zip(&self.units) {
+            record.set_position(given.x, given.y);
+            record.0[OWNER_AND_FLAGS_OFFSET] = given.owner;
+            record.set_kind(UnitKind(given.kind));
+            record.set_unit_above(given.above);
+            record.set_unit_below(given.below);
+        }
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control as i8));
+        }
+        for (record, fathers) in game.nations.iter_mut().zip(self.third_fathers_bytes) {
+            record.0[nation::FATHER_BITS_OFFSET + POCAHONTAS_BYTE] = fathers;
+        }
+        game.header.set_difficulty(self.difficulty);
+    }
+}
+
+thread_local! {
+    static STRENGTH_FOUND: Cell<i16> = const { Cell::new(STRENGTH_NOT_ASKED) };
+}
+
+/// Maps whose squares all fit the planes given.
+const VILLAGE_MAP_SIZES: [MapSize; 3] = [
+    MapSize {
+        width: 12,
+        height: 12,
+    },
+    MapSize {
+        width: 8,
+        height: 10,
+    },
+    MapSize {
+        width: 12,
+        height: 6,
+    },
+];
+/// Terrain: land of three kinds, ocean and a sea lane, with and without the high bits.
+const VILLAGE_TERRAIN: [u8; 6] = [0, 3, 8, OCEAN, SEA_LANE, 0x80 | OCEAN];
+/// Features: none, units, a colony or settlement, both, and others besides.
+const VILLAGE_FEATURES: [u8; 5] = [0, 1, 2, 3, 0x41];
+/// The holders and regions of continent bytes: the four powers, a tribe and nobody; three
+/// regions.
+const VILLAGE_HOLDERS: [u8; 6] = [0x00, 0x10, 0x20, 0x30, 0x50, 0xf0];
+const VILLAGE_REGIONS: [u8; 3] = [1, 2, 3];
+/// Missions: none, each power's, an expert's, a tribe's whose low three bits name a power,
+/// and every bit.
+const VILLAGE_MISSIONS: [i8; 11] = [
+    -1, -128, 0x00, 0x01, 0x03, 0x11, 0x13, 0x09, 0x1a, 0x2f, 0x7f,
+];
+const TRIBE_LEVELS_GIVEN: [u8; 5] = [0, 1, 2, 3, 0xff];
+/// Attacks: none, one, often, those counted, and the most a byte holds.
+const ATTACKS_GIVEN: [u8; 8] = [0, 1, 1, 1, 2, 3, 4, 0xff];
+const VILLAGE_RECORD_COUNTS: [i16; 5] = [0, 1, 3, 4, -1];
+const VILLAGE_UNIT_COUNTS: [i16; 5] = [0, 1, 3, 6, -1];
+/// Colonists: fewer than none, none, a few, each side of six, many, and the most.
+const COLONISTS_GIVEN: [i8; 9] = [-3, 0, 1, 5, 6, 7, 12, 30, 127];
+/// Unit owners: the four powers, a tribe and another nation, under random high bits.
+const VILLAGE_UNIT_OWNERS: [u8; 6] = [0, 1, 2, 3, 4, 9];
+const COLONY_SPREAD: i16 = 7;
+const DIFFICULTY_LEVELS_GIVEN: u32 = 7;
+
+/// A small map around the settlements, colonies near them and units on the squares around
+/// them, each unit starting a stack or under the one before.
+///
+/// Left out: settlements owned by a European power, which name no tribe, and colonies of
+/// any other nation, whose force the original reads past the four it counts.
+fn random_village_case(dice: &mut Dice) -> VillageCase {
+    let map_size = dice.pick(&VILLAGE_MAP_SIZES);
+    let mut planes = [[0; VILLAGE_MAP_BYTES]; VILLAGE_PLANES];
+    for square in 0..VILLAGE_MAP_BYTES {
+        planes[0][square] = dice.pick(&VILLAGE_TERRAIN);
+        planes[1][square] = dice.pick(&VILLAGE_FEATURES);
+        planes[2][square] = dice.pick(&VILLAGE_HOLDERS) | dice.pick(&VILLAGE_REGIONS);
+    }
+    let settlements: [VillageSettlement; VILLAGE_SETTLEMENTS] =
+        std::array::from_fn(|_| VillageSettlement {
+            x: dice.roll(map_size.width as u32) as u8,
+            y: dice.roll(map_size.height as u32) as u8,
+            owner: EUROPEAN_NATION_COUNT + dice.roll(TRIBE_COUNT as u32) as u8,
+            mission: dice.pick(&VILLAGE_MISSIONS),
+        });
+    let near = |dice: &mut Dice, place: u8, spread: i16| {
+        let step = dice.roll(2 * spread as u32 + 1) as i16 - spread;
+        (i16::from(place) + step) as u8
+    };
+    let colonies = std::array::from_fn(|_| {
+        let settlement = settlements[dice.roll(VILLAGE_SETTLEMENTS as u32) as usize];
+        VillageColony {
+            x: near(dice, settlement.x, COLONY_SPREAD),
+            y: near(dice, settlement.y, COLONY_SPREAD),
+            nation: dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8,
+            colonists: dice.pick(&COLONISTS_GIVEN),
+            buildings: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        }
+    });
+    let mut units: [VillageUnit; VILLAGE_UNITS] = std::array::from_fn(|_| VillageUnit {
+        x: 0,
+        y: 0,
+        owner: 0,
+        kind: 0,
+        above: NO_FRAME,
+        below: NO_FRAME,
+    });
+    for index in 0..VILLAGE_UNITS {
+        let is_under_the_one_before = index > 0 && dice.roll(2) == 0;
+        let (x, y) = if is_under_the_one_before {
+            units[index - 1].below = index as i16;
+            units[index].above = index as i16 - 1;
+            (units[index - 1].x, units[index - 1].y)
+        } else {
+            let settlement = settlements[dice.roll(VILLAGE_SETTLEMENTS as u32) as usize];
+            let ring_square = dice.roll(RING_COLUMN_STEPS.len() as u32) as usize;
+            (
+                (settlement.x as i8).wrapping_add(RING_COLUMN_STEPS[ring_square]) as u8,
+                (settlement.y as i8).wrapping_add(RING_ROW_STEPS[ring_square]) as u8,
+            )
+        };
+        units[index].x = x;
+        units[index].y = y;
+        units[index].owner = dice.pick(&VILLAGE_UNIT_OWNERS) | (dice.roll(0x10) as u8) << 4;
+        units[index].kind = dice.roll(UNIT_KINDS_ARMED as u32) as u8;
+    }
+    VillageCase {
+        map_size,
+        planes,
+        settlements,
+        tribe_levels: std::array::from_fn(|_| dice.pick(&TRIBE_LEVELS_GIVEN)),
+        attacks: std::array::from_fn(|_| dice.pick(&ATTACKS_GIVEN)),
+        colony_count: dice.pick(&VILLAGE_RECORD_COUNTS),
+        colonies,
+        unit_count: dice.pick(&VILLAGE_UNIT_COUNTS),
+        units,
+        controls: std::array::from_fn(|_| dice.pick(&CONTROLS_GIVEN)),
+        third_fathers_bytes: std::array::from_fn(|_| dice.pick(&THIRD_FATHERS_BYTES)),
+        difficulty: dice.roll(DIFFICULTY_LEVELS_GIVEN) as u8,
+    }
+}
+
 /// Links the records into stacks that each record's links agree on, each record under the
 /// one before it or starting a stack of its own: a unit is taken off its stack by the links
 /// it holds, and links that disagree could join a stack into a loop.
@@ -28846,6 +29097,9 @@ impl AskCase {
         if let Some(alarm) = &self.alarm {
             bytes.extend(alarm.oracle_input());
         }
+        if let Some(village) = &self.village {
+            bytes.extend(village.oracle_input());
+        }
         bytes
     }
 
@@ -28894,6 +29148,9 @@ impl AskCase {
         }
         if let Some(alarm) = &self.alarm {
             alarm.set_up(&mut game, self.letter_limit, self.kind);
+        }
+        if let Some(village) = &self.village {
+            village.set_up(&mut game);
         }
         game
     }
@@ -28955,6 +29212,9 @@ impl AskCase {
         }
         if self.alarm.is_some() {
             bytes.extend(AlarmCase::written(&game, self.letter_limit, self.kind));
+        }
+        if self.village.is_some() {
+            bytes.extend(STRENGTH_FOUND.with(|found| found.get()).to_le_bytes());
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -29039,6 +29299,9 @@ enum Asking {
     BurningMissions,
     /// The same, the tribe's alarm at the power changed.
     RaisingAlarm,
+    /// A settlement given as the letters a box takes, the threat to which is found, its
+    /// strength asked for when the flags are 1, which may run a popup for each square around.
+    ThreateningVillage,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -29059,6 +29322,15 @@ const SEARCHED_PLACES: [i16; 7] = [-1, 0, 1, 5, 9, 57, 0x105];
 /// European powers, a tribe and nobody.
 const SEARCHED_HOLDERS: [u8; 4] = [0x03, 0x2c, 0x51, 0xf7];
 const SEARCHED_RECORD_COUNTS: [i16; 5] = [0, 1, 2, 4, -1];
+
+/// Serves the texts the searches find each nation's adjective in.
+fn serve_the_search_pool(game: &mut Game) {
+    let mut pool = SEARCH_POOL.to_vec();
+    pool.push(0);
+    game.text_pool.heap = Heap::locked_over(pool);
+    game.text_pool.count = SEARCH_POOL_TEXT_COUNT;
+    game.text_pool.beyond_count_text = SEARCH_BEYOND_COUNT_TEXT;
+}
 
 /// Records searched: each on the square searched or elsewhere, and each unit under none of
 /// them or under one listed after it, so that no stack loops.
@@ -29148,6 +29420,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
         Asking::BurningMissions => dice.pick(&TRIBES_BURNING),
         Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
+        Asking::ThreateningVillage => dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
     };
     let kind = loop {
         let kind = match asking {
@@ -29157,6 +29430,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::SayingWhere => dice.pick(&PLACES_SAID),
             Asking::BurningMissions => dice.pick(&POWERS_BURNED),
             Asking::RaisingAlarm => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+            Asking::ThreateningVillage => dice.roll(2) as i16,
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -29233,6 +29507,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::RaisingAlarm => Some(random_alarm_case(dice)),
         _ => None,
     };
+    let village = match asking {
+        Asking::ThreateningVillage => Some(random_village_case(dice)),
+        _ => None,
+    };
     AskCase {
         text,
         letter_limit,
@@ -29265,6 +29543,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         said,
         burn,
         alarm,
+        village,
     }
 }
 
@@ -29992,6 +30271,25 @@ fn piss_off_matches_the_original() {
         Asking::RaisingAlarm,
         3000,
         0x5c70,
+    );
+}
+
+#[test]
+fn village_anger_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "village_anger",
+        |game, system, controls, report, text, is_strength_asked, fonts| {
+            let threat = village_anger(game, system, controls, report, text.chosen, fonts);
+            let strength = match is_strength_asked {
+                0 => STRENGTH_NOT_ASKED,
+                _ => threat.strength,
+            };
+            STRENGTH_FOUND.with(|found| found.set(strength));
+            threat.power
+        },
+        Asking::ThreateningVillage,
+        4000,
+        0x5c80,
     );
 }
 

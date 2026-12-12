@@ -593,3 +593,8 @@ get_treaty
 set_treaty
 get_adjective
 popup_say
+village_anger
+land_region_at
+next_unit
+is_city
+map_dist
