@@ -25975,6 +25975,7 @@ struct ChoiceDialogCase {
     backdrop_window: u32,
     options: [i16; 4],
     button: i16,
+    port_size: (i16, i16),
     answer: u32,
 }
 
@@ -25983,7 +25984,8 @@ impl ChoiceDialogCase {
         let mut bytes = vec![u8::from(self.has_backdrop)];
         bytes.extend(self.main_window.to_le_bytes());
         bytes.extend(self.backdrop_window.to_le_bytes());
-        for number in self.options.into_iter().chain([self.button]) {
+        let (width, height) = self.port_size;
+        for number in self.options.into_iter().chain([self.button, width, height]) {
             bytes.extend(number.to_le_bytes());
         }
         bytes.extend(self.answer.to_le_bytes());
@@ -26028,6 +26030,7 @@ const UNTOUCHED_BYTE: u8 = 0x5a;
 /// The dialog's window parts and its buttons' controls, made by its class over bytes that
 /// were all `UNTOUCHED_BYTE`, its drawing port given its surface.
 fn made_choice_window(
+    case: &ChoiceDialogCase,
     make: MakeChoiceWindow,
     places: &DialogPlaces,
 ) -> (ChoiceWindowParts, Controls) {
@@ -26041,6 +26044,7 @@ fn made_choice_window(
     };
     make(&mut window, &mut accept_control, &mut cancel_control);
     window.window.port.window = GAME_WINDOW_SURFACE;
+    (window.window.port.width, window.window.port.height) = case.port_size;
     let mut controls = Controls::default();
     controls.keep_at(places.accept_control, accept_control);
     controls.keep_at(places.cancel_control, cancel_control);
@@ -26110,7 +26114,7 @@ fn choice_of_one_answer<const BOXES: usize>(
     let places = choice_dialog_places(BOXES as u32, KEPT_NUMBERS);
     let mut game = case.game();
     let mut system = case.system();
-    let (window, mut controls) = made_choice_window(make, &places);
+    let (window, mut controls) = made_choice_window(case, make, &places);
     let untouched_number = i16::from_le_bytes([UNTOUCHED_BYTE; 2]);
     let mut dialog = ChoiceOfOneDialog {
         window,
@@ -26132,6 +26136,7 @@ fn choice_of_one_answer<const BOXES: usize>(
     let given = init(&mut game, &mut system, &mut controls, &mut dialog, &places);
     let mut answer = numbers_bytes(&[given]);
     answer.extend(numbers_bytes(&game.world_options));
+    answer.extend(dialog.boxes.iter().flat_map(area_bytes));
     answer.extend(numbers_bytes(&[
         dialog.choice.last_over,
         dialog.choice.chosen,
@@ -26154,7 +26159,7 @@ fn customize_answer(case: &ChoiceDialogCase) -> Vec<u8> {
     let places = choice_dialog_places(CUSTOMIZE_BOX_COUNT as u32, KEPT_NUMBERS);
     let mut game = case.game();
     let mut system = case.system();
-    let (window, mut controls) = made_choice_window(customize_ctor, &places);
+    let (window, mut controls) = made_choice_window(case, customize_ctor, &places);
     let untouched_number = i16::from_le_bytes([UNTOUCHED_BYTE; 2]);
     let mut dialog = CustomizeDialog {
         window,
@@ -26177,6 +26182,7 @@ fn customize_answer(case: &ChoiceDialogCase) -> Vec<u8> {
     let given = customize_init(&mut game, &mut system, &mut controls, &mut dialog, &places);
     let mut answer = numbers_bytes(&[given]);
     answer.extend(numbers_bytes(&game.world_options));
+    answer.extend(dialog.boxes.iter().flat_map(area_bytes));
     answer.extend(numbers_bytes(&dialog.state.last_over));
     answer.extend(numbers_bytes(&dialog.state.chosen_boxes));
     answer.extend(numbers_bytes(&[
@@ -26195,7 +26201,8 @@ fn customize_answer(case: &ChoiceDialogCase) -> Vec<u8> {
 
 /// Over the main window and over a backdrop; the accept button, the cancel button and a
 /// button of another number clicked, after one, two and three tasks; the options of the
-/// New World each at nought, one and two.
+/// New World each at nought, one and two; the dialog's drawing port as large as the screen,
+/// and smaller and larger, short enough that its buttons rise above its top.
 ///
 /// Left out: options outside nought to two, which the game never holds, and whose boxes
 /// Customize_DrawIt refuses to outline.
@@ -26207,6 +26214,8 @@ fn choice_dialog_cases() -> Vec<ChoiceDialogCase> {
         [2, 1, 0, 2],
         [0, 1, 2, 0],
     ];
+    const PORT_SIZES: [(i16, i16); 5] =
+        [(640, 480), (300, 20), (1000, 700), (3, 29), (30000, 30000)];
     let mut cases = Vec::new();
     let mut variant = 0;
     for has_backdrop in [false, true] {
@@ -26219,6 +26228,7 @@ fn choice_dialog_cases() -> Vec<ChoiceDialogCase> {
                     backdrop_window: cycled(&WINDOWS, variant + 1),
                     options,
                     button,
+                    port_size: cycled(&PORT_SIZES, variant),
                     answer: cycled(&[1, 2, 3], variant),
                 });
             }

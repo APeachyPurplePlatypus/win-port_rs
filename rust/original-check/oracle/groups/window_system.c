@@ -8962,14 +8962,17 @@ static void run_Customize_LeftMouseClick_cases(void)
  * GAME_WINDOW_SURFACE afterwards. The texts, the fonts,
  * the colour drawn with and the width of a letter are those of the plain drawn case, and
  * the powers' and the levels' texts those of their DoMessage runners; pictures are as large
- * as the screen. Each task handled is noted with which handler (CHOICE_HANDLER_*) the
+ * as the screen. The system leaves the dialog's drawing port as it is, so the case gives
+ * its size. Each task handled is noted with which handler (CHOICE_HANDLER_*) the
  * dialog's left button going down, its accept button and its cancel button call, as the
  * three numbers; after as many tasks as the system answers, the dialog is the window whose
  * event is being handled while its accept button's action is called with the button given.
  * case:   whether a backdrop is open (one byte); the main window's and the backdrop's
  *         windows (32-bit each); the game's four options for the New World and the button
- *         clicked (16-bit each); what the system answers (32-bit)
- * answer: what the routine gives and the four options afterwards (16-bit each); the numbers
+ *         clicked, the width and the height of the dialog's drawing port (16-bit each); what
+ *         the system answers (32-bit)
+ * answer: what the routine gives and the four options afterwards (16-bit each); the boxes;
+ *         the numbers
  *         the dialog keeps between its boxes and its buttons, and after its picture's port
  *         (16-bit each); for each button, its control's kind, id, area, handle, whether it
  *         takes the keyboard first, its key and where the key is in its title, whether its
@@ -9089,9 +9092,11 @@ static void run_choice_dialog_cases(void (*make)(void *dialog), int (*init)(void
         far_ref backdrop_window;
         i16 options[CUSTOMIZE_CHOICES];
         i16 button;
+        i16 port_size[2];
         u32 answer;
     } __attribute__((packed)) choice_given;
-    char *kept = choice_dialog + PORT_SIZEOF_GAMEWIN + box_count * (int)sizeof(RECT);
+    RECT *boxes = (RECT *)(choice_dialog + PORT_SIZEOF_GAMEWIN);
+    char *kept = (char *)(boxes + box_count);
     char *last = kept + kept_numbers * 2 + 2 * PORT_SIZEOF_SBUTTON + PORT_SIZEOF_GRPORT;
     int number;
 
@@ -9117,6 +9122,8 @@ static void run_choice_dialog_cases(void (*make)(void *dialog), int (*init)(void
         __builtin_memset(choice_dialog, UNTOUCHED_BYTE, sizeof choice_dialog);
         make(choice_dialog);
         ((GRPort *)choice_dialog)->win = (void *)GAME_WINDOW_SURFACE;
+        ((GRPort *)choice_dialog)->w = choice_given.port_size[0];
+        ((GRPort *)choice_dialog)->h = choice_given.port_size[1];
         fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
         ((Screen *)&g_main_win)->win = (void *)choice_given.main_window;
         fill_with_pattern(&backdrop, sizeof backdrop, 48);
@@ -9134,6 +9141,8 @@ static void run_choice_dialog_cases(void (*make)(void *dialog), int (*init)(void
         write_i16((i16)init(choice_dialog));
         for (number = 0; number < CUSTOMIZE_CHOICES; number++)
             write_i16((i16)g_world_opt[number]);
+        for (number = 0; number < box_count; number++)
+            write_area(&boxes[number]);
         write_exactly(kept, kept_numbers * 2);
         write_exactly(last, last_numbers * 2);
         write_choice_button(choice_accept);

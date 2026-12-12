@@ -254,9 +254,10 @@ fn customize_boxes() -> [Rect; CUSTOMIZE_BOX_COUNT] {
     })
 }
 
-const FIRST_POWER: i16 = 1;
+const FIRST_BOX: i16 = 1;
 const NOTHING_CHOSEN: i16 = 0;
-const DIALOG_ACCEPTED: i16 = 1;
+const OPTIONS_TAKEN: i16 = 1;
+const OPTIONS_CANCELLED: i16 = 0;
 
 /// The original's `SetNations_Init`: shows the dialog that asks which European power to
 /// play, with the first chosen, and waits until one of its buttons is clicked. Gives the
@@ -389,10 +390,10 @@ pub fn customize_init(
     add_buttons_along_the_bottom(host, controls, &mut dialog.window, places);
     wait_for_a_button(game, host, controls, dialog);
     if dialog.ending.cancelled != 0 {
-        return NOTHING_CHOSEN;
+        return OPTIONS_CANCELLED;
     }
     game.world_options = options_of(&dialog.state.chosen_boxes);
-    DIALOG_ACCEPTED
+    OPTIONS_TAKEN
 }
 
 /// Each option as the number of its box among all the dialog's boxes.
@@ -413,7 +414,7 @@ fn begin_choice_of_one<const BOXES: usize>(
 ) {
     dialog.choice = ChoiceOfOne {
         last_over: 0,
-        chosen: FIRST_POWER,
+        chosen: FIRST_BOX,
     };
     dialog.ending = ChoiceDialog::default();
     dialog.boxes = boxes;
