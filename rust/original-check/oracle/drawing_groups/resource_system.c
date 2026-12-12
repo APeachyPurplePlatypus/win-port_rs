@@ -224,6 +224,16 @@ __attribute__((weak)) unsigned GlobalFree(unsigned handle)
     return 0;
 }
 
+/* How many blocks are lent; other groups report it. */
+unsigned blocks_lent(void)
+{
+    unsigned block, lent = 0;
+
+    for (block = 0; block < BLOCK_COUNT; block++)
+        lent += block_lent[block];
+    return lent;
+}
+
 __attribute__((weak)) void hmemcpy(void *destination, void *source, long count)
 {
     __builtin_memcpy(destination, source, count);

@@ -11,13 +11,13 @@
 
 use colonization_host::memory::{msallocate_handle, mshlock};
 use colonization_host::ports::{
-    grport_copy_to_port, grport_fill_color, grport_fill_color_all, grport_get_clip,
-    grport_is_locked, mslock_graf, msunlock_graf, CopyPorts,
+    grport_copy_to_port, grport_fill_color, grport_fill_color_all, grport_get_clip, grport_init,
+    grport_init_wh, grport_is_locked, mslock_graf, msunlock_graf, CopyPorts,
 };
 use colonization_host::sprite_extraction::{
     sprite_extract, sprite_extract_key_rect, sprite_extract_mask, sprite_extract_sprite,
 };
-use colonization_host::surfaces::{DrawingSystem, GrafRec};
+use colonization_host::surfaces::{round_up_4, set_wing_orientation, DrawingSystem, GrafRec};
 use colonization_rules::drawing::{Port, Sprite};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
@@ -618,4 +618,215 @@ fn run_cut(case: &PortCase, pixels: &[u8], cut: &CutCase) -> Vec<u8> {
     push_words(&mut results, &[size_asked]);
     results.extend(packed);
     results
+}
+
+#[test]
+fn round_up_4_matches_the_original() {
+    // The oracle's int is 32 bits: numbers within three of the largest are left out, where
+    // adding three wraps at 16 bits only.
+    let numbers = i16::MIN..=i16::MAX - 3;
+    let oracle_input: Vec<u8> = numbers.clone().flat_map(i16::to_le_bytes).collect();
+    let ported_results: Vec<u8> = numbers
+        .flat_map(|number| round_up_4(number).to_le_bytes())
+        .collect();
+    assert_drawing_matches_original("round_up_4", &oracle_input, &ported_results);
+}
+
+/// How a port is made anew: over an area, with no area, or over a width and a height from
+/// the origin.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InitRoutine {
+    OverArea,
+    WithNoArea,
+    BySize,
+}
+
+/// What a port has before it is made anew.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EarlierSurface {
+    None,
+    Unlocked,
+    Locked,
+}
+
+#[derive(Clone, Copy)]
+struct InitCase {
+    recommends_bottom_up: bool,
+    orientation: i16,
+    was_warned: bool,
+    earlier: EarlierSurface,
+    earlier_area: Rect,
+    routine: InitRoutine,
+    area: Rect,
+}
+
+impl InitCase {
+    fn oracle_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let recommended_height = if self.recommends_bottom_up { 1 } else { -1 };
+        push_words(
+            &mut bytes,
+            &[
+                recommended_height,
+                self.orientation,
+                i16::from(self.was_warned),
+                self.earlier as i16,
+            ],
+        );
+        push_rect(&mut bytes, &self.earlier_area);
+        push_words(&mut bytes, &[self.routine as i16]);
+        push_rect(&mut bytes, &self.area);
+        bytes
+    }
+}
+
+/// Every setting of WinG and the game the surface's making tells apart, every surface a port
+/// can have before, and areas of every kind: of a width that is a multiple of four or not,
+/// and of no width, no height, or less than none.
+fn init_cases() -> Vec<InitCase> {
+    let earlier_areas = [rect(0, 0, 13, 9), rect(5, 2, 5, 9)];
+    let areas = [
+        (InitRoutine::OverArea, rect(2, 3, 39, 20)),
+        (InitRoutine::OverArea, rect(0, 0, 32, 7)),
+        (InitRoutine::OverArea, rect(4, 4, 4, 30)),
+        (InitRoutine::OverArea, rect(1, 6, 30, 6)),
+        (InitRoutine::OverArea, rect(10, 0, 5, 5)),
+        (InitRoutine::OverArea, rect(0, 8, 5, 3)),
+        (InitRoutine::WithNoArea, rect(0, 0, 0, 0)),
+        (InitRoutine::BySize, rect(0, 0, 61, 30)),
+        (InitRoutine::BySize, rect(0, 0, 0, 12)),
+        (InitRoutine::BySize, rect(0, 0, 2, 1)),
+    ];
+    let mut cases = Vec::new();
+    for recommends_bottom_up in [false, true] {
+        for orientation in [1, -1, 0, 2] {
+            for was_warned in [false, true] {
+                for earlier in [
+                    EarlierSurface::None,
+                    EarlierSurface::Unlocked,
+                    EarlierSurface::Locked,
+                ] {
+                    for (routine, area) in areas {
+                        let earlier_area = earlier_areas[cases.len() % 3 / 2];
+                        cases.push(InitCase {
+                            recommends_bottom_up,
+                            orientation,
+                            was_warned,
+                            earlier,
+                            earlier_area,
+                            routine,
+                            area,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+fn init_port(system: &mut DrawingSystem, port: &mut Port, case: &InitCase) -> i16 {
+    match case.routine {
+        InitRoutine::OverArea => grport_init(system, port, Some(&case.area)),
+        InitRoutine::WithNoArea => grport_init(system, port, None),
+        InitRoutine::BySize => grport_init_wh(system, port, case.area.right, case.area.bottom),
+    }
+}
+
+/// What the oracle reports of a port made anew; see `run_grport_init_cases`.
+fn describe_made_port(system: &DrawingSystem, port: &Port, made: i16) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_words(
+        &mut bytes,
+        &[
+            made,
+            port.width,
+            port.height,
+            port.row_bytes,
+            port.color_seed,
+        ],
+    );
+    push_rect(&mut bytes, &port.bounds);
+    push_rect(&mut bytes, &port.clip);
+    bytes.push(grport_is_locked(port) as u8);
+    bytes.push(u8::from(port.window != WindowRef::NONE));
+    let mut table = vec![0u8; ROW_TABLE_ENTRIES * 4];
+    if port.pixels != FarPointer::NONE {
+        let rows = system.memory.bytes(port.rows, "test");
+        let length = rows.len().min(table.len());
+        table[..length].copy_from_slice(&rows[..length]);
+    }
+    bytes.extend(table);
+    let record = if port.window == WindowRef::NONE {
+        GrafRec::default()
+    } else {
+        *system.record(port.window, "test")
+    };
+    push_words(
+        &mut bytes,
+        &[
+            record.device_context as i16,
+            record.selected_object,
+            record.bitmap as i16,
+            record.previous_object as i16,
+            record.top_down,
+            record.width,
+            record.height,
+            record.stride,
+        ],
+    );
+    let bitmap_bytes = if port.window == WindowRef::NONE {
+        0
+    } else {
+        system
+            .memory
+            .bytes(system.bitmap_pixels(record.bitmap), "test")
+            .len() as i32
+    };
+    bytes.extend(bitmap_bytes.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn grport_init_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in init_cases() {
+        let mut system = DrawingSystem::default();
+        system.recommends_bottom_up = case.recommends_bottom_up;
+        system.wing_warned = i16::from(case.was_warned);
+        set_wing_orientation(&mut system, case.orientation);
+        let mut port = Port::default();
+        let mut earlier_bitmap = 0;
+        if case.earlier != EarlierSurface::None {
+            grport_init(&mut system, &mut port, Some(&case.earlier_area));
+            if port.window != WindowRef::NONE {
+                earlier_bitmap = system.record(port.window, "test").bitmap;
+            }
+            if case.earlier == EarlierSurface::Unlocked {
+                msunlock_graf(&mut system, &mut port);
+            }
+        }
+        system.error_code = -1;
+        let made = init_port(&mut system, &mut port, &case);
+        oracle_input.extend(case.oracle_bytes());
+        ported_results.extend(describe_made_port(&system, &port, made));
+        let earlier_let_go =
+            earlier_bitmap != 0 && system.bitmap_pixels(earlier_bitmap) == FarPointer::NONE;
+        ported_results.push(u8::from(earlier_let_go));
+        push_words(
+            &mut ported_results,
+            &[
+                system.wing_warned,
+                system.error_code,
+                system.surface_count() as i16,
+            ],
+        );
+        grport_init(&mut system, &mut port, None);
+        push_words(
+            &mut ported_results,
+            &[system.memory.lent_block_count() as i16],
+        );
+    }
+    assert_drawing_matches_original("GRPort_Init", &oracle_input, &ported_results);
 }

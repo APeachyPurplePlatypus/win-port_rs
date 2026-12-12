@@ -350,6 +350,192 @@ static void run_sprite_extract_sprite_cases(void)
     }
 }
 
+/* case: a number (16-bit)
+ * answer: the number rounded up to a multiple of four (16-bit) */
+static void run_round_up_4_cases(void)
+{
+    i16 number;
+
+    while (read_exactly(&number, sizeof number))
+        write_i16(round_up_4(number));
+}
+
+/* The surfaces WinG makes: device contexts and bitmaps numbered from 1 in each case, the
+ * bitmaps' pixels from a pool, and the orientation WinG recommends. */
+#define SURFACES_PER_CASE 2
+#define SURFACE_POOL_BYTES 8192
+#define DEVICE_CONTEXT_BITMAP 0x77
+
+static unsigned char surface_pool[SURFACES_PER_CASE][SURFACE_POOL_BYTES];
+static unsigned device_contexts_made;
+static unsigned bitmaps_made;
+static long bitmap_bytes_asked[SURFACES_PER_CASE + 1];
+static int bitmap_deleted[SURFACES_PER_CASE + 1];
+static int recommended_height;
+
+__attribute__((weak)) unsigned WinGCreateDC(void)
+{
+    return ++device_contexts_made;
+}
+
+__attribute__((weak)) int WinGRecommendDIBFormat(BITMAPINFO *bi)
+{
+    bi->biHeight = recommended_height;
+    return 1;
+}
+
+__attribute__((weak)) unsigned WinGCreateBitmap(unsigned hdc, BITMAPINFO *bi, void *bits)
+{
+    long height = bi->biHeight < 0 ? -bi->biHeight : bi->biHeight;
+    long bytes = bi->biWidth * height;
+
+    (void)hdc;
+    (void)bits;
+    if (bitmaps_made == SURFACES_PER_CASE || bytes > SURFACE_POOL_BYTES)
+        return 0;
+    bitmaps_made++;
+    bitmap_bytes_asked[bitmaps_made] = bytes;
+    bitmap_deleted[bitmaps_made] = 0;
+    pixels_of_bitmap[bitmaps_made] = surface_pool[bitmaps_made - 1];
+    return bitmaps_made;
+}
+
+__attribute__((weak)) unsigned SelectObject(unsigned hdc, unsigned object)
+{
+    (void)hdc;
+    (void)object;
+    return DEVICE_CONTEXT_BITMAP;
+}
+
+__attribute__((weak)) int SetBkMode(unsigned hdc, int mode)
+{
+    (void)hdc;
+    (void)mode;
+    return 0;
+}
+
+__attribute__((weak)) int DeleteObject(unsigned object)
+{
+    if (object >= 1 && object <= bitmaps_made)
+        bitmap_deleted[object] = 1;
+    return 1;
+}
+
+__attribute__((weak)) int DeleteDC(unsigned hdc)
+{
+    (void)hdc;
+    return 1;
+}
+
+/* A stand-in for the 1995 runtime library's routine that fills memory. */
+__attribute__((weak)) void *memset_rtl(void *memory, int value, unsigned count)
+{
+    return __builtin_memset(memory, value, count);
+}
+
+/* How many blocks of the memory the system lends are lent; resource_system.c keeps them. */
+extern unsigned blocks_lent(void);
+
+/* How a port is made anew: over an area, or over a width and a height from the origin. */
+enum init_routine { INIT_OVER_AREA, INIT_WITH_NO_AREA, INIT_BY_SIZE };
+
+/* What the port has before: no surface, or a surface it made, unlocked or locked. */
+enum earlier_surface { NO_EARLIER_SURFACE, EARLIER_SURFACE_UNLOCKED, EARLIER_SURFACE_LOCKED };
+
+struct init_case {
+    i16 recommended_height;
+    i16 orientation;
+    i16 warned_before;
+    i16 earlier;
+    RECT earlier_area;
+    i16 routine;
+    RECT area;
+};
+
+static int init_port(GRPort *port, const struct init_case *described)
+{
+    switch (described->routine) {
+    case INIT_OVER_AREA:
+        return GRPort_Init(port, (RECT *)&described->area);
+    case INIT_WITH_NO_AREA:
+        return GRPort_Init(port, 0);
+    default:
+        return GRPort_Init_wh(port, described->area.right, described->area.bottom);
+    }
+}
+
+/* case: how WinG recommends surfaces lie and the orientation the game asks for, whether the
+ * warning was given before, the surface the port has before and the area it was made over,
+ * and how the port is made anew
+ * answer: what the routine gives (16-bit); the port's width, height, stride, colour seed,
+ * bounds and clip (16-bit each); whether it is locked and has a surface (1 byte each); the
+ * table of where its rows start (32-bit each, noughts where it is not locked); its surface
+ * record's device context, palette, bitmap, previous object, orientation, width, height and
+ * stride (16-bit each, noughts without a surface); the bytes of its bitmap (32-bit); whether
+ * the earlier surface's bitmap was let go (1 byte); the warning given, the library's error and
+ * the blocks lent for surface records (16-bit each); the blocks lent once the port is let go,
+ * which the port's own memory counts with its bitmaps and tables of rows (16-bit) */
+static void run_grport_init_cases(void)
+{
+    struct init_case described;
+    GRPort port;
+    GrafRec *graf;
+    unsigned earlier_bitmap;
+    long table[ROW_TABLE_ENTRIES];
+    int32_t bitmap_bytes;
+    int row, made;
+
+    while (read_exactly(&described, sizeof described)) {
+        start_case();
+        device_contexts_made = 0;
+        bitmaps_made = 0;
+        recommended_height = described.recommended_height;
+        g_wing_warned = described.warned_before;
+        set_wing_orientation(described.orientation);
+        __builtin_memset(&port, 0, sizeof port);
+        earlier_bitmap = 0;
+        if (described.earlier != NO_EARLIER_SURFACE) {
+            GRPort_Init(&port, &described.earlier_area);
+            earlier_bitmap = port.win != 0 ? ((GrafRec *)port.win)->hbm : 0;
+            if (described.earlier == EARLIER_SURFACE_UNLOCKED)
+                MSUnlockGraf(&port);
+        }
+        g_gr_error = -1;
+        made = init_port(&port, &described);
+        graf = (GrafRec *)port.win;
+        write_i16(made);
+        write_i16(port.w);
+        write_i16(port.h);
+        write_i16(port.stride);
+        write_i16(port.current);
+        write_rect(&port.bounds);
+        write_rect(&port.rect);
+        write_truth(port.bits != 0);
+        write_truth(graf != 0);
+        __builtin_memset(table, 0, sizeof table);
+        if (port.bits != 0)
+            for (row = 0; row < ROW_TABLE_ENTRIES && row < port.h; row++)
+                table[row] = port.rows[row];
+        write_exactly(table, sizeof table);
+        write_i16(graf != 0 ? graf->hdc : 0);
+        write_i16(graf != 0 ? graf->hobj : 0);
+        write_i16(graf != 0 ? graf->hbm : 0);
+        write_i16(graf != 0 ? graf->old : 0);
+        write_i16(graf != 0 ? graf->topdown : 0);
+        write_i16(graf != 0 ? graf->w : 0);
+        write_i16(graf != 0 ? graf->h : 0);
+        write_i16(graf != 0 ? graf->stride : 0);
+        bitmap_bytes = graf != 0 ? bitmap_bytes_asked[graf->hbm] : 0;
+        write_exactly(&bitmap_bytes, sizeof bitmap_bytes);
+        write_truth(earlier_bitmap != 0 && bitmap_deleted[earlier_bitmap]);
+        write_i16(g_wing_warned);
+        write_i16(g_gr_error);
+        write_i16(blocks_lent());
+        GRPort_Init(&port, 0);
+        write_i16(blocks_lent());
+    }
+}
+
 const struct oracle_runner port_pixels_runners[] = {
     { "GRPort_IsLocked", run_grport_is_locked_cases },
     { "GRPort_GetClip", run_grport_get_clip_cases },
@@ -359,5 +545,7 @@ const struct oracle_runner port_pixels_runners[] = {
     { "GRPort_FillColor_all", run_grport_fill_color_all_cases },
     { "GRPort_CopyToPort", run_grport_copy_to_port_cases },
     { "Sprite_ExtractSprite", run_sprite_extract_sprite_cases },
+    { "round_up_4", run_round_up_4_cases },
+    { "GRPort_Init", run_grport_init_cases },
 };
 const unsigned port_pixels_runner_count = sizeof port_pixels_runners / sizeof port_pixels_runners[0];

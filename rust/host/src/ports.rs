@@ -3,18 +3,24 @@
 
 use colonization_rules::drawing::Port;
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::port_making::grport_init_struct;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_ref::WindowRef;
 
 use crate::blitters::{asm_copy_bits, asm_fill_rect, Area, BitmapShape};
-use crate::library_fields::{min_int_1068_9847, rect_height_1068_96c8, rect_width_1068_96a9};
+use crate::library_fields::{
+    error_code_set, min_int_1068_9847, rect_height_1068_96c8, rect_width_1068_96a9,
+};
 use crate::memory::{moved_by, Memory};
 use crate::surfaces::{
-    intersect_rect, msgraf_orient, return_null, wing_dib_pointer, DrawingSystem,
+    dispose_wing_surface, intersect_rect, msgraf_orient, msinit_graf, return_null,
+    wing_dib_pointer, DrawingSystem,
 };
 
 /// The bytes of one entry of a port's table of where its rows start.
 const ROW_START_BYTES: usize = 4;
+/// The drawing library's error for a port the system made no surface for.
+const NO_SURFACE_ERROR: i16 = 2;
 
 /// The ports a copy reads and writes, which may be one port.
 pub enum CopyPorts<'a> {
@@ -39,6 +45,46 @@ impl CopyPorts<'_> {
             CopyPorts::Same(port) => port,
         }
     }
+}
+
+/// The original's `GRPort_Init`: lets go of a port's surface and makes the port anew over
+/// an area, with a surface of its own, locked. With no area, or one without width or
+/// height, the port is left without a surface. Gives 1, or 0 where the system made no
+/// surface for the area.
+pub fn grport_init(system: &mut DrawingSystem, port: &mut Port, area: Option<&Rect>) -> i16 {
+    if port.window != WindowRef::NONE {
+        if grport_is_locked(port) != 0 {
+            msunlock_graf(system, port);
+        }
+        port.window = dispose_wing_surface(system, port.window);
+    }
+    let area =
+        area.filter(|area| rect_width_1068_96a9(area) != 0 && rect_height_1068_96c8(area) != 0);
+    let Some(area) = area else {
+        grport_init_struct(port, None);
+        return 1;
+    };
+    grport_init_struct(port, Some(area));
+    port.window = msinit_graf(system, &port.bounds);
+    if port.window == WindowRef::NONE {
+        error_code_set(system, NO_SURFACE_ERROR);
+        return 0;
+    }
+    port.row_bytes = system.record(port.window, "GRPort_Init").stride;
+    mslock_graf(system, port);
+    1
+}
+
+/// The original's `GRPort_Init_wh`: [`grport_init`] over an area `width` wide and `height`
+/// high from the origin.
+pub fn grport_init_wh(system: &mut DrawingSystem, port: &mut Port, width: i16, height: i16) -> i16 {
+    let area = Rect {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
+    grport_init(system, port, Some(&area))
 }
 
 /// The original's `GRPort_IsLocked`: 1 while a port's pixels can be reached, else nought.
