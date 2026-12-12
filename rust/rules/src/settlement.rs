@@ -69,6 +69,10 @@ impl Settlement {
         self.0[MISSION_OFFSET] as i8
     }
 
+    pub fn set_mission(&mut self, mission: i8) {
+        self.0[MISSION_OFFSET] = mission as u8;
+    }
+
     /// The nation number of the tribe that owns the settlement.
     pub fn owner(&self) -> u8 {
         self.0[OWNER_OFFSET]

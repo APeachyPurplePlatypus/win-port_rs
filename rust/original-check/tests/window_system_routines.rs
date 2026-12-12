@@ -2,6 +2,7 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 use colonization_rules::about_pictures::{init_letter_sprites, AboutPictures, LETTER_COUNT};
@@ -150,10 +151,12 @@ use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
+use colonization_rules::mission_burning::tribe_burn_missions;
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
-    NationControl, NATION_TEXT_RECORD_BYTES, START_COLUMN_OFFSET, START_ROW_OFFSET,
+    NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES, START_COLUMN_OFFSET,
+    START_ROW_OFFSET,
 };
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
@@ -254,9 +257,11 @@ use colonization_rules::screen_windows::{
     europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
+use colonization_rules::settlement;
 use colonization_rules::sheet_pictures::init_sprites;
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
+use colonization_rules::square_names::{say_where, Asker};
 use colonization_rules::stack_counts::{num_cargo_vessels, reset_colony_units, reset_europe_units};
 use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_stack_by_class};
 use colonization_rules::stack_placing::{
@@ -28143,6 +28148,8 @@ struct AskCase {
     square: Option<SquareSearch>,
     stack: Option<StackSearch>,
     put_down: Option<PutDown>,
+    said: Option<SayWhere>,
+    burn: Option<BurnCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -28449,6 +28456,185 @@ fn touches_where_units_off_the_map_stand((x, y): (i16, i16)) -> bool {
     x as u8 == OFF_THE_MAP || y as u8 == OFF_THE_MAP
 }
 
+/// The asker's case of `say_where`: the nation asking, whether sea lanes are named, and the
+/// terrain byte every square holds.
+#[derive(Clone)]
+struct SayWhere {
+    nation: i16,
+    names_sea_lanes: i16,
+    terrain: u8,
+}
+
+/// Matches `oracle/groups/window_system.c`: how the line starts and how long it is, what
+/// the colonies are named, the colony asked for before, and the text that names the high
+/// seas.
+const SAID_LINE_BYTES: usize = 0x40;
+const SAID_LINE_START: &[u8] = b"Near ";
+const COLONY_NAME: &[u8] = b"Colony ";
+const COLONY_ASKED_BEFORE: i16 = 0x55;
+const MISC_HIGH_SEAS_WORD: usize = 60;
+const HIGH_SEAS_TEXT: i16 = 2;
+/// Columns and rows said: those searched, the places in Europe of the powers asking and of
+/// no power, and a column off the map whose low byte is the first power's place.
+const PLACES_SAID: [i16; 12] = [-1, 0, 1, 5, 9, 57, 0x105, -20, -19, -17, -21, 0xec];
+/// Powers asking: none, and three European powers. Left out: a sea lane named for no power
+/// and a place in Europe named for a power past the four, whose names the original reads
+/// past the table of names.
+const NATIONS_ASKING: [i16; 3] = [0, 1, 3];
+/// Terrain bytes: land, the ocean, a sea lane, and a sea lane with the high bits set.
+const TERRAINS_SAID: [u8; 4] = [0x03, 0x19, 0x1a, 0xfa];
+
+impl SayWhere {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.nation, self.names_sea_lanes]);
+        bytes.push(self.terrain);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, colony) in game.colonies[..SEARCHED_RECORDS].iter_mut().enumerate() {
+            let name = &mut colony.as_mut()[colony::NAME_OFFSET..];
+            name[..COLONY_NAME.len()].copy_from_slice(COLONY_NAME);
+            name[COLONY_NAME.len()] = b'A' + record as u8;
+        }
+        game.map.terrain = vec![self.terrain; SEARCH_PLANE_BYTES];
+        for (nation, word) in game.nation_names.iter_mut().enumerate() {
+            *word = nation as i16 % SEARCH_POOL_TEXT_COUNT;
+        }
+        game.misc_words[MISC_HIGH_SEAS_WORD] = HIGH_SEAS_TEXT;
+        game.current.colony_requested = COLONY_ASKED_BEFORE;
+        let asker = Asker {
+            nation: self.nation,
+            names_sea_lanes: self.names_sea_lanes != 0,
+        };
+        ASKER_OF_SAY_WHERE.with(|given| given.set(asker));
+    }
+
+    fn line_before() -> [u8; SAID_LINE_BYTES] {
+        let mut line = [0; SAID_LINE_BYTES];
+        line[..SAID_LINE_START.len()].copy_from_slice(SAID_LINE_START);
+        line
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = LINE_SAID.with(|said| said.get()).to_vec();
+        bytes.extend(game.current.colony_requested.to_le_bytes());
+        bytes
+    }
+}
+
+thread_local! {
+    /// What a case of `say_where` gives the routine beside the square, and the line it
+    /// leaves, which the routines run through popup_ask's runner have no place for.
+    static ASKER_OF_SAY_WHERE: Cell<Asker> = const {
+        Cell::new(Asker {
+            nation: 0,
+            names_sea_lanes: false,
+        })
+    };
+    static LINE_SAID: Cell<[u8; SAID_LINE_BYTES]> = const { Cell::new([0; SAID_LINE_BYTES]) };
+}
+
+/// An asker that names sea lanes only when a power asks: the power asking is -1 only
+/// where it names none.
+fn random_say_where(dice: &mut Dice) -> SayWhere {
+    let names_sea_lanes = dice.pick(&[0, 1, 0x100]);
+    let nation = match names_sea_lanes {
+        0 if dice.roll(3) == 0 => -1,
+        _ => dice.pick(&NATIONS_ASKING),
+    };
+    SayWhere {
+        nation,
+        names_sea_lanes,
+        terrain: dice.pick(&TERRAINS_SAID),
+    }
+}
+
+/// The missions' case of `tribe_burn_missions`: each power's control byte, how many
+/// settlements the game counts, and each settlement's owner and mission bytes.
+#[derive(Clone)]
+struct BurnCase {
+    controls: [u8; 4],
+    settlement_count: i16,
+    settlements: [(u8, u8); BURNED_SETTLEMENTS],
+}
+
+/// Matches `oracle/groups/window_system.c`: the settlements set, and the words every tribe
+/// and every power is given.
+const BURNED_SETTLEMENTS: usize = 4;
+const NAME_WORD: i16 = 1;
+const ADJECTIVE_WORD: i16 = 0;
+/// Tribes and powers: the first and last tribes, and one between; the European powers, a
+/// tribe, the last tribe and no nation.
+const TRIBES_BURNING: [i16; 3] = [0, 1, 7];
+const POWERS_BURNED: [i16; 6] = [0, 1, 3, 4, 11, -1];
+/// Control bytes: a person, the computer, and defeated.
+const CONTROLS_GIVEN: [u8; 3] = [0, 1, 2];
+/// Mission bytes: the powers' missions, with and without high bits, a tribe's, and none.
+const MISSIONS_GIVEN: [u8; 7] = [0x00, 0x01, 0x03, 0x83, 0x0b, 0x14, 0xff];
+const SETTLEMENT_COUNTS_BURNED: [i16; 5] = [0, 1, 3, 4, -1];
+
+impl BurnCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.controls.to_vec();
+        bytes.extend(self.settlement_count.to_le_bytes());
+        for (owner, mission) in self.settlements {
+            bytes.extend([owner, mission]);
+        }
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        let mut pool = SEARCH_POOL.to_vec();
+        pool.push(0);
+        game.text_pool.heap = Heap::locked_over(pool);
+        game.text_pool.count = SEARCH_POOL_TEXT_COUNT;
+        game.text_pool.beyond_count_text = SEARCH_BEYOND_COUNT_TEXT;
+        for words in &mut game.tribe_words {
+            words.0[..2].copy_from_slice(&NAME_WORD.to_le_bytes());
+            words.0[2..4].copy_from_slice(&ADJECTIVE_WORD.to_le_bytes());
+        }
+        game.nation_names = [NAME_WORD; EUROPEAN_NATION_COUNT as usize];
+        game.nation_adjectives = [ADJECTIVE_WORD; EUROPEAN_NATION_COUNT as usize];
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control as i8));
+        }
+        game.header.set_settlement_count(self.settlement_count);
+        for (settlement, (owner, mission)) in game.settlements.iter_mut().zip(self.settlements) {
+            settlement.0[settlement::OWNER_OFFSET] = owner;
+            settlement.0[settlement::MISSION_OFFSET] = mission;
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        game.settlements[..BURNED_SETTLEMENTS]
+            .iter()
+            .map(|settlement| settlement.0[settlement::MISSION_OFFSET])
+            .collect()
+    }
+}
+
+/// Settlements owned by the tribe or by others, with missions of the power or of others.
+fn random_burn_case(dice: &mut Dice, tribe: i16, nation: i16) -> BurnCase {
+    let tribe_nation = tribe as u8 + EUROPEAN_NATION_COUNT;
+    let settlements = std::array::from_fn(|_| {
+        let owner = match dice.roll(2) {
+            0 => tribe_nation,
+            _ => dice.pick(&[4, 5, 0x0b, tribe_nation | 0x80]),
+        };
+        let mission = match dice.roll(2) {
+            0 => nation as u8 | (dice.roll(2) as u8 * 0x30),
+            _ => dice.pick(&MISSIONS_GIVEN),
+        };
+        (owner, mission)
+    });
+    BurnCase {
+        controls: std::array::from_fn(|_| dice.pick(&CONTROLS_GIVEN)),
+        settlement_count: dice.pick(&SETTLEMENT_COUNTS_BURNED),
+        settlements,
+    }
+}
+
 /// Links the records into stacks that each record's links agree on, each record under the
 /// one before it or starting a stack of its own: a unit is taken off its stack by the links
 /// it holds, and links that disagree could join a stack into a loop.
@@ -28528,6 +28714,12 @@ impl AskCase {
         if let Some(put_down) = &self.put_down {
             bytes.extend(put_down.oracle_input());
         }
+        if let Some(said) = &self.said {
+            bytes.extend(said.oracle_input());
+        }
+        if let Some(burn) = &self.burn {
+            bytes.extend(burn.oracle_input());
+        }
         bytes
     }
 
@@ -28567,6 +28759,12 @@ impl AskCase {
         }
         if let Some(put_down) = &self.put_down {
             put_down.set_up(&mut game, self.letter_limit);
+        }
+        if let Some(said) = &self.said {
+            said.set_up(&mut game);
+        }
+        if let Some(burn) = &self.burn {
+            burn.set_up(&mut game);
         }
         game
     }
@@ -28619,6 +28817,12 @@ impl AskCase {
         };
         if let (Some(_), Some(square)) = (&self.put_down, &self.square) {
             bytes.extend(PutDown::written(&game, square));
+        }
+        if self.said.is_some() {
+            bytes.extend(SayWhere::written(&game));
+        }
+        if self.burn.is_some() {
+            bytes.extend(BurnCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -28695,6 +28899,12 @@ enum Asking {
     MovingStack,
     /// The same, the unit given possibly none.
     SortingStack,
+    /// A square given as the letters a box takes (its column) and the flags (its row) said
+    /// to be where it is, which may run a popup once.
+    SayingWhere,
+    /// A tribe given as the letters a box takes, whose missions of a power given as the
+    /// flags are burned, which may run a popup once.
+    BurningMissions,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -28801,12 +29011,16 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::MakingUnit => dice.pick(&PICTURES_OR_KINDS_MADE),
         Asking::MovingStack => dice.pick(&UNITS_MOVED),
         Asking::SortingStack => dice.pick(&UNITS_SORTED),
+        Asking::SayingWhere => dice.pick(&PLACES_SAID),
+        Asking::BurningMissions => dice.pick(&TRIBES_BURNING),
     };
     let kind = loop {
         let kind = match asking {
             Asking::Once => dice.pick(&GIVEN_KINDS),
             Asking::OnceFramed => dice.pick(&FRAMES_GIVEN),
             Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
+            Asking::SayingWhere => dice.pick(&PLACES_SAID),
+            Asking::BurningMissions => dice.pick(&POWERS_BURNED),
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -28862,7 +29076,20 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 Some(random_put_down(dice, place, asking == Asking::MakingUnit)),
             )
         }
+        Asking::SayingWhere => (
+            Some(random_square_search(dice, letter_limit, kind)),
+            None,
+            None,
+        ),
         _ => (None, None, None),
+    };
+    let said = match asking {
+        Asking::SayingWhere => Some(random_say_where(dice)),
+        _ => None,
+    };
+    let burn = match asking {
+        Asking::BurningMissions => Some(random_burn_case(dice, letter_limit, kind)),
+        _ => None,
     };
     AskCase {
         text,
@@ -28893,6 +29120,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         square,
         stack,
         put_down,
+        said,
+        burn,
     }
 }
 
@@ -29560,6 +29789,40 @@ fn stacks_moved_match_the_original() {
         Asking::SortingStack,
         400,
         0x5c42,
+    );
+}
+
+#[test]
+fn say_where_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "say_where",
+        |game, system, controls, report, text, y, fonts| {
+            let square = Square { x: text.chosen, y };
+            let asker = ASKER_OF_SAY_WHERE.with(|given| given.get());
+            let mut line = SayWhere::line_before();
+            say_where(
+                game, system, controls, report, &mut line, square, asker, fonts,
+            );
+            LINE_SAID.with(|said| said.set(line));
+            0
+        },
+        Asking::SayingWhere,
+        400,
+        0x5c50,
+    );
+}
+
+#[test]
+fn tribe_burn_missions_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_burn_missions",
+        |game, system, controls, report, text, nation, fonts| {
+            tribe_burn_missions(game, system, controls, report, text.chosen, nation, fonts);
+            0
+        },
+        Asking::BurningMissions,
+        400,
+        0x5c60,
     );
 }
 

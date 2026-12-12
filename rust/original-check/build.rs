@@ -10,7 +10,9 @@
 //! the base of a window object) lists them in `NAME.cxx_routines` instead.
 //!
 //! A routine that the shared stand-ins already define, for the routines that call it, is
-//! listed in `NAME.renamed_routines` as `routine new_name`, and built under the new name.
+//! listed in `NAME.renamed_routines` as `routine new_name`, and built under the new name. A
+//! routine whose calls to such a routine must reach the original instead is listed in
+//! `NAME.redirected_routines` as `routine called new_name`, and built calling `new_name`.
 //!
 //! The game's groups stand in for the drawing library's routines, so the drawing library's
 //! own groups are built into an oracle of their own.
@@ -101,10 +103,21 @@ fn build_oracle_program(
     for (routine, new_name) in renamed_routines_listed_by(groups_directory, &group_names) {
         let original = find_original_routine(repository_root, &routine);
         println!("cargo:rerun-if-changed={}", original.display());
-        sources.push(renamed_c_source(
+        sources.push(c_source_naming(
             &original,
-            &routine,
+            (&routine, &new_name),
             &new_name,
+            output_directory,
+        ));
+    }
+    for (routine, called, new_name) in redirected_routines_listed_by(groups_directory, &group_names)
+    {
+        let original = find_original_routine(repository_root, &routine);
+        println!("cargo:rerun-if-changed={}", original.display());
+        sources.push(c_source_naming(
+            &original,
+            (&called, &new_name),
+            &routine,
             output_directory,
         ));
     }
@@ -189,26 +202,62 @@ fn renamed_routines_listed_by(
     groups_directory: &Path,
     group_names: &[String],
 ) -> BTreeSet<(String, String)> {
-    let mut renamed = BTreeSet::new();
-    for group_name in group_names {
-        let list = groups_directory.join(format!("{group_name}.renamed_routines"));
-        if !list.exists() {
-            continue;
-        }
-        let listed = fs::read_to_string(&list)
-            .unwrap_or_else(|error| panic!("could not read {}: {error}", list.display()));
-        for line in names_listed_in(&listed) {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let [routine, new_name] = fields[..] else {
-                panic!(
+    lines_listed_by(groups_directory, group_names, "renamed_routines")
+        .into_iter()
+        .map(
+            |(list, line)| match line.split_whitespace().collect::<Vec<_>>()[..] {
+                [routine, new_name] => (routine.to_string(), new_name.to_string()),
+                _ => panic!(
                     "{}: expected `routine new_name`, found `{line}`",
                     list.display()
-                );
-            };
-            renamed.insert((routine.to_string(), new_name.to_string()));
-        }
-    }
-    renamed
+                ),
+            },
+        )
+        .collect()
+}
+
+/// Every original routine the groups list as built with its calls to another routine sent to
+/// a new name, with the routine called and that name. A group need not have such a list.
+fn redirected_routines_listed_by(
+    groups_directory: &Path,
+    group_names: &[String],
+) -> BTreeSet<(String, String, String)> {
+    lines_listed_by(groups_directory, group_names, "redirected_routines")
+        .into_iter()
+        .map(
+            |(list, line)| match line.split_whitespace().collect::<Vec<_>>()[..] {
+                [routine, called, new_name] => (
+                    routine.to_string(),
+                    called.to_string(),
+                    new_name.to_string(),
+                ),
+                _ => panic!(
+                    "{}: expected `routine called new_name`, found `{line}`",
+                    list.display()
+                ),
+            },
+        )
+        .collect()
+}
+
+/// Each line of the groups' lists with the given extension, with the list it is in.
+fn lines_listed_by(
+    groups_directory: &Path,
+    group_names: &[String],
+    extension: &str,
+) -> Vec<(PathBuf, String)> {
+    group_names
+        .iter()
+        .map(|group_name| groups_directory.join(format!("{group_name}.{extension}")))
+        .filter(|list| list.exists())
+        .flat_map(|list| {
+            let listed = fs::read_to_string(&list)
+                .unwrap_or_else(|error| panic!("could not read {}: {error}", list.display()));
+            names_listed_in(&listed)
+                .map(|line| (list.clone(), line))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 fn names_listed_in(list: &str) -> impl Iterator<Item = String> + '_ {
@@ -246,19 +295,19 @@ fn c_source_of(original: &Path, output_directory: &Path) -> PathBuf {
     copy
 }
 
-/// A copy of an original routine, as `c_source_of` gives it, in which the routine's name
-/// stands for `new_name`.
-fn renamed_c_source(
+/// A copy of an original routine, as `c_source_of` gives it, named `copy_name`, in which
+/// `name` stands for `stands_for`.
+fn c_source_naming(
     original: &Path,
-    routine: &str,
-    new_name: &str,
+    (name, stands_for): (&str, &str),
+    copy_name: &str,
     output_directory: &Path,
 ) -> PathBuf {
     let text = fs::read_to_string(original)
         .unwrap_or_else(|error| panic!("could not read {}: {error}", original.display()));
-    let copy = output_directory.join(format!("{new_name}.c"));
+    let copy = output_directory.join(format!("{copy_name}.c"));
     let renamed = format!(
-        "#define {routine} {new_name}\n#line 1 \"{}\"\n{}",
+        "#define {name} {stands_for}\n#line 1 \"{}\"\n{}",
         original.display(),
         text.replace(C_LINKAGE_MARK, "extern")
     );

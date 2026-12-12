@@ -14,7 +14,7 @@ use crate::window_classes::ReportWindowParts;
 const NO_UNIT: i16 = -1;
 /// A power's units in Europe stand on a square off the map, both of whose coordinates are
 /// the power's number less this.
-const EUROPE_SQUARE_OFFSET: i16 = 0x14;
+pub(crate) const EUROPE_SQUARE_OFFSET: i16 = 0x14;
 
 /// The original's `nth_cargo_vessel`: the unit that can carry cargo which is number
 /// `vessel_number`, counted from zero and from the top, on the current colony's square; -1
