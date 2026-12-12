@@ -108,6 +108,12 @@ pub fn msget_ticks_1068_990a(clock: &mut impl TickClock) -> i32 {
 }
 
 /// The original's `swap_word_identity_1068_9518`: the number it is given, unchanged.
+/// The original's `byte_swap_1068_97f1`: a word with its two bytes swapped, as the
+/// pictures' sizes are stored with their high byte first.
+pub fn byte_swap_1068_97f1(word: u16) -> u16 {
+    word.swap_bytes()
+}
+
 pub fn swap_word_identity_1068_9518(word: i16) -> i16 {
     word
 }

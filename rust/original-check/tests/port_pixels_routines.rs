@@ -9,6 +9,7 @@
 //! The oracle's pointers do not wrap at 64 kilobytes, so the cuts are of bitmaps smaller
 //! than that; the host crate's own tests show the wrap (B99).
 
+use colonization_host::library_fields::byte_swap_1068_97f1;
 use colonization_host::memory::{msallocate_handle, mshlock};
 use colonization_host::ports::{
     grport_copy_to_port, grport_fill_color, grport_fill_color_all, grport_get_clip, grport_init,
@@ -17,7 +18,9 @@ use colonization_host::ports::{
 use colonization_host::sprite_extraction::{
     sprite_extract, sprite_extract_key_rect, sprite_extract_mask, sprite_extract_sprite,
 };
-use colonization_host::surfaces::{round_up_4, set_wing_orientation, DrawingSystem, GrafRec};
+use colonization_host::surfaces::{
+    round_up_4, set_wing_orientation, wing_dib_flip, DrawingSystem, GrafRec,
+};
 use colonization_rules::drawing::{Port, Sprite};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
@@ -829,4 +832,56 @@ fn grport_init_matches_the_original() {
         );
     }
     assert_drawing_matches_original("GRPort_Init", &oracle_input, &ported_results);
+}
+
+#[test]
+fn byte_swap_1068_97f1_matches_the_original() {
+    let words = 0..=u16::MAX;
+    let oracle_input: Vec<u8> = words.clone().flat_map(u16::to_le_bytes).collect();
+    let ported_results: Vec<u8> = words
+        .flat_map(|word| byte_swap_1068_97f1(word).to_le_bytes())
+        .collect();
+    assert_drawing_matches_original("byte_swap_1068_97f1", &oracle_input, &ported_results);
+}
+
+/// Surfaces of strides that are and are not multiples of four, of every height their bitmap
+/// holds. Surfaces of no height are left out: the original points before the bitmap without
+/// reading it, where the port stops; no surface the system makes has no height.
+fn flip_cases() -> Vec<(i16, i16)> {
+    let mut cases = Vec::new();
+    for stride in [1, 3, 4, 6, 32, 36, 255] {
+        let most_rows = BITMAP_BYTES as i16 / stride;
+        cases.extend((1..=most_rows.min(40)).map(|height| (stride, height)));
+        cases.push((stride, most_rows));
+    }
+    cases
+}
+
+#[test]
+fn wing_dib_flip_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (number, (stride, height)) in flip_cases().into_iter().enumerate() {
+        let pixels = patterned_pixels(number);
+        let mut system = DrawingSystem::default();
+        let bitmap = system.create_bitmap(BITMAP_BYTES);
+        let bitmap_pixels = system.bitmap_pixels(bitmap);
+        system
+            .memory
+            .bytes_mut(bitmap_pixels, "test")
+            .copy_from_slice(&pixels);
+        let surface = system.keep_record(GrafRec {
+            bitmap,
+            stride,
+            height,
+            ..GrafRec::default()
+        });
+        wing_dib_flip(&mut system, surface);
+        push_words(&mut oracle_input, &[stride, height]);
+        oracle_input.extend(pixels);
+        ported_results.extend(system.memory.bytes(bitmap_pixels, "test"));
+        let scratch_lent = system.memory.lent_block_count() - 1;
+        push_words(&mut ported_results, &[scratch_lent as i16]);
+    }
+    assert_drawing_matches_original("wing_dib_flip", &oracle_input, &ported_results);
 }

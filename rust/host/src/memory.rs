@@ -279,16 +279,21 @@ pub fn report_error_1070_dc82() {}
 /// The original's `MSCopyMem`: copies `count` bytes from where one far pointer points to
 /// where another does.
 pub fn mscopy_mem(memory: &mut Memory, from: FarPointer, onto: FarPointer, count: i32) {
-    const ROUTINE: &str = "MSCopyMem";
+    hmemcpy(memory, onto, from, count, "MSCopyMem");
+}
+
+/// The system's `hmemcpy`: copies `count` bytes from where one pointer points to where
+/// another does, across a block's 64 kilobytes as huge pointers move.
+pub fn hmemcpy(memory: &mut Memory, onto: FarPointer, from: FarPointer, count: i32, routine: &str) {
     let count = usize::try_from(count)
-        .unwrap_or_else(|_| panic!("`{ROUTINE}` is asked to copy {count} bytes"));
-    let copied = memory.bytes(from, ROUTINE).get(..count).map(<[u8]>::to_vec);
+        .unwrap_or_else(|_| panic!("`{routine}` is asked to copy {count} bytes"));
+    let copied = memory.bytes(from, routine).get(..count).map(<[u8]>::to_vec);
     let copied = copied.unwrap_or_else(|| {
-        panic!("`{ROUTINE}` reads {count} bytes from {from:x?}, past the end of its block")
+        panic!("`{routine}` reads {count} bytes from {from:x?}, past the end of its block")
     });
-    let destination = memory.bytes_mut(onto, ROUTINE);
+    let destination = memory.bytes_mut(onto, routine);
     let destination = destination.get_mut(..count).unwrap_or_else(|| {
-        panic!("`{ROUTINE}` writes {count} bytes at {onto:x?}, past the end of its block")
+        panic!("`{routine}` writes {count} bytes at {onto:x?}, past the end of its block")
     });
     destination.copy_from_slice(&copied);
 }

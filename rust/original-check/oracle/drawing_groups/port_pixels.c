@@ -536,6 +536,37 @@ static void run_grport_init_cases(void)
     }
 }
 
+/* case: a word (16-bit)
+ * answer: the word with its bytes swapped (16-bit) */
+static void run_byte_swap_cases(void)
+{
+    u16 word;
+
+    while (read_exactly(&word, sizeof word))
+        write_i16(byte_swap_1068_97f1(word));
+}
+
+/* case: a surface's stride and height (16-bit each) and its pixels
+ * answer: the pixels afterwards; the blocks lent for scratch afterwards (16-bit) */
+static void run_wing_dib_flip_cases(void)
+{
+    static unsigned char pixels[BITMAP_BYTES];
+    GrafRec graf;
+    i16 stride, height;
+
+    while (read_exactly(&stride, sizeof stride) && read_exactly(&height, sizeof height)
+           && read_exactly(pixels, sizeof pixels)) {
+        __builtin_memset(&graf, 0, sizeof graf);
+        pixels_of_bitmap[FROM_BITMAP] = pixels;
+        graf.hbm = FROM_BITMAP;
+        graf.stride = stride;
+        graf.h = height;
+        wing_dib_flip((Wing *)&graf);
+        write_exactly(pixels, sizeof pixels);
+        write_i16(blocks_lent());
+    }
+}
+
 const struct oracle_runner port_pixels_runners[] = {
     { "GRPort_IsLocked", run_grport_is_locked_cases },
     { "GRPort_GetClip", run_grport_get_clip_cases },
@@ -547,5 +578,7 @@ const struct oracle_runner port_pixels_runners[] = {
     { "Sprite_ExtractSprite", run_sprite_extract_sprite_cases },
     { "round_up_4", run_round_up_4_cases },
     { "GRPort_Init", run_grport_init_cases },
+    { "byte_swap_1068_97f1", run_byte_swap_cases },
+    { "wing_dib_flip", run_wing_dib_flip_cases },
 };
 const unsigned port_pixels_runner_count = sizeof port_pixels_runners / sizeof port_pixels_runners[0];
