@@ -7,6 +7,7 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_ref::WindowRef;
 
+use crate::color_tables::{PaletteEntry, Rgb, COLOUR_COUNT};
 use crate::memory::{
     hmemcpy, msallocate_handle, msdispose_handle, mshlock, mshunlock, report_error_1070_dc82,
     Memory,
@@ -63,6 +64,16 @@ pub struct DrawingSystem {
     /// Whether the warning that WinG recommends bottom-up surfaces was given: the original's
     /// `g_wing_warned`.
     pub wing_warned: i16,
+    /// The colours of each of the system's palettes, by the palette's handle.
+    palettes: HashMap<u16, [PaletteEntry; COLOUR_COUNT]>,
+    /// The colours of each surface's bitmap, by the surface's device context.
+    bitmap_colours: HashMap<u16, [Rgb; COLOUR_COUNT]>,
+    /// How many colours the system keeps for itself at each end of a palette: the
+    /// original's `g_reserved_count`.
+    pub reserved_colour_count: i16,
+    /// 1 where the screen shows its colours through a palette: the original's
+    /// `g_palette_mode`.
+    pub palette_mode: i16,
     /// The colour text and lines are drawn in.
     pub line_colour: u8,
     /// The number of the drawing library's last error.
@@ -95,6 +106,37 @@ impl DrawingSystem {
         }
         self.memory.free(pixels, "DeleteObject");
         self.bitmaps[usize::from(bitmap) - 1] = FarPointer::NONE;
+    }
+
+    /// The system's `SetPaletteEntries`: sets colours of a palette from `start` on.
+    pub fn set_palette_entries(&mut self, palette: u16, start: i16, entries: &[PaletteEntry]) {
+        let places = colour_places("SetPaletteEntries", start, entries.len());
+        let colours = self
+            .palettes
+            .entry(palette)
+            .or_insert([PaletteEntry::default(); COLOUR_COUNT]);
+        colours[places].copy_from_slice(entries);
+    }
+
+    /// The colours of a palette, where any were set.
+    pub fn palette_entries(&self, palette: u16) -> Option<&[PaletteEntry; COLOUR_COUNT]> {
+        self.palettes.get(&palette)
+    }
+
+    /// WinG's `WinGSetDIBColorTable`: sets colours of the bitmap of a surface's device
+    /// context from `start` on.
+    pub fn set_bitmap_colours(&mut self, device_context: u16, start: i16, colours: &[Rgb]) {
+        let places = colour_places("WinGSetDIBColorTable", start, colours.len());
+        let table = self
+            .bitmap_colours
+            .entry(device_context)
+            .or_insert([Rgb::default(); COLOUR_COUNT]);
+        table[places].copy_from_slice(colours);
+    }
+
+    /// The colours of the bitmap of a surface's device context, where any were set.
+    pub fn bitmap_colours(&self, device_context: u16) -> Option<&[Rgb; COLOUR_COUNT]> {
+        self.bitmap_colours.get(&device_context)
     }
 
     /// Makes a device context and gives its handle, which is never nought.
@@ -186,6 +228,15 @@ pub fn intersect_rect(first: &Rect, second: &Rect) -> Rect {
     } else {
         overlap
     }
+}
+
+/// The places of `count` colours of a table of 256 from `start` on.
+fn colour_places(call: &str, start: i16, count: usize) -> std::ops::Range<usize> {
+    let first = usize::try_from(start).ok();
+    let places = first.map(|first| first..first + count);
+    places
+        .filter(|places| places.end <= COLOUR_COUNT)
+        .unwrap_or_else(|| panic!("`{call}` sets {count} colours from {start}, outside 256"))
 }
 
 /// The original's `round_up_4`: a number rounded up to a multiple of four.

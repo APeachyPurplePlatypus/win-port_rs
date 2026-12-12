@@ -1,0 +1,11 @@
+MSSetCTEntry
+CTable_Fill
+CTable_UpdatePal
+MSUpdatePalette
+CTable_Reseed
+ctable_seed
+GRPort_ColorSync
+set_all_dib_colours
+wing_set_dib_colours
+palette_entry_rgb
+palette_get_entry_rgb
