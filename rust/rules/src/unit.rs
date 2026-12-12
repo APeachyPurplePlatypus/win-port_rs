@@ -224,6 +224,10 @@ impl Unit {
         Specialty(self.0[SPECIALTY_OFFSET] as i8)
     }
 
+    pub fn set_specialty(&mut self, specialty: Specialty) {
+        self.0[SPECIALTY_OFFSET] = specialty.0 as u8;
+    }
+
     pub fn unit_above(&self) -> i16 {
         read_i16(&self.0, UNIT_ABOVE_OFFSET)
     }

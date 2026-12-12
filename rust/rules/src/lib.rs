@@ -264,6 +264,7 @@ pub mod unit_turn;
 pub mod unit_type;
 pub mod village;
 pub mod village_removal;
+pub mod village_teaching;
 pub mod village_threat;
 pub mod village_trade;
 pub mod vlist;
