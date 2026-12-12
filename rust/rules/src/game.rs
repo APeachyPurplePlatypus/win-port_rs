@@ -546,6 +546,9 @@ pub struct Game {
     pub brush_bounds: BrushBounds,
     /// The player's choices for the new world's land, from 0 to 2 each.
     pub world_options: [i16; WORLD_OPTION_COUNT],
+    /// How many times the strokes that raise a new map's land have touched a square, all
+    /// told.
+    pub land_count: i16,
     pub is_viewer_dismissed: bool,
     pub is_work_buffer_dismissed: bool,
     pub is_bordered_window_dismissed: bool,
@@ -823,6 +826,7 @@ impl Game {
             are_opening_pages_over: false,
             brush_bounds: BrushBounds::default(),
             world_options: [0; WORLD_OPTION_COUNT],
+            land_count: 0,
             is_viewer_dismissed: false,
             is_work_buffer_dismissed: false,
             is_bordered_window_dismissed: false,

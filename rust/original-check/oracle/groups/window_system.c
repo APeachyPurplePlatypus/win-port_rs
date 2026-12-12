@@ -11238,6 +11238,45 @@ static void run_map_find_continents_cases(void)
     }
 }
 
+/* elevate
+ * As for island, on the feature plane given, the second world option and the land count
+ * given.
+ * case:   as for island, then whether to pick land, the second world option and the land
+ *         count (16-bit each), then the feature plane's bytes
+ * answer: the feature plane's bytes, the land count (16-bit), then as for island */
+#define ELEVATE_FEATURES_HANDLE 13
+
+extern void elevate(int pick_land);
+
+static void run_elevate_cases(void)
+{
+    i16 elevate_given[13];
+
+    while (read_exactly(elevate_given, sizeof elevate_given)) {
+        read_exactly(features_plane, sizeof features_plane);
+        set_up_the_sites_plane(elevate_given[0], elevate_given[1], elevate_given[4]);
+        memory_by_handle[ELEVATE_FEATURES_HANDLE] = features_plane;
+        g_plane1_handle = ELEVATE_FEATURES_HANDLE;
+        g_plane1 = features_plane;
+        g_plane3 = sites_plane;
+        bytes_the_system_reports = SITES_BYTES;
+        __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+        __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+        g_x_lo = (signed char)elevate_given[5];
+        g_x_hi = (signed char)elevate_given[6];
+        g_y_lo = (signed char)elevate_given[7];
+        g_y_hi = (signed char)elevate_given[8];
+        generator_state = (u16)elevate_given[9];
+        g_world_opt[1] = elevate_given[11];
+        g_land_count = elevate_given[12];
+        elevate(elevate_given[10]);
+        write_exactly(features_plane, sizeof features_plane);
+        write_exactly(&g_land_count, 2);
+        write_the_sites_plane_and_the_calls();
+        write_generator_state();
+    }
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -13928,6 +13967,7 @@ const struct oracle_runner window_system_runners[] = {
     { "do_rivers", run_do_rivers_cases },
     { "map_analysis", run_map_analysis_cases },
     { "map_find_continents", run_map_find_continents_cases },
+    { "elevate", run_elevate_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

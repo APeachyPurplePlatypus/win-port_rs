@@ -113,7 +113,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
-use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, island, BrushBounds};
+use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, elevate, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -18373,6 +18373,100 @@ fn map_find_continents_matches_the_original() {
         ported_results.extend(sites_and_calls(&game, &system));
     }
     assert_matches_original("map_find_continents", &oracle_input, &ported_results);
+}
+
+/// A feature plane where each square is raised by the pattern, or not at all one time in
+/// `unraised_one_in`.
+fn raised_land(unraised_one_in: usize) -> Vec<u8> {
+    (0..SITES_BYTES)
+        .map(|position| {
+            let raised = pattern_byte(position, FEATURES_PATTERN_SALT);
+            if usize::from(raised) % unraised_one_in == 0 {
+                0
+            } else {
+                raised
+            }
+        })
+        .collect()
+}
+
+/// Strokes that pick unraised land, on land mostly unraised and on land with few squares
+/// unraised, and strokes that do not, with each choice of the land's spread; the brush
+/// bounds the map is made with; seeds at each end of their range and between, on two map
+/// sizes; a land count about to pass the largest a 16-bit number holds.
+#[test]
+fn elevate_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    const SEEDS: [u16; 10] = [1, 2, 3, 5, 8, 777, 4321, 12345, 0x7fff, 0xffff];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for map_size in MAP_SIZES {
+        let (width, height) = (map_size.width, map_size.height);
+        let bounds = [3, width - 6, 5, height - 6];
+        let strokes = [
+            (1, 0, 2),
+            (1, 1, 30),
+            (0, 0, 2),
+            (0, 1, 2),
+            (0, 2, 2),
+            (0, 3, 2),
+        ];
+        for (pick_land, land_spread, unraised_one_in) in strokes {
+            let features = raised_land(unraised_one_in);
+            for (variant, seed) in SEEDS.into_iter().enumerate() {
+                let is_sent_away = variant == 2;
+                let land_count: i16 = if variant == 9 { i16::MAX - 20 } else { 100 };
+                let numbers = [
+                    width,
+                    height,
+                    width / 2,
+                    height / 2,
+                    i16::from(is_sent_away),
+                    bounds[0],
+                    bounds[1],
+                    bounds[2],
+                    bounds[3],
+                    seed as i16,
+                    pick_land,
+                    land_spread,
+                    land_count,
+                ];
+                for number in numbers {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                oracle_input.extend(&features);
+                let mut game = game_with_patterned_sites(map_size, is_sent_away);
+                game.map.features = features.clone();
+                game.steps.column_steps = COMPASS_COLUMN_STEPS;
+                game.steps.row_steps = COMPASS_ROW_STEPS;
+                game.brush_bounds = BrushBounds {
+                    west: bounds[0] as i8,
+                    east: bounds[1] as i8,
+                    north: bounds[2] as i8,
+                    south: bounds[3] as i8,
+                };
+                game.random = RandomGenerator::seeded_with(seed);
+                game.world_options[1] = land_spread;
+                game.land_count = land_count;
+                let mut system = noting_system(0);
+                elevate(&mut game, &mut system, &Controls::default(), pick_land);
+                ported_results.extend(&game.map.features);
+                ported_results.extend(game.land_count.to_le_bytes());
+                ported_results.extend(sites_and_calls(&game, &system));
+                ported_results.extend(game.random.state.to_le_bytes());
+            }
+        }
+    }
+    assert_matches_original("elevate", &oracle_input, &ported_results);
 }
 
 /// Up to twelve checks in a row from the first page, with the clock moving on by more and

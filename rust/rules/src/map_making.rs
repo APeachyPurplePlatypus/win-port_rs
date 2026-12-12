@@ -6,7 +6,7 @@ use crate::game::Game;
 use crate::map::on_map;
 use crate::map_planes::{terrain_is_ocean, FIRST_FOREST, OCEAN};
 use crate::opening_pages::{build_check, OpeningHost};
-use crate::plane_buffer::{buffer_get, buffer_put};
+use crate::plane_buffer::{buffer_fill, buffer_get, buffer_put};
 use crate::random::{rand_range, RandomGenerator};
 
 /// What the map's steps give [`build_check`]: the player cannot send the pages away.
@@ -33,6 +33,10 @@ const SPLASH_CHANCE: i16 = 4;
 pub const WORLD_OPTION_COUNT: usize = 4;
 /// The world option for how much land there is.
 const LAND_MASS: usize = 0;
+/// The world option for how far the land spreads: from this choice on, land is raised with
+/// the brush that splashes.
+const LAND_SPREAD: usize = 1;
+const SPLASHING_LAND_SPREAD: i16 = 2;
 /// The world option for how wet the land is.
 const CLIMATE: usize = 3;
 
@@ -66,6 +70,17 @@ const WETTER_KIND_STEP: u8 = FIRST_FOREST;
 const HIGH_GROUND: u8 = 0x20;
 const RIVER: u8 = 0x40;
 const MAJOR_RIVER: u8 = 0x80;
+
+/// A stroke starts in a column from 8 to the map's width less 9, and a row from 4 to its
+/// height less 5.
+const STROKE_WEST_MARGIN: i16 = 7;
+const STROKE_COLUMNS_LEFT_OUT: i16 = 0x10;
+const STROKE_NORTH_MARGIN: i16 = 3;
+const STROKE_ROWS_LEFT_OUT: i16 = 8;
+const STROKE_ROLL_SIDES: i16 = 10;
+/// A roll of this or more paints the island a second time, and of one more a third.
+const SECOND_ISLAND_ROLL: i16 = 7;
+const THIRD_ISLAND_ROLL: i16 = 8;
 
 const WATER_WAS_MADE: i16 = 1;
 const NOTHING_CHANGED: i16 = 0;
@@ -458,6 +473,69 @@ fn make_the_land_around_the_source_wetter(game: &mut Game, source: (i16, i16)) {
                 y,
                 byte.wrapping_add(WETTER_KIND_STEP),
             );
+        }
+    }
+}
+
+/// The original's `elevate`: one stroke that raises the map's land. A brush paints the site
+/// plane, cleared first, from a random square inside the margins; then every square it
+/// painted is raised by one in the feature plane, which so counts the strokes on each
+/// square, and counted in the land count. Where `pick_land` is set, the stroke starts on a
+/// square no stroke has raised and paints one to three islands; otherwise the land's spread
+/// picks the brush.
+pub fn elevate(game: &mut Game, host: &mut impl OpeningHost, controls: &Controls, pick_land: i16) {
+    buffer_fill(&mut game.map.sites, 0);
+    let (x, y) = pick_a_stroke_start(game, pick_land != 0);
+    if pick_land != 0 {
+        let roll = rand_range(&mut game.random, 1, STROKE_ROLL_SIDES);
+        island(game, host, controls, x, y);
+        if roll >= SECOND_ISLAND_ROLL {
+            island(game, host, controls, x, y);
+        }
+        if roll >= THIRD_ISLAND_ROLL {
+            island(game, host, controls, x, y);
+        }
+    } else if game.world_options[LAND_SPREAD] >= SPLASHING_LAND_SPREAD {
+        blob2(game, host, controls, x, y);
+    } else {
+        blob(game, host, controls, x, y);
+    }
+    raise_what_the_stroke_painted(game);
+    build_check(game, host, controls, PAGES_GO_ON);
+}
+
+fn pick_a_stroke_start(game: &mut Game, is_on_unraised_land: bool) -> (i16, i16) {
+    let size = game.map_size;
+    loop {
+        let highest_column = size.width.wrapping_sub(STROKE_COLUMNS_LEFT_OUT);
+        let highest_row = size.height.wrapping_sub(STROKE_ROWS_LEFT_OUT);
+        let x = rand_range(&mut game.random, 1, highest_column).wrapping_add(STROKE_WEST_MARGIN);
+        let y = rand_range(&mut game.random, 1, highest_row).wrapping_add(STROKE_NORTH_MARGIN);
+        let is_raised = buffer_get(&game.map.features, size, x, y) != 0;
+        if !is_on_unraised_land || !is_raised {
+            return (x, y);
+        }
+    }
+}
+
+fn raise_what_the_stroke_painted(game: &mut Game) {
+    let size = game.map_size;
+    if size.width <= 0 || size.height <= 0 {
+        return;
+    }
+    let square_count = usize::from(size.width as u16) * usize::from(size.height as u16);
+    let planes = &mut game.map;
+    assert!(
+        square_count <= planes.sites.len() && square_count <= planes.features.len(),
+        "elevate walks {square_count} squares of map planes of {} and {} bytes",
+        planes.sites.len(),
+        planes.features.len()
+    );
+    let painted = planes.sites[..square_count].iter();
+    for (raised, painted) in planes.features[..square_count].iter_mut().zip(painted) {
+        if *painted != 0 {
+            *raised = raised.wrapping_add(1);
+            game.land_count = game.land_count.wrapping_add(1);
         }
     }
 }
