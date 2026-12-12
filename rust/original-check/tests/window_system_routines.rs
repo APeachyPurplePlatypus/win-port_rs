@@ -145,6 +145,7 @@ use colonization_rules::map_region::{
 use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
+use colonization_rules::map_unit_picture::generate_unit_stack;
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
@@ -17304,6 +17305,157 @@ fn piece_draw_noport_matches_the_original() {
         })
         .collect();
     assert_drawn_as_the_original("PieceDraw_noport", &zoomed_cases, draw_piece_noport_case);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const STACK_MAP_COLUMNS: i16 = 40;
+const STACK_MAP_ROWS: i16 = 70;
+const SETTLEMENT_BIT: i16 = 0x02;
+const EUROPEAN_POWERS: i16 = 4;
+
+/// A unit drawn on the map by `GenerateUnitStack`, as in its runner: the two flags, the
+/// first column and row on the screen, the size of a square, the height of a unit's
+/// picture, the feature | holder<<8 bytes of the unit's square, the colonies recorded and
+/// the column | row<<8 of the first. The second colony is on the unit's square.
+struct UnitStackCase {
+    drawn: DrawnCase,
+    stack: [i16; 10],
+}
+
+impl UnitStackCase {
+    fn unit_square(&self) -> (i16, i16) {
+        let place = self.drawn.numbers[5];
+        (low_byte(place), high_byte(place))
+    }
+}
+
+impl DrawnCaseWithMore for UnitStackCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        self.stack
+            .iter()
+            .flat_map(|number| number.to_le_bytes())
+            .collect()
+    }
+}
+
+/// Whether the map would show a European colony on the unit's square that no colony
+/// recorded stands on, which the original reports in a message the drawing cases leave out.
+fn is_colony_unrecorded(case: &UnitStackCase) -> bool {
+    let (column, row) = case.unit_square();
+    let [.., feature_and_holder, colony_count, first_colony_place] = case.stack;
+    let is_on_map = column < STACK_MAP_COLUMNS && row < STACK_MAP_ROWS;
+    let shows_colony = low_byte(feature_and_holder) & SETTLEMENT_BIT != 0
+        && high_byte(feature_and_holder) >> 4 < EUROPEAN_POWERS;
+    let is_recorded =
+        colony_count >= 2 || (colony_count == 1 && first_colony_place == case.drawn.numbers[5]);
+    is_on_map && shows_colony && !is_recorded
+}
+
+/// Every pair of flags, squares in and out of the screen, colonies shown on the unit's
+/// square or not and recorded there or elsewhere. A colony the map shows with none recorded
+/// on its square is left out: the original reports it in a message box.
+fn unit_stack_cases() -> Vec<UnitStackCase> {
+    let mut dice = Dice(0x5e40);
+    let mut cases = Vec::new();
+    for (drawn, zoom) in piece_cases()
+        .into_iter()
+        .step_by(3)
+        .zip([-4, 0, 3].into_iter().cycle())
+    {
+        let mut numbers = drawn.numbers;
+        numbers[3] = zoom;
+        let drawn = DrawnCase { numbers, ..drawn };
+        let (active, blink) = dice.pick(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
+        let holder = dice.pick(&[0, 1, 3, 4, 8, 0xf]) << 4 | dice.roll(16) as i16;
+        let mut case = UnitStackCase {
+            drawn,
+            stack: [
+                active,
+                blink,
+                dice.pick(&[0, 1, 5, -3, 30]),
+                dice.pick(&[0, 2, 60, -1]),
+                dice.pick(&[16, 32, 8, 0x7f]),
+                dice.pick(&[16, 32, 8]),
+                dice.pick(&[0, 16, 32]),
+                byte_pair(dice.pick(&[0, 2, 3, 0xfd, 1]), holder),
+                dice.pick(&[0, 1, 2]),
+                dice.pick(&[drawn.numbers[5], byte_pair(2, 3)]),
+            ],
+        };
+        if is_colony_unrecorded(&case) {
+            case.stack[8] = 2;
+        }
+        cases.push(case);
+    }
+    cases
+}
+
+fn draw_unit_stack_case(
+    case: &UnitStackCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let drawn = &case.drawn;
+    put_piece_case_into(game, system, drawn);
+    game.map_window.port = drawn.port();
+    game.map_window.child = drawn.frame();
+    game.map_window.map.zoom = drawn.numbers[3];
+
+    let [active, blink, first_column, first_row, square_width, square_height, _, feature_and_holder, colony_count, first_colony_place] =
+        case.stack;
+    let mut planes = MapPlanes::with_byte_count((STACK_MAP_COLUMNS * STACK_MAP_ROWS) as usize);
+    let (column, row) = case.unit_square();
+    if column < STACK_MAP_COLUMNS && row < STACK_MAP_ROWS {
+        let position = (row * STACK_MAP_COLUMNS + column) as usize;
+        planes.features[position] = low_byte(feature_and_holder) as u8;
+        planes.continents[position] = high_byte(feature_and_holder) as u8;
+    }
+    game.map = planes;
+    let colony_squares = [
+        (low_byte(first_colony_place), high_byte(first_colony_place)),
+        (column, row),
+    ];
+    for (index, (x, y)) in colony_squares.into_iter().enumerate() {
+        let colony = &mut game.colonies[index];
+        *colony = colony::Colony::BLANK;
+        colony.0[colony::X_OFFSET] = x as u8;
+        colony.0[colony::Y_OFFSET] = y as u8;
+    }
+    game.header.set_colony_count(colony_count);
+    game.view.first_column = first_column;
+    game.view.first_row = first_row;
+    game.view.square_width = square_width;
+    game.view.square_height = square_height;
+
+    let mut controls = Controls::default();
+    let report = report_window_showing(-1);
+    generate_unit_stack(
+        game,
+        system,
+        &mut controls,
+        &report,
+        0,
+        active,
+        blink,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, Vec::new())
+}
+
+/// Three things passed on are not seen here, because `PieceDraw_noport` ignores them: the
+/// picture's height, the stack bit (its test has an empty body) and the bit for another
+/// nation's unit (it clears it first).
+#[test]
+fn generate_unit_stack_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "GenerateUnitStack",
+        &unit_stack_cases(),
+        draw_unit_stack_case,
+    );
 }
 
 #[test]

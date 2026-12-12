@@ -8561,6 +8561,69 @@ static void run_PieceDraw_noport_cases(void)
     run_drawn_cases(draw_PieceDraw_noport);
 }
 
+/* GenerateUnitStack
+ * The unit drawn is unit 0, set up as for PieceDraw on a map of more[9]'s size; the map window
+ * is the case's window, at the zoom of the fourth number. Then come: the two flags; the first
+ * column and row on the screen; the width and height of a square; the height of a unit's
+ * picture; the feature | holder<<8 bytes of the unit's square; the colonies recorded; and the
+ * column | row<<8 of the first of them. The second colony is on the unit's square. */
+struct unit_stack_case {
+    i16 active;
+    i16 blink;
+    i16 first_column;
+    i16 first_row;
+    i16 square_width;
+    i16 square_height;
+    i16 picture_height;
+    i16 feature_and_holder;
+    i16 colony_count;
+    i16 first_colony_place;
+};
+
+#define STACK_MAP_COLUMNS 40
+#define STACK_MAP_ROWS 70
+
+static unsigned char stack_features[STACK_MAP_COLUMNS * STACK_MAP_ROWS];
+static unsigned char stack_holders[STACK_MAP_COLUMNS * STACK_MAP_ROWS];
+
+static void draw_GenerateUnitStack(void)
+{
+    struct unit_stack_case stack;
+    int x;
+    int y;
+
+    read_exactly(&stack, sizeof stack);
+    put_piece_case();
+    __builtin_memcpy(&g_map_window, drawn_window, sizeof g_map_window);
+    g_map_window.zoom = drawn.numbers[3];
+    __builtin_memset(stack_features, 0, sizeof stack_features);
+    __builtin_memset(stack_holders, 0, sizeof stack_holders);
+    g_plane1 = stack_features;
+    g_plane2 = stack_holders;
+    x = g_units[0].x;
+    y = g_units[0].y;
+    if (x < STACK_MAP_COLUMNS && y < STACK_MAP_ROWS) {
+        stack_features[y * STACK_MAP_COLUMNS + x] = (unsigned char)low_byte(stack.feature_and_holder);
+        stack_holders[y * STACK_MAP_COLUMNS + x] = (unsigned char)high_byte(stack.feature_and_holder);
+    }
+    __builtin_memset(&g_colonies[0], 0, 2 * sizeof g_colonies[0]);
+    g_colonies[0].x = (unsigned char)low_byte(stack.first_colony_place);
+    g_colonies[0].y = (unsigned char)high_byte(stack.first_colony_place);
+    g_colonies[1].x = (unsigned char)x;
+    g_colonies[1].y = (unsigned char)y;
+    g_game.colony_count = stack.colony_count;
+    g_view_x0 = stack.first_column;
+    g_view_y0 = stack.first_row;
+    g_tile_w = stack.square_width;
+    g_tile_h = stack.square_height;
+    g_icon_h = stack.picture_height;
+    GenerateUnitStack(0, stack.active, stack.blink);
+}
+static void run_GenerateUnitStack_cases(void)
+{
+    run_drawn_cases(draw_GenerateUnitStack);
+}
+
 /* The system answers the clip of a drawing port with the desktop it is given. */
 __attribute__((weak)) void GRPort_GetClip(GRPort *port, RECT *clip)
 {
@@ -18029,6 +18092,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonists", run_ColonyWin_DrawColonists_cases },
     { "PieceDraw", run_PieceDraw_cases },
     { "PieceDraw_noport", run_PieceDraw_noport_cases },
+    { "GenerateUnitStack", run_GenerateUnitStack_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },

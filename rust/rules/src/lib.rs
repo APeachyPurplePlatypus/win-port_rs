@@ -125,6 +125,7 @@ pub mod map_region;
 pub mod map_searches;
 pub mod map_square;
 pub mod map_square_wipe;
+pub mod map_unit_picture;
 pub mod map_view;
 pub mod map_window;
 pub mod market;
