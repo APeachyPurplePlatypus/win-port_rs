@@ -144,7 +144,7 @@ use colonization_rules::map_window::{
     MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
-use colonization_rules::message_arguments::NAME_SLOT_COUNT;
+use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
@@ -211,6 +211,7 @@ use colonization_rules::popup_running::{
     popup_run_thunk_1048_de13, DRAWN_ONLY_FLAG,
 };
 use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT, SIZED};
+use colonization_rules::popup_text::{popup_start, PopupFonts, PopupText, SMALL_POPUP_FONT};
 use colonization_rules::popup_window::{
     popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
 };
@@ -835,10 +836,10 @@ impl FileSystem for NotingSystem {
     }
 }
 
-/// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
+/// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 73] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 86] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -926,6 +927,37 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 73] = [
     (b"BUILD8", b"Page eight\n"),
     (b"BUILD9", b"Page nine\nunread\n"),
     (b"BUILD10", b"The last page\n"),
+    (
+        b"POPTEXT",
+        b"@TITLE=A %STRING1 title\nFirst line\nSecond line\n@BUTTON=Go on\n\nApples\nPears\nPlums\n\nunread\n\0",
+    ),
+    (
+        b"POPOPTS",
+        b"@WIDTH=240\n@HEIGHT 90\n@COLUMNS is 2\n@X=-12\n@Y=30\n@LENGTH=2\nPick one\n@OPTIONS\nOne\nTwo\nThree\n\0",
+    ),
+    (b"POPCHECK", b"@CHECKBOX\nChoose\n\nFirst\nSecond\nThird\n\0"),
+    (
+        b"POPLIST",
+        b"@WIDTH=150\n@LISTBOX\n@LENGTH=1\n\nAlpha\nBeta\nGamma\nDelta\n\0",
+    ),
+    (
+        b"POPEDIT",
+        b"@SMALLFONT\n@DEFAULT=Plymouth\nName it\n@PROMPT\nColony:\nSecond:\n\0",
+    ),
+    (b"POPCASE", b"Before\n@prompt\nNever\n\0"),
+    (b"POPDEFAULT", b"@DEFAULT 3\n@TEXT\nWhich\n\nA\nB\nC\nD\n\0"),
+    (b"POPUNKNOWN", b"Shown\n@UNKNOWN=1\nNot shown\n\0"),
+    (
+        b"POPBUTTONS",
+        b"@TITLE\n@BUTTON=One\n@BUTTON=Two\n@BUTTON=Three\n@BUTTON=Four\nText\n\0",
+    ),
+    (b"POPEMPTY", b"\0"),
+    (b"POPTEXTBACK", b"@OPTIONS\nItem one\n@TEXT\nA line\n\nItem two\n\0"),
+    (b"POPEDITS", b"@DEFAULT=Unused\n@OPTIONS\nFirst:\nSecond:\nThird:\n\0"),
+    (
+        b"POPHIGH",
+        b"@WIDTH=\xff77\n@YES 5\n@xray=6\n@Columns\nText\n\0",
+    ),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -27707,6 +27739,222 @@ fn popup_dtor_matches_the_original() {
     let oracle_input: Vec<u8> = cases.iter().flat_map(InitCase::oracle_input).collect();
     let ported_results: Vec<u8> = cases.iter().flat_map(InitCase::destroyed_answer).collect();
     assert_matches_original("Popup_dtor", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: the texts `Popup_start`'s runner asks for by
+/// number, the last of them one it does not serve, and the texts it may give for typing.
+const START_TEXT_NAMES: [&[u8]; 14] = [
+    b"POPTEXT",
+    b"POPOPTS",
+    b"POPCHECK",
+    b"POPLIST",
+    b"POPEDIT",
+    b"POPCASE",
+    b"POPDEFAULT",
+    b"POPUNKNOWN",
+    b"POPBUTTONS",
+    b"POPEMPTY",
+    b"POPTEXTBACK",
+    b"POPEDITS",
+    b"POPHIGH",
+    b"NOSUCH",
+];
+const TYPED_TEXTS: [&[u8]; 3] = [b"", b"Jamestown", b"Far too long for the box given"];
+const NO_TYPED_TEXT: i16 = -1;
+
+/// A case of `Popup_start`: a popup filled by its script's steps, then started from one of
+/// the texts served, with the name slots holding `Slot 0` to `Slot 6`.
+struct StartCase {
+    script: Script,
+    text: i16,
+    chosen: i16,
+    typed: i16,
+    place: PopupPlace,
+    kind: i16,
+    fonts: PopupFonts,
+}
+
+impl StartCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        extend_with_script(&mut bytes, &self.script);
+        let area = self.place.area.unwrap_or_default();
+        bytes.extend(numbers_bytes(&[
+            self.text,
+            self.chosen,
+            self.typed,
+            i16::from(self.place.window.is_some()),
+            i16::from(self.place.area.is_some()),
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            self.kind,
+            self.fonts.normal.handle,
+            self.fonts.normal.height,
+            self.fonts.small.handle,
+            self.fonts.small.height,
+        ]));
+        bytes
+    }
+
+    fn game(&self, popup: &Popup) -> Game {
+        let mut game = Game::blank();
+        game.main_window.window = MADE_CONTROLS_OWNER;
+        game.popup_parent = MAIN_WINDOW_OBJECT;
+        game.control_look.popup_font = popup.font_at;
+        for slot in 0..NAME_SLOT_COUNT {
+            let name = format!("Slot {slot}");
+            set_name_slot(&mut game.message_arguments, slot as i16, name.as_bytes());
+        }
+        game
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let mut system = script_system(&self.script);
+        let step_font = Font {
+            handle: 0,
+            height: 0,
+        };
+        let mut popup = scripted_popup(&self.script);
+        for &step in &self.script.steps {
+            run_step(&mut system, &mut popup, &step_font, step);
+        }
+        let mut game = self.game(&popup);
+        let popup_font_at = game.control_look.popup_font;
+        system.calls.clear();
+        let typed = usize::try_from(self.typed)
+            .ok()
+            .map(|typed| TYPED_TEXTS[typed]);
+        let text = PopupText {
+            name: START_TEXT_NAMES[self.text as usize],
+            chosen: self.chosen,
+            typed,
+        };
+        let started = popup_start(
+            &mut game,
+            &mut system,
+            &mut Controls::default(),
+            &mut popup,
+            text,
+            self.place,
+            self.kind,
+            self.fonts,
+        );
+        let mut bytes = started.to_le_bytes().to_vec();
+        bytes.extend(scripted_popup_answer(&popup));
+        bytes.extend(numbers_bytes(&[
+            i16::from(popup.window_object == self.place.window),
+            popup.result,
+            popup.width,
+            popup.columns,
+            popup.min_height,
+            popup.requested_left,
+            popup.requested_top,
+            popup.origin_left,
+            popup.origin_top,
+            popup.row_height,
+            i16::from(popup.font_at == popup_font_at),
+            i16::from(popup.font_at == SMALL_POPUP_FONT),
+            i16::from(game.main_window.disabled),
+        ]));
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// Fonts a popup may be written in, the small one once the same as the other.
+const START_FONTS: [PopupFonts; 3] = [
+    PopupFonts {
+        normal: Font {
+            handle: 0x123,
+            height: 14,
+        },
+        small: Font {
+            handle: 0x77,
+            height: 8,
+        },
+    },
+    PopupFonts {
+        normal: Font {
+            handle: -1,
+            height: 0,
+        },
+        small: Font {
+            handle: 0x31,
+            height: 20,
+        },
+    },
+    PopupFonts {
+        normal: Font {
+            handle: 0x123,
+            height: 14,
+        },
+        small: Font {
+            handle: 0x123,
+            height: 14,
+        },
+    },
+];
+
+/// Items to start chosen, or letters a box for typing takes: none, the first few, one past
+/// every text's items and, for items only, one below nought.
+const CHOSEN_ITEMS: [i16; 6] = [0, 1, 2, 3, 12, -1];
+
+fn random_start_case(dice: &mut Dice) -> StartCase {
+    let text = dice.roll(START_TEXT_NAMES.len() as u32) as i16;
+    let typed = match dice.roll(3) {
+        0 => dice.roll(TYPED_TEXTS.len() as u32) as i16,
+        _ => NO_TYPED_TEXT,
+    };
+    let mut steps = if dice.one_in(2) {
+        random_sized_steps(dice)
+    } else {
+        Vec::new()
+    };
+    if typed != NO_TYPED_TEXT {
+        steps.retain(|step| !matches!(step, Step::AddEdit { .. }));
+    }
+    let mut chosen = dice.pick(&CHOSEN_ITEMS);
+    if typed != NO_TYPED_TEXT {
+        chosen = chosen.max(0);
+    }
+    StartCase {
+        script: Script {
+            answer: dice.pick(&MEASURES),
+            letter_width: dice.pick(&LETTER_WIDTHS),
+            counted_already: dice.pick(&[0, 0, 2]),
+            ..Script::of(&steps)
+        },
+        text,
+        chosen,
+        typed,
+        place: PopupPlace {
+            window: dice.one_in(2).then_some(GIVEN_POPUP_WINDOW),
+            area: dice.one_in(2).then(|| dice.pick(&GIVEN_AREAS)),
+        },
+        kind: dice.pick(&GIVEN_KINDS),
+        fonts: dice.pick(&START_FONTS),
+    }
+}
+
+#[test]
+fn popup_start_matches_the_original() {
+    let mut dice = Dice(0x5747);
+    let mut cases: Vec<StartCase> = (0..2000).map(|_| random_start_case(&mut dice)).collect();
+    for text in 0..START_TEXT_NAMES.len() as i16 {
+        for typed in [NO_TYPED_TEXT, 0, 1, 2] {
+            let mut case = random_start_case(&mut dice);
+            case.text = text;
+            case.typed = typed;
+            case.script.steps.clear();
+            case.chosen = 0;
+            cases.push(case);
+        }
+    }
+    let oracle_input: Vec<u8> = cases.iter().flat_map(StartCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases.iter().flat_map(StartCase::ported_answer).collect();
+    assert_matches_original("Popup_start", &oracle_input, &ported_results);
 }
 
 /// A case of `Popup_draw` or `port_update`: a popup given all it holds, drawn once or twice,

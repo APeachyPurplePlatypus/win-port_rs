@@ -14626,6 +14626,140 @@ static void destroy_started_popup(const struct popup_init_case *starting, GameWi
 static void run_Popup_init_cases(void) { run_started_popup_cases(start_popup); }
 static void run_Popup_dtor_cases(void) { run_started_popup_cases(destroy_started_popup); }
 
+/* Popup_start
+ * The texts of START_TEXTS are served by name; the name slots hold "Slot 0" to "Slot 6";
+ * digits are classed as the 1995 runtime classes them.
+ * case:   as for Popup_item, whose steps fill the popup before; which of start_text_names
+ *         is asked for, the item chosen and which of typed_texts is given, -1 for none
+ *         (16-bit each); whether the popup is given GIVEN_POPUP_WINDOW and an area, and
+ *         the area's edges; the flags it is given; the popup font's and the small font's
+ *         handle and height (16-bit each)
+ * answer: what the routine gives (16-bit); the popup as write_scripted_popup writes it;
+ *         whether its window is the one given, its answer, width, columns, least height,
+ *         asked-for corner, origin and row height, whether its font is the popup font and
+ *         whether the small font, and whether the window popups open over takes no input
+ *         (16-bit each); how many calls on the system were made (one byte) and the calls */
+extern int Popup_start(Popup *popup, void *unused, char *name, int sel, char *dflt,
+                       GameWin *win, GRPort *port, RECT *rect, int kind);
+extern void serve_named_texts(const char *texts);
+extern void *g_restype_text_popup;
+extern Font *g_popup_font_small;
+
+#define START_TEXTS                                                                            \
+    "POPTEXT\0@TITLE=A %STRING1 title\nFirst line\nSecond line\n@BUTTON=Go on\n\nApples\n"   \
+    "Pears\nPlums\n\nunread\n\0"                                                               \
+    "POPOPTS\0@WIDTH=240\n@HEIGHT 90\n@COLUMNS is 2\n@X=-12\n@Y=30\n@LENGTH=2\nPick one\n"  \
+    "@OPTIONS\nOne\nTwo\nThree\n\0"                                                            \
+    "POPCHECK\0@CHECKBOX\nChoose\n\nFirst\nSecond\nThird\n\0"                                  \
+    "POPLIST\0@WIDTH=150\n@LISTBOX\n@LENGTH=1\n\nAlpha\nBeta\nGamma\nDelta\n\0"               \
+    "POPEDIT\0@SMALLFONT\n@DEFAULT=Plymouth\nName it\n@PROMPT\nColony:\nSecond:\n\0"          \
+    "POPCASE\0Before\n@prompt\nNever\n\0"                                                      \
+    "POPDEFAULT\0@DEFAULT 3\n@TEXT\nWhich\n\nA\nB\nC\nD\n\0"                                   \
+    "POPUNKNOWN\0Shown\n@UNKNOWN=1\nNot shown\n\0"                                             \
+    "POPBUTTONS\0@TITLE\n@BUTTON=One\n@BUTTON=Two\n@BUTTON=Three\n@BUTTON=Four\nText\n\0"     \
+    "POPEMPTY\0\0"                                                                             \
+    "POPTEXTBACK\0@OPTIONS\nItem one\n@TEXT\nA line\n\nItem two\n\0"                           \
+    "POPEDITS\0@DEFAULT=Unused\n@OPTIONS\nFirst:\nSecond:\nThird:\n\0"                         \
+    "POPHIGH\0@WIDTH=\377"                                                                     \
+    "77\n@YES 5\n@xray=6\n@Columns\nText\n\0"                                                  \
+    "\0"
+static const char *const start_text_names[] = {
+    "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
+    "POPUNKNOWN", "POPBUTTONS", "POPEMPTY", "POPTEXTBACK", "POPEDITS", "POPHIGH", "NOSUCH",
+};
+static const char *const typed_texts[] = { "", "Jamestown", "Far too long for the box given" };
+
+#define CLASS_DIGIT_FOR_POPUPS 2
+#define NAME_SLOT_COUNT_FOR_POPUPS 7
+
+struct popup_start_case {
+    i16 text;
+    i16 chosen;
+    i16 typed;
+    i16 given_window;
+    i16 given_area;
+    RECT area;
+    i16 kind;
+    i16 font_handle;
+    i16 font_height;
+    i16 small_font_handle;
+    i16 small_font_height;
+} __attribute__((packed));
+
+static void fill_the_name_slots(void)
+{
+    int slot;
+
+    for (slot = 0; slot < NAME_SLOT_COUNT_FOR_POPUPS; slot++) {
+        __builtin_memset(g_name_slots[slot], 0, sizeof g_name_slots[slot]);
+        __builtin_memcpy(g_name_slots[slot], "Slot ", 5);
+        g_name_slots[slot][5] = (char)('0' + slot);
+    }
+}
+
+static void run_Popup_start_cases(void)
+{
+    struct popup_script script;
+    struct popup_start_case starting;
+    Font small_font;
+    RECT area;
+    GameWin *window;
+    char name[0x20];
+    char typed[0x50];
+    int step;
+    int digit;
+    int started;
+
+    for (digit = '0'; digit <= '9'; digit++)
+        _ctype[digit + 1] |= CLASS_DIGIT_FOR_POPUPS;
+    __builtin_memcpy(&g_restype_text_popup, "TEXT", sizeof g_restype_text_popup);
+    serve_named_texts(START_TEXTS);
+    while (read_popup_script(&script) && read_exactly(&starting, sizeof starting)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        fill_the_name_slots();
+        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+        ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+        g_popup_owner = (EventWin *)&g_main_win;
+        font.hfont = starting.font_handle;
+        font.height = starting.font_height;
+        g_popup_font = &font;
+        small_font.hfont = starting.small_font_handle;
+        small_font.height = starting.small_font_height;
+        g_popup_font_small = &small_font;
+        __builtin_strcpy(name, start_text_names[starting.text]);
+        if (starting.typed >= 0)
+            __builtin_strcpy(typed, typed_texts[starting.typed]);
+        window = starting.given_window ? GIVEN_POPUP_WINDOW : 0;
+        area = starting.area;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        started = Popup_start(&popup, 0, name, starting.chosen,
+                              starting.typed >= 0 ? typed : 0, window, 0,
+                              starting.given_area ? &area : 0, starting.kind);
+        write_i16(started);
+        write_scripted_popup();
+        write_i16(popup.win == window);
+        write_i16(popup.result);
+        write_i16(popup.width);
+        write_i16(popup.cols);
+        write_i16(popup.min_height);
+        write_i16(popup.req_x);
+        write_i16(popup.req_y);
+        write_i16(popup.org_x);
+        write_i16(popup.org_y);
+        write_i16(popup.row_h);
+        write_i16(popup.font == &font);
+        write_i16(popup.font == &small_font);
+        write_i16(((Screen *)&g_main_win)->disabled);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        width_of_a_letter = 0;
+    }
+    serve_named_texts(0);
+    g_popup_font_small = 0;
+}
+
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
  *         for (16-bit each); what the system answers (32-bit): the low half is a font made,
@@ -15446,6 +15580,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_init", run_Popup_init_cases },
     { "Popup_dtor", run_Popup_dtor_cases },
     { "Popup_exec", run_Popup_exec_cases },
+    { "Popup_start", run_Popup_start_cases },
     { "popup_run_thunk_1008_cd83", run_popup_run_thunk_1008_cd83_cases },
     { "popup_run_thunk_1010_e4b1", run_popup_run_thunk_1010_e4b1_cases },
     { "popup_run_thunk_1018_b44f", run_popup_run_thunk_1018_b44f_cases },

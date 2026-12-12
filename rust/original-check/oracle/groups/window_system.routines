@@ -379,6 +379,7 @@ Popup_init
 Popup_set_width
 Popup_set_height
 Popup_exec
+Popup_start
 popup_run_thunk_1008_cd83
 popup_run_thunk_1010_e4b1
 popup_run_thunk_1018_b44f
