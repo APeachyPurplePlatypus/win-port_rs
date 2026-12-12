@@ -2740,9 +2740,11 @@ __attribute__((weak)) GRPort g_sprite_sheet;
 
 /* The system cuts a picture out of a drawing port: noted with the port's surface, the
  * place, and the height and the colour left out as one long number. */
-/* Where a runner sets this, a picture cut out is marked with the place it was cut from:
- * its bounds become the place across and down, the width and the height. */
+/* Where a runner sets this, a picture cut out is marked with which cut it was: the left
+ * edge of its bounds becomes how many pictures had been cut, this one included, since the
+ * runner last set pictures_cut to nought. */
 static int extracts_mark_pictures;
+static int pictures_cut;
 
 __attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsigned char transparent,
                                                int x, int y, int width, int height)
@@ -2750,7 +2752,7 @@ __attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsig
     struct noted_call *note = note_call(EXTRACT_SPRITE, ((GRPort *)from)->win);
 
     if (extracts_mark_pictures)
-        SetRect(&sprite->bounds, x, y, width, height);
+        sprite->bounds.left = (i16)++pictures_cut;
 
     note->numbers[0] = x;
     note->numbers[1] = y;
@@ -5317,7 +5319,7 @@ static void number_pictures(Sprite *pictures, int count, int first_number)
  * case:   the sprite sheet's surface before (32-bit); the width and the height of the
  *         sheet's picture (16-bit each)
  * answer: the bounds of every ground and terrain picture, each first numbered by its
- *         place in the table and marked by where it was cut from if it was; the sheet's
+ *         place in the table and marked by which cut it holds if it holds one; the sheet's
  *         bytes after its class pointer; how many calls were made on the system (one byte)
  *         and the calls */
 extern void init_water_sprites(void);
@@ -5339,11 +5341,41 @@ static void run_init_water_sprites_cases(void)
         picture_given.height = sheet_given.size[1];
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
+        pictures_cut = 0;
         init_water_sprites();
         for (picture = 0; picture < GROUND_PICTURES + TERRAIN_PICTURES; picture++)
             write_exactly(&g_art_base[picture].bounds, sizeof g_art_base[picture].bounds);
         write_exactly((char *)&g_sprite_sheet + sizeof g_sprite_sheet.vptr,
                       sizeof g_sprite_sheet - sizeof g_sprite_sheet.vptr);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    extracts_mark_pictures = 0;
+}
+
+/* init_cloak_sprites
+ * case:   none but its count: one byte that says nothing
+ * answer: the bounds of every edge picture, each first numbered from FIRST_EDGE_PICTURE and
+ *         marked by which cut it holds; how many calls were made on the system (one byte)
+ *         and the calls. The ground and terrain pictures are numbered by their place in
+ *         their one table. */
+extern void init_cloak_sprites(void);
+
+static void run_init_cloak_sprites_cases(void)
+{
+    unsigned char unused;
+    int picture;
+
+    extracts_mark_pictures = 1;
+    while (read_exactly(&unused, 1)) {
+        number_pictures(g_art_base, GROUND_PICTURES + TERRAIN_PICTURES, 0);
+        number_pictures(g_edge_sprites, EDGE_PICTURES, FIRST_EDGE_PICTURE);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        pictures_cut = 0;
+        init_cloak_sprites();
+        for (picture = 0; picture < EDGE_PICTURES; picture++)
+            write_exactly(&g_edge_sprites[picture].bounds, sizeof g_edge_sprites[picture].bounds);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
@@ -12788,6 +12820,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_clear", run_Popup_clear_cases },
     { "Popup_ctor", run_Popup_ctor_cases },
     { "init_water_sprites", run_init_water_sprites_cases },
+    { "init_cloak_sprites", run_init_cloak_sprites_cases },
     { "ColonyWin_build_list_add", run_ColonyWin_build_list_add_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },

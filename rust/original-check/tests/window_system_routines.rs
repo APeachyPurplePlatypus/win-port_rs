@@ -64,6 +64,7 @@ use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
+use colonization_rules::edge_pictures::init_cloak_sprites;
 use colonization_rules::europe_ships::*;
 use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
@@ -560,8 +561,8 @@ struct NotingSystem {
     /// Whether the ports the system makes are given rows: `MADE_PORT_ROWS` over an area and
     /// `SIZED_PORT_ROWS` over a width and a height.
     made_ports_get_rows: bool,
-    /// Whether a picture cut out of a port is marked with the place it was cut from: its
-    /// bounds become the place across and down, the width and the height.
+    /// Whether a picture cut out of a port is marked with which cut it was: the left edge of
+    /// its bounds becomes how many pictures have been cut, this one included.
     marks_cut_pictures: bool,
     disc: DiscPlayer,
     /// Where the mouse is at each look while a runner holds the button down, as the
@@ -1518,12 +1519,11 @@ impl Drawing for NotingSystem {
         height: i16,
     ) {
         if self.marks_cut_pictures {
-            sprite.bounds = Rect {
-                left: x,
-                top: y,
-                right: width,
-                bottom: height,
-            };
+            let earlier_cuts = self
+                .calls
+                .iter()
+                .filter(|noted| matches!(noted.call, SystemCall::ExtractSprite));
+            sprite.bounds.left = earlier_cuts.count() as i16 + 1;
         }
         let noted = self.note(SystemCall::ExtractSprite, from.window);
         noted.numbers = [x, y, width];
@@ -12102,16 +12102,13 @@ fn hold_the_button(system: &mut NotingSystem, case: &DrawnCase, script_at: usize
 /// Each ground and terrain picture numbered by its place in the one table they make, from
 /// nought, as the oracle's runner numbers them.
 fn number_the_grounds_and_terrain(art: &mut MapArt) {
-    let pictures = art.bases.iter_mut().chain(art.terrain.iter_mut());
-    for (picture, place) in pictures.zip(0i16..) {
-        *picture = Sprite::EMPTY;
-        picture.bounds.left = place;
-    }
+    number_pictures(&mut art.bases, 0);
+    number_pictures(&mut art.terrain, art.bases.len() as i16);
 }
 
 /// Sheets on two surfaces, of the water picture's size, of none and of the most 16 bits
-/// hold. Every ground and terrain picture is written, so that a picture cut into the wrong
-/// place shows.
+/// hold. Every ground and terrain picture is written, each marked by which cut it holds, so
+/// that a picture cut into the wrong place shows.
 #[test]
 fn init_water_sprites_matches_the_original() {
     const SHEETS: [(u32, (i16, i16)); 3] = [
@@ -12147,6 +12144,27 @@ fn init_water_sprites_matches_the_original() {
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("init_water_sprites", &oracle_input, &ported_results);
+}
+
+/// The one way the edges are made: every edge picture is written, each marked by which
+/// cut it holds, so that a picture cut into the wrong place shows.
+#[test]
+fn init_cloak_sprites_matches_the_original() {
+    const UNUSED: u8 = 0;
+    let mut game = Game::blank();
+    number_the_grounds_and_terrain(&mut game.map_art);
+    number_pictures(&mut game.map_art.edges, FIRST_EDGE_PICTURE);
+    let mut system = NotingSystem {
+        marks_cut_pictures: true,
+        ..noting_system(0)
+    };
+    init_cloak_sprites(&mut game, &mut system);
+    let mut ported_results = Vec::new();
+    for picture in &game.map_art.edges {
+        ported_results.extend(area_bytes(&picture.bounds));
+    }
+    extend_with_calls(&mut ported_results, &system);
+    assert_matches_original("init_cloak_sprites", &[UNUSED], &ported_results);
 }
 
 /// Matches `oracle/groups/window_system.c`: where the mouse script starts in a drag's case.
