@@ -16,6 +16,8 @@ use crate::window_classes::ReportWindowParts;
 /// The most colonists the colony screen counts on its square.
 const MOST_COLONISTS_COUNTED: i16 = 50;
 const FIRST_PICKED: i16 = 0;
+/// The Europe screen's ship selections when no ship is picked.
+const NO_SHIP_PICKED: i16 = 0;
 
 /// The original's `reset_colony_units`: counts the units on the current colony's square, its
 /// colonists and the units that cannot carry cargo, and picks the first unit that cannot
@@ -111,4 +113,43 @@ pub fn num_cargo_vessels(
         unit_index = next_unit(&game.units, unit_index);
     }
     vessels
+}
+
+/// The original's `compute_europe_parameters`: recounts the current power's ships in port and
+/// the damaged ones among them, unpicks the ship picked, and recounts the units on the dock.
+pub fn compute_europe_parameters(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    let vessels = num_cargo_vessels(game, host, controls, report, fonts);
+    game.ships_in_port = vessels.count;
+    game.damaged_ships_in_port = vessels.damaged;
+    game.europe_selected_ship = NO_SHIP_PICKED;
+    game.europe_ship_highlight = NO_SHIP_PICKED;
+    reset_europe_units(game, host, controls, report, fonts);
+}
+
+/// The original's `colony_cargo_units`: how many units on the current colony's square can
+/// carry cargo, the wagon trains and ships the colony screen can load.
+pub fn colony_cargo_units(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) -> i16 {
+    let colony = &game.colonies[game.current.colony_record];
+    let (x, y) = (i16::from(colony.x()), i16::from(colony.y()));
+    let mut carriers: i16 = 0;
+    let mut unit_index = top_unit_in_square(game, host, controls, report, x, y, fonts);
+    while unit_index >= 0 {
+        if can_carry_cargo(game, unit_index) {
+            carriers = carriers.wrapping_add(1);
+        }
+        unit_index = next_unit(&game.units, unit_index);
+    }
+    carriers
 }

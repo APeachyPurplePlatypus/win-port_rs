@@ -726,6 +726,14 @@ pub struct Game {
     /// What the mouse is dragging on the Europe screen, by the original's numbers; nought for
     /// nothing.
     pub europe_drag_mode: i16,
+    /// How many of the current power's units in Europe can carry cargo.
+    pub ships_in_port: i16,
+    /// How many of the ships in port are damaged.
+    pub damaged_ships_in_port: i16,
+    /// Which ship in port is picked on the Europe screen; nought for none.
+    pub europe_selected_ship: i16,
+    /// Which ship in port is drawn highlighted on the Europe screen; nought for none.
+    pub europe_ship_highlight: i16,
     /// The space after each portrait in the colony screen's row of people; it can be below
     /// nought.
     pub portrait_gap: i8,
@@ -993,6 +1001,10 @@ impl Game {
             europe_land_units: 0,
             europe_land_picked: 0,
             europe_drag_mode: 0,
+            ships_in_port: 0,
+            damaged_ships_in_port: 0,
+            europe_selected_ship: 0,
+            europe_ship_highlight: 0,
             portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,

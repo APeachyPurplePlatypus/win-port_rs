@@ -17239,7 +17239,7 @@ static int learned(void *name, int unit, void *typed, int nation)
 static void run_tribe_live_cases(void) { run_popup_ask_cases(learned); }
 
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
- * reset_europe_units and num_cargo_vessels
+ * reset_europe_units, num_cargo_vessels and colony_cargo_units
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
  * The square's case goes on with the stack's own case:
  * case:   the current European power (16-bit); the current colony's column and row (one
@@ -17355,6 +17355,12 @@ static int count_europe_units(int number)
     return 0;
 }
 
+static int count_colony_carriers(int number)
+{
+    (void)number;
+    return colony_cargo_units();
+}
+
 #define STACK_RUNNER(routine, count)                                                       \
     static int routine##_asked(void *name, int number, void *typed, int kind)              \
     {                                                                                      \
@@ -17376,6 +17382,96 @@ STACK_RUNNER(nth_land_unit, nth_land_unit)
 STACK_RUNNER(num_cargo_vessels, count_cargo_vessels)
 STACK_RUNNER(reset_colony_units, count_colony_units)
 STACK_RUNNER(reset_europe_units, count_europe_units)
+STACK_RUNNER(colony_cargo_units, count_colony_carriers)
+
+/* compute_europe_parameters
+ * Run as reset_europe_units' runner runs it, the ships in port, those damaged and the two
+ * ship selections set beforehand to STACK_COUNT_BEFORE, SHIP_PICKED_BEFORE and
+ * SHIP_HIGHLIGHTED_BEFORE.
+ * answer: the ships in port times SHIPS_PLACE, plus those damaged times DAMAGED_PLACE, plus
+ *         the ship picked times PICKED_PLACE, plus the ship highlighted. With at most
+ *         SEARCHED_RECORDS units, each part fits its four bits. */
+#define SHIP_PICKED_BEFORE 5
+#define SHIP_HIGHLIGHTED_BEFORE 0xa
+#define SHIPS_PLACE 0x1000
+#define DAMAGED_PLACE 0x100
+#define PICKED_PLACE 0x10
+
+static int recount_the_dock(int number)
+{
+    (void)number;
+    g_ships_in_port = STACK_COUNT_BEFORE;
+    g_damaged_in_port = STACK_COUNT_BEFORE;
+    g_europe_selected_ship = SHIP_PICKED_BEFORE;
+    g_europe_ship_highlight = SHIP_HIGHLIGHTED_BEFORE;
+    compute_europe_parameters();
+    return g_ships_in_port * SHIPS_PLACE + g_damaged_in_port * DAMAGED_PLACE +
+           g_europe_selected_ship * PICKED_PLACE + g_europe_ship_highlight;
+}
+
+STACK_RUNNER(compute_europe_parameters, recount_the_dock)
+
+/* get_strength
+ * Run as reset_europe_units' runner runs it, the stack's case going on with the strength's:
+ * case:   the muskets in the current colony's store and the colony number asked for last
+ *         (16-bit each), the first byte of the buildings of the first two colonies, then for
+ *         each of SEARCHED_RECORDS units its kind, the attack of that kind and its
+ *         speciality (one byte each), laid over those the stack's case gives. Both sides
+ *         start with COMBAT_NOTED_BEFORE noted.
+ * answer: before popup_ask's answer, the counts the stack's runners write, then both sides'
+ *         flags and base strengths (16-bit each); the strength is the answer. */
+#define STRENGTH_COLONIES 2
+#define COMBAT_SIDES 2
+#define COMBAT_NOTED_BEFORE 0x77
+#define STRENGTH_MUSKETS 15
+
+struct strength_case {
+    i16 muskets;
+    i16 colony_asked;
+    unsigned char buildings[STRENGTH_COLONIES];
+    struct {
+        unsigned char kind;
+        unsigned char attack;
+        unsigned char specialty;
+    } units[SEARCHED_RECORDS];
+} __attribute__((packed));
+
+static int strength_counted(void *name, int number, void *typed, int kind)
+{
+    struct strength_case strength;
+    int strength_found;
+    int index;
+
+    (void)name;
+    (void)number;
+    (void)typed;
+    (void)kind;
+    set_up_the_stack();
+    if (!read_exactly(&strength, sizeof strength))
+        exit(1);
+    g_cur_colony_rec->stock[STRENGTH_MUSKETS] = strength.muskets;
+    g_cur_colony_idx = strength.colony_asked;
+    for (index = 0; index < STRENGTH_COLONIES; index++)
+        g_colonies[index].flags[0] = (signed char)strength.buildings[index];
+    for (index = 0; index < SEARCHED_RECORDS; index++) {
+        g_units[index].type = strength.units[index].kind;
+        g_unit_types[strength.units[index].kind].attack = strength.units[index].attack;
+        g_units[index].spec = strength.units[index].specialty;
+    }
+    for (index = 0; index < COMBAT_SIDES; index++) {
+        g_combat_flags[index] = COMBAT_NOTED_BEFORE;
+        g_combat_str[index] = COMBAT_NOTED_BEFORE;
+    }
+    strength_found = get_strength();
+    write_the_stack_counts();
+    for (index = 0; index < COMBAT_SIDES; index++)
+        write_i16(g_combat_flags[index]);
+    for (index = 0; index < COMBAT_SIDES; index++)
+        write_i16(g_combat_str[index]);
+    return strength_found;
+}
+
+static void run_get_strength_cases(void) { run_popup_ask_cases(strength_counted); }
 
 /* compute_colony_dynamic
  * Run as reset_colony_units' runner runs it, the stack's case going on with the current
@@ -18455,6 +18551,9 @@ const struct oracle_runner window_system_runners[] = {
     { "num_cargo_vessels", run_num_cargo_vessels_cases },
     { "reset_colony_units", run_reset_colony_units_cases },
     { "reset_europe_units", run_reset_europe_units_cases },
+    { "compute_europe_parameters", run_compute_europe_parameters_cases },
+    { "get_strength", run_get_strength_cases },
+    { "colony_cargo_units", run_colony_cargo_units_cases },
     { "put_down_unit", run_put_down_unit_cases },
     { "relocate_unit", run_relocate_unit_cases },
     { "make_fake_unit", run_make_fake_unit_cases },

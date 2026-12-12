@@ -566,6 +566,9 @@ nth_land_unit
 num_cargo_vessels
 reset_colony_units
 reset_europe_units
+compute_europe_parameters
+get_strength
+colony_cargo_units
 is_colonist
 put_down_unit
 lost_city_at

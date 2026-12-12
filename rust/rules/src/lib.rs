@@ -38,6 +38,7 @@ pub mod colony_refreshing;
 pub mod colony_rows;
 pub mod colony_sight;
 pub mod colony_site_scores;
+pub mod colony_strength;
 pub mod colony_yield;
 pub mod color_tables;
 pub mod combat_strength;
