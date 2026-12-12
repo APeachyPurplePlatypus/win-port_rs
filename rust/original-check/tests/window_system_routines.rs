@@ -164,9 +164,10 @@ use colonization_rules::mission_burning::tribe_burn_missions;
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
-    self, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES, START_COLUMN_OFFSET,
-    START_ROW_OFFSET,
+    self, Nation, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
+    START_COLUMN_OFFSET, START_ROW_OFFSET,
 };
+use colonization_rules::native_trade::VillagePrices;
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
@@ -316,7 +317,7 @@ use colonization_rules::text_dialogs::{
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
-use colonization_rules::tribe::{self, pissed, set_anger, TRIBE_COUNT};
+use colonization_rules::tribe::{self, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::unit::{
     Orders, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
@@ -327,6 +328,7 @@ use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
 use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_threat::village_anger;
+use colonization_rules::village_trade::tribe_trade;
 use colonization_rules::vlist::VList;
 use colonization_rules::water_pictures::init_water_sprites;
 use colonization_rules::window_caption::*;
@@ -919,7 +921,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 98] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 112] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1053,6 +1055,20 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 98] = [
     (b"SAILPORT", b"Sail to which port?\n\0"),
     (b"TRAVELPLACE", b"Travel to which colony?\n\0"),
     (b"TRADESTART", b"Select destination number %NUMBER0 for route\n\0"),
+    (b"TRADEWHICH", b"Sell which cargo?\n\0"),
+    (b"BADCARGO", b"No %STRING0, %STRING1 or %STRING2 wanted\n\0"),
+    (b"BADHAGGLE0", b"No more haggling over %STRING1\n\0"),
+    (b"BADHAGGLE1", b"No %STRING0 again\n\0"),
+    (b"BADHAGGLE2", b"No haggling at %NUMBER0\n\0"),
+    (b"BADHAGGLE3", b"No trade with you\n\0"),
+    (b"TRADE0", b"%STRING0 %STRING1 for %NUMBER0, at most %NUMBER1\n\0"),
+    (b"TRADE1", b"Then %NUMBER0 for %STRING1\n\0"),
+    (b"BRING", b"Bring %STRING0, %STRING1 and %STRING2\n\0"),
+    (b"DEFICIT", b"Nothing brought\n\0"),
+    (b"BUYWHICH", b"Buy %STRING0, %STRING1 or %STRING2?\n\0"),
+    (b"BUY0", b"%NUMBER2 %STRING0 by %STRING1 for %NUMBER0 of %NUMBER3, %NUMBER1 at least\n\0"),
+    (b"BUY1", b"Then %NUMBER0 for %STRING0\n\0"),
+    (b"NOTENOUGH", b"Only %NUMBER0 gold\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -28188,6 +28204,7 @@ struct AskCase {
     defence: Option<DefenceCase>,
     removal: Option<VillageRemoval>,
     ports: Option<PortAsking>,
+    trade: Option<TradeCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -29933,6 +29950,256 @@ fn random_port_asking(dice: &mut Dice) -> PortAsking {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the map the village stands on, its record, the
+/// unit kinds given holds, the words served and what the routine's results hold before it
+/// runs.
+const TRADE_MAP_SIZE: MapSize = MapSize {
+    width: 8,
+    height: 8,
+};
+const TRADE_MAP_BYTES: usize = 64;
+const TRADE_VILLAGE: usize = 1;
+const TRADE_UNIT_KINDS: usize = 24;
+const TRADE_GOODS: usize = 16;
+const TRADE_MESSAGE_NUMBERS: usize = 4;
+const TRADE_UNSET: i16 = 0x5a5a;
+const TRADE_MISC_NOTHING: usize = 32;
+const TRADE_MISC_WAGONS: usize = 41;
+const TRADE_MISC_HOLDS: usize = 42;
+
+/// The trade's case of `tribe_trade`: the tribe and village traded with, the powers, the
+/// unit that trades and what each power values.
+#[derive(Clone)]
+struct TradeCase {
+    generator_state: u32,
+    tribe: i16,
+    tribe_nation: i16,
+    difficulty: i16,
+    cargo_amount: i16,
+    settlement_count: u8,
+    terrain: [u8; TRADE_MAP_BYTES],
+    village: Settlement,
+    tribe_record: Tribe,
+    powers: [Nation; EUROPEAN_NATION_COUNT as usize],
+    unit: Unit,
+    holds: [u8; TRADE_UNIT_KINDS],
+    goods_values: [[u8; TRADE_GOODS]; EUROPEAN_NATION_COUNT as usize],
+}
+
+impl TradeCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.generator_state.to_le_bytes().to_vec();
+        bytes.extend(numbers_bytes(&[
+            self.tribe,
+            self.tribe_nation,
+            self.difficulty,
+            self.cargo_amount,
+        ]));
+        bytes.push(self.settlement_count);
+        bytes.extend(self.terrain);
+        bytes.extend(self.village.0);
+        bytes.extend(self.tribe_record.0);
+        for power in &self.powers {
+            bytes.extend(power.0);
+        }
+        bytes.extend(self.unit.0);
+        bytes.extend(self.holds);
+        bytes.extend(self.goods_values.concat());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit_index: i16) {
+        game.map_size = TRADE_MAP_SIZE;
+        game.map = MapPlanes::with_byte_count(TRADE_MAP_BYTES);
+        game.map.terrain.copy_from_slice(&self.terrain);
+        game.steps.field_column_steps = RING_COLUMN_STEPS;
+        game.steps.field_row_steps = RING_ROW_STEPS;
+        game.header.set_colony_count(0);
+        game.debug_options = 0;
+        game.settlements[TRADE_VILLAGE] = self.village;
+        game.current.settlement_requested = TRADE_VILLAGE as i16;
+        game.current.settlement_record = TRADE_VILLAGE;
+        game.tribes = [Tribe::BLANK; TRIBE_COUNT];
+        game.tribe_settlement_counts = [0; TRIBE_COUNT];
+        game.tribes[self.tribe as usize] = self.tribe_record;
+        game.tribe_settlement_counts[self.tribe as usize] = self.settlement_count;
+        game.current.tribe_requested = self.tribe;
+        game.current.tribe_record = self.tribe as usize;
+        game.nations = self.powers;
+        game.units.records[unit_index as usize] = self.unit;
+        for (unit_type, holds) in game.unit_types.iter_mut().zip(self.holds) {
+            unit_type.0[HOLDS_OFFSET] = holds;
+        }
+        game.goods_values = self.goods_values;
+        game.goods_name_words = std::array::from_fn(|goods| goods as i16 % 2);
+        game.data_words.values = std::array::from_fn(|value| (value as i16 + 1) % 2);
+        game.misc_words[TRADE_MISC_NOTHING] = 0;
+        game.misc_words[TRADE_MISC_WAGONS] = 1;
+        game.misc_words[TRADE_MISC_HOLDS] = 0;
+        game.header.set_difficulty(self.difficulty as u8);
+        game.found_cargo_amount = self.cargo_amount;
+        game.random.state = self.generator_state;
+        game.mood = TRADE_UNSET;
+        game.village_prices = VillagePrices {
+            asked: [TRADE_UNSET; TRADE_GOODS],
+            paid: [TRADE_UNSET; TRADE_GOODS],
+        };
+        game.message_arguments.numbers[..TRADE_MESSAGE_NUMBERS].fill(i32::from(TRADE_UNSET));
+    }
+
+    fn written(&self, game: &Game, unit_index: i16) -> Vec<u8> {
+        let mut bytes = game.settlements[TRADE_VILLAGE].0.to_vec();
+        bytes.extend(game.tribes[self.tribe as usize].0);
+        for power in &game.nations {
+            bytes.extend(power.0);
+        }
+        bytes.extend(game.units.records[unit_index as usize].0);
+        bytes.extend(numbers_bytes(&game.village_prices.asked));
+        bytes.extend(numbers_bytes(&game.village_prices.paid));
+        bytes.extend(game.found_cargo_amount.to_le_bytes());
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes.extend(game.mood.to_le_bytes());
+        for number in &game.message_arguments.numbers[..TRADE_MESSAGE_NUMBERS] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes
+    }
+}
+
+/// The units that trade: the first, and others along the table.
+const TRADE_UNITS: [i16; 4] = [0, 3, 8, 15];
+/// The powers traded for: each European power, and none, which only prices the goods.
+const TRADE_POWERS: [i16; 5] = [0, 1, 2, 3, -1];
+/// Answers: dismissed, the first items, the "Nothing" item, and cancelled. Accepting,
+/// haggling and giving are the first three, and are given more often. Every answer may be
+/// given to every popup: each haggle ends with the village's patience or the price.
+const TRADE_ANSWERS: [i16; 11] = [0, 1, 1, 2, 2, 2, 3, 4, 5, 0x64, -1];
+/// Loads carried: each side of the steps that arm a tribe, and a full load.
+const LOADS_CARRIED: [u8; 9] = [1, 24, 25, 26, 49, 50, 51, 99, 100];
+/// Unit kinds: colonists, a wagon train, and the first, a middle and the last ship.
+const TRADING_UNIT_KINDS: [u8; 5] = [0, 0x0c, 0x0d, 0x0f, 0x12];
+/// Goods a village last refused, sold or bought: none, refused to haggle, and goods.
+const GOODS_REMEMBERED: [i8; 7] = [-2, -1, 0, 7, 8, 13, 15];
+/// Terrain: the kinds of open land, forest and water, and hills and mountains. A third of
+/// the villages stand in open water, where they have little to sell and the goods they
+/// name come down to the order of the goods.
+const TRADE_TERRAIN: [u8; 10] = [1, 4, 7, 11, 14, 22, OCEAN, SEA_LANE, 0x20, 0xa0];
+/// Loads last moved: none, a little, a full load and between.
+const CARGO_AMOUNTS: [i16; 5] = [0, 1, 37, 50, 100];
+
+const SETTLEMENT_ANGER_OFFSET: usize = settlement::ANGER_OFFSET;
+const TRIBE_MUSKETS_OFFSET: usize = 7;
+const TRIBE_HORSE_HERDS_OFFSET: usize = 8;
+const TRIBE_HORSES_OFFSET: usize = 10;
+const TRIBE_SILVER_BASE_OFFSET: usize = 12;
+const TRIBE_GOODS_DRIFT_OFFSET: usize = 14;
+const UNIT_CARGO_OFFSET: usize = 13;
+const UNIT_HOLD_OFFSET: usize = 16;
+const UNIT_CARGO_SLOTS: usize = 6;
+
+fn random_record_bytes<const N: usize>(dice: &mut Dice) -> [u8; N] {
+    std::array::from_fn(|_| dice.roll(0x100) as u8)
+}
+
+fn put_i16(bytes: &mut [u8], offset: usize, number: i16) {
+    bytes[offset..offset + 2].copy_from_slice(&number.to_le_bytes());
+}
+
+/// A village on the map's inner squares, so that every field it looks at is on the map,
+/// of a size whose prices stay within 16 bits, remembering goods or none.
+fn random_trade_village(dice: &mut Dice) -> Settlement {
+    let mut village = Settlement(random_record_bytes(dice));
+    village.0[settlement::X_OFFSET] = 2 + dice.roll(4) as u8;
+    village.0[settlement::Y_OFFSET] = 2 + dice.roll(4) as u8;
+    village.0[settlement::FLAGS_OFFSET] = dice.pick(&[0, 0x04, 0xff]);
+    village.0[settlement::SIZE_OFFSET] = dice.roll(7) as u8;
+    for offset in [
+        settlement::REFUSED_GOODS_OFFSET,
+        settlement::SOLD_GOODS_OFFSET,
+        settlement::BOUGHT_GOODS_OFFSET,
+    ] {
+        village.0[offset] = dice.pick(&GOODS_REMEMBERED) as u8;
+    }
+    for power in 0..EUROPEAN_NATION_COUNT as usize {
+        let anger = dice.roll(130) as i16 - 20;
+        put_i16(&mut village.0, SETTLEMENT_ANGER_OFFSET + 2 * power, anger);
+    }
+    village
+}
+
+/// A tribe of every level, armed and mounted or not, its stocks drifting either way, and
+/// content or angry with each power.
+fn random_trade_tribe(dice: &mut Dice) -> Tribe {
+    let mut record = Tribe(random_record_bytes(dice));
+    record.0[tribe::LEVEL_OFFSET] = dice.roll(4) as u8;
+    record.0[TRIBE_MUSKETS_OFFSET] = dice.roll(20) as u8;
+    record.0[TRIBE_HORSE_HERDS_OFFSET] = dice.roll(20) as u8;
+    put_i16(&mut record.0, TRIBE_HORSES_OFFSET, dice.roll(300) as i16);
+    put_i16(
+        &mut record.0,
+        TRIBE_SILVER_BASE_OFFSET,
+        dice.roll(1000) as i16,
+    );
+    for goods in 0..TRADE_GOODS {
+        let drift = dice.roll(600) as i16 - 300;
+        put_i16(&mut record.0, TRIBE_GOODS_DRIFT_OFFSET + 2 * goods, drift);
+    }
+    for power in 0..EUROPEAN_NATION_COUNT as usize {
+        let anger = dice.roll(110) as i16;
+        put_i16(&mut record.0, TRIBE_ANGER_OFFSET + 2 * power, anger);
+    }
+    record
+}
+
+fn random_trade_power(dice: &mut Dice) -> Nation {
+    let mut power = Nation(random_record_bytes(dice));
+    let gold = dice.pick(&GOLD_GIVEN);
+    power.0[nation::GOLD_OFFSET..][..4].copy_from_slice(&gold.to_le_bytes());
+    power
+}
+
+/// A unit carrying nothing or up to every slot, each load up to a full one.
+fn random_trading_unit(dice: &mut Dice) -> Unit {
+    let mut unit = Unit(random_record_bytes(dice));
+    unit.0[0] = dice.roll(8) as u8;
+    unit.0[1] = dice.roll(8) as u8;
+    unit.set_kind(UnitKind(dice.pick(&TRADING_UNIT_KINDS)));
+    unit.0[CARGO_COUNT_OFFSET] = dice.roll(4) as u8;
+    for slot in 0..UNIT_CARGO_SLOTS / 2 {
+        let goods_pair = dice.roll(TRADE_GOODS as u32) | dice.roll(TRADE_GOODS as u32) << 4;
+        unit.0[UNIT_CARGO_OFFSET + slot] = goods_pair as u8;
+    }
+    for slot in 0..UNIT_CARGO_SLOTS {
+        unit.0[UNIT_HOLD_OFFSET + slot] = match dice.roll(2) {
+            0 => dice.pick(&LOADS_CARRIED),
+            _ => 1 + dice.roll(100) as u8,
+        };
+    }
+    unit
+}
+
+fn random_trade_case(dice: &mut Dice) -> TradeCase {
+    let tribe = dice.roll(TRIBE_COUNT as u32) as i16;
+    TradeCase {
+        generator_state: dice.roll(u32::MAX),
+        tribe,
+        tribe_nation: tribe + i16::from(EUROPEAN_NATION_COUNT),
+        difficulty: dice.roll(5) as i16,
+        cargo_amount: dice.pick(&CARGO_AMOUNTS),
+        settlement_count: 1 + dice.roll(8) as u8,
+        terrain: match dice.roll(3) {
+            0 => [OCEAN; TRADE_MAP_BYTES],
+            _ => std::array::from_fn(|_| dice.pick(&TRADE_TERRAIN)),
+        },
+        village: random_trade_village(dice),
+        tribe_record: random_trade_tribe(dice),
+        powers: std::array::from_fn(|_| random_trade_power(dice)),
+        unit: random_trading_unit(dice),
+        holds: std::array::from_fn(|_| 1 + dice.roll(6) as u8),
+        goods_values: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(32) as u8)),
+    }
+}
+
 /// Matches `oracle/groups/window_system.c`: the kinds of terrain whose defence is given.
 const DEFENCE_TERRAIN_KINDS: usize = 29;
 const SECOND_FATHERS_BYTE: usize = 1;
@@ -30320,6 +30587,9 @@ impl AskCase {
         if let Some(ports) = &self.ports {
             bytes.extend(ports.oracle_input());
         }
+        if let Some(trade) = &self.trade {
+            bytes.extend(trade.oracle_input());
+        }
         bytes
     }
 
@@ -30397,6 +30667,9 @@ impl AskCase {
         }
         if let Some(ports) = &self.ports {
             ports.set_up(&mut game);
+        }
+        if let Some(trade) = &self.trade {
+            trade.set_up(&mut game, self.letter_limit);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -30494,6 +30767,9 @@ impl AskCase {
         }
         if self.ports.is_some() {
             bytes.extend(PortAsking::written(&game));
+        }
+        if let Some(trade) = &self.trade {
+            bytes.extend(trade.written(&game, self.letter_limit));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -30608,6 +30884,9 @@ enum Asking {
     /// A port asked for the unit given as the letters a box takes, with the rest of
     /// `ask_port`'s arguments given as the flags, which may run a popup for each page.
     PickingPort,
+    /// The unit given as the letters a box takes trades with a village for the power given
+    /// as the flags, which may run a popup for each offer.
+    Trading,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -30681,7 +30960,8 @@ const TEXT_OF_CHECK_BOXES: i16 = 2;
 const NUMBERS_ASKED: [i16; 6] = [0, 7, 417, -3, 9999, -32768];
 
 /// A case that always ends: the popup is cancelled the third time it is run, if the first
-/// name slot is still empty.
+/// name slot is still empty; a trade's popups are given any answer, its haggles ending of
+/// themselves.
 ///
 /// Left out: popups flagged as lists by the routine's caller whose text gives no list's
 /// size, which the original takes from what its memory held (B107).
@@ -30735,6 +31015,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
         Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
+        Asking::Trading => dice.pick(&TRADE_UNITS),
     };
     let kind = loop {
         let kind = match asking {
@@ -30750,6 +31031,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::PickingRoute => dice.pick(&ROUTE_KINDS),
             Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
+            Asking::Trading => dice.pick(&TRADE_POWERS),
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -30764,8 +31046,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Once | Asking::OnceFramed => dice.roll(0x10000) as i16,
         _ => 0,
     };
-    let has_check_boxes =
-        text == TEXT_OF_CHECK_BOXES && kind & HAS_LIST_FLAG == 0 && asking != Asking::PickingPort;
+    let has_check_boxes = text == TEXT_OF_CHECK_BOXES
+        && kind & HAS_LIST_FLAG == 0
+        && !matches!(asking, Asking::PickingPort | Asking::Trading);
     let flipped_checks = match has_check_boxes {
         true => dice.roll(0x10) as u16,
         false => 0,
@@ -30817,10 +31100,17 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SayingWhere => Some(random_say_where(dice)),
         _ => None,
     };
+    let trade = match asking {
+        Asking::Trading => Some(random_trade_case(dice)),
+        _ => None,
+    };
     let burn = match asking {
         Asking::BurningMissions | Asking::RaisingAlarm => {
             Some(random_burn_case(dice, letter_limit, kind))
         }
+        Asking::Trading => trade
+            .as_ref()
+            .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
     };
     let alarm = match asking {
@@ -30866,6 +31156,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
+        Asking::Trading => &TRADE_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     AskCase {
@@ -30877,7 +31168,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             modal_tasks,
             answering_task: modal_tasks + 1 + dice.roll(3) as usize,
             answer: dice.pick(answers),
-            later_answers: [dice.pick(answers), CANCELLED],
+            later_answers: [
+                dice.pick(answers),
+                match asking {
+                    Asking::Trading => dice.pick(answers),
+                    _ => CANCELLED,
+                },
+            ],
             empty_texts: dice.roll(4) as u16,
             flipped_checks,
             ticks: dice.pick(&[0, 1000, -20, 0x1234_5678]),
@@ -30909,6 +31206,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         defence,
         removal,
         ports,
+        trade,
         is_production_written: asking == Asking::RefreshingColony,
     }
 }
@@ -31846,6 +32144,33 @@ fn ask_port_matches_the_original() {
         Asking::PickingPort,
         4000,
         0x5d00,
+    );
+}
+
+/// Left out: tension and prices past what 16 bits hold, where the oracle's wider `int`
+/// gives other prices than the 1995 program.
+#[test]
+fn tribe_trade_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_trade",
+        |game, system, controls, report, text, nation, fonts| {
+            let tribe_nation = game.current.tribe_requested + i16::from(EUROPEAN_NATION_COUNT);
+            tribe_trade(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                TRADE_VILLAGE as i16,
+                nation,
+                tribe_nation,
+                fonts,
+            );
+            0
+        },
+        Asking::Trading,
+        4000,
+        0x5e00,
     );
 }
 

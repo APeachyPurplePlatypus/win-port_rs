@@ -77,6 +77,34 @@ impl Settlement {
     pub fn owner(&self) -> u8 {
         self.0[OWNER_OFFSET]
     }
+
+    /// The goods the settlement last refused to buy at the price asked, -1 for none, or
+    /// -2 when it last refused to haggle over what it sells.
+    pub fn refused_goods(&self) -> i8 {
+        self.0[REFUSED_GOODS_OFFSET] as i8
+    }
+
+    pub fn set_refused_goods(&mut self, goods: i8) {
+        self.0[REFUSED_GOODS_OFFSET] = goods as u8;
+    }
+
+    /// The goods last sold to the settlement, -1 for none.
+    pub fn sold_goods(&self) -> i8 {
+        self.0[SOLD_GOODS_OFFSET] as i8
+    }
+
+    pub fn set_sold_goods(&mut self, goods: i8) {
+        self.0[SOLD_GOODS_OFFSET] = goods as u8;
+    }
+
+    /// The goods last bought from the settlement, -1 for none.
+    pub fn bought_goods(&self) -> i8 {
+        self.0[BOUGHT_GOODS_OFFSET] as i8
+    }
+
+    pub fn set_bought_goods(&mut self, goods: i8) {
+        self.0[BOUGHT_GOODS_OFFSET] = goods as u8;
+    }
 }
 
 pub type SettlementTable = [Settlement; SETTLEMENT_TABLE_CAPACITY];
