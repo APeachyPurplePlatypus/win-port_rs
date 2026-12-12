@@ -84,10 +84,10 @@ use colonization_rules::game::{
     Game, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
 };
 use colonization_rules::game_setup_dialogs::{
-    customize_init, set_difficulty_init, set_nations_init, ChoiceOfOneDialog, ChoiceWindow,
-    CustomizeDialog, DialogPlaces, CUSTOMIZE_LEFT_MOUSE_CLICK, CUSTOMIZE_OK_BUTTON_CLICK,
-    SET_DIFFICULTY_LEFT_MOUSE_CLICK, SET_DIFFICULTY_OK_BUTTON_CLICK, SET_NATIONS_LEFT_MOUSE_CLICK,
-    SET_NATIONS_OK_BUTTON_CLICK,
+    customize, customize_init, set_difficulty, set_difficulty_init, set_nation, set_nations_init,
+    ChoiceOfOneDialog, ChoiceWindow, CustomizeDialog, DialogPlaces, CUSTOMIZE_LEFT_MOUSE_CLICK,
+    CUSTOMIZE_OK_BUTTON_CLICK, SET_DIFFICULTY_LEFT_MOUSE_CLICK, SET_DIFFICULTY_OK_BUTTON_CLICK,
+    SET_NATIONS_LEFT_MOUSE_CLICK, SET_NATIONS_OK_BUTTON_CLICK,
 };
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
@@ -25981,14 +25981,23 @@ struct ChoiceDialogCase {
 
 impl ChoiceDialogCase {
     fn oracle_input(&self) -> Vec<u8> {
-        let mut bytes = vec![u8::from(self.has_backdrop)];
-        bytes.extend(self.main_window.to_le_bytes());
-        bytes.extend(self.backdrop_window.to_le_bytes());
+        let mut bytes = self.choice_bytes();
         let (width, height) = self.port_size;
-        for number in self.options.into_iter().chain([self.button, width, height]) {
+        for number in [width, height] {
             bytes.extend(number.to_le_bytes());
         }
         bytes.extend(self.answer.to_le_bytes());
+        bytes
+    }
+
+    /// The part of the case that the runners of the dialogs and of their callers share.
+    fn choice_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![u8::from(self.has_backdrop)];
+        bytes.extend(self.main_window.to_le_bytes());
+        bytes.extend(self.backdrop_window.to_le_bytes());
+        for number in self.options.into_iter().chain([self.button]) {
+            bytes.extend(number.to_le_bytes());
+        }
         bytes
     }
 
@@ -26267,4 +26276,74 @@ fn set_difficulty_init_matches_the_original() {
 #[test]
 fn customize_init_matches_the_original() {
     assert_choice_dialog_matches("Customize_Init", customize_answer);
+}
+
+type ShowChoiceDialog = fn(&mut Game, &mut NotingSystem, &mut Controls) -> i16;
+
+/// A case of the routines that show the dialogs that set a game up, as
+/// `oracle/groups/window_system.c` reads it: a dialog's case whose port size goes unread,
+/// and the player's nation and the level of difficulty before.
+struct ChoiceWrapperCase {
+    choice: ChoiceDialogCase,
+    nation: i16,
+    difficulty: u8,
+}
+
+impl ChoiceWrapperCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.choice.choice_bytes();
+        bytes.extend(self.nation.to_le_bytes());
+        bytes.push(self.difficulty);
+        bytes.extend(self.choice.answer.to_le_bytes());
+        bytes
+    }
+
+    fn ported_answer(&self, show: ShowChoiceDialog) -> Vec<u8> {
+        let mut game = self.choice.game();
+        game.header.set_player_nation(self.nation);
+        game.header.set_difficulty(self.difficulty);
+        let mut system = self.choice.system();
+        system.focus_object = Some(WindowRef::ON_THE_STACK);
+        let given = show(&mut game, &mut system, &mut Controls::default());
+        let mut answer = numbers_bytes(&[
+            given,
+            game.header.player_nation(),
+            i16::from(game.header.difficulty()),
+        ]);
+        answer.extend(numbers_bytes(&game.world_options));
+        extend_with_calls(&mut answer, &system);
+        answer
+    }
+}
+
+/// The cases of the dialogs, each with a nation and a level of difficulty before that no
+/// choice gives back.
+fn assert_choice_wrapper_matches(routine: &str, show: ShowChoiceDialog) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, choice) in choice_dialog_cases().into_iter().enumerate() {
+        let case = ChoiceWrapperCase {
+            choice,
+            nation: 7 + variant as i16,
+            difficulty: 9 + variant as u8,
+        };
+        oracle_input.extend(case.oracle_input());
+        ported_results.extend(case.ported_answer(show));
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn set_nation_matches_the_original() {
+    assert_choice_wrapper_matches("set_nation", set_nation);
+}
+
+#[test]
+fn set_difficulty_matches_the_original() {
+    assert_choice_wrapper_matches("set_difficulty", set_difficulty);
+}
+
+#[test]
+fn customize_matches_the_original() {
+    assert_choice_wrapper_matches("customize", customize);
 }

@@ -185,6 +185,10 @@ impl GameHeader {
         read_i16(&self.0, PLAYER_NATION_OFFSET)
     }
 
+    pub fn set_player_nation(&mut self, nation: i16) {
+        write_i16(&mut self.0, PLAYER_NATION_OFFSET, nation);
+    }
+
     pub fn settlement_count(&self) -> i16 {
         read_i16(&self.0, SETTLEMENT_COUNT_OFFSET)
     }
@@ -232,6 +236,10 @@ impl GameHeader {
     /// The level of difficulty, from 0 for the easiest.
     pub fn difficulty(&self) -> u8 {
         self.0[DIFFICULTY_OFFSET]
+    }
+
+    pub fn set_difficulty(&mut self, difficulty: u8) {
+        self.0[DIFFICULTY_OFFSET] = difficulty;
     }
 
     pub fn trade_route_count(&self) -> i16 {

@@ -4,7 +4,7 @@
 
 use crate::button_setup::{ctl_init_button_1030_e55b, ButtonPlace, ButtonSetup};
 use crate::choice_presses::{ChoiceOfOne, CustomizeState};
-use crate::control::set_button_action_1030_e5bf;
+use crate::control::{set_button_action_1030_e5bf, Control};
 use crate::control_chain::Controls;
 use crate::desktop_backdrop::GAME_PALETTE_AT;
 use crate::dialog_buttons::{
@@ -16,14 +16,17 @@ use crate::drawn_text::{
     customize_draw_it, set_difficulty_draw_it, set_nations_draw_it, CustomizeChoices,
     CHOICES_IN_A_FAMILY, CUSTOMIZE_BOX_COUNT, CUSTOMIZE_CHOICE_COUNT,
 };
-use crate::event_table::{set_on_lbutton_down_1030_e522, Handler};
+use crate::event_table::{set_on_lbutton_down_1030_e522, EventTable, Handler};
 use crate::far_pointer::FarPointer;
 use crate::game::{Game, DIFFICULTY_LEVEL_COUNT};
 use crate::host::{Drawing, SystemControls, WindowSystem};
 use crate::nation::EUROPEAN_NATION_COUNT;
 use crate::screen_area::{Rect, ScreenBox};
-use crate::window_classes::ChoiceWindowParts;
-use crate::window_making::{dialog_part_of, game_win_init};
+use crate::window_classes::{
+    customize_ctor, customize_dtor, set_difficulty_ctor, set_difficulty_dtor, set_nations_ctor,
+    set_nations_dtor, ChoiceWindowParts,
+};
+use crate::window_making::{dialog_part_of, game_win_init, GameWindowParts};
 use crate::window_object::WindowMaking;
 use crate::window_ref::{is_backdrop, WindowRef};
 use crate::window_system::{
@@ -586,4 +589,167 @@ fn wait_for_a_button(
     }
     mshide_window_of_1030_e647(host, &dialog.parts().window.screen);
     msdo_all_tasks_1030_e5fe(host);
+}
+
+const NOT_CANCELLED: i16 = 0;
+const CANCELLED: i16 = 1;
+
+/// How many bytes the original's window objects take, before what each dialog adds.
+const GAME_WINDOW_OBJECT_BYTES: u32 = 0xc4;
+const BOX_BYTES: u32 = 8;
+const BUTTON_OBJECT_BYTES: u32 = 0x22;
+/// How many numbers a dialog that asks for one choice keeps after its boxes: the box the
+/// mouse was last over, and the box chosen.
+const NUMBERS_OF_A_CHOICE_OF_ONE: u32 = 2;
+/// How many numbers the customizing dialog keeps after its boxes: for each family, the
+/// box the mouse was last over and the box chosen.
+const NUMBERS_OF_CUSTOMIZING: u32 = 2 * CUSTOMIZE_CHOICE_COUNT as u32;
+
+type MakeChoiceWindow = fn(&mut ChoiceWindowParts, &mut Control, &mut Control);
+
+/// Makes a dialog's window object, as its class does, where the original keeps it on the
+/// stack of the routine that shows it, with its two buttons after its boxes and the numbers
+/// it keeps.
+fn make_on_the_stack(
+    controls: &mut Controls,
+    make: MakeChoiceWindow,
+    box_count: usize,
+    numbers_before_the_buttons: u32,
+) -> (ChoiceWindowParts, DialogPlaces) {
+    let object = WindowRef::ON_THE_STACK;
+    let accept_offset =
+        GAME_WINDOW_OBJECT_BYTES + box_count as u32 * BOX_BYTES + numbers_before_the_buttons * 2;
+    let places = DialogPlaces {
+        object,
+        accept_control: FarPointer(object.0 + accept_offset),
+        cancel_control: FarPointer(object.0 + accept_offset + BUTTON_OBJECT_BYTES),
+    };
+    let mut window = ChoiceWindowParts {
+        window: GameWindowParts {
+            port: Default::default(),
+            screen: Default::default(),
+            table: EventTable::EMPTY,
+            events: Default::default(),
+            dialog: Default::default(),
+            game: Default::default(),
+        },
+        accept_button: Default::default(),
+        cancel_button: Default::default(),
+        picture: Default::default(),
+    };
+    let mut accept_control = Control::default();
+    let mut cancel_control = Control::default();
+    make(&mut window, &mut accept_control, &mut cancel_control);
+    controls.keep_at(places.accept_control, accept_control);
+    controls.keep_at(places.cancel_control, cancel_control);
+    (window, places)
+}
+
+fn unmade_choice_of_one<const BOXES: usize>(window: ChoiceWindowParts) -> ChoiceOfOneDialog<BOXES> {
+    ChoiceOfOneDialog {
+        window,
+        boxes: [Rect::default(); BOXES],
+        choice: ChoiceOfOne::default(),
+        ending: ChoiceDialog::default(),
+    }
+}
+
+/// The original's `set_nation`: asks the player which European power to play, and makes
+/// it the player's nation. Gives one where the player cancelled, which leaves the nation
+/// as it was, and nought otherwise.
+pub fn set_nation(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls),
+    controls: &mut Controls,
+) -> i16 {
+    let (window, places) = make_on_the_stack(
+        controls,
+        set_nations_ctor,
+        NATION_COUNT,
+        NUMBERS_OF_A_CHOICE_OF_ONE,
+    );
+    let mut dialog: SetNationsDialog = unmade_choice_of_one(window);
+    let power = set_nations_init(game, host, controls, &mut dialog, &places) as u8;
+    let cancelled = if power == NOTHING_CHOSEN as u8 {
+        CANCELLED
+    } else {
+        game.header
+            .set_player_nation(i16::from(power.wrapping_sub(1)));
+        NOT_CANCELLED
+    };
+    set_nations_dtor(
+        host,
+        controls,
+        &mut dialog.window,
+        places.accept_control,
+        places.cancel_control,
+    );
+    cancelled
+}
+
+/// The original's `set_difficulty`: asks the player how hard the game is to be, and makes
+/// it the game's level of difficulty. Gives one where the player cancelled, which leaves
+/// the level as it was, and nought otherwise.
+pub fn set_difficulty(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls),
+    controls: &mut Controls,
+) -> i16 {
+    let (window, places) = make_on_the_stack(
+        controls,
+        set_difficulty_ctor,
+        DIFFICULTY_LEVEL_COUNT,
+        NUMBERS_OF_A_CHOICE_OF_ONE,
+    );
+    let mut dialog: SetDifficultyDialog = unmade_choice_of_one(window);
+    let level = set_difficulty_init(game, host, controls, &mut dialog, &places) as u8;
+    let cancelled = if level == NOTHING_CHOSEN as u8 {
+        CANCELLED
+    } else {
+        game.header.set_difficulty(level.wrapping_sub(1));
+        NOT_CANCELLED
+    };
+    set_difficulty_dtor(
+        host,
+        controls,
+        &mut dialog.window,
+        places.accept_control,
+        places.cancel_control,
+    );
+    cancelled
+}
+
+/// The original's `customize`: asks the player for the New World's options, which the
+/// game takes unless the player cancelled. Gives one where the player cancelled, and
+/// nought otherwise.
+pub fn customize(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls),
+    controls: &mut Controls,
+) -> i16 {
+    let (window, places) = make_on_the_stack(
+        controls,
+        customize_ctor,
+        CUSTOMIZE_BOX_COUNT,
+        NUMBERS_OF_CUSTOMIZING,
+    );
+    let mut dialog = CustomizeDialog {
+        window,
+        boxes: [Rect::default(); CUSTOMIZE_BOX_COUNT],
+        state: CustomizeState::default(),
+        ending: ChoiceDialog::default(),
+    };
+    let answer = customize_init(game, host, controls, &mut dialog, &places) as u8;
+    customize_dtor(
+        host,
+        controls,
+        &mut dialog.window,
+        places.accept_control,
+        places.cancel_control,
+    );
+    if answer == OPTIONS_CANCELLED as u8 {
+        CANCELLED
+    } else {
+        NOT_CANCELLED
+    }
 }

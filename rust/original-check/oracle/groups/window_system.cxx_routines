@@ -225,3 +225,6 @@ init_sprites
 SetNations_Init
 SetDifficulty_Init
 Customize_Init
+set_nation
+set_difficulty
+customize
