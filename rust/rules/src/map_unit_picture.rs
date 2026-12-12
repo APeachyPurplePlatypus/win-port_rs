@@ -162,6 +162,29 @@ pub(crate) fn selected_unit(game: &Game, routine: &str) -> Unit {
 /// has seen the square, and in a unit's flags, where it says the nation has seen the unit.
 const SEEN_BITS_SHIFT: u16 = 4;
 
+/// The original's `GenerateUnits`: draws the units over the whole of the view, as
+/// [`generate_units_region`] draws them over a rectangle.
+pub fn generate_units(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    let view = game.view;
+    generate_units_region(
+        game,
+        host,
+        controls,
+        report,
+        view.first_column,
+        view.first_row,
+        view.columns,
+        view.rows,
+        fonts,
+    );
+}
+
 /// The original's `GenerateUnitsRegion`: draws the unit at the head of each stack inside a
 /// rectangle of the map, clipped to the view, that the viewing nation can see: its own units
 /// where it has seen the square, others where it has seen the unit, or every unit while the
