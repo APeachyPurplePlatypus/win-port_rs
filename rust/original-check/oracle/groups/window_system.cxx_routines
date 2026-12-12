@@ -234,3 +234,5 @@ Popup_make_controls
 Popup_close
 Popup_draw
 Popup_dtor
+popup_ask
+popup_ask_nocancel

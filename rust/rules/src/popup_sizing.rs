@@ -27,7 +27,7 @@ const SHOWN_AS_A_LIST: i16 = 0x1000;
 /// Set in a popup's flags for one with a button that accepts.
 const HAS_AN_ACCEPT_BUTTON: i16 = 0x40;
 /// Set in a popup's flags for one with a button that cancels.
-const HAS_A_CANCEL_BUTTON: i16 = 1;
+pub(crate) const HAS_A_CANCEL_BUTTON: i16 = 1;
 /// The commands of a popup's own buttons, which are also the numbers of their labels.
 const ACCEPT_COMMAND: i16 = 1;
 const CANCEL_COMMAND: i16 = 2;

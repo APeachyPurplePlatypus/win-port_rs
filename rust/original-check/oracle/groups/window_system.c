@@ -735,6 +735,13 @@ static char *adopted_super_window;
 /* Where the original keeps the opening's window, an object of its data. */
 #define OPENING_WINDOW_AT 0x001d11eau
 
+/* The popup a routine keeps on its stack, as popup_ask does: while a runner asks for one,
+ * each window object the system attaches a window to that is no other is taken as the
+ * dialog part of that popup's window, which is at POPUP_WINDOW_AT as the runners' own
+ * popup's is. */
+static int asking_a_stack_popup;
+static char *asked_dialog_part;
+
 static far_ref where_object_is(void *object)
 {
     if (object == (void *)&g_opening_win)
@@ -755,6 +762,10 @@ static far_ref where_object_is(void *object)
         return POPUP_WINDOW_AT;
     if (object != 0 && popup.win != 0 && object == (char *)popup.win + PORT_DIALOG_BASE)
         return POPUP_WINDOW_AT + PORT_DIALOG_BASE;
+    if (asked_dialog_part != 0 && object == asked_dialog_part)
+        return POPUP_WINDOW_AT + PORT_DIALOG_BASE;
+    if (asked_dialog_part != 0 && (char *)object == asked_dialog_part - PORT_DIALOG_BASE)
+        return POPUP_WINDOW_AT;
     if (adopting_a_stack_super_window && object != 0) {
         int offset;
 
@@ -777,6 +788,8 @@ static far_ref where_object_is(void *object)
 
 __attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
 {
+    if (asking_a_stack_popup && where_object_is(object) == NOT_THE_INITIALISED_SCREEN)
+        asked_dialog_part = object;
     note_call(ATTACH_OBJECT, window)->long_number = where_object_is(object);
 }
 
@@ -2156,11 +2169,19 @@ __attribute__((weak)) void GameWin_ResizePort(GameWin *game_window, void *area)
 
 #define TEXT_OF_EVERY_CONTROL "Typed in"
 
+/* How many of the copies to come give an empty text. */
+static int empty_window_texts;
+
 /* The system copies the text of a control's window: noted, and every control has the
- * same text. */
+ * same text, but for the first empty_window_texts copies, which are empty. */
 __attribute__((weak)) void get_window_text(int handle, char *text)
 {
     note_call(COPY_WINDOW_TEXT, 0)->numbers[0] = handle;
+    if (empty_window_texts > 0) {
+        empty_window_texts--;
+        text[0] = 0;
+        return;
+    }
     __builtin_memcpy(text, TEXT_OF_EVERY_CONTROL, sizeof TEXT_OF_EVERY_CONTROL);
 }
 
@@ -4681,7 +4702,9 @@ __attribute__((weak)) void CTable_Init(CTable *table, int resource)
     note->numbers[1] = table == &g_game_palette;
 }
 
-static void set_up_sized_popup(const struct size_layout *layout)
+/* The tops of the frames' texts and the labels of a popup's own buttons, as the game's
+ * data has them. */
+static void set_the_popup_tables(void)
 {
     int place;
 
@@ -4691,6 +4714,13 @@ static void set_up_sized_popup(const struct size_layout *layout)
         g_frame_top_sel[place] = nation_frame_tops[place];
     for (place = 0; place < 3; place++)
         g_popup_label[place] = own_button_labels[place];
+}
+
+static void set_up_sized_popup(const struct size_layout *layout)
+{
+    int place;
+
+    set_the_popup_tables();
     for (place = 0; place < layout->picture_count && place < PICTURE_SLOTS; place++) {
         const struct sized_picture *picture = &layout->pictures[place];
         Sprite *sprite = &g_icon_sprites[picture->icon];
@@ -14693,10 +14723,13 @@ extern Font *g_popup_font_small;
     "POPEDITS\0@DEFAULT=Unused\n@OPTIONS\nFirst:\nSecond:\nThird:\n\0"                         \
     "POPHIGH\0@WIDTH=\377"                                                                     \
     "77\n@YES 5\n@xray=6\n@Columns\nText\n\0"                                                  \
+    "POPFORM\0Fill in\n@OPTIONS\nOne:\nTwo:\nThree:\nFour:\nFive:\n\0"                         \
+    "POPNAME\0Name the colony\n@PROMPT\nName:\n\0"                                             \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
-    "POPUNKNOWN", "POPBUTTONS", "POPEMPTY", "POPTEXTBACK", "POPEDITS", "POPHIGH", "NOSUCH",
+    "POPUNKNOWN", "POPBUTTONS", "POPEMPTY", "POPTEXTBACK", "POPEDITS", "POPHIGH", "POPFORM",
+    "POPNAME", "NOSUCH",
 };
 static const char *const typed_texts[] = { "", "Jamestown", "Far too long for the box given" };
 
@@ -14828,6 +14861,183 @@ TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1020_ad27)
 TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1028_e509)
 TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1030_ef1a)
 TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1048_e7f3)
+
+/* popup_ask and popup_ask_nocancel
+ * The texts of START_TEXTS are served by name, as for Popup_start. The popup is sized and
+ * drawn as for Popup_exec, with the report window showing none. Each time it is run, the
+ * modal wait ends after the case's modal tasks, and at its answering task a handler gives
+ * the popup the round's answer and numbers its controls' windows.
+ * case:   which of start_text_names is asked for, the letters a box takes and which of
+ *         typed_texts is given, -1 for none; whether the first name slot starts empty, the
+ *         others holding "Slot 1" to "Slot 6"; how many copies of a box's text the system
+ *         gives empty before "Typed in"; the modal and answering tasks of each round; the
+ *         answers of the first, the second and every later round; the popup's figure and
+ *         nation; the popup font's and the small font's handle and height; the first call
+ *         noted (16-bit each); what the system answers (32-bit); the width of a letter
+ *         (16-bit); the popup text, highlight, third and fourth colours (one byte each);
+ *         the desktop's edges (16-bit each)
+ * answer: what the routine gives; the popup's figure, tribe and nation afterwards; whether
+ *         the window popups open over takes no input and whether a popup is current
+ *         (16-bit each); the name slots; how many calls were noted (one byte) and the
+ *         calls, each task noted with the game's modal window. */
+#define ASKING_ROUNDS_TOLD_APART 3
+/* The handle heap.c's stand-in for MSAllocateHandle gives, for the popup's block. */
+#define ASKED_POPUP_HEAP_HANDLE 5
+#define ASKED_POPUP_BYTES 0x800
+#define NO_FRAME (-1)
+
+struct ask_case {
+    i16 text;
+    i16 letter_limit;
+    i16 typed;
+    i16 first_name_empty;
+    i16 empty_texts;
+    i16 modal_tasks;
+    i16 answering_task;
+    i16 answers[ASKING_ROUNDS_TOLD_APART];
+    i16 figure;
+    i16 nation;
+    i16 font_handle;
+    i16 font_height;
+    i16 small_font_handle;
+    i16 small_font_height;
+    i16 first_call;
+    far_ref system_answer;
+    i16 letter_width;
+    unsigned char colours[4];
+    i16 desktop[4];
+} __attribute__((packed));
+
+static struct ask_case ask_given;
+static int asking_round;
+static int asking_round_started_at;
+static char asked_popup_block[ASKED_POPUP_BYTES];
+
+static void number_controls_of(Popup *asked)
+{
+    DlgControl *control;
+    int window = FIRST_NUMBERED_CONTROL_WINDOW;
+
+    for (control = ((DialogWin *)((char *)asked->win + PORT_DIALOG_BASE))->first_ctl;
+         control != 0; control = control->next)
+        control->hwnd = window++;
+}
+
+static void answer_the_asked_popup(struct noted_call *note)
+{
+    Popup *asked = g_cur_dialog;
+    int task_of_the_round;
+    int answering_round;
+
+    note->long_number = modal_window_mark();
+    tasks_handled++;
+    task_of_the_round = tasks_handled - asking_round_started_at;
+    if (task_of_the_round == ask_given.modal_tasks) {
+        EventWin_EndModal((EventWin *)((char *)asked->win + PORT_DIALOG_BASE));
+        g_modal_done = 1;
+    }
+    if (task_of_the_round != ask_given.answering_task)
+        return;
+    answering_round = asking_round < ASKING_ROUNDS_TOLD_APART - 1
+                          ? asking_round
+                          : ASKING_ROUNDS_TOLD_APART - 1;
+    asked->result = ask_given.answers[answering_round];
+    asked->flags |= POPUP_ANSWERED;
+    number_controls_of(asked);
+    asking_round++;
+    asking_round_started_at = tasks_handled;
+}
+
+static void run_popup_ask_cases(int (*ask)(void *ctx, void *name, int max_len, void *dflt))
+{
+    Font small_font;
+    char name[0x20];
+    char typed[0x50];
+    int digit;
+    int answer;
+
+    for (digit = '0'; digit <= '9'; digit++)
+        _ctype[digit + 1] |= CLASS_DIGIT_FOR_POPUPS;
+    __builtin_memcpy(&g_restype_text_popup, "TEXT", sizeof g_restype_text_popup);
+    start_drawing_popups();
+    serve_named_texts(START_TEXTS);
+    do_task_listener = answer_the_asked_popup;
+    asking_a_stack_popup = 1;
+    while (read_exactly(&ask_given, sizeof ask_given)) {
+        __builtin_memset(&popup, 0, sizeof popup);
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = ask_given.system_answer;
+        __builtin_memcpy(given.desktop, ask_given.desktop, sizeof given.desktop);
+        width_of_a_letter = ask_given.letter_width;
+        set_the_popup_tables();
+        memory_by_handle[ASKED_POPUP_HEAP_HANDLE] = asked_popup_block;
+        keep_radio_items_in_memory((int)(given.system_answer % MEMORY_HANDLE_COUNT));
+        init_button_listener = note_button_made;
+        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+        ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+        g_backdrop_win = 0;
+        g_popup_owner = (EventWin *)&g_main_win;
+        g_cur_dialog = 0;
+        __builtin_memset(&g_report_window, 0, sizeof g_report_window);
+        g_report_window.kind = -1;
+        dialog_part_of(&g_report_window)->win = (void *)MAIN_REPORT_WINDOW;
+        g_popup_dude = ask_given.figure;
+        g_popup_tribe = NO_FRAME;
+        g_popup_nation = ask_given.nation;
+        font.hfont = ask_given.font_handle;
+        font.height = ask_given.font_height;
+        g_popup_font = &font;
+        small_font.hfont = ask_given.small_font_handle;
+        small_font.height = ask_given.small_font_height;
+        g_popup_font_small = &small_font;
+        g_popup_text_color = ask_given.colours[0];
+        g_popup_hilite_color = ask_given.colours[1];
+        g_popup_m2 = ask_given.colours[2];
+        g_popup_m3 = ask_given.colours[3];
+        fill_the_name_slots();
+        if (ask_given.first_name_empty)
+            g_name_slots[0][0] = 0;
+        __builtin_strcpy(name, start_text_names[ask_given.text]);
+        if (ask_given.typed >= 0)
+            __builtin_strcpy(typed, typed_texts[ask_given.typed]);
+        empty_window_texts = ask_given.empty_texts;
+        asked_dialog_part = 0;
+        asking_round = 0;
+        asking_round_started_at = 0;
+        tasks_handled = 0;
+        g_modal_done = 0;
+        unlocks_asked = 0;
+        note_from(ask_given.first_call);
+        answer = ask(0, name, ask_given.letter_limit, ask_given.typed >= 0 ? typed : 0);
+        noting_a_stretch = 0;
+        write_i16(answer);
+        write_i16(g_popup_dude);
+        write_i16(g_popup_tribe);
+        write_i16(g_popup_nation);
+        write_i16(((Screen *)&g_main_win)->disabled);
+        write_i16(g_cur_dialog != 0);
+        write_exactly(g_name_slots, EXEC_NAME_SLOT_BYTES);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        init_button_listener = 0;
+        memory_by_handle[given.system_answer % MEMORY_HANDLE_COUNT] = 0;
+        memory_by_handle[ASKED_POPUP_HEAP_HANDLE] = 0;
+        empty_window_texts = 0;
+        width_of_a_letter = 0;
+    }
+    asked_dialog_part = 0;
+    asking_a_stack_popup = 0;
+    do_task_listener = 0;
+    serve_named_texts(0);
+    g_popup_font_small = 0;
+    stop_drawing_popups();
+}
+
+extern int popup_ask(void *ctx, void *name, int max_len, void *dflt);
+extern int popup_ask_nocancel(void *ctx, void *name, int max_len, void *dflt);
+
+static void run_popup_ask_cases_through_popup_ask(void) { run_popup_ask_cases(popup_ask); }
+static void run_popup_ask_nocancel_cases(void) { run_popup_ask_cases(popup_ask_nocancel); }
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -15650,6 +15860,8 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_dtor", run_Popup_dtor_cases },
     { "Popup_exec", run_Popup_exec_cases },
     { "Popup_start", run_Popup_start_cases },
+    { "popup_ask", run_popup_ask_cases_through_popup_ask },
+    { "popup_ask_nocancel", run_popup_ask_nocancel_cases },
     { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
     { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
     { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },
