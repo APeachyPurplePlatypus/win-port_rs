@@ -15487,6 +15487,150 @@ static int alarm_raised(void *name, int tribe, void *typed, int nation)
 
 static void run_piss_off_cases(void) { run_popup_ask_cases(alarm_raised); }
 
+/* village_anger
+ * Run as popup_ask's runner runs its routines, the settlement given as the case's letters,
+ * and its flags 1 to ask for the threat's strength and 0 not to. The case goes on with the
+ * village's own case:
+ * case:   the map's width and height (16-bit each); each square's terrain, feature and
+ *         continent bytes, plane by plane (VILLAGE_MAP_BYTES each); for each of
+ *         VILLAGE_SETTLEMENTS settlements, its column, row, owner and mission (one byte each);
+ *         each tribe's level (one byte each); each unit kind's attack (one byte each); how
+ *         many colonies the game counts (16-bit); for each of VILLAGE_COLONIES colonies its
+ *         column, row, power and colonists and its BUILDING_BIT_BYTES bytes of buildings (one
+ *         byte each); how many units the game counts (16-bit); for each of VILLAGE_UNITS units
+ *         its column, row, owner byte and kind (one byte each) and the units above and below
+ *         it (16-bit each); each power's control byte and third byte of founding fathers
+ *         (one byte each); the level of difficulty (one byte). The squares around a settlement
+ *         are the ring do_rivers' runner sets, and the text pool holds SEARCH_POOL's texts,
+ *         the first the adjective of every power.
+ * answer: before popup_ask's answer, the threat's strength (16-bit), STRENGTH_NOT_ASKED when
+ *         it is not asked for. */
+#define VILLAGE_MAP_BYTES 144
+#define VILLAGE_SETTLEMENTS 2
+#define VILLAGE_COLONIES 4
+#define VILLAGE_UNITS 6
+#define UNIT_KINDS_ARMED 23
+#define BUILDING_BIT_BYTES 6
+#define STRENGTH_NOT_ASKED 0x7777
+
+struct village_settlement {
+    unsigned char x;
+    unsigned char y;
+    unsigned char owner;
+    signed char mission;
+} __attribute__((packed));
+
+struct village_colony {
+    unsigned char x;
+    unsigned char y;
+    unsigned char nation;
+    signed char colonists;
+    signed char buildings[BUILDING_BIT_BYTES];
+} __attribute__((packed));
+
+struct village_unit {
+    unsigned char x;
+    unsigned char y;
+    unsigned char owner;
+    unsigned char kind;
+    i16 above;
+    i16 below;
+} __attribute__((packed));
+
+struct village_case {
+    i16 width;
+    i16 height;
+    unsigned char planes[3][VILLAGE_MAP_BYTES];
+    struct village_settlement settlements[VILLAGE_SETTLEMENTS];
+    unsigned char tribe_levels[TRIBE_RECORDS];
+    unsigned char attacks[UNIT_KINDS_ARMED];
+    i16 colony_count;
+    struct village_colony colonies[VILLAGE_COLONIES];
+    i16 unit_count;
+    struct village_unit units[VILLAGE_UNITS];
+    unsigned char controls[4];
+    unsigned char third_fathers_bytes[4];
+    unsigned char difficulty;
+} __attribute__((packed));
+
+static struct village_case village_given;
+static unsigned char village_planes[4][VILLAGE_MAP_BYTES];
+
+static void set_up_the_village(void)
+{
+    int index;
+
+    if (!read_exactly(&village_given, sizeof village_given))
+        exit(1);
+    __builtin_memset(village_planes, 0, sizeof village_planes);
+    __builtin_memcpy(village_planes, village_given.planes, sizeof village_given.planes);
+    g_plane0 = village_planes[0];
+    g_plane1 = village_planes[1];
+    g_plane2 = village_planes[2];
+    g_plane3 = village_planes[3];
+    g_map_size.w = village_given.width;
+    g_map_size.h = village_given.height;
+    __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+    __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+    serve_the_search_pool();
+    __builtin_memset(g_settlements, 0, VILLAGE_SETTLEMENTS * sizeof g_settlements[0]);
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++) {
+        g_settlements[index].x = village_given.settlements[index].x;
+        g_settlements[index].y = village_given.settlements[index].y;
+        g_settlements[index].owner = village_given.settlements[index].owner;
+        g_settlements[index].mission = village_given.settlements[index].mission;
+    }
+    __builtin_memset(g_tribes, 0, TRIBE_RECORDS * sizeof g_tribes[0]);
+    for (index = 0; index < TRIBE_RECORDS; index++)
+        g_tribes[index].level = village_given.tribe_levels[index];
+    for (index = 0; index < UNIT_KINDS_ARMED; index++)
+        g_unit_types[index].attack = village_given.attacks[index];
+    __builtin_memset(g_colonies, 0, VILLAGE_COLONIES * sizeof g_colonies[0]);
+    g_game.colony_count = village_given.colony_count;
+    for (index = 0; index < VILLAGE_COLONIES; index++) {
+        g_colonies[index].x = village_given.colonies[index].x;
+        g_colonies[index].y = village_given.colonies[index].y;
+        g_colonies[index].nation = village_given.colonies[index].nation;
+        g_colonies[index].pop = village_given.colonies[index].colonists;
+        __builtin_memcpy(g_colonies[index].flags, village_given.colonies[index].buildings,
+                         BUILDING_BIT_BYTES);
+    }
+    __builtin_memset(g_units, 0, VILLAGE_UNITS * sizeof g_units[0]);
+    g_game.unit_count = village_given.unit_count;
+    for (index = 0; index < VILLAGE_UNITS; index++) {
+        g_units[index].x = village_given.units[index].x;
+        g_units[index].y = village_given.units[index].y;
+        g_units[index].flags = village_given.units[index].owner;
+        g_units[index].type = village_given.units[index].kind;
+        g_units[index].link = village_given.units[index].above;
+        g_units[index].link2 = village_given.units[index].below;
+    }
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    for (index = 0; index < 4; index++) {
+        g_nation_adjective[index] = 0;
+        g_nation_text[index].control = village_given.controls[index];
+        g_nations[index].father_bits[2] = village_given.third_fathers_bytes[index];
+    }
+    g_game.difficulty = village_given.difficulty;
+}
+
+static int village_threatened(void *name, int settlement, void *typed, int is_strength_asked)
+{
+    int strength = STRENGTH_NOT_ASKED;
+    i16 written;
+    int power;
+
+    (void)name;
+    (void)typed;
+    set_up_the_village();
+    power = village_anger(settlement, is_strength_asked ? &strength : 0);
+    written = (i16)strength;
+    write_exactly(&written, 2);
+    return power;
+}
+
+static void run_village_anger_cases(void) { run_popup_ask_cases(village_threatened); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -16627,6 +16771,7 @@ const struct oracle_runner window_system_runners[] = {
     { "say_where", run_say_where_cases },
     { "tribe_burn_missions", run_tribe_burn_missions_cases },
     { "piss_off", run_piss_off_cases },
+    { "village_anger", run_village_anger_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
     { "nth_land_unit", run_nth_land_unit_cases },

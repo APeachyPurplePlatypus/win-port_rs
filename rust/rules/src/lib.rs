@@ -248,6 +248,7 @@ pub mod unit_table;
 pub mod unit_turn;
 pub mod unit_type;
 pub mod village;
+pub mod village_threat;
 pub mod vlist;
 pub mod voyage;
 pub mod water_pictures;
