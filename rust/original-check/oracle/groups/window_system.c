@@ -8832,6 +8832,31 @@ static void run_GenerateUnitsRegion_cases(void)
     run_drawn_cases(draw_GenerateUnitsRegion);
 }
 
+/* GenerateUnits
+ * As GenerateUnitsRegion, whose rectangle is not used. Then come the view's columns and
+ * rows (16-bit each). */
+extern void GenerateUnits(void);
+
+struct units_view_case {
+    struct units_region_case region;
+    i16 size[2];
+};
+
+static void draw_GenerateUnits(void)
+{
+    struct units_view_case view;
+
+    read_exactly(&view, sizeof view);
+    set_up_units_region(&view.region);
+    g_view_w = view.size[0];
+    g_view_h = view.size[1];
+    GenerateUnits();
+}
+static void run_GenerateUnits_cases(void)
+{
+    run_drawn_cases(draw_GenerateUnits);
+}
+
 /* GameBrains_CursorUpdate
  * As GenerateUnitsRegion, whose rectangle is not used. Then come: which half of the blink
  * the map is in; and the cursor's column and row.
@@ -18587,6 +18612,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateActiveUnit", run_GenerateActiveUnit_cases },
     { "GenerateUnit", run_GenerateUnit_cases },
     { "GenerateUnitsRegion", run_GenerateUnitsRegion_cases },
+    { "GenerateUnits", run_GenerateUnits_cases },
     { "GameBrains_CursorUpdate", run_GameBrains_CursorUpdate_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },

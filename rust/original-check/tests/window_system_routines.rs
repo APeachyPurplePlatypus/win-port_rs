@@ -149,7 +149,7 @@ use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
 use colonization_rules::map_unit_picture::{
-    generate_active_unit, generate_unit, generate_unit_stack, generate_units_region,
+    generate_active_unit, generate_unit, generate_unit_stack, generate_units, generate_units_region,
 };
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -17952,6 +17952,68 @@ fn generate_units_region_matches_the_original() {
         "GenerateUnitsRegion",
         &units_region_cases(),
         draw_units_region_case,
+    );
+}
+
+/// The units drawn over the view by `GenerateUnits`, as in its runner: the case of
+/// [`UnitsRegionCase`], whose rectangle is not used; then the view's columns and rows.
+struct UnitsViewCase {
+    region: UnitsRegionCase,
+    size: [i16; 2],
+}
+
+impl DrawnCaseWithMore for UnitsViewCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.region.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.region.more_input();
+        bytes.extend(self.size.iter().flat_map(|number| number.to_le_bytes()));
+        bytes
+    }
+}
+
+/// Views as wide and high as their columns and rows, narrower, empty and wider than the
+/// map, from each of the region cases' origins.
+fn units_view_cases() -> Vec<UnitsViewCase> {
+    let mut dice = Dice(0x5ed0);
+    units_region_cases()
+        .into_iter()
+        .map(|region| {
+            let [first_column, first_row, last_column, last_row] = region.view;
+            let size = dice.pick(&[
+                [last_column - first_column + 1, last_row - first_row + 1],
+                [last_column - first_column + 1, last_row - first_row + 1],
+                [1, 1],
+                [3, 70],
+                [0, 0],
+                [100, 100],
+            ]);
+            UnitsViewCase { region, size }
+        })
+        .collect()
+}
+
+fn draw_units_view_case(
+    case: &UnitsViewCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_units_region_case(&case.region, game, system);
+    [game.view.columns, game.view.rows] = case.size;
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    generate_units(game, system, &mut controls, &report, START_FONTS[0]);
+    (NO_NUMBERS, Vec::new())
+}
+
+#[test]
+fn generate_units_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "GenerateUnits",
+        &units_view_cases(),
+        draw_units_view_case,
     );
 }
 

@@ -649,3 +649,4 @@ set_cursor_pos
 on_screen
 MainWin_CheckMenuItems
 tribe_live
+GenerateUnits
