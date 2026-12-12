@@ -30,6 +30,7 @@ use colonization_rules::child_window_making::{
 use colonization_rules::choice_presses::*;
 use colonization_rules::colonist::NAME_OFFSET as SPECIALTY_NAME_OFFSET;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
+use colonization_rules::colony;
 use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
 };
@@ -133,6 +134,7 @@ use colonization_rules::map_planes::MapPlanes;
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
+use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
 use colonization_rules::map_view::MapCursor;
@@ -884,7 +886,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 88] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 90] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1008,6 +1010,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 88] = [
         b"Fill in\n@OPTIONS\nOne:\nTwo:\nThree:\nFour:\nFive:\n\0",
     ),
     (b"POPNAME", b"Name the colony\n@PROMPT\nName:\n\0"),
+    (b"COLONYFLAG", b"The map shows a colony here.\n\0"),
+    (b"UNITFLAG", b"The map shows units here.\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -28102,6 +28106,7 @@ const NO_FRAME: i16 = -1;
 const FIRST_NAMES: [&[u8]; 4] = [b"Slot 0", b"", b"417", b"-12"];
 const EMPTY_FIRST_NAME: i16 = 1;
 const FIRST_NUMBER_BEFORE: i32 = 0x12345;
+const SECOND_NUMBER_BEFORE: i32 = 0x6789;
 const EXTRA_BUTTON_BEFORE: i16 = 0x77;
 const HELP_OFFERED_BEFORE: i16 = 0x55;
 
@@ -28126,6 +28131,72 @@ struct AskCase {
     desktop: Rect,
     kind: i16,
     check_marks: i16,
+    square: Option<SquareSearch>,
+}
+
+/// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
+/// searches find each nation's adjective in.
+const SEARCHED_RECORDS: usize = 4;
+const SEARCH_PLANE_BYTES: usize = 4176;
+const SEARCH_POOL: &[u8] = b"Dutch\0French\0";
+const SEARCH_POOL_TEXT_COUNT: i16 = 2;
+const SEARCH_BEYOND_COUNT_TEXT: [u8; 5] = *b"none\0";
+
+/// The square case of `find_colony` and `top_unit_in_square`: the map, the feature and
+/// continent bytes every square holds, and the records the game counts, each with its
+/// square and, for a unit, the record it lies under.
+#[derive(Clone)]
+struct SquareSearch {
+    map_size: MapSize,
+    features: u8,
+    continent: u8,
+    record_count: i16,
+    records: [SearchedRecord; SEARCHED_RECORDS],
+}
+
+#[derive(Clone, Copy)]
+struct SearchedRecord {
+    x: u8,
+    y: u8,
+    under: i16,
+}
+
+impl SquareSearch {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.map_size.width, self.map_size.height]);
+        bytes.extend([self.features, self.continent]);
+        bytes.extend(self.record_count.to_le_bytes());
+        for record in &self.records {
+            bytes.extend([record.x, record.y]);
+            bytes.extend(record.under.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = self.map_size;
+        game.map = MapPlanes {
+            terrain: vec![0; SEARCH_PLANE_BYTES],
+            features: vec![self.features; SEARCH_PLANE_BYTES],
+            continents: vec![self.continent; SEARCH_PLANE_BYTES],
+            sites: vec![0; SEARCH_PLANE_BYTES],
+        };
+        game.header.set_colony_count(self.record_count);
+        game.header.set_unit_count(self.record_count);
+        for (index, record) in self.records.iter().enumerate() {
+            let colony = game.colonies[index].as_mut();
+            colony[colony::X_OFFSET] = record.x;
+            colony[colony::Y_OFFSET] = record.y;
+            let unit = &mut game.units.records[index];
+            unit.set_position(record.x, record.y);
+            unit.set_unit_above(record.under);
+        }
+        let mut pool = SEARCH_POOL.to_vec();
+        pool.push(0);
+        game.text_pool.heap = Heap::locked_over(pool);
+        game.text_pool.count = SEARCH_POOL_TEXT_COUNT;
+        game.text_pool.beyond_count_text = SEARCH_BEYOND_COUNT_TEXT;
+    }
 }
 
 impl AskCase {
@@ -28163,6 +28234,9 @@ impl AskCase {
         ]));
         bytes.extend(self.run.ticks.to_le_bytes());
         bytes.extend((self.run.tick_step as i16).to_le_bytes());
+        if let Some(square) = &self.square {
+            bytes.extend(square.oracle_input());
+        }
         bytes
     }
 
@@ -28190,9 +28264,13 @@ impl AskCase {
             FIRST_NAMES[self.first_name as usize],
         );
         game.message_arguments.numbers[0] = FIRST_NUMBER_BEFORE;
+        game.message_arguments.numbers[1] = SECOND_NUMBER_BEFORE;
         game.check_mask = self.check_marks;
         game.dialog_extra_button = EXTRA_BUTTON_BEFORE;
         game.dialog_offered_help = HELP_OFFERED_BEFORE;
+        if let Some(square) = &self.square {
+            square.set_up(&mut game);
+        }
         game
     }
 
@@ -28247,6 +28325,7 @@ impl AskCase {
             i16::from(game.popup_is_current),
         ]);
         bytes.extend(game.message_arguments.numbers[0].to_le_bytes());
+        bytes.extend(game.message_arguments.numbers[1].to_le_bytes());
         bytes.extend(numbers_bytes(&[
             game.check_mask,
             game.dialog_extra_button,
@@ -28295,6 +28374,57 @@ enum Asking {
     /// Run once, with no text to type and a figure, nation or tribe to frame it given in
     /// place of its flags.
     OnceFramed,
+    /// A search of a square given as the letters a box takes (its column) and the flags (its
+    /// row), which may run a popup once.
+    OnSquare,
+}
+
+/// Maps searched: the largest the planes hold, and a small one.
+const SEARCHED_MAP_SIZES: [MapSize; 2] = [
+    MapSize {
+        width: 58,
+        height: 72,
+    },
+    MapSize {
+        width: 10,
+        height: 8,
+    },
+];
+/// Columns and rows searched: off the map, on its border, inside it, and one whose low byte
+/// is a square inside it.
+const SEARCHED_PLACES: [i16; 7] = [-1, 0, 1, 5, 9, 57, 0x105];
+/// The continent bytes searched, whose high four bits are the nation holding a square: two
+/// European powers, a tribe and nobody.
+const SEARCHED_HOLDERS: [u8; 4] = [0x03, 0x2c, 0x51, 0xf7];
+const SEARCHED_RECORD_COUNTS: [i16; 5] = [0, 1, 2, 4, -1];
+
+/// Records searched: each on the square searched or elsewhere, and each unit under none of
+/// them or under one listed after it, so that no stack loops.
+fn random_square_search(dice: &mut Dice, x: i16, y: i16) -> SquareSearch {
+    let records = std::array::from_fn(|index| {
+        let (record_x, record_y) = match dice.roll(3) {
+            0 => (x as u8, y as u8),
+            1 => (x as u8, dice.pick(&SEARCHED_PLACES) as u8),
+            _ => (dice.pick(&SEARCHED_PLACES) as u8, y as u8),
+        };
+        let records_after = (SEARCHED_RECORDS - 1 - index) as u32;
+        let under = match dice.roll(records_after + 1) {
+            0 => NO_FRAME,
+            after => (index as u32 + after) as i16,
+        };
+        SearchedRecord {
+            x: record_x,
+            y: record_y,
+            under,
+        }
+    });
+    SquareSearch {
+        map_size: dice.pick(&SEARCHED_MAP_SIZES),
+        features: dice.roll(0x100) as u8,
+        continent: dice.pick(&SEARCHED_HOLDERS),
+        record_count: dice.pick(&SEARCHED_RECORD_COUNTS),
+        records,
+    }
 }
 
 /// The figures, nations and tribes a popup run once may be framed with: none, and numbers
@@ -28343,11 +28473,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ForText => dice.pick(&[0, 0, 3, 12]),
         Asking::ForNumber => dice.pick(&NUMBERS_ASKED),
         Asking::Once | Asking::OnceFramed => dice.pick(&CHOSEN_ITEMS),
+        Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
     };
     let kind = loop {
         let kind = match asking {
             Asking::Once => dice.pick(&GIVEN_KINDS),
             Asking::OnceFramed => dice.pick(&FRAMES_GIVEN),
+            Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
             _ => 0,
         };
         if text == TEXT_OF_A_LIST || kind & HAS_LIST_FLAG == 0 {
@@ -28395,6 +28527,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         desktop: dice.pick(&DESKTOPS),
         kind,
         check_marks,
+        square: match asking {
+            Asking::OnSquare => Some(random_square_search(dice, letter_limit, kind)),
+            _ => None,
+        },
     }
 }
 
@@ -28909,6 +29045,32 @@ fn text_dialogs_framed_match_the_original() {
     for (seed, (routine, dialog)) in (0xf7a0..).zip(dialogs) {
         assert_popups_asked_as_the_original(routine, dialog, Asking::OnceFramed, 200, seed);
     }
+}
+
+#[test]
+fn find_colony_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "find_colony",
+        |game, system, controls, report, text, y, fonts| {
+            find_colony(game, system, controls, report, text.chosen, y, fonts)
+        },
+        Asking::OnSquare,
+        400,
+        0x5c01,
+    );
+}
+
+#[test]
+fn top_unit_in_square_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "top_unit_in_square",
+        |game, system, controls, report, text, y, fonts| {
+            top_unit_in_square(game, system, controls, report, text.chosen, y, fonts)
+        },
+        Asking::OnSquare,
+        400,
+        0x5c02,
+    );
 }
 
 #[test]

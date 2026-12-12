@@ -14725,6 +14725,8 @@ extern Font *g_popup_font_small;
     "77\n@YES 5\n@xray=6\n@Columns\nText\n\0"                                                  \
     "POPFORM\0Fill in\n@OPTIONS\nOne:\nTwo:\nThree:\nFour:\nFive:\n\0"                         \
     "POPNAME\0Name the colony\n@PROMPT\nName:\n\0"                                             \
+    "COLONYFLAG\0The map shows a colony here.\n\0"                                             \
+    "UNITFLAG\0The map shows units here.\n\0"                                                  \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -14882,7 +14884,7 @@ TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1048_e7f3)
  *         and how far each reading moves it on (16-bit)
  * answer: what the routine gives; the popup's figure, tribe and nation afterwards; whether
  *         the window popups open over takes no input and whether a popup is current
- *         (16-bit each); the first number of the messages (32-bit); the check marks, the
+ *         (16-bit each); the first two numbers of the messages (32-bit each); the check marks, the
  *         extra button kept and whether help was offered (16-bit each); the tick count the
  *         system would give next (32-bit); the name slots; how
  *         many calls were noted (one byte) and the calls, each task noted with the game's
@@ -14894,6 +14896,7 @@ TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1048_e7f3)
 #define NO_FRAME (-1)
 /* What the globals the routines may write hold before each case. */
 #define FIRST_NUMBER_BEFORE 0x12345L
+#define SECOND_NUMBER_BEFORE 0x6789L
 #define EXTRA_BUTTON_BEFORE 0x77
 #define HELP_OFFERED_BEFORE 0x55
 
@@ -15019,6 +15022,7 @@ static void run_popup_ask_cases(int (*ask)(void *name, int number, void *typed, 
         fill_the_name_slots();
         __builtin_strcpy(g_name_slots[0], first_names[ask_given.first_name]);
         g_text_args[0] = FIRST_NUMBER_BEFORE;
+        g_text_args[1] = SECOND_NUMBER_BEFORE;
         g_check_mask = ask_given.check_marks;
         g_chosen_item = EXTRA_BUTTON_BEFORE;
         g_dialog_help_used = HELP_OFFERED_BEFORE;
@@ -15043,7 +15047,7 @@ static void run_popup_ask_cases(int (*ask)(void *name, int number, void *typed, 
         write_i16(g_popup_nation);
         write_i16(((Screen *)&g_main_win)->disabled);
         write_i16(g_cur_dialog != 0);
-        write_exactly(&g_text_args[0], sizeof(int32_t));
+        write_exactly(g_text_args, 2 * sizeof(int32_t));
         write_i16(g_check_mask);
         write_i16(g_chosen_item);
         write_i16(g_dialog_help_used);
@@ -15188,6 +15192,100 @@ DIALOG_RUNNER(popm, original_popm(name, kind))
 DIALOG_RUNNER(popi, popi(name, kind))
 DIALOG_RUNNER(popk, popk(name))
 DIALOG_RUNNER(ask_text_resource, ask_text_resource((char *)name))
+
+/* find_colony and top_unit_in_square
+ * Run as popup_ask's runner runs its routines, the square searched given as the case's
+ * letters (its column) and flags (its row). The case goes on with the square's own case:
+ * case:   the map's width and height (16-bit each); the feature and continent bytes every
+ *         square of the map holds (one byte each); how many records the game counts
+ *         (16-bit); for each of SEARCHED_RECORDS records, its column and row (one byte each)
+ *         and the record it lies under (16-bit), which a colony's record does not have.
+ * The text pool holds SEARCH_POOL's texts, the first the adjective of every nation. */
+#define SEARCHED_RECORDS 4
+#define SEARCH_PLANE_BYTES 4176
+#define SEARCH_FEATURE_PLANE 1
+#define SEARCH_CONTINENT_PLANE 2
+#define SEARCH_POOL "Dutch\0French\0"
+#define SEARCH_POOL_TEXT_COUNT 2
+#define SEARCH_BEYOND_COUNT_TEXT "none"
+
+__attribute__((weak)) MapSize g_map_size;
+
+struct searched_record {
+    unsigned char x;
+    unsigned char y;
+    i16 under;
+} __attribute__((packed));
+
+struct square_search_case {
+    i16 width;
+    i16 height;
+    unsigned char features;
+    unsigned char continent;
+    i16 record_count;
+    struct searched_record records[SEARCHED_RECORDS];
+} __attribute__((packed));
+
+static struct square_search_case search_given;
+static unsigned char search_planes[4][SEARCH_PLANE_BYTES];
+static char search_pool[sizeof SEARCH_POOL];
+
+static void set_up_the_square_searched(void)
+{
+    if (!read_exactly(&search_given, sizeof search_given))
+        exit(1);
+    __builtin_memset(search_planes, 0, sizeof search_planes);
+    __builtin_memset(search_planes[SEARCH_FEATURE_PLANE], search_given.features,
+                     SEARCH_PLANE_BYTES);
+    __builtin_memset(search_planes[SEARCH_CONTINENT_PLANE], search_given.continent,
+                     SEARCH_PLANE_BYTES);
+    g_plane0 = search_planes[0];
+    g_plane1 = search_planes[1];
+    g_plane2 = search_planes[2];
+    g_plane3 = search_planes[3];
+    g_map_size.w = search_given.width;
+    g_map_size.h = search_given.height;
+    __builtin_memcpy(search_pool, SEARCH_POOL, sizeof search_pool);
+    g_text_pool.ptr = search_pool;
+    g_text_count = SEARCH_POOL_TEXT_COUNT;
+    __builtin_strcpy(g_str_null, SEARCH_BEYOND_COUNT_TEXT);
+}
+
+static int search_for_a_colony(void *name, int x, void *typed, int y)
+{
+    int record;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_searched();
+    __builtin_memset(g_colonies, 0, SEARCHED_RECORDS * sizeof g_colonies[0]);
+    g_game.colony_count = search_given.record_count;
+    for (record = 0; record < SEARCHED_RECORDS; record++) {
+        g_colonies[record].x = search_given.records[record].x;
+        g_colonies[record].y = search_given.records[record].y;
+    }
+    return find_colony(x, y);
+}
+
+static int search_for_a_unit(void *name, int x, void *typed, int y)
+{
+    int record;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_searched();
+    __builtin_memset(g_units, 0, SEARCHED_RECORDS * sizeof g_units[0]);
+    g_game.unit_count = search_given.record_count;
+    for (record = 0; record < SEARCHED_RECORDS; record++) {
+        g_units[record].x = search_given.records[record].x;
+        g_units[record].y = search_given.records[record].y;
+        g_units[record].link = search_given.records[record].under;
+    }
+    return top_unit_in_square(x, y);
+}
+
+static void run_find_colony_cases(void) { run_popup_ask_cases(search_for_a_colony); }
+static void run_top_unit_in_square_cases(void) { run_popup_ask_cases(search_for_a_unit); }
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -16073,6 +16171,8 @@ const struct oracle_runner window_system_runners[] = {
     { "popi", run_popi_cases },
     { "popk", run_popk_cases },
     { "ask_text_resource", run_ask_text_resource_cases },
+    { "find_colony", run_find_colony_cases },
+    { "top_unit_in_square", run_top_unit_in_square_cases },
     { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
     { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
     { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },

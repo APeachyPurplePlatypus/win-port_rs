@@ -228,6 +228,10 @@ impl GameHeader {
         read_i16(&self.0, COLONY_COUNT_OFFSET)
     }
 
+    pub fn set_colony_count(&mut self, colony_count: i16) {
+        write_i16(&mut self.0, COLONY_COUNT_OFFSET, colony_count);
+    }
+
     /// Whether the whole map is shown to every nation.
     pub fn is_whole_map_shown(&self) -> bool {
         read_i16(&self.0, IS_WHOLE_MAP_SHOWN_OFFSET) != 0
