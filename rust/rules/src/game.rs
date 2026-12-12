@@ -117,7 +117,7 @@ const MOTHER_COUNTRY_OFFSET: usize = 82;
 const INTERVENTION_NATION_OFFSET: usize = 84;
 const ROYAL_FORCES_OFFSET: usize = 90;
 const INTERVENTION_FORCES_OFFSET: usize = 98;
-/// The kinds of unit a force is counted in: regulars, cavalry, artillery and men-of-war.
+/// The kinds of unit a force is counted in: regulars, cavalry, men-of-war and artillery.
 pub const FORCE_KINDS: usize = 4;
 /// Four bytes of bits, one bit for each full-screen picture already shown.
 pub const WOODCUTS_SEEN_OFFSET: usize = 138;
@@ -165,6 +165,10 @@ impl GameHeader {
 
     pub fn year(&self) -> i16 {
         read_i16(&self.0, YEAR_OFFSET)
+    }
+
+    pub fn set_year(&mut self, year: i16) {
+        write_i16(&mut self.0, YEAR_OFFSET, year);
     }
 
     /// How many turns have been played.
@@ -338,6 +342,12 @@ impl GameHeader {
     /// The Crown's expeditionary force still to come, by kind of unit.
     pub fn royal_forces(&self) -> [i16; FORCE_KINDS] {
         forces_at(&self.0, ROYAL_FORCES_OFFSET)
+    }
+
+    pub fn set_royal_forces(&mut self, forces: [i16; FORCE_KINDS]) {
+        for (kind, count) in forces.into_iter().enumerate() {
+            write_i16(&mut self.0, ROYAL_FORCES_OFFSET + 2 * kind, count);
+        }
     }
 
     /// The force the foreign power sends to the rebels' aid, by kind of unit.

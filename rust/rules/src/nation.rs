@@ -21,6 +21,8 @@ pub const DOCKS_OFFSET: usize = 2;
 pub const FATHER_BITS_OFFSET: usize = 7;
 /// The liberty bells the nation has toward its next founding father.
 pub const BELLS_OFFSET: usize = 12;
+/// A 16-bit count the crown's purchases for its expeditionary force add to.
+pub const BELLS_TOTAL_OFFSET: usize = 14;
 /// The founding father the nation's bells go toward, negative for none.
 pub const NEXT_FATHER_OFFSET: usize = 18;
 /// How many founding fathers the nation has.
@@ -28,6 +30,8 @@ pub const FATHER_COUNT_OFFSET: usize = 20;
 /// How many native villages the nation has burned, a byte.
 pub const VILLAGES_BURNED_OFFSET: usize = 24;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
+/// The crown's war chest for the power, a 32-bit sum spent on the expeditionary force.
+pub const ROYAL_GOLD_OFFSET: usize = 34;
 pub const GOLD_OFFSET: usize = 42;
 /// The crosses a power has toward its next immigrant.
 pub const CROSSES_OFFSET: usize = 46;

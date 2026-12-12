@@ -64,6 +64,7 @@ use colonization_rules::control_look::{
 use colonization_rules::control_making::sedit_box_ctor_1050_89e7;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
+use colonization_rules::crown_purchases::royal_edicts;
 use colonization_rules::current::{set_colony, set_village};
 use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop as popup_backdrop;
@@ -931,7 +932,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 114] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 115] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1080,6 +1081,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 114] = [
     (b"BUY1", b"Then %NUMBER0 for %STRING0\n\0"),
     (b"NOTENOUGH", b"Only %NUMBER0 gold\n\0"),
     (b"FRIEND", b"Ally zero\nAlly one\nAlly two\nAlly three\n\0"),
+    (b"KINGBUY", b"The crown buys %STRING0\n\0"),
     (
         b"INTERVENTION",
         b"%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0",
@@ -29043,6 +29045,7 @@ struct AskCase {
     market: Option<MarketCase>,
     tax: Option<TaxCase>,
     intervention: Option<InterventionCase>,
+    edict: Option<EdictCase>,
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
     removal: Option<VillageRemoval>,
@@ -30552,6 +30555,126 @@ fn random_intervention_case(dice: &mut Dice) -> InterventionCase {
     }
 }
 
+/// The crown's war chest and force: the game's flags, difficulty, year and mother country,
+/// the expeditionary force, and for each power its control, war chest, the count the
+/// crown's purchases add to and its free colonists.
+#[derive(Clone)]
+struct EdictCase {
+    game_flags: i16,
+    difficulty: u8,
+    year: i16,
+    forces: [i16; 4],
+    mother_country: i16,
+    controls: [i8; 4],
+    war_chests: [i32; 4],
+    bells_totals: [i16; 4],
+    free_colonists: [u8; 4],
+}
+
+/// Matches `oracle/groups/window_system.c`: unit kind k is named by stored text k % 3, the
+/// third of which is beyond the texts the pool counts.
+const EDICT_UNIT_NAMES: i16 = 3;
+
+impl EdictCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.game_flags.to_le_bytes().to_vec();
+        bytes.push(self.difficulty);
+        bytes.extend(self.year.to_le_bytes());
+        bytes.extend(numbers_bytes(&self.forces));
+        bytes.extend(self.mother_country.to_le_bytes());
+        bytes.extend(self.controls.map(|control| control as u8));
+        for chest in self.war_chests {
+            bytes.extend(chest.to_le_bytes());
+        }
+        bytes.extend(numbers_bytes(&self.bells_totals));
+        bytes.extend(self.free_colonists);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_difficulty(self.difficulty);
+        game.header.set_year(self.year);
+        game.header.set_royal_forces(self.forces);
+        game.header.set_mother_country(self.mother_country);
+        for (nation, record) in game.nations.iter_mut().take(4).enumerate() {
+            record.0[nation::ROYAL_GOLD_OFFSET..][..4]
+                .copy_from_slice(&self.war_chests[nation].to_le_bytes());
+            record.0[nation::BELLS_TOTAL_OFFSET..][..2]
+                .copy_from_slice(&self.bells_totals[nation].to_le_bytes());
+        }
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control));
+        }
+        game.standings.free_colonists = self.free_colonists;
+        for (kind, record) in game.unit_types.iter_mut().enumerate() {
+            let name = kind as i16 % EDICT_UNIT_NAMES;
+            record.0[unit_type::NAME_OFFSET..][..2].copy_from_slice(&name.to_le_bytes());
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&game.header.royal_forces());
+        for record in game.nations.iter().take(4) {
+            bytes.extend(&record.0[nation::ROYAL_GOLD_OFFSET..][..4]);
+            bytes.extend(&record.0[nation::BELLS_TOTAL_OFFSET..][..2]);
+        }
+        bytes
+    }
+}
+
+/// War chests either side of the price of a unit once the allowance is added, and far
+/// from it.
+const WAR_CHESTS: [i32; 9] = [
+    0,
+    1700,
+    1750,
+    1790,
+    1800,
+    5000,
+    -100,
+    0x7fff_fff0,
+    -0x8000_0000,
+];
+const EDICT_YEARS: [i16; 8] = [1492, 1599, 1600, 1699, 1700, 1749, 1750, 1850];
+/// Counts of each kind of the force: small and either side of the ratios tested, large,
+/// and below nought.
+const FORCE_COUNTS: [i16; 10] = [0, 1, 2, 3, 4, 9, 20, 10000, 32765, -3];
+
+/// Whether the sums `royal_edicts` makes of the force, the regulars with two and the land
+/// force with five, stay within 16 bits, where the 1995 program and the oracle agree.
+fn are_force_sums_within_16_bits(forces: [i16; 4]) -> bool {
+    let [regulars, cavalry, _, artillery] = forces.map(i32::from);
+    let land_force_and_five = regulars + cavalry + artillery + 5;
+    regulars + 2 <= i32::from(i16::MAX)
+        && (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&land_force_and_five)
+        && (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&(land_force_and_five - 5))
+}
+
+/// Left out: powers not among the four, whose free colonists the original reads from
+/// beside their table; and forces whose sums leave 16 bits, which the 1995 program wraps
+/// and the oracle does not.
+fn random_edict_case(dice: &mut Dice) -> EdictCase {
+    let forces = loop {
+        let forces = std::array::from_fn(|_| dice.pick(&FORCE_COUNTS));
+        if are_force_sums_within_16_bits(forces) {
+            break forces;
+        }
+    };
+    EdictCase {
+        game_flags: dice.pick(&[0, 0, 0, 1, 0x2c]),
+        difficulty: dice.pick(&[0, 1, 2, 3, 4, 255]),
+        year: dice.pick(&EDICT_YEARS),
+        forces,
+        mother_country: dice.roll(4) as i16,
+        controls: std::array::from_fn(|_| dice.pick(&[0, 1, 1, 2])),
+        war_chests: std::array::from_fn(|_| dice.pick(&WAR_CHESTS)),
+        bells_totals: std::array::from_fn(|_| dice.pick(&[0, 5, 32767, -1])),
+        free_colonists: std::array::from_fn(|_| dice.pick(&[0, 1, 7, 200, 255])),
+    }
+}
+
 /// Matches `oracle/groups/window_system.c`: the routes listed and their names.
 const PICKED_ROUTES: usize = 4;
 const PICKED_ROUTE_NAMES: [&[u8]; PICKED_ROUTES] = [
@@ -31634,6 +31757,9 @@ impl AskCase {
         if let Some(intervention) = &self.intervention {
             bytes.extend(intervention.oracle_input());
         }
+        if let Some(edict) = &self.edict {
+            bytes.extend(edict.oracle_input());
+        }
         if let Some(routes) = &self.routes {
             bytes.extend(routes.oracle_input());
         }
@@ -31723,6 +31849,9 @@ impl AskCase {
         }
         if let Some(intervention) = &self.intervention {
             intervention.set_up(&mut game);
+        }
+        if let Some(edict) = &self.edict {
+            edict.set_up(&mut game);
         }
         if let Some(routes) = &self.routes {
             routes.set_up(&mut game);
@@ -31832,6 +31961,9 @@ impl AskCase {
         }
         if self.intervention.is_some() {
             bytes.extend(game.header.game_flags().to_le_bytes());
+        }
+        if self.edict.is_some() {
+            bytes.extend(EdictCase::written(&game));
         }
         if self.routes.is_some() {
             bytes.extend(RoutesListed::written(&game));
@@ -31982,6 +32114,9 @@ enum Asking {
     /// A foreign power declares for the rebels, as the tax's case and the intervention's
     /// give the game, which runs a popup once.
     Intervening,
+    /// The crown fills its war chest for the power given as the letters a box takes, and
+    /// may buy a unit, which runs a popup once.
+    Buying,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32115,6 +32250,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Menacing => random_menaced_square(dice),
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
         Asking::Intervening => 0,
+        Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
     };
     let kind = loop {
         let kind = match asking {
@@ -32243,6 +32379,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Intervening => Some(random_intervention_case(dice)),
         _ => None,
     };
+    let edict = match asking {
+        Asking::Buying => Some(random_edict_case(dice)),
+        _ => None,
+    };
     let routes = match asking {
         Asking::PickingRoute => Some(random_routes_listed(dice)),
         _ => None,
@@ -32317,6 +32457,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         market,
         tax,
         intervention,
+        edict,
         routes,
         defence,
         removal,
@@ -33238,6 +33379,20 @@ fn intervention_matches_the_original() {
         Asking::Intervening,
         3000,
         0x5ea0,
+    );
+}
+
+#[test]
+fn royal_edicts_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "royal_edicts",
+        |game, system, controls, report, text, _, fonts| {
+            royal_edicts(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::Buying,
+        4000,
+        0x5eb0,
     );
 }
 

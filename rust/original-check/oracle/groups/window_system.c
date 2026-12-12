@@ -15091,6 +15091,7 @@ extern Font *g_popup_font_small;
     "BUY1\0Then %NUMBER0 for %STRING0\n\0" \
     "NOTENOUGH\0Only %NUMBER0 gold\n\0" \
     "FRIEND\0Ally zero\nAlly one\nAlly two\nAlly three\n\0" \
+    "KINGBUY\0The crown buys %STRING0\n\0" \
     "INTERVENTION\0%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0" \
     "\0"
 static const char *const start_text_names[] = {
@@ -16554,6 +16555,70 @@ static int intervention_declared(void *name, int chosen, void *typed, int flags)
 }
 
 static void run_intervention_cases(void) { run_popup_ask_cases(intervention_declared); }
+
+/* royal_edicts
+ * Run as popup_ask's runner runs its routines, the power given as the case's letters, the
+ * text and flags unused. The case goes on with the edict's own case:
+ * case:   the game's flags (16-bit); its difficulty (one byte); the year, each count of the
+ *         expeditionary force and the mother country (16-bit each); each power's control
+ *         byte (one byte each), war chest (32-bit each), the count at +0xe (16-bit each) and
+ *         free colonists (one byte each). The text pool holds SEARCH_POOL's texts; unit
+ *         kind k is named by text k % 3.
+ * answer: before popup_ask's answer, each count of the force (16-bit each); each power's war
+ *         chest (32-bit) and count at +0xe (16-bit). */
+#define EDICT_UNIT_KINDS 24
+#define EDICT_UNIT_NAMES 3
+
+extern void royal_edicts(int nation);
+
+struct edict_case {
+    i16 game_flags;
+    unsigned char difficulty;
+    i16 year;
+    i16 forces[4];
+    i16 mother_country;
+    signed char controls[4];
+    i32 war_chests[4];
+    i16 bells_totals[4];
+    unsigned char free_colonists[4];
+} __attribute__((packed));
+
+static int edicts_given(void *name, int nation, void *typed, int flags)
+{
+    struct edict_case edict;
+    int index;
+
+    (void)name;
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&edict, sizeof edict))
+        exit(1);
+    serve_the_search_pool();
+    g_game.game_flags = edict.game_flags;
+    g_game.difficulty = edict.difficulty;
+    g_game.year = edict.year;
+    g_game.mother_country_idx = edict.mother_country;
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    for (index = 0; index < 4; index++) {
+        g_game.royal_forces[index] = edict.forces[index];
+        g_nation_text[index].control = edict.controls[index];
+        g_nations[index].royal_gold = edict.war_chests[index];
+        g_nations[index].bells_total = edict.bells_totals[index];
+        g_nation_free_colonists[index] = edict.free_colonists[index];
+    }
+    for (index = 0; index < EDICT_UNIT_KINDS; index++)
+        g_unit_types[index].name = index % EDICT_UNIT_NAMES;
+    royal_edicts(nation);
+    for (index = 0; index < 4; index++)
+        write_i16(g_game.royal_forces[index]);
+    for (index = 0; index < 4; index++) {
+        write_exactly(&g_nations[index].royal_gold, 4);
+        write_i16(g_nations[index].bells_total);
+    }
+    return 0;
+}
+
+static void run_royal_edicts_cases(void) { run_popup_ask_cases(edicts_given); }
 
 /* route_get
  * Run as popup_ask's runner runs its routines, the text asked with given as the case's
@@ -18272,6 +18337,7 @@ const struct oracle_runner window_system_runners[] = {
     { "pick_up_colonist", run_pick_up_colonist_cases },
     { "raise_taxes", run_raise_taxes_cases },
     { "intervention", run_intervention_cases },
+    { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },
