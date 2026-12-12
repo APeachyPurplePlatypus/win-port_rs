@@ -246,6 +246,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here loads a picture");
     }
 
+    fn load_game_palette(&mut self, _: i16) {
+        panic!("no routine checked here loads the game's palette");
+    }
+
     fn init_sprite_sized(&mut self, _: &mut Sprite, _: i16, _: i16, _: u8) {
         panic!("no routine checked here makes a picture of its own");
     }

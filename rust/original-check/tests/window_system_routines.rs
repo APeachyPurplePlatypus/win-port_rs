@@ -194,6 +194,7 @@ use colonization_rules::popup_lists::{
 };
 use colonization_rules::popup_making::popup_ctor;
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
+use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT};
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
 use colonization_rules::prefs_file::{
@@ -449,6 +450,7 @@ enum SystemCall {
     ClickCheckBox,
     ClickRadioButton,
     SetGamePaletteColor,
+    LoadGamePalette,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1777,6 +1779,13 @@ impl Drawing for NotingSystem {
             sprite.bounds.bottom = height_of(resource);
         }
         self.note(SystemCall::InitSprite, WindowRef::NONE).numbers[0] = resource;
+    }
+
+    fn load_game_palette(&mut self, resource: i16) {
+        let is_the_game_palette = 1;
+        self.note(SystemCall::LoadGamePalette, WindowRef::NONE)
+            .numbers[..2]
+            .copy_from_slice(&[resource, is_the_game_palette]);
     }
 
     fn init_sprite_sized(&mut self, sprite: &mut Sprite, width: i16, height: i16, color: u8) {
@@ -26346,4 +26355,354 @@ fn set_difficulty_matches_the_original() {
 #[test]
 fn customize_matches_the_original() {
     assert_choice_wrapper_matches("customize", customize);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const SIZED_PICTURE_SLOTS: usize = 3;
+const TEXT_OF_A_PICTURE: &[u8] = b"pic";
+
+/// A picture a sized popup is given: the game's icon it shows, whether it has a text, and
+/// the icon's width and height.
+#[derive(Clone, Copy)]
+struct SizedPicture {
+    icon: i16,
+    has_text: bool,
+    width: i16,
+    height: i16,
+}
+
+/// A case of `Popup_compute_size`, as `oracle/groups/window_system.c` reads it.
+struct ComputeSizeCase {
+    script: Script,
+    width: i16,
+    columns: i16,
+    list_height: i16,
+    row_height: i16,
+    padding_down: i16,
+    padding_across: i16,
+    gap_down: i16,
+    gap_across: i16,
+    least_height: i16,
+    asked: (i16, i16),
+    origin: (i16, i16),
+    figure: i16,
+    tribe: i16,
+    nation: i16,
+    player_nation: i16,
+    anger: i16,
+    desktop: Rect,
+    pictures: Vec<SizedPicture>,
+}
+
+fn frame_picture_width(resource: i16) -> i16 {
+    0x20 + resource % 0x41
+}
+
+fn frame_picture_height(resource: i16) -> i16 {
+    resource.wrapping_mul(37) % 0x180
+}
+
+impl ComputeSizeCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        extend_with_script(&mut bytes, &self.script);
+        let desktop = self.desktop;
+        let mut numbers = vec![
+            self.width,
+            self.columns,
+            self.list_height,
+            self.row_height,
+            self.padding_down,
+            self.padding_across,
+            self.gap_down,
+            self.gap_across,
+            self.least_height,
+            self.asked.0,
+            self.asked.1,
+            self.origin.0,
+            self.origin.1,
+            self.figure,
+            self.tribe,
+            self.nation,
+            self.player_nation,
+            self.anger,
+            desktop.left,
+            desktop.top,
+            desktop.right,
+            desktop.bottom,
+            self.pictures.len() as i16,
+        ];
+        for slot in 0..SIZED_PICTURE_SLOTS {
+            let picture = self.pictures.get(slot).copied().unwrap_or(SizedPicture {
+                icon: 0,
+                has_text: false,
+                width: 0,
+                height: 0,
+            });
+            numbers.extend([
+                picture.icon,
+                i16::from(picture.has_text),
+                picture.width,
+                picture.height,
+            ]);
+        }
+        bytes.extend(numbers_bytes(&numbers));
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        for picture in &self.pictures {
+            let area = Rect {
+                left: 0,
+                top: 0,
+                right: picture.width,
+                bottom: picture.height,
+            };
+            let sprite = &mut game.icon_sprites[picture.icon as usize];
+            *sprite = Sprite::EMPTY;
+            sprite.bounds = area;
+            sprite.area = area;
+        }
+        game.popup_figure = self.figure;
+        game.popup_tribe = self.tribe;
+        game.popup_nation = self.nation;
+        game.header.set_player_nation(self.player_nation);
+        let tribe = usize::try_from(self.tribe).ok().filter(|&tribe| tribe < 8);
+        let nation = usize::try_from(self.player_nation)
+            .ok()
+            .filter(|&nation| nation < 4);
+        if let (Some(tribe), Some(nation)) = (tribe, nation) {
+            let anger_at = TRIBE_ANGER_OFFSET + nation * 2;
+            game.tribes[tribe].0[anger_at..anger_at + 2].copy_from_slice(&self.anger.to_le_bytes());
+        }
+        game
+    }
+
+    fn popup(&self, system: &mut NotingSystem) -> Popup {
+        let font = Font {
+            handle: 0,
+            height: 0,
+        };
+        let mut popup = scripted_popup(&self.script);
+        for &step in &self.script.steps {
+            run_step(system, &mut popup, &font, step);
+        }
+        for (place, picture) in self.pictures.iter().enumerate() {
+            let sprite_at = FarPointer(ICON_SPRITES_AT.0 + picture.icon as u32 * 0x20);
+            let text = picture.has_text.then_some(TEXT_OF_A_PICTURE);
+            popup_sprite(system, &mut popup, sprite_at, place as i16, text);
+        }
+        popup.width = self.width;
+        popup.columns = self.columns;
+        popup.list_height = self.list_height;
+        popup.row_height = self.row_height;
+        popup.vertical_padding = self.padding_down;
+        popup.horizontal_padding = self.padding_across;
+        popup.vertical_gap = self.gap_down;
+        popup.horizontal_gap = self.gap_across;
+        popup.min_height = self.least_height;
+        (popup.requested_left, popup.requested_top) = self.asked;
+        (popup.origin_left, popup.origin_top) = self.origin;
+        popup.poured_lines = PouredLines([STALE_POURED_LINE; POURED_LINE_SLOTS]);
+        popup
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let game = self.game();
+        let mut system = NotingSystem {
+            desktop: self.desktop,
+            picture_widths: Some(frame_picture_width),
+            picture_heights: Some(frame_picture_height),
+            ..script_system(&self.script)
+        };
+        let mut popup = self.popup(&mut system);
+        system.calls.clear();
+        let given = popup_compute_size(&game, &mut system, &mut popup);
+        let mut bytes = numbers_bytes(&[
+            given,
+            popup.edit_count,
+            popup.position_left,
+            popup.position_top,
+            popup.box_width,
+            popup.box_height,
+            popup.text_left,
+            popup.text_top,
+            popup.item_left,
+            popup.item_top,
+            popup.edit_left,
+            popup.edit_top,
+            popup.picture_left,
+            popup.picture_top,
+            popup.width,
+            popup.item_width,
+            popup.edit_width,
+            popup.picture_row_wraps,
+            popup.picture_row_height,
+            popup.button_count,
+            popup.button_width,
+            popup.button_top,
+            popup.window_left,
+            popup.window_top,
+            popup.window_width,
+            popup.window_height,
+            popup.box_left,
+            popup.box_top,
+            popup.framed,
+        ]);
+        for slot in popup.buttons {
+            bytes.extend(numbers_bytes(&[slot.command, slot.x]));
+        }
+        bytes.extend(held_place_bytes(popup.first_edit));
+        bytes.extend(held_place_bytes(popup.poured_lines.0[0].text));
+        for sprite in [popup.portrait, popup.tile] {
+            let bounds = sprite.bounds;
+            bytes.extend(numbers_bytes(&[
+                bounds.left,
+                bounds.top,
+                bounds.right,
+                bounds.bottom,
+            ]));
+        }
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// Matches the tribes' records: where a tribe's anger with each nation is.
+const TRIBE_ANGER_OFFSET: usize = 70;
+
+/// Short words, so that every line is laid out to an end at the widths the cases give.
+const SIZED_LINES: [&[u8]; 4] = [b"to be", b"a b c", b"word", b"go on"];
+const SIZED_ITEMS: [&[u8]; 3] = [b"one", b"two", b"three"];
+
+fn random_sized_steps(dice: &mut Dice) -> Vec<Step> {
+    let mut steps = Vec::new();
+    for _ in 0..dice.roll(3) {
+        steps.push(Step::AddLine(dice.pick(&SIZED_LINES)));
+    }
+    match dice.roll(4) {
+        0 => {}
+        1 => {
+            for id in 0..1 + dice.roll(3) as i16 {
+                steps.push(Step::AddItem(dice.pick(&SIZED_ITEMS), id));
+            }
+        }
+        2 => {
+            for limit in 1..2 + dice.roll(2) as i16 {
+                steps.push(Step::AddEdit {
+                    label: b"name",
+                    text: None,
+                    letter_limit: limit * 3,
+                });
+            }
+        }
+        _ => {
+            steps.push(Step::AddItem(b"one", 1));
+            steps.push(Step::AddEdit {
+                label: b"name",
+                text: None,
+                letter_limit: 4,
+            });
+        }
+    }
+    for _ in 0..dice.roll(3) {
+        steps.push(Step::AddButton(dice.pick(&[
+            b"~Yes" as &[u8],
+            b"~No",
+            b"More",
+        ])));
+    }
+    steps.truncate(SCRIPT_STEPS);
+    steps
+}
+
+/// A frame: none, a figure, the King, a tribe or a nation, each of every kind there is.
+fn random_frame(dice: &mut Dice) -> (i16, i16, i16) {
+    const NONE: i16 = -1;
+    match dice.roll(5) {
+        0 => (NONE, NONE, NONE),
+        1 => (dice.roll(6) as i16, NONE, NONE),
+        2 => (NONE, 8, NONE),
+        3 => (NONE, dice.roll(8) as i16, dice.pick(&[NONE, 2])),
+        _ => (NONE, NONE, dice.roll(4) as i16),
+    }
+}
+
+fn random_compute_size_case(dice: &mut Dice) -> ComputeSizeCase {
+    let steps = random_sized_steps(dice);
+    let (figure, tribe, nation) = random_frame(dice);
+    let pictures = (0..dice.roll(SIZED_PICTURE_SLOTS as u32 + 1))
+        .map(|_| SizedPicture {
+            icon: dice.roll(0x84) as i16,
+            has_text: dice.one_in(3),
+            width: dice.pick(&[0, 8, 20, 32, 40]),
+            height: dice.pick(&[0, 10, 20, 32, 50]),
+        })
+        .collect();
+    ComputeSizeCase {
+        script: Script {
+            answer: dice.pick(&[0, 1, 4, 9]),
+            letter_width: dice.pick(&[0, 1, 2, 3]),
+            flags: dice.pick(&[0, 1, 0x40, 0x41, 0x1000, 0x1041, 4, 0x45]),
+            item_width: dice.pick(&[0, 30, 90]),
+            edit_width: dice.pick(&[0, 50, 120]),
+            arena_avail: 0x400,
+            ..Script::of(&steps)
+        },
+        width: dice.pick(&[60, 80, 100, 150, 300]),
+        columns: dice.pick(&[-1, 0, 1, 2, 3]),
+        list_height: dice.pick(&[0, 40, 90]),
+        row_height: dice.pick(&[0, 9, 14]),
+        padding_down: dice.pick(&[0, 2, 5]),
+        padding_across: dice.pick(&[0, 2, 7]),
+        gap_down: dice.pick(&[0, 5, 9]),
+        gap_across: dice.pick(&[0, 4, 11]),
+        least_height: dice.pick(&[0, 30, 50, 300]),
+        asked: (dice.pick(&[-1, 0, 33]), dice.pick(&[-1, 0, 44])),
+        origin: (dice.pick(&[0, 7, -3]), dice.pick(&[0, 9, -2])),
+        figure,
+        tribe,
+        nation,
+        player_nation: dice.roll(4) as i16,
+        anger: dice.pick(&[0, 24, 25, 49, 50, 74, 75, 100]),
+        desktop: dice.pick(&DESKTOPS),
+        pictures,
+    }
+}
+
+/// Each nation's frame around popups of every least height up to 300, so that the frame's
+/// height meets its portrait's.
+fn nation_frame_height_sweep(dice: &mut Dice) -> Vec<ComputeSizeCase> {
+    let mut cases = Vec::new();
+    for nation in 0..4 {
+        for least_height in 0..=300 {
+            cases.push(ComputeSizeCase {
+                figure: -1,
+                tribe: -1,
+                nation,
+                least_height,
+                ..random_compute_size_case(dice)
+            });
+        }
+    }
+    cases
+}
+
+#[test]
+fn popup_compute_size_matches_the_original() {
+    let mut dice = Dice(0x5153);
+    let mut cases: Vec<ComputeSizeCase> = (0..4000)
+        .map(|_| random_compute_size_case(&mut dice))
+        .collect();
+    cases.extend(nation_frame_height_sweep(&mut dice));
+    let oracle_input: Vec<u8> = cases
+        .iter()
+        .flat_map(ComputeSizeCase::oracle_input)
+        .collect();
+    let ported_results: Vec<u8> = cases
+        .iter()
+        .flat_map(ComputeSizeCase::ported_answer)
+        .collect();
+    assert_matches_original("Popup_compute_size", &oracle_input, &ported_results);
 }

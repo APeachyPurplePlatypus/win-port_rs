@@ -396,6 +396,9 @@ pub trait Drawing {
     fn copy_sprite_onto_at(&mut self, from: &Sprite, onto: &mut Sprite, x: i16, y: i16);
     /// Loads one of the game's pictures, by its number among the program's resources.
     fn init_sprite(&mut self, sprite: &mut Sprite, resource: i16);
+    /// Sets colours of the game's palette from one of the game's colour resources, by its
+    /// number among the program's resources, as the original's `CTable_Init` does on it.
+    fn load_game_palette(&mut self, resource: i16);
     /// Makes a picture `width` wide and `height` high, all of one colour.
     fn init_sprite_sized(&mut self, sprite: &mut Sprite, width: i16, height: i16, color: u8);
     /// Lets go of all a picture holds, as the original does when a picture of a routine's

@@ -56,6 +56,21 @@ pub struct Popup {
     /// Where the popup's text starts: across, then down.
     pub text_left: i16,
     pub text_top: i16,
+    /// Where the popup's list of items starts: across, then down.
+    pub item_left: i16,
+    pub item_top: i16,
+    /// Where the popup's boxes for typing in start: across, then down.
+    pub edit_left: i16,
+    pub edit_top: i16,
+    /// Where the popup's pictures start: across, then down.
+    pub picture_left: i16,
+    pub picture_top: i16,
+    /// How far down the popup's buttons are, and how wide each of them is.
+    pub button_top: i16,
+    pub button_width: i16,
+    /// How often the row of the pictures after the first wraps, and how tall that row is.
+    pub picture_row_wraps: i16,
+    pub picture_row_height: i16,
     /// The lines the popup's text is laid out into, as they are shown.
     pub poured_lines: PouredLines,
     /// How wide the widest box for typing in is, with its label.
