@@ -165,6 +165,7 @@ pub mod popup_lists;
 pub mod popup_making;
 pub mod popup_portrait;
 pub mod popup_sizing;
+pub mod popup_window;
 pub mod port;
 pub mod port_making;
 pub mod port_setup;

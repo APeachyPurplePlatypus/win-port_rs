@@ -22,6 +22,7 @@ pub fn popup_clear(
     popup_font: Font,
     look: &ControlLook,
 ) {
+    popup.window_object = None;
     popup.window = PopupWindow::default();
     popup.framed = 0;
     popup_set_font(system, popup, popup_font);
