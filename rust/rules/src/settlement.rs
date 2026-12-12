@@ -21,6 +21,8 @@ pub const ANGER_OFFSET: usize = 10;
 pub const ANGER_ENTRY_BYTES: i32 = 2;
 /// The flag of a settlement that has lost one of its units.
 const LOST_A_UNIT_FLAG: u8 = 0x01;
+/// The flag of a settlement that has taught a colonist its skill.
+const TAUGHT_FLAG: u8 = 0x02;
 /// The flag of the settlement a tribe's chief lives in.
 pub const CAPITAL_FLAG: u8 = 0x04;
 
@@ -62,6 +64,14 @@ impl Settlement {
 
     pub fn is_capital(&self) -> bool {
         self.0[FLAGS_OFFSET] & CAPITAL_FLAG != 0
+    }
+
+    pub fn has_taught(&self) -> bool {
+        self.0[FLAGS_OFFSET] & TAUGHT_FLAG != 0
+    }
+
+    pub fn note_taught(&mut self) {
+        self.0[FLAGS_OFFSET] |= TAUGHT_FLAG;
     }
 
     /// Low four bits: the European power whose missionary lives there, if one does.

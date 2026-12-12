@@ -15092,6 +15092,15 @@ extern Font *g_popup_font_small;
     "NOTENOUGH\0Only %NUMBER0 gold\n\0" \
     "FRIEND\0Ally zero\nAlly one\nAlly two\nAlly three\n\0" \
     "KINGBUY\0The crown buys %STRING0\n\0" \
+    "LEARNSTAY\0Stay with the %STRING0 to learn %STRING1?\n@OPTIONS\nStay\nLeave\n\0" \
+    "TEACHCONVERT\0A convert cannot learn\n\0" \
+    "LEARNMAD\0The %STRING0 are angry\n\0" \
+    "LEARNCRIMINAL\0No %STRING1 for a criminal\n\0" \
+    "LEARNMASTER\0Already a %STRING1\n\0" \
+    "LEARNALREADY\0The %STRING0 taught before\n\0" \
+    "LEARNSLOW\0The %STRING0 are slow\n\0" \
+    "LEARNLATER\0Later\n\0" \
+    "LEARNDONE\0Now a %STRING1\n\0" \
     "INTERVENTION\0%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0" \
     "\0"
 static const char *const start_text_names[] = {
@@ -17138,6 +17147,72 @@ static int traded(void *name, int unit, void *typed, int nation)
 
 static void run_tribe_trade_cases(void) { run_popup_ask_cases(traded); }
 
+/* tribe_live
+ * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
+ * its flags, the tribe's nation as the trade gives it. The case goes on with the visit's
+ * own case:
+ * case:   whether only the skill is found (16-bit); the game's seed (32-bit); the unit's
+ *         speciality and the village's flags (one byte each); the tribe's drift in rum
+ *         (16-bit). Speciality k is named by text k % 3 and tribe t by text t % 2.
+ * answer: before popup_ask's answer, which is the skill, what tribe_trade's runner writes. */
+#define LEARNING_SPECIALTIES 28
+#define LEARNING_SPECIALTY_NAMES 3
+#define LEARNING_TRIBE_NAMES 2
+#define LEARNING_RUM 9
+
+extern int tribe_live(int u, int nation, int tribe_nation, int just_skill);
+
+struct learning_case {
+    i16 only_finds_skill;
+    i32 seed_base;
+    signed char specialty;
+    unsigned char village_flags;
+    i16 rum_drift;
+} __attribute__((packed));
+
+static int learned(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct learning_case learning;
+    int index;
+    int skill;
+    u32 state;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&learning, sizeof learning))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    g_seed_base = learning.seed_base;
+    g_units[unit].spec = learning.specialty;
+    g_settlements[TRADE_VILLAGE].flags = learning.village_flags;
+    g_tribes[trade.tribe].goods_drift[LEARNING_RUM] = learning.rum_drift;
+    for (index = 0; index < TRIBES_NAMED; index++)
+        g_tribe[index].name = index % LEARNING_TRIBE_NAMES;
+    for (index = 0; index < LEARNING_SPECIALTIES; index++)
+        g_spec_recs[index].name = index % LEARNING_SPECIALTY_NAMES;
+    skill = tribe_live(unit, nation, trade.tribe_nation, learning.only_finds_skill);
+    write_the_missions();
+    write_exactly(&g_settlements[TRADE_VILLAGE], sizeof g_settlements[0]);
+    write_exactly(&g_tribes[trade.tribe], sizeof g_tribes[0]);
+    write_exactly(g_nations, TRADE_POWERS * sizeof g_nations[0]);
+    write_exactly(&g_units[unit], sizeof g_units[0]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_sell[index]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_buy[index]);
+    write_i16((i16)g_cargo_amount);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    write_i16((i16)g_mood);
+    for (index = 0; index < TRADE_MESSAGE_NUMBERS; index++)
+        write_exactly(&g_text_args[index], 4);
+    return skill;
+}
+
+static void run_tribe_live_cases(void) { run_popup_ask_cases(learned); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -18347,6 +18422,7 @@ const struct oracle_runner window_system_runners[] = {
     { "delete_village", run_delete_village_cases },
     { "ask_port", run_ask_port_cases },
     { "tribe_trade", run_tribe_trade_cases },
+    { "tribe_live", run_tribe_live_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },

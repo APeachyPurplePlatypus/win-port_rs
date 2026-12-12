@@ -174,7 +174,7 @@ use colonization_rules::nation::{
     self, Nation, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
     START_COLUMN_OFFSET, START_ROW_OFFSET,
 };
-use colonization_rules::native_trade::VillagePrices;
+use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
 use colonization_rules::neighbour_threats::menaced;
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
@@ -330,7 +330,7 @@ use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::tribe::{self, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::unit::{
-    Orders, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
+    Orders, Specialty, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
     OWNER_AND_FLAGS_OFFSET, SPECIALTY_OFFSET,
 };
 use colonization_rules::unit_chain::{next_unit, top_unit};
@@ -338,6 +338,7 @@ use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
 use colonization_rules::village_removal::delete_village;
+use colonization_rules::village_teaching::tribe_live;
 use colonization_rules::village_threat::village_anger;
 use colonization_rules::village_trade::tribe_trade;
 use colonization_rules::vlist::VList;
@@ -932,7 +933,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 115] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 124] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1082,6 +1083,18 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 115] = [
     (b"NOTENOUGH", b"Only %NUMBER0 gold\n\0"),
     (b"FRIEND", b"Ally zero\nAlly one\nAlly two\nAlly three\n\0"),
     (b"KINGBUY", b"The crown buys %STRING0\n\0"),
+    (
+        b"LEARNSTAY",
+        b"Stay with the %STRING0 to learn %STRING1?\n@OPTIONS\nStay\nLeave\n\0",
+    ),
+    (b"TEACHCONVERT", b"A convert cannot learn\n\0"),
+    (b"LEARNMAD", b"The %STRING0 are angry\n\0"),
+    (b"LEARNCRIMINAL", b"No %STRING1 for a criminal\n\0"),
+    (b"LEARNMASTER", b"Already a %STRING1\n\0"),
+    (b"LEARNALREADY", b"The %STRING0 taught before\n\0"),
+    (b"LEARNSLOW", b"The %STRING0 are slow\n\0"),
+    (b"LEARNLATER", b"Later\n\0"),
+    (b"LEARNDONE", b"Now a %STRING1\n\0"),
     (
         b"INTERVENTION",
         b"%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0",
@@ -29051,6 +29064,7 @@ struct AskCase {
     removal: Option<VillageRemoval>,
     ports: Option<PortAsking>,
     trade: Option<TradeCase>,
+    learning: Option<LearningCase>,
     threat: Option<MenaceCase>,
     sight: Option<SightCase>,
     /// Whether the colony's production is written after the stack's counts.
@@ -31367,6 +31381,95 @@ fn random_trade_case(dice: &mut Dice) -> TradeCase {
     }
 }
 
+/// A visit to learn, laid over the trade's case: whether only the skill is found, the
+/// game's seed, the unit's speciality, the village's flags and the tribe's drift in rum,
+/// which can turn the price it asks for rum above nought.
+#[derive(Clone)]
+struct LearningCase {
+    only_finds_skill: i16,
+    seed_base: i32,
+    specialty: i8,
+    village_flags: u8,
+    rum_drift: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: speciality k is named by stored text k % 3, the
+/// third of which is beyond the texts the pool counts.
+const LEARNING_SPECIALTY_NAMES: i16 = 3;
+/// Matches `oracle/groups/window_system.c`: tribe t is named by stored text t % 2.
+const LEARNING_TRIBE_NAMES: i16 = 2;
+const LEARNING_RUM: usize = 9;
+
+impl LearningCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.only_finds_skill.to_le_bytes().to_vec();
+        bytes.extend(self.seed_base.to_le_bytes());
+        bytes.extend([self.specialty as u8, self.village_flags]);
+        bytes.extend(self.rum_drift.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit_index: i16) {
+        LEARNING_ONLY_FINDS_SKILL.with(|only| only.set(self.only_finds_skill != 0));
+        game.seed_base = self.seed_base;
+        game.units.records[unit_index as usize].set_specialty(Specialty(self.specialty));
+        game.settlements[TRADE_VILLAGE].0[settlement::FLAGS_OFFSET] = self.village_flags;
+        let tribe = &mut game.tribes[game.current.tribe_record].0;
+        put_i16(
+            tribe,
+            TRIBE_GOODS_DRIFT_OFFSET + 2 * LEARNING_RUM,
+            self.rum_drift,
+        );
+        for (tribe, words) in game.tribe_words.iter_mut().enumerate() {
+            let name = tribe as i16 % LEARNING_TRIBE_NAMES;
+            words.0[..2].copy_from_slice(&name.to_le_bytes());
+        }
+        for (number, record) in game.specialties.iter_mut().enumerate() {
+            let name = number as i16 % LEARNING_SPECIALTY_NAMES;
+            record.0[SPECIALTY_NAME_OFFSET..][..2].copy_from_slice(&name.to_le_bytes());
+        }
+    }
+}
+
+thread_local! {
+    static LEARNING_ONLY_FINDS_SKILL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Specialities: those who may learn, given more often, and each other one.
+const LEARNERS: [i8; 2] = [25, 28];
+/// The game's seeds: nought, small, and with bits beyond the fifteen a reseed keeps.
+const SEED_BASES: [i32; 5] = [0, 1, 0x1234, 0x0012_8000, -7];
+
+/// Left out: specialities outside the table of their names, which the original reads from
+/// beside it for a specialist.
+fn random_learning_case(dice: &mut Dice) -> LearningCase {
+    LearningCase {
+        only_finds_skill: i16::from(dice.roll(4) == 0),
+        seed_base: dice.pick(&SEED_BASES),
+        specialty: match dice.roll(2) {
+            0 => dice.pick(&LEARNERS),
+            _ => dice.roll(29) as i8,
+        },
+        village_flags: dice.pick(&[0, 0x02, 0x04, 0x06, 0xff]),
+        rum_drift: dice.pick(&[0, 300, 9000, 20000]),
+    }
+}
+
+/// Whether the village of a visit weighs its skills with weights that stay within 16 bits,
+/// leave none below nought and give the farmers at least one after the tribe's level has
+/// cut them, so that the draw ends inside the sixteen skills weighed, as `tribe_live` does
+/// it with the prices `indian_supply_and_demand` works out.
+fn are_skill_weights_drawn_within_the_table(case: &AskCase) -> bool {
+    const LEAST_FARMERS_KEPT: i16 = 4;
+    let mut game = case.game();
+    indian_supply_and_demand(&mut game);
+    let asked = game.village_prices.asked;
+    let total: i32 = asked.iter().map(|weight| i32::from(*weight)).sum();
+    asked.iter().all(|weight| *weight >= 0)
+        && asked[0] >= LEAST_FARMERS_KEPT
+        && total + total / 2 <= i32::from(i16::MAX)
+}
+
 /// Matches `oracle/groups/window_system.c`: the kinds of terrain whose defence is given.
 const DEFENCE_TERRAIN_KINDS: usize = 29;
 const SECOND_FATHERS_BYTE: usize = 1;
@@ -31775,6 +31878,9 @@ impl AskCase {
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
+        if let Some(learning) = &self.learning {
+            bytes.extend(learning.oracle_input());
+        }
         if let Some(threat) = &self.threat {
             bytes.extend(threat.oracle_input());
         }
@@ -31867,6 +31973,9 @@ impl AskCase {
         }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
+        }
+        if let Some(learning) = &self.learning {
+            learning.set_up(&mut game, self.letter_limit);
         }
         if let Some(threat) = &self.threat {
             threat.set_up(&mut game);
@@ -32117,6 +32226,9 @@ enum Asking {
     /// The crown fills its war chest for the power given as the letters a box takes, and
     /// may buy a unit, which runs a popup once.
     Buying,
+    /// The unit given as the letters a box takes visits a village to learn for the power
+    /// given as the flags, which may run a popup and one more.
+    Learning,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32251,6 +32363,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
         Asking::Intervening => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+        Asking::Learning => dice.pick(&TRADE_UNITS),
     };
     let kind = loop {
         let kind = match asking {
@@ -32267,6 +32380,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::Defending | Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::Trading => dice.pick(&TRADE_POWERS),
+            Asking::Learning => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::Menacing => random_menaced_flags(dice),
             Asking::Sighting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::PuttingDown
@@ -32285,7 +32399,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let has_check_boxes = text == TEXT_OF_CHECK_BOXES
         && kind & HAS_LIST_FLAG == 0
-        && !matches!(asking, Asking::PickingPort | Asking::Trading);
+        && !matches!(
+            asking,
+            Asking::PickingPort | Asking::Trading | Asking::Learning
+        );
     let flipped_checks = match has_check_boxes {
         true => dice.roll(0x10) as u16,
         false => 0,
@@ -32338,14 +32455,18 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let trade = match asking {
-        Asking::Trading => Some(random_trade_case(dice)),
+        Asking::Trading | Asking::Learning => Some(random_trade_case(dice)),
+        _ => None,
+    };
+    let learning = match asking {
+        Asking::Learning => Some(random_learning_case(dice)),
         _ => None,
     };
     let burn = match asking {
         Asking::BurningMissions | Asking::RaisingAlarm => {
             Some(random_burn_case(dice, letter_limit, kind))
         }
-        Asking::Trading => trade
+        Asking::Trading | Asking::Learning => trade
             .as_ref()
             .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
@@ -32463,11 +32584,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         removal,
         ports,
         trade,
+        learning,
         threat,
         sight,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
+        return random_ask_case(dice, asking);
+    }
+    if asking == Asking::Learning && !are_skill_weights_drawn_within_the_table(&case) {
         return random_ask_case(dice, asking);
     }
     case
@@ -33393,6 +33518,33 @@ fn royal_edicts_matches_the_original() {
         Asking::Buying,
         4000,
         0x5eb0,
+    );
+}
+
+/// Left out: villages whose weights for the skills could carry the draw past the sixteen
+/// skills, which the original reads from beside its table.
+#[test]
+fn tribe_live_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_live",
+        |game, system, controls, report, text, nation, fonts| {
+            let tribe_nation = game.current.tribe_requested + i16::from(EUROPEAN_NATION_COUNT);
+            let only_finds_skill = LEARNING_ONLY_FINDS_SKILL.with(Cell::get);
+            tribe_live(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                nation,
+                tribe_nation,
+                only_finds_skill,
+                fonts,
+            )
+        },
+        Asking::Learning,
+        4000,
+        0x5ec0,
     );
 }
 
