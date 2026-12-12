@@ -7176,6 +7176,115 @@ static void run_make_controls_cases(void)
     picture_height_of = 0;
 }
 
+/* Popup_close
+ * case:   as for Popup_make_controls, then how the popup is closed (16-bit): CLOSED_ONCE;
+ *         CLOSED_IN_A_WINDOW_NOT_ITS_OWN, its flags first marking its window as one it was
+ *         given, which it does not let go of; CLOSED_TWICE; or CLOSED_BEFORE_SHOWN, without
+ *         its window or controls made.
+ *         The controls along its window's chain are given system windows from
+ *         FIRST_NUMBERED_CONTROL_WINDOW up, in turn, before it is closed.
+ * answer: the popup's flags; whether it still has its window, radio buttons, check boxes,
+ *         edit boxes, buttons, list and pictures' regions; whether it is the current popup;
+ *         the name, as Popup_make_controls's are, of the first control along the chain of
+ *         the window it still has, nought without one (16-bit each); how many calls on the
+ *         system were made (one byte) and the calls. */
+extern void Popup_close(Popup *popup);
+extern unsigned char unlocks_asked;
+
+#define CLOSED_ONCE 0
+#define CLOSED_IN_A_WINDOW_NOT_ITS_OWN 1
+#define CLOSED_TWICE 2
+#define CLOSED_BEFORE_SHOWN 3
+#define WINDOW_NOT_ITS_OWN 0x10
+#define FIRST_NUMBERED_CONTROL_WINDOW 0x700
+
+static DialogWin *popup_dialog(void)
+{
+    return (DialogWin *)((char *)popup.win + PORT_DIALOG_BASE);
+}
+
+static void number_control_windows(void)
+{
+    DlgControl *control;
+    int window = FIRST_NUMBERED_CONTROL_WINDOW;
+
+    for (control = popup_dialog()->first_ctl; control != 0; control = control->next)
+        control->hwnd = window++;
+}
+
+/* The name the control was given while the popup was as `shown`; it may be let go of. */
+static int name_as_shown(const Popup *shown, const void *control)
+{
+    Popup closed = popup;
+    int name;
+
+    popup = *shown;
+    name = popup_control_name(control);
+    popup = closed;
+    return name;
+}
+
+static void run_popup_close_cases(void)
+{
+    struct popup_script script;
+    struct size_layout layout;
+    i16 more_items;
+    i16 how;
+    Popup shown;
+    int step;
+
+    picture_width_of = frame_picture_width;
+    picture_height_of = frame_picture_height;
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)
+           && read_exactly(&more_items, sizeof more_items) && read_exactly(&how, sizeof how)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        set_up_sized_popup(&layout);
+        for (step = 0; step < more_items; step++)
+            Popup_item(&popup, MORE_ITEM_TEXT, FIRST_MORE_ITEM_ID + step);
+        Popup_compute_size(&popup);
+        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+        ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+        g_backdrop_win = 0;
+        g_popup_owner = (EventWin *)&g_main_win;
+        popup.win = 0;
+        g_cur_dialog = 0;
+        if (how != CLOSED_BEFORE_SHOWN) {
+            Popup_make_window(&popup);
+            init_button_listener = note_button_made;
+            Popup_make_controls(&popup);
+            init_button_listener = 0;
+            number_control_windows();
+        }
+        shown = popup;
+        if (how == CLOSED_IN_A_WINDOW_NOT_ITS_OWN)
+            popup.flags |= WINDOW_NOT_ITS_OWN;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        unlocks_asked = 0;
+        Popup_close(&popup);
+        if (how == CLOSED_TWICE)
+            Popup_close(&popup);
+        write_i16(popup.flags);
+        write_i16(popup.win != 0);
+        write_i16(popup.radios != 0);
+        write_i16(popup.checks != 0);
+        write_i16(popup.edit_boxes != 0);
+        write_i16(popup.buttons != 0);
+        write_i16(popup.listbox != 0);
+        write_i16(popup.regions != 0);
+        write_i16(g_cur_dialog == &popup);
+        write_i16(popup.win != 0 ? name_as_shown(&shown, popup_dialog()->first_ctl) : 0);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        g_cur_dialog = 0;
+        popup.win = 0;
+        width_of_a_letter = 0;
+    }
+    picture_width_of = 0;
+    picture_height_of = 0;
+}
+
 /* Popup_DrawDude
  * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
  * numbers: whose portrait it is, of the game's figures, the powers and the tribes; where
@@ -14810,6 +14919,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_compute_size", run_compute_size_cases },
     { "Popup_make_window", run_make_window_cases },
     { "Popup_make_controls", run_make_controls_cases },
+    { "Popup_close", run_popup_close_cases },
     { "Popup_StringPourDraw", run_string_pour_draw_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },

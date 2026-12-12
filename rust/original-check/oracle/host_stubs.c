@@ -32,6 +32,7 @@ static void *arrays_held[ARRAYS_HELD];
 void *allocate_object(unsigned size) __asm__("_Znwj");
 void *allocate_array(unsigned size) __asm__("_Znaj");
 void release_object(void *object) __asm__("_ZdlPv");
+void release_array(void *block) __asm__("_ZdaPv");
 
 void *allocate_object(unsigned size) { return malloc(size); }
 
@@ -62,6 +63,16 @@ void release_object(void *object)
             break;
         }
     }
+    free(block);
+}
+
+void release_array(void *block)
+{
+    int held;
+
+    for (held = 0; held < ARRAYS_HELD; held++)
+        if (arrays_held[held] == block)
+            arrays_held[held] = 0;
     free(block);
 }
 
