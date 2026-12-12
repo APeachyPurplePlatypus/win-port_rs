@@ -42,6 +42,11 @@ pub fn set_quit_flag(game: &mut Game) -> i16 {
     QUIT_WAS_NOTED
 }
 
+/// Where the original keeps [`opening_dismiss_1040_7d80`], as a window names its handlers.
+pub const OPENING_DISMISS_1040_7D80: Handler = Handler(0x1040_7d80);
+/// Where the original keeps [`opening_dismiss_1040_7d94`], as a window names its handlers.
+pub const OPENING_DISMISS_1040_7D94: Handler = Handler(0x1040_7d94);
+
 /// The original's `opening_dismiss_1040_7d80`: notes that the player has sent the opening
 /// film away.
 pub fn opening_dismiss_1040_7d80(game: &mut Game) {

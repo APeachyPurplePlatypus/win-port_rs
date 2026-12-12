@@ -178,6 +178,10 @@ impl Drawing for NotedCopies {
         panic!("no routine checked here copies the palette");
     }
 
+    fn set_game_palette_color(&mut self, _: i16, _: u8, _: u8, _: u8) {
+        panic!("no routine checked here sets a colour of the palette");
+    }
+
     fn open_curtain(
         &mut self,
         _: WindowRef,

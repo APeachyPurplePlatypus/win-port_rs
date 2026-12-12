@@ -176,6 +176,7 @@ enum system_call {
     PUSH_BUTTON,
     CLICK_CHECK_BOX,
     CLICK_RADIO_BUTTON,
+    SET_GAME_PALETTE_COLOR,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -720,8 +721,15 @@ static void *adopted_dialog_part;
 static int adopting_a_stack_super_window;
 static char *adopted_super_window;
 
+/* Where the original keeps the opening's window, an object of its data. */
+#define OPENING_WINDOW_AT 0x001d11eau
+
 static far_ref where_object_is(void *object)
 {
+    if (object == (void *)&g_opening_win)
+        return OPENING_WINDOW_AT;
+    if (object == (char *)&g_opening_win + PORT_DIALOG_BASE)
+        return OPENING_WINDOW_AT + PORT_DIALOG_BASE;
     if (object != 0 && object == super_backdrop_initialised)
         return INITIALISED_SCREEN_AT + SUPER_BACKDROP_OFFSET;
     if (game_window_initialised != 0 && object == game_window_initialised)
@@ -10808,6 +10816,137 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* show_ship
+ * Two pages of the opening shown one after the other, the opening's window made as the
+ * program makes it when it starts. The texts are served as below; difficulty level d is
+ * named by text SHIP_DIFFICULTY_WORDS + d, and nation n's home port and country by texts
+ * SHIP_HOME_PORTS + n and SHIP_COUNTRIES + n; nation n's leader is "Leader" and the letter
+ * n from A. The main window and the backdrop are as for KingRoom. Pictures loaded into a
+ * port are as large as the desktop, and the calls are noted from the case's first noted
+ * call on.
+ * case:   the two pages, the player's nation (16-bit each), the difficulty level, whether a
+ *         backdrop is open (a byte each), the main window and the backdrop's window, the
+ *         game's random numbers (32-bit each) and the first call noted (16-bit)
+ * answer: the game's random numbers after (32-bit), which handlers send the opening away
+ *         (16-bit: the opening window's key and press of the left button, the backdrop's
+ *         left and right click and key after), how many calls were noted (one byte) and the
+ *         calls */
+#define SHIP_TEXTS                                                                           \
+    "BUILD1\0The credits\n\0"                                                                \
+    "BUILD2\0You are\nunread\n\0"                                                            \
+    "BUILD3\0Sailing from\nfor riches\n\0"                                                   \
+    "BUILD4\0By order of\nthe crown\n, go\n\0"                                               \
+    "BUILD5\0A plain page\n\0"                                                               \
+    "BUILD6\0Another page\n\0"                                                               \
+    "BUILD7\0For the glory of\n\0"                                                           \
+    "\0"
+#define SHIP_DIFFICULTY_WORDS 30
+#define SHIP_HOME_PORTS 40
+#define SHIP_COUNTRIES 50
+#define SHIP_FONT 0x71
+
+extern void show_ship(int page);
+extern void opening_dismiss_1040_7d80(void);
+extern void opening_dismiss_1040_7d94(void);
+extern void make_opening_window(void *window) __asm__("_ZN7GameWinC1Ev");
+
+__attribute__((weak)) GameWin g_opening_win;
+
+/* The runtime's colour table entry set, noted with its colour; not the game's palette
+ * shows in the 32-bit number's upper half. */
+__attribute__((weak)) void CTable_Set(CTable *table, int index, unsigned char red,
+                                      unsigned char green, unsigned char blue)
+{
+    struct noted_call *note = note_call(SET_GAME_PALETTE_COLOR, 0);
+
+    note->numbers[0] = index;
+    note->numbers[1] = red;
+    note->numbers[2] = green;
+    note->long_number = blue | (table != &g_game_palette) << 16;
+}
+
+static i16 opening_dismissals(void)
+{
+    EventTable *opening = (EventTable *)((char *)&g_opening_win + PORT_EVENT_TABLE);
+    EventTable *backdrop;
+    i16 dismissals = (i16)((opening->on_keydown == (void *)opening_dismiss_1040_7d80)
+                           | (opening->on_lbutton_down == (void *)opening_dismiss_1040_7d94) << 1);
+
+    if (g_backdrop_win == 0)
+        return dismissals;
+    backdrop = (EventTable *)((char *)g_backdrop_win + PORT_SCREEN_DSIZE);
+    return (i16)(dismissals | (backdrop->on_lclick == (void *)opening_dismiss_1040_7d94) << 2
+                 | (backdrop->on_rclick == (void *)opening_dismiss_1040_7d94) << 3
+                 | (backdrop->on_keydown_after == (void *)opening_dismiss_1040_7d80) << 4);
+}
+
+static void run_show_ship_cases(void)
+{
+    static EventWin backdrop;
+    struct {
+        i16 pages[2];
+        i16 nation;
+        unsigned char difficulty;
+        signed char has_backdrop;
+        far_ref main_window;
+        far_ref backdrop_window;
+        u32 random;
+        i16 first_call;
+    } __attribute__((packed)) ship_given;
+    int entry;
+    i16 dismissals;
+
+    store_two_letter_texts();
+    for (entry = 0; entry < 5; entry++)
+        g_difficulty_words[entry] = (i16)(SHIP_DIFFICULTY_WORDS + entry);
+    for (entry = 0; entry < 4; entry++) {
+        g_nation_name_word[entry] = (i16)(SHIP_HOME_PORTS + entry);
+        g_nation_name[entry] = (i16)(SHIP_COUNTRIES + entry);
+        __builtin_memset(&g_nation_text[entry], 0, sizeof g_nation_text[entry]);
+        __builtin_memcpy(g_nation_text[entry].leader, "LeaderA", 8);
+        g_nation_text[entry].leader[6] = (char)('A' + entry);
+    }
+    g_font_small.hfont = SHIP_FONT;
+    serve_named_texts(SHIP_TEXTS);
+    picture_width_of = 0;
+    made_ports_get_rows = 1;
+    copy_to_port_listener = note_copy_to_port;
+    noting_a_stretch = 1;
+    while (read_exactly(&ship_given, sizeof ship_given)) {
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)ship_given.main_window;
+        fill_with_pattern(&backdrop, sizeof backdrop, 48);
+        ((Screen *)&backdrop)->win = (void *)ship_given.backdrop_window;
+        g_backdrop_win = ship_given.has_backdrop ? &backdrop : 0;
+        __builtin_memset(&g_opening_win, 0, sizeof g_opening_win);
+        make_opening_window(&g_opening_win);
+        g_game.player_nation = ship_given.nation;
+        g_game.difficulty = ship_given.difficulty;
+        generator_state = ship_given.random;
+        __builtin_memset(&given, 0, sizeof given);
+        given.desktop[2] = 640;
+        given.desktop[3] = 480;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        first_call_noted = ship_given.first_call;
+        calls_passed_over = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        show_ship(ship_given.pages[0]);
+        show_ship(ship_given.pages[1]);
+        dismissals = opening_dismissals();
+        write_exactly(&generator_state, 4);
+        write_exactly(&dismissals, 2);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    noting_a_stretch = 0;
+    copy_to_port_listener = 0;
+    made_ports_get_rows = 0;
+    serve_named_texts(0);
+    g_backdrop_win = 0;
+}
+
 /* declaration_of_independence
  * As for woodcut_show, the window being adopted and the modal wait ending after as many tasks
  * as the system answers. Capitals and small letters are classed as the 1995 runtime classes
@@ -13438,6 +13577,7 @@ const struct oracle_runner window_system_runners[] = {
     { "show_fathers", run_show_fathers_cases },
     { "ShowFloor", run_ShowFloor_cases },
     { "declaration_of_independence", run_declaration_of_independence_cases },
+    { "show_ship", run_show_ship_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

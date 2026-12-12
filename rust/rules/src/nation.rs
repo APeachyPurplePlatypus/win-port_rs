@@ -1,6 +1,6 @@
 //! The four European powers: their records, who plays them, and which founding fathers they have.
 
-use crate::record::{field_position, table_byte, table_byte_mut, Record};
+use crate::record::{field_position, table_byte, table_byte_mut, table_text, Record};
 
 /// Nations numbered below this are the four European powers; the rest are native tribes.
 pub const EUROPEAN_NATION_COUNT: u8 = 4;
@@ -143,6 +143,15 @@ impl NationText {
 }
 
 pub type NationTextTable = [NationText; EUROPEAN_NATION_COUNT as usize];
+
+/// The name of a nation's leader, read as the original copies it: up to the zero byte that
+/// ends it, which may lie in the records after the nation's.
+///
+/// Panics, naming `reader`, where the name runs out of the table.
+pub fn leader_name(nation_texts: &NationTextTable, nation: i16, reader: &str) -> Vec<u8> {
+    let start = field_position::<NationText>(nation, LEADER_NAME_OFFSET);
+    table_text(nation_texts, start, reader)
+}
 
 /// The byte the game keeps per European power to say who is playing it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
