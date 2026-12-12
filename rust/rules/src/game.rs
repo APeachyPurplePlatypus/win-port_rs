@@ -504,6 +504,9 @@ pub struct Game {
     pub is_map_left_press_handled: bool,
     /// Whether the left button was last pressed on the selected unit's square.
     pub is_press_on_selected_unit: bool,
+    /// Whether the selected unit blinks on the map, so that it is drawn only on the blink's
+    /// frame.
+    pub is_unit_blinking: bool,
     /// Which pointer the map window shows, so that it is set only when it changes.
     pub map_pointer_state: i16,
     /// The game's own mouse pointers, loaded when it starts.
@@ -698,6 +701,9 @@ pub struct Game {
     pub music_change: i16,
     /// Not nought while the game is run to be tried out.
     pub debug_mode: i8,
+    /// Set once the cheat menu has handed every power to the computer, so that the game plays
+    /// on by itself.
+    pub is_autoplay: bool,
     /// Sixteen numbered marks a list of choices keeps, one bit each.
     pub check_mask: i16,
     /// Which of its buttons besides its own the last text dialog run was closed with. Kept,
@@ -847,6 +853,7 @@ impl Game {
             is_map_right_click_handled: false,
             is_map_left_press_handled: false,
             is_press_on_selected_unit: false,
+            is_unit_blinking: false,
             map_pointer_state: 0,
             cursors: [Cursor::default(); CURSOR_COUNT],
             modal_window: WindowRef::NONE,
@@ -950,6 +957,7 @@ impl Game {
             pending_tune: 0,
             music_change: 0,
             debug_mode: 0,
+            is_autoplay: false,
             check_mask: 0,
             dialog_extra_button: 0,
             dialog_offered_help: 0,
