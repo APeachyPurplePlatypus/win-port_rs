@@ -108,6 +108,7 @@ use colonization_rules::main_screen_layout::{
 };
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::MapSize;
+use colonization_rules::map_building::build_map;
 use colonization_rules::map_clicks::{
     map_win_left_mouse_down, map_win_right_mouse_click, map_win_track_mouse, MapClickParts,
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
@@ -139,7 +140,9 @@ use colonization_rules::mini_window::{
 };
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::music_window::cdcontrol_win_button_proc;
-use colonization_rules::nation::{NationControl, NATION_TEXT_RECORD_BYTES};
+use colonization_rules::nation::{
+    NationControl, NATION_TEXT_RECORD_BYTES, START_COLUMN_OFFSET, START_ROW_OFFSET,
+};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
@@ -18467,6 +18470,124 @@ fn elevate_matches_the_original() {
         }
     }
     assert_matches_original("elevate", &oracle_input, &ported_results);
+}
+
+/// New worlds with each value of each world option and of the land's spread, on the usual
+/// map and a smaller one, two seeds each, each power the player's, the opening sometimes
+/// sent away; and loaded maps of land in an ocean and of land to the edges. The oracle
+/// clears its stack before each call, so that where the first scattered point is a
+/// mountain the original finds the chances nought, as the port takes them (B95).
+#[test]
+fn build_map_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    const SEEDS: [u16; 2] = [7, 0xbeef];
+    const TERRAIN_KINDS: usize = 29;
+    const FEATURES_SALT: usize = SITES_PATTERN_SALT + 3;
+    const CONTINENTS_SALT: usize = SITES_PATTERN_SALT + 1;
+    let terrain_resources: [i16; TERRAIN_KINDS] =
+        std::array::from_fn(|kind| (kind * 5 % 14) as i16);
+    let mut cases = Vec::new();
+    for map_size in MAP_SIZES {
+        for land_mass in 0..3 {
+            for land_spread in 0..3 {
+                let world_options = [
+                    land_mass,
+                    land_spread,
+                    (land_mass + land_spread) % 3,
+                    (land_mass + 2 * land_spread) % 3,
+                ];
+                for seed in SEEDS {
+                    let terrain = land_in_an_ocean(map_size, false);
+                    cases.push((map_size, world_options, seed, false, terrain));
+                }
+            }
+        }
+        for is_land_to_the_edges in [false, true] {
+            for seed in SEEDS {
+                let terrain = land_in_an_ocean(map_size, is_land_to_the_edges);
+                cases.push((map_size, [1, 1, 1, 1], seed, true, terrain));
+            }
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (variant, (map_size, world_options, seed, is_loaded, terrain)) in
+        cases.into_iter().enumerate()
+    {
+        let map_bytes = (map_size.width * map_size.height) as u16;
+        let is_sent_away = variant % 5 == 1;
+        let player_nation = (variant % 4) as i16;
+        let numbers = [
+            map_size.width,
+            map_size.height,
+            map_bytes as i16,
+            world_options[0],
+            world_options[1],
+            world_options[2],
+            world_options[3],
+            seed as i16,
+            i16::from(is_sent_away),
+            player_nation,
+            i16::from(is_loaded),
+        ];
+        for number in numbers.into_iter().chain(terrain_resources) {
+            oracle_input.extend(number.to_le_bytes());
+        }
+        oracle_input.extend(&terrain);
+        let mut game = game_with_patterned_sites(map_size, is_sent_away);
+        game.map.terrain = terrain;
+        game.map.features = patterned_plane(FEATURES_SALT);
+        game.map.continents = patterned_plane(CONTINENTS_SALT);
+        game.map_bytes = u32::from(map_bytes);
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        game.steps.side_column_steps = SIDE_COLUMN_STEPS;
+        game.steps.side_row_steps = SIDE_ROW_STEPS;
+        game.steps.field_column_steps = RING_COLUMN_STEPS;
+        game.steps.field_row_steps = RING_ROW_STEPS;
+        game.world_options = world_options;
+        game.terrain_bonuses[..TERRAIN_KINDS].copy_from_slice(&terrain_resources);
+        write_i16(
+            &mut game.header.0,
+            HEADER_PLAYER_NATION_OFFSET,
+            player_nation,
+        );
+        game.random = RandomGenerator::seeded_with(seed);
+        let mut system = noting_system(0);
+        build_map(
+            &mut game,
+            &mut system,
+            &Controls::default(),
+            i16::from(is_loaded),
+        );
+        for plane in [&game.map.terrain, &game.map.features, &game.map.continents] {
+            ported_results.extend(plane);
+        }
+        ported_results.extend(game.land_count.to_le_bytes());
+        ported_results.extend(game.scenery_seed.to_le_bytes());
+        for size in game.regions.sizes {
+            ported_results.extend(size.to_le_bytes());
+        }
+        let bounds = game.brush_bounds;
+        ported_results
+            .extend([bounds.west, bounds.east, bounds.north, bounds.south].map(|edge| edge as u8));
+        for nation in &game.nations {
+            ported_results.push(nation.0[START_COLUMN_OFFSET]);
+            ported_results.push(nation.0[START_ROW_OFFSET]);
+        }
+        ported_results.extend(sites_and_calls(&game, &system));
+        ported_results.extend(game.random.state.to_le_bytes());
+    }
+    assert_matches_original("build_map", &oracle_input, &ported_results);
 }
 
 /// Up to twelve checks in a row from the first page, with the clock moving on by more and

@@ -106,6 +106,7 @@ pub mod list_window;
 pub mod main_screen_layout;
 pub mod make_list;
 pub mod map;
+pub mod map_building;
 pub mod map_clicks;
 pub mod map_colonies;
 pub mod map_file;
