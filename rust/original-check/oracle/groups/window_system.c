@@ -8667,12 +8667,11 @@ struct unit_case {
     i16 second_place;
 };
 
-static void draw_GenerateUnit(void)
+static void set_up_unit(struct unit_case *given_unit)
 {
-    struct unit_case unit;
+    struct unit_case unit = *given_unit;
     int kind;
 
-    read_exactly(&unit, sizeof unit);
     set_up_unit_stack(&unit.stack);
     g_unit_blinking = unit.stack.active;
     g_units[1].x = (unsigned char)low_byte(unit.second_place);
@@ -8685,11 +8684,100 @@ static void draw_GenerateUnit(void)
     g_game.view_mode = unit.view_mode;
     g_autoplay = unit.autoplay;
     g_debug_mode = (char)unit.debug_mode;
+}
+
+static void draw_GenerateUnit(void)
+{
+    struct unit_case unit;
+
+    read_exactly(&unit, sizeof unit);
+    set_up_unit(&unit);
     GenerateUnit(unit.drawn_unit);
 }
 static void run_GenerateUnit_cases(void)
 {
     run_drawn_cases(draw_GenerateUnit);
+}
+
+/* GenerateUnitsRegion
+ * As GenerateUnit, whose unit drawn is not used. Then come: the rectangle's first column and
+ * row, and its columns and rows; the view's first column and row, and its last; the site
+ * bytes of unit 0's square | unit 1's square<<8; and the nation viewing. */
+struct units_region_case {
+    struct unit_case unit;
+    i16 rectangle[4];
+    i16 view[4];
+    i16 sites;
+    i16 viewer;
+};
+
+static unsigned char stack_sites[STACK_MAP_COLUMNS * STACK_MAP_ROWS];
+
+static void put_unit_site(int unit, unsigned char site)
+{
+    int x = g_units[unit].x;
+    int y = g_units[unit].y;
+
+    if (x < STACK_MAP_COLUMNS && y < STACK_MAP_ROWS)
+        stack_sites[y * STACK_MAP_COLUMNS + x] = site;
+}
+
+static void set_up_units_region(struct units_region_case *given_region)
+{
+    struct units_region_case region = *given_region;
+
+    set_up_unit(&region.unit);
+    __builtin_memset(stack_sites, 0, sizeof stack_sites);
+    g_plane3 = stack_sites;
+    put_unit_site(0, (unsigned char)low_byte(region.sites));
+    put_unit_site(1, (unsigned char)high_byte(region.sites));
+    g_view_x0 = region.view[0];
+    g_view_y0 = region.view[1];
+    g_view_x1 = region.view[2];
+    g_view_y1 = region.view[3];
+    g_game.view_nation = region.viewer;
+}
+
+static void draw_GenerateUnitsRegion(void)
+{
+    struct units_region_case region;
+
+    read_exactly(&region, sizeof region);
+    set_up_units_region(&region);
+    GenerateUnitsRegion(region.rectangle[0], region.rectangle[1], region.rectangle[2],
+                        region.rectangle[3]);
+}
+static void run_GenerateUnitsRegion_cases(void)
+{
+    run_drawn_cases(draw_GenerateUnitsRegion);
+}
+
+/* GameBrains_CursorUpdate
+ * As GenerateUnitsRegion, whose rectangle is not used. Then come: which half of the blink
+ * the map is in; and the cursor's column and row.
+ * answer: the cursor's column and row after the update */
+struct cursor_update_case {
+    struct units_region_case region;
+    i16 cycle_flag;
+    i16 cursor[2];
+};
+
+static void draw_GameBrains_CursorUpdate(void)
+{
+    struct cursor_update_case update;
+
+    read_exactly(&update, sizeof update);
+    set_up_units_region(&update.region);
+    g_cycle_flag = update.cycle_flag;
+    g_cursor_x = update.cursor[0];
+    g_cursor_y = update.cursor[1];
+    GameBrains_CursorUpdate(0);
+    drawn_result = g_cursor_x;
+    second_drawn_result = g_cursor_y;
+}
+static void run_GameBrains_CursorUpdate_cases(void)
+{
+    run_drawn_cases(draw_GameBrains_CursorUpdate);
 }
 
 /* The system answers the clip of a drawing port with the desktop it is given. */
@@ -18163,6 +18251,8 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateUnitStack", run_GenerateUnitStack_cases },
     { "GenerateActiveUnit", run_GenerateActiveUnit_cases },
     { "GenerateUnit", run_GenerateUnit_cases },
+    { "GenerateUnitsRegion", run_GenerateUnitsRegion_cases },
+    { "GameBrains_CursorUpdate", run_GameBrains_CursorUpdate_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },

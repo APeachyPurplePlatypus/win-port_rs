@@ -115,6 +115,7 @@ pub mod map;
 pub mod map_building;
 pub mod map_clicks;
 pub mod map_colonies;
+pub mod map_cursor_update;
 pub mod map_file;
 pub mod map_making;
 pub mod map_marker;

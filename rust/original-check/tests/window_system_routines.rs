@@ -132,6 +132,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
+use colonization_rules::map_cursor_update::game_brains_cursor_update;
 use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, elevate, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
@@ -146,7 +147,7 @@ use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
 use colonization_rules::map_unit_picture::{
-    generate_active_unit, generate_unit, generate_unit_stack,
+    generate_active_unit, generate_unit, generate_unit_stack, generate_units_region,
 };
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
@@ -17577,13 +17578,9 @@ fn unit_cases() -> Vec<UnitCase> {
         .collect()
 }
 
-fn draw_unit_case(
-    case: &UnitCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
+fn set_up_unit_case(case: &UnitCase, game: &mut Game, system: &mut NotingSystem) {
     set_up_unit_stack_case(&case.stack, game, system);
-    let [drawn_unit, selected_unit, unit_count, turn_nation, view_mode, autoplay, debug_mode, kind_moves, second_place] =
+    let [_, selected_unit, unit_count, turn_nation, view_mode, autoplay, debug_mode, kind_moves, second_place] =
         case.unit;
     game.is_unit_blinking = case.stack.stack[0] != 0;
     game.units.records[1].set_position(low_byte(second_place) as u8, high_byte(second_place) as u8);
@@ -17596,6 +17593,14 @@ fn draw_unit_case(
     game.header.set_view_mode(view_mode);
     game.is_autoplay = autoplay != 0;
     game.debug_mode = debug_mode as i8;
+}
+
+fn draw_unit_case(
+    case: &UnitCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_unit_case(case, game, system);
     let report = report_window_showing(-1);
     let mut controls = Controls::default();
     generate_unit(
@@ -17603,7 +17608,7 @@ fn draw_unit_case(
         system,
         &mut controls,
         &report,
-        drawn_unit,
+        case.unit[0],
         START_FONTS[0],
     );
     (NO_NUMBERS, Vec::new())
@@ -17612,6 +17617,209 @@ fn draw_unit_case(
 #[test]
 fn generate_unit_matches_the_original() {
     assert_drawn_with_more_as_the_original("GenerateUnit", &unit_cases(), draw_unit_case);
+}
+
+/// The units drawn by `GenerateUnitsRegion`, as in its runner: the case of [`UnitCase`],
+/// whose unit drawn is not used; then the rectangle's first column and row and its columns
+/// and rows; the view's first column and row and its last; the site bytes of unit 0's square
+/// | unit 1's square<<8; and the nation viewing.
+struct UnitsRegionCase {
+    unit: UnitCase,
+    rectangle: [i16; 4],
+    view: [i16; 4],
+    sites: i16,
+    viewer: i16,
+}
+
+impl DrawnCaseWithMore for UnitsRegionCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.unit.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.unit.more_input();
+        let numbers = self
+            .rectangle
+            .iter()
+            .chain(&self.view)
+            .chain([&self.sites, &self.viewer]);
+        bytes.extend(numbers.flat_map(|number| number.to_le_bytes()));
+        bytes
+    }
+}
+
+/// Rectangles holding the units, ending or starting beside them, empty and past the map;
+/// views clipping them or not; squares seen or not by each power, and units seen by it or
+/// not. Viewing nations past 31 are left out: the 32-bit oracle shifts past its `int` for
+/// them.
+fn units_region_cases() -> Vec<UnitsRegionCase> {
+    let mut dice = Dice(0x5e60);
+    unit_cases()
+        .into_iter()
+        .map(|unit| {
+            let place = unit.stack.drawn.numbers[5];
+            let (column, row) = (low_byte(place), high_byte(place));
+            let rectangle = dice.pick(&[
+                [0, 0, 40, 70],
+                [column, row, 1, 1],
+                [column + 1, row, 3, 3],
+                [column - 2, row - 2, 3, 3],
+                [column, row - 1, 1, 3],
+                [5, 5, 0, 0],
+                [-5, -5, 100, 100],
+            ]);
+            let view = dice.pick(&[
+                [0, 0, 39, 69],
+                [0, 0, 39, 69],
+                [0, 0, 10, 10],
+                [column, row, column, row],
+                [2, 2, 39, 69],
+            ]);
+            let sites = byte_pair(
+                dice.pick(&[0, 0x10, 0x20, 0x80, 0xf0, 0x0f]),
+                dice.pick(&[0, 0x10, 0x40, 0xf0]),
+            );
+            let viewer = dice.pick(&[0, 0, 1, 2, 3, 4, 8, 15]);
+            UnitsRegionCase {
+                unit,
+                rectangle,
+                view,
+                sites,
+                viewer,
+            }
+        })
+        .collect()
+}
+
+fn set_up_units_region_case(case: &UnitsRegionCase, game: &mut Game, system: &mut NotingSystem) {
+    set_up_unit_case(&case.unit, game, system);
+    for (unit_index, site) in [low_byte(case.sites), high_byte(case.sites)]
+        .into_iter()
+        .enumerate()
+    {
+        let unit = game.units.records[unit_index];
+        let (column, row) = (i16::from(unit.x()), i16::from(unit.y()));
+        if column < STACK_MAP_COLUMNS && row < STACK_MAP_ROWS {
+            game.map.sites[(row * STACK_MAP_COLUMNS + column) as usize] = site as u8;
+        }
+    }
+    let [first_column, first_row, last_column, last_row] = case.view;
+    game.view.first_column = first_column;
+    game.view.first_row = first_row;
+    game.view.last_column = last_column;
+    game.view.last_row = last_row;
+    game.header.0[HEADER_VIEW_NATION_OFFSET..][..2].copy_from_slice(&case.viewer.to_le_bytes());
+}
+
+fn draw_units_region_case(
+    case: &UnitsRegionCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_units_region_case(case, game, system);
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    let [column, row, columns, rows] = case.rectangle;
+    generate_units_region(
+        game,
+        system,
+        &mut controls,
+        &report,
+        column,
+        row,
+        columns,
+        rows,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, Vec::new())
+}
+
+#[test]
+fn generate_units_region_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "GenerateUnitsRegion",
+        &units_region_cases(),
+        draw_units_region_case,
+    );
+}
+
+/// The map brought up to date by `GameBrains_CursorUpdate`, as in its runner: the case of
+/// [`UnitsRegionCase`], whose rectangle is not used; then which half of the blink the map is
+/// in, and the cursor's column and row.
+struct CursorUpdateCase {
+    region: UnitsRegionCase,
+    is_second_blink_half: i16,
+    cursor: [i16; 2],
+}
+
+impl DrawnCaseWithMore for CursorUpdateCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.region.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.region.more_input();
+        let numbers = [self.is_second_blink_half, self.cursor[0], self.cursor[1]];
+        bytes.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
+        bytes
+    }
+}
+
+/// Both halves of the blink, in and out of orders, with the selected unit on the screen or
+/// not and the cursor on a unit's square, either side of it or off the map. The selected
+/// unit is within the table: past it the original reads past its units, and the port
+/// refuses it.
+fn cursor_update_cases() -> Vec<CursorUpdateCase> {
+    let mut dice = Dice(0x5e70);
+    units_region_cases()
+        .into_iter()
+        .map(|mut region| {
+            let place = region.unit.stack.drawn.numbers[5];
+            let (column, row) = (low_byte(place), high_byte(place));
+            if dice.roll(2) == 0 {
+                region.unit.unit[4] = dice.pick(&[1, 2]);
+            }
+            let cursor = dice.pick(&[
+                [column, row],
+                [column, row],
+                [column + 1, row],
+                [column - 1, row],
+                [7, 9],
+                [-1, 3],
+            ]);
+            CursorUpdateCase {
+                region,
+                is_second_blink_half: dice.pick(&[0, 1]),
+                cursor,
+            }
+        })
+        .collect()
+}
+
+fn draw_cursor_update_case(
+    case: &CursorUpdateCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_units_region_case(&case.region, game, system);
+    game.is_second_blink_half = case.is_second_blink_half != 0;
+    let [column, row] = case.cursor;
+    game.cursor = MapCursor { column, row };
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    game_brains_cursor_update(game, system, &mut controls, &report, START_FONTS[0]);
+    let cursor = [game.cursor.column, game.cursor.row];
+    (cursor, Vec::new())
+}
+
+/// The cursor's column and row are compared after the update.
+#[test]
+fn game_brains_cursor_update_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "GameBrains_CursorUpdate",
+        &cursor_update_cases(),
+        draw_cursor_update_case,
+    );
 }
 
 #[test]

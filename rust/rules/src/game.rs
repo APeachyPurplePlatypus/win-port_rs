@@ -507,6 +507,9 @@ pub struct Game {
     /// Whether the selected unit blinks on the map, so that it is drawn only on the blink's
     /// frame.
     pub is_unit_blinking: bool,
+    /// Which half of the blink the map is in, flipped while a human player gives orders. In
+    /// the second half a blinking unit is hidden and the cursor is shown.
+    pub is_second_blink_half: bool,
     /// Which pointer the map window shows, so that it is set only when it changes.
     pub map_pointer_state: i16,
     /// The game's own mouse pointers, loaded when it starts.
@@ -854,6 +857,7 @@ impl Game {
             is_map_left_press_handled: false,
             is_press_on_selected_unit: false,
             is_unit_blinking: false,
+            is_second_blink_half: false,
             map_pointer_state: 0,
             cursors: [Cursor::default(); CURSOR_COUNT],
             modal_window: WindowRef::NONE,
