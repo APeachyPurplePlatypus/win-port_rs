@@ -1,7 +1,7 @@
 //! The sizes of what the game draws with and on: fonts, drawing ports and pictures.
 
 use crate::far_pointer::FarPointer;
-use crate::screen_area::Rect;
+use crate::screen_area::{Point, Rect};
 use crate::window_ref::WindowRef;
 
 /// A font the game writes with.
@@ -71,15 +71,27 @@ pub struct Port {
     pub window: WindowRef,
 }
 
-/// A picture: the bounds it was cut from, and the area of it that is drawn.
+/// A picture: the bounds it was cut from, the area of it that is drawn, and where its pixels
+/// are kept.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sprite {
     pub bounds: Rect,
     pub area: Rect,
+    /// The point of the picture that lands on the place it is drawn at.
+    pub hot_spot: Point,
+    /// A size the picture keeps, set and read back but never drawn at.
+    pub scale_x: i16,
+    pub scale_y: i16,
+    /// The colour of the picture's pixels that are not drawn.
+    pub key: u8,
+    /// The handle of the memory the picture's pixels are kept in.
+    pub handle: i16,
+    /// Where the picture's rows of pixels are while its memory is held.
+    pub pixels: FarPointer,
 }
 
 impl Sprite {
-    /// A picture with no bounds and no area, as the original's are before they are loaded.
+    /// A picture as the original's are before they are loaded.
     pub const EMPTY: Sprite = Sprite {
         bounds: Rect {
             left: 0,
@@ -93,6 +105,12 @@ impl Sprite {
             right: 0,
             bottom: 0,
         },
+        hot_spot: Point { x: 0, y: 0 },
+        scale_x: 1,
+        scale_y: 1,
+        key: 0,
+        handle: 0,
+        pixels: FarPointer::NONE,
     };
 
     fn width(&self) -> i16 {

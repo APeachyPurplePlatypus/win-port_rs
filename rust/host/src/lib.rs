@@ -7,4 +7,6 @@
 pub mod blitters;
 pub mod memory;
 pub mod ports;
+pub mod sprite_drawing;
+pub mod sprite_scale;
 pub mod surfaces;
