@@ -9,7 +9,7 @@ pub const X_OFFSET: usize = 0;
 pub const Y_OFFSET: usize = 1;
 const KIND_OFFSET: usize = 2;
 pub const OWNER_AND_FLAGS_OFFSET: usize = 3;
-const CONDITION_FLAGS_OFFSET: usize = 4;
+pub const CONDITION_FLAGS_OFFSET: usize = 4;
 const MOVES_USED_OFFSET: usize = 5;
 /// A signed byte: the native settlement a native unit comes from, negative for none.
 const HOME_OFFSET: usize = 6;

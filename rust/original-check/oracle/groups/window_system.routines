@@ -560,3 +560,14 @@ popk
 ask_text_resource
 find_colony
 top_unit_in_square
+nth_cargo_vessel
+nth_europe_vessel
+nth_land_unit
+num_cargo_vessels
+reset_colony_units
+reset_europe_units
+is_colonist
+put_down_unit
+lost_city_at
+owner_set
+owner_of
