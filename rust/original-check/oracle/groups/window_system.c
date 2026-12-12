@@ -6931,6 +6931,251 @@ static void draw_button_click(void)
 }
 static void run_button_click_cases(void) { run_drawn_cases(draw_button_click); }
 
+/* Popup_make_controls
+ * case:   as for Popup_compute_size, then how many more items the popup is given after its
+ *         pictures, each MORE_ITEM_TEXT (16-bit). The popup is sized, then given its window
+ *         over the main window, whose system window is MADE_CONTROLS_OWNER, then its
+ *         controls. The fonts its controls are written in are FONT_BEFORE_MAKING before.
+ * answer: the popup's flags and count of items, whether it is the current popup and
+ *         whether each of the fonts of check boxes, buttons, edit boxes and the default is
+ *         the popup's (16-bit each); for each of CHAIN_LIMIT controls along the chain of
+ *         its window's dialog part, in turn: its name, kind, id, whether its window is the
+ *         dialog part, its area's edges, its handle, whether it takes the keyboard first,
+ *         its key, where the key's letter is, then MADE_PART_NUMBERS numbers of its own
+ *         kind's part, nought past the chain's end; the names of the OK and Cancel buttons
+ *         and whether the keys move between the controls (16-bit each); each item's text,
+ *         ITEM_TEXT_BYTES of it, for SCRIPT_STEPS items; how many calls on the system were
+ *         made (one byte) and the calls.
+ * A control's name is NAMED_* and its place among those made together; a routine it calls
+ * is named by handler_name. The system's buttons are noted as its check boxes are. */
+extern void Popup_make_controls(Popup *popup);
+extern void sprite_click(int id);
+extern void *g_control_font;
+extern void *g_button_font;
+extern void *g_default_font_ref;
+extern void *g_editbox_font;
+extern Popup *g_cur_dialog;
+extern unsigned (*init_button_listener)(RECT *area, SButton *made_for, const char *title,
+                                        int shown);
+static unsigned note_button_made(RECT *area, SButton *made_for, const char *title, int shown);
+
+/* The popup's pictures call it; none of these cases clicks one. */
+__attribute__((weak)) void sprite_click(int id) { (void)id; }
+
+#define MADE_CONTROLS_OWNER 0x0e0e0001u
+#define MORE_ITEM_TEXT "x"
+#define FIRST_MORE_ITEM_ID 100
+#define FONT_BEFORE_MAKING ((void *)0x5a5a5a5a)
+#define CHAIN_LIMIT 24
+#define MADE_PART_NUMBERS 6
+#define ITEM_TEXT_BYTES 16
+#define NAMED_LIST_BOX 0x100
+#define NAMED_CHECK_BOX 0x200
+#define NAMED_RADIO_SET 0x300
+#define NAMED_REGION 0x400
+#define NAMED_EDIT_BOX 0x500
+#define NAMED_BUTTON 0x600
+#define NAMED_ELSEWHERE 0x7fff
+
+static int named_among(const void *control, const void *first, int size, int count, int name)
+{
+    int place;
+
+    for (place = 0; first != 0 && place < count; place++)
+        if (control == (const char *)first + place * size)
+            return name + place;
+    return 0;
+}
+
+static int popup_control_name(const void *control)
+{
+    int name;
+
+    if (control == 0)
+        return 0;
+    if (control == popup.listbox)
+        return NAMED_LIST_BOX;
+    if (control == popup.radios)
+        return NAMED_RADIO_SET;
+    if ((name = named_among(control, popup.checks, sizeof(SCheckBox), popup.n_items,
+                            NAMED_CHECK_BOX)) != 0
+        || (name = named_among(control, popup.regions, sizeof(SRegion), popup.n_sprites,
+                               NAMED_REGION)) != 0
+        || (name = named_among(control, popup.edit_boxes, sizeof(SEditBox), popup.n_edits,
+                               NAMED_EDIT_BOX)) != 0
+        || (name = named_among(control, popup.buttons, sizeof(SButton),
+                               popup.n_buttons + popup.n_extra, NAMED_BUTTON)) != 0)
+        return name;
+    return NAMED_ELSEWHERE;
+}
+
+static int handler_name(intptr_t handler)
+{
+    if (handler == 0)
+        return 0;
+    if (handler == (intptr_t)radio_double_click)
+        return 1;
+    if (handler == (intptr_t)sprite_click)
+        return 2;
+    if (handler == (intptr_t)button_click)
+        return 3;
+    return 9;
+}
+
+static void write_made_part(int name, const DlgControl *control)
+{
+    i16 numbers[MADE_PART_NUMBERS] = { 0 };
+
+    switch (name & 0xff00) {
+    case NAMED_LIST_BOX:
+        numbers[0] = ((const SListBox *)control)->count;
+        break;
+    case NAMED_CHECK_BOX: {
+        const SCheckBox *check_box = (const SCheckBox *)control;
+
+        numbers[0] = handler_name(check_box->on_change);
+        numbers[1] = check_box->checked;
+        numbers[2] = check_box->enabled;
+        break;
+    }
+    case NAMED_RADIO_SET: {
+        const SRadioSet *radios = (const SRadioSet *)control;
+
+        numbers[0] = handler_name(radios->on_change);
+        numbers[1] = handler_name(radios->on_dblclk);
+        numbers[2] = handler_name(radios->on_rbutton_down);
+        numbers[3] = radios->count;
+        numbers[4] = radios->cols;
+        numbers[5] = radios->cur_item;
+        break;
+    }
+    case NAMED_REGION: {
+        const SRegion *region = (const SRegion *)control;
+
+        numbers[0] = handler_name(region->on_enter);
+        numbers[1] = handler_name(region->on_leave);
+        numbers[2] = handler_name(region->on_click);
+        numbers[3] = handler_name(region->on_press);
+        numbers[4] = handler_name(region->on_dblclk);
+        break;
+    }
+    case NAMED_EDIT_BOX: {
+        const SEditBox *edit_box = (const SEditBox *)control;
+
+        numbers[0] = handler_name(edit_box->on_change);
+        numbers[1] = handler_name(edit_box->key_filter);
+        numbers[2] = edit_box->multiline;
+        break;
+    }
+    case NAMED_BUTTON: {
+        const SButton *button = (const SButton *)control;
+
+        numbers[0] = button->enabled;
+        numbers[1] = handler_name(button->action);
+        numbers[2] = button->colour;
+        break;
+    }
+    }
+    write_exactly(numbers, sizeof numbers);
+}
+
+static void write_made_controls(void)
+{
+    DialogWin *dialog = (DialogWin *)((char *)popup.win + PORT_DIALOG_BASE);
+    const DlgControl *control = dialog->first_ctl;
+    PopupItem *item = popup.items;
+    int place;
+
+    write_i16(popup.flags);
+    write_i16(popup.n_items);
+    write_i16(g_cur_dialog == &popup);
+    write_i16(g_control_font == (void *)popup.font);
+    write_i16(g_button_font == (void *)popup.font);
+    write_i16(g_editbox_font == (void *)popup.font);
+    write_i16(g_default_font_ref == (void *)popup.font);
+    for (place = 0; place < CHAIN_LIMIT; place++) {
+        int name = popup_control_name(control);
+        const i16 numbers[] = {
+            name,
+            control ? control->kind : 0,
+            control ? control->id : 0,
+            control ? control->win == (void *)dialog : 0,
+            control ? control->rect.left : 0,
+            control ? control->rect.top : 0,
+            control ? control->rect.right : 0,
+            control ? control->rect.bottom : 0,
+            control ? control->hwnd : 0,
+            control ? control->initial_focus : 0,
+            control ? control->hotkey : 0,
+            control ? control->hotkey_pos : 0,
+        };
+
+        write_exactly(numbers, sizeof numbers);
+        write_made_part(name, control);
+        if (control != 0)
+            control = control->next;
+    }
+    write_i16(popup_control_name(dialog->ok_btn));
+    write_i16(popup_control_name(dialog->cancel_btn));
+    write_i16(dialog->keyboard_nav);
+    for (place = 0; place < SCRIPT_STEPS; place++) {
+        char text[ITEM_TEXT_BYTES] = { 0 };
+
+        if (item != 0) {
+            __builtin_strncpy(text, item->text, ITEM_TEXT_BYTES);
+            item = item->next;
+        }
+        write_exactly(text, sizeof text);
+    }
+}
+
+static void run_make_controls_cases(void)
+{
+    struct popup_script script;
+    struct size_layout layout;
+    i16 more_items;
+    int step;
+
+    picture_width_of = frame_picture_width;
+    picture_height_of = frame_picture_height;
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)
+           && read_exactly(&more_items, sizeof more_items)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        set_up_sized_popup(&layout);
+        for (step = 0; step < more_items; step++)
+            Popup_item(&popup, MORE_ITEM_TEXT, FIRST_MORE_ITEM_ID + step);
+        Popup_compute_size(&popup);
+        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+        ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+        g_backdrop_win = 0;
+        g_popup_owner = (EventWin *)&g_main_win;
+        popup.win = 0;
+        Popup_make_window(&popup);
+        g_control_font = g_button_font = g_default_font_ref = g_editbox_font = FONT_BEFORE_MAKING;
+        g_cur_dialog = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        init_button_listener = note_button_made;
+        Popup_make_controls(&popup);
+        init_button_listener = 0;
+        write_made_controls();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        g_cur_dialog = 0;
+        popup.win = 0;
+        popup.listbox = 0;
+        popup.checks = 0;
+        popup.radios = 0;
+        popup.regions = 0;
+        popup.edit_boxes = 0;
+        popup.buttons = 0;
+        width_of_a_letter = 0;
+    }
+    picture_width_of = 0;
+    picture_height_of = 0;
+}
+
 /* Popup_DrawDude
  * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
  * numbers: whose portrait it is, of the game's figures, the powers and the tribes; where
@@ -13569,8 +13814,8 @@ FOCUS_RUNNER(DialogWin_SetDefaultControlFocus)
  *         whether it is set; then the fields it leaves, the row height it sizes for the
  *         font, and how many calls on the system were made (one byte). The popup starts
  *         with every byte POPUP_BEFORE_CLEARING, so that every pointer is set.
- * Left out: the pointers to the destination port, the check boxes, the buttons and the
- *         list box, and the fields at 0x98, 0x9c and 0x35c, which no routine reads. */
+ * Left out: the pointer to the destination port, and the fields at 0x98, 0x9c and 0x35c,
+ *         which no routine reads. */
 #define POPUP_BEFORE_CLEARING 0x5a
 
 struct popup_clear_case {
@@ -13636,6 +13881,9 @@ static void write_cleared_popup(void)
     write_set(popup.radios);
     write_set(popup.edit_boxes);
     write_set(popup.regions);
+    write_set(popup.checks);
+    write_set(popup.buttons);
+    write_set(popup.listbox);
     write_set((void *)popup.draw_sprite);
     write_set((void *)popup.on_click);
     write_i16(popup.result);
@@ -14561,6 +14809,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_StringPourCalculate", run_string_pour_calculate_cases },
     { "Popup_compute_size", run_compute_size_cases },
     { "Popup_make_window", run_make_window_cases },
+    { "Popup_make_controls", run_make_controls_cases },
     { "Popup_StringPourDraw", run_string_pour_draw_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },

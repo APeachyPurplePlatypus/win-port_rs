@@ -48,7 +48,7 @@ use colonization_rules::control::{
     EditBox, Hotkey, ImageButton, ImageButtonLook, ListBox, RadioSet, Region, ScrollBar,
 };
 use colonization_rules::control_chain::{
-    controls_invalidate, dialog_win_set_default_control_focus, Controls,
+    controls_invalidate, dialog_win_set_default_control_focus, Controls, MadeControl, MadeControls,
 };
 use colonization_rules::control_copies::*;
 use colonization_rules::control_keys::{dialog_mnemonic, ControlParts};
@@ -56,6 +56,7 @@ use colonization_rules::control_look::{
     ControlLook, HEADING_FONT_AT, INFO_LARGE_FONT_AT, INFO_SMALL_FONT_AT, NUMBER_FONT_AT,
     REPORT_FONT_AT, REPORT_SMALL_FONT_AT, SMALL_FONT_AT, TINY_FONT_AT, TITLE_FONT_AT,
 };
+use colonization_rules::control_making::sedit_box_ctor_1050_89e7;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::declaration_signing::declaration_of_independence;
@@ -185,17 +186,20 @@ use colonization_rules::popup::{
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
+use colonization_rules::popup_controls::{
+    popup_make_controls, BUTTON_CLICK, CONTROLS_MADE_FLAG, RADIO_DOUBLE_CLICK, SPRITE_CLICK,
+};
 use colonization_rules::popup_king::draw_kingo;
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
-    ITEM_ID, ITEM_NEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA, PICTURE_ID, PICTURE_NEXT,
-    PICTURE_PREVIOUS,
+    ITEM_ID, ITEM_NEXT, ITEM_TEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA, PICTURE_ID,
+    PICTURE_NEXT, PICTURE_PREVIOUS,
 };
 use colonization_rules::popup_making::popup_ctor;
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
-use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT};
+use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT, SIZED};
 use colonization_rules::popup_window::{
     popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
 };
@@ -5836,10 +5840,10 @@ fn popup_get_edit_text_matches_the_original() {
             for number in handles.iter().chain([&edit_box]) {
                 oracle_input.extend(number.to_le_bytes());
             }
-            let popup = popup_with_edit_boxes(&handles);
+            let (controls, popup) = popup_with_edit_boxes(&handles);
             let mut system = noting_system(0);
             let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
-            popup_get_edit_text(&mut system, &popup, edit_box, &mut text);
+            popup_get_edit_text(&mut system, &controls, &popup, edit_box, &mut text);
             ported_results.extend(text);
             extend_with_calls(&mut ported_results, &system);
         }
@@ -5864,40 +5868,50 @@ fn popup_get_first_edit_text_matches_the_original() {
         for handle in handles {
             oracle_input.extend(handle.to_le_bytes());
         }
-        let popup = popup_with_edit_boxes(&handles);
+        let (controls, popup) = popup_with_edit_boxes(&handles);
         let mut system = noting_system(0);
         let mut text = [UNTOUCHED_BYTE; TEXT_BUFFER_BYTES];
-        popup_get_first_edit_text(&mut system, &popup, &mut text);
+        popup_get_first_edit_text(&mut system, &controls, &popup, &mut text);
         ported_results.extend(text);
         extend_with_calls(&mut ported_results, &system);
     }
     assert_matches_original("popup_get_first_edit_text", &oracle_input, &ported_results);
 }
 
-fn popup_with_edit_boxes(handles: &[i16]) -> Popup {
-    Popup {
-        edit_boxes: handles
-            .iter()
-            .map(|&handle| Control {
-                system_window: handle,
-                ..Control::default()
-            })
-            .collect(),
-        ..Popup::default()
+/// A popup with an edit box for each handle, and the controls that hold them.
+fn popup_with_edit_boxes(handles: &[i16]) -> (Controls, Popup) {
+    let mut controls = Controls::default();
+    let edit_boxes = controls.make_controls(handles.len(), sedit_box_ctor_1050_89e7);
+    for (index, &handle) in handles.iter().enumerate() {
+        controls.change_at(edit_boxes.address_of(index), "the check", |control| {
+            control.system_window = handle;
+        });
     }
+    let popup = Popup {
+        edit_boxes: Some(edit_boxes),
+        ..Popup::default()
+    };
+    (controls, popup)
 }
 
 #[test]
 #[should_panic(expected = "popup_get_edit_text asks for box 3 of the 3 the popup has")]
 fn a_box_past_the_popups_boxes_is_refused() {
-    let popup = popup_with_edit_boxes(&[1, 2, 3]);
-    popup_get_edit_text(&mut noting_system(0), &popup, 3, &mut [0; 16]);
+    let (controls, popup) = popup_with_edit_boxes(&[1, 2, 3]);
+    popup_get_edit_text(&mut noting_system(0), &controls, &popup, 3, &mut [0; 16]);
 }
 
 #[test]
 #[should_panic(expected = "popup_get_edit_text asks for box -1 of the 0 the popup has")]
 fn a_box_before_the_popups_boxes_is_refused() {
-    popup_get_edit_text(&mut noting_system(0), &Popup::default(), -1, &mut [0; 16]);
+    let controls = Controls::default();
+    popup_get_edit_text(
+        &mut noting_system(0),
+        &controls,
+        &Popup::default(),
+        -1,
+        &mut [0; 16],
+    );
 }
 
 /// Handles at the ends of what 16 bits hold and between. The text is the system's, the
@@ -14505,7 +14519,7 @@ fn popup_set_font_matches_the_original() {
             row_height: ROW_HEIGHT_UNSET,
             ..Popup::default()
         };
-        popup_set_font(system, &mut popup, objects.font);
+        popup_set_font(system, &mut popup, FarPointer::default(), objects.font);
         if popup.font == objects.font {
             number(popup.row_height)
         } else {
@@ -14626,8 +14640,11 @@ fn popup_before_clearing() -> Popup {
         extra_button_count: NUMBER,
         button_count: NUMBER,
         extra_button_chosen: NUMBER,
-        radios: Some(RadioSet::default()),
-        edit_boxes: vec![Control::default()],
+        list_box: Some(MadeControl::default()),
+        check_boxes: Some(MadeControls::default()),
+        radios: Some(MadeControl::default()),
+        edit_boxes: Some(MadeControls::default()),
+        button_controls: Some(MadeControls::default()),
         columns: NUMBER,
         flags: NUMBER,
         list_width: NUMBER,
@@ -14684,7 +14701,7 @@ fn popup_before_clearing() -> Popup {
         box_width: NUMBER,
         box_height: NUMBER,
         framed: NUMBER,
-        regions: vec![Control::default()],
+        regions: Some(MadeControls::default()),
         ..Popup::default()
     }
 }
@@ -14742,8 +14759,11 @@ fn cleared_popup_bytes(popup: &Popup, font: Font) -> Vec<u8> {
         popup.columns,
         is_set(popup.title.is_some()),
         is_set(popup.radios.is_some()),
-        is_set(!popup.edit_boxes.is_empty()),
-        is_set(!popup.regions.is_empty()),
+        is_set(popup.edit_boxes.is_some()),
+        is_set(popup.regions.is_some()),
+        is_set(popup.check_boxes.is_some()),
+        is_set(popup.button_controls.is_some()),
+        is_set(popup.list_box.is_some()),
         is_set(popup.draw_sprite != Handler::NONE),
         is_set(popup.on_click != Handler::NONE),
         popup.result,
@@ -16201,7 +16221,22 @@ fn place_in(memory: &mut [u8], place: usize, held: Option<usize>) {
     memory[place..place + HELD_PLACE_BYTES].copy_from_slice(&held_place_bytes(held));
 }
 
-fn highlighted_popup(case: &DrawnCase) -> Popup {
+/// Regions of pictures with the given handles, and the controls that hold them.
+fn regions_with_handles(handles: &[i16]) -> (Controls, MadeControls<Region>) {
+    let mut controls = Controls::default();
+    let regions = controls.make_controls(handles.len(), |control, _| {
+        sregion_ctor_1050_8908(control);
+    });
+    for (index, &handle) in handles.iter().enumerate() {
+        controls.change_at(regions.address_of(index), "the check", |control| {
+            control.system_window = handle;
+        });
+    }
+    (controls, regions)
+}
+
+fn highlighted_popup(case: &DrawnCase) -> (Controls, Popup) {
+    let (controls, regions) = regions_with_handles(&case.more[..HIGHLIGHT_REGIONS]);
     let [answer, left, top, right, bottom, neighbours] = case.numbers;
     let mut memory = vec![0; HIGHLIGHT_ARENA_BYTES];
     for (index, edge) in [left, top, right, bottom].into_iter().enumerate() {
@@ -16219,7 +16254,7 @@ fn highlighted_popup(case: &DrawnCase) -> Popup {
         HIGHLIGHTED_PICTURE + PICTURE_NEXT,
         neighbour(PICTURE_AFTER),
     );
-    Popup {
+    let popup = Popup {
         result: answer,
         current_picture: Some(HIGHLIGHTED_PICTURE),
         arena: Heap::locked_over(memory),
@@ -16234,15 +16269,10 @@ fn highlighted_popup(case: &DrawnCase) -> Popup {
             },
             ..PopupWindow::default()
         },
-        regions: case.more[..HIGHLIGHT_REGIONS]
-            .iter()
-            .map(|&system_window| Control {
-                system_window,
-                ..Control::default()
-            })
-            .collect(),
+        regions: Some(regions),
         ..Popup::default()
-    }
+    };
+    (controls, popup)
 }
 
 fn highlight_cases(routine: &str) -> Vec<DrawnCase> {
@@ -16257,7 +16287,8 @@ fn draw_sprite_square_matches_the_original() {
     let cases = highlight_cases("DrawSpriteSquare");
     assert_drawn_as_the_original("DrawSpriteSquare", &cases, |case, game, system| {
         game.text_color = case.more[TEXT_COLOR_NUMBER] as u8;
-        draw_sprite_square(game, &highlighted_popup(case), system);
+        let (controls, popup) = highlighted_popup(case);
+        draw_sprite_square(game, &controls, &popup, system);
         NO_NUMBERS
     });
 }
@@ -16266,7 +16297,8 @@ fn draw_sprite_square_matches_the_original() {
 fn redraw_sprite_square_matches_the_original() {
     let cases = highlight_cases("RedrawSpriteSquare");
     assert_drawn_as_the_original("RedrawSpriteSquare", &cases, |case, _game, system| {
-        redraw_sprite_square(&highlighted_popup(case), system);
+        let (controls, popup) = highlighted_popup(case);
+        redraw_sprite_square(&controls, &popup, system);
         NO_NUMBERS
     });
 }
@@ -16278,7 +16310,8 @@ fn a_popup_answer_before_its_first_region_is_refused() {
         numbers: [0, 0, 0, 1, 1, 0],
         ..DrawnCase::PLAIN
     };
-    redraw_sprite_square(&highlighted_popup(&case), &mut case.system());
+    let (controls, popup) = highlighted_popup(&case);
+    redraw_sprite_square(&controls, &popup, &mut case.system());
 }
 
 #[test]
@@ -16288,11 +16321,12 @@ fn a_popup_without_a_current_picture_is_refused() {
         numbers: [1, 0, 0, 1, 1, 0],
         ..DrawnCase::PLAIN
     };
+    let (controls, popup) = highlighted_popup(&case);
     let popup = Popup {
         current_picture: None,
-        ..highlighted_popup(&case)
+        ..popup
     };
-    redraw_sprite_square(&popup, &mut case.system());
+    redraw_sprite_square(&controls, &popup, &mut case.system());
 }
 
 const PORTRAIT_PICTURE: i16 = 0x900;
@@ -16499,8 +16533,9 @@ fn keyed_memory(case: &DrawnCase) -> Vec<u8> {
     memory
 }
 
-fn keyed_popup(case: &DrawnCase) -> Popup {
+fn keyed_popup(case: &DrawnCase) -> (Controls, Popup) {
     let [answer, _, count, current, item_count, _] = case.numbers;
+    let (controls, regions) = regions_with_handles(&case.more[..HIGHLIGHT_REGIONS]);
     let has_pictures = count > 0;
     let mut popup = Popup {
         result: answer,
@@ -16512,13 +16547,7 @@ fn keyed_popup(case: &DrawnCase) -> Popup {
             window: WindowRef(SAVED_SURFACE),
             ..Port::default()
         },
-        regions: case.more[..HIGHLIGHT_REGIONS]
-            .iter()
-            .map(|&system_window| Control {
-                system_window,
-                ..Control::default()
-            })
-            .collect(),
+        regions: Some(regions),
         ..Popup::default()
     };
     popup.window.port = Port {
@@ -16532,7 +16561,7 @@ fn keyed_popup(case: &DrawnCase) -> Popup {
     };
     popup.window.screen.window = WindowRef(case.window);
     popup.window.events.running = 1;
-    popup
+    (controls, popup)
 }
 
 fn current_picture_number(popup: &Popup) -> i16 {
@@ -16552,8 +16581,8 @@ fn key_click_matches_the_original() {
     assert_drawn_with_more_as_the_original("key_click", &cases, |case, game, system| {
         game.text_color = case.more[TEXT_COLOR_NUMBER] as u8;
         game.modal_window = WindowRef(MODAL_WINDOW);
-        let mut popup = keyed_popup(case);
-        key_click(game, &mut popup, system, case.numbers[1]);
+        let (controls, mut popup) = keyed_popup(case);
+        key_click(game, &controls, &mut popup, system, case.numbers[1]);
         let mut more = popup.flags.to_le_bytes().to_vec();
         more.extend(popup.window.events.running.to_le_bytes());
         more.extend(game.modal_window.0.to_le_bytes());
@@ -16570,11 +16599,18 @@ fn stepping_back_from_a_picture_with_none_before_it_is_refused() {
     };
     let mut memory = keyed_memory(&case);
     place_in(&mut memory, keyed_picture_place(0) + PICTURE_PREVIOUS, None);
+    let (controls, popup) = keyed_popup(&case);
     let mut popup = Popup {
         arena: Heap::locked_over(memory),
-        ..keyed_popup(&case)
+        ..popup
     };
-    key_click(&mut case.game(), &mut popup, &mut case.system(), BACK_KEY);
+    key_click(
+        &mut case.game(),
+        &controls,
+        &mut popup,
+        &mut case.system(),
+        BACK_KEY,
+    );
 }
 
 const CLICKED_ITEM_IDS: [i16; 5] = [7, -1, 0, 0x7fff, 2];
@@ -16684,9 +16720,12 @@ fn button_popup(case: &DrawnCase) -> Popup {
     for (slot, button) in popup.buttons.iter_mut().enumerate() {
         button.command = case.more[slot];
     }
-    popup.radios = (case.more[HAS_RADIOS_NUMBER] != 0).then(|| RadioSet {
-        current_item: chosen_item,
-        ..RadioSet::default()
+    popup.radios = (case.more[HAS_RADIOS_NUMBER] != 0).then(|| MadeControl {
+        address: FarPointer::default(),
+        part: RadioSet {
+            current_item: chosen_item,
+            ..RadioSet::default()
+        },
     });
     popup.extra_button_chosen = case.more[EXTRA_BUTTON_NUMBER];
     popup
@@ -26857,4 +26896,313 @@ fn popup_make_window_matches_the_original() {
         .flat_map(MakeWindowCase::ported_answer)
         .collect();
     assert_matches_original("Popup_make_window", &oracle_input, &ported_results);
+}
+
+/// Matches `oracle/groups/window_system.c`: the system window of the main window the
+/// popups of `Popup_make_controls`'s cases open over, and the fonts before they are made.
+const MADE_CONTROLS_OWNER: WindowRef = WindowRef(0x0e0e_0001);
+const FONT_BEFORE_MAKING: FarPointer = FarPointer(0x5a5a_5a5a);
+const CHAIN_LIMIT: usize = 24;
+const MADE_PART_NUMBERS: usize = 6;
+const ITEM_TEXT_BYTES: usize = 16;
+const NAMED_LIST_BOX: i16 = 0x100;
+const NAMED_CHECK_BOX: i16 = 0x200;
+const NAMED_RADIO_SET: i16 = 0x300;
+const NAMED_REGION: i16 = 0x400;
+const NAMED_EDIT_BOX: i16 = 0x500;
+const NAMED_BUTTON: i16 = 0x600;
+const NAMED_ELSEWHERE: i16 = 0x7fff;
+const POPUP_DIALOG_PART: WindowRef = WindowRef(POPUP_WINDOW_OBJECT.0 + 0x26);
+
+fn handler_name(handler: Handler) -> i16 {
+    match handler {
+        Handler::NONE => 0,
+        RADIO_DOUBLE_CLICK => 1,
+        SPRITE_CLICK => 2,
+        BUTTON_CLICK => 3,
+        _ => 9,
+    }
+}
+
+fn named_among<T>(made: &Option<MadeControls<T>>, address: FarPointer, name: i16) -> Option<i16> {
+    let made = made.as_ref()?;
+    (0..made.parts.len())
+        .find(|&index| made.address_of(index) == address)
+        .map(|index| name + index as i16)
+}
+
+/// The name `oracle/groups/window_system.c` gives the control at `address`.
+fn popup_control_name(popup: &Popup, address: FarPointer) -> i16 {
+    if address == FarPointer::NONE {
+        return 0;
+    }
+    if popup
+        .list_box
+        .is_some_and(|list_box| list_box.address == address)
+    {
+        return NAMED_LIST_BOX;
+    }
+    if popup.radios.is_some_and(|radios| radios.address == address) {
+        return NAMED_RADIO_SET;
+    }
+    named_among(&popup.check_boxes, address, NAMED_CHECK_BOX)
+        .or_else(|| named_among(&popup.regions, address, NAMED_REGION))
+        .or_else(|| named_among(&popup.edit_boxes, address, NAMED_EDIT_BOX))
+        .or_else(|| named_among(&popup.button_controls, address, NAMED_BUTTON))
+        .unwrap_or(NAMED_ELSEWHERE)
+}
+
+fn made_part<T: Copy>(made: &Option<MadeControls<T>>, index: usize) -> T {
+    made.as_ref().unwrap().parts[index]
+}
+
+fn made_part_numbers(popup: &Popup, name: i16) -> [i16; MADE_PART_NUMBERS] {
+    let index = (name & 0xff) as usize;
+    let mut numbers = [0; MADE_PART_NUMBERS];
+    match name & !0xff {
+        NAMED_LIST_BOX => numbers[0] = popup.list_box.unwrap().part.count,
+        NAMED_CHECK_BOX => {
+            let check_box: CheckBox = made_part(&popup.check_boxes, index);
+            numbers[..3].copy_from_slice(&[
+                handler_name(check_box.on_change),
+                check_box.checked,
+                check_box.enabled,
+            ]);
+        }
+        NAMED_RADIO_SET => {
+            let radios = popup.radios.unwrap().part;
+            numbers = [
+                handler_name(radios.on_change),
+                handler_name(radios.on_double_click),
+                handler_name(radios.on_right_button_down),
+                radios.count,
+                radios.columns,
+                radios.current_item,
+            ];
+        }
+        NAMED_REGION => {
+            let region: Region = made_part(&popup.regions, index);
+            numbers[..5].copy_from_slice(&[
+                handler_name(region.on_enter),
+                handler_name(region.on_leave),
+                handler_name(region.on_click),
+                handler_name(region.on_press),
+                handler_name(region.on_double_click),
+            ]);
+        }
+        NAMED_EDIT_BOX => {
+            let edit_box: EditBox = made_part(&popup.edit_boxes, index);
+            numbers[..3].copy_from_slice(&[
+                handler_name(edit_box.on_change),
+                handler_name(edit_box.key_filter),
+                i16::from(edit_box.multiline),
+            ]);
+        }
+        NAMED_BUTTON => {
+            let button: Button = made_part(&popup.button_controls, index);
+            numbers[..3].copy_from_slice(&[
+                button.enabled,
+                handler_name(button.action),
+                button.color,
+            ]);
+        }
+        _ => {}
+    }
+    numbers
+}
+
+/// The popup and its controls as `write_made_controls` writes them.
+fn made_controls_answer(game: &Game, controls: &Controls, popup: &Popup) -> Vec<u8> {
+    let look = &game.control_look;
+    let is_the_popups = |font: FarPointer| i16::from(font == popup.font_at);
+    let mut bytes = numbers_bytes(&[
+        popup.flags,
+        popup.item_count,
+        i16::from(game.popup_is_current),
+        is_the_popups(look.control_font),
+        is_the_popups(look.button_font),
+        is_the_popups(look.editbox_font),
+        is_the_popups(look.default_font),
+    ]);
+    let dialog = &popup.window.dialog;
+    let mut address = dialog.first_control;
+    for _ in 0..CHAIN_LIMIT {
+        let name = popup_control_name(popup, address);
+        let control = controls.get(address).copied();
+        let numbers = control.map_or([0; 12], |control| {
+            [
+                name,
+                control.kind,
+                i16::from(control.window == POPUP_DIALOG_PART),
+                control.area.left,
+                control.area.top,
+                control.area.right,
+                control.area.bottom,
+                control.system_window,
+                i16::from(control.initial_focus),
+                i16::from(control.hotkey),
+                control.hotkey_position,
+                control.id,
+            ]
+        });
+        let [name, kind, in_dialog, left, top, right, bottom, handle, focus, key, key_at, id] =
+            numbers;
+        bytes.extend(numbers_bytes(&[
+            name, kind, id, in_dialog, left, top, right, bottom, handle, focus, key, key_at,
+        ]));
+        bytes.extend(numbers_bytes(&made_part_numbers(popup, name)));
+        address = control.map_or(FarPointer::NONE, |control| control.next);
+    }
+    bytes.extend(numbers_bytes(&[
+        popup_control_name(popup, dialog.ok_button),
+        popup_control_name(popup, dialog.cancel_button),
+        i16::from(dialog.keyboard_nav),
+    ]));
+    let mut item = popup.first_item;
+    for _ in 0..SCRIPT_STEPS {
+        let mut text = [0; ITEM_TEXT_BYTES];
+        if let Some(place) = item {
+            let memory = popup.arena.memory.as_deref().unwrap();
+            let text_at = place_held_at(memory, place + ITEM_TEXT).unwrap();
+            let letters = memory[text_at..]
+                .iter()
+                .take(ITEM_TEXT_BYTES)
+                .take_while(|&&letter| letter != 0);
+            for (slot, &letter) in text.iter_mut().zip(letters) {
+                *slot = letter;
+            }
+            item = place_held_at(memory, place + ITEM_NEXT);
+        }
+        bytes.extend(text);
+    }
+    bytes
+}
+
+/// A case of `Popup_make_controls`: a popup sized as for `Popup_compute_size`, with as many
+/// more items after its pictures as it says, then given its window over the main window and
+/// its controls.
+struct MakeControlsCase {
+    sized: ComputeSizeCase,
+    more_items: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: the text and the first id of the items a case of
+/// `Popup_make_controls` gives besides its script's.
+const MORE_ITEM_TEXT: &[u8] = b"x";
+const FIRST_MORE_ITEM_ID: i16 = 100;
+
+impl MakeControlsCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.sized.oracle_input();
+        bytes.extend(self.more_items.to_le_bytes());
+        bytes
+    }
+
+    /// The game, the system and the popup sized, and whether it was: `Popup_draw` makes
+    /// controls only for a popup with something to show.
+    fn sized(&self) -> (Game, NotingSystem, Popup, bool) {
+        let sized = &self.sized;
+        let mut game = sized.game();
+        game.main_window.window = MADE_CONTROLS_OWNER;
+        game.popup_parent = MAIN_WINDOW_OBJECT;
+        let mut system = NotingSystem {
+            desktop: sized.desktop,
+            picture_widths: Some(frame_picture_width),
+            picture_heights: Some(frame_picture_height),
+            ..script_system(&sized.script)
+        };
+        let mut popup = sized.popup(&mut system);
+        let font = popup.font;
+        for item in 0..self.more_items {
+            let id = FIRST_MORE_ITEM_ID + item;
+            popup_item(&mut system, &mut popup, &font, MORE_ITEM_TEXT, id);
+        }
+        let is_sized = popup_compute_size(&game, &mut system, &mut popup) == SIZED;
+        (game, system, popup, is_sized)
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let (mut game, mut system, mut popup, _) = self.sized();
+        popup_make_window(&game, &mut system, &mut popup);
+        let look = &mut game.control_look;
+        look.control_font = FONT_BEFORE_MAKING;
+        look.button_font = FONT_BEFORE_MAKING;
+        look.default_font = FONT_BEFORE_MAKING;
+        look.editbox_font = FONT_BEFORE_MAKING;
+        system.calls.clear();
+        let mut controls = Controls::default();
+        popup_make_controls(&mut game, &mut system, &mut controls, &mut popup);
+        let mut bytes = made_controls_answer(&game, &controls, &popup);
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// The most radio buttons a popup shows, and the flags that make its items check boxes and
+/// a list.
+const MOST_SHOWN_RADIO_BUTTONS: i16 = 40;
+const CHECK_BOXES_FLAG: i16 = 4;
+const HAS_LIST_FLAG: i16 = 0x1000;
+
+/// Marks on the items of a popup: greyed, checked, chosen, and an item without text.
+const ITEM_MARKS: [Step; 6] = [
+    Step::GreyItem(0, 1),
+    Step::GreyItem(2, 1),
+    Step::CheckItem(0, 1),
+    Step::CheckItem(1, 1),
+    Step::ChooseItem(1),
+    Step::AddItem(b"", 3),
+];
+
+fn random_make_controls_case(dice: &mut Dice) -> MakeControlsCase {
+    let mut sized = random_compute_size_case(dice);
+    while sized.script.steps.len() < SCRIPT_STEPS && dice.one_in(2) {
+        sized.script.steps.push(dice.pick(&ITEM_MARKS));
+    }
+    if dice.one_in(10) {
+        sized.script.flags |= CONTROLS_MADE_FLAG;
+    }
+    MakeControlsCase {
+        sized,
+        more_items: 0,
+    }
+}
+
+/// Popups of radio buttons, check boxes and lists with as many items as fit among radio
+/// buttons, and one more, which they are cut to: past that, see `B102`.
+fn popups_of_many_items(dice: &mut Dice) -> Vec<MakeControlsCase> {
+    let mut cases = Vec::new();
+    for more_items in [
+        MOST_SHOWN_RADIO_BUTTONS - 1,
+        MOST_SHOWN_RADIO_BUTTONS,
+        MOST_SHOWN_RADIO_BUTTONS + 1,
+    ] {
+        for flags in [0, CHECK_BOXES_FLAG, HAS_LIST_FLAG] {
+            let mut sized = random_compute_size_case(dice);
+            sized.script.steps.clear();
+            sized.script.flags = flags;
+            sized.script.arena_avail = ARENA_BYTES as u16;
+            cases.push(MakeControlsCase { sized, more_items });
+        }
+    }
+    cases
+}
+
+#[test]
+fn popup_make_controls_matches_the_original() {
+    let mut dice = Dice(0x35aa);
+    let mut cases: Vec<MakeControlsCase> = (0..4000)
+        .map(|_| random_make_controls_case(&mut dice))
+        .collect();
+    cases.extend(popups_of_many_items(&mut dice));
+    cases.retain(|case| case.sized().3);
+    let oracle_input: Vec<u8> = cases
+        .iter()
+        .flat_map(MakeControlsCase::oracle_input)
+        .collect();
+    let ported_results: Vec<u8> = cases
+        .iter()
+        .flat_map(MakeControlsCase::ported_answer)
+        .collect();
+    assert_matches_original("Popup_make_controls", &oracle_input, &ported_results);
 }

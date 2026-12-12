@@ -1,9 +1,11 @@
 //! What a popup keeps: a box over the game that shows text and takes an answer.
 
 use crate::arithmetic::{max_int_1050_836b, min_ptr_1050_979f};
-use crate::control::{ctl_get_text, Control, RadioSet};
+use crate::control::{ctl_get_text, Button, CheckBox, EditBox, ListBox, RadioSet, Region};
+use crate::control_chain::{Controls, MadeControl, MadeControls};
 use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::Handler;
+use crate::far_pointer::FarPointer;
 use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::WindowSystem;
@@ -24,10 +26,16 @@ pub struct Popup {
     pub buttons: [ButtonSlot; BUTTON_SLOTS],
     /// Which of the buttons besides its own was pressed, counted from 1.
     pub extra_button_chosen: i16,
-    /// The buttons that choose one of the popup's items, where it has them.
-    pub radios: Option<RadioSet>,
+    /// The controls the popup's items are shown with, once it is shown: a list box, a
+    /// check box for each, or buttons of which one is picked.
+    pub list_box: Option<MadeControl<ListBox>>,
+    pub check_boxes: Option<MadeControls<CheckBox>>,
+    pub radios: Option<MadeControl<RadioSet>>,
     /// The boxes the popup's text is typed into, once it is shown.
-    pub edit_boxes: Vec<Control>,
+    pub edit_boxes: Option<MadeControls<EditBox>>,
+    /// The push buttons the popup is answered with, once it is shown: its own, then the
+    /// others it was given.
+    pub button_controls: Option<MadeControls<Button>>,
     pub columns: i16,
     pub flags: i16,
     pub list_width: i16,
@@ -76,8 +84,9 @@ pub struct Popup {
     pub poured_lines: PouredLines,
     /// How wide the widest box for typing in is, with its label.
     pub edit_width: i16,
-    /// The font the popup writes with.
+    /// The font the popup writes with, and where the original keeps it.
     pub font: Font,
+    pub font_at: FarPointer,
     /// How tall each item of the popup's list is.
     pub row_height: i16,
     /// Where in the popup's block its title is, as the places below are.
@@ -130,7 +139,7 @@ pub struct Popup {
     /// Where the popup keeps parts of its window, such as what lies under the highlight.
     pub saved: Port,
     /// The regions that take clicks on the popup's pictures, in the pictures' order.
-    pub regions: Vec<Control>,
+    pub regions: Option<MadeControls<Region>>,
     /// The block the popup keeps its texts and lists in.
     pub arena: Heap,
     pub extra_button_labels: [Option<usize>; EXTRA_BUTTON_LIMIT],
@@ -225,8 +234,14 @@ pub fn popup_item_y_size(system: &mut impl WindowSystem, popup: &Popup, font: &F
 
 /// The original's `Popup_set_font`: makes a popup write with a font, and sizes the items of
 /// its list for it.
-pub fn popup_set_font(system: &mut impl WindowSystem, popup: &mut Popup, font: Font) {
+pub fn popup_set_font(
+    system: &mut impl WindowSystem,
+    popup: &mut Popup,
+    font_at: FarPointer,
+    font: Font,
+) {
     popup.font = font;
+    popup.font_at = font_at;
     popup.row_height = popup_item_y_size(system, popup, &font);
 }
 
@@ -252,26 +267,32 @@ pub fn popup_button_x_size(
 /// Panics for a box the popup does not have, where the original reads past its boxes.
 pub fn popup_get_edit_text(
     system: &mut impl WindowSystem,
+    controls: &Controls,
     popup: &Popup,
     edit_box: i16,
     text: &mut [u8],
 ) {
-    let control = usize::try_from(edit_box)
-        .ok()
-        .and_then(|place| popup.edit_boxes.get(place))
+    const ROUTINE: &str = "popup_get_edit_text";
+
+    let boxes = popup.edit_boxes.as_ref();
+    let address = boxes
+        .and_then(|boxes| boxes.address_at(edit_box))
         .unwrap_or_else(|| {
-            panic!(
-                "popup_get_edit_text asks for box {edit_box} of the {} the popup has",
-                popup.edit_boxes.len()
-            )
+            let count = boxes.map_or(0, |boxes| boxes.parts.len());
+            panic!("{ROUTINE} asks for box {edit_box} of the {count} the popup has")
         });
-    ctl_get_text(system, control, text);
+    ctl_get_text(system, controls.at(address, ROUTINE), text);
 }
 
 /// The original's `popup_get_first_edit_text`: copies the text typed into the popup's first
 /// box into `text`, ended by a zero byte.
-pub fn popup_get_first_edit_text(system: &mut impl WindowSystem, popup: &Popup, text: &mut [u8]) {
-    popup_get_edit_text(system, popup, FIRST_EDIT_BOX, text);
+pub fn popup_get_first_edit_text(
+    system: &mut impl WindowSystem,
+    controls: &Controls,
+    popup: &Popup,
+    text: &mut [u8],
+) {
+    popup_get_edit_text(system, controls, popup, FIRST_EDIT_BOX, text);
 }
 
 /// The original's `Popup_set_columns`: sets how many columns a popup's list has.

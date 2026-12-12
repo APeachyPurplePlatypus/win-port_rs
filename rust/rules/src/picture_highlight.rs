@@ -2,6 +2,7 @@
 //! with the keys.
 
 use crate::control::Control;
+use crate::control_chain::Controls;
 use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::{Drawing, WindowSystem};
@@ -51,17 +52,15 @@ fn has_link(arena: &Heap, link: usize, reader: &str) -> bool {
 }
 
 /// The region of the picture at `position`, counted from 1.
-fn region_at(popup: &Popup, position: i16, routine: &str) -> Control {
-    usize::try_from(position.wrapping_sub(1))
-        .ok()
-        .and_then(|index| popup.regions.get(index))
-        .copied()
+fn region_at(controls: &Controls, popup: &Popup, position: i16, routine: &str) -> Control {
+    let regions = popup.regions.as_ref();
+    let address = regions
+        .and_then(|regions| regions.address_at(position.wrapping_sub(1)))
         .unwrap_or_else(|| {
-            panic!(
-                "{routine} shows the region of picture {position} of {}",
-                popup.regions.len()
-            )
-        })
+            let count = regions.map_or(0, |regions| regions.parts.len());
+            panic!("{routine} shows the region of picture {position} of {count}")
+        });
+    *controls.at(address, routine)
 }
 
 /// The area a picture's highlight covers: the picture's area and the outline around it.
@@ -72,26 +71,38 @@ fn highlighted_area(popup: &Popup, picture: usize, routine: &str) -> Rect {
 /// Shows again the region of the picture the popup's answer counts, and those of the
 /// pictures before and after the current one where there are such pictures.
 fn show_regions_around(
+    controls: &Controls,
     popup: &Popup,
     system: &mut impl WindowSystem,
     picture: usize,
     routine: &str,
 ) {
     let position = popup.result;
-    msshow_control_1050_8459(system, &region_at(popup, position, routine));
+    msshow_control_1050_8459(system, &region_at(controls, popup, position, routine));
     let has_previous = has_link(&popup.arena, picture + PICTURE_PREVIOUS, routine);
     if position > 1 && has_previous {
-        msshow_control_1050_8459(system, &region_at(popup, position.wrapping_sub(1), routine));
+        msshow_control_1050_8459(
+            system,
+            &region_at(controls, popup, position.wrapping_sub(1), routine),
+        );
     }
     if has_link(&popup.arena, picture + PICTURE_NEXT, routine) {
-        msshow_control_1050_8459(system, &region_at(popup, position.wrapping_add(1), routine));
+        msshow_control_1050_8459(
+            system,
+            &region_at(controls, popup, position.wrapping_add(1), routine),
+        );
     }
 }
 
 /// The original's `DrawSpriteSquare`: puts the highlight on the current picture, keeping
 /// first what the window shows under it so that it can be taken off, then shows again the
 /// regions around it.
-pub fn draw_sprite_square(game: &Game, popup: &Popup, system: &mut (impl Drawing + WindowSystem)) {
+pub fn draw_sprite_square(
+    game: &Game,
+    controls: &Controls,
+    popup: &Popup,
+    system: &mut (impl Drawing + WindowSystem),
+) {
     const ROUTINE: &str = "DrawSpriteSquare";
 
     let picture = current_picture(popup, ROUTINE);
@@ -107,12 +118,16 @@ pub fn draw_sprite_square(game: &Game, popup: &Popup, system: &mut (impl Drawing
         &popup.window.port,
         &picture_area(&popup.arena, picture, ROUTINE),
     );
-    show_regions_around(popup, system, picture, ROUTINE);
+    show_regions_around(controls, popup, system, picture, ROUTINE);
 }
 
 /// The original's `RedrawSpriteSquare`: takes the highlight off the current picture by
 /// copying back what was kept from under it, then shows again the regions around it.
-pub fn redraw_sprite_square(popup: &Popup, system: &mut (impl Drawing + WindowSystem)) {
+pub fn redraw_sprite_square(
+    controls: &Controls,
+    popup: &Popup,
+    system: &mut (impl Drawing + WindowSystem),
+) {
     const ROUTINE: &str = "RedrawSpriteSquare";
 
     let picture = current_picture(popup, ROUTINE);
@@ -123,7 +138,7 @@ pub fn redraw_sprite_square(popup: &Popup, system: &mut (impl Drawing + WindowSy
         &moved_to_origin(&highlighted),
         &highlighted,
     );
-    show_regions_around(popup, system, picture, ROUTINE);
+    show_regions_around(controls, popup, system, picture, ROUTINE);
 }
 
 /// Whether the keys move the highlight: only between two pictures or more, and only on a
@@ -159,15 +174,16 @@ fn picture_after(popup: &Popup, picture: usize, first: usize, routine: &str) -> 
 /// window as it is then.
 fn move_highlight(
     game: &Game,
+    controls: &Controls,
     popup: &mut Popup,
     system: &mut (impl Drawing + WindowSystem),
     choose: impl Fn(&Popup, usize) -> usize,
     routine: &str,
 ) {
-    redraw_sprite_square(popup, system);
+    redraw_sprite_square(controls, popup, system);
     let picture = choose(popup, current_picture(popup, routine));
     choose_picture(popup, picture, routine);
-    draw_sprite_square(game, popup, system);
+    draw_sprite_square(game, controls, popup, system);
     copy_all_to_screen_1050_843b(system, &popup.window.port, &popup.window.screen);
 }
 
@@ -176,6 +192,7 @@ fn move_highlight(
 /// the first going forward.
 pub fn key_click(
     game: &mut Game,
+    controls: &Controls,
     popup: &mut Popup,
     system: &mut (impl Drawing + WindowSystem),
     key: i16,
@@ -192,12 +209,12 @@ pub fn key_click(
     }
     if BACK_KEYS.contains(&key) {
         let choose = |popup: &Popup, current| picture_before(popup, current, ROUTINE);
-        move_highlight(game, popup, system, choose, ROUTINE);
+        move_highlight(game, controls, popup, system, choose, ROUTINE);
     } else if FORWARD_KEYS.contains(&key) {
         let first = popup
             .first_picture
             .expect("the keys move only where there is a first");
         let choose = |popup: &Popup, current| picture_after(popup, current, first, ROUTINE);
-        move_highlight(game, popup, system, choose, ROUTINE);
+        move_highlight(game, controls, popup, system, choose, ROUTINE);
     }
 }
