@@ -11,11 +11,11 @@ routine depends on another when the other's name appears in its body: a call, or
 taken. That reading is slightly generous (a local variable that shares a routine's name counts),
 which is the safe direction for ordering work.
 
-A routine is "ported" when rust/rules has a public function of the same name (in snake case,
-so `ColonistIcon` is `colonist_icon`), and "ready" when
+A routine is "ported" when rust/rules or rust/host has a public function of the same name (in
+snake case, so `ColonistIcon` is `colonist_icon`), and "ready" when
 it is not ported, belongs to the game layer, and every game routine it depends on is ported.
-Routines it needs from the gfx and platform layers are listed beside it as its host calls: those
-are what the Rust host layer has to offer before the routine can run.
+Routines it needs from the gfx and platform layers that are not ported yet are listed beside it
+as its host calls: those are what the Rust host layer has to offer before the routine can run.
 """
 import json
 import re
@@ -24,7 +24,7 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 ORIGINAL_SOURCE = REPOSITORY_ROOT / "src"
-RUST_RULES_SOURCE = REPOSITORY_ROOT / "rust" / "rules" / "src"
+RUST_SOURCES = (REPOSITORY_ROOT / "rust" / "rules" / "src", REPOSITORY_ROOT / "rust" / "host" / "src")
 CALL_GRAPH_FILE = Path(__file__).resolve().parent / "call-graph.json"
 
 LAYERS = ("game", "gfx", "platform")
@@ -115,10 +115,11 @@ def rust_name_of(original_name):
 
 
 def find_ported_routines(call_graph):
-    """Original routine names that rust/rules implements as public functions."""
+    """Original routine names that rust/rules or rust/host implements as public functions."""
     rust_function_names = set()
-    for rust_file in sorted(RUST_RULES_SOURCE.rglob("*.rs")):
-        rust_function_names.update(RUST_PUBLIC_FUNCTION.findall(rust_file.read_text()))
+    for rust_source in RUST_SOURCES:
+        for rust_file in sorted(rust_source.rglob("*.rs")):
+            rust_function_names.update(RUST_PUBLIC_FUNCTION.findall(rust_file.read_text()))
     return {name for name in call_graph if rust_name_of(name) in rust_function_names}
 
 
@@ -131,7 +132,9 @@ def find_ready_routines(call_graph, ported_routines):
         rules_dependencies = [name for name in routine["depends_on"] if call_graph[name]["layer"] == RULES_LAYER]
         if all(name in ported_routines for name in rules_dependencies):
             ready_routines[routine_name] = [
-                name for name in routine["depends_on"] if call_graph[name]["layer"] != RULES_LAYER
+                name
+                for name in routine["depends_on"]
+                if call_graph[name]["layer"] != RULES_LAYER and name not in ported_routines
             ]
     return ready_routines
 
@@ -161,7 +164,8 @@ def summary_command():
     ready_routines = find_ready_routines(call_graph, ported_routines)
     for layer in LAYERS:
         layer_routines = [name for name, routine in call_graph.items() if routine["layer"] == layer]
-        print(f"{layer:9} {len(layer_routines):5} routines")
+        layer_ported = sum(1 for name in layer_routines if name in ported_routines)
+        print(f"{layer:9} {len(layer_routines):5} routines, {layer_ported:5} ported")
     print(f"ported    {len(ported_routines):5}")
     print(f"ready     {len(ready_routines):5}  (game routines with nothing unported beneath them)")
     without_host_calls = sum(1 for host_calls in ready_routines.values() if not host_calls)
