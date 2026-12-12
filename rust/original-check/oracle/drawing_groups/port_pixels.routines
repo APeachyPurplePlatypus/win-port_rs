@@ -32,3 +32,10 @@ MSHUnlock
 MSDisposeHandle
 report_error_1070_dc82
 error_code_set
+round_up_4
+set_wing_orientation
+MSInitGraf
+dispose_wing_surface
+GRPort_InitStruct
+GRPort_Init
+GRPort_Init_wh

@@ -7,7 +7,9 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_ref::WindowRef;
 
-use crate::memory::Memory;
+use crate::memory::{
+    msallocate_handle, msdispose_handle, mshlock, mshunlock, report_error_1070_dc82, Memory,
+};
 
 /// The record of a port's surface: the bitmap its pixels are in, and how that lies in
 /// memory.
@@ -29,15 +31,37 @@ pub struct GrafRec {
 const FIRST_RECORD_PLACE: u32 = 0x9000_0000;
 const RECORD_PLACE_STEP: u32 = 0x1_0000;
 
+/// The bytes `MSInitGraf` asks for to keep a surface's record in.
+const RECORD_BYTES: u32 = 0x12;
+/// The orientations the game can ask its surfaces to have, as `set_wing_orientation` is
+/// given them; any other follows what WinG recommends.
+const ORIENTATION_TOP_DOWN: i16 = 1;
+const ORIENTATION_BOTTOM_UP: i16 = -1;
+/// The bitmap a device context holds when it is made, which selecting another gives back.
+pub const DEVICE_CONTEXT_BITMAP: u16 = 0x77;
+
 /// What the system keeps for the drawing library: its memory, its bitmaps, and the records
 /// of the ports' surfaces.
 #[derive(Debug, Default)]
 pub struct DrawingSystem {
     pub memory: Memory,
-    /// The pixels of each bitmap, by the bitmap's handle.
+    /// The pixels of each bitmap, by the bitmap's handle; none for one deleted.
     bitmaps: Vec<FarPointer>,
     /// The surface records, by the 32 bits of the far pointer a port keeps to each.
     records: HashMap<u32, GrafRec>,
+    /// How many device contexts the system has made.
+    device_contexts_made: u16,
+    /// How many surface records were kept outside the memory the library manages.
+    records_kept_apart: u32,
+    /// Whether WinG recommends bitmaps whose last row is first in memory; the port's own
+    /// system recommends the other way, as the original expected.
+    pub recommends_bottom_up: bool,
+    /// The orientation the game asks its surfaces to have: the original's
+    /// `g_wing_orientation`.
+    pub wing_orientation: i16,
+    /// Whether the warning that WinG recommends bottom-up surfaces was given: the original's
+    /// `g_wing_warned`.
+    pub wing_warned: i16,
     /// The colour text and lines are drawn in.
     pub line_colour: u8,
     /// The number of the drawing library's last error.
@@ -62,12 +86,39 @@ impl DrawingSystem {
             .unwrap_or(FarPointer::NONE)
     }
 
+    /// Lets go of a bitmap and its pixels.
+    fn delete_bitmap(&mut self, bitmap: u16) {
+        let pixels = self.bitmap_pixels(bitmap);
+        if pixels == FarPointer::NONE {
+            return;
+        }
+        self.memory.free(pixels, "DeleteObject");
+        self.bitmaps[usize::from(bitmap) - 1] = FarPointer::NONE;
+    }
+
+    /// Makes a device context and gives its handle, which is never nought.
+    fn create_device_context(&mut self) -> u16 {
+        self.device_contexts_made += 1;
+        self.device_contexts_made
+    }
+
+    /// Keeps a surface record in the memory at `place`, and gives the far pointer a port
+    /// keeps to it.
+    fn keep_record_at(&mut self, place: FarPointer, record: GrafRec) -> WindowRef {
+        self.records.insert(place.0, record);
+        WindowRef(place.0)
+    }
+
     /// Keeps a surface record and gives the far pointer a port keeps to it.
     pub fn keep_record(&mut self, record: GrafRec) -> WindowRef {
-        let place = FIRST_RECORD_PLACE + RECORD_PLACE_STEP * self.records.len() as u32;
-        let surface = WindowRef(place);
-        self.records.insert(place, record);
-        surface
+        let place = FIRST_RECORD_PLACE + RECORD_PLACE_STEP * self.records_kept_apart;
+        self.records_kept_apart += 1;
+        self.keep_record_at(FarPointer(place), record)
+    }
+
+    /// How many surfaces the system keeps records of.
+    pub fn surface_count(&self) -> usize {
+        self.records.len()
     }
 
     pub fn record(&self, surface: WindowRef, routine: &str) -> &GrafRec {
@@ -111,4 +162,72 @@ pub fn intersect_rect(first: &Rect, second: &Rect) -> Rect {
     } else {
         overlap
     }
+}
+
+/// The original's `round_up_4`: a number rounded up to a multiple of four.
+pub fn round_up_4(number: i16) -> i16 {
+    number.wrapping_add(3) / 4 * 4
+}
+
+/// The original's `set_wing_orientation`: the orientation the game's surfaces are made with
+/// from now on: 1 top-down, -1 bottom-up, any other as WinG recommends.
+pub fn set_wing_orientation(system: &mut DrawingSystem, orientation: i16) {
+    system.wing_orientation = orientation;
+}
+
+/// The original's `MSInitGraf`: makes a surface of an area's size, its rows padded to a
+/// multiple of four bytes, and keeps its record in memory of its own. An area without
+/// width or height has no surface.
+pub fn msinit_graf(system: &mut DrawingSystem, area: &Rect) -> WindowRef {
+    let width = area.right.wrapping_sub(area.left);
+    let height = area.bottom.wrapping_sub(area.top);
+    if width <= 0 || height <= 0 {
+        return WindowRef::NONE;
+    }
+    let device_context = system.create_device_context();
+    let stride = round_up_4(width);
+    if system.recommends_bottom_up {
+        if system.wing_warned == 0 {
+            report_error_1070_dc82();
+        }
+        system.wing_warned = 1;
+    }
+    let is_top_down = match system.wing_orientation {
+        ORIENTATION_TOP_DOWN => true,
+        ORIENTATION_BOTTOM_UP => false,
+        _ => !system.recommends_bottom_up,
+    };
+    let row_bytes = usize::try_from(stride)
+        .unwrap_or_else(|_| panic!("`MSInitGraf` makes a surface {width} pixels wide"));
+    let bitmap = system.create_bitmap(row_bytes * height as usize);
+    let handle = msallocate_handle(&mut system.memory, RECORD_BYTES);
+    let place = mshlock(&system.memory, handle);
+    let record = GrafRec {
+        handle,
+        device_context,
+        selected_object: 0,
+        bitmap,
+        previous_object: DEVICE_CONTEXT_BITMAP,
+        top_down: i16::from(is_top_down),
+        width,
+        height,
+        stride,
+    };
+    system.keep_record_at(place, record)
+}
+
+/// The original's `dispose_wing_surface`: lets go of a surface: its bitmap, its device
+/// context and the memory its record is kept in. Gives no surface, for the port to keep.
+pub fn dispose_wing_surface(system: &mut DrawingSystem, surface: WindowRef) -> WindowRef {
+    if surface == WindowRef::NONE {
+        return WindowRef::NONE;
+    }
+    let record = *system.record(surface, "dispose_wing_surface");
+    if record.device_context != 0 {
+        system.delete_bitmap(record.bitmap);
+    }
+    mshunlock(record.handle);
+    msdispose_handle(&mut system.memory, record.handle);
+    system.records.remove(&surface.0);
+    WindowRef::NONE
 }
