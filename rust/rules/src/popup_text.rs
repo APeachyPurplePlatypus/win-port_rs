@@ -156,6 +156,223 @@ pub fn popup_start(
     POPUP_STARTED
 }
 
+/// The original's `text_dialog_plain_1008_db4e`: starts a popup afresh from the description in the text of the given
+/// name, in a window of its own, with the item given chosen and the flags given. Gives what
+/// [`popup_start`] gives.
+#[allow(clippy::too_many_arguments)]
+pub fn text_dialog_plain_1008_db4e(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    kind: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let text = PopupText {
+        name,
+        chosen,
+        typed: None,
+    };
+    popup_start(
+        game,
+        host,
+        controls,
+        popup,
+        text,
+        PopupPlace::default(),
+        kind,
+        fonts,
+    )
+}
+
+/// The original's `text_dialog_plain_1010_ef3c`: starts a popup afresh from the description in the text of the given
+/// name, in a window of its own, with the item given chosen and the flags given. Gives what
+/// [`popup_start`] gives.
+#[allow(clippy::too_many_arguments)]
+pub fn text_dialog_plain_1010_ef3c(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    kind: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let text = PopupText {
+        name,
+        chosen,
+        typed: None,
+    };
+    popup_start(
+        game,
+        host,
+        controls,
+        popup,
+        text,
+        PopupPlace::default(),
+        kind,
+        fonts,
+    )
+}
+
+/// The original's `text_dialog_plain_1018_b4bd`: starts a popup afresh from the description in the text of the given
+/// name, in a window of its own, with the item given chosen and the flags given. Gives what
+/// [`popup_start`] gives.
+#[allow(clippy::too_many_arguments)]
+pub fn text_dialog_plain_1018_b4bd(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    kind: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let text = PopupText {
+        name,
+        chosen,
+        typed: None,
+    };
+    popup_start(
+        game,
+        host,
+        controls,
+        popup,
+        text,
+        PopupPlace::default(),
+        kind,
+        fonts,
+    )
+}
+
+/// The original's `text_dialog_plain_1020_ad27`: starts a popup afresh from the description in the text of the given
+/// name, in a window of its own, with the item given chosen and the flags given. Gives what
+/// [`popup_start`] gives.
+#[allow(clippy::too_many_arguments)]
+pub fn text_dialog_plain_1020_ad27(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    kind: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let text = PopupText {
+        name,
+        chosen,
+        typed: None,
+    };
+    popup_start(
+        game,
+        host,
+        controls,
+        popup,
+        text,
+        PopupPlace::default(),
+        kind,
+        fonts,
+    )
+}
+
+/// The original's `text_dialog_plain_1028_e509`: starts a popup afresh from the description in the text of the given
+/// name, in a window of its own, with the item given chosen and the flags given. Gives what
+/// [`popup_start`] gives.
+#[allow(clippy::too_many_arguments)]
+pub fn text_dialog_plain_1028_e509(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    kind: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let text = PopupText {
+        name,
+        chosen,
+        typed: None,
+    };
+    popup_start(
+        game,
+        host,
+        controls,
+        popup,
+        text,
+        PopupPlace::default(),
+        kind,
+        fonts,
+    )
+}
+
+/// The original's `text_dialog_plain_1030_ef1a`: starts a popup afresh from the description in the text of the given
+/// name, in a window of its own, with the item given chosen and the flags given. Gives what
+/// [`popup_start`] gives.
+#[allow(clippy::too_many_arguments)]
+pub fn text_dialog_plain_1030_ef1a(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    kind: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let text = PopupText {
+        name,
+        chosen,
+        typed: None,
+    };
+    popup_start(
+        game,
+        host,
+        controls,
+        popup,
+        text,
+        PopupPlace::default(),
+        kind,
+        fonts,
+    )
+}
+
+/// The original's `text_dialog_plain_1048_e7f3`: starts a popup afresh from the description in the text of the given
+/// name, in a window of its own, with the item given chosen and the flags given. Gives what
+/// [`popup_start`] gives.
+#[allow(clippy::too_many_arguments)]
+pub fn text_dialog_plain_1048_e7f3(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    kind: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let text = PopupText {
+        name,
+        chosen,
+        typed: None,
+    };
+    popup_start(
+        game,
+        host,
+        controls,
+        popup,
+        text,
+        PopupPlace::default(),
+        kind,
+        fonts,
+    )
+}
+
 /// Does what a directive says. One the original does not know ends the description.
 fn follow_directive(
     game: &Game,

@@ -203,15 +203,22 @@ use colonization_rules::popup_lists::{
     ITEM_FLAGS, ITEM_ID, ITEM_NEXT, ITEM_TEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA,
     PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS,
 };
-use colonization_rules::popup_making::{popup_ctor, popup_init, PopupPlace};
+use colonization_rules::popup_making::{
+    popup_ctor, popup_init, popup_setup_plain_1008_ce18, popup_setup_plain_1048_e387, PopupPlace,
+};
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::popup_running::{
-    popup_exec, popup_run_thunk_1008_cd83, popup_run_thunk_1010_e4b1, popup_run_thunk_1018_b44f,
-    popup_run_thunk_1020_a903, popup_run_thunk_1028_e46b, popup_run_thunk_1030_ebe7,
-    popup_run_thunk_1048_de13, DRAWN_ONLY_FLAG,
+    popup_exec, popup_run_default, popup_run_thunk_1008_cd83, popup_run_thunk_1010_e4b1,
+    popup_run_thunk_1018_b44f, popup_run_thunk_1020_a903, popup_run_thunk_1028_e46b,
+    popup_run_thunk_1030_ebe7, popup_run_thunk_1048_de13, DRAWN_ONLY_FLAG,
 };
 use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT, SIZED};
-use colonization_rules::popup_text::{popup_start, PopupFonts, PopupText, SMALL_POPUP_FONT};
+use colonization_rules::popup_text::{
+    popup_start, text_dialog_plain_1008_db4e, text_dialog_plain_1010_ef3c,
+    text_dialog_plain_1018_b4bd, text_dialog_plain_1020_ad27, text_dialog_plain_1028_e509,
+    text_dialog_plain_1030_ef1a, text_dialog_plain_1048_e7f3, PopupFonts, PopupText,
+    SMALL_POPUP_FONT,
+};
 use colonization_rules::popup_window::{
     popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
 };
@@ -27643,6 +27650,18 @@ impl InitCase {
         bytes
     }
 
+    fn plainly_started_answer(&self, setup: PlainPopupSetup) -> Vec<u8> {
+        let (mut game, mut system, mut controls, mut popup) = self.given();
+        popup.result = self.answer_before;
+        setup(&mut game, &mut system, &mut controls, &mut popup, self.font);
+        let mut bytes = self.started_popup_bytes(&game, &popup, None);
+        if self.shown {
+            bytes.extend(popup_arena_bytes(&popup.arena));
+        }
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+
     fn destroyed_answer(&self) -> Vec<u8> {
         let (mut game, mut system, mut controls, mut popup) = self.given();
         game.main_window.disabled = 1;
@@ -27732,6 +27751,32 @@ fn popup_init_matches_the_original() {
     assert_matches_original("Popup_init", &oracle_input, &ported_results);
 }
 
+type PlainPopupSetup = fn(&mut Game, &mut NotingSystem, &mut Controls, &mut Popup, Font);
+
+#[test]
+fn popup_setups_plain_match_the_original() {
+    let setups: [(&str, PlainPopupSetup); 2] = [
+        ("popup_setup_plain_1008_ce18", popup_setup_plain_1008_ce18),
+        ("popup_setup_plain_1048_e387", popup_setup_plain_1048_e387),
+    ];
+    let mut dice = Dice(0x5e7d);
+    for (routine, setup) in setups {
+        let cases: Vec<InitCase> = (0..600)
+            .map(|_| InitCase {
+                place: PopupPlace::default(),
+                kind: 0,
+                ..random_init_case(&mut dice)
+            })
+            .collect();
+        let oracle_input: Vec<u8> = cases.iter().flat_map(InitCase::oracle_input).collect();
+        let ported_results: Vec<u8> = cases
+            .iter()
+            .flat_map(|case| case.plainly_started_answer(setup))
+            .collect();
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
+}
+
 #[test]
 fn popup_dtor_matches_the_original() {
     let mut dice = Dice(0xd7a5);
@@ -27772,7 +27817,13 @@ struct StartCase {
     place: PopupPlace,
     kind: i16,
     fonts: PopupFonts,
+    /// The routine that starts it with no text to type and in a window of its own, where
+    /// it is not `Popup_start` itself.
+    plain_start: Option<PlainPopupStart>,
 }
+
+type PlainPopupStart =
+    fn(&mut Game, &mut NotingSystem, &mut Controls, &mut Popup, &[u8], i16, i16, PopupFonts) -> i16;
 
 impl StartCase {
     fn oracle_input(&self) -> Vec<u8> {
@@ -27831,16 +27882,29 @@ impl StartCase {
             chosen: self.chosen,
             typed,
         };
-        let started = popup_start(
-            &mut game,
-            &mut system,
-            &mut Controls::default(),
-            &mut popup,
-            text,
-            self.place,
-            self.kind,
-            self.fonts,
-        );
+        let mut controls = Controls::default();
+        let started = match self.plain_start {
+            Some(start) => start(
+                &mut game,
+                &mut system,
+                &mut controls,
+                &mut popup,
+                text.name,
+                text.chosen,
+                self.kind,
+                self.fonts,
+            ),
+            None => popup_start(
+                &mut game,
+                &mut system,
+                &mut controls,
+                &mut popup,
+                text,
+                self.place,
+                self.kind,
+                self.fonts,
+            ),
+        };
         let mut bytes = started.to_le_bytes().to_vec();
         bytes.extend(scripted_popup_answer(&popup));
         bytes.extend(numbers_bytes(&[
@@ -27935,6 +27999,7 @@ fn random_start_case(dice: &mut Dice) -> StartCase {
         },
         kind: dice.pick(&GIVEN_KINDS),
         fonts: dice.pick(&START_FONTS),
+        plain_start: None,
     }
 }
 
@@ -27955,6 +28020,33 @@ fn popup_start_matches_the_original() {
     let oracle_input: Vec<u8> = cases.iter().flat_map(StartCase::oracle_input).collect();
     let ported_results: Vec<u8> = cases.iter().flat_map(StartCase::ported_answer).collect();
     assert_matches_original("Popup_start", &oracle_input, &ported_results);
+}
+
+#[test]
+fn text_dialogs_plain_match_the_original() {
+    let starts: [(&str, PlainPopupStart); 7] = [
+        ("text_dialog_plain_1008_db4e", text_dialog_plain_1008_db4e),
+        ("text_dialog_plain_1010_ef3c", text_dialog_plain_1010_ef3c),
+        ("text_dialog_plain_1018_b4bd", text_dialog_plain_1018_b4bd),
+        ("text_dialog_plain_1020_ad27", text_dialog_plain_1020_ad27),
+        ("text_dialog_plain_1028_e509", text_dialog_plain_1028_e509),
+        ("text_dialog_plain_1030_ef1a", text_dialog_plain_1030_ef1a),
+        ("text_dialog_plain_1048_e7f3", text_dialog_plain_1048_e7f3),
+    ];
+    let mut dice = Dice(0x7d1a);
+    for (routine, start) in starts {
+        let cases: Vec<StartCase> = (0..300)
+            .map(|_| StartCase {
+                typed: NO_TYPED_TEXT,
+                place: PopupPlace::default(),
+                plain_start: Some(start),
+                ..random_start_case(&mut dice)
+            })
+            .collect();
+        let oracle_input: Vec<u8> = cases.iter().flat_map(StartCase::oracle_input).collect();
+        let ported_results: Vec<u8> = cases.iter().flat_map(StartCase::ported_answer).collect();
+        assert_matches_original(routine, &oracle_input, &ported_results);
+    }
 }
 
 /// A case of `Popup_draw` or `port_update`: a popup given all it holds, drawn once or twice,
@@ -28402,7 +28494,7 @@ fn popup_exec_matches_the_original() {
 
 #[test]
 fn popup_run_thunks_match_the_original() {
-    let thunks: [(&str, PopupRunThunk); 7] = [
+    let thunks: [(&str, PopupRunThunk); 8] = [
         ("popup_run_thunk_1008_cd83", popup_run_thunk_1008_cd83),
         ("popup_run_thunk_1010_e4b1", popup_run_thunk_1010_e4b1),
         ("popup_run_thunk_1018_b44f", popup_run_thunk_1018_b44f),
@@ -28410,6 +28502,7 @@ fn popup_run_thunks_match_the_original() {
         ("popup_run_thunk_1028_e46b", popup_run_thunk_1028_e46b),
         ("popup_run_thunk_1030_ebe7", popup_run_thunk_1030_ebe7),
         ("popup_run_thunk_1048_de13", popup_run_thunk_1048_de13),
+        ("popup_run_default", popup_run_default),
     ];
     let mut dice = Dice(0x7a1c);
     for (routine, thunk) in thunks {

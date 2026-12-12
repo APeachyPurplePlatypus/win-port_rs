@@ -20,6 +20,8 @@ use crate::window_ref::WindowRef;
 const SAVED_PORT_SIZE: i16 = 0x28;
 /// How wide a popup is when it is not given an area to be shown in.
 const WIDTH_WITHOUT_AN_AREA: i16 = 0x1b8;
+/// The flags of a popup started with none: shown in a window of its own, as a plain popup.
+const NO_FLAGS: i16 = 0;
 
 /// The original's `Popup_ctor`: a popup with no pictures and an empty port, cleared, given
 /// a block of `size` bytes for its texts and lists, cleared again, and with its port
@@ -82,4 +84,44 @@ pub fn popup_init(
     if place.window.is_some() {
         popup.flags |= LEAVES_WINDOW_FLAG;
     }
+}
+
+/// The original's `popup_setup_plain_1008_ce18`: starts a popup afresh in a window of its own, placed where it is
+/// shown, with no flags.
+pub fn popup_setup_plain_1008_ce18(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    popup_font: Font,
+) {
+    popup_init(
+        game,
+        host,
+        controls,
+        popup,
+        PopupPlace::default(),
+        NO_FLAGS,
+        popup_font,
+    );
+}
+
+/// The original's `popup_setup_plain_1048_e387`: starts a popup afresh in a window of its own, placed where it is
+/// shown, with no flags.
+pub fn popup_setup_plain_1048_e387(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    popup_font: Font,
+) {
+    popup_init(
+        game,
+        host,
+        controls,
+        popup,
+        PopupPlace::default(),
+        NO_FLAGS,
+        popup_font,
+    );
 }

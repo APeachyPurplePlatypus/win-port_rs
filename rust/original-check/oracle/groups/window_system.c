@@ -13804,6 +13804,15 @@ POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1028_e46b)
 POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1030_ebe7)
 POPUP_RUN_THUNK_RUNNER(popup_run_thunk_1048_de13)
 
+/* popup_run_default, which the header declares with its popup's type
+ * case and answer: as for Popup_exec, with no text given. */
+static int run_popup_run_default(Popup *popup, char *unused_text)
+{
+    (void)unused_text;
+    return popup_run_default(popup);
+}
+static void run_popup_run_default_cases(void) { run_exec_cases(run_popup_run_default); }
+
 /* MainWin_ResetWindows
  * The main window object handed over is main_window_to_reset, its windows where the 1995
  * program's class places them, which the oracle's 32-bit build keeps. The map, the panel
@@ -14626,6 +14635,28 @@ static void destroy_started_popup(const struct popup_init_case *starting, GameWi
 static void run_Popup_init_cases(void) { run_started_popup_cases(start_popup); }
 static void run_Popup_dtor_cases(void) { run_started_popup_cases(destroy_started_popup); }
 
+/* popup_setup_plain_1008_ce18 and popup_setup_plain_1048_e387
+ * case:   as for Popup_init, whose window, area and flags are not used
+ * answer: as for Popup_init, the popup given no window */
+#define POPUP_SETUP_PLAIN_RUNNER(routine)                                                       \
+    extern void routine(void *popup);                                                          \
+    static void start_popup_through_##routine(const struct popup_init_case *starting,          \
+                                              GameWin *window)                                 \
+    {                                                                                          \
+        (void)window;                                                                          \
+        popup.result = starting->answer_before;                                                \
+        routine(&popup);                                                                       \
+        write_started_popup(0);                                                                \
+        if (starting->shown)                                                                   \
+            write_popup_arena();                                                               \
+    }                                                                                          \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        run_started_popup_cases(start_popup_through_##routine);                                \
+    }
+POPUP_SETUP_PLAIN_RUNNER(popup_setup_plain_1008_ce18)
+POPUP_SETUP_PLAIN_RUNNER(popup_setup_plain_1048_e387)
+
 /* Popup_start
  * The texts of START_TEXTS are served by name; the name slots hold "Slot 0" to "Slot 6";
  * digits are classed as the 1995 runtime classes them.
@@ -14697,7 +14728,18 @@ static void fill_the_name_slots(void)
     }
 }
 
-static void run_Popup_start_cases(void)
+/* Starts the popup as the case asks, through the routine being checked. */
+typedef int (*popup_starter)(const struct popup_start_case *starting, char *name, char *typed,
+                             GameWin *window, RECT *area);
+
+static int start_popup_fully(const struct popup_start_case *starting, char *name, char *typed,
+                             GameWin *window, RECT *area)
+{
+    return Popup_start(&popup, 0, name, starting->chosen, typed, window, 0, area,
+                       starting->kind);
+}
+
+static void run_popup_start_cases(popup_starter start)
 {
     struct popup_script script;
     struct popup_start_case starting;
@@ -14734,9 +14776,8 @@ static void run_Popup_start_cases(void)
         area = starting.area;
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
-        started = Popup_start(&popup, 0, name, starting.chosen,
-                              starting.typed >= 0 ? typed : 0, window, 0,
-                              starting.given_area ? &area : 0, starting.kind);
+        started = start(&starting, name, starting.typed >= 0 ? typed : 0, window,
+                        starting.given_area ? &area : 0);
         write_i16(started);
         write_scripted_popup();
         write_i16(popup.win == window);
@@ -14759,6 +14800,34 @@ static void run_Popup_start_cases(void)
     serve_named_texts(0);
     g_popup_font_small = 0;
 }
+
+static void run_Popup_start_cases(void) { run_popup_start_cases(start_popup_fully); }
+
+/* text_dialog_plain_1008_db4e and its six copies
+ * case:   as for Popup_start, whose text to type, window and area are not used
+ * answer: as for Popup_start */
+#define TEXT_DIALOG_PLAIN_RUNNER(routine)                                                       \
+    extern int routine(void *popup, void *dialog_ctx, void *name, int sel, int kind);          \
+    static int start_popup_through_##routine(const struct popup_start_case *starting,          \
+                                             char *name, char *typed, GameWin *window,         \
+                                             RECT *area)                                       \
+    {                                                                                          \
+        (void)typed;                                                                           \
+        (void)window;                                                                          \
+        (void)area;                                                                            \
+        return routine(&popup, 0, name, starting->chosen, starting->kind);                     \
+    }                                                                                          \
+    static void run_##routine##_cases(void)                                                    \
+    {                                                                                          \
+        run_popup_start_cases(start_popup_through_##routine);                                  \
+    }
+TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1008_db4e)
+TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1010_ef3c)
+TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1018_b4bd)
+TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1020_ad27)
+TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1028_e509)
+TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1030_ef1a)
+TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1048_e7f3)
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -15581,6 +15650,15 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_dtor", run_Popup_dtor_cases },
     { "Popup_exec", run_Popup_exec_cases },
     { "Popup_start", run_Popup_start_cases },
+    { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
+    { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
+    { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },
+    { "text_dialog_plain_1010_ef3c", run_text_dialog_plain_1010_ef3c_cases },
+    { "text_dialog_plain_1018_b4bd", run_text_dialog_plain_1018_b4bd_cases },
+    { "text_dialog_plain_1020_ad27", run_text_dialog_plain_1020_ad27_cases },
+    { "text_dialog_plain_1028_e509", run_text_dialog_plain_1028_e509_cases },
+    { "text_dialog_plain_1030_ef1a", run_text_dialog_plain_1030_ef1a_cases },
+    { "text_dialog_plain_1048_e7f3", run_text_dialog_plain_1048_e7f3_cases },
     { "popup_run_thunk_1008_cd83", run_popup_run_thunk_1008_cd83_cases },
     { "popup_run_thunk_1010_e4b1", run_popup_run_thunk_1010_e4b1_cases },
     { "popup_run_thunk_1018_b44f", run_popup_run_thunk_1018_b44f_cases },
@@ -15588,6 +15666,7 @@ const struct oracle_runner window_system_runners[] = {
     { "popup_run_thunk_1028_e46b", run_popup_run_thunk_1028_e46b_cases },
     { "popup_run_thunk_1030_ebe7", run_popup_run_thunk_1030_ebe7_cases },
     { "popup_run_thunk_1048_de13", run_popup_run_thunk_1048_de13_cases },
+    { "popup_run_default", run_popup_run_default_cases },
     { "init_water_sprites", run_init_water_sprites_cases },
     { "init_cloak_sprites", run_init_cloak_sprites_cases },
     { "init_sprites", run_init_sprites_cases },
