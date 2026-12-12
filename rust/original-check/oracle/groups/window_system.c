@@ -16703,6 +16703,29 @@ static int route_picked(void *name, int route, void *typed, int kind)
 
 static void run_route_get_cases(void) { run_popup_ask_cases(route_picked); }
 
+/* choose_cargo
+ * Run as popup_ask's runner runs its routines, the text asked with given as the case's
+ * text. Goods G is named by the search pool's text G % CARGO_NAME_TEXTS, the last of them
+ * the empty text at the pool's count.
+ * answer: popup_ask's answer alone. */
+#define CARGO_GOODS 16
+#define CARGO_NAME_TEXTS 3
+
+static int cargo_chosen(void *name, int number, void *typed, int kind)
+{
+    int goods;
+
+    (void)number;
+    (void)typed;
+    (void)kind;
+    serve_the_search_pool();
+    for (goods = 0; goods < CARGO_GOODS; goods++)
+        g_goods_name_word[goods] = (i16)(goods % CARGO_NAME_TEXTS);
+    return choose_cargo(name);
+}
+
+static void run_choose_cargo_cases(void) { run_popup_ask_cases(cargo_chosen); }
+
 /* get_defense
  * Run as village_anger's runner runs it, the defender given as the case's letters and the
  * attacker as its flags. The village's case goes on with the defence's own case:
@@ -18535,6 +18558,7 @@ const struct oracle_runner window_system_runners[] = {
     { "intervention", run_intervention_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
+    { "choose_cargo", run_choose_cargo_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },
     { "menaced", run_menaced_cases },

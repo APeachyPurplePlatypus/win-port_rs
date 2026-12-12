@@ -18,6 +18,7 @@ use colonization_rules::building::{
     GREATER_BUILDING_OFFSET, LESSER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET,
 };
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
+use colonization_rules::cargo_choosing::choose_cargo;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
@@ -32308,6 +32309,8 @@ enum Asking {
     /// The current colony's strength against an attack is counted over the stack's case and
     /// the strength's, which may run a popup for the colony's square.
     CountingStrength,
+    /// A kind of goods is picked from the list of all sixteen, which runs a popup once.
+    ChoosingCargo,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32442,7 +32445,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
-        Asking::Intervening => 0,
+        Asking::Intervening | Asking::ChoosingCargo => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning => dice.pick(&TRADE_UNITS),
     };
@@ -33868,6 +33871,25 @@ fn route_get_matches_the_original() {
         Asking::PickingRoute,
         3000,
         0x5cc0,
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: the texts goods are named by, the last of them
+/// the empty text at the search pool's count.
+const CARGO_NAME_TEXTS: i16 = 3;
+
+#[test]
+fn choose_cargo_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "choose_cargo",
+        |game, system, controls, report, text, _, fonts| {
+            serve_the_search_pool(game);
+            game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+            choose_cargo(game, system, controls, report, text.name, fonts)
+        },
+        Asking::ChoosingCargo,
+        3000,
+        0x5cc1,
     );
 }
 

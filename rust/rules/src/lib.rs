@@ -16,6 +16,7 @@ pub mod button_setup;
 pub mod byte_order;
 pub mod calendar;
 pub mod cargo;
+pub mod cargo_choosing;
 pub mod carried_goods_row;
 pub mod cash_flow;
 pub mod check_marks;
