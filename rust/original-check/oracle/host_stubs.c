@@ -4,6 +4,8 @@
 unsigned char messages_shown;
 i16 last_message_argument;
 long ticks_to_report;
+/* How far the clock moves at each reading. */
+long ticks_step;
 /* The runtime library's generator, as src/host/borland_rtl.c has it. */
 unsigned long generator_state;
 
@@ -100,7 +102,10 @@ void srand_rtl(unsigned seed)
 
 long MSGetTicks(void)
 {
-    return ticks_to_report;
+    long ticks = ticks_to_report;
+
+    ticks_to_report += ticks_step;
+    return ticks;
 }
 
 void write_generator_state(void)

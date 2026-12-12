@@ -378,6 +378,7 @@ port_update
 Popup_init
 Popup_set_width
 Popup_set_height
+Popup_exec
 radio_double_click
 button_click
 map_draw_unit_marks

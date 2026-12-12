@@ -70,6 +70,7 @@ extern i16 last_message_argument;
 extern void *memory_by_handle[MEMORY_HANDLE_COUNT];
 extern unsigned char memory_locks_asked;
 extern long ticks_to_report;
+extern long ticks_step;
 extern unsigned long generator_state;
 void write_generator_state(void);
 
