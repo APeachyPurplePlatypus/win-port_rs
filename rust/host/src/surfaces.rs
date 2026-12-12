@@ -8,7 +8,8 @@ use colonization_rules::screen_area::Rect;
 use colonization_rules::window_ref::WindowRef;
 
 use crate::memory::{
-    msallocate_handle, msdispose_handle, mshlock, mshunlock, report_error_1070_dc82, Memory,
+    hmemcpy, msallocate_handle, msdispose_handle, mshlock, mshunlock, report_error_1070_dc82,
+    Memory,
 };
 
 /// The record of a port's surface: the bitmap its pixels are in, and how that lies in
@@ -143,6 +144,29 @@ pub fn wing_dib_pointer(system: &DrawingSystem, surface: WindowRef) -> FarPointe
     system.bitmap_pixels(bitmap)
 }
 
+/// The original's `wing_dib_flip`: turns a surface's pixels upside down, swapping its top
+/// and bottom rows through a row of scratch memory and walking inward.
+pub fn wing_dib_flip(system: &mut DrawingSystem, surface: WindowRef) {
+    const ROUTINE: &str = "wing_dib_flip";
+    let record = *system.record(surface, ROUTINE);
+    let row_bytes = i32::from(record.stride);
+    let pixels = wing_dib_pointer(system, surface);
+    let memory = &mut system.memory;
+    let scratch_handle = msallocate_handle(memory, u32::from(record.stride as u16));
+    let scratch = mshlock(memory, scratch_handle);
+    let last_row_start = row_bytes * i32::from(record.height.wrapping_sub(1));
+    let mut top = pixels;
+    let mut bottom = memory.huge_moved_by(pixels, last_row_start, ROUTINE);
+    for _ in 0..record.height / 2 {
+        hmemcpy(memory, scratch, bottom, row_bytes, ROUTINE);
+        hmemcpy(memory, bottom, top, row_bytes, ROUTINE);
+        hmemcpy(memory, top, scratch, row_bytes, ROUTINE);
+        top = memory.huge_moved_by(top, row_bytes, ROUTINE);
+        bottom = memory.huge_moved_by(bottom, -row_bytes, ROUTINE);
+    }
+    msdispose_handle(memory, scratch_handle);
+}
+
 /// The original's `return_null`: nowhere, whichever surface it is asked about.
 pub fn return_null(_surface: WindowRef) -> FarPointer {
     FarPointer::NONE
@@ -230,4 +254,50 @@ pub fn dispose_wing_surface(system: &mut DrawingSystem, surface: WindowRef) -> W
     msdispose_handle(&mut system.memory, record.handle);
     system.records.remove(&surface.0);
     WindowRef::NONE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDE_ROW_BYTES: i16 = 640;
+    const TALL_HEIGHT: i16 = 200;
+    /// The row of a 640-pixel surface that starts 256 bytes before the 64 kilobytes' end.
+    const ROW_ACROSS_THE_TILES: i16 = 102;
+
+    fn row_bytes(system: &DrawingSystem, surface: WindowRef, row: i16) -> Vec<u8> {
+        let start = i32::from(row) * i32::from(WIDE_ROW_BYTES);
+        let pixels = wing_dib_pointer(system, surface);
+        let place = system.memory.huge_moved_by(pixels, start, "test");
+        system.memory.bytes(place, "test")[..WIDE_ROW_BYTES as usize].to_vec()
+    }
+
+    #[test]
+    fn a_flip_moves_rows_across_a_surfaces_64_kilobytes() {
+        let mut system = DrawingSystem::default();
+        let surface = msinit_graf(
+            &mut system,
+            &Rect {
+                left: 0,
+                top: 0,
+                right: WIDE_ROW_BYTES,
+                bottom: TALL_HEIGHT,
+            },
+        );
+        let pixels = wing_dib_pointer(&system, surface);
+        let pixel_count = WIDE_ROW_BYTES as usize * TALL_HEIGHT as usize;
+        let marked: Vec<u8> = (0..pixel_count).map(|place| (place % 251) as u8).collect();
+        system.memory.bytes_mut(pixels, "test")[..pixel_count].copy_from_slice(&marked);
+        let across_before = row_bytes(&system, surface, ROW_ACROSS_THE_TILES);
+        let mirror_row = TALL_HEIGHT - 1 - ROW_ACROSS_THE_TILES;
+        let mirror_before = row_bytes(&system, surface, mirror_row);
+
+        wing_dib_flip(&mut system, surface);
+
+        assert_eq!(row_bytes(&system, surface, mirror_row), across_before);
+        assert_eq!(
+            row_bytes(&system, surface, ROW_ACROSS_THE_TILES),
+            mirror_before
+        );
+    }
 }

@@ -39,3 +39,5 @@ dispose_wing_surface
 GRPort_InitStruct
 GRPort_Init
 GRPort_Init_wh
+byte_swap_1068_97f1
+wing_dib_flip

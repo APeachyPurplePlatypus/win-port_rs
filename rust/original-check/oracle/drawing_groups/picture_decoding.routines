@@ -1,0 +1,7 @@
+MSPicDecompress
+MSAllocateHandle
+MSHLock
+MSHUnlock
+MSDisposeHandle
+stub_reporter
+report_error_1070_dc82
