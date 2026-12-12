@@ -8722,11 +8722,10 @@ static void put_unit_site(int unit, unsigned char site)
         stack_sites[y * STACK_MAP_COLUMNS + x] = site;
 }
 
-static void draw_GenerateUnitsRegion(void)
+static void set_up_units_region(struct units_region_case *given_region)
 {
-    struct units_region_case region;
+    struct units_region_case region = *given_region;
 
-    read_exactly(&region, sizeof region);
     set_up_unit(&region.unit);
     __builtin_memset(stack_sites, 0, sizeof stack_sites);
     g_plane3 = stack_sites;
@@ -8737,12 +8736,48 @@ static void draw_GenerateUnitsRegion(void)
     g_view_x1 = region.view[2];
     g_view_y1 = region.view[3];
     g_game.view_nation = region.viewer;
+}
+
+static void draw_GenerateUnitsRegion(void)
+{
+    struct units_region_case region;
+
+    read_exactly(&region, sizeof region);
+    set_up_units_region(&region);
     GenerateUnitsRegion(region.rectangle[0], region.rectangle[1], region.rectangle[2],
                         region.rectangle[3]);
 }
 static void run_GenerateUnitsRegion_cases(void)
 {
     run_drawn_cases(draw_GenerateUnitsRegion);
+}
+
+/* GameBrains_CursorUpdate
+ * As GenerateUnitsRegion, whose rectangle is not used. Then come: which half of the blink
+ * the map is in; and the cursor's column and row.
+ * answer: the cursor's column and row after the update */
+struct cursor_update_case {
+    struct units_region_case region;
+    i16 cycle_flag;
+    i16 cursor[2];
+};
+
+static void draw_GameBrains_CursorUpdate(void)
+{
+    struct cursor_update_case update;
+
+    read_exactly(&update, sizeof update);
+    set_up_units_region(&update.region);
+    g_cycle_flag = update.cycle_flag;
+    g_cursor_x = update.cursor[0];
+    g_cursor_y = update.cursor[1];
+    GameBrains_CursorUpdate(0);
+    drawn_result = g_cursor_x;
+    second_drawn_result = g_cursor_y;
+}
+static void run_GameBrains_CursorUpdate_cases(void)
+{
+    run_drawn_cases(draw_GameBrains_CursorUpdate);
 }
 
 /* The system answers the clip of a drawing port with the desktop it is given. */
@@ -18217,6 +18252,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateActiveUnit", run_GenerateActiveUnit_cases },
     { "GenerateUnit", run_GenerateUnit_cases },
     { "GenerateUnitsRegion", run_GenerateUnitsRegion_cases },
+    { "GameBrains_CursorUpdate", run_GameBrains_CursorUpdate_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },

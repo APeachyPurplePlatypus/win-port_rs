@@ -132,6 +132,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
+use colonization_rules::map_cursor_update::game_brains_cursor_update;
 use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, elevate, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
@@ -17690,11 +17691,7 @@ fn units_region_cases() -> Vec<UnitsRegionCase> {
         .collect()
 }
 
-fn draw_units_region_case(
-    case: &UnitsRegionCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
+fn set_up_units_region_case(case: &UnitsRegionCase, game: &mut Game, system: &mut NotingSystem) {
     set_up_unit_case(&case.unit, game, system);
     for (unit_index, site) in [low_byte(case.sites), high_byte(case.sites)]
         .into_iter()
@@ -17712,6 +17709,14 @@ fn draw_units_region_case(
     game.view.last_column = last_column;
     game.view.last_row = last_row;
     game.header.0[HEADER_VIEW_NATION_OFFSET..][..2].copy_from_slice(&case.viewer.to_le_bytes());
+}
+
+fn draw_units_region_case(
+    case: &UnitsRegionCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_units_region_case(case, game, system);
     let report = report_window_showing(-1);
     let mut controls = Controls::default();
     let [column, row, columns, rows] = case.rectangle;
@@ -17735,6 +17740,85 @@ fn generate_units_region_matches_the_original() {
         "GenerateUnitsRegion",
         &units_region_cases(),
         draw_units_region_case,
+    );
+}
+
+/// The map brought up to date by `GameBrains_CursorUpdate`, as in its runner: the case of
+/// [`UnitsRegionCase`], whose rectangle is not used; then which half of the blink the map is
+/// in, and the cursor's column and row.
+struct CursorUpdateCase {
+    region: UnitsRegionCase,
+    is_second_blink_half: i16,
+    cursor: [i16; 2],
+}
+
+impl DrawnCaseWithMore for CursorUpdateCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.region.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.region.more_input();
+        let numbers = [self.is_second_blink_half, self.cursor[0], self.cursor[1]];
+        bytes.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
+        bytes
+    }
+}
+
+/// Both halves of the blink, in and out of orders, with the selected unit on the screen or
+/// not and the cursor on a unit's square, either side of it or off the map. The selected
+/// unit is within the table: past it the original reads past its units, and the port
+/// refuses it.
+fn cursor_update_cases() -> Vec<CursorUpdateCase> {
+    let mut dice = Dice(0x5e70);
+    units_region_cases()
+        .into_iter()
+        .map(|mut region| {
+            let place = region.unit.stack.drawn.numbers[5];
+            let (column, row) = (low_byte(place), high_byte(place));
+            if dice.roll(2) == 0 {
+                region.unit.unit[4] = dice.pick(&[1, 2]);
+            }
+            let cursor = dice.pick(&[
+                [column, row],
+                [column, row],
+                [column + 1, row],
+                [column - 1, row],
+                [7, 9],
+                [-1, 3],
+            ]);
+            CursorUpdateCase {
+                region,
+                is_second_blink_half: dice.pick(&[0, 1]),
+                cursor,
+            }
+        })
+        .collect()
+}
+
+fn draw_cursor_update_case(
+    case: &CursorUpdateCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_units_region_case(&case.region, game, system);
+    game.is_second_blink_half = case.is_second_blink_half != 0;
+    let [column, row] = case.cursor;
+    game.cursor = MapCursor { column, row };
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    game_brains_cursor_update(game, system, &mut controls, &report, START_FONTS[0]);
+    let cursor = [game.cursor.column, game.cursor.row];
+    (cursor, Vec::new())
+}
+
+/// The cursor's column and row are compared after the update.
+#[test]
+fn game_brains_cursor_update_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "GameBrains_CursorUpdate",
+        &cursor_update_cases(),
+        draw_cursor_update_case,
     );
 }
 

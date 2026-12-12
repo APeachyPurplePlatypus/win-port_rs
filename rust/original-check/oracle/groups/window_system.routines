@@ -644,3 +644,6 @@ ConformToView
 max_int_1040_445d
 min_int_1040_4483
 site_get
+GameBrains_CursorUpdate
+set_cursor_pos
+on_screen

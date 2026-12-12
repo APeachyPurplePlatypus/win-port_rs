@@ -134,7 +134,7 @@ fn is_on_square_given_orders(game: &Game, unit_index: i16) -> bool {
         return false;
     }
     let selected_index = game.header.selected_unit();
-    let selected = selected_unit(game, selected_index);
+    let selected = selected_unit(game, "GenerateUnit");
     let nation = selected.owner_nation();
     let is_human_power = nation < EUROPEAN_NATION_COUNT
         && game.nation_texts[usize::from(nation)].control() == NationControl::HUMAN;
@@ -145,13 +145,16 @@ fn is_on_square_given_orders(game: &Game, unit_index: i16) -> bool {
     unit.x() == selected.x() && unit.y() == selected.y()
 }
 
-fn selected_unit(game: &Game, selected_index: i16) -> Unit {
+/// The selected unit's record; a selected unit past the unit table stops with a message
+/// naming the routine.
+pub(crate) fn selected_unit(game: &Game, routine: &str) -> Unit {
+    let selected_index = game.header.selected_unit();
     *game
         .units
         .records
         .get(selected_index as usize)
         .unwrap_or_else(|| {
-            panic!("GenerateUnit reads selected unit {selected_index}, past the unit table")
+            panic!("{routine} reads selected unit {selected_index}, past the unit table")
         })
 }
 
