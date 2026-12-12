@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["rules", "original-check"]
+members = ["rules", "host", "original-check"]
 
 [workspace.package]
 edition = "2021"

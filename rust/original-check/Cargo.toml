@@ -8,3 +8,6 @@ publish.workspace = true
 
 [dependencies]
 colonization-rules = { path = "../rules" }
+
+[dev-dependencies]
+colonization-host = { path = "../host" }
