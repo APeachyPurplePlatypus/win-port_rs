@@ -15230,6 +15230,14 @@ static struct square_search_case search_given;
 static unsigned char search_planes[4][SEARCH_PLANE_BYTES];
 static char search_pool[sizeof SEARCH_POOL];
 
+static void serve_the_search_pool(void)
+{
+    __builtin_memcpy(search_pool, SEARCH_POOL, sizeof search_pool);
+    g_text_pool.ptr = search_pool;
+    g_text_count = SEARCH_POOL_TEXT_COUNT;
+    __builtin_strcpy(g_str_null, SEARCH_BEYOND_COUNT_TEXT);
+}
+
 static void set_up_the_square_searched(void)
 {
     if (!read_exactly(&search_given, sizeof search_given))
@@ -15245,10 +15253,7 @@ static void set_up_the_square_searched(void)
     g_plane3 = search_planes[3];
     g_map_size.w = search_given.width;
     g_map_size.h = search_given.height;
-    __builtin_memcpy(search_pool, SEARCH_POOL, sizeof search_pool);
-    g_text_pool.ptr = search_pool;
-    g_text_count = SEARCH_POOL_TEXT_COUNT;
-    __builtin_strcpy(g_str_null, SEARCH_BEYOND_COUNT_TEXT);
+    serve_the_search_pool();
 }
 
 static int search_for_a_colony(void *name, int x, void *typed, int y)
@@ -15286,6 +15291,201 @@ static int search_for_a_unit(void *name, int x, void *typed, int y)
 
 static void run_find_colony_cases(void) { run_popup_ask_cases(search_for_a_colony); }
 static void run_top_unit_in_square_cases(void) { run_popup_ask_cases(search_for_a_unit); }
+
+/* say_where
+ * Run as find_colony's runner runs it, the square given as the case's letters (its column)
+ * and flags (its row). The square's case goes on with the asker's own case:
+ * case:   the nation asking (16-bit); whether sea lanes are named (16-bit); the terrain
+ *         byte every square of the map holds (one byte). The colonies are those of the
+ *         square's case, each named COLONY_NAME and its letter; the nations' names are
+ *         the pool's texts in turn, and the high seas a text past the pool.
+ * answer: before popup_ask's answer, the line, which starts as SAID_LINE_START, and the
+ *         colony last asked for (16-bit), which starts at COLONY_ASKED_BEFORE. */
+#define SAID_LINE_BYTES 0x40
+#define SAID_LINE_START "Near "
+#define COLONY_NAME "Colony "
+#define COLONY_ASKED_BEFORE 0x55
+#define MISC_HIGH_SEAS_WORD 60
+#define HIGH_SEAS_TEXT 2
+
+struct say_where_case {
+    i16 nation;
+    i16 names_sea_lanes;
+    unsigned char terrain;
+} __attribute__((packed));
+
+static int say_where_asked(void *name, int x, void *typed, int y)
+{
+    struct say_where_case where;
+    char line[SAID_LINE_BYTES];
+    int record;
+    int nation;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_searched();
+    if (!read_exactly(&where, sizeof where))
+        exit(1);
+    __builtin_memset(g_colonies, 0, SEARCHED_RECORDS * sizeof g_colonies[0]);
+    g_game.colony_count = search_given.record_count;
+    for (record = 0; record < SEARCHED_RECORDS; record++) {
+        g_colonies[record].x = search_given.records[record].x;
+        g_colonies[record].y = search_given.records[record].y;
+        __builtin_strcpy(g_colonies[record].name, COLONY_NAME);
+        g_colonies[record].name[sizeof COLONY_NAME - 1] = (char)('A' + record);
+    }
+    __builtin_memset(search_planes[0], where.terrain, SEARCH_PLANE_BYTES);
+    for (nation = 0; nation < 4; nation++)
+        g_nation_name_word[nation] = nation % SEARCH_POOL_TEXT_COUNT;
+    g_misc_words[MISC_HIGH_SEAS_WORD] = HIGH_SEAS_TEXT;
+    __builtin_memset(line, 0, sizeof line);
+    __builtin_strcpy(line, SAID_LINE_START);
+    g_cur_colony_idx = COLONY_ASKED_BEFORE;
+    say_where(line, x, y, where.nation, where.names_sea_lanes);
+    write_exactly(line, sizeof line);
+    write_i16(g_cur_colony_idx);
+    return 0;
+}
+
+static void run_say_where_cases(void) { run_popup_ask_cases(say_where_asked); }
+
+/* tribe_burn_missions
+ * Run as popup_ask's runner runs its routines, the tribe given as the case's letters and
+ * the European power as its flags. The case goes on with the missions' own case:
+ * case:   the control byte of each European power (one byte each); how many settlements
+ *         the game counts (16-bit); for each of BURNED_SETTLEMENTS settlements, its owner
+ *         and mission bytes (one byte each). The text pool holds SEARCH_POOL's texts; every
+ *         tribe's name is the second and its adjective the first, and each power's name and
+ *         adjective are the two, its adjective the first for an even power.
+ * answer: before popup_ask's answer, the settlements' mission bytes. */
+#define BURNED_SETTLEMENTS 4
+#define TRIBES_NAMED 8
+#define NAME_WORD 1
+#define ADJECTIVE_WORD 0
+#define POWER_ADJECTIVE_WORD(nation) ((nation) % 2)
+#define POWER_NAME_WORD(nation) (1 - POWER_ADJECTIVE_WORD(nation))
+
+struct burned_settlement {
+    unsigned char owner;
+    unsigned char mission;
+} __attribute__((packed));
+
+struct burn_case {
+    unsigned char controls[4];
+    i16 settlement_count;
+    struct burned_settlement settlements[BURNED_SETTLEMENTS];
+} __attribute__((packed));
+
+static void read_and_set_up_the_burn(void)
+{
+    struct burn_case burn;
+    int index;
+
+    if (!read_exactly(&burn, sizeof burn))
+        exit(1);
+    serve_the_search_pool();
+    for (index = 0; index < TRIBES_NAMED; index++) {
+        g_tribe[index].name = NAME_WORD;
+        g_tribe[index].adjective = ADJECTIVE_WORD;
+    }
+    for (index = 0; index < 4; index++) {
+        g_nation_name_word[index] = POWER_NAME_WORD(index);
+        g_nation_adjective[index] = POWER_ADJECTIVE_WORD(index);
+        g_nation_text[index].control = burn.controls[index];
+    }
+    __builtin_memset(g_settlements, 0, BURNED_SETTLEMENTS * sizeof g_settlements[0]);
+    g_game.settlement_count = burn.settlement_count;
+    for (index = 0; index < BURNED_SETTLEMENTS; index++) {
+        g_settlements[index].owner = burn.settlements[index].owner;
+        g_settlements[index].mission = burn.settlements[index].mission;
+    }
+}
+
+static void write_the_missions(void)
+{
+    int index;
+
+    for (index = 0; index < BURNED_SETTLEMENTS; index++)
+        write_exactly(&g_settlements[index].mission, 1);
+}
+
+static int burn_missions_asked(void *name, int tribe, void *typed, int nation)
+{
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    tribe_burn_missions(tribe, nation);
+    write_the_missions();
+    return 0;
+}
+
+static void run_tribe_burn_missions_cases(void) { run_popup_ask_cases(burn_missions_asked); }
+
+/* piss_off
+ * Run as tribe_burn_missions' runner runs it, the tribe given as the case's letters and the
+ * European power, one of the four, as its flags. The burn's case goes on with the alarm's
+ * own case:
+ * case:   the change in alarm and the tribe's alarm at the power (16-bit each); the tribe's
+ *         treaty with the power, the power's with the tribe, the power's third byte of
+ *         founding fathers and the level of difficulty (one byte each); the generator's state
+ *         (32-bit); each settlement's anger at the power (16-bit each). Every other tribe and
+ *         power byte is nought.
+ * answer: before popup_ask's answer, the settlements' mission bytes; the tribe's alarm at
+ *         the power (16-bit); the two treaties (one byte each); each settlement's anger at the
+ *         power (16-bit each); the generator's state (32-bit). */
+#define TRIBE_RECORDS 8
+#define FIRST_TRIBE_NATION 4
+
+struct alarm_case {
+    i16 change;
+    i16 anger;
+    unsigned char tribe_treaty;
+    unsigned char power_treaty;
+    unsigned char third_fathers_byte;
+    unsigned char difficulty;
+    u32 generator_state;
+    i16 settlement_angers[BURNED_SETTLEMENTS];
+} __attribute__((packed));
+
+static unsigned char *treaty_of_power_with(int nation, int tribe)
+{
+    return (unsigned char *)&g_nations[nation] + NATION_TREATIES + FIRST_TRIBE_NATION + tribe;
+}
+
+static int alarm_raised(void *name, int tribe, void *typed, int nation)
+{
+    struct alarm_case alarm;
+    u32 state;
+    int index;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&alarm, sizeof alarm))
+        exit(1);
+    __builtin_memset(g_tribes, 0, TRIBE_RECORDS * sizeof g_tribes[0]);
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    g_tribes[tribe].anger[nation] = alarm.anger;
+    g_tribes[tribe].b3a[nation] = alarm.tribe_treaty;
+    *treaty_of_power_with(nation, tribe) = alarm.power_treaty;
+    g_nations[nation].father_bits[2] = alarm.third_fathers_byte;
+    g_game.difficulty = alarm.difficulty;
+    generator_state = alarm.generator_state;
+    for (index = 0; index < BURNED_SETTLEMENTS; index++)
+        g_settlements[index].anger[nation] = alarm.settlement_angers[index];
+    piss_off(tribe, nation, alarm.change, 0);
+    write_the_missions();
+    write_exactly(&g_tribes[tribe].anger[nation], 2);
+    write_exactly(&g_tribes[tribe].b3a[nation], 1);
+    write_exactly(treaty_of_power_with(nation, tribe), 1);
+    for (index = 0; index < BURNED_SETTLEMENTS; index++)
+        write_exactly(&g_settlements[index].anger[nation], 2);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    return 0;
+}
+
+static void run_piss_off_cases(void) { run_popup_ask_cases(alarm_raised); }
 
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
@@ -16424,6 +16624,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ask_text_resource", run_ask_text_resource_cases },
     { "find_colony", run_find_colony_cases },
     { "top_unit_in_square", run_top_unit_in_square_cases },
+    { "say_where", run_say_where_cases },
+    { "tribe_burn_missions", run_tribe_burn_missions_cases },
+    { "piss_off", run_piss_off_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
     { "nth_land_unit", run_nth_land_unit_cases },
