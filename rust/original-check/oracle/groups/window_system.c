@@ -16321,6 +16321,58 @@ STACK_RUNNER(num_cargo_vessels, count_cargo_vessels)
 STACK_RUNNER(reset_colony_units, count_colony_units)
 STACK_RUNNER(reset_europe_units, count_europe_units)
 
+/* compute_colony_dynamic
+ * Run as reset_colony_units' runner runs it, the stack's case going on with the current
+ * colony's workplaces (one byte each). Every building is the greatest of its line.
+ * answer: before popup_ask's answer, the counts reset_colony_units' runner writes; then
+ *         what is made, what is used, the deficits and the shortfalls, PRODUCTION_TALLIES
+ *         numbers each (16-bit); then the food and the other goods of the colony's square,
+ *         how much of those goods, the fishermen's catch, the rolls counted and the bells
+ *         the press adds (one byte each). */
+#define PRODUCTION_TALLIES 20
+#define REFRESHED_BUILDINGS 42
+#define LINE_ENDS (-1)
+
+extern void compute_colony_dynamic(void);
+
+static void write_the_tally(const int *tally)
+{
+    int goods;
+
+    for (goods = 0; goods < PRODUCTION_TALLIES; goods++)
+        write_i16(tally[goods]);
+}
+
+static int colony_refreshed(void *name, int number, void *typed, int kind)
+{
+    int building;
+
+    (void)name;
+    (void)number;
+    (void)typed;
+    (void)kind;
+    set_up_the_stack();
+    if (!read_exactly(g_cur_colony_rec->slots, WORKPLACES))
+        exit(1);
+    for (building = 0; building < REFRESHED_BUILDINGS; building++)
+        g_buildings[building].next_level = LINE_ENDS;
+    compute_colony_dynamic();
+    write_the_stack_counts();
+    write_the_tally(g_prod);
+    write_the_tally(g_consumption);
+    write_the_tally(g_deficit);
+    write_the_tally(g_shortfall);
+    write_exactly(&g_center_food, 1);
+    write_exactly(&g_center_kind, 1);
+    write_exactly(&g_center_amount, 1);
+    write_exactly(&g_fish_food, 1);
+    write_exactly(&g_depletion_rolls, 1);
+    write_exactly(&g_bells_extra, 1);
+    return 0;
+}
+
+static void run_compute_colony_dynamic_cases(void) { run_popup_ask_cases(colony_refreshed); }
+
 /* put_down_unit, relocate_unit, make_fake_unit, make_fake_unit_2, relocate_stacked_units,
  * move_to_top and sort_stack_by_class
  * Run as the stack's runners run, the unit put down given as the case's letters and the
@@ -17328,6 +17380,7 @@ const struct oracle_runner window_system_runners[] = {
     { "raise_taxes", run_raise_taxes_cases },
     { "route_get", run_route_get_cases },
     { "get_defense", run_get_defense_cases },
+    { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
