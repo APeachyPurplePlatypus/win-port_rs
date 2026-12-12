@@ -5,6 +5,7 @@ use colonization_rules::drawing::{Port, Sprite};
 use colonization_rules::screen_area::Rect;
 
 use crate::blitters::{asm_draw_mono_sprite, asm_draw_sprite, CopyBitmaps, SpriteBlit};
+use crate::library_fields::{rect_height_1068_96c8, rect_width_1068_96a9};
 use crate::ports::bitmap_shape;
 use crate::sprite_scale::{scale_mult, SpriteScale, SCALE_MAP_ENTRIES};
 use crate::surfaces::{intersect_rect, DrawingSystem};
@@ -218,8 +219,8 @@ fn draw_scaled(
         x: left,
         y: top,
         bitmap: shape,
-        columns: drawn.right.wrapping_sub(drawn.left),
-        rows: drawn.bottom.wrapping_sub(drawn.top),
+        columns: rect_width_1068_96a9(&drawn),
+        rows: rect_height_1068_96c8(&drawn),
         clipped_left: clipped_left.unwrap_or(0),
         clipped_top: clipped_top.unwrap_or(0),
         first_row: inset_top,
@@ -240,8 +241,8 @@ fn is_too_large_to_scale(scale: &SpriteScale, bounds: &Rect) -> bool {
         let scaled = i32::from(size) * i32::from(scale.numerator) / i32::from(scale.denominator);
         scaled as i16
     };
-    let width = bounds.right.wrapping_sub(bounds.left);
-    let height = bounds.bottom.wrapping_sub(bounds.top);
+    let width = rect_width_1068_96a9(bounds);
+    let height = rect_height_1068_96c8(bounds);
     let largest = SCALE_MAP_ENTRIES as i16;
     scaled(width) > largest || scaled(height) > largest
 }

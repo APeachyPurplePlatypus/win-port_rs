@@ -1,11 +1,13 @@
-//! The drawing library's ports: locking a port's surface to reach its pixels, and filling and
-//! copying areas of it.
+//! The drawing library's ports: locking a port's surface to reach its pixels, clipping, and
+//! filling and copying areas of it.
 
 use colonization_rules::drawing::Port;
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
+use colonization_rules::window_ref::WindowRef;
 
 use crate::blitters::{asm_copy_bits, asm_fill_rect, Area, BitmapShape};
+use crate::library_fields::{min_int_1068_9847, rect_height_1068_96c8, rect_width_1068_96a9};
 use crate::surfaces::{
     intersect_rect, msgraf_orient, return_null, wing_dib_pointer, DrawingSystem,
 };
@@ -47,6 +49,23 @@ pub fn grport_is_locked(port: &Port) -> i8 {
 pub fn grport_get_clip(port: &Port) -> Rect {
     port.clip
 }
+
+/// The original's `GRPort_SetClip`: keeps drawing on a port inside `area`, as far as it
+/// lies on the port.
+pub fn grport_set_clip(port: &mut Port, area: &Rect) {
+    port.clip = intersect_rect(area, &port.bounds);
+    msset_clip(port.window, &port.clip);
+}
+
+/// The original's `GRPort_ResetClip`: lets drawing reach the whole of a port again.
+pub fn grport_reset_clip(port: &mut Port) {
+    port.clip = port.bounds;
+    msset_clip(port.window, &port.clip);
+}
+
+/// The original's `MSSetClip`: an empty routine. Windows clips through the port's own clip,
+/// so the system is told nothing.
+pub fn msset_clip(_surface: WindowRef, _clip: &Rect) {}
 
 /// The original's `MSLockGraf`: where a port is not locked, reaches its surface's pixels and
 /// makes the table of where each of its rows starts. A port without a surface stays
@@ -132,8 +151,14 @@ pub fn grport_copy_to_port(
     let onto_was_locked = lock_for_a_moment(system, ports.onto());
     let from_area = intersect_rect(source, &ports.from().clip);
     let onto_area = intersect_rect(destination, &ports.onto().clip);
-    let width = width_of(&onto_area).min(width_of(&from_area));
-    let height = height_of(&onto_area).min(height_of(&from_area));
+    let width = min_int_1068_9847(
+        rect_width_1068_96a9(&onto_area),
+        rect_width_1068_96a9(&from_area),
+    );
+    let height = min_int_1068_9847(
+        rect_height_1068_96c8(&onto_area),
+        rect_height_1068_96c8(&from_area),
+    );
     if width != 0 && height != 0 {
         let from = *ports.from();
         let onto = *ports.onto();
@@ -189,22 +214,14 @@ pub(crate) fn bitmap_shape(system: &DrawingSystem, port: &Port) -> BitmapShape {
 }
 
 fn area_of(area: &Rect) -> Option<Area> {
-    let width = width_of(area);
-    let height = height_of(area);
+    let width = rect_width_1068_96a9(area);
+    let height = rect_height_1068_96c8(area);
     (width != 0 && height != 0).then_some(Area {
         x: area.left,
         y: area.top,
         width,
         height,
     })
-}
-
-fn width_of(area: &Rect) -> i16 {
-    area.right.wrapping_sub(area.left)
-}
-
-fn height_of(area: &Rect) -> i16 {
-    area.bottom.wrapping_sub(area.top)
 }
 
 #[cfg(test)]

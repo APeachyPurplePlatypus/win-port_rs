@@ -38,6 +38,10 @@ pub struct DrawingSystem {
     bitmaps: Vec<FarPointer>,
     /// The surface records, by the 32 bits of the far pointer a port keeps to each.
     records: HashMap<u32, GrafRec>,
+    /// The colour text and lines are drawn in.
+    pub line_colour: u8,
+    /// The number of the drawing library's last error.
+    pub error_code: i16,
 }
 
 impl DrawingSystem {
