@@ -10808,6 +10808,91 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* declaration_of_independence
+ * As for woodcut_show, the window being adopted and the modal wait ending after as many tasks
+ * as the system answers. Capitals and small letters are classed as the 1995 runtime classes
+ * them. A letter's picture is as wide as signing_picture_width gives and 12 high. The calls
+ * are noted from the case's first noted call on.
+ * case:   the player's nation (16-bit), the leader names' table (four records), what the
+ *         system answers (32-bit) and the first call noted (16-bit)
+ * answer: how many calls were noted (one byte) and the calls */
+#define CLASS_CAPITAL 4
+#define CLASS_SMALL_LETTER 8
+
+extern void declaration_of_independence(void);
+extern unsigned char _ctype[257];
+
+static int signing_picture_width(int resource) { return 4 + resource * 7 % 29; }
+static int signing_picture_height(int resource)
+{
+    (void)resource;
+    return 12;
+}
+
+/* The runtime's failed assertion ends the program; no case reaches one. */
+__attribute__((weak)) void assert_fail(char *format, char *condition, char *file, int line)
+{
+    (void)format;
+    (void)condition;
+    (void)file;
+    (void)line;
+    __builtin_trap();
+}
+
+static void class_the_letters(void)
+{
+    int letter;
+
+    for (letter = 0; letter < 26; letter++) {
+        _ctype['A' + letter + 1] |= CLASS_CAPITAL;
+        _ctype['a' + letter + 1] |= CLASS_SMALL_LETTER;
+    }
+}
+
+static void run_declaration_of_independence_cases(void)
+{
+    struct {
+        i16 player;
+        unsigned char names[4 * sizeof(NationText)];
+        u32 answer;
+        i16 first_call;
+    } __attribute__((packed)) signing_given;
+
+    class_the_letters();
+    adopting_a_stack_super_window = 1;
+    do_task_listener = end_the_super_window_after_the_tasks_asked;
+    picture_width_of = signing_picture_width;
+    picture_height_of = signing_picture_height;
+    noting_a_stretch = 1;
+    while (read_exactly(&signing_given, sizeof signing_given)) {
+        adopted_super_window = 0;
+        tasks_handled = 0;
+        g_modal_win = 0;
+        g_modal_done = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = signing_given.answer;
+        given.desktop[2] = 640;
+        given.desktop[3] = 480;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        g_game.player_nation = signing_given.player;
+        __builtin_memcpy(g_nation_text, signing_given.names, sizeof signing_given.names);
+        first_call_noted = signing_given.first_call;
+        calls_passed_over = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        declaration_of_independence();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    noting_a_stretch = 0;
+    picture_height_of = 0;
+    picture_width_of = 0;
+    do_task_listener = 0;
+    adopting_a_stack_super_window = 0;
+    adopted_super_window = 0;
+}
+
 /* ReportWin_ReportsContinental: on a report window whose dialog part has no controls yet,
  * drawn once or twice, so that the second drawing deletes the button the first made. Misc
  * words are numbered as number_the_misc_words does, father f is named by text
@@ -13352,6 +13437,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "ShowFloor", run_ShowFloor_cases },
+    { "declaration_of_independence", run_declaration_of_independence_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

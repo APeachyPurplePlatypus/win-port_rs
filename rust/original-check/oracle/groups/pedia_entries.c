@@ -127,12 +127,6 @@ static void run_entry_cases(void)
 #define POOL_BYTES 160
 #define DISPLAY_NAME_BYTES 80
 
-extern void *malloc(unsigned size);
-__attribute__((weak)) void *allocate_entries(unsigned size) __asm__("_Znaj");
-void *allocate_entries(unsigned size) { return malloc(size); }
-/* The check a modern compiler adds to `new[]`, which the oracle's counts never fail. */
-__attribute__((weak)) void __cxa_throw_bad_array_new_length(void) {}
-
 __attribute__((weak)) char *STRCPY(char *destination, char *source)
 {
     char *end = destination;

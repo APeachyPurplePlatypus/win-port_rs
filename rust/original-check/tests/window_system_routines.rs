@@ -56,6 +56,7 @@ use colonization_rules::control_look::{
 };
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
+use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
 use colonization_rules::dialog_buttons::CdControlWindow;
 use colonization_rules::directions::StepTables;
@@ -136,7 +137,7 @@ use colonization_rules::mini_window::{
 };
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::music_window::cdcontrol_win_button_proc;
-use colonization_rules::nation::NationControl;
+use colonization_rules::nation::{NationControl, NATION_TEXT_RECORD_BYTES};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
@@ -17432,6 +17433,206 @@ fn show_fathers_refuses_a_new_father_with_no_seat() {
     };
     let mut game = case.game();
     show_fathers(&mut game, &mut case.system(), &Controls::default(), 0, 25);
+}
+
+/// Matches the runner of declaration_of_independence in `oracle/groups/window_system.c`.
+fn signing_picture_width(resource: i16) -> i16 {
+    (4 + i32::from(resource) * 7 % 29) as i16
+}
+
+fn signing_picture_height(_: i16) -> i16 {
+    12
+}
+
+const LEADER_NAMES_BYTES: usize = 4 * NATION_TEXT_RECORD_BYTES;
+
+/// A case of declaration_of_independence, as `oracle/groups/window_system.c` reads it.
+#[derive(Clone, Copy)]
+struct SigningCase {
+    player: i16,
+    names: [u8; LEADER_NAMES_BYTES],
+    answer: u32,
+    first_call: i16,
+}
+
+impl SigningCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.player.to_le_bytes().to_vec();
+        bytes.extend(self.names);
+        bytes.extend(self.answer.to_le_bytes());
+        bytes.extend(self.first_call.to_le_bytes());
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        write_i16(&mut game.header.0, HEADER_PLAYER_NATION_OFFSET, self.player);
+        for (record, bytes) in game
+            .nation_texts
+            .iter_mut()
+            .zip(self.names.chunks(NATION_TEXT_RECORD_BYTES))
+        {
+            record.0.copy_from_slice(bytes);
+        }
+        game
+    }
+
+    fn system(&self) -> NotingSystem {
+        let mut system = noting_system(self.answer);
+        system.pair = (640, 480);
+        system.picture_widths = Some(signing_picture_width);
+        system.picture_heights = Some(signing_picture_height);
+        system
+    }
+
+    /// Signs the name and gives the stretch of calls from the case's first noted call on.
+    fn ported_calls(&self) -> NotingSystem {
+        let mut game = self.game();
+        let mut system = self.system();
+        declaration_of_independence(&mut game, &mut system, &Controls::default());
+        let first_call = (self.first_call as usize).min(system.calls.len());
+        system.calls.drain(..first_call);
+        system.calls.truncate(NOTED_CALLS);
+        system
+    }
+}
+
+/// The leader names' table with `name` as the player's, its other bytes filled from
+/// `filler`, a zero byte now and then among them.
+fn leader_names_with(
+    dice: &mut Dice,
+    player: i16,
+    name: &[u8],
+    filler: &[u8],
+) -> [u8; LEADER_NAMES_BYTES] {
+    let mut names: [u8; LEADER_NAMES_BYTES] = std::array::from_fn(|_| {
+        if dice.one_in(9) {
+            0
+        } else {
+            filler[dice.roll(filler.len() as u32) as usize]
+        }
+    });
+    let start = player as usize * NATION_TEXT_RECORD_BYTES;
+    names[start..][..name.len()].copy_from_slice(name);
+    names[start + name.len()] = 0;
+    names
+}
+
+/// A name of `length` characters drawn from `characters`.
+fn name_from(dice: &mut Dice, characters: &[u8], length: usize) -> Vec<u8> {
+    (0..length)
+        .map(|_| characters[dice.roll(characters.len() as u32) as usize])
+        .collect()
+}
+
+/// Every player; no name, a usual one, one starting with a space, one with the byte that
+/// reads as the end of input, each capital and each small letter; names of letters, and of
+/// letters with spaces and other characters, from one character to the longest the buffer
+/// holds, which reach the last letter's edge and the end of the line at every width; names
+/// running on into the next record; the wait ended after one task and after two. Each case
+/// is compared a stretch of calls at a time.
+///
+/// Left out: characters from 0x80 to 0xfe, whose class the original reads from before its
+/// class table.
+#[test]
+fn declaration_of_independence_matches_the_original() {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const MIXED: &[u8] = b"Ab cDe.fG h-Ij'Kl,mNo pQrS tUv0wX9yZ \xff";
+    const FILLER: &[u8] = b"Ab c.\xff";
+
+    let mut dice = Dice(0xd0c1);
+    let mut names: Vec<(i16, Vec<u8>)> = vec![
+        (0, Vec::new()),
+        (1, b"Peter Minuit".to_vec()),
+        (2, b" Hernan Cortes".to_vec()),
+        (3, b"A\xffb".to_vec()),
+    ];
+    for letter in 0..26u8 {
+        let capital = b'A' + letter;
+        let small = b'a' + letter;
+        names.push((i16::from(letter % 4), vec![capital, small, b'.']));
+    }
+    for length in [1, 2, 5, 9, 13, 17, 21, 26, 34, 47, 51, 60, 79] {
+        for characters in [LETTERS, MIXED] {
+            let player = if length < NATION_TEXT_RECORD_BYTES {
+                dice.roll(4) as i16
+            } else {
+                dice.roll(3) as i16
+            };
+            names.push((player, name_from(&mut dice, characters, length)));
+        }
+    }
+
+    let mut cases = Vec::new();
+    for (case_number, (player, name)) in names.iter().enumerate() {
+        let mut case = SigningCase {
+            player: *player,
+            names: leader_names_with(&mut dice, *player, name, FILLER),
+            answer: 1 + case_number as u32 % 2,
+            first_call: 0,
+        };
+        let mut game = case.game();
+        let mut system = case.system();
+        declaration_of_independence(&mut game, &mut system, &Controls::default());
+        let calls_made = system.calls.len();
+        for first_call in (0..=calls_made).step_by(NOTED_CALLS) {
+            case.first_call = first_call as i16;
+            cases.push(case);
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in &cases {
+        oracle_input.extend(case.oracle_input());
+        extend_with_calls(&mut ported_results, &case.ported_calls());
+    }
+    assert_matches_original(
+        "declaration_of_independence",
+        &oracle_input,
+        &ported_results,
+    );
+}
+
+#[test]
+#[should_panic(expected = "declaration_of_independence reads the class of character 0x80")]
+fn declaration_of_independence_refuses_a_character_before_the_class_table() {
+    let mut dice = Dice(1);
+    let case = SigningCase {
+        player: 0,
+        names: leader_names_with(&mut dice, 0, b"Ab\x80", b"a"),
+        answer: 1,
+        first_call: 0,
+    };
+    case.ported_calls();
+}
+
+#[test]
+#[should_panic(expected = "declaration_of_independence reads byte 208 of a table that holds 208")]
+fn declaration_of_independence_refuses_a_name_running_out_of_the_table() {
+    let mut case = SigningCase {
+        player: 3,
+        names: [b'a'; LEADER_NAMES_BYTES],
+        answer: 1,
+        first_call: 0,
+    };
+    case.names[0] = 0;
+    case.ported_calls();
+}
+
+#[test]
+#[should_panic(
+    expected = "declaration_of_independence copies a name of 80 bytes and its terminator into a buffer of 80"
+)]
+fn declaration_of_independence_refuses_a_name_longer_than_its_buffer() {
+    let mut dice = Dice(1);
+    let case = SigningCase {
+        player: 0,
+        names: leader_names_with(&mut dice, 0, &[b'a'; 80], b"a"),
+        answer: 1,
+        first_call: 0,
+    };
+    case.ported_calls();
 }
 
 /// A case of wipe_rows and DoFizzle, as `oracle/groups/window_system.c` reads it.

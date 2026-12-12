@@ -16,6 +16,58 @@ void *MSHLock(int handle)
     return handle != 0 ? memory_by_handle[handle] : 0;
 }
 
+/* The C++ runtime the original's `new` and `delete` call, which the oracle, linked as C,
+ * lacks. This compiler keeps the count of an array of objects with a destructor in a cookie
+ * in front of the array that `new[]` gives, which the 1995 compiler did not; a plain `delete`
+ * of such an array, as `declaration_of_independence` makes, is given the block the cookie
+ * starts. */
+#define ARRAY_COOKIE_BYTES 4
+#define ARRAYS_HELD 16
+
+extern void *malloc(unsigned size);
+extern void free(void *block);
+
+static void *arrays_held[ARRAYS_HELD];
+
+void *allocate_object(unsigned size) __asm__("_Znwj");
+void *allocate_array(unsigned size) __asm__("_Znaj");
+void release_object(void *object) __asm__("_ZdlPv");
+
+void *allocate_object(unsigned size) { return malloc(size); }
+
+void *allocate_array(unsigned size)
+{
+    void *block = malloc(size);
+    int held;
+
+    for (held = 0; held < ARRAYS_HELD; held++) {
+        if (arrays_held[held] == 0) {
+            arrays_held[held] = block;
+            break;
+        }
+    }
+    return block;
+}
+
+void release_object(void *object)
+{
+    void *block = object;
+    int held;
+
+    for (held = 0; held < ARRAYS_HELD; held++) {
+        if (arrays_held[held] != 0 &&
+            (char *)arrays_held[held] + ARRAY_COOKIE_BYTES == (char *)object) {
+            block = arrays_held[held];
+            arrays_held[held] = 0;
+            break;
+        }
+    }
+    free(block);
+}
+
+/* The check a modern compiler adds to `new[]`, which the oracle's counts never fail. */
+void __cxa_throw_bad_array_new_length(void) {}
+
 int popm(char *text_key, int argument)
 {
     (void)text_key;
