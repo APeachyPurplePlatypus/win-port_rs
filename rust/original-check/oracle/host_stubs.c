@@ -10,7 +10,7 @@ unsigned long generator_state;
 void *memory_by_handle[MEMORY_HANDLE_COUNT];
 unsigned char memory_locks_asked;
 
-void *MSHLock(int handle)
+__attribute__((weak)) void *MSHLock(int handle)
 {
     memory_locks_asked++;
     return handle != 0 ? memory_by_handle[handle] : 0;
