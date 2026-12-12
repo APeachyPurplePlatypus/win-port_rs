@@ -30,7 +30,7 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
 - `rust/`: the Rust port, a Cargo workspace.
   - `rust/rules`: the game rules. No dependencies, no operating-system calls.
   - `rust/host`: the original's drawing library and pixel routines (`src/gfx`, `src/asm`),
-    ported. No dependencies, no operating-system calls.
+    ported. It depends on `rust/rules` alone and makes no operating-system calls.
   - `rust/original-check`: runs ported routines beside the original C routines and compares
     the results (rule 9).
   - `rust/port-plan`: `port_plan.py` and the call graph it writes: which original routine

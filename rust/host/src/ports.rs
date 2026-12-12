@@ -1,0 +1,230 @@
+//! The drawing library's ports: locking a port's surface to reach its pixels, and filling and
+//! copying areas of it.
+
+use colonization_rules::drawing::Port;
+use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::screen_area::Rect;
+
+use crate::blitters::{asm_copy_bits, asm_fill_rect, Area, BitmapShape};
+use crate::surfaces::{
+    intersect_rect, msgraf_orient, return_null, wing_dib_pointer, DrawingSystem,
+};
+
+/// The bytes of one entry of a port's table of where its rows start.
+const ROW_START_BYTES: usize = 4;
+
+/// The ports a copy reads and writes, which may be one port.
+pub enum CopyPorts<'a> {
+    Apart {
+        from: &'a mut Port,
+        onto: &'a mut Port,
+    },
+    Same(&'a mut Port),
+}
+
+impl CopyPorts<'_> {
+    fn from(&mut self) -> &mut Port {
+        match self {
+            CopyPorts::Apart { from, .. } => from,
+            CopyPorts::Same(port) => port,
+        }
+    }
+
+    fn onto(&mut self) -> &mut Port {
+        match self {
+            CopyPorts::Apart { onto, .. } => onto,
+            CopyPorts::Same(port) => port,
+        }
+    }
+}
+
+/// The original's `GRPort_IsLocked`: 1 while a port's pixels can be reached, else nought.
+pub fn grport_is_locked(port: &Port) -> i8 {
+    i8::from(port.pixels != FarPointer::NONE)
+}
+
+/// The original's `GRPort_GetClip`: the area drawing on a port is kept inside.
+pub fn grport_get_clip(port: &Port) -> Rect {
+    port.clip
+}
+
+/// The original's `MSLockGraf`: where a port is not locked, reaches its surface's pixels and
+/// makes the table of where each of its rows starts. A port without a surface stays
+/// unlocked.
+pub fn mslock_graf(system: &mut DrawingSystem, port: &mut Port) {
+    if grport_is_locked(port) != 0 {
+        return;
+    }
+    port.pixels = wing_dib_pointer(system, port.window);
+    if port.pixels == FarPointer::NONE {
+        return;
+    }
+    let table_bytes = (port.height as u16).wrapping_mul(ROW_START_BYTES as u16);
+    port.rows = system.memory.allocate(usize::from(table_bytes));
+    let is_top_down = msgraf_orient(system, port.window) != 0;
+    let table = system.memory.bytes_mut(port.rows, "MSLockGraf");
+    for (row, start) in row_starts(port, is_top_down).enumerate() {
+        let entry = row * ROW_START_BYTES;
+        table
+            .get_mut(entry..entry + ROW_START_BYTES)
+            .unwrap_or_else(|| {
+                panic!("`MSLockGraf` writes row {row} of a table of {table_bytes} bytes")
+            })
+            .copy_from_slice(&start.to_le_bytes());
+    }
+}
+
+/// Where each row of a port starts from the start of its pixels: the first row is written
+/// even for a port of no height.
+fn row_starts(port: &Port, is_top_down: bool) -> impl Iterator<Item = i32> {
+    let stride = i32::from(port.row_bytes);
+    let (first, step) = if is_top_down {
+        (0, stride)
+    } else {
+        let last_row = i32::from(port.height.wrapping_sub(1));
+        (last_row.wrapping_mul(stride), stride.wrapping_neg())
+    };
+    let row_count = usize::try_from(port.height).unwrap_or(0).max(1);
+    std::iter::successors(Some(first), move |start| Some(start.wrapping_add(step))).take(row_count)
+}
+
+/// The original's `MSUnlockGraf`: where a port is locked, lets its pixels go and gives back
+/// the table of where its rows start, whose far pointer the port keeps.
+pub fn msunlock_graf(system: &mut DrawingSystem, port: &mut Port) {
+    if grport_is_locked(port) == 0 {
+        return;
+    }
+    port.pixels = return_null(port.window);
+    system.memory.free(port.rows, "MSUnlockGraf");
+}
+
+/// The original's `GRPort_FillColor`: fills the part of an area inside a port's clip with
+/// one colour. A port that is not locked is locked first, and left locked.
+pub fn grport_fill_color(system: &mut DrawingSystem, port: &mut Port, area: &Rect, color: i16) {
+    if grport_is_locked(port) == 0 {
+        mslock_graf(system, port);
+    }
+    let filled = intersect_rect(area, &port.clip);
+    let Some(filled) = area_of(&filled) else {
+        return;
+    };
+    let shape = bitmap_shape(system, port);
+    let pixels = system.memory.bytes_mut(port.pixels, "GRPort_FillColor");
+    asm_fill_rect(pixels, shape, filled, color as u8);
+}
+
+/// The original's `GRPort_FillColor_all`: fills all of a port's clip with one colour.
+pub fn grport_fill_color_all(system: &mut DrawingSystem, port: &mut Port, color: i16) {
+    let clip = port.clip;
+    grport_fill_color(system, port, &clip, color);
+}
+
+/// The original's `GRPort_CopyToPort`: copies the part of `source` inside one port's clip
+/// onto the part of `destination` inside another's, as much of it as both parts hold. A
+/// port that is not locked is locked for the copy only.
+pub fn grport_copy_to_port(
+    system: &mut DrawingSystem,
+    ports: &mut CopyPorts,
+    source: &Rect,
+    destination: &Rect,
+) {
+    let from_was_locked = lock_for_a_moment(system, ports.from());
+    let onto_was_locked = lock_for_a_moment(system, ports.onto());
+    let from_area = intersect_rect(source, &ports.from().clip);
+    let onto_area = intersect_rect(destination, &ports.onto().clip);
+    let width = width_of(&onto_area).min(width_of(&from_area));
+    let height = height_of(&onto_area).min(height_of(&from_area));
+    if width != 0 && height != 0 {
+        let from = *ports.from();
+        let onto = *ports.onto();
+        let from_shape = bitmap_shape(system, &from);
+        let onto_shape = bitmap_shape(system, &onto);
+        let mut bitmaps = system
+            .memory
+            .copy_bitmaps(from.pixels, onto.pixels, "GRPort_CopyToPort");
+        let copied = Area {
+            x: from_area.left,
+            y: from_area.top,
+            width,
+            height,
+        };
+        asm_copy_bits(
+            &mut bitmaps,
+            from_shape,
+            onto_shape,
+            copied,
+            onto_area.left,
+            onto_area.top,
+        );
+    }
+    if !from_was_locked {
+        msunlock_graf(system, ports.from());
+    }
+    if !onto_was_locked {
+        msunlock_graf(system, ports.onto());
+    }
+}
+
+/// Locks a port that is not locked, and says whether it was locked already.
+fn lock_for_a_moment(system: &mut DrawingSystem, port: &mut Port) -> bool {
+    let was_locked = grport_is_locked(port) != 0;
+    if !was_locked {
+        mslock_graf(system, port);
+    }
+    was_locked
+}
+
+/// How the blitters are told a port's pixels lie: rows `row_bytes` apart, counted from the
+/// last in memory where the surface is not top-down.
+fn bitmap_shape(system: &DrawingSystem, port: &Port) -> BitmapShape {
+    let direction = if msgraf_orient(system, port.window) != 0 {
+        1
+    } else {
+        -1
+    };
+    BitmapShape {
+        stride: port.row_bytes.wrapping_mul(direction),
+        height: port.height,
+    }
+}
+
+fn area_of(area: &Rect) -> Option<Area> {
+    let width = width_of(area);
+    let height = height_of(area);
+    (width != 0 && height != 0).then_some(Area {
+        x: area.left,
+        y: area.top,
+        width,
+        height,
+    })
+}
+
+fn width_of(area: &Rect) -> i16 {
+    area.right.wrapping_sub(area.left)
+}
+
+fn height_of(area: &Rect) -> i16 {
+    area.bottom.wrapping_sub(area.top)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surfaces::GrafRec;
+
+    #[test]
+    #[should_panic(expected = "`MSLockGraf` writes row 0 of a table of 0 bytes")]
+    fn locking_a_port_of_no_height_writes_past_its_table() {
+        let mut system = DrawingSystem::default();
+        let bitmap = system.create_bitmap(4);
+        let window = system.keep_record(GrafRec {
+            bitmap,
+            ..GrafRec::default()
+        });
+        let mut port = Port {
+            window,
+            ..Port::default()
+        };
+        mslock_graf(&mut system, &mut port);
+    }
+}
