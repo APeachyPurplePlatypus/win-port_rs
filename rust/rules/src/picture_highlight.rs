@@ -1,12 +1,14 @@
 //! The highlight on a popup's current picture: putting it on, taking it off, and moving it
-//! with the keys.
+//! with the keys or a click.
 
 use crate::control::Control;
 use crate::control_chain::Controls;
+use crate::event_table::Handler;
 use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::{Drawing, WindowSystem};
 use crate::popup::{popup_done, Popup};
+use crate::popup_controls::FIRST_REGION_ID;
 use crate::popup_lists::{picture_area, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS};
 use crate::screen_area::Rect;
 use crate::window_system::{copy_all_to_screen_1050_843b, msshow_control_1050_8459};
@@ -131,9 +133,9 @@ pub fn redraw_sprite_square(
     show_regions_around(controls, popup, system, picture, ROUTINE);
 }
 
-/// Whether the keys move the highlight: only between two pictures or more, and only on a
-/// popup with no items.
-fn keys_move_between_pictures(popup: &Popup, routine: &str) -> bool {
+/// Whether the keys and clicks move the highlight: only between two pictures or more, and
+/// only on a popup with no items.
+fn highlight_moves_between_pictures(popup: &Popup, routine: &str) -> bool {
     let Some(first) = popup.first_picture else {
         return false;
     };
@@ -194,7 +196,7 @@ pub fn key_click(
         popup_done(game, popup);
         return;
     }
-    if !keys_move_between_pictures(popup, ROUTINE) {
+    if !highlight_moves_between_pictures(popup, ROUTINE) {
         return;
     }
     if BACK_KEYS.contains(&key) {
@@ -206,5 +208,46 @@ pub fn key_click(
             .expect("the keys move only where there is a first");
         let choose = |popup: &Popup, current| picture_after(popup, current, first, ROUTINE);
         move_highlight(game, controls, popup, system, choose, ROUTINE);
+    }
+}
+
+/// The picture `position` places after the first; a position below nought is the first.
+fn picture_counted_from(popup: &Popup, first: usize, position: i16, routine: &str) -> usize {
+    let mut picture = first;
+    for _ in 0..position.max(0) {
+        picture = popup
+            .arena
+            .place_at(picture + PICTURE_NEXT, routine)
+            .unwrap_or_else(|| panic!("{routine} counts on past the popup's last picture"));
+    }
+    picture
+}
+
+/// The original's `sprite_click`: a click on the region of one of a popup's pictures moves
+/// the highlight to that picture, where the keys would move it.
+pub fn sprite_click(
+    game: &Game,
+    controls: &Controls,
+    popup: &mut Popup,
+    system: &mut (impl Drawing + WindowSystem),
+    region_id: i16,
+) {
+    const ROUTINE: &str = "sprite_click";
+
+    if !highlight_moves_between_pictures(popup, ROUTINE) {
+        return;
+    }
+    let first = popup
+        .first_picture
+        .expect("the highlight moves only where there is a first");
+    let position = region_id.wrapping_sub(FIRST_REGION_ID);
+    let choose = |popup: &Popup, _| picture_counted_from(popup, first, position, ROUTINE);
+    move_highlight(game, controls, popup, system, choose, ROUTINE);
+    if popup.on_click != Handler::NONE {
+        panic!(
+            "{ROUTINE} would call the popup's own click routine at {:#x}, which no routine of \
+             the game sets",
+            popup.on_click.0
+        );
     }
 }

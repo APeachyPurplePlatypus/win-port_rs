@@ -373,6 +373,8 @@ Popup_DrawDude
 Popup_fill_area
 popup_done
 key_click
+sprite_click
+port_update
 radio_double_click
 button_click
 map_draw_unit_marks

@@ -172,7 +172,9 @@ use colonization_rules::pedia_window::{
     pedia_win_done, pedia_win_init, pedia_win_init_default, pedia_win_on_okclick, NewPediaWindow,
     PediaWindowParts, PEDIA_WIN_ON_OKCLICK,
 };
-use colonization_rules::picture_highlight::{draw_sprite_square, key_click, redraw_sprite_square};
+use colonization_rules::picture_highlight::{
+    draw_sprite_square, key_click, redraw_sprite_square, sprite_click,
+};
 use colonization_rules::picture_preloading::preload_pictures;
 use colonization_rules::placement_handlers::{
     col_child_draw_all, col_child_min_button, col_child_on_move, col_child_on_size,
@@ -188,9 +190,10 @@ use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
 use colonization_rules::popup_closing::{popup_close, LEAVES_WINDOW_FLAG};
 use colonization_rules::popup_controls::{
-    popup_make_controls, BUTTON_CLICK, CONTROLS_MADE_FLAG, RADIO_DOUBLE_CLICK, SPRITE_CLICK,
+    popup_make_controls, BUTTON_CLICK, CONTROLS_MADE_FLAG, FIRST_REGION_ID, RADIO_DOUBLE_CLICK,
+    SPRITE_CLICK,
 };
-use colonization_rules::popup_drawing::popup_draw;
+use colonization_rules::popup_drawing::{popup_draw, port_update};
 use colonization_rules::popup_king::draw_kingo;
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
@@ -16642,6 +16645,66 @@ fn stepping_back_from_a_picture_with_none_before_it_is_refused() {
     );
 }
 
+/// A click on the region of a picture of a keyed popup: of each picture it may have, of one
+/// before the first, or of a region with no picture's id at all.
+fn sprite_click_case(dice: &mut Dice, number: usize) -> DrawnCase {
+    const NOT_A_PICTURE_S_REGION: i16 = 0;
+
+    let mut case = key_case(dice, number);
+    let count = case.numbers[2];
+    let position = dice.roll(count.max(1) as u32 + 1) as i16 - 1;
+    case.numbers[1] = if dice.one_in(8) {
+        NOT_A_PICTURE_S_REGION
+    } else {
+        FIRST_REGION_ID + position
+    };
+    case
+}
+
+#[test]
+fn sprite_click_matches_the_original() {
+    const CASES: usize = 2400;
+
+    let mut dice = Dice(0x5c1c);
+    let cases: Vec<DrawnCase> = (0..CASES)
+        .map(|number| sprite_click_case(&mut dice, number))
+        .collect();
+    assert_drawn_with_more_as_the_original("sprite_click", &cases, |case, game, system| {
+        game.text_color = case.more[TEXT_COLOR_NUMBER] as u8;
+        let (controls, mut popup) = keyed_popup(case);
+        sprite_click(game, &controls, &mut popup, system, case.numbers[1]);
+        ([popup.result, current_picture_number(&popup)], Vec::new())
+    });
+}
+
+fn click_two_pictures(region_id: i16, on_click: Handler) {
+    let case = DrawnCase {
+        numbers: [1, region_id, 2, 0, 0, 0],
+        ..DrawnCase::PLAIN
+    };
+    let (controls, popup) = keyed_popup(&case);
+    let mut popup = Popup { on_click, ..popup };
+    sprite_click(
+        &case.game(),
+        &controls,
+        &mut popup,
+        &mut case.system(),
+        region_id,
+    );
+}
+
+#[test]
+#[should_panic(expected = "sprite_click counts on past the popup's last picture")]
+fn a_click_past_the_last_picture_is_refused() {
+    click_two_pictures(FIRST_REGION_ID + 2, Handler::NONE);
+}
+
+#[test]
+#[should_panic(expected = "sprite_click would call the popup's own click routine at 0x1")]
+fn a_popup_s_own_click_routine_is_refused() {
+    click_two_pictures(FIRST_REGION_ID + 1, Handler(1));
+}
+
 const CLICKED_ITEM_IDS: [i16; 5] = [7, -1, 0, 0x7fff, 2];
 const FIRST_CLICKED_ITEM: usize = 0x10;
 const CLICKED_ITEM_BYTES: usize = 0x12;
@@ -27361,8 +27424,9 @@ fn popup_close_matches_the_original() {
     assert_matches_original("Popup_close", &oracle_input, &ported_results);
 }
 
-/// A case of `Popup_draw`: a popup given all it holds, drawn once or twice, the second time
-/// as its window is repainted, with the last drawing's calls noted from `first_call` on.
+/// A case of `Popup_draw` or `port_update`: a popup given all it holds, drawn once or twice,
+/// the second time as its window is repainted, with the last drawing's calls noted from
+/// `first_call` on.
 #[derive(Clone)]
 struct DrawPopupCase {
     given: MakeControlsCase,
@@ -27370,6 +27434,9 @@ struct DrawPopupCase {
     first_call: i16,
     /// The popup's text, other and highlight colours.
     colours: [i16; 3],
+    /// Whether the last drawing is `port_update`'s, which finds no current popup before the
+    /// first drawing; the others are `Popup_draw`'s.
+    is_last_by_port_update: bool,
 }
 
 /// Matches `oracle/groups/window_system.c`: how many pictures a case's answer gives the
@@ -27395,9 +27462,14 @@ impl DrawPopupCase {
         ] = self.colours;
         system.focus_noted_by_id = true;
         let mut controls = Controls::default();
-        for _ in 0..self.drawings {
+        for drawing in 1..=self.drawings {
             system.calls.clear();
-            popup_draw(&mut game, &mut system, &mut controls, &mut popup);
+            if drawing == self.drawings && self.is_last_by_port_update {
+                let current = game.popup_is_current.then_some(&mut popup);
+                port_update(&mut game, &mut system, &mut controls, current);
+            } else {
+                popup_draw(&mut game, &mut system, &mut controls, &mut popup);
+            }
         }
         (game, system, popup)
     }
@@ -27501,6 +27573,7 @@ fn random_draw_popup_case(dice: &mut Dice) -> DrawPopupCase {
         drawings,
         first_call: 0,
         colours: [0x11, 0x22, 0x33].map(|colour| colour * dice.roll(3) as i16),
+        is_last_by_port_update: false,
     }
 }
 
@@ -27528,13 +27601,9 @@ fn rows_of_every_width(dice: &mut Dice) -> Vec<DrawPopupCase> {
         .collect()
 }
 
-#[test]
-fn popup_draw_matches_the_original() {
-    let mut dice = Dice(0xd1a3);
-    let rows = rows_of_every_width(&mut dice);
-    let cases: Vec<DrawPopupCase> = (0..1500)
-        .map(|_| random_draw_popup_case(&mut dice))
-        .chain(rows)
+fn assert_popups_drawn_as_the_original(routine: &str, cases: Vec<DrawPopupCase>) {
+    let cases: Vec<DrawPopupCase> = cases
+        .into_iter()
         .flat_map(DrawPopupCase::in_stretches)
         .collect();
     let oracle_input: Vec<u8> = cases.iter().flat_map(DrawPopupCase::oracle_input).collect();
@@ -27542,5 +27611,28 @@ fn popup_draw_matches_the_original() {
         .iter()
         .flat_map(DrawPopupCase::ported_answer)
         .collect();
-    assert_matches_original("Popup_draw", &oracle_input, &ported_results);
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn popup_draw_matches_the_original() {
+    let mut dice = Dice(0xd1a3);
+    let rows = rows_of_every_width(&mut dice);
+    let cases = (0..1500)
+        .map(|_| random_draw_popup_case(&mut dice))
+        .chain(rows)
+        .collect();
+    assert_popups_drawn_as_the_original("Popup_draw", cases);
+}
+
+#[test]
+fn port_update_matches_the_original() {
+    let mut dice = Dice(0x9a7e);
+    let cases = (0..600)
+        .map(|_| DrawPopupCase {
+            is_last_by_port_update: true,
+            ..random_draw_popup_case(&mut dice)
+        })
+        .collect();
+    assert_popups_drawn_as_the_original("port_update", cases);
 }

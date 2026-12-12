@@ -88,6 +88,19 @@ pub fn popup_draw(
     popup.flags |= DRAWN_FLAG;
 }
 
+/// The original's `port_update`: draws the current popup again, as its window asks when it
+/// is repainted. Without a current popup it does nothing.
+pub fn port_update(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls),
+    controls: &mut Controls,
+    popup: Option<&mut Popup>,
+) {
+    if let Some(popup) = popup {
+        popup_draw(game, host, controls, popup);
+    }
+}
+
 fn pictures_of(popup: &Popup) -> Vec<usize> {
     let mut pictures = Vec::new();
     let mut next = popup.first_picture;

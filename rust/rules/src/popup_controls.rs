@@ -61,7 +61,7 @@ const EDIT_BOX_ID: i16 = 0x14;
 const FIRST_BUTTON_ID: i16 = 0x64;
 const FIRST_CHECK_BOX_ID: i16 = 0xc8;
 const RADIO_SET_ID: i16 = 0xc8;
-const FIRST_REGION_ID: i16 = 0x12c;
+pub const FIRST_REGION_ID: i16 = 0x12c;
 
 /// How much narrower than the widest item the radio buttons' area is.
 const RADIO_AREA_TRIM: i16 = 5;
