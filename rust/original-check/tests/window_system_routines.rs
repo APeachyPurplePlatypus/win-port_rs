@@ -64,6 +64,7 @@ use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
+use colonization_rules::edge_pictures::init_cloak_sprites;
 use colonization_rules::europe_ships::*;
 use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
@@ -201,7 +202,7 @@ use colonization_rules::screen_windows::{
     europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
-use colonization_rules::sprite_drag::drag_sprite;
+use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
@@ -560,8 +561,8 @@ struct NotingSystem {
     /// Whether the ports the system makes are given rows: `MADE_PORT_ROWS` over an area and
     /// `SIZED_PORT_ROWS` over a width and a height.
     made_ports_get_rows: bool,
-    /// Whether a picture cut out of a port is marked with the place it was cut from: its
-    /// bounds become the place across and down, the width and the height.
+    /// Whether a picture cut out of a port is marked with which cut it was: the left edge of
+    /// its bounds becomes how many pictures have been cut, this one included.
     marks_cut_pictures: bool,
     disc: DiscPlayer,
     /// Where the mouse is at each look while a runner holds the button down, as the
@@ -1518,12 +1519,11 @@ impl Drawing for NotingSystem {
         height: i16,
     ) {
         if self.marks_cut_pictures {
-            sprite.bounds = Rect {
-                left: x,
-                top: y,
-                right: width,
-                bottom: height,
-            };
+            let earlier_cuts = self
+                .calls
+                .iter()
+                .filter(|noted| matches!(noted.call, SystemCall::ExtractSprite));
+            sprite.bounds.left = earlier_cuts.count() as i16 + 1;
         }
         let noted = self.note(SystemCall::ExtractSprite, from.window);
         noted.numbers = [x, y, width];
@@ -12102,16 +12102,13 @@ fn hold_the_button(system: &mut NotingSystem, case: &DrawnCase, script_at: usize
 /// Each ground and terrain picture numbered by its place in the one table they make, from
 /// nought, as the oracle's runner numbers them.
 fn number_the_grounds_and_terrain(art: &mut MapArt) {
-    let pictures = art.bases.iter_mut().chain(art.terrain.iter_mut());
-    for (picture, place) in pictures.zip(0i16..) {
-        *picture = Sprite::EMPTY;
-        picture.bounds.left = place;
-    }
+    number_pictures(&mut art.bases, 0);
+    number_pictures(&mut art.terrain, art.bases.len() as i16);
 }
 
 /// Sheets on two surfaces, of the water picture's size, of none and of the most 16 bits
-/// hold. Every ground and terrain picture is written, so that a picture cut into the wrong
-/// place shows.
+/// hold. Every ground and terrain picture is written, each marked by which cut it holds, so
+/// that a picture cut into the wrong place shows.
 #[test]
 fn init_water_sprites_matches_the_original() {
     const SHEETS: [(u32, (i16, i16)); 3] = [
@@ -12149,6 +12146,27 @@ fn init_water_sprites_matches_the_original() {
     assert_matches_original("init_water_sprites", &oracle_input, &ported_results);
 }
 
+/// The one way the edges are made: every edge picture is written, each marked by which
+/// cut it holds, so that a picture cut into the wrong place shows.
+#[test]
+fn init_cloak_sprites_matches_the_original() {
+    const UNUSED: u8 = 0;
+    let mut game = Game::blank();
+    number_the_grounds_and_terrain(&mut game.map_art);
+    number_pictures(&mut game.map_art.edges, FIRST_EDGE_PICTURE);
+    let mut system = NotingSystem {
+        marks_cut_pictures: true,
+        ..noting_system(0)
+    };
+    init_cloak_sprites(&mut game, &mut system);
+    let mut ported_results = Vec::new();
+    for picture in &game.map_art.edges {
+        ported_results.extend(area_bytes(&picture.bounds));
+    }
+    extend_with_calls(&mut ported_results, &system);
+    assert_matches_original("init_cloak_sprites", &[UNUSED], &ported_results);
+}
+
 /// Matches `oracle/groups/window_system.c`: where the mouse script starts in a drag's case.
 const DRAG_LOOKS_AT: usize = 0;
 
@@ -12181,19 +12199,7 @@ fn drag_sprite_matches_the_original() {
     }
 
     assert_drawn_as_the_original("drag_sprite", &cases, |case, _, system| {
-        let [width, height, x, y, picture_left, _] = case.numbers;
-        let window = GameWindowParts {
-            port: Port {
-                width,
-                height,
-                ..case.port()
-            },
-            screen: case.screen(),
-            table: EventTable::EMPTY,
-            events: EventWindow::NOT_RUNNING,
-            dialog: DialogWindow::default(),
-            game: GameWindow::default(),
-        };
+        let [_, _, x, y, picture_left, _] = case.numbers;
         let picture = Sprite {
             bounds: Rect {
                 left: picture_left,
@@ -12202,9 +12208,73 @@ fn drag_sprite_matches_the_original() {
             ..Sprite::EMPTY
         };
         hold_the_button(system, case, DRAG_LOOKS_AT);
+        let window = game_window_sized_by(case);
         let (let_go_x, let_go_y) = drag_sprite(system, &window, &picture, x, y);
         [let_go_x, let_go_y]
     });
+}
+
+/// The window whose event is handled while a click is dragged over it.
+const CLICKED_WINDOW_OBJECT: WindowRef = WindowRef(0x0031_2000);
+
+/// The case's window, with a port as wide and as tall as its first two numbers.
+fn game_window_sized_by(case: &DrawnCase) -> GameWindowParts {
+    let [width, height, ..] = case.numbers;
+    GameWindowParts {
+        port: Port {
+            width,
+            height,
+            ..case.port()
+        },
+        screen: case.screen(),
+        table: EventTable::EMPTY,
+        events: EventWindow::NOT_RUNNING,
+        dialog: DialogWindow::default(),
+        game: GameWindow::default(),
+    }
+}
+
+/// Two windows of two sizes, each clicked at two places and dragged along paths that let
+/// go at once, stay inside and leave.
+#[test]
+fn dispatch_click_matches_the_original() {
+    const SIZES: [(i16, i16); 2] = [(640, 480), (40, 0)];
+    const CLICKS: [(i16, i16); 2] = [(12, 34), (-3, 500)];
+    let paths: [&[(i16, i16)]; 3] = [&[], &[(5, 6), (30, 0)], &[(700, 3), (-1, -1)]];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for (width, height) in SIZES {
+            for (x, y) in CLICKS {
+                for path in paths {
+                    let numbers = [width, height, 0, 0, 0, 0];
+                    cases.push(press_case(window, numbers, &[x, y], path));
+                }
+            }
+        }
+    }
+
+    assert_drawn_as_the_original("dispatch_click", &cases, |case, game, system| {
+        game.event_window = CLICKED_WINDOW_OBJECT;
+        hold_the_button(system, case, LOOKS_AFTER_A_CLICK_AT);
+        let (x, y) = clicked_place(case);
+        dispatch_click(game, system, &game_window_sized_by(case), x, y);
+        [0, 0]
+    });
+}
+
+#[test]
+#[should_panic(expected = "dispatch_click drags a picture over no window")]
+fn a_click_dragged_over_no_window_is_refused() {
+    const BUTTON_IS_UP: u32 = 1;
+    let case = DrawnCase::PLAIN;
+    let mut system = noting_system(BUTTON_IS_UP);
+    dispatch_click(
+        &Game::blank(),
+        &mut system,
+        &game_window_sized_by(&case),
+        1,
+        2,
+    );
 }
 
 /// Each window with each box of `count` pressed and none, each followed along each path of

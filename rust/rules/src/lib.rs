@@ -65,6 +65,7 @@ pub mod drawn_goods;
 pub mod drawn_icons;
 pub mod drawn_square;
 pub mod drawn_text;
+pub mod edge_pictures;
 pub mod europe_ships;
 pub mod europe_trade;
 pub mod event_table;
