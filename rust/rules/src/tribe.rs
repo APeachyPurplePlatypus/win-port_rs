@@ -51,6 +51,10 @@ impl Tribe {
         self.0[FLAGS_OFFSET] & DESTROYED_FLAG != 0
     }
 
+    pub fn mark_destroyed(&mut self) {
+        self.0[FLAGS_OFFSET] |= DESTROYED_FLAG;
+    }
+
     pub fn muskets(&self) -> i8 {
         self.0[MUSKETS_OFFSET] as i8
     }
@@ -59,8 +63,16 @@ impl Tribe {
         self.0[HORSE_HERDS_OFFSET] as i8
     }
 
+    pub fn set_horse_herds(&mut self, horse_herds: i8) {
+        self.0[HORSE_HERDS_OFFSET] = horse_herds as u8;
+    }
+
     pub fn horses(&self) -> i16 {
         self.i16_at(HORSES_OFFSET)
+    }
+
+    pub fn set_horses(&mut self, horses: i16) {
+        self.0[HORSES_OFFSET..][..2].copy_from_slice(&horses.to_le_bytes());
     }
 
     pub fn silver_base(&self) -> i16 {

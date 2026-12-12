@@ -324,6 +324,7 @@ use colonization_rules::unit::{
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
+use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_threat::village_anger;
 use colonization_rules::vlist::VList;
 use colonization_rules::water_pictures::init_water_sprites;
@@ -917,7 +918,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 94] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 95] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1047,6 +1048,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 94] = [
     (b"TEAPARTY", b"%NUMBER0 %STRING0 thrown in at %STRING1 by %STRING2\n\0"),
     (b"TRADENONE", b"No trade routes.\n\0"),
     (b"TRADENONE2", b"No %STRING0 routes.\n\0"),
+    (b"EXTINCT", b"The %STRING0 are no more.\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -28180,6 +28182,7 @@ struct AskCase {
     tax: Option<TaxCase>,
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
+    removal: Option<VillageRemoval>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -29548,6 +29551,203 @@ fn random_routes_listed(dice: &mut Dice) -> RoutesListed {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the map, settlements and units of a removal.
+const REMOVAL_MAP_BYTES: usize = 64;
+const REMOVAL_SETTLEMENTS: usize = 5;
+const REMOVAL_UNITS: usize = 6;
+const TRIBE_ADJECTIVE_OFFSET: usize = 2;
+
+#[derive(Clone, Copy)]
+struct RemovedUnit {
+    x: u8,
+    y: u8,
+    owner: u8,
+    home: i8,
+    above: i16,
+    below: i16,
+}
+
+#[derive(Clone, Copy)]
+struct RemovedTribe {
+    settlement_count: u8,
+    horse_herds: i8,
+    flags: u8,
+    horses: i16,
+}
+
+/// A settlement removed from a small map, with the natives who live there.
+#[derive(Clone)]
+struct VillageRemoval {
+    map_size: MapSize,
+    features: [u8; REMOVAL_MAP_BYTES],
+    settlement_count: i16,
+    unit_count: i16,
+    selected_unit: i16,
+    settlements: [Settlement; REMOVAL_SETTLEMENTS],
+    units: [RemovedUnit; REMOVAL_UNITS],
+    unit_counts: [u8; 4],
+    tribes: [RemovedTribe; TRIBE_COUNT],
+}
+
+impl VillageRemoval {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.map_size.width, self.map_size.height]);
+        bytes.extend(self.features);
+        bytes.extend(numbers_bytes(&[
+            self.settlement_count,
+            self.unit_count,
+            self.selected_unit,
+        ]));
+        for settlement in &self.settlements {
+            bytes.extend(settlement.0);
+        }
+        for unit in &self.units {
+            bytes.extend([unit.x, unit.y, unit.owner, unit.home as u8]);
+            bytes.extend(numbers_bytes(&[unit.above, unit.below]));
+        }
+        bytes.extend(self.unit_counts);
+        for tribe in &self.tribes {
+            bytes.extend([tribe.settlement_count, tribe.horse_herds as u8, tribe.flags]);
+            bytes.extend(tribe.horses.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = self.map_size;
+        game.map = MapPlanes {
+            terrain: vec![0; REMOVAL_MAP_BYTES],
+            features: self.features.to_vec(),
+            continents: vec![0; REMOVAL_MAP_BYTES],
+            sites: vec![0; REMOVAL_MAP_BYTES],
+        };
+        serve_the_search_pool(game);
+        game.header.set_settlement_count(self.settlement_count);
+        game.header.set_unit_count(self.unit_count);
+        game.header.set_selected_unit(self.selected_unit);
+        game.settlements[..REMOVAL_SETTLEMENTS].copy_from_slice(&self.settlements);
+        for (record, given) in game.units.records.iter_mut().zip(&self.units) {
+            record.set_position(given.x, given.y);
+            record.0[OWNER_AND_FLAGS_OFFSET] = given.owner;
+            record.set_home(given.home);
+            record.set_unit_above(given.above);
+            record.set_unit_below(given.below);
+        }
+        game.standings.unit_counts[..4].copy_from_slice(&self.unit_counts);
+        for (tribe, given) in self.tribes.iter().enumerate() {
+            game.tribe_settlement_counts[tribe] = given.settlement_count;
+            let record = &mut game.tribes[tribe];
+            record.set_horse_herds(given.horse_herds);
+            record.0[tribe::FLAGS_OFFSET] = given.flags;
+            record.set_horses(given.horses);
+            game.tribe_words[tribe].0[TRIBE_ADJECTIVE_OFFSET..][..2]
+                .copy_from_slice(&(tribe as i16 % 2).to_le_bytes());
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.map.features.clone();
+        bytes.extend(numbers_bytes(&[
+            game.header.settlement_count(),
+            game.header.unit_count(),
+            game.header.selected_unit(),
+        ]));
+        for settlement in &game.settlements[..REMOVAL_SETTLEMENTS] {
+            bytes.extend(settlement.0);
+        }
+        for unit in &game.units.records[..REMOVAL_UNITS] {
+            bytes.extend(unit.0);
+        }
+        bytes.extend(&game.standings.unit_counts[..4]);
+        for (tribe, record) in game.tribes.iter().enumerate() {
+            bytes.extend([
+                game.tribe_settlement_counts[tribe],
+                record.horse_herds() as u8,
+                record.0[tribe::FLAGS_OFFSET],
+            ]);
+            bytes.extend(record.horses().to_le_bytes());
+        }
+        bytes.extend(numbers_bytes(&[
+            game.current.settlement_requested,
+            game.current.tribe_requested,
+        ]));
+        bytes
+    }
+}
+
+const REMOVAL_MAP_SIZE: MapSize = MapSize {
+    width: 8,
+    height: 8,
+};
+/// Places: off the map's top or left, on it, and past its right or bottom.
+const REMOVAL_PLACES: u32 = 10;
+const REMOVAL_SETTLEMENT_COUNTS: [i16; 6] = [0, 1, 2, 3, 5, 5];
+const REMOVAL_UNIT_COUNTS: [i16; 5] = [0, 1, 3, 6, 6];
+const REMOVAL_SELECTED_UNITS: [i16; 5] = [0, 1, 2, 5, -1];
+/// Unit owners: a power and the tribes, under random high bits.
+const REMOVAL_UNIT_OWNERS: [u8; 5] = [1, 4, 5, 7, 11];
+/// Homes: none, each settlement, one past them, and the lowest a byte holds.
+const REMOVAL_HOMES: [i8; 9] = [-1, 0, 1, 2, 3, 4, 5, -128, 0x7f];
+/// Settlements a tribe counts: none, which wraps, one, which ends it, and more.
+const TRIBE_SETTLEMENT_COUNTS: [u8; 6] = [0, 1, 1, 2, 5, 0xff];
+const HORSE_HERDS_GIVEN: [i8; 6] = [-128, -3, 0, 1, 5, 127];
+const HORSES_GIVEN: [i16; 8] = [-32768, -300, -1, 0, 1, 7, 100, 32767];
+
+/// Settlements owned by tribes on and off a small map, and tribes' and a power's units,
+/// each starting a stack or under the one before, at home in each settlement or none.
+///
+/// Left out: a settlement owned by no tribe, whose tribe's count the original reads outside
+/// the tribes' counts, and a negative settlement, whose square it reads before the table.
+fn random_village_removal(dice: &mut Dice) -> VillageRemoval {
+    let place = |dice: &mut Dice| dice.roll(REMOVAL_PLACES) as u8;
+    let settlements = std::array::from_fn(|_| {
+        let mut record = Settlement(std::array::from_fn(|_| dice.roll(0x100) as u8));
+        record.0[settlement::X_OFFSET] = place(dice);
+        record.0[settlement::Y_OFFSET] = place(dice);
+        record.0[settlement::OWNER_OFFSET] =
+            EUROPEAN_NATION_COUNT + dice.roll(TRIBE_COUNT as u32) as u8;
+        record
+    });
+    let mut units: [RemovedUnit; REMOVAL_UNITS] = std::array::from_fn(|_| RemovedUnit {
+        x: 0,
+        y: 0,
+        owner: 0,
+        home: 0,
+        above: NO_FRAME,
+        below: NO_FRAME,
+    });
+    for index in 0..REMOVAL_UNITS {
+        let is_under_the_one_before = index > 0 && dice.roll(2) == 0;
+        let (x, y) = if is_under_the_one_before {
+            units[index - 1].below = index as i16;
+            units[index].above = index as i16 - 1;
+            (units[index - 1].x, units[index - 1].y)
+        } else {
+            (place(dice), place(dice))
+        };
+        units[index].x = x;
+        units[index].y = y;
+        units[index].owner = dice.pick(&REMOVAL_UNIT_OWNERS) | (dice.roll(0x10) as u8) << 4;
+        units[index].home = dice.pick(&REMOVAL_HOMES);
+    }
+    VillageRemoval {
+        map_size: REMOVAL_MAP_SIZE,
+        features: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        settlement_count: dice.pick(&REMOVAL_SETTLEMENT_COUNTS),
+        unit_count: dice.pick(&REMOVAL_UNIT_COUNTS),
+        selected_unit: dice.pick(&REMOVAL_SELECTED_UNITS),
+        settlements,
+        units,
+        unit_counts: std::array::from_fn(|_| dice.roll(4) as u8),
+        tribes: std::array::from_fn(|_| RemovedTribe {
+            settlement_count: dice.pick(&TRIBE_SETTLEMENT_COUNTS),
+            horse_herds: dice.pick(&HORSE_HERDS_GIVEN),
+            flags: dice.roll(0x100) as u8,
+            horses: dice.pick(&HORSES_GIVEN),
+        }),
+    }
+}
+
 /// Matches `oracle/groups/window_system.c`: the kinds of terrain whose defence is given.
 const DEFENCE_TERRAIN_KINDS: usize = 29;
 const SECOND_FATHERS_BYTE: usize = 1;
@@ -29929,6 +30129,9 @@ impl AskCase {
         if let Some(defence) = &self.defence {
             bytes.extend(defence.oracle_input());
         }
+        if let Some(removal) = &self.removal {
+            bytes.extend(removal.oracle_input());
+        }
         bytes
     }
 
@@ -30000,6 +30203,9 @@ impl AskCase {
         }
         if let Some(defence) = &self.defence {
             defence.set_up(&mut game);
+        }
+        if let Some(removal) = &self.removal {
+            removal.set_up(&mut game);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -30091,6 +30297,9 @@ impl AskCase {
         }
         if self.defence.is_some() {
             bytes.extend(DefenceCase::written(&game));
+        }
+        if self.removal.is_some() {
+            bytes.extend(VillageRemoval::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -30197,6 +30406,8 @@ enum Asking {
     /// The current colony's square recounted, as for `InStack`, and its production worked
     /// out.
     RefreshingColony,
+    /// A settlement given as the letters a box takes removed, which may run a popup once.
+    RemovingVillage,
     /// A defender given as the letters a box takes attacked by a unit given as the flags,
     /// which may run a popup once.
     Defending,
@@ -30325,6 +30536,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ChangingTaxes => dice.pick(&TAX_CHANGES),
         Asking::PickingRoute => dice.pick(&ROUTES_CHOSEN),
         Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
+        Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
     };
     let kind = loop {
         let kind = match asking {
@@ -30444,6 +30656,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Defending => Some(random_defence_case(dice)),
         _ => None,
     };
+    let removal = match asking {
+        Asking::RemovingVillage => Some(random_village_removal(dice)),
+        _ => None,
+    };
     AskCase {
         text,
         letter_limit,
@@ -30483,6 +30699,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         tax,
         routes,
         defence,
+        removal,
         is_production_written: asking == Asking::RefreshingColony,
     }
 }
@@ -31344,6 +31561,20 @@ fn raise_taxes_matches_the_original() {
         Asking::ChangingTaxes,
         4000,
         0x5cb0,
+    );
+}
+
+#[test]
+fn delete_village_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "delete_village",
+        |game, system, controls, report, text, _, fonts| {
+            delete_village(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::RemovingVillage,
+        3000,
+        0x5cf0,
     );
 }
 

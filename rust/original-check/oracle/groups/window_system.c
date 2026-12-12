@@ -14731,6 +14731,7 @@ extern Font *g_popup_font_small;
     "TEAPARTY\0%NUMBER0 %STRING0 thrown in at %STRING1 by %STRING2\n\0"                           \
     "TRADENONE\0No trade routes.\n\0"                                                           \
     "TRADENONE2\0No %STRING0 routes.\n\0"                                                       \
+    "EXTINCT\0The %STRING0 are no more.\n\0"                                                    \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16182,6 +16183,125 @@ static int defended(void *name, int defender, void *typed, int attacker)
 
 static void run_get_defense_cases(void) { run_popup_ask_cases(defended); }
 
+/* delete_village
+ * Run as popup_ask's runner runs its routines, the settlement given as the case's letters.
+ * case:   the map's width and height (16-bit each); the feature plane (REMOVAL_MAP_BYTES);
+ *         how many settlements and units the game counts and the selected unit (16-bit
+ *         each); every byte of REMOVAL_SETTLEMENTS settlements; for each of REMOVAL_UNITS
+ *         units its column, row, owner byte and home (one byte each) and the units above
+ *         and below it (16-bit each); each power's count of units (one byte each); for each
+ *         tribe its count of settlements, horse herds and flags (one byte each) and horses
+ *         (16-bit). The text pool holds SEARCH_POOL's texts, and a tribe's adjective is the
+ *         first for an even tribe and the second for an odd one.
+ * answer: before popup_ask's answer, the feature plane; how many settlements and units
+ *         the game counts and the selected unit (16-bit each); every byte of the
+ *         settlements and the units; each power's count of units; for each tribe its count
+ *         of settlements, horse herds and flags (one byte each) and horses (16-bit); the
+ *         settlement and tribe last asked for (16-bit each). */
+#define REMOVAL_MAP_BYTES 64
+#define REMOVAL_SETTLEMENTS 5
+#define REMOVAL_UNITS 6
+
+struct removed_unit {
+    unsigned char x;
+    unsigned char y;
+    unsigned char owner;
+    signed char home;
+    i16 above;
+    i16 below;
+} __attribute__((packed));
+
+struct removed_tribe {
+    unsigned char settlement_count;
+    signed char horse_herds;
+    unsigned char flags;
+    i16 horses;
+} __attribute__((packed));
+
+struct removal_case {
+    i16 width;
+    i16 height;
+    unsigned char features[REMOVAL_MAP_BYTES];
+    i16 settlement_count;
+    i16 unit_count;
+    i16 selected_unit;
+    Settlement settlements[REMOVAL_SETTLEMENTS];
+    struct removed_unit units[REMOVAL_UNITS];
+    unsigned char unit_counts[4];
+    struct removed_tribe tribes[TRIBE_RECORDS];
+} __attribute__((packed));
+
+static unsigned char removal_planes[4][REMOVAL_MAP_BYTES];
+
+static void set_up_the_removal(void)
+{
+    struct removal_case removal;
+    int index;
+
+    if (!read_exactly(&removal, sizeof removal))
+        exit(1);
+    __builtin_memset(removal_planes, 0, sizeof removal_planes);
+    __builtin_memcpy(removal_planes[1], removal.features, REMOVAL_MAP_BYTES);
+    g_plane0 = removal_planes[0];
+    g_plane1 = removal_planes[1];
+    g_plane2 = removal_planes[2];
+    g_plane3 = removal_planes[3];
+    g_map_size.w = removal.width;
+    g_map_size.h = removal.height;
+    serve_the_search_pool();
+    g_game.settlement_count = removal.settlement_count;
+    g_game.unit_count = removal.unit_count;
+    g_game.selected_unit = removal.selected_unit;
+    __builtin_memcpy(g_settlements, removal.settlements, sizeof removal.settlements);
+    __builtin_memset(g_units, 0, REMOVAL_UNITS * sizeof g_units[0]);
+    for (index = 0; index < REMOVAL_UNITS; index++) {
+        g_units[index].x = removal.units[index].x;
+        g_units[index].y = removal.units[index].y;
+        g_units[index].flags = removal.units[index].owner;
+        g_units[index].home = removal.units[index].home;
+        g_units[index].link = removal.units[index].above;
+        g_units[index].link2 = removal.units[index].below;
+    }
+    __builtin_memcpy(g_nation_unit_count, removal.unit_counts, 4);
+    __builtin_memset(g_tribes, 0, TRIBE_RECORDS * sizeof g_tribes[0]);
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        g_tribe_settlement_count[index] = removal.tribes[index].settlement_count;
+        g_tribes[index].horse_herds = removal.tribes[index].horse_herds;
+        g_tribes[index].flags = removal.tribes[index].flags;
+        g_tribes[index].horses = removal.tribes[index].horses;
+        g_tribe[index].adjective = (i16)(index % 2);
+    }
+}
+
+static int village_deleted(void *name, int settlement, void *typed, int kind)
+{
+    int index;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    set_up_the_removal();
+    delete_village(settlement);
+    write_exactly(removal_planes[1], REMOVAL_MAP_BYTES);
+    write_i16(g_game.settlement_count);
+    write_i16(g_game.unit_count);
+    write_i16(g_game.selected_unit);
+    write_exactly(g_settlements, REMOVAL_SETTLEMENTS * sizeof g_settlements[0]);
+    write_exactly(g_units, REMOVAL_UNITS * sizeof g_units[0]);
+    write_exactly(g_nation_unit_count, 4);
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        write_exactly(&g_tribe_settlement_count[index], 1);
+        write_exactly(&g_tribes[index].horse_herds, 1);
+        write_exactly(&g_tribes[index].flags, 1);
+        write_i16(g_tribes[index].horses);
+    }
+    write_i16(g_cur_settlement);
+    write_i16(g_cur_tribe);
+    return 0;
+}
+
+static void run_delete_village_cases(void) { run_popup_ask_cases(village_deleted); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -17381,6 +17501,7 @@ const struct oracle_runner window_system_runners[] = {
     { "route_get", run_route_get_cases },
     { "get_defense", run_get_defense_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
+    { "delete_village", run_delete_village_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
