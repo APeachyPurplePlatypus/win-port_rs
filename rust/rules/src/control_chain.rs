@@ -24,6 +24,48 @@ fn new_control_address(place: u32) -> FarPointer {
     FarPointer((NEW_CONTROLS_SEGMENT << 16) | offset)
 }
 
+/// Controls made together with `new[]`: where the first is kept, the others following it
+/// in turn, and what each keeps after its control.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MadeControls<T> {
+    pub first: FarPointer,
+    pub parts: Vec<T>,
+}
+
+impl<T> MadeControls<T> {
+    /// Where the control at `index` among them is kept.
+    pub fn address_of(&self, index: usize) -> FarPointer {
+        FarPointer(self.first.0 + index as u32 * NEW_CONTROL_STRIDE)
+    }
+
+    /// Where the control at `index` among them is kept, where there is one there.
+    pub fn address_at(&self, index: i16) -> Option<FarPointer> {
+        let index = usize::try_from(index).ok()?;
+        (index < self.parts.len()).then(|| self.address_of(index))
+    }
+
+    /// Where the control at `index` among them is kept, and what it keeps after its
+    /// control.
+    ///
+    /// Panics, naming `routine`, where there is no control at `index`: the original would
+    /// reach past the controls it made.
+    pub fn part_at(&mut self, index: usize, routine: &str) -> (FarPointer, &mut T) {
+        let address = self.address_of(index);
+        let count = self.parts.len();
+        let part = self.parts.get_mut(index).unwrap_or_else(|| {
+            panic!("{routine} reaches control {index} of the {count} it made together")
+        });
+        (address, part)
+    }
+}
+
+/// A control made with `new`: where it is kept, and what it keeps after its control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MadeControl<T> {
+    pub address: FarPointer,
+    pub part: T,
+}
+
 /// The controls of the game's windows, each found by where the original keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Controls {
@@ -48,6 +90,63 @@ impl Controls {
         self.keep_at(address, control);
         self.new_buttons.insert(address.0, button);
         address
+    }
+
+    /// Makes `count` controls together, as the original's `new[]` does, each built by
+    /// `construct`, at the first places in a row that no control made with `new` holds.
+    ///
+    /// Panics when there are not so many such places in a row.
+    pub fn make_controls<T: Default>(
+        &mut self,
+        count: usize,
+        construct: fn(&mut Control, &mut T),
+    ) -> MadeControls<T> {
+        let is_free = |place: u32| self.get(new_control_address(place)).is_none();
+        let first_place = (0..NEW_CONTROL_PLACES)
+            .find(|&first| {
+                (first..first + count as u32)
+                    .all(|place| place < NEW_CONTROL_PLACES && is_free(place))
+            })
+            .unwrap_or_else(|| panic!("no {count} places for new controls are free in a row"));
+        let mut made = MadeControls {
+            first: new_control_address(first_place),
+            parts: Vec::with_capacity(count),
+        };
+        for index in 0..count {
+            let mut control = Control::default();
+            let mut part = T::default();
+            construct(&mut control, &mut part);
+            self.keep_at(made.address_of(index), control);
+            made.parts.push(part);
+        }
+        made
+    }
+
+    /// Makes a control, as the original's `new` does, built by `construct`, at the first
+    /// place that no control made with `new` holds.
+    ///
+    /// Panics when every such place is held.
+    pub fn make_control<T: Default>(
+        &mut self,
+        construct: fn(&mut Control, &mut T),
+    ) -> MadeControl<T> {
+        let mut made = self.make_controls(1, construct);
+        MadeControl {
+            address: made.first,
+            part: made.parts.remove(0),
+        }
+    }
+
+    /// Changes the control at `address` with `change`.
+    ///
+    /// Panics, naming `writer`, when none is kept there.
+    pub fn change_at(
+        &mut self,
+        address: FarPointer,
+        writer: &str,
+        change: impl FnOnce(&mut Control),
+    ) {
+        change(self.at_mut(address, writer));
     }
 
     /// What the button made with `new` at `address` keeps after its control.

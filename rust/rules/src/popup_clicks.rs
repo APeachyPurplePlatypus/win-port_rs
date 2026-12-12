@@ -92,7 +92,7 @@ fn answer_without_cancelling(popup: &mut Popup, reader: &str) {
         .radios
         .as_ref()
         .unwrap_or_else(|| panic!("{reader} reads the radio buttons of a popup with none"));
-    if let Some(item) = item_at(popup, get_cur_item_1050_848f(radios), reader) {
+    if let Some(item) = item_at(popup, get_cur_item_1050_848f(&radios.part), reader) {
         popup.result = answer_of_item(popup, item, reader);
     }
 }

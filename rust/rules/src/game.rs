@@ -488,6 +488,9 @@ pub struct Game {
     pub cursors: [Cursor; CURSOR_COUNT],
     pub modal_window: WindowRef,
     pub popup_parent: WindowRef,
+    /// Whether a popup is the one its controls' routines act on, which the original keeps
+    /// as a pointer to it. No other popup runs while one is.
+    pub popup_is_current: bool,
     /// The game's own table of colours, which the system's palette for it is made for when
     /// the game starts.
     pub game_palette: ColorTable,
@@ -804,6 +807,7 @@ impl Game {
             cursors: [Cursor::default(); CURSOR_COUNT],
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
+            popup_is_current: false,
             game_palette: ColorTable::default(),
             backdrop_window: WindowRef::NONE,
             backdrop: None,

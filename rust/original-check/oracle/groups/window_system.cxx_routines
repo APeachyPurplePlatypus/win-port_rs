@@ -230,3 +230,4 @@ set_difficulty
 customize
 Popup_compute_size
 Popup_make_window
+Popup_make_controls

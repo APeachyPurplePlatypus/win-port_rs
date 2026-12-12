@@ -25,7 +25,7 @@ pub fn popup_clear(
     popup.window_object = None;
     popup.window = PopupWindow::default();
     popup.framed = 0;
-    popup_set_font(system, popup, popup_font);
+    popup_set_font(system, popup, look.popup_font, popup_font);
     forget_counts(popup);
     forget_places(popup);
     forget_sizes(popup);
@@ -90,7 +90,10 @@ fn forget_contents(popup: &mut Popup) {
     popup.first_picture = None;
     popup.first_edit = None;
     popup.title = None;
+    popup.list_box = None;
+    popup.check_boxes = None;
     popup.radios = None;
-    popup.edit_boxes.clear();
-    popup.regions.clear();
+    popup.edit_boxes = None;
+    popup.button_controls = None;
+    popup.regions = None;
 }
