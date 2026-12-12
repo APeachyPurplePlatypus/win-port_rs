@@ -42,7 +42,7 @@ use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::colony_site_scores::map_analysis;
-use colonization_rules::combat_strength::CombatSides;
+use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
 use colonization_rules::construction_menu::colony_win_build_list_add;
@@ -277,6 +277,7 @@ use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::square_names::{say_where, Asker};
 use colonization_rules::stack_counts::{num_cargo_vessels, reset_colony_units, reset_europe_units};
+use colonization_rules::stack_defence::best_defender;
 use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_stack_by_class};
 use colonization_rules::stack_placing::{
     make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
@@ -323,6 +324,7 @@ use colonization_rules::unit::{
     Orders, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
     OWNER_AND_FLAGS_OFFSET, SPECIALTY_OFFSET,
 };
+use colonization_rules::unit_chain::{next_unit, top_unit};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
@@ -30378,6 +30380,18 @@ fn clear_unrecorded_city(village: &mut VillageCase, settlement_count: i16, x: u8
 /// before the first colony. The defences are kept small enough
 /// that the strength times the bonus fits sixteen bits, which the original's sum does not
 /// leave.
+/// A defence in which a third of the units are artillery, which `best_defender` weighs
+/// apart.
+fn random_defence_with_artillery(dice: &mut Dice) -> DefenceCase {
+    let mut defence = random_defence_case(dice);
+    for unit in &mut defence.village.units {
+        if dice.roll(3) == 0 {
+            unit.kind = UnitKind::ARTILLERY.0;
+        }
+    }
+    defence
+}
+
 fn random_defence_case(dice: &mut Dice) -> DefenceCase {
     let mut village = random_village_case(dice);
     for index in 0..VILLAGE_UNITS {
@@ -30884,6 +30898,9 @@ enum Asking {
     /// A port asked for the unit given as the letters a box takes, with the rest of
     /// `ask_port`'s arguments given as the flags, which may run a popup for each page.
     PickingPort,
+    /// The defender of the stack of the unit given as the letters a box takes, against an
+    /// attacker given as the flags, each of whose units may run a popup once.
+    ChoosingDefender,
     /// The unit given as the letters a box takes trades with a village for the power given
     /// as the flags, which may run a popup for each offer.
     Trading,
@@ -31013,6 +31030,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ChangingTaxes => dice.pick(&TAX_CHANGES),
         Asking::PickingRoute => dice.pick(&ROUTES_CHOSEN),
         Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
+        Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32 + 1) as i16 - 1,
         Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
@@ -31029,7 +31047,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
             Asking::AdjustingPrices => i16::from(dice.roll(4) == 0),
             Asking::PickingRoute => dice.pick(&ROUTE_KINDS),
-            Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
+            Asking::Defending | Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::Trading => dice.pick(&TRADE_POWERS),
             Asking::PuttingDown
@@ -31144,6 +31162,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let defence = match asking {
         Asking::Defending => Some(random_defence_case(dice)),
+        Asking::ChoosingDefender => Some(random_defence_with_artillery(dice)),
         _ => None,
     };
     let removal = match asking {
@@ -31159,7 +31178,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading => &TRADE_ANSWERS,
         _ => &ASK_ANSWERS,
     };
-    AskCase {
+    let case = AskCase {
         text,
         letter_limit,
         typed,
@@ -31208,7 +31227,46 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         ports,
         trade,
         is_production_written: asking == Asking::RefreshingColony,
+    };
+    if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
+        return random_ask_case(dice, asking);
     }
+    case
+}
+
+/// The highest defence and the highest strength whose score, doubled, the 1995 program's
+/// 16-bit `unsigned` holds as the oracle's wider one does.
+const LARGEST_DEFENCE_SCORED: i16 = 0x80;
+const LARGEST_STRENGTH_SCORED: i16 = 0xff;
+
+/// Whether every unit of the stack defends with a defence and a strength `best_defender`
+/// scores alike at 16 bits and at 32, worked out by the ported routines in the order it
+/// works them out.
+fn are_defence_scores_within_16_bits(case: &AskCase) -> bool {
+    let mut game = case.game();
+    let mut system = case.system();
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    let mut unit = top_unit(&game.units, case.letter_limit);
+    while unit >= 0 {
+        let defence = get_defense(
+            &mut game,
+            &mut system,
+            &mut controls,
+            &report,
+            unit,
+            case.kind,
+            case.fonts,
+        );
+        let strength = get_combat(&mut game, unit, false);
+        let is_scored_alike = (0..LARGEST_DEFENCE_SCORED).contains(&defence)
+            && (0..=LARGEST_STRENGTH_SCORED).contains(&strength);
+        if !is_scored_alike {
+            return false;
+        }
+        unit = next_unit(&game.units, unit);
+    }
+    true
 }
 
 fn assert_popups_asked_as_the_original(
@@ -32095,6 +32153,21 @@ fn get_defense_matches_the_original() {
         Asking::Defending,
         4000,
         0x5cd0,
+    );
+}
+
+/// Left out: stacks with a unit whose defence or strength `best_defender` would score past
+/// 16 bits, which the oracle's wider `unsigned` scores otherwise.
+#[test]
+fn best_defender_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "best_defender",
+        |game, system, controls, report, text, kind, fonts| {
+            best_defender(game, system, controls, report, text.chosen, kind, fonts)
+        },
+        Asking::ChoosingDefender,
+        4000,
+        0x5e10,
     );
 }
 
