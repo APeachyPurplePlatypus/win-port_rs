@@ -432,6 +432,20 @@ pub struct GameWindowParts {
     pub game: GameWindow,
 }
 
+impl Default for GameWindowParts {
+    /// The parts of a game window object that has not been made.
+    fn default() -> GameWindowParts {
+        GameWindowParts {
+            port: Port::default(),
+            screen: Screen::default(),
+            table: EventTable::EMPTY,
+            events: EventWindow::default(),
+            dialog: DialogWindow::default(),
+            game: GameWindow::default(),
+        }
+    }
+}
+
 /// The original's `GameWin_ctor_1008_d8ee`: a game window object with a drawing port of no
 /// size, no controls and no routine to lay it out.
 pub fn game_win_ctor_1008_d8ee(window: &mut GameWindowParts) {

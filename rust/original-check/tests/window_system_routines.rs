@@ -59,6 +59,7 @@ use colonization_rules::control_look::{
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::declaration_signing::declaration_of_independence;
+use colonization_rules::desktop_backdrop as popup_backdrop;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
 use colonization_rules::dialog_buttons::{CdControlWindow, ChoiceDialog};
 use colonization_rules::directions::StepTables;
@@ -195,6 +196,9 @@ use colonization_rules::popup_lists::{
 use colonization_rules::popup_making::popup_ctor;
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
 use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT};
+use colonization_rules::popup_window::{
+    popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
+};
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
 use colonization_rules::prefs_file::{
@@ -26705,4 +26709,152 @@ fn popup_compute_size_matches_the_original() {
         .flat_map(ComputeSizeCase::ported_answer)
         .collect();
     assert_matches_original("Popup_compute_size", &oracle_input, &ported_results);
+}
+
+/// A case of `Popup_make_window`, as `oracle/groups/window_system.c` reads it.
+struct MakeWindowCase {
+    script: Script,
+    has_window: bool,
+    over_the_backdrop: bool,
+    owner_window: WindowRef,
+    place: (i16, i16, i16, i16),
+    desktop: Rect,
+}
+
+impl MakeWindowCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        extend_with_script(&mut bytes, &self.script);
+        bytes.extend(numbers_bytes(&[
+            i16::from(self.has_window),
+            i16::from(self.over_the_backdrop),
+        ]));
+        bytes.extend(self.owner_window.0.to_le_bytes());
+        let (left, top, width, height) = self.place;
+        let desktop = self.desktop;
+        bytes.extend(numbers_bytes(&[
+            left,
+            top,
+            width,
+            height,
+            desktop.left,
+            desktop.top,
+            desktop.right,
+            desktop.bottom,
+        ]));
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = Game::blank();
+        let owner = Screen {
+            window: self.owner_window,
+            ..Screen::default()
+        };
+        if self.over_the_backdrop {
+            game.backdrop_window = popup_backdrop::BACKDROP_OBJECT;
+            game.backdrop = Some(EventWindowParts {
+                screen: owner,
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+            });
+            game.popup_parent = popup_backdrop::BACKDROP_OBJECT;
+        } else {
+            game.main_window = owner;
+            game.popup_parent = MAIN_WINDOW_OBJECT;
+        }
+        game
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let game = self.game();
+        let mut system = NotingSystem {
+            desktop: self.desktop,
+            ..script_system(&self.script)
+        };
+        let font = Font {
+            handle: 0,
+            height: 0,
+        };
+        let mut popup = scripted_popup(&self.script);
+        for &step in &self.script.steps {
+            run_step(&mut system, &mut popup, &font, step);
+        }
+        if self.has_window {
+            popup.window_object = Some(POPUP_WINDOW_OBJECT);
+        }
+        (
+            popup.window_left,
+            popup.window_top,
+            popup.window_width,
+            popup.window_height,
+        ) = self.place;
+        system.calls.clear();
+        let given = popup_make_window(&game, &mut system, &mut popup);
+        let is_made = given == WINDOW_MADE;
+        let window = &popup.window;
+        let mut bytes = numbers_bytes(&[
+            given,
+            i16::from(popup.window_object.is_some()),
+            i16::from(is_made && window.table.handlers[Event::KeyDownAfter as usize] == KEY_CLICK),
+            i16::from(is_made && window.game.relayout == PORT_UPDATE),
+        ]);
+        let system_window = if is_made {
+            window.screen.window
+        } else {
+            WindowRef::NONE
+        };
+        bytes.extend(system_window.0.to_le_bytes());
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+}
+
+/// A desktop as wide as the game's screen and one row taller.
+const ONE_ROW_TALLER_DESKTOP: Rect = Rect {
+    left: 0,
+    top: 0,
+    right: 0x280,
+    bottom: 481,
+};
+
+#[test]
+fn popup_make_window_matches_the_original() {
+    let mut dice = Dice(0x3364);
+    let titles: [Option<&'static [u8]>; 3] = [None, Some(b"Title"), Some(b"")];
+    let mut cases = Vec::new();
+    for title in titles {
+        for has_window in [false, true] {
+            for over_the_backdrop in [false, true] {
+                for desktop in DESKTOPS.into_iter().chain([ONE_ROW_TALLER_DESKTOP]) {
+                    let steps: Vec<Step> = title.map(Step::SetTitle).into_iter().collect();
+                    cases.push(MakeWindowCase {
+                        script: Script {
+                            answer: dice.pick(&[0x0d0d_0101, 0x0d0d_0102]),
+                            ..Script::of(&steps)
+                        },
+                        has_window,
+                        over_the_backdrop,
+                        owner_window: WindowRef(dice.pick(&[0x0e0e_0001, 0x0e0e_0002])),
+                        place: (
+                            dice.pick(&[0, 17, -5]),
+                            dice.pick(&[0, 23, -9]),
+                            dice.pick(&[1, 200, 640]),
+                            dice.pick(&[1, 150, 480]),
+                        ),
+                        desktop,
+                    });
+                }
+            }
+        }
+    }
+    let oracle_input: Vec<u8> = cases
+        .iter()
+        .flat_map(MakeWindowCase::oracle_input)
+        .collect();
+    let ported_results: Vec<u8> = cases
+        .iter()
+        .flat_map(MakeWindowCase::ported_answer)
+        .collect();
+    assert_matches_original("Popup_make_window", &oracle_input, &ported_results);
 }

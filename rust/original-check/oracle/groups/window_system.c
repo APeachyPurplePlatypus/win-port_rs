@@ -700,6 +700,8 @@ static void *object_initialised = &initialised_screen;
 /* The window that covers the desktop, which OpenBackdrop makes with `new`. */
 extern EventWin *g_backdrop_win;
 #define BACKDROP_OBJECT_AT 0x81000000u
+/* The window object a popup makes with `new`. */
+#define POPUP_WINDOW_AT 0x84000000u
 
 /* The game window object a runner has a window made for, also at INITIALISED_SCREEN_AT,
  * whose dialog part is object_initialised; none outside such a runner. */
@@ -741,6 +743,10 @@ static far_ref where_object_is(void *object)
         return INITIALISED_SCREEN_AT;
     if (object != 0 && object == (void *)g_backdrop_win)
         return BACKDROP_OBJECT_AT;
+    if (object != 0 && object == (void *)popup.win)
+        return POPUP_WINDOW_AT;
+    if (object != 0 && popup.win != 0 && object == (char *)popup.win + PORT_DIALOG_BASE)
+        return POPUP_WINDOW_AT + PORT_DIALOG_BASE;
     if (adopting_a_stack_super_window && object != 0) {
         int offset;
 
@@ -4496,6 +4502,94 @@ static void run_Popup_sprite_cases(void)
         write_i16((i16)(popup.arena.used - picture_records * LONGER_RECORD_BYTES));
         write_i16((i16)(popup.arena.avail + picture_records * LONGER_RECORD_BYTES));
         write_exactly(game_arena_block, sizeof game_arena_block);
+        width_of_a_letter = 0;
+    }
+}
+
+/* Popup_make_window
+ * case: a script of the popup's contents, as for the scripts above; then whether the popup
+ *       has a window already and whether popups open over the backdrop rather than the main
+ *       window (16-bit each), the system's window of the one they open over (32-bit), the
+ *       popup window's left, top, width and height and the desktop's left, top, right and
+ *       bottom (16-bit each)
+ * answer: what the routine gives, whether the popup has a window, whether the window calls
+ *         key_click after a key and port_update to lay it out (16-bit each), the system's
+ *         window of the popup's window (32-bit), how many calls on the system were made
+ *         (one byte) and the calls */
+extern int Popup_make_window(Popup *popup);
+
+/* The popup's own repaint, which the window keeps without calling. */
+__attribute__((weak)) void port_update(void) {}
+
+struct window_layout {
+    i16 has_window;
+    i16 over_the_backdrop;
+    far_ref owner_window;
+    i16 left;
+    i16 top;
+    i16 width;
+    i16 height;
+    i16 desktop[4];
+} __attribute__((packed));
+
+static GameWin window_had_already;
+static EventWin backdrop_for_popups;
+
+static void set_up_popup_window(const struct window_layout *layout)
+{
+    popup.win = layout->has_window ? &window_had_already : 0;
+    popup.win_x = layout->left;
+    popup.win_y = layout->top;
+    popup.win_w = layout->width;
+    popup.win_h = layout->height;
+    if (layout->over_the_backdrop) {
+        __builtin_memset(&backdrop_for_popups, 0, sizeof backdrop_for_popups);
+        ((Screen *)&backdrop_for_popups)->win = (void *)layout->owner_window;
+        g_backdrop_win = &backdrop_for_popups;
+        g_popup_owner = &backdrop_for_popups;
+    } else {
+        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+        ((Screen *)&g_main_win)->win = (void *)layout->owner_window;
+        g_backdrop_win = 0;
+        g_popup_owner = (EventWin *)&g_main_win;
+    }
+    given.desktop[0] = layout->desktop[0];
+    given.desktop[1] = layout->desktop[1];
+    given.desktop[2] = layout->desktop[2];
+    given.desktop[3] = layout->desktop[3];
+}
+
+static void write_popup_window(void)
+{
+    GameWin *window = popup.win;
+    int is_made = window != 0 && window != &window_had_already;
+    EventTable *table = is_made ? (EventTable *)((char *)window + PORT_EVENT_TABLE) : 0;
+    far_ref system_window =
+        is_made ? (far_ref)((Screen *)((char *)window + PORT_DIALOG_BASE))->win : 0;
+
+    write_i16(window != 0);
+    write_i16(is_made && table->on_keydown_after == (void *)key_click);
+    write_i16(is_made && window->relayout == (void *)port_update);
+    write_exactly(&system_window, sizeof system_window);
+}
+
+static void run_make_window_cases(void)
+{
+    struct popup_script script;
+    struct window_layout layout;
+    int step;
+
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        set_up_popup_window(&layout);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        write_i16(Popup_make_window(&popup));
+        write_popup_window();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        popup.win = 0;
         width_of_a_letter = 0;
     }
 }
@@ -14466,6 +14560,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_string", run_popup_script_cases },
     { "Popup_StringPourCalculate", run_string_pour_calculate_cases },
     { "Popup_compute_size", run_compute_size_cases },
+    { "Popup_make_window", run_make_window_cases },
     { "Popup_StringPourDraw", run_string_pour_draw_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },

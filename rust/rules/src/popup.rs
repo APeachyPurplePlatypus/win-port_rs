@@ -7,7 +7,8 @@ use crate::event_table::Handler;
 use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::WindowSystem;
-use crate::window_ref::{event_win_end_modal, EventWindow, Screen};
+use crate::window_making::GameWindowParts;
+use crate::window_ref::{event_win_end_modal, WindowRef};
 use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,6 +97,8 @@ pub struct Popup {
     pub picture_width: i16,
     pub on_click: Handler,
     pub draw_sprite: Handler,
+    /// Where the popup's window object is, once the popup has made it.
+    pub window_object: Option<WindowRef>,
     pub window: PopupWindow,
     /// How wide the popup's window is.
     pub window_width: i16,
@@ -134,13 +137,8 @@ pub struct Popup {
 }
 
 /// The window object a popup is shown in: the port it draws on, the system's window it
-/// shows on, and its modal loop.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PopupWindow {
-    pub port: Port,
-    pub screen: Screen,
-    pub events: EventWindow,
-}
+/// shows on, its events and its modal loop.
+pub type PopupWindow = GameWindowParts;
 
 /// One line of a popup's text as it is shown: where in the popup's block its letters
 /// start, how many there are, and where it is shown, across then down. No text marks the
