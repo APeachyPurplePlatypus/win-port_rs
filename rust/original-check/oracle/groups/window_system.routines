@@ -465,3 +465,11 @@ draw_wrapped_text
 draw_text_resource
 PediaWin_DoFathersArticle
 PediaWin_DoCargoArticle
+build_map
+ocean
+buffer_rect_fill
+buffer_draw_box
+feature_set
+map_loc
+max_int_1020_a887
+min_int_1020_a8ad

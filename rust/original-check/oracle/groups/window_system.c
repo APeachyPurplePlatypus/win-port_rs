@@ -11277,6 +11277,110 @@ static void run_elevate_cases(void)
     }
 }
 
+/* build_map
+ * On a terrain plane given, feature, continent and site planes of the pattern's bytes, the
+ * compass's, the sides' and the colony ring's steps, the world options, the generator, the
+ * player's nation and the terrain's resources given, the opening's pages not due. The
+ * original leaves the chances of the first scattered point unset where it is a mountain
+ * (B95); the port takes them as nought, and the stack is cleared before the call so that
+ * the original finds nought there too.
+ * case:   the map's width and height, how many bytes of each plane are in use, the four
+ *         world options, the generator's seed, whether the player has sent the opening
+ *         away, the player's nation, whether the map was loaded, the resource of each kind
+ *         of terrain (16-bit each), then the terrain plane's bytes
+ * answer: the terrain, feature and continent planes' bytes, the land count, the scenery
+ *         seed, the sizes of the first sixteen regions (16-bit each), the brush bounds'
+ *         west, east, north and south edges, each European power's starting column and row
+ *         (8-bit each), then as for island */
+#define BUILD_MAP_TERRAIN_KINDS 29
+#define CLEARED_STACK_BYTES 0x4000
+
+extern void build_map(int loaded);
+
+static void __attribute__((noinline)) clear_the_stack_below(void)
+{
+    volatile unsigned char cleared[CLEARED_STACK_BYTES];
+    int position;
+
+    for (position = 0; position < CLEARED_STACK_BYTES; position++)
+        cleared[position] = 0;
+}
+
+static void run_build_map_cases(void)
+{
+    struct {
+        i16 width;
+        i16 height;
+        u16 map_bytes;
+        i16 world_options[4];
+        u16 seed;
+        i16 sent_away;
+        i16 player_nation;
+        i16 loaded;
+        i16 terrain_resources[BUILD_MAP_TERRAIN_KINDS];
+    } map_given;
+    signed char bounds[4];
+    int option;
+    int nation;
+
+    while (read_exactly(&map_given, sizeof map_given)) {
+        read_exactly(terrain_plane, sizeof terrain_plane);
+        set_up_the_sites_plane(map_given.width, map_given.height, map_given.sent_away);
+        fill_with_pattern(features_plane, sizeof features_plane, SITES_PATTERN_SALT + 3);
+        fill_with_pattern(continents_plane, sizeof continents_plane, SITES_PATTERN_SALT + 1);
+        fill_with_pattern(region_counts, sizeof region_counts, SITES_PATTERN_SALT + 2);
+        memory_by_handle[REGION_COUNTS_HANDLE] = region_counts;
+        memory_by_handle[TERRAIN_HANDLE] = terrain_plane;
+        memory_by_handle[FEATURES_HANDLE] = features_plane;
+        memory_by_handle[CONTINENTS_HANDLE] = continents_plane;
+        g_plane0_handle = TERRAIN_HANDLE;
+        g_plane1_handle = FEATURES_HANDLE;
+        g_plane2_handle = CONTINENTS_HANDLE;
+        g_plane0 = terrain_plane;
+        g_plane1 = features_plane;
+        g_plane2 = continents_plane;
+        g_plane3 = sites_plane;
+        bytes_the_system_reports = SITES_BYTES;
+        g_map_bytes = map_given.map_bytes;
+        __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+        __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+        __builtin_memcpy(g_ortho_dx, side_columns, SIDE_STEPS);
+        __builtin_memcpy(g_ortho_dy, side_rows, SIDE_STEPS);
+        __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+        __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+        for (option = 0; option < 4; option++)
+            g_world_opt[option] = map_given.world_options[option];
+        for (option = 0; option < BUILD_MAP_TERRAIN_KINDS; option++)
+            g_terrain_bonus[option] = map_given.terrain_resources[option];
+        g_game.player_nation = map_given.player_nation;
+        g_land_count = 0;
+        g_x_lo = g_x_hi = g_y_lo = g_y_hi = 0;
+        g_scenery_seed = 0;
+        for (nation = 0; nation < 4; nation++)
+            g_nations[nation].start_x = g_nations[nation].start_y = 0;
+        generator_state = map_given.seed;
+        clear_the_stack_below();
+        build_map(map_given.loaded);
+        write_exactly(terrain_plane, sizeof terrain_plane);
+        write_exactly(features_plane, sizeof features_plane);
+        write_exactly(continents_plane, sizeof continents_plane);
+        write_exactly(&g_land_count, 2);
+        write_exactly(&g_scenery_seed, 2);
+        write_exactly(g_region_size, sizeof g_region_size);
+        bounds[0] = g_x_lo;
+        bounds[1] = g_x_hi;
+        bounds[2] = g_y_lo;
+        bounds[3] = g_y_hi;
+        write_exactly(bounds, sizeof bounds);
+        for (nation = 0; nation < 4; nation++) {
+            write_exactly(&g_nations[nation].start_x, 1);
+            write_exactly(&g_nations[nation].start_y, 1);
+        }
+        write_the_sites_plane_and_the_calls();
+        write_generator_state();
+    }
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -13968,6 +14072,7 @@ const struct oracle_runner window_system_runners[] = {
     { "map_analysis", run_map_analysis_cases },
     { "map_find_continents", run_map_find_continents_cases },
     { "elevate", run_elevate_cases },
+    { "build_map", run_build_map_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

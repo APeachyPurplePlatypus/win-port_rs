@@ -32,13 +32,13 @@ const SPLASH_CHANCE: i16 = 4;
 
 pub const WORLD_OPTION_COUNT: usize = 4;
 /// The world option for how much land there is.
-const LAND_MASS: usize = 0;
+pub(crate) const LAND_MASS: usize = 0;
 /// The world option for how far the land spreads: from this choice on, land is raised with
 /// the brush that splashes.
-const LAND_SPREAD: usize = 1;
+pub(crate) const LAND_SPREAD: usize = 1;
 const SPLASHING_LAND_SPREAD: i16 = 2;
 /// The world option for how wet the land is.
-const CLIMATE: usize = 3;
+pub(crate) const CLIMATE: usize = 3;
 
 const MOST_RIVER_TRIES: i16 = 0x200;
 /// Rivers a world gets whatever its options.
