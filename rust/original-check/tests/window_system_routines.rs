@@ -144,6 +144,7 @@ use colonization_rules::map_window::{
     MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
+use colonization_rules::message_arguments::NAME_SLOT_COUNT;
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
@@ -199,11 +200,12 @@ use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
     popup_find_item, popup_get_check, popup_grey, popup_hilite, popup_item, popup_set_active,
     popup_set_check, popup_set_heap, popup_set_list, popup_set_title, popup_sprite, popup_string,
-    ITEM_ID, ITEM_NEXT, ITEM_TEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA, PICTURE_ID,
-    PICTURE_NEXT, PICTURE_PREVIOUS,
+    ITEM_FLAGS, ITEM_ID, ITEM_NEXT, ITEM_TEXT, LINE_FLAGS, LINE_NEXT, LINE_TEXT, PICTURE_AREA,
+    PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS,
 };
 use colonization_rules::popup_making::{popup_ctor, popup_init, PopupPlace};
 use colonization_rules::popup_portrait::{popup_draw_dude, NO_PORTRAIT};
+use colonization_rules::popup_running::{popup_exec, DRAWN_ONLY_FLAG};
 use colonization_rules::popup_sizing::{popup_compute_size, ICON_SPRITES_AT, SIZED};
 use colonization_rules::popup_window::{
     popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
@@ -618,6 +620,22 @@ struct NotingSystem {
     focus_object: Option<WindowRef>,
     /// Whether a focus given is noted by the control's id and kind instead.
     focus_noted_by_id: bool,
+    /// How the oracle's runner of `Popup_exec` answers a popup, while one runs.
+    popup_run: Option<PopupRun>,
+}
+
+/// Matches the oracle's runner of `Popup_exec`: how many tasks the popup's modal loop
+/// handles, the task, counted over both of its loops, at which a handler answers it, what
+/// the handler gives, and what the clock says, moving on at each reading.
+#[derive(Clone, Copy, Debug)]
+struct PopupRun {
+    modal_tasks: usize,
+    answering_task: usize,
+    answer: i16,
+    /// Which of the popup's check boxes the handler changes, a bit each from the lowest.
+    flipped_checks: u16,
+    ticks: i32,
+    tick_step: i32,
 }
 
 /// The player of the disc as the music group's stand-ins have it: the tracks it counts and
@@ -963,6 +981,32 @@ impl NotingSystem {
         noted.title[..first_letters.len()].copy_from_slice(first_letters);
         noted
     }
+
+    /// How many tasks have been noted.
+    fn tasks_handled(&self) -> usize {
+        self.calls
+            .iter()
+            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
+            .count()
+    }
+}
+
+/// What the handler of the oracle's runner of `Popup_exec` does: answers the popup, and
+/// changes the check boxes asked.
+fn answer_popup(popup: &mut Popup, run: &PopupRun) {
+    popup.result = run.answer;
+    popup.flags |= ANSWERED_FLAG;
+    for check in 0..popup.item_count.min(u16::BITS as i16) {
+        if run.flipped_checks & (1 << check) == 0 {
+            continue;
+        }
+        let check_box = &mut popup
+            .check_boxes
+            .as_mut()
+            .expect("check boxes are changed on a popup that has some")
+            .parts[check as usize];
+        check_box.checked = i16::from(check_box.checked == 0);
+    }
 }
 
 impl NotingSystem {
@@ -997,14 +1041,32 @@ impl WindowSystem for NotingSystem {
     /// ends both the window's loop and the game's modal wait.
     fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16 {
         self.note(SystemCall::DoTask, WindowRef::NONE).long_number = game.modal_window.0;
-        let tasks_handled = self
-            .calls
-            .iter()
-            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
-            .count();
-        if tasks_handled == self.answer as usize {
+        let tasks_ending_the_loop = self
+            .popup_run
+            .map_or(self.answer as usize, |run| run.modal_tasks);
+        if self.tasks_handled() == tasks_ending_the_loop {
             event_win_end_modal(game, window.events());
             game.is_modal_done = true;
+        }
+        self.answer as i16
+    }
+
+    /// Matches the oracle's runner of `Popup_exec`: each task is noted with the game's modal
+    /// window, and at the task asked a handler answers the popup, changes its check boxes and
+    /// numbers its controls' windows, so that each box for typing in has a window of its own.
+    fn do_popup_task(
+        &mut self,
+        game: &mut Game,
+        controls: &mut Controls,
+        popup: &mut Popup,
+    ) -> i16 {
+        self.note(SystemCall::DoTask, WindowRef::NONE).long_number = game.modal_window.0;
+        let run = self
+            .popup_run
+            .expect("a popup waits for its answer outside a run of Popup_exec");
+        if self.tasks_handled() == run.answering_task {
+            answer_popup(popup, &run);
+            number_control_windows(controls, popup);
         }
         self.answer as i16
     }
@@ -2160,7 +2222,12 @@ impl Handlers for NotingSystem {
 
 impl TickClock for NotingSystem {
     fn ticks(&mut self) -> i32 {
-        self.answer as i32
+        let Some(run) = &mut self.popup_run else {
+            return self.answer as i32;
+        };
+        let ticks = run.ticks;
+        run.ticks = ticks.wrapping_add(run.tick_step);
+        ticks
     }
 }
 
@@ -3489,6 +3556,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 clicked_button: 0,
                 focus_object: None,
                 focus_noted_by_id: false,
+                popup_run: None,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -3910,6 +3978,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     clicked_button: 0,
                     focus_object: None,
                     focus_noted_by_id: false,
+                    popup_run: None,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -4015,6 +4084,7 @@ fn map_win_show_map_matches_the_original() {
                             clicked_button: 0,
                             focus_object: None,
                             focus_noted_by_id: false,
+                            popup_run: None,
                         };
                         map_win_show_map(
                             &mut system,
@@ -4150,6 +4220,7 @@ fn show_map_region_matches_the_original() {
                                 clicked_button: 0,
                                 focus_object: None,
                                 focus_noted_by_id: false,
+                                popup_run: None,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -4318,6 +4389,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 clicked_button: 0,
                                 focus_object: None,
                                 focus_noted_by_id: false,
+                                popup_run: None,
                             };
                             ported_routine(
                                 &mut game,
@@ -4407,6 +4479,7 @@ fn the_scroll_page_routines_match_the_original() {
                         clicked_button: 0,
                         focus_object: None,
                         focus_noted_by_id: false,
+                        popup_run: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4481,6 +4554,7 @@ fn set_bar_page_matches_the_original() {
                     clicked_button: 0,
                     focus_object: None,
                     focus_noted_by_id: false,
+                    popup_run: None,
                 };
                 let control = Control {
                     system_window: handle,
@@ -4578,6 +4652,7 @@ fn the_closing_screens_match_the_original() {
                         clicked_button: 0,
                         focus_object: None,
                         focus_noted_by_id: false,
+                        popup_run: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4674,6 +4749,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             clicked_button: 0,
                             focus_object: None,
                             focus_noted_by_id: false,
+                            popup_run: None,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -4758,6 +4834,7 @@ fn win_clamp_client_size_matches_the_original() {
                         clicked_button: 0,
                         focus_object: None,
                         focus_noted_by_id: false,
+                        popup_run: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4845,6 +4922,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     clicked_button: 0,
                     focus_object: None,
                     focus_noted_by_id: false,
+                    popup_run: None,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -5091,6 +5169,7 @@ fn assert_placement_handler_matches(
                                 clicked_button: 0,
                                 focus_object: None,
                                 focus_noted_by_id: false,
+                                popup_run: None,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -5162,6 +5241,7 @@ fn quiet_system() -> NotingSystem {
         clicked_button: 0,
         focus_object: None,
         focus_noted_by_id: false,
+        popup_run: None,
     }
 }
 
@@ -5821,6 +5901,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         clicked_button: 0,
         focus_object: None,
         focus_noted_by_id: false,
+        popup_run: None,
     }
 }
 
@@ -7434,6 +7515,7 @@ fn the_ok_clicks_match_the_original() {
                             clicked_button: 0,
                             focus_object: None,
                             focus_noted_by_id: false,
+                            popup_run: None,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -7510,6 +7592,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     clicked_button: 0,
                     focus_object: None,
                     focus_noted_by_id: false,
+                    popup_run: None,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -7811,6 +7894,7 @@ fn script_system(script: &Script) -> NotingSystem {
         clicked_button: 0,
         focus_object: None,
         focus_noted_by_id: false,
+        popup_run: None,
     }
 }
 
@@ -8980,6 +9064,7 @@ impl DrawnCase {
             clicked_button: 0,
             focus_object: None,
             focus_noted_by_id: false,
+            popup_run: None,
         }
     }
 
@@ -14523,6 +14608,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         clicked_button: 0,
         focus_object: None,
         focus_noted_by_id: false,
+        popup_run: None,
     };
     list_hide_items(&mut system, &list);
 }
@@ -27830,4 +27916,222 @@ fn port_update_matches_the_original() {
         })
         .collect();
     assert_popups_drawn_as_the_original("port_update", cases);
+}
+
+/// A case of `Popup_exec`: a popup given all it holds, run once, with its calls noted from
+/// `first_call` on.
+#[derive(Clone)]
+struct ExecPopupCase {
+    drawn: DrawPopupCase,
+    is_another_current: bool,
+    report: i16,
+    tribe: i16,
+    added_flags: i16,
+    answer_before: i16,
+    run: PopupRun,
+    has_text: bool,
+}
+
+/// Matches `oracle/groups/window_system.c`: how many items a case's answer gives the flags
+/// of, how long the text copied into is, and the byte it and the name slots start as.
+const EXEC_ITEM_SLOTS: usize = 24;
+const EXEC_TEXT_BYTES: usize = 0x50;
+const EXEC_FILL: u8 = 0x5a;
+
+impl ExecPopupCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.drawn.oracle_input();
+        bytes.extend(numbers_bytes(&[
+            i16::from(self.is_another_current),
+            self.report,
+            self.tribe,
+            self.added_flags,
+            self.answer_before,
+            self.run.modal_tasks as i16,
+            self.run.answering_task as i16,
+            self.run.answer,
+            self.run.flipped_checks as i16,
+            i16::from(self.has_text),
+            self.run.tick_step as i16,
+        ]));
+        bytes.extend(self.run.ticks.to_le_bytes());
+        bytes
+    }
+
+    /// The popup run, with what it answered and the text copied into.
+    fn ran(&self) -> (i16, Game, NotingSystem, Popup, [u8; EXEC_TEXT_BYTES]) {
+        let (mut game, mut system, mut popup) = self.drawn.given.given();
+        [
+            popup.text_color,
+            popup.alternate_color,
+            popup.highlight_color,
+        ] = self.drawn.colours;
+        system.focus_noted_by_id = true;
+        system.popup_run = Some(self.run);
+        if self.tribe != KEEP_THE_TRIBE {
+            game.popup_tribe = self.tribe;
+        }
+        game.popup_is_current = self.is_another_current;
+        game.message_arguments.names.fill(EXEC_FILL);
+        popup.flags |= self.added_flags;
+        popup.result = self.answer_before;
+        let report = report_window_showing(self.report);
+        let mut text = [EXEC_FILL; EXEC_TEXT_BYTES];
+        let mut controls = Controls::default();
+        system.calls.clear();
+        let answer = popup_exec(
+            &mut game,
+            &mut system,
+            &mut controls,
+            &mut popup,
+            &report,
+            self.has_text.then_some(&mut text[..]),
+        );
+        (answer, game, system, popup, text)
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let (answer, game, mut system, popup, text) = self.ran();
+        let first_call = (self.drawn.first_call as usize).min(system.calls.len());
+        system.calls.drain(..first_call);
+        system.calls.truncate(NOTED_CALLS);
+        let mut bytes = numbers_bytes(&[
+            answer,
+            popup.flags,
+            popup.result,
+            i16::from(game.popup_is_current),
+            i16::from(game.main_window.disabled),
+            game.popup_tribe,
+            game.popup_figure,
+            game.popup_nation,
+        ]);
+        bytes.extend(system.popup_run.unwrap().ticks.to_le_bytes());
+        let mut item_flags = popup_item_flags(&popup);
+        item_flags.resize(EXEC_ITEM_SLOTS, 0);
+        bytes.extend(numbers_bytes(&item_flags[..EXEC_ITEM_SLOTS]));
+        bytes.extend(text);
+        bytes.extend(game.message_arguments.names);
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+
+    /// The case once for each stretch of calls the run makes.
+    fn in_stretches(self) -> Vec<ExecPopupCase> {
+        let (_, _, system, _, _) = self.ran();
+        (0..=system.calls.len())
+            .step_by(NOTED_CALLS)
+            .map(|first_call| {
+                let mut case = self.clone();
+                case.drawn.first_call = first_call as i16;
+                case
+            })
+            .collect()
+    }
+}
+
+fn popup_item_flags(popup: &Popup) -> Vec<i16> {
+    let Some(memory) = popup.arena.memory.as_ref() else {
+        return Vec::new();
+    };
+    let mut flags = Vec::new();
+    let mut next = popup.first_item;
+    while let Some(item) = next {
+        flags.push(number_at(memory, item + ITEM_FLAGS));
+        next = place_held_at(memory, item + ITEM_NEXT);
+    }
+    flags
+}
+
+/// The report window as the oracle's runner of `Popup_exec` sets it: nought but the report
+/// it shows and its window.
+fn report_window_showing(report: i16) -> ReportWindowParts {
+    let mut window = ReportWindowParts {
+        child: child_window_of_all_bytes(0).0,
+        close_button: filled_image_button(0),
+        report: ReportWindow {
+            kind: report,
+            ..ReportWindow::default()
+        },
+    };
+    window.child.window.screen.window = WindowRef(MAIN_REPORT_WINDOW);
+    window
+}
+
+/// The reports the routine tells apart: none, the trade routes, and others.
+const EXEC_REPORTS: [i16; 4] = [-1, 0x63, 0, 5];
+/// Matches `oracle/groups/window_system.c`: the tribe that leaves the popup's tribe as its
+/// layout sets it. Another tribe's anger is not set.
+const KEEP_THE_TRIBE: i16 = 0x7fff;
+/// The king's tribe, which is animated first, and the layout's.
+const EXEC_TRIBES: [i16; 2] = [8, KEEP_THE_TRIBE];
+/// Flags the routine tells apart that a popup's script does not give: drawn only, kept
+/// open, and answered before it runs.
+const EXEC_ADDED_FLAGS: [i16; 6] = [0, 0, 8, 0x800, 0x400, 0xc00];
+
+/// A popup to run. One that is not shown, having nothing to show, is only drawn: the
+/// original would wait on a window it does not have.
+///
+/// Left out: popups whose boxes for typing in are more than the name slots, whose texts the
+/// original copies past the slots, and list popups shown without a list, having no items,
+/// whose picked line the original reads through no list box; the port stops at both.
+fn random_exec_popup_case(dice: &mut Dice) -> ExecPopupCase {
+    loop {
+        let mut drawn = random_draw_popup_case(dice);
+        drawn.drawings = 1;
+        let script_flags = &mut drawn.given.sized.script.flags;
+        if *script_flags & HAS_LIST_FLAG != 0 && dice.one_in(2) {
+            *script_flags |= CHECK_BOXES_FLAG;
+        }
+        let (_, _, given) = drawn.given.given();
+        if given.edit_count > NAME_SLOT_COUNT as i16 {
+            continue;
+        }
+        let (_, _, shown) = drawn.drawn();
+        if given.flags & HAS_LIST_FLAG != 0 && shown.list_box.is_none() {
+            continue;
+        }
+        let modal_tasks = 1 + dice.roll(3) as usize;
+        let has_check_boxes =
+            given.flags & CHECK_BOXES_FLAG != 0 && given.flags & HAS_LIST_FLAG == 0;
+        let mut case = ExecPopupCase {
+            drawn,
+            is_another_current: dice.one_in(10),
+            report: dice.pick(&EXEC_REPORTS),
+            tribe: dice.pick(&EXEC_TRIBES),
+            added_flags: dice.pick(&EXEC_ADDED_FLAGS),
+            answer_before: dice.pick(&[0, 0, 3, -1]),
+            run: PopupRun {
+                modal_tasks,
+                answering_task: modal_tasks + 1 + dice.roll(3) as usize,
+                answer: dice.pick(&[0, 0, 2, -1, 0x65]),
+                flipped_checks: if has_check_boxes {
+                    dice.roll(0x8000) as u16
+                } else {
+                    0
+                },
+                ticks: dice.pick(&[0, 1000, -20, 0x1234_5678]),
+                tick_step: dice.pick(&[1, 4, 15, 16]),
+            },
+            has_text: dice.one_in(2),
+        };
+        if shown.window_object.is_none() {
+            case.added_flags |= DRAWN_ONLY_FLAG;
+        }
+        return case;
+    }
+}
+
+#[test]
+fn popup_exec_matches_the_original() {
+    let mut dice = Dice(0xe8ec);
+    let cases: Vec<ExecPopupCase> = (0..1200)
+        .map(|_| random_exec_popup_case(&mut dice))
+        .flat_map(ExecPopupCase::in_stretches)
+        .collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(ExecPopupCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases
+        .iter()
+        .flat_map(ExecPopupCase::ported_answer)
+        .collect();
+    assert_matches_original("Popup_exec", &oracle_input, &ported_results);
 }

@@ -9,6 +9,7 @@ use crate::files::DiskFile;
 use crate::game::Game;
 use crate::game_setup_dialogs::ChoiceWindow;
 use crate::modal_loop::ModalWindow;
+use crate::popup::Popup;
 use crate::row_wipe::WipePass;
 use crate::screen_area::{Rect, ScreenBox};
 use crate::system_resources::{ResourceKind, ResourceRef};
@@ -56,6 +57,10 @@ pub trait WindowSystem {
     /// Handles one waiting event while a window's modal loop runs, giving whatever the event
     /// calls the game and that window, through which a handler ends the loop.
     fn do_modal_task(&mut self, game: &mut Game, window: &mut impl ModalWindow) -> i16;
+    /// Handles one waiting event while a popup waits for its answer, giving whatever the
+    /// event calls the game, the controls and the popup, through which a handler answers it.
+    fn do_popup_task(&mut self, game: &mut Game, controls: &mut Controls, popup: &mut Popup)
+        -> i16;
     /// Handles one waiting event while a dialog that sets a game up waits for one of its
     /// buttons, giving whatever the event calls the game and that dialog, through which a
     /// button ends the dialog.

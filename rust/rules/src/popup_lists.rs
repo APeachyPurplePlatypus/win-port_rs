@@ -21,7 +21,7 @@ const ITEM_BYTES: u16 = 0x12;
 /// Set in the flags of an item that cannot be chosen; one without text starts so.
 const GREYED_ITEM_FLAG: i16 = 1;
 const HILITED_ITEM_FLAG: i16 = 2;
-const CHECKED_ITEM_FLAG: i16 = 4;
+pub(crate) const CHECKED_ITEM_FLAG: i16 = 4;
 /// An item's text is given room for one letter more than it has.
 const SPARE_ITEM_LETTERS: u16 = 1;
 

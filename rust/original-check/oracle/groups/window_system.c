@@ -349,11 +349,19 @@ static void note_area(struct noted_call *note, const RECT *area)
 
 __attribute__((weak)) CTable g_game_palette;
 
+/* Whether colours set into a palette are noted: a runner may leave out a setting the port
+ * does not make. */
+static int palette_fills_noted = 1;
+
 __attribute__((weak)) void CTable_Fill(CTable *table, int first, int count, unsigned char *rgb)
 {
-    struct noted_call *note = note_call(FILL_GAME_PALETTE, 0);
+    struct noted_call *note;
     unsigned short sum = 0;
     int place;
+
+    if (!palette_fills_noted)
+        return;
+    note = note_call(FILL_GAME_PALETTE, 0);
 
     for (place = 0; place < count * BYTES_OF_A_COLOR; place++)
         sum = (unsigned short)(sum * 31 + rgb[place]);
@@ -7392,57 +7400,103 @@ static void write_popup_picture_areas(void)
     }
 }
 
-/* Draws the popup at each drawing but the last, and at the last calls `last_drawing`. */
-static void run_drawn_popup_cases(void (*last_drawing)(void))
+/* What a drawn popup's cases share: pictures sized by their frame, the game's log font, the
+ * keyboard's owner noted by id, and copies to a port noted. */
+static void start_drawing_popups(void)
 {
-    struct popup_script script;
-    struct size_layout layout;
-    i16 more_items;
-    i16 drawings;
-    i16 first_call;
-    i16 colours[3];
-    int step;
-
     picture_width_of = frame_picture_width;
     picture_height_of = frame_picture_height;
     g_current_font = &log_font_never_loaded;
     focus_noted_by_id = 1;
     copy_to_port_listener = note_copy_to_port;
-    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)
-           && read_exactly(&more_items, sizeof more_items)
-           && read_exactly(&drawings, sizeof drawings)
-           && read_exactly(&first_call, sizeof first_call)
-           && read_exactly(colours, sizeof colours)) {
-        for (step = 0; step < SCRIPT_STEPS; step++)
-            run_popup_step(&script.steps[step]);
-        set_up_sized_popup(&layout);
-        for (step = 0; step < more_items; step++)
-            Popup_item(&popup, MORE_ITEM_TEXT, FIRST_MORE_ITEM_ID + step);
-        popup.text_color = colours[0];
-        popup.f94 = colours[1];
-        popup.hilite_color = colours[2];
-        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
-        ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
-        g_backdrop_win = 0;
-        g_popup_owner = (EventWin *)&g_main_win;
-        popup.win = 0;
-        g_cur_dialog = 0;
-        init_button_listener = note_button_made;
-        keep_radio_items_in_memory((int)(given.system_answer % MEMORY_HANDLE_COUNT));
+}
+
+static void stop_drawing_popups(void)
+{
+    g_current_font = 0;
+    focus_noted_by_id = 0;
+    copy_to_port_listener = 0;
+    picture_width_of = 0;
+    picture_height_of = 0;
+}
+
+/* Reads a drawn popup's case as far as its colours, and sets the popup up from it over the
+ * main window, with no current popup. */
+static int read_drawn_popup(i16 *drawings, i16 *first_call)
+{
+    struct popup_script script;
+    struct size_layout layout;
+    i16 more_items;
+    i16 colours[3];
+    int step;
+
+    if (!(read_popup_script(&script) && read_exactly(&layout, sizeof layout)
+          && read_exactly(&more_items, sizeof more_items)
+          && read_exactly(drawings, sizeof *drawings)
+          && read_exactly(first_call, sizeof *first_call)
+          && read_exactly(colours, sizeof colours)))
+        return 0;
+    for (step = 0; step < SCRIPT_STEPS; step++)
+        run_popup_step(&script.steps[step]);
+    set_up_sized_popup(&layout);
+    for (step = 0; step < more_items; step++)
+        Popup_item(&popup, MORE_ITEM_TEXT, FIRST_MORE_ITEM_ID + step);
+    popup.text_color = colours[0];
+    popup.f94 = colours[1];
+    popup.hilite_color = colours[2];
+    __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+    ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+    g_backdrop_win = 0;
+    g_popup_owner = (EventWin *)&g_main_win;
+    popup.win = 0;
+    g_cur_dialog = 0;
+    init_button_listener = note_button_made;
+    keep_radio_items_in_memory((int)(given.system_answer % MEMORY_HANDLE_COUNT));
+    return 1;
+}
+
+static void note_from(i16 first_call)
+{
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    noting_a_stretch = 1;
+    first_call_noted = first_call;
+    calls_passed_over = 0;
+}
+
+/* Lets go of what a drawn popup was given and made. */
+static void forget_drawn_popup(void)
+{
+    init_button_listener = 0;
+    memory_by_handle[given.system_answer % MEMORY_HANDLE_COUNT] = 0;
+    g_cur_dialog = 0;
+    popup.win = 0;
+    popup.listbox = 0;
+    popup.checks = 0;
+    popup.radios = 0;
+    popup.regions = 0;
+    popup.edit_boxes = 0;
+    popup.buttons = 0;
+    width_of_a_letter = 0;
+}
+
+/* Draws the popup at each drawing but the last, and at the last calls `last_drawing`. */
+static void run_drawn_popup_cases(void (*last_drawing)(void))
+{
+    i16 drawings;
+    i16 first_call;
+    int step;
+
+    start_drawing_popups();
+    while (read_drawn_popup(&drawings, &first_call)) {
         for (step = 0; step < drawings; step++) {
-            __builtin_memset(noted, 0, sizeof noted);
-            calls_made = 0;
-            noting_a_stretch = 1;
-            first_call_noted = first_call;
-            calls_passed_over = 0;
+            note_from(first_call);
             if (step == drawings - 1)
                 last_drawing();
             else
                 Popup_draw(&popup);
             noting_a_stretch = 0;
         }
-        init_button_listener = 0;
-        memory_by_handle[given.system_answer % MEMORY_HANDLE_COUNT] = 0;
         write_i16(popup.flags);
         write_i16(popup.result);
         write_i16(current_picture_number());
@@ -7450,21 +7504,9 @@ static void run_drawn_popup_cases(void (*last_drawing)(void))
         write_popup_picture_areas();
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
-        g_cur_dialog = 0;
-        popup.win = 0;
-        popup.listbox = 0;
-        popup.checks = 0;
-        popup.radios = 0;
-        popup.regions = 0;
-        popup.edit_boxes = 0;
-        popup.buttons = 0;
-        width_of_a_letter = 0;
+        forget_drawn_popup();
     }
-    g_current_font = 0;
-    focus_noted_by_id = 0;
-    copy_to_port_listener = 0;
-    picture_width_of = 0;
-    picture_height_of = 0;
+    stop_drawing_popups();
 }
 
 static void draw_the_popup(void) { Popup_draw(&popup); }
@@ -13602,6 +13644,144 @@ static void run_MainWin_DefaultDesktop_cases(void)
     }
 }
 
+/* Popup_exec
+ * case:   as for Popup_draw, drawn once, then whether another popup is current, the report
+ *         the report window shows, the popup's tribe (KEEP_THE_TRIBE for its layout's), flags added to the popup's, its answer
+ *         before, how many tasks its modal loop handles, the task, counted over both of its
+ *         loops, at which a handler answers it, the answer the handler gives, which of its
+ *         check boxes the handler changes (a bit each from the lowest), whether a text is
+ *         given to copy into, and how far the clock moves at each reading (16-bit each);
+ *         then what the clock says first (32-bit). The report window's dialog part holds
+ *         MAIN_REPORT_WINDOW, and every byte of the name slots and the text starts as EXEC_FILL.
+ * answer: what the routine gives, the popup's flags and answer, whether it is the current
+ *         popup, whether the main window takes no input, the popup's tribe, figure and
+ *         nation (16-bit each); what the clock says next (32-bit); the flags of each of
+ *         EXEC_ITEM_SLOTS items, nought past its last (16-bit); the text and the name
+ *         slots; how many calls on the system were noted (one byte) and the calls, each
+ *         task noted with the game's modal window.
+ * The handler that answers the popup numbers its controls' windows, so that each has its own.
+ * Colours are not set back over the trade routes report, where none were kept (B106): the
+ * palette's stand-in notes no such setting. */
+extern int Popup_exec(Popup *popup, char *text);
+extern char g_name_slots[][80];
+__asm__(".weak g_report_window_dlg\n.set g_report_window_dlg, g_report_window + 0x26\n");
+
+#define EXEC_ITEM_SLOTS 24
+#define EXEC_TEXT_BYTES 0x50
+#define EXEC_NAME_SLOT_BYTES (7 * 80)
+#define EXEC_FILL 0x5a
+#define TRADE_ROUTES_REPORT 0x63
+#define POPUP_ANSWERED 0x400
+/* A tribe given that leaves the popup's tribe as its layout sets it, whose anger that sets. */
+#define KEEP_THE_TRIBE 0x7fff
+
+struct exec_case {
+    i16 another_current;
+    i16 report;
+    i16 tribe;
+    i16 added_flags;
+    i16 answer_before;
+    i16 modal_tasks;
+    i16 answering_task;
+    i16 answer;
+    i16 flipped_checks;
+    i16 has_text;
+    i16 tick_step;
+    i32 ticks;
+} __attribute__((packed));
+
+static struct exec_case exec_given;
+
+static far_ref modal_window_mark(void)
+{
+    return g_modal_win == 0 ? 0 : where_object_is(g_modal_win);
+}
+
+static void answer_the_popup_at_the_tasks_asked(struct noted_call *note)
+{
+    int check;
+
+    note->long_number = modal_window_mark();
+    tasks_handled++;
+    if (tasks_handled == exec_given.modal_tasks) {
+        EventWin_EndModal((EventWin *)((char *)popup.win + PORT_DIALOG_BASE));
+        g_modal_done = 1;
+    }
+    if (tasks_handled != exec_given.answering_task)
+        return;
+    popup.result = exec_given.answer;
+    popup.flags |= POPUP_ANSWERED;
+    number_control_windows();
+    for (check = 0; check < popup.n_items; check++)
+        if (exec_given.flipped_checks & (1 << check))
+            popup.checks[check].checked = !popup.checks[check].checked;
+}
+
+static void write_exec_item_flags(void)
+{
+    const PopupItem *item = popup.items;
+    int place;
+
+    for (place = 0; place < EXEC_ITEM_SLOTS; place++) {
+        write_i16(item != 0 ? item->flags : 0);
+        if (item != 0)
+            item = item->next;
+    }
+}
+
+static void run_Popup_exec_cases(void)
+{
+    i16 drawings;
+    i16 first_call;
+    char text[EXEC_TEXT_BYTES];
+    int answer;
+
+    start_drawing_popups();
+    do_task_listener = answer_the_popup_at_the_tasks_asked;
+    while (read_drawn_popup(&drawings, &first_call)
+           && read_exactly(&exec_given, sizeof exec_given)) {
+        __builtin_memset(&g_report_window, 0, sizeof g_report_window);
+        g_report_window.kind = exec_given.report;
+        dialog_part_of(&g_report_window)->win = (void *)MAIN_REPORT_WINDOW;
+        if (exec_given.tribe != KEEP_THE_TRIBE)
+            g_popup_tribe = exec_given.tribe;
+        popup.flags |= exec_given.added_flags;
+        popup.result = exec_given.answer_before;
+        if (exec_given.another_current)
+            g_cur_dialog = &popup;
+        __builtin_memset(text, EXEC_FILL, sizeof text);
+        __builtin_memset(g_name_slots, EXEC_FILL, EXEC_NAME_SLOT_BYTES);
+        ticks_to_report = exec_given.ticks;
+        ticks_step = exec_given.tick_step;
+        tasks_handled = 0;
+        g_modal_done = 0;
+        palette_fills_noted = exec_given.report != TRADE_ROUTES_REPORT;
+        unlocks_asked = 0;
+        note_from(first_call);
+        answer = Popup_exec(&popup, exec_given.has_text ? text : 0);
+        noting_a_stretch = 0;
+        palette_fills_noted = 1;
+        ticks_step = 0;
+        write_i16(answer);
+        write_i16(popup.flags);
+        write_i16(popup.result);
+        write_i16(g_cur_dialog == &popup);
+        write_i16(((Screen *)&g_main_win)->disabled);
+        write_i16(g_popup_tribe);
+        write_i16(g_popup_dude);
+        write_i16(g_popup_nation);
+        write_exactly(&ticks_to_report, sizeof ticks_to_report);
+        write_exec_item_flags();
+        write_exactly(text, sizeof text);
+        write_exactly(g_name_slots, EXEC_NAME_SLOT_BYTES);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        forget_drawn_popup();
+    }
+    do_task_listener = 0;
+    stop_drawing_popups();
+}
+
 /* MainWin_ResetWindows
  * The main window object handed over is main_window_to_reset, its windows where the 1995
  * program's class places them, which the oracle's 32-bit build keeps. The map, the panel
@@ -15243,6 +15423,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_ctor", run_Popup_ctor_cases },
     { "Popup_init", run_Popup_init_cases },
     { "Popup_dtor", run_Popup_dtor_cases },
+    { "Popup_exec", run_Popup_exec_cases },
     { "init_water_sprites", run_init_water_sprites_cases },
     { "init_cloak_sprites", run_init_cloak_sprites_cases },
     { "init_sprites", run_init_sprites_cases },
