@@ -97,6 +97,7 @@ const HINT_FLAGS_OFFSET: usize = 6;
 const YEAR_OFFSET: usize = 10;
 const SEASON_OFFSET: usize = 12;
 const TURN_COUNTER_OFFSET: usize = 14;
+const BASE_SALES_OFFSET: usize = 106;
 const VIEW_MODE_OFFSET: usize = 16;
 const GAME_IN_PROGRESS_OFFSET: usize = 66;
 const SELECTED_UNIT_OFFSET: usize = 18;
@@ -160,6 +161,15 @@ impl GameHeader {
     /// How many turns have been played.
     pub fn turn_counter(&self) -> i16 {
         read_i16(&self.0, TURN_COUNTER_OFFSET)
+    }
+
+    /// What Europe's market counts as sold of a kind of goods besides the powers' own sales.
+    pub fn base_sales(&self, goods: usize) -> i16 {
+        read_i16(&self.0, BASE_SALES_OFFSET + 2 * goods)
+    }
+
+    pub fn set_base_sales(&mut self, goods: usize, sales: i16) {
+        write_i16(&mut self.0, BASE_SALES_OFFSET + 2 * goods, sales);
     }
 
     /// Marks whether a game is under way: not nought while one is.

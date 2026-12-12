@@ -608,3 +608,9 @@ set_indian
 set_colony
 set_village
 is_unit
+europe_bid_price
+set_text_arg_i_1048_db6a
+max_long_1048_dd87
+min_long_1048_ddb5
+min_char_ptr_1048_efbd
+max_ptr_1048_efef

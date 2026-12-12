@@ -149,6 +149,9 @@ use colonization_rules::map_window::{
     recenter_map_on_cursor, show_map, show_map_region, update_terrain, MapWindowObject,
     MapWindowParts, MAP_WINDOW_OBJECT,
 };
+use colonization_rules::market::{
+    DRIFT_OFFSET, FALL_OFFSET, LEAST_PRICE_OFFSET, MOST_PRICE_OFFSET, RISE_OFFSET,
+};
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
 use colonization_rules::mini_window::{
@@ -239,6 +242,7 @@ use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_
 use colonization_rules::prefs_file::{
     game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
 };
+use colonization_rules::price_drift::europe_adjust_prices;
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::record::write_i16;
@@ -28160,6 +28164,7 @@ struct AskCase {
     alarm: Option<AlarmCase>,
     village: Option<VillageCase>,
     field: Option<FieldCase>,
+    market: Option<MarketCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -29171,6 +29176,137 @@ fn random_field_case(dice: &mut Dice) -> FieldCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the goods of the market.
+const MARKET_GOODS: usize = 16;
+const HEADER_TURN_OFFSET: usize = 14;
+
+/// The current power's market and every power's sales.
+#[derive(Clone)]
+struct MarketCase {
+    nation: i16,
+    year: i16,
+    turn: i16,
+    difficulty: u8,
+    controls: [u8; 4],
+    base_sales: [i16; MARKET_GOODS],
+    sold: [[i32; MARKET_GOODS]; 4],
+    prices: [i8; MARKET_GOODS],
+    pressures: [i16; MARKET_GOODS],
+    /// Each goods' least and most price, rise, fall and drift.
+    goods: [[i8; 5]; MARKET_GOODS],
+}
+
+const MARKET_GOODS_OFFSETS: [usize; 5] = [
+    LEAST_PRICE_OFFSET,
+    MOST_PRICE_OFFSET,
+    RISE_OFFSET,
+    FALL_OFFSET,
+    DRIFT_OFFSET,
+];
+
+impl MarketCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.nation, self.year, self.turn]);
+        bytes.push(self.difficulty);
+        bytes.extend(self.controls);
+        bytes.extend(numbers_bytes(&self.base_sales));
+        for sales in self.sold.concat() {
+            bytes.extend(sales.to_le_bytes());
+        }
+        bytes.extend(self.prices.map(|price| price as u8));
+        bytes.extend(numbers_bytes(&self.pressures));
+        bytes.extend(self.goods.concat().iter().map(|byte| *byte as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        for (nation, record) in game.nations.iter_mut().take(4).enumerate() {
+            for (goods, sales) in self.sold[nation].iter().enumerate() {
+                record.0[nation::SOLD_AMOUNT_OFFSET + 4 * goods..][..4]
+                    .copy_from_slice(&sales.to_le_bytes());
+            }
+        }
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control as i8));
+        }
+        game.nation_names = std::array::from_fn(|power| power as i16 % 2);
+        game.current.nation = self.nation;
+        game.header.0[HEADER_YEAR_OFFSET..][..2].copy_from_slice(&self.year.to_le_bytes());
+        game.header.0[HEADER_TURN_OFFSET..][..2].copy_from_slice(&self.turn.to_le_bytes());
+        game.header.set_difficulty(self.difficulty);
+        let current = &mut game.nations[self.nation as usize];
+        for goods in 0..MARKET_GOODS {
+            game.header.set_base_sales(goods, self.base_sales[goods]);
+            current.0[nation::PRICES_OFFSET + goods] = self.prices[goods] as u8;
+            current.0[nation::PRICE_PRESSURE_OFFSET + 2 * goods..][..2]
+                .copy_from_slice(&self.pressures[goods].to_le_bytes());
+            for (offset, byte) in MARKET_GOODS_OFFSETS.iter().zip(self.goods[goods]) {
+                game.goods_trade[goods].0[*offset] = byte as u8;
+            }
+            game.goods_name_words[goods] = goods as i16 % 2;
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let nation = game.current.nation as usize;
+        let current = &game.nations[nation];
+        let mut bytes = Vec::new();
+        for goods in 0..MARKET_GOODS {
+            bytes.extend(game.header.base_sales(goods).to_le_bytes());
+        }
+        bytes.extend(&current.0[nation::PRICES_OFFSET..][..MARKET_GOODS]);
+        bytes.extend(&current.0[nation::PRICE_PRESSURE_OFFSET..][..2 * MARKET_GOODS]);
+        bytes.extend(game.goods_values[nation]);
+        bytes
+    }
+}
+
+/// The goods moved: all, each group's first and last, horses, tools and muskets, the first,
+/// and one past the last.
+const GOODS_MOVED: [i16; 11] = [-1, -1, -1, 1, 4, 9, 12, 8, 14, 15, 16];
+const YEARS_GIVEN: [i16; 7] = [1500, 1599, 1600, 1650, 1699, 1700, 1800];
+/// Turns: odd and even, each side of the turns that lower a computer's caps, and below nought.
+const TURNS_GIVEN: [i16; 8] = [0, 1, 2, 301, 599, 600, 700, -5];
+/// Sales small enough that every target fits sixteen bits, as the original computes it.
+const BASE_SALES_GIVEN: [i16; 4] = [-20, 0, 5, 300];
+const POWER_SALES_GIVEN: [i32; 5] = [-50, 0, 1, 30, 400];
+/// Prices: below nought, every price near the targets, and high.
+const PRICES_GIVEN: [i8; 19] = [
+    -5, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 30, 60,
+];
+const PRESSURES_GIVEN: [i16; 9] = [-3000, -500, -100, -1, 0, 1, 100, 450, 3000];
+const LEAST_PRICES: [i8; 3] = [0, 1, 5];
+const MOST_PRICES: [i8; 4] = [2, 20, 50, 127];
+const RISES_AND_FALLS: [i8; 5] = [-1, 0, 1, 2, 5];
+const DRIFTS_GIVEN: [i8; 4] = [-3, 0, 1, 4];
+const MARKET_DIFFICULTIES: u32 = 6;
+
+/// Left out: sales whose targets do not fit sixteen bits, which the original cuts and the
+/// oracle does not.
+fn random_market_case(dice: &mut Dice) -> MarketCase {
+    MarketCase {
+        nation: dice.roll(4) as i16,
+        year: dice.pick(&YEARS_GIVEN),
+        turn: dice.pick(&TURNS_GIVEN),
+        difficulty: dice.roll(MARKET_DIFFICULTIES) as u8,
+        controls: std::array::from_fn(|_| dice.pick(&CONTROLS_GIVEN)),
+        base_sales: std::array::from_fn(|_| dice.pick(&BASE_SALES_GIVEN)),
+        sold: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&POWER_SALES_GIVEN))),
+        prices: std::array::from_fn(|_| dice.pick(&PRICES_GIVEN)),
+        pressures: std::array::from_fn(|_| dice.pick(&PRESSURES_GIVEN)),
+        goods: std::array::from_fn(|_| {
+            [
+                dice.pick(&LEAST_PRICES),
+                dice.pick(&MOST_PRICES),
+                dice.pick(&RISES_AND_FALLS),
+                dice.pick(&RISES_AND_FALLS),
+                dice.pick(&DRIFTS_GIVEN),
+            ]
+        }),
+    }
+}
+
 /// Links the records into stacks that each record's links agree on, each record under the
 /// one before it or starting a stack of its own: a unit is taken off its stack by the links
 /// it holds, and links that disagree could join a stack into a loop.
@@ -29265,6 +29401,9 @@ impl AskCase {
         if let Some(field) = &self.field {
             bytes.extend(field.oracle_input());
         }
+        if let Some(market) = &self.market {
+            bytes.extend(market.oracle_input());
+        }
         bytes
     }
 
@@ -29319,6 +29458,9 @@ impl AskCase {
         }
         if let Some(field) = &self.field {
             field.set_up(&mut game);
+        }
+        if let Some(market) = &self.market {
+            market.set_up(&mut game);
         }
         game
     }
@@ -29386,6 +29528,9 @@ impl AskCase {
         }
         if self.field.is_some() {
             bytes.extend(FieldCase::written(&game));
+        }
+        if self.market.is_some() {
+            bytes.extend(MarketCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -29477,6 +29622,9 @@ enum Asking {
     /// (its column) and the flags (its row), which may run a popup for each square around a
     /// settlement and one more.
     SettingField,
+    /// The current power's prices moved, the one goods moved given as the letters a box
+    /// takes and whether prices are reset as the flags, which may run a popup for each goods.
+    AdjustingPrices,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -29597,6 +29745,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
         Asking::ThreateningVillage => dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
         Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
+        Asking::AdjustingPrices => dice.pick(&GOODS_MOVED),
     };
     let kind = loop {
         let kind = match asking {
@@ -29608,6 +29757,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::RaisingAlarm => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::ThreateningVillage => dice.roll(2) as i16,
             Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
+            Asking::AdjustingPrices => i16::from(dice.roll(4) == 0),
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -29692,6 +29842,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SettingField => Some(random_field_case(dice)),
         _ => None,
     };
+    let market = match asking {
+        Asking::AdjustingPrices => Some(random_market_case(dice)),
+        _ => None,
+    };
     AskCase {
         text,
         letter_limit,
@@ -29726,6 +29880,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         alarm,
         village,
         field,
+        market,
     }
 }
 
@@ -30496,6 +30651,20 @@ fn set_field_matches_the_original() {
         Asking::SettingField,
         3000,
         0x5c90,
+    );
+}
+
+#[test]
+fn europe_adjust_prices_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "europe_adjust_prices",
+        |game, system, controls, report, text, reset, fonts| {
+            europe_adjust_prices(game, system, controls, report, reset, text.chosen, fonts);
+            0
+        },
+        Asking::AdjustingPrices,
+        4000,
+        0x5ca0,
     );
 }
 

@@ -15732,6 +15732,96 @@ static int field_set(void *name, int column, void *typed, int row)
 
 static void run_set_field_cases(void) { run_popup_ask_cases(field_set); }
 
+/* europe_adjust_prices
+ * Run as popup_ask's runner runs its routines, the one goods moved given as the case's
+ * letters and whether prices are reset as its flags. The case goes on with the market's own
+ * case:
+ * case:   the current power, the year and the turn (16-bit each); the level of difficulty
+ *         and each power's control byte (one byte each); the market's own sales of each goods
+ *         (16-bit each); each power's sales of each goods (32-bit each); the current power's
+ *         price (one byte) and pressure (16-bit) for each goods; for each goods its least and
+ *         most price, rise, fall and drift (one byte each). The text pool holds SEARCH_POOL's
+ *         texts: each goods' name and each power's name is the first for an even number and
+ *         the second for an odd one.
+ * answer: before popup_ask's answer, the market's own sales (16-bit each); the current
+ *         power's prices (one byte each) and pressures (16-bit each); its goods' values (one
+ *         byte each). */
+#define MARKET_GOODS 16
+
+struct market_goods {
+    signed char least;
+    signed char most;
+    signed char rise;
+    signed char fall;
+    signed char drift;
+} __attribute__((packed));
+
+struct market_case {
+    i16 nation;
+    i16 year;
+    i16 turn;
+    unsigned char difficulty;
+    unsigned char controls[4];
+    i16 base_sales[MARKET_GOODS];
+    i32 sold[4][MARKET_GOODS];
+    signed char prices[MARKET_GOODS];
+    i16 pressures[MARKET_GOODS];
+    struct market_goods goods[MARKET_GOODS];
+} __attribute__((packed));
+
+static int prices_adjusted(void *name, int only, void *typed, int reset)
+{
+    struct market_case market;
+    Nation *current;
+    int index;
+    int nation;
+
+    (void)name;
+    (void)typed;
+    if (!read_exactly(&market, sizeof market))
+        exit(1);
+    serve_the_search_pool();
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    for (nation = 0; nation < 4; nation++) {
+        g_nation_text[nation].control = market.controls[nation];
+        g_nation_name_word[nation] = nation % 2;
+        for (index = 0; index < MARKET_GOODS; index++)
+            g_nations[nation].sold[index] = market.sold[nation][index];
+    }
+    g_cur_nation = market.nation;
+    g_cur_nation_rec = &g_nations[market.nation];
+    current = g_cur_nation_rec;
+    g_game.year = market.year;
+    g_game.turn_counter = market.turn;
+    g_game.difficulty = market.difficulty;
+    for (index = 0; index < MARKET_GOODS; index++) {
+        g_game.base_sales[index] = market.base_sales[index];
+        current->price[index] = market.prices[index];
+        current->drift[index] = market.pressures[index];
+        g_goods[index].price_min = market.goods[index].least;
+        g_goods[index].price_max = market.goods[index].most;
+        g_goods[index].up = market.goods[index].rise;
+        g_goods[index].down = market.goods[index].fall;
+        g_goods[index].drift = market.goods[index].drift;
+        g_goods_name_word[index] = index % 2;
+        g_goods_value[market.nation][index] = 0;
+    }
+    europe_adjust_prices(reset, only);
+    for (index = 0; index < MARKET_GOODS; index++) {
+        i16 sales = (i16)g_game.base_sales[index];
+        write_exactly(&sales, 2);
+    }
+    write_exactly(current->price, MARKET_GOODS);
+    for (index = 0; index < MARKET_GOODS; index++) {
+        i16 pressure = (i16)current->drift[index];
+        write_exactly(&pressure, 2);
+    }
+    write_exactly(g_goods_value[market.nation], MARKET_GOODS);
+    return 0;
+}
+
+static void run_europe_adjust_prices_cases(void) { run_popup_ask_cases(prices_adjusted); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -16874,6 +16964,7 @@ const struct oracle_runner window_system_runners[] = {
     { "piss_off", run_piss_off_cases },
     { "village_anger", run_village_anger_cases },
     { "set_field", run_set_field_cases },
+    { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
     { "nth_land_unit", run_nth_land_unit_cases },

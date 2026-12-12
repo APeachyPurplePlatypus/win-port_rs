@@ -10,8 +10,16 @@ pub const GOODS_KIND_COUNT: usize = 16;
 
 /// A signed byte: the highest of the goods' prices at the start of the game.
 pub const STARTING_PRICE_HIGH_OFFSET: usize = 1;
+/// Signed bytes: the least and the most the goods' price may be.
+pub const LEAST_PRICE_OFFSET: usize = 2;
+pub const MOST_PRICE_OFFSET: usize = 3;
 /// A signed byte: how much more Europe asks for the goods than their price.
 const SPREAD_OFFSET: usize = 4;
+/// Signed bytes: the hundreds of pressure that raise the price by one, and that lower it.
+pub const RISE_OFFSET: usize = 5;
+pub const FALL_OFFSET: usize = 6;
+/// A signed byte: the pressure the goods' price gains every turn.
+pub const DRIFT_OFFSET: usize = 7;
 /// The nine bytes the game's files give, in the order the files list them: the starting
 /// prices, the least and the most price, the spread, the rise and the fall, the drift and
 /// the shift.
