@@ -6,17 +6,27 @@
 //! out as Windows 3.1 libraries and read back, so the check covers the reading of the files
 //! as well as the routines' own search: the program first, then each open library in the
 //! order it was opened.
+//!
+//! Pictures are loaded into ports whose surfaces lie top-down and bottom-up, with colours put
+//! into a table at its start, inside it and past its end, from pictures found and not, into
+//! ports that resize and that refuse to.
 
 use colonization_host::memory::{block_size, msallocate_handle, mshlock, Memory};
+use colonization_host::picture_loading::grport_load_picture;
+use colonization_host::ports::grport_init;
 use colonization_host::resource_library::ResourceLibrary;
 use colonization_host::resources::{
     close_resource_dll, msget_named_resource, msget_resource, mslock_resource, msopen_res_file,
     msrelease_resource, msunlock_resource, LibraryFiles, ResourceSystem,
 };
 use colonization_host::sprite_loading::{sprite_init, sprite_lock, sprite_unlock};
-use colonization_rules::drawing::Sprite;
+use colonization_host::surfaces::{set_wing_orientation, DrawingSystem};
+use colonization_rules::drawing::{Port, Sprite};
 use colonization_rules::far_pointer::FarPointer;
-use original_check::assert_drawing_matches_original;
+use colonization_rules::random::RandomGenerator;
+use colonization_rules::window_ref::WindowRef;
+use original_check::gif_codes::{in_sub_blocks, CodeStream, SubBlocks};
+use original_check::{assert_drawing_matches_original, pattern_byte};
 
 const NAME_BYTES: usize = 12;
 const STEPS: usize = 12;
@@ -651,4 +661,238 @@ fn holding_a_sprite_in_place_matches_the_original() {
         }
     }
     assert_drawing_matches_original("Sprite_Lock", &oracle_input, &ported_results);
+}
+
+const LOADED_PICTURE_BYTES: usize = 0x1000;
+const CTABLE_BYTES: usize = 0x41e;
+const SHOWN_PIXELS: usize = 0x800;
+const TABLE_SEED_AT: usize = 0x406;
+const MISSING_PICTURE: i16 = 4999;
+/// Every case picture carries this many colours, at least as many as any case puts into a
+/// table, since the original reads as many as it is asked for from the picture.
+const PICTURE_COLOURS: usize = 16;
+
+/// A picture as the game's picture resources keep it: its size, the size of its codes, its
+/// colours and its codes.
+struct LoadedPicture {
+    width: u16,
+    height: u16,
+    code_size: u16,
+    colours: Vec<u8>,
+    codes: Vec<u8>,
+}
+
+impl LoadedPicture {
+    /// A picture of colour indices that repeat in runs and break up, of `code_size` bits.
+    fn patterned(width: u16, height: u16, code_size: u16, salt: usize) -> Self {
+        let colour_count = 1usize << code_size;
+        let indices: Vec<u8> = (0..usize::from(width) * usize::from(height))
+            .map(|place| {
+                ((place / 3 + usize::from(pattern_byte(place, salt) % 5)) % colour_count) as u8
+            })
+            .collect();
+        let mut codes = CodeStream::new(code_size);
+        codes.push_picture(&indices);
+        codes.push(codes.end_of_information());
+        LoadedPicture {
+            width,
+            height,
+            code_size,
+            colours: (0..3 * PICTURE_COLOURS)
+                .map(|place| pattern_byte(place, salt + 1))
+                .collect(),
+            codes: in_sub_blocks(&codes.packed(), SubBlocks::Longest(255)),
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(self.width.to_be_bytes());
+        bytes.extend(self.height.to_be_bytes());
+        bytes.push(self.code_size as u8);
+        bytes.push((self.colours.len() / 3 - 1) as u8);
+        bytes.extend(&self.colours);
+        bytes.extend(&self.codes);
+        assert!(
+            bytes.len() <= LOADED_PICTURE_BYTES,
+            "a case's picture is too long"
+        );
+        bytes
+    }
+}
+
+struct LoadCase {
+    recommends_bottom_up: bool,
+    orientation: i16,
+    number: i16,
+    resize_refuses: bool,
+    first_colour: i16,
+    colour_count: i16,
+    port_seed: i16,
+    generator: u32,
+    picture: Vec<u8>,
+    table: Vec<u8>,
+}
+
+impl LoadCase {
+    fn oracle_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let recommended_height: i16 = if self.recommends_bottom_up { 1 } else { -1 };
+        for word in [
+            recommended_height,
+            self.orientation,
+            self.number,
+            i16::from(self.resize_refuses),
+            self.first_colour,
+            self.colour_count,
+            self.port_seed,
+            self.picture.len() as i16,
+        ] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(self.generator.to_le_bytes());
+        let mut picture_field = self.picture.clone();
+        picture_field.resize(LOADED_PICTURE_BYTES, 0);
+        bytes.extend(picture_field);
+        bytes.extend(&self.table);
+        bytes
+    }
+
+    /// Loads the case's picture, and gives what the oracle reports of it.
+    fn run(&self) -> Vec<u8> {
+        let mut program: Vec<StandIn> = PROGRAM.to_vec();
+        program.push(StandIn {
+            kind: "CVPC",
+            known: Known::Number(CASE_PICTURE),
+            contents: &self.picture,
+        });
+        let resources = ResourceSystem::new(read_library("program", &program));
+        let mut system = DrawingSystem::default();
+        system.recommends_bottom_up = self.recommends_bottom_up;
+        set_wing_orientation(&mut system, self.orientation);
+        system.error_code = -1;
+        let table = system.memory.allocate(CTABLE_BYTES);
+        system
+            .memory
+            .bytes_mut(table, "test")
+            .copy_from_slice(&self.table);
+        let mut random = RandomGenerator {
+            state: self.generator,
+        };
+        let mut port = Port {
+            color_seed: self.port_seed,
+            ..Port::default()
+        };
+        let lent_before = system.memory.lent_block_count();
+        let resize_refuses = self.resize_refuses;
+        let loaded = grport_load_picture(
+            &mut system,
+            &resources,
+            &mut random,
+            &mut port,
+            |system, port, area| {
+                if resize_refuses {
+                    return 0;
+                }
+                grport_init(system, port, Some(area))
+            },
+            self.number,
+            self.first_colour,
+            self.colour_count,
+            table,
+        );
+        let mut results = Vec::new();
+        for word in [
+            loaded,
+            system.error_code,
+            port.width,
+            port.height,
+            port.row_bytes,
+            port.color_seed,
+        ] {
+            push_word(&mut results, word);
+        }
+        results.push(u8::from(port.pixels != FarPointer::NONE));
+        results.push(u8::from(port.window != WindowRef::NONE));
+        let mut shown = vec![0; SHOWN_PIXELS];
+        if port.pixels != FarPointer::NONE {
+            let pixel_bytes = (port.row_bytes as usize * port.height as usize).min(SHOWN_PIXELS);
+            shown[..pixel_bytes]
+                .copy_from_slice(&system.memory.bytes(port.pixels, "test")[..pixel_bytes]);
+        }
+        results.extend(shown);
+        results.extend(&system.memory.bytes(table, "test")[..CTABLE_BYTES]);
+        results.extend(random.state.to_le_bytes());
+        let port_blocks = 2 * usize::from(port.window != WindowRef::NONE)
+            + usize::from(port.pixels != FarPointer::NONE);
+        let resources_held = system.memory.lent_block_count() - lent_before - port_blocks;
+        push_word(&mut results, resources_held as i16);
+        results
+    }
+}
+
+fn table_bytes(salt: usize) -> Vec<u8> {
+    let mut bytes: Vec<u8> = (0..CTABLE_BYTES)
+        .map(|place| pattern_byte(place, salt))
+        .collect();
+    bytes[TABLE_SEED_AT..TABLE_SEED_AT + 2].copy_from_slice(&321_i16.to_le_bytes());
+    bytes
+}
+
+/// Pictures of rows that fill their stride and that leave a gap, of every orientation,
+/// with colour ranges that start at the first colour, inside the table and near its end.
+fn load_cases() -> Vec<LoadCase> {
+    let pictures = [
+        LoadedPicture::patterned(24, 10, 4, 1),
+        LoadedPicture::patterned(13, 7, 2, 2),
+        LoadedPicture::patterned(1, 1, 1, 3),
+    ];
+    let orientations = [(false, 1), (true, -1), (true, 0), (false, 0)];
+    let colour_ranges = [(0, 16), (10, 5), (250, 10), (0, 0)];
+    let mut cases = Vec::new();
+    for (number, picture) in pictures.iter().enumerate() {
+        for (recommends_bottom_up, orientation) in orientations {
+            for (first_colour, colour_count) in colour_ranges {
+                let salt = cases.len();
+                cases.push(LoadCase {
+                    recommends_bottom_up,
+                    orientation,
+                    number: CASE_PICTURE,
+                    resize_refuses: false,
+                    first_colour,
+                    colour_count,
+                    port_seed: [0, 321][salt % 2],
+                    generator: [7, 0xdead_beef][(salt / 2) % 2],
+                    picture: picture.bytes(),
+                    table: table_bytes(salt + number),
+                });
+            }
+        }
+    }
+    for (number, resize_refuses) in [(MISSING_PICTURE, false), (CASE_PICTURE, true)] {
+        cases.push(LoadCase {
+            recommends_bottom_up: false,
+            orientation: 1,
+            number,
+            resize_refuses,
+            first_colour: 0,
+            colour_count: 16,
+            port_seed: 0,
+            generator: 7,
+            picture: pictures[0].bytes(),
+            table: table_bytes(90),
+        });
+    }
+    cases
+}
+
+#[test]
+fn loading_a_picture_into_a_port_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in load_cases() {
+        oracle_input.extend(case.oracle_bytes());
+        ported_results.extend(case.run());
+    }
+    assert_drawing_matches_original("GRPort_LoadPicture", &oracle_input, &ported_results);
 }

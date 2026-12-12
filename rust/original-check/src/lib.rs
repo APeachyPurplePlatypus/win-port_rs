@@ -2,6 +2,7 @@
 
 pub mod controls;
 pub mod drawing_ports;
+pub mod gif_codes;
 
 use std::io::Write;
 use std::process::{Command, Stdio};
