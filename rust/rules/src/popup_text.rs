@@ -48,7 +48,7 @@ const VALUE_MARK: u8 = b'=';
 /// Set in a popup's flags by `@CHECKBOX`: its items are check boxes, each answering for
 /// itself.
 const CHECK_BOX_FLAGS: i16 = 5;
-const CHECK_BOX_FLAG: i16 = 4;
+pub(crate) const CHECK_BOX_FLAG: i16 = 4;
 /// How many rows the list of a popup that asks for one shows.
 const LIST_ROWS: i16 = 0x10;
 /// How many letters a box for typing in takes when neither the caller nor the text says.

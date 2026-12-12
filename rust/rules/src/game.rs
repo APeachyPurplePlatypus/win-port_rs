@@ -662,6 +662,11 @@ pub struct Game {
     pub debug_mode: i8,
     /// Sixteen numbered marks a list of choices keeps, one bit each.
     pub check_mask: i16,
+    /// Which of its buttons besides its own the last text dialog run was closed with. Kept,
+    /// and read nowhere.
+    pub dialog_extra_button: i16,
+    /// Not nought when the last text dialog run offered help. Kept, and read nowhere.
+    pub dialog_offered_help: i16,
     /// Where the game is in the text file it has loaded.
     pub text_reader: TextReader,
     /// Which text held in memory the game is reading lines of, and how far it has read.
@@ -900,6 +905,8 @@ impl Game {
             music_change: 0,
             debug_mode: 0,
             check_mask: 0,
+            dialog_extra_button: 0,
+            dialog_offered_help: 0,
             text_reader: TextReader::empty(),
             held_text_lines: HeldTextLines::EMPTY,
             message_buffer: MessageBuffer::BLANK,
