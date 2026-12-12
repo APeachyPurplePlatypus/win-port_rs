@@ -102,7 +102,14 @@ fn assert_sprite_matches(routine: &str, ported_routine: fn(&Sprite) -> i16) {
                             oracle_input.extend(edge.to_le_bytes());
                         }
                     }
-                    ported_results.extend(ported_routine(&Sprite { bounds, area }).to_le_bytes());
+                    ported_results.extend(
+                        ported_routine(&Sprite {
+                            bounds,
+                            area,
+                            ..Sprite::EMPTY
+                        })
+                        .to_le_bytes(),
+                    );
                 }
             }
         }

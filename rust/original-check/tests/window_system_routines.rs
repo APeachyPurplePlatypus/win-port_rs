@@ -14641,7 +14641,11 @@ fn popup_ctor_matches_the_original() {
             right: word,
             bottom: word,
         };
-        Sprite { bounds: area, area }
+        Sprite {
+            bounds: area,
+            area,
+            ..Sprite::EMPTY
+        }
     };
 
     let mut oracle_input = Vec::new();
