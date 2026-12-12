@@ -11072,6 +11072,61 @@ static void run_blob2_cases(void)
     run_brush_cases(blob2);
 }
 
+/* do_rivers
+ * On a terrain plane given and a sites plane of the pattern's bytes, the compass's, the
+ * sides' and the colony ring's steps, the world options and the generator given, the
+ * opening's pages not due.
+ * case:   the map's width and height, how many bytes of each plane are in use, the four
+ *         world options, the generator's seed, whether the player has sent the opening away
+ *         (16-bit each), then the terrain plane's bytes
+ * answer: the terrain plane's bytes, then as for island */
+#define TERRAIN_HANDLE 12
+#define RING_STEPS 21
+
+extern void do_rivers(void);
+
+static unsigned char terrain_plane[SITES_BYTES];
+static const signed char ring_columns[RING_STEPS] = {0, 1, 1, 1, 0, -1, -1, -1, 0, 2, 2,
+                                                     2, 0, -2, -2, -2, -1, 1, 1, -1, 0};
+static const signed char ring_rows[RING_STEPS] = {-1, -1, 0, 1, 1, 1, 0, -1, -2, -1, 0,
+                                                  1, 2, 1, 0, -1, -2, -2, 2, 2, 0};
+
+static void run_do_rivers_cases(void)
+{
+    struct {
+        i16 width;
+        i16 height;
+        u16 map_bytes;
+        i16 world_options[4];
+        u16 seed;
+        i16 sent_away;
+    } rivers_given;
+    int option;
+
+    while (read_exactly(&rivers_given, sizeof rivers_given)) {
+        read_exactly(terrain_plane, sizeof terrain_plane);
+        set_up_the_sites_plane(rivers_given.width, rivers_given.height, rivers_given.sent_away);
+        g_plane3 = sites_plane;
+        memory_by_handle[TERRAIN_HANDLE] = terrain_plane;
+        g_plane0_handle = TERRAIN_HANDLE;
+        g_plane0 = terrain_plane;
+        g_map_bytes = rivers_given.map_bytes;
+        __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+        __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+        __builtin_memcpy(g_ortho_dx, side_columns, SIDE_STEPS);
+        __builtin_memcpy(g_ortho_dy, side_rows, SIDE_STEPS);
+        __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+        __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+        for (option = 0; option < 4; option++)
+            g_world_opt[option] = rivers_given.world_options[option];
+        generator_state = rivers_given.seed;
+        do_rivers();
+        write_exactly(terrain_plane, sizeof terrain_plane);
+        write_the_sites_plane_and_the_calls();
+        write_generator_state();
+    }
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -13759,6 +13814,7 @@ const struct oracle_runner window_system_runners[] = {
     { "island", run_island_cases },
     { "blob", run_blob_cases },
     { "blob2", run_blob2_cases },
+    { "do_rivers", run_do_rivers_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

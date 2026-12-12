@@ -1,9 +1,10 @@
 //! Making a new map: the steps that shape land and water before the game starts.
 
 use crate::control_chain::Controls;
+use crate::directions::SIDE_COUNT;
 use crate::game::Game;
 use crate::map::on_map;
-use crate::map_planes::OCEAN;
+use crate::map_planes::{terrain_is_ocean, FIRST_FOREST, OCEAN};
 use crate::opening_pages::{build_check, OpeningHost};
 use crate::plane_buffer::{buffer_get, buffer_put};
 use crate::random::{rand_range, RandomGenerator};
@@ -28,6 +29,43 @@ const BLOB2_MOST_MARKS: i16 = 0x30;
 const SPLASH_CORNERS: [(i16, i16); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
 /// Each corner is splashed one time in this many.
 const SPLASH_CHANCE: i16 = 4;
+
+pub const WORLD_OPTION_COUNT: usize = 4;
+/// The world option for how much land there is.
+const LAND_MASS: usize = 0;
+/// The world option for how wet the land is.
+const CLIMATE: usize = 3;
+
+const MOST_RIVER_TRIES: i16 = 0x200;
+/// Rivers a world gets whatever its options.
+const RIVERS_FOR_ANY_WORLD: i16 = 16;
+/// Rivers a world gets for each step of its land mass and of its climate.
+const RIVERS_PER_OPTION_STEP: i16 = 8;
+const SHORTEST_RIVER: i16 = 3;
+const RIVER_DIRECTIONS: i16 = 4;
+const COMPASS_POINTS: i16 = 8;
+const QUARTER_TURN_RIGHT: i16 = 2;
+const QUARTER_TURN_LEFT: i16 = 6;
+const ROLL_HIGHEST: i16 = 99;
+/// A roll below this keeps a river going straight on.
+const STRAIGHT_ON_BELOW: i16 = 60;
+/// A roll above this turns a river the other way from the one it turns next.
+const TURN_THE_OTHER_WAY_ABOVE: i16 = 95;
+/// A roll for a major river above this makes one.
+const MAJOR_RIVER_ABOVE: i16 = 6;
+const MAJOR_RIVER_LEAST_CHANCE_SIDES: i16 = 12;
+const MAJOR_RIVER_LEAST_LENGTH: i16 = 3;
+/// The squares around a river's source that may grow wetter: the ring around a colony.
+const SOURCE_RING_SQUARES: usize = 20;
+const TERRAIN_KIND_MASK: u8 = 0x1f;
+/// Kinds from this one on do not grow wetter.
+const FIRST_KIND_THAT_STAYS: u8 = 0x10;
+/// Each kind that grows wetter becomes the kind this many on: open land its forest, a
+/// forest its wetter forest.
+const WETTER_KIND_STEP: u8 = FIRST_FOREST;
+const HIGH_GROUND: u8 = 0x20;
+const RIVER: u8 = 0x40;
+const MAJOR_RIVER: u8 = 0x80;
 
 const WATER_WAS_MADE: i16 = 1;
 const NOTHING_CHANGED: i16 = 0;
@@ -197,6 +235,228 @@ fn bloop_with_splashes<H: OpeningHost>(
                 controls,
                 x.wrapping_add(column_step),
                 y.wrapping_add(row_step),
+            );
+        }
+    }
+}
+
+/// A river as it was traced across the map.
+struct River {
+    source: (i16, i16),
+    length: i16,
+    /// The river's last square before the water or older river it joined, if it joined one.
+    mouth: Option<(i16, i16)>,
+    /// The byte, from before the river was traced, of the square it stopped at.
+    stopped_on: u8,
+}
+
+impl River {
+    fn is_kept(&self) -> bool {
+        let reached_something = self.mouth.is_some() || self.stopped_on & RIVER != 0;
+        reached_something && self.length >= SHORTEST_RIVER
+    }
+}
+
+/// The original's `do_rivers`: traces rivers across the land until the world has as many as
+/// its land mass and climate call for, or the tries run out. A river that is too short or
+/// joins nothing is taken back; one that is kept may be major near its mouth, and makes the
+/// land around its source wetter.
+pub fn do_rivers(game: &mut Game, host: &mut impl OpeningHost, controls: &Controls) {
+    let mut rivers_kept: i16 = 0;
+    let mut tries: i16 = 0;
+    loop {
+        copy_the_terrain_into_the_sites(game);
+        tries += 1;
+        let river = trace_a_river(game);
+        if river.is_kept() {
+            rivers_kept += 1;
+            if let Some(mouth) = river.mouth {
+                perhaps_make_a_major_river(game, mouth);
+            }
+            make_the_land_around_the_source_wetter(game, river.source);
+        } else {
+            copy_the_sites_into_the_terrain(game);
+        }
+        build_check(game, host, controls, PAGES_GO_ON);
+        if tries >= MOST_RIVER_TRIES || rivers_wanted(&game.world_options) <= rivers_kept {
+            return;
+        }
+    }
+}
+
+fn rivers_wanted(world_options: &[i16; WORLD_OPTION_COUNT]) -> i16 {
+    let option_steps = world_options[LAND_MASS].wrapping_add(world_options[CLIMATE]);
+    option_steps
+        .wrapping_mul(RIVERS_PER_OPTION_STEP)
+        .wrapping_add(RIVERS_FOR_ANY_WORLD)
+}
+
+/// The sites plane holds the terrain as it was before a river is traced, so that the river
+/// can be taken back.
+fn copy_the_terrain_into_the_sites(game: &mut Game) {
+    let byte_count = plane_bytes_in_use(game);
+    let planes = &mut game.map;
+    planes.sites[..byte_count].copy_from_slice(&planes.terrain[..byte_count]);
+}
+
+fn copy_the_sites_into_the_terrain(game: &mut Game) {
+    let byte_count = plane_bytes_in_use(game);
+    let planes = &mut game.map;
+    planes.terrain[..byte_count].copy_from_slice(&planes.sites[..byte_count]);
+}
+
+/// The original copies as many bytes as the low 16 bits of the map's byte count say.
+fn plane_bytes_in_use(game: &Game) -> usize {
+    let byte_count = usize::from(game.map_bytes as u16);
+    let smallest_plane = game.map.terrain.len().min(game.map.sites.len());
+    assert!(
+        byte_count <= smallest_plane,
+        "do_rivers copies {byte_count} bytes of a map plane that holds {smallest_plane}"
+    );
+    byte_count
+}
+
+fn trace_a_river(game: &mut Game) -> River {
+    let (source, mut byte) = pick_a_source(game);
+    let mut direction = rand_range(&mut game.random, 0, RIVER_DIRECTIONS - 1) * QUARTER_TURN_RIGHT;
+    let mut turns_right_next = rand_range(&mut game.random, 0, 1) != 0;
+    let (mut x, mut y) = source;
+    let mut length: i16 = 0;
+    loop {
+        buffer_put(&mut game.map.terrain, game.map_size, x, y, byte | RIVER);
+        length = length.wrapping_add(1);
+        let mouth = join_a_neighbour(game, x, y);
+        direction = next_direction(&mut game.random, direction, &mut turns_right_next);
+        (x, y) = game.steps.neighbour(x, y, direction as usize);
+        byte = buffer_get(&game.map.sites, game.map_size, x, y);
+        let goes_on = mouth.is_none()
+            && on_map(game.map_size, x, y)
+            && byte & RIVER == 0
+            && byte & HIGH_GROUND == 0;
+        if !goes_on {
+            return River {
+                source,
+                length,
+                mouth,
+                stopped_on: byte,
+            };
+        }
+    }
+}
+
+/// A square of land off the high ground, at random, and its byte.
+fn pick_a_source(game: &mut Game) -> ((i16, i16), u8) {
+    let size = game.map_size;
+    loop {
+        let x = rand_range(&mut game.random, 1, size.width.wrapping_sub(2));
+        let y = rand_range(&mut game.random, 1, size.height.wrapping_sub(2));
+        let byte = buffer_get(&game.map.sites, size, x, y);
+        if byte & HIGH_GROUND == 0 && !terrain_is_ocean(game, x, y) {
+            return ((x, y), byte);
+        }
+    }
+}
+
+/// Where a side of the square meets water or a river from before this one, marks that
+/// square as river too, and gives the square as the river's mouth.
+fn join_a_neighbour(game: &mut Game, x: i16, y: i16) -> Option<(i16, i16)> {
+    let size = game.map_size;
+    for side in 0..SIDE_COUNT {
+        let (side_x, side_y) = side_neighbour(game, x, y, side);
+        let is_joined = terrain_is_ocean(game, side_x, side_y)
+            || buffer_get(&game.map.sites, size, side_x, side_y) & RIVER != 0;
+        if is_joined {
+            let terrain = &mut game.map.terrain;
+            let byte = buffer_get(terrain, size, side_x, side_y);
+            buffer_put(terrain, size, side_x, side_y, byte | RIVER);
+            return Some((x, y));
+        }
+    }
+    None
+}
+
+fn side_neighbour(game: &Game, x: i16, y: i16, side: usize) -> (i16, i16) {
+    let steps = &game.steps;
+    (
+        i16::from(steps.side_column_steps[side]).wrapping_add(x),
+        i16::from(steps.side_row_steps[side]).wrapping_add(y),
+    )
+}
+
+/// Straight on, or a quarter turn the way the river turns next. The way flips after each
+/// turn, and on a high roll before one.
+fn next_direction(
+    random: &mut RandomGenerator,
+    direction: i16,
+    turns_right_next: &mut bool,
+) -> i16 {
+    let roll = rand_range(random, 0, ROLL_HIGHEST);
+    if roll < STRAIGHT_ON_BELOW {
+        return direction;
+    }
+    if roll > TURN_THE_OTHER_WAY_ABOVE {
+        *turns_right_next = !*turns_right_next;
+    }
+    let quarter_turn = if *turns_right_next {
+        QUARTER_TURN_RIGHT
+    } else {
+        QUARTER_TURN_LEFT
+    };
+    *turns_right_next = !*turns_right_next;
+    (direction + quarter_turn) % COMPASS_POINTS
+}
+
+/// Sometimes, the more often the wetter the climate, makes the river major for some squares
+/// back from its mouth.
+fn perhaps_make_a_major_river(game: &mut Game, mouth: (i16, i16)) {
+    let climate_steps = game.world_options[CLIMATE].wrapping_mul(2);
+    let chance_sides = climate_steps.wrapping_add(MAJOR_RIVER_LEAST_CHANCE_SIDES);
+    if rand_range(&mut game.random, 1, chance_sides) <= MAJOR_RIVER_ABOVE {
+        return;
+    }
+    let longest = climate_steps.wrapping_add(MAJOR_RIVER_LEAST_LENGTH);
+    let mut squares_left = rand_range(&mut game.random, 1, longest);
+    let size = game.map_size;
+    let (mut x, mut y) = mouth;
+    loop {
+        let byte = buffer_get(&game.map.terrain, size, x, y);
+        buffer_put(&mut game.map.terrain, size, x, y, byte | MAJOR_RIVER);
+        squares_left = squares_left.wrapping_sub(1);
+        if squares_left <= 0 {
+            return;
+        }
+        let Some(next_square) = next_square_upstream(game, x, y) else {
+            return;
+        };
+        (x, y) = next_square;
+    }
+}
+
+/// The first square at a side that is river but not yet major.
+fn next_square_upstream(game: &Game, x: i16, y: i16) -> Option<(i16, i16)> {
+    (0..SIDE_COUNT)
+        .map(|side| side_neighbour(game, x, y, side))
+        .find(|&(side_x, side_y)| {
+            let byte = buffer_get(&game.map.terrain, game.map_size, side_x, side_y);
+            byte & RIVER != 0 && byte & MAJOR_RIVER == 0
+        })
+}
+
+/// Each open or forest square around the source becomes its wetter kind on a coin flip.
+fn make_the_land_around_the_source_wetter(game: &mut Game, source: (i16, i16)) {
+    let size = game.map_size;
+    for ring_square in 0..SOURCE_RING_SQUARES {
+        let x = i16::from(game.steps.field_column_steps[ring_square]).wrapping_add(source.0);
+        let y = i16::from(game.steps.field_row_steps[ring_square]).wrapping_add(source.1);
+        let byte = buffer_get(&game.map.terrain, size, x, y);
+        let can_grow_wetter = byte & TERRAIN_KIND_MASK < FIRST_KIND_THAT_STAYS;
+        if can_grow_wetter && rand_range(&mut game.random, 0, 1) != 0 {
+            buffer_put(
+                &mut game.map.terrain,
+                size,
+                x,
+                y,
+                byte.wrapping_add(WETTER_KIND_STEP),
             );
         }
     }

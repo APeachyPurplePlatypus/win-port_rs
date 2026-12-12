@@ -437,6 +437,12 @@ island
 blob
 blob2
 rand_range
+do_rivers
+buffer_get
+terrain_is_ocean
+map_get
+on_map
+map_index_in_range
 KingHowdy
 draw_palette_chart
 map_draw_marker
