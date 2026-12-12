@@ -5,7 +5,7 @@
 //! on the way, which neither the original nor the port ever gets to the end of.
 
 use colonization_rules::button_setup::*;
-use colonization_rules::control::{Button, Control, ImageButtonLook};
+use colonization_rules::control::{Button, Control, Hotkey, ImageButtonLook};
 use colonization_rules::control_chain::*;
 use colonization_rules::event_table::Handler;
 use colonization_rules::far_pointer::FarPointer;
@@ -351,6 +351,22 @@ impl SystemControls for NotingButtonMaker {
 
     fn radio_button_window(&mut self, _: FarPointer, _: i16) -> i16 {
         panic!("no routine checked here reads radio buttons");
+    }
+
+    fn radio_button_hotkey(&mut self, _: FarPointer, _: i16) -> Hotkey {
+        panic!("no routine checked here reads radio buttons");
+    }
+
+    fn push_button(&mut self, _: i16) {
+        panic!("no routine checked here presses a button");
+    }
+
+    fn click_check_box(&mut self, _: i16) {
+        panic!("no routine checked here clicks a check box");
+    }
+
+    fn click_radio_button(&mut self, _: i16) {
+        panic!("no routine checked here picks a radio button");
     }
 
     fn init_region(&mut self, _: &Rect, _: FarPointer) -> u16 {

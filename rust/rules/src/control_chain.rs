@@ -93,7 +93,7 @@ impl Controls {
     ///
     /// Panics, naming `reader`, when none is kept there: the original would read whatever
     /// else is.
-    fn at(&self, address: FarPointer, reader: &str) -> &Control {
+    pub(crate) fn at(&self, address: FarPointer, reader: &str) -> &Control {
         self.get(address).unwrap_or_else(|| {
             panic!(
                 "{reader} reads a control at {:#010x}, where none is",

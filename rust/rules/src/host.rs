@@ -1,6 +1,6 @@
 //! What the rules ask of the program around them.
 
-use crate::control::ImageButtonLook;
+use crate::control::{Hotkey, ImageButtonLook};
 use crate::control_chain::Controls;
 use crate::drawing::{Font, Port, Sprite};
 use crate::event_table::{EventTable, Handler};
@@ -466,6 +466,15 @@ pub trait SystemControls {
     /// The handle of the window of the button at `place` of a set, read from the memory at
     /// `buttons` that the system keeps the set's buttons in.
     fn radio_button_window(&mut self, buttons: FarPointer, place: i16) -> i16;
+    /// The key that picks the button at `place` of a set, read as `radio_button_window`
+    /// reads its window.
+    fn radio_button_hotkey(&mut self, buttons: FarPointer, place: i16) -> Hotkey;
+    /// Presses the push button whose window is `button_window`, as a click on it does.
+    fn push_button(&mut self, button_window: i16);
+    /// Clicks the check box whose window is `check_box_window`, as a click on it does.
+    fn click_check_box(&mut self, check_box_window: i16);
+    /// Picks the button of a set whose window is `button_window`, as a click on it does.
+    fn click_radio_button(&mut self, button_window: i16);
 }
 
 /// The player of the music on the game's disc.

@@ -27,6 +27,14 @@ pub struct Control {
     pub hotkey_position: i16,
 }
 
+/// The key that presses a control, and where its letter is in the control's title:
+/// negative for no key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hotkey {
+    pub key: i8,
+    pub position: i16,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Button {
     /// The handle of the button's own window in the system.

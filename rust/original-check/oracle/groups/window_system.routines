@@ -271,6 +271,7 @@ win_clamp_client_size
 PutLabel
 CDControlWin_DrawTrack
 CDControlWin_ButtonProc
+dialog_mnemonic
 CDControlWin_DrawTime
 ReportWin_ColonyReportTop
 ReportWin_ShipReportTop
