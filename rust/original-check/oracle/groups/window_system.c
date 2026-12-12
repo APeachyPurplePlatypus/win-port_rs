@@ -10839,6 +10839,9 @@ static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nat
     "BUILD5\0A plain page\n\0"                                                               \
     "BUILD6\0Another page\n\0"                                                               \
     "BUILD7\0For the glory of\n\0"                                                           \
+    "BUILD8\0Page eight\n\0"                                                                 \
+    "BUILD9\0Page nine\nunread\n\0"                                                          \
+    "BUILD10\0The last page\n\0"                                                             \
     "\0"
 #define SHIP_DIFFICULTY_WORDS 30
 #define SHIP_HOME_PORTS 40
@@ -10880,21 +10883,20 @@ static i16 opening_dismissals(void)
                  | (backdrop->on_keydown_after == (void *)opening_dismiss_1040_7d80) << 4);
 }
 
-static void run_show_ship_cases(void)
+/* The opening's player, the windows it opens over, and the game's random numbers. */
+struct opening_given {
+    i16 nation;
+    unsigned char difficulty;
+    signed char has_backdrop;
+    far_ref main_window;
+    far_ref backdrop_window;
+    u32 random;
+    i16 first_call;
+} __attribute__((packed));
+
+static void start_the_opening_runner(void)
 {
-    static EventWin backdrop;
-    struct {
-        i16 pages[2];
-        i16 nation;
-        unsigned char difficulty;
-        signed char has_backdrop;
-        far_ref main_window;
-        far_ref backdrop_window;
-        u32 random;
-        i16 first_call;
-    } __attribute__((packed)) ship_given;
     int entry;
-    i16 dismissals;
 
     store_two_letter_texts();
     for (entry = 0; entry < 5; entry++)
@@ -10912,39 +10914,118 @@ static void run_show_ship_cases(void)
     made_ports_get_rows = 1;
     copy_to_port_listener = note_copy_to_port;
     noting_a_stretch = 1;
-    while (read_exactly(&ship_given, sizeof ship_given)) {
-        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
-        ((Screen *)&g_main_win)->win = (void *)ship_given.main_window;
-        fill_with_pattern(&backdrop, sizeof backdrop, 48);
-        ((Screen *)&backdrop)->win = (void *)ship_given.backdrop_window;
-        g_backdrop_win = ship_given.has_backdrop ? &backdrop : 0;
-        __builtin_memset(&g_opening_win, 0, sizeof g_opening_win);
-        make_opening_window(&g_opening_win);
-        g_game.player_nation = ship_given.nation;
-        g_game.difficulty = ship_given.difficulty;
-        generator_state = ship_given.random;
-        __builtin_memset(&given, 0, sizeof given);
-        given.desktop[2] = 640;
-        given.desktop[3] = 480;
-        picture_given.width = 640;
-        picture_given.height = 480;
-        first_call_noted = ship_given.first_call;
-        calls_passed_over = 0;
-        __builtin_memset(noted, 0, sizeof noted);
-        calls_made = 0;
-        show_ship(ship_given.pages[0]);
-        show_ship(ship_given.pages[1]);
-        dismissals = opening_dismissals();
-        write_exactly(&generator_state, 4);
-        write_exactly(&dismissals, 2);
-        write_exactly(&calls_made, 1);
-        write_exactly(noted, sizeof noted);
-    }
+}
+
+static void set_up_the_opening(const struct opening_given *opening)
+{
+    static EventWin backdrop;
+
+    fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+    ((Screen *)&g_main_win)->win = (void *)opening->main_window;
+    fill_with_pattern(&backdrop, sizeof backdrop, 48);
+    ((Screen *)&backdrop)->win = (void *)opening->backdrop_window;
+    g_backdrop_win = opening->has_backdrop ? &backdrop : 0;
+    __builtin_memset(&g_opening_win, 0, sizeof g_opening_win);
+    make_opening_window(&g_opening_win);
+    g_game.player_nation = opening->nation;
+    g_game.difficulty = opening->difficulty;
+    generator_state = opening->random;
+    __builtin_memset(&given, 0, sizeof given);
+    given.desktop[2] = 640;
+    given.desktop[3] = 480;
+    picture_given.width = 640;
+    picture_given.height = 480;
+    first_call_noted = opening->first_call;
+    calls_passed_over = 0;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+}
+
+static void write_the_opening_answer(void)
+{
+    i16 dismissals = opening_dismissals();
+
+    write_exactly(&generator_state, 4);
+    write_exactly(&dismissals, 2);
+    write_exactly(&calls_made, 1);
+    write_exactly(noted, sizeof noted);
+}
+
+static void finish_the_opening_runner(void)
+{
     noting_a_stretch = 0;
     copy_to_port_listener = 0;
     made_ports_get_rows = 0;
     serve_named_texts(0);
     g_backdrop_win = 0;
+}
+
+static void run_show_ship_cases(void)
+{
+    struct {
+        i16 pages[2];
+        struct opening_given opening;
+    } __attribute__((packed)) ship_given;
+
+    start_the_opening_runner();
+    while (read_exactly(&ship_given, sizeof ship_given)) {
+        set_up_the_opening(&ship_given.opening);
+        show_ship(ship_given.pages[0]);
+        show_ship(ship_given.pages[1]);
+        write_the_opening_answer();
+    }
+    finish_the_opening_runner();
+}
+
+/* build_check
+ * As for show_ship, build_check called a number of times in a row, the clock moved on by a
+ * step between them, the system answering with the clock; the player has sent the opening
+ * away, or not, before the first.
+ * case:   the flag, whether the opening was sent away, whether its pages are over, the
+ *         next page (16-bit each), when the last was shown, the clock at the first call
+ *         (32-bit each), the clock's step, how many calls (16-bit each), then the opening as
+ *         for show_ship
+ * answer: the answers of the calls, one bit each from the lowest; whether the pages are
+ *         over, the next page (16-bit each), when the last was shown (32-bit), then as for
+ *         show_ship */
+extern int build_check(int flag);
+
+static void run_build_check_cases(void)
+{
+    struct {
+        i16 flag;
+        i16 sent_away;
+        i16 over;
+        i16 next_page;
+        i32 last_shown;
+        i32 first_ticks;
+        i16 step;
+        i16 checks;
+        struct opening_given opening;
+    } __attribute__((packed)) check_given;
+
+    start_the_opening_runner();
+    while (read_exactly(&check_given, sizeof check_given)) {
+        u16 answers = 0;
+        i16 check;
+
+        set_up_the_opening(&check_given.opening);
+        g_opening_dismissed = check_given.sent_away;
+        g_tick_done = check_given.over;
+        g_tick_index = check_given.next_page;
+        g_tick_last = check_given.last_shown;
+        for (check = 0; check < check_given.checks; check++) {
+            ticks_to_report = check_given.first_ticks + (long)check * check_given.step;
+            given.system_answer = (u32)ticks_to_report;
+            answers |= (u16)(build_check(check_given.flag) << check);
+        }
+        write_exactly(&answers, 2);
+        write_i16((i16)g_tick_done);
+        write_i16((i16)g_tick_index);
+        write_exactly(&g_tick_last, 4);
+        write_the_opening_answer();
+    }
+    finish_the_opening_runner();
 }
 
 /* declaration_of_independence
@@ -13578,6 +13659,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ShowFloor", run_ShowFloor_cases },
     { "declaration_of_independence", run_declaration_of_independence_cases },
     { "show_ship", run_show_ship_cases },
+    { "build_check", run_build_check_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },
