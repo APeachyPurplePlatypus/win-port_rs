@@ -14862,35 +14862,46 @@ TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1028_e509)
 TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1030_ef1a)
 TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1048_e7f3)
 
-/* popup_ask and popup_ask_nocancel
+/* popup_ask, popup_ask_nocancel, popup_ask_number and run_text_dialog
  * The texts of START_TEXTS are served by name, as for Popup_start. The popup is sized and
  * drawn as for Popup_exec, with the report window showing none. Each time it is run, the
  * modal wait ends after the case's modal tasks, and at its answering task a handler gives
- * the popup the round's answer and numbers its controls' windows.
- * case:   which of start_text_names is asked for, the letters a box takes and which of
- *         typed_texts is given, -1 for none; whether the first name slot starts empty, the
- *         others holding "Slot 1" to "Slot 6"; how many copies of a box's text the system
+ * the popup the round's answer, changes the check boxes asked and numbers its controls'
+ * windows.
+ * case:   which of start_text_names is asked for, the letters a box takes (the number asked
+ *         for, the item chosen) and which of typed_texts is given, -1 for none; which of
+ *         first_names the first name slot starts with, the others holding "Slot 1" to
+ *         "Slot 6"; how many copies of a box's text the system
  *         gives empty before "Typed in"; the modal and answering tasks of each round; the
  *         answers of the first, the second and every later round; the popup's figure and
  *         nation; the popup font's and the small font's handle and height; the first call
  *         noted (16-bit each); what the system answers (32-bit); the width of a letter
  *         (16-bit); the popup text, highlight, third and fourth colours (one byte each);
- *         the desktop's edges (16-bit each)
+ *         the desktop's edges; the popup's flags, the check marks and the check boxes
+ *         changed when it is answered (16-bit each)
  * answer: what the routine gives; the popup's figure, tribe and nation afterwards; whether
  *         the window popups open over takes no input and whether a popup is current
- *         (16-bit each); the name slots; how many calls were noted (one byte) and the
- *         calls, each task noted with the game's modal window. */
+ *         (16-bit each); the first number of the messages (32-bit); the check marks, the
+ *         extra button kept and whether help was offered (16-bit each); the name slots; how
+ *         many calls were noted (one byte) and the calls, each task noted with the game's
+ *         modal window. */
 #define ASKING_ROUNDS_TOLD_APART 3
 /* The handle heap.c's stand-in for MSAllocateHandle gives, for the popup's block. */
 #define ASKED_POPUP_HEAP_HANDLE 5
 #define ASKED_POPUP_BYTES 0x800
 #define NO_FRAME (-1)
+/* What the globals the routines may write hold before each case. */
+#define FIRST_NUMBER_BEFORE 0x12345L
+#define EXTRA_BUTTON_BEFORE 0x77
+#define HELP_OFFERED_BEFORE 0x55
+
+static const char *const first_names[] = {"Slot 0", "", "417", "-12"};
 
 struct ask_case {
     i16 text;
     i16 letter_limit;
     i16 typed;
-    i16 first_name_empty;
+    i16 first_name;
     i16 empty_texts;
     i16 modal_tasks;
     i16 answering_task;
@@ -14906,6 +14917,9 @@ struct ask_case {
     i16 letter_width;
     unsigned char colours[4];
     i16 desktop[4];
+    i16 kind;
+    i16 check_marks;
+    i16 flipped_checks;
 } __attribute__((packed));
 
 static struct ask_case ask_given;
@@ -14928,6 +14942,7 @@ static void answer_the_asked_popup(struct noted_call *note)
     Popup *asked = g_cur_dialog;
     int task_of_the_round;
     int answering_round;
+    int check;
 
     note->long_number = modal_window_mark();
     tasks_handled++;
@@ -14943,12 +14958,15 @@ static void answer_the_asked_popup(struct noted_call *note)
                           : ASKING_ROUNDS_TOLD_APART - 1;
     asked->result = ask_given.answers[answering_round];
     asked->flags |= POPUP_ANSWERED;
+    for (check = 0; check < asked->n_items; check++)
+        if (ask_given.flipped_checks & (1 << check))
+            asked->checks[check].checked = !asked->checks[check].checked;
     number_controls_of(asked);
     asking_round++;
     asking_round_started_at = tasks_handled;
 }
 
-static void run_popup_ask_cases(int (*ask)(void *ctx, void *name, int max_len, void *dflt))
+static void run_popup_ask_cases(int (*ask)(void *name, int number, void *typed, int kind))
 {
     Font small_font;
     char name[0x20];
@@ -14995,8 +15013,11 @@ static void run_popup_ask_cases(int (*ask)(void *ctx, void *name, int max_len, v
         g_popup_m2 = ask_given.colours[2];
         g_popup_m3 = ask_given.colours[3];
         fill_the_name_slots();
-        if (ask_given.first_name_empty)
-            g_name_slots[0][0] = 0;
+        __builtin_strcpy(g_name_slots[0], first_names[ask_given.first_name]);
+        g_text_args[0] = FIRST_NUMBER_BEFORE;
+        g_check_mask = ask_given.check_marks;
+        g_chosen_item = EXTRA_BUTTON_BEFORE;
+        g_dialog_help_used = HELP_OFFERED_BEFORE;
         __builtin_strcpy(name, start_text_names[ask_given.text]);
         if (ask_given.typed >= 0)
             __builtin_strcpy(typed, typed_texts[ask_given.typed]);
@@ -15008,7 +15029,7 @@ static void run_popup_ask_cases(int (*ask)(void *ctx, void *name, int max_len, v
         g_modal_done = 0;
         unlocks_asked = 0;
         note_from(ask_given.first_call);
-        answer = ask(0, name, ask_given.letter_limit, ask_given.typed >= 0 ? typed : 0);
+        answer = ask(name, ask_given.letter_limit, ask_given.typed >= 0 ? typed : 0, ask_given.kind);
         noting_a_stretch = 0;
         write_i16(answer);
         write_i16(g_popup_dude);
@@ -15016,6 +15037,10 @@ static void run_popup_ask_cases(int (*ask)(void *ctx, void *name, int max_len, v
         write_i16(g_popup_nation);
         write_i16(((Screen *)&g_main_win)->disabled);
         write_i16(g_cur_dialog != 0);
+        write_exactly(&g_text_args[0], sizeof(int32_t));
+        write_i16(g_check_mask);
+        write_i16(g_chosen_item);
+        write_i16(g_dialog_help_used);
         write_exactly(g_name_slots, EXEC_NAME_SLOT_BYTES);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
@@ -15034,10 +15059,36 @@ static void run_popup_ask_cases(int (*ask)(void *ctx, void *name, int max_len, v
 }
 
 extern int popup_ask(void *ctx, void *name, int max_len, void *dflt);
-extern int popup_ask_nocancel(void *ctx, void *name, int max_len, void *dflt);
 
-static void run_popup_ask_cases_through_popup_ask(void) { run_popup_ask_cases(popup_ask); }
-static void run_popup_ask_nocancel_cases(void) { run_popup_ask_cases(popup_ask_nocancel); }
+static int ask_with_a_cancel(void *name, int letter_limit, void *typed, int kind)
+{
+    (void)kind;
+    return popup_ask(0, name, letter_limit, typed);
+}
+
+static int ask_without_a_cancel(void *name, int letter_limit, void *typed, int kind)
+{
+    (void)kind;
+    return popup_ask_nocancel(0, name, letter_limit, typed);
+}
+
+static int ask_for_a_number(void *name, int number, void *typed, int kind)
+{
+    (void)typed;
+    (void)kind;
+    return popup_ask_number(0, name, number);
+}
+
+static int run_a_text_dialog(void *name, int chosen, void *typed, int kind)
+{
+    (void)typed;
+    return run_text_dialog(0, name, chosen, 0, 0, 0, kind);
+}
+
+static void run_popup_ask_cases_through_popup_ask(void) { run_popup_ask_cases(ask_with_a_cancel); }
+static void run_popup_ask_nocancel_cases(void) { run_popup_ask_cases(ask_without_a_cancel); }
+static void run_popup_ask_number_cases(void) { run_popup_ask_cases(ask_for_a_number); }
+static void run_run_text_dialog_cases(void) { run_popup_ask_cases(run_a_text_dialog); }
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -15862,6 +15913,8 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_start", run_Popup_start_cases },
     { "popup_ask", run_popup_ask_cases_through_popup_ask },
     { "popup_ask_nocancel", run_popup_ask_nocancel_cases },
+    { "popup_ask_number", run_popup_ask_number_cases },
+    { "run_text_dialog", run_run_text_dialog_cases },
     { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
     { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
     { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },

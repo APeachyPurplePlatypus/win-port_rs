@@ -186,7 +186,9 @@ use colonization_rules::popup::{
     popup_get_first_edit_text, popup_item_y_size, popup_set_font, Popup, PopupWindow, PouredLine,
     PouredLines, ANSWERED_FLAG, BUTTON_SLOTS, POURED_LINE_SLOTS,
 };
-use colonization_rules::popup_asking::{popup_ask, popup_ask_nocancel};
+use colonization_rules::popup_asking::{
+    popup_ask, popup_ask_nocancel, popup_ask_number, run_text_dialog,
+};
 use colonization_rules::popup_background::popup_fill_area;
 use colonization_rules::popup_clearing::popup_clear;
 use colonization_rules::popup_clicks::{button_click, radio_double_click};
@@ -28065,26 +28067,35 @@ const TEXT_WITH_NOTHING_TO_SHOW: i16 = 9;
 const TEXT_OF_A_LIST: i16 = 3;
 /// The texts whose items are radio buttons where no text to type is given.
 const TEXTS_OF_RADIO_BUTTONS: [i16; 8] = [0, 1, 4, 6, 10, 11, 13, 14];
-/// The routine the cases of `popup_ask`'s runner are asked through.
+/// The routine the cases of `popup_ask`'s runner are asked through: given the text, the
+/// popup's flags and its fonts.
 type AskingRoutine = fn(
     &mut Game,
     &mut NotingSystem,
     &mut Controls,
     &ReportWindowParts,
     PopupText,
+    i16,
     PopupFonts,
 ) -> i16;
 const NO_FRAME: i16 = -1;
+/// Matches `oracle/groups/window_system.c`: what the first name slot may start with, and
+/// what the globals the routines may write hold before each case.
+const FIRST_NAMES: [&[u8]; 4] = [b"Slot 0", b"", b"417", b"-12"];
+const EMPTY_FIRST_NAME: i16 = 1;
+const FIRST_NUMBER_BEFORE: i32 = 0x12345;
+const EXTRA_BUTTON_BEFORE: i16 = 0x77;
+const HELP_OFFERED_BEFORE: i16 = 0x55;
 
-/// A case of `popup_ask` or `popup_ask_nocancel`: a popup started from one of the texts
-/// served and run until it is cancelled or the first name slot holds something, with its
-/// calls noted from `first_call` on.
+/// A case of `popup_ask` and the routines run through its runner: a popup started from one
+/// of the texts served and run, by some until it is cancelled or the first name slot holds
+/// something, with its calls noted from `first_call` on.
 #[derive(Clone)]
 struct AskCase {
     text: i16,
     letter_limit: i16,
     typed: i16,
-    is_first_name_empty: bool,
+    first_name: i16,
     run: PopupRun,
     figure: i16,
     nation: i16,
@@ -28095,6 +28106,8 @@ struct AskCase {
     /// The popup text, highlight, third and fourth colours.
     colours: [u8; 4],
     desktop: Rect,
+    kind: i16,
+    check_marks: i16,
 }
 
 impl AskCase {
@@ -28103,7 +28116,7 @@ impl AskCase {
             self.text,
             self.letter_limit,
             self.typed,
-            i16::from(self.is_first_name_empty),
+            self.first_name,
             self.run.empty_texts as i16,
             self.run.modal_tasks as i16,
             self.run.answering_task as i16,
@@ -28126,6 +28139,9 @@ impl AskCase {
             self.desktop.top,
             self.desktop.right,
             self.desktop.bottom,
+            self.kind,
+            self.check_marks,
+            self.run.flipped_checks as i16,
         ]));
         bytes
     }
@@ -28148,9 +28164,15 @@ impl AskCase {
             let name = format!("Slot {slot}");
             set_name_slot(&mut game.message_arguments, slot as i16, name.as_bytes());
         }
-        if self.is_first_name_empty {
-            game.message_arguments.names[0] = 0;
-        }
+        set_name_slot(
+            &mut game.message_arguments,
+            0,
+            FIRST_NAMES[self.first_name as usize],
+        );
+        game.message_arguments.numbers[0] = FIRST_NUMBER_BEFORE;
+        game.check_mask = self.check_marks;
+        game.dialog_extra_button = EXTRA_BUTTON_BEFORE;
+        game.dialog_offered_help = HELP_OFFERED_BEFORE;
         game
     }
 
@@ -28185,6 +28207,7 @@ impl AskCase {
             &mut Controls::default(),
             &report,
             text,
+            self.kind,
             self.fonts,
         );
         (answer, game, system)
@@ -28203,6 +28226,12 @@ impl AskCase {
             i16::from(game.main_window.disabled),
             i16::from(game.popup_is_current),
         ]);
+        bytes.extend(game.message_arguments.numbers[0].to_le_bytes());
+        bytes.extend(numbers_bytes(&[
+            game.check_mask,
+            game.dialog_extra_button,
+            game.dialog_offered_help,
+        ]));
         bytes.extend(game.message_arguments.names);
         extend_with_calls(&mut bytes, &system);
         bytes
@@ -28231,27 +28260,79 @@ const ASK_LETTER_WIDTHS: [i16; 2] = [0, 7];
 const ASK_ANSWERS: [i16; 4] = [0, 2, -1, 0x65];
 const CANCELLED: i16 = -1;
 
+/// What the routine a case is made for asks the popup to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// Run until it is cancelled or the first name slot holds something, with a text to
+    /// type given or not.
+    ForText,
+    /// The same, its boxes always starting with a number given.
+    ForNumber,
+    /// Run once, with no text to type and the popup's flags given.
+    Once,
+}
+
+/// Matches `oracle/groups/window_system.c`: the text served whose items are check boxes.
+const TEXT_OF_CHECK_BOXES: i16 = 2;
+/// Numbers a popup may ask for: within the letters its box takes or not, and below nought.
+const NUMBERS_ASKED: [i16; 6] = [0, 7, 417, -3, 9999, -32768];
+
 /// A case that always ends: the popup is cancelled the third time it is run, if the first
 /// name slot is still empty.
+///
+/// Left out: popups flagged as lists by the routine's caller whose text gives no list's
+/// size, which the original takes from what its memory held (B107).
 ///
 /// Left out: popups of radio buttons run more than once. The oracle counts among the unlocks
 /// it notes as the buttons are let go of the unlocking of the popup's own block as it is
 /// started again, which the port's heap holds without the system.
-fn random_ask_case(dice: &mut Dice) -> AskCase {
+fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     let text = loop {
         let text = dice.roll(START_TEXT_NAMES.len() as u32) as i16;
-        if text != TEXT_WITH_NOTHING_TO_SHOW {
+        let is_list_given_a_text = text == TEXT_OF_A_LIST && asking == Asking::ForNumber;
+        if text != TEXT_WITH_NOTHING_TO_SHOW && !is_list_given_a_text {
             break text;
         }
     };
     let mut typed = match dice.roll(2) {
-        0 => dice.roll(TYPED_TEXTS.len() as u32) as i16,
+        0 if asking == Asking::ForText => dice.roll(TYPED_TEXTS.len() as u32) as i16,
         _ => NO_TYPED_TEXT,
     };
     if text == TEXT_OF_A_LIST {
         typed = NO_TYPED_TEXT;
     }
-    let has_radio_buttons = typed == NO_TYPED_TEXT && TEXTS_OF_RADIO_BUTTONS.contains(&text);
+    let is_run_again_with_radio_buttons = asking == Asking::ForText
+        && typed == NO_TYPED_TEXT
+        && TEXTS_OF_RADIO_BUTTONS.contains(&text);
+    let first_name = loop {
+        let first_name = dice.roll(FIRST_NAMES.len() as u32) as i16;
+        if !(is_run_again_with_radio_buttons && first_name == EMPTY_FIRST_NAME) {
+            break first_name;
+        }
+    };
+    let letter_limit = match asking {
+        Asking::ForText => dice.pick(&[0, 0, 3, 12]),
+        Asking::ForNumber => dice.pick(&NUMBERS_ASKED),
+        Asking::Once => dice.pick(&CHOSEN_ITEMS),
+    };
+    let kind = loop {
+        let kind = match asking {
+            Asking::Once => dice.pick(&GIVEN_KINDS),
+            _ => 0,
+        };
+        if text == TEXT_OF_A_LIST || kind & HAS_LIST_FLAG == 0 {
+            break kind;
+        }
+    };
+    let check_marks = match asking {
+        Asking::Once => dice.roll(0x10000) as i16,
+        _ => 0,
+    };
+    let has_check_boxes = text == TEXT_OF_CHECK_BOXES && kind & HAS_LIST_FLAG == 0;
+    let flipped_checks = match has_check_boxes {
+        true => dice.roll(0x10) as u16,
+        false => 0,
+    };
     let modal_tasks = 1 + dice.roll(3) as usize;
     let (figure, nation) = match dice.roll(3) {
         0 => (dice.roll(6) as i16, NO_FRAME),
@@ -28260,15 +28341,16 @@ fn random_ask_case(dice: &mut Dice) -> AskCase {
     };
     AskCase {
         text,
-        letter_limit: dice.pick(&[0, 0, 3, 12]),
+        letter_limit,
         typed,
-        is_first_name_empty: !has_radio_buttons && dice.one_in(2),
+        first_name,
         run: PopupRun {
             modal_tasks,
             answering_task: modal_tasks + 1 + dice.roll(3) as usize,
             answer: dice.pick(&ASK_ANSWERS),
             later_answers: [dice.pick(&ASK_ANSWERS), CANCELLED],
             empty_texts: dice.roll(4) as u16,
+            flipped_checks,
             ..PopupRun::default()
         },
         figure,
@@ -28279,13 +28361,20 @@ fn random_ask_case(dice: &mut Dice) -> AskCase {
         letter_width: dice.pick(&ASK_LETTER_WIDTHS),
         colours: [0x4b, 0x80, 0xff, 7].map(|colour| colour ^ dice.roll(0x100) as u8),
         desktop: dice.pick(&DESKTOPS),
+        kind,
+        check_marks,
     }
 }
 
-fn assert_popups_asked_as_the_original(routine: &str, ask: AskingRoutine, seed: u32) {
+fn assert_popups_asked_as_the_original(
+    routine: &str,
+    ask: AskingRoutine,
+    asking: Asking,
+    seed: u32,
+) {
     let mut dice = Dice(seed);
     let cases: Vec<AskCase> = (0..400)
-        .map(|_| random_ask_case(&mut dice))
+        .map(|_| random_ask_case(&mut dice, asking))
         .flat_map(|case| case.in_stretches(ask))
         .collect();
     let oracle_input: Vec<u8> = cases.iter().flat_map(AskCase::oracle_input).collect();
@@ -28298,12 +28387,64 @@ fn assert_popups_asked_as_the_original(routine: &str, ask: AskingRoutine, seed: 
 
 #[test]
 fn popup_ask_matches_the_original() {
-    assert_popups_asked_as_the_original("popup_ask", popup_ask, 0xa5c1);
+    assert_popups_asked_as_the_original(
+        "popup_ask",
+        |game, system, controls, report, text, _, fonts| {
+            popup_ask(game, system, controls, report, text, fonts)
+        },
+        Asking::ForText,
+        0xa5c1,
+    );
 }
 
 #[test]
 fn popup_ask_nocancel_matches_the_original() {
-    assert_popups_asked_as_the_original("popup_ask_nocancel", popup_ask_nocancel, 0xa5c2);
+    assert_popups_asked_as_the_original(
+        "popup_ask_nocancel",
+        |game, system, controls, report, text, _, fonts| {
+            popup_ask_nocancel(game, system, controls, report, text, fonts)
+        },
+        Asking::ForText,
+        0xa5c2,
+    );
+}
+
+#[test]
+fn popup_ask_number_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "popup_ask_number",
+        |game, system, controls, report, text, _, fonts| {
+            popup_ask_number(
+                game,
+                system,
+                controls,
+                report,
+                text.name,
+                text.chosen,
+                fonts,
+            )
+        },
+        Asking::ForNumber,
+        0xa5c3,
+    );
+}
+
+/// Every caller of `run_text_dialog` places its popup nowhere, and `Popup_start`'s check
+/// covers the places it is given.
+#[test]
+fn run_text_dialog_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "run_text_dialog",
+        |game, system, controls, report, text, kind, fonts| {
+            let place = PopupPlace::default();
+            let (name, chosen) = (text.name, text.chosen);
+            run_text_dialog(
+                game, system, controls, report, name, chosen, place, kind, fonts,
+            )
+        },
+        Asking::Once,
+        0xa5c4,
+    );
 }
 
 #[test]

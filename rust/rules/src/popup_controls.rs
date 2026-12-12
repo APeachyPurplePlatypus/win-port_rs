@@ -206,6 +206,7 @@ fn make_list_box(
     let mut list_box = controls.make_control(slist_box_ctor);
     let left = popup.box_left.wrapping_add(popup.item_left);
     let top = popup.box_top.wrapping_add(popup.item_top);
+    // BUG(1995) B107: a popup flagged as a list by its caller alone has no list size.
     let area = Rect {
         left,
         top,

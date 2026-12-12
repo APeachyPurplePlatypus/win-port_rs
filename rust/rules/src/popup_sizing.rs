@@ -267,6 +267,7 @@ fn place_the_text_items_and_boxes(host: &mut impl WindowSystem, popup: &mut Popu
 
 fn height_of_the_items(popup: &Popup) -> i16 {
     if popup.flags & SHOWN_AS_A_LIST != 0 {
+        // BUG(1995) B107: a popup flagged as a list by its caller alone has no list height.
         return popup.list_height;
     }
     let one = 1;
