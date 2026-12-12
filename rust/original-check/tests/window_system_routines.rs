@@ -114,7 +114,7 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::king_room::{king_howdy, king_room};
-use colonization_rules::land_taking::set_field;
+use colonization_rules::land_taking::{pick_up_colonist, set_field};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -28164,6 +28164,8 @@ struct AskCase {
     alarm: Option<AlarmCase>,
     village: Option<VillageCase>,
     field: Option<FieldCase>,
+    /// The current colony's workplaces, put in place of those it would have.
+    workplaces: Option<[i8; WORKPLACE_BYTES]>,
     market: Option<MarketCase>,
 }
 
@@ -29134,6 +29136,12 @@ impl FieldCase {
     }
 }
 
+/// Colonists taken off the map: nobody, colonists on it or not, and numbers whose low byte
+/// names a colonist on it.
+const COLONISTS_PICKED_UP: [i16; 8] = [-1, 0, 3, 7, 9, 0x103, -253, 0x7f];
+/// Workers of the colony's workplaces.
+const WORKERS_GIVEN: [i8; 5] = [-1, 0, 3, 7, 0x7f];
+
 thread_local! {
     static COLONIST_PUT: Cell<i8> = const { Cell::new(0) };
 }
@@ -29401,6 +29409,9 @@ impl AskCase {
         if let Some(field) = &self.field {
             bytes.extend(field.oracle_input());
         }
+        if let Some(workplaces) = &self.workplaces {
+            bytes.extend(workplaces.map(|colonist| colonist as u8));
+        }
         if let Some(market) = &self.market {
             bytes.extend(market.oracle_input());
         }
@@ -29458,6 +29469,11 @@ impl AskCase {
         }
         if let Some(field) = &self.field {
             field.set_up(&mut game);
+        }
+        if let Some(workplaces) = &self.workplaces {
+            let colony = &mut game.colonies[game.current.colony_record];
+            let slots = &mut colony.0[colony::WORKPLACES_OFFSET..][..WORKPLACE_BYTES];
+            slots.copy_from_slice(&workplaces.map(|colonist| colonist as u8));
         }
         if let Some(market) = &self.market {
             market.set_up(&mut game);
@@ -29622,6 +29638,9 @@ enum Asking {
     /// (its column) and the flags (its row), which may run a popup for each square around a
     /// settlement and one more.
     SettingField,
+    /// The same, the colonist given as the letters a box takes taken off the place that
+    /// names it.
+    PickingUpColonist,
     /// The current power's prices moved, the one goods moved given as the letters a box
     /// takes and whether prices are reset as the flags, which may run a popup for each goods.
     AdjustingPrices,
@@ -29745,6 +29764,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
         Asking::ThreateningVillage => dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
         Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
+        Asking::PickingUpColonist => dice.pick(&COLONISTS_PICKED_UP),
         Asking::AdjustingPrices => dice.pick(&GOODS_MOVED),
     };
     let kind = loop {
@@ -29839,7 +29859,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let field = match asking {
-        Asking::SettingField => Some(random_field_case(dice)),
+        Asking::SettingField | Asking::PickingUpColonist => Some(random_field_case(dice)),
+        _ => None,
+    };
+    let workplaces = match asking {
+        Asking::PickingUpColonist => Some(std::array::from_fn(|_| dice.pick(&WORKERS_GIVEN))),
         _ => None,
     };
     let market = match asking {
@@ -29880,6 +29904,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         alarm,
         village,
         field,
+        workplaces,
         market,
     }
 }
@@ -30651,6 +30676,20 @@ fn set_field_matches_the_original() {
         Asking::SettingField,
         3000,
         0x5c90,
+    );
+}
+
+#[test]
+fn pick_up_colonist_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "pick_up_colonist",
+        |game, system, controls, report, text, _, fonts| {
+            pick_up_colonist(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::PickingUpColonist,
+        2000,
+        0x5c98,
     );
 }
 

@@ -599,6 +599,9 @@ next_unit
 is_city
 map_dist
 set_field
+pick_up_colonist
+colonist_find
+get_field
 field_index
 find_close_village
 village_bribe

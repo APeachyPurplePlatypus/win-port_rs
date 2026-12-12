@@ -15670,19 +15670,12 @@ struct field_case {
     u32 generator_state;
 } __attribute__((packed));
 
-static int field_set(void *name, int column, void *typed, int row)
+static void set_up_the_field(struct field_case *given)
 {
-    struct field_case field;
+    struct field_case field = *given;
     int index;
     int nation;
-    i16 number;
-    u32 state;
 
-    (void)name;
-    (void)typed;
-    set_up_the_village();
-    if (!read_exactly(&field, sizeof field))
-        exit(1);
     __builtin_memcpy(g_tile_tribe, field.claims, sizeof field.claims);
     g_trial_placement = (char)field.is_trial;
     for (nation = 0; nation < 4; nation++) {
@@ -15706,11 +15699,19 @@ static int field_set(void *name, int column, void *typed, int row)
     g_nearest_dist = 0;
     set_colony(field.colony);
     set_village(0);
-    set_field(column, row, field.colonist);
+}
+
+static void write_the_field(void)
+{
+    int index;
+    int nation;
+    i16 number;
+    u32 state;
+
     write_exactly(g_cur_colony_rec->slots, WORKPLACES);
     write_exactly(village_planes[1], VILLAGE_MAP_BYTES);
     write_exactly(village_planes[2], VILLAGE_MAP_BYTES);
-    write_exactly(g_tile_tribe, sizeof field.claims);
+    write_exactly(g_tile_tribe, sizeof g_tile_tribe);
     for (index = 0; index < TRIBE_RECORDS; index++)
         write_exactly(&g_tribes[index].count, 1);
     for (nation = 0; nation < 4; nation++) {
@@ -15727,10 +15728,51 @@ static int field_set(void *name, int column, void *typed, int row)
     write_exactly(&number, 2);
     number = (i16)g_nearest_dist;
     write_exactly(&number, 2);
+}
+
+static void read_the_field(struct field_case *field)
+{
+    set_up_the_village();
+    if (!read_exactly(field, sizeof *field))
+        exit(1);
+}
+
+static int field_set(void *name, int column, void *typed, int row)
+{
+    struct field_case field;
+
+    (void)name;
+    (void)typed;
+    read_the_field(&field);
+    set_up_the_field(&field);
+    set_field(column, row, field.colonist);
+    write_the_field();
     return 0;
 }
 
 static void run_set_field_cases(void) { run_popup_ask_cases(field_set); }
+
+/* pick_up_colonist
+ * Run as set_field's runner runs it, the colonist given as the case's letters. The field's
+ * case goes on with the current colony's workplaces (one byte each), put in place of those
+ * the colony would have; the answer is set_field's. */
+static int colonist_picked_up(void *name, int colonist, void *typed, int flags)
+{
+    struct field_case field;
+
+    (void)name;
+    (void)typed;
+    (void)flags;
+    read_the_field(&field);
+    set_up_the_field(&field);
+    if (!read_exactly(g_cur_colony_rec->slots, WORKPLACES))
+        exit(1);
+    pick_up_colonist(colonist);
+    write_the_field();
+    return 0;
+}
+
+static void run_pick_up_colonist_cases(void) { run_popup_ask_cases(colonist_picked_up); }
 
 /* europe_adjust_prices
  * Run as popup_ask's runner runs its routines, the one goods moved given as the case's
@@ -16964,6 +17006,7 @@ const struct oracle_runner window_system_runners[] = {
     { "piss_off", run_piss_off_cases },
     { "village_anger", run_village_anger_cases },
     { "set_field", run_set_field_cases },
+    { "pick_up_colonist", run_pick_up_colonist_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
