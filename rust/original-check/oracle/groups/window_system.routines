@@ -558,3 +558,5 @@ text_dialog_tribe
 popi
 popk
 ask_text_resource
+find_colony
+top_unit_in_square

@@ -118,6 +118,7 @@ pub mod map_memory;
 pub mod map_pictures;
 pub mod map_planes;
 pub mod map_region;
+pub mod map_searches;
 pub mod map_square;
 pub mod map_square_wipe;
 pub mod map_view;
