@@ -96,6 +96,7 @@ use colonization_rules::files::DiskFile;
 use colonization_rules::game::{
     Game, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
 };
+use colonization_rules::game_options::{game_menu_debug, game_menu_options};
 use colonization_rules::game_setup_dialogs::{
     customize, customize_init, set_difficulty, set_difficulty_init, set_nation, set_nations_init,
     ChoiceOfOneDialog, ChoiceWindow, CustomizeDialog, DialogPlaces, CUSTOMIZE_LEFT_MOUSE_CLICK,
@@ -940,7 +941,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 125] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 127] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1109,6 +1110,14 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 125] = [
     (
         b"COLONYOPTIONS",
         b"@CHECKBOX\nReport on\n\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\n\0",
+    ),
+    (
+        b"GAMEOPTIONS",
+        b"@CHECKBOX\nPlay with\n\nNatives\nForeigners\nSlides\nEnd\nSaves\nCombat\nWater\nLessons\n\0",
+    ),
+    (
+        b"DEBUGOPTIONS",
+        b"@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0",
     ),
 ];
 
@@ -32330,6 +32339,10 @@ enum Asking {
     /// The colony options, given as the letters a box takes, are shown as check boxes and set
     /// from them, which runs a popup once with every box flipped or not.
     SettingColonyOptions,
+    /// As `SettingColonyOptions`, for the game flags.
+    SettingGameOptions,
+    /// As `SettingColonyOptions`, for the debugging displays.
+    SettingDebugDisplays,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32469,6 +32482,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Learning => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
+        Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
+        Asking::SettingDebugDisplays => dice.pick(&DEBUG_FLAGS_SHOWN),
     };
     let kind = loop {
         let kind = match asking {
@@ -32510,6 +32525,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
+        (Asking::SettingGameOptions, _) => dice.roll(GAME_OPTION_FLIPS) as u16,
+        (Asking::SettingDebugDisplays, _) => dice.roll(DEBUG_DISPLAY_FLIPS) as u16,
         (_, true) => dice.roll(0x10) as u16,
         _ => 0,
     };
@@ -34006,6 +34023,8 @@ const COLONY_OPTION_FLIPS: u32 = 0x400;
 /// Where the game header keeps the colony options, measured from the generated header.
 const HEADER_COLONY_OPTIONS_OFFSET: usize = 4;
 
+/// The case sees the options only before and after the popup, so a box shown and read back
+/// inverted alike is not told apart.
 #[test]
 fn game_colony_options_matches_the_original() {
     assert_popups_asked_as_the_original(
@@ -34020,6 +34039,53 @@ fn game_colony_options_matches_the_original() {
         Asking::SettingColonyOptions,
         3000,
         0x5cc3,
+    );
+}
+
+/// Game flags given: none, every option, every other option each way with water cycling
+/// both ways, the flags that are not options with some options, and every flag.
+const GAME_FLAGS_SHOWN: [i16; 6] = [0, 0xdf80u16 as i16, 0x5480, 0x8b00u16 as i16, 0x207f, -1];
+/// Every way the eight check boxes may be flipped.
+const GAME_OPTION_FLIPS: u32 = 0x100;
+/// Debugging displays given: none, all seven, every other one each way, and the bits past
+/// them, which are dropped.
+const DEBUG_FLAGS_SHOWN: [i16; 5] = [0, 0x7f, 0x55, 0x2a, -1];
+/// Every way the seven check boxes may be flipped.
+const DEBUG_DISPLAY_FLIPS: u32 = 0x80;
+/// Where the game header keeps the game flags, measured from the generated header.
+const HEADER_FLAGS_OFFSET: usize = 2;
+
+/// The case sees the options only before and after the popup, so a box shown and read back
+/// inverted alike is not told apart.
+#[test]
+fn game_menu_options_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "game_menu_options",
+        |game, system, controls, report, text, _, fonts| {
+            let flags = &mut game.header.0[HEADER_FLAGS_OFFSET..][..2];
+            flags.copy_from_slice(&text.chosen.to_le_bytes());
+            game_menu_options(game, system, controls, report, fonts);
+            let flags = &game.header.0[HEADER_FLAGS_OFFSET..][..2];
+            i16::from_le_bytes([flags[0], flags[1]])
+        },
+        Asking::SettingGameOptions,
+        3000,
+        0x5cc4,
+    );
+}
+
+#[test]
+fn game_menu_debug_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "game_menu_debug",
+        |game, system, controls, report, text, _, fonts| {
+            game.debug_flags = text.chosen;
+            game_menu_debug(game, system, controls, report, fonts);
+            game.debug_flags
+        },
+        Asking::SettingDebugDisplays,
+        3000,
+        0x5cc5,
     );
 }
 

@@ -92,6 +92,7 @@ pub mod fortification;
 pub mod game;
 pub mod game_brains;
 pub mod game_data;
+pub mod game_options;
 pub mod game_setup_dialogs;
 pub mod game_window;
 pub mod ground_defence;
