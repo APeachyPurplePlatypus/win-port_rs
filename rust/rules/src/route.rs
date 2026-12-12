@@ -310,14 +310,14 @@ fn close_gap_in_stops(game: &mut Game, removed_stop: i16) {
 const EUROPE_STOP: i16 = 0x3e7;
 
 /// The original's `dest_name`: the name of a stop of the current trade route, which is its
-/// colony's name or, for the port in Europe, the name of the nation on turn.
+/// colony's name or, for the port in Europe, the home port of the nation on turn.
 pub fn dest_name(game: &Game, stop: i16) -> &[u8] {
     const ROUTINE: &str = "dest_name";
     let stop_position = i32::from(position_of_stop(game, stop));
     let colony = table_i16(&game.routes, stop_position, ROUTINE);
     if colony == EUROPE_STOP {
         let nation_on_turn = european_power(game.header.turn_nation(), ROUTINE);
-        return strings(&game.text_pool, game.nation_names[nation_on_turn]);
+        return strings(&game.text_pool, game.data_words.home_ports[nation_on_turn]);
     }
     let colony_record = usize::try_from(colony)
         .ok()

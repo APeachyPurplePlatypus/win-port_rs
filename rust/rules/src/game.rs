@@ -135,6 +135,15 @@ pub struct GameHeader(pub [u8; GAME_HEADER_BYTES]);
 impl GameHeader {
     pub const BLANK: GameHeader = GameHeader([0; GAME_HEADER_BYTES]);
 
+    /// The game's flags word: independence declared, intervention declared and so on.
+    pub fn game_flags(&self) -> i16 {
+        read_i16(&self.0, GAME_FLAGS_OFFSET)
+    }
+
+    pub fn set_game_flags(&mut self, flags: i16) {
+        write_i16(&mut self.0, GAME_FLAGS_OFFSET, flags);
+    }
+
     pub fn is_independence_declared(&self) -> bool {
         read_i16(&self.0, GAME_FLAGS_OFFSET) & INDEPENDENCE_DECLARED_FLAG != 0
     }
@@ -275,9 +284,23 @@ impl GameHeader {
         read_i16(&self.0, MOTHER_COUNTRY_OFFSET)
     }
 
+    pub fn set_mother_country(&mut self, nation: i16) {
+        write_i16(&mut self.0, MOTHER_COUNTRY_OFFSET, nation);
+    }
+
     /// Whether the foreign power has come to the rebels' aid.
     pub fn is_intervention_declared(&self) -> bool {
         read_i16(&self.0, GAME_FLAGS_OFFSET) & INTERVENTION_DECLARED_FLAG != 0
+    }
+
+    /// Marks the foreign power as having come to the rebels' aid.
+    pub fn declare_intervention(&mut self) {
+        let flags = read_i16(&self.0, GAME_FLAGS_OFFSET);
+        write_i16(
+            &mut self.0,
+            GAME_FLAGS_OFFSET,
+            flags | INTERVENTION_DECLARED_FLAG,
+        );
     }
 
     /// Whether the war of independence has been won.
@@ -306,6 +329,10 @@ impl GameHeader {
     /// The foreign power that comes to the rebels' aid.
     pub fn intervention_nation(&self) -> i16 {
         read_i16(&self.0, INTERVENTION_NATION_OFFSET)
+    }
+
+    pub fn set_intervention_nation(&mut self, nation: i16) {
+        write_i16(&mut self.0, INTERVENTION_NATION_OFFSET, nation);
     }
 
     /// The Crown's expeditionary force still to come, by kind of unit.

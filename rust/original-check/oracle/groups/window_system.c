@@ -15090,6 +15090,8 @@ extern Font *g_popup_font_small;
     "BUY0\0%NUMBER2 %STRING0 by %STRING1 for %NUMBER0 of %NUMBER3, %NUMBER1 at least\n\0" \
     "BUY1\0Then %NUMBER0 for %STRING0\n\0" \
     "NOTENOUGH\0Only %NUMBER0 gold\n\0" \
+    "FRIEND\0Ally zero\nAlly one\nAlly two\nAlly three\n\0" \
+    "INTERVENTION\0%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -15699,8 +15701,10 @@ static int say_where_asked(void *name, int x, void *typed, int y)
         g_colonies[record].name[sizeof COLONY_NAME - 1] = (char)('A' + record);
     }
     __builtin_memset(search_planes[0], where.terrain, SEARCH_PLANE_BYTES);
-    for (nation = 0; nation < 4; nation++)
+    for (nation = 0; nation < 4; nation++) {
         g_nation_name_word[nation] = nation % SEARCH_POOL_TEXT_COUNT;
+        g_nation_name[nation] = (nation + 1) % SEARCH_POOL_TEXT_COUNT;
+    }
     g_misc_words[MISC_HIGH_SEAS_WORD] = HIGH_SEAS_TEXT;
     __builtin_memset(line, 0, sizeof line);
     __builtin_strcpy(line, SAID_LINE_START);
@@ -15719,8 +15723,8 @@ static void run_say_where_cases(void) { run_popup_ask_cases(say_where_asked); }
  * case:   the control byte of each European power (one byte each); how many settlements
  *         the game counts (16-bit); for each of BURNED_SETTLEMENTS settlements, its owner
  *         and mission bytes (one byte each). The text pool holds SEARCH_POOL's texts; every
- *         tribe's name is the second and its adjective the first, and each power's name and
- *         adjective are the two, its adjective the first for an even power.
+ *         tribe's name is the second and its adjective the first, and each power's home port
+ *         and adjective are the two, its adjective the first for an even power.
  * answer: before popup_ask's answer, the settlements' mission bytes. */
 #define BURNED_SETTLEMENTS 4
 #define TRIBES_NAMED 8
@@ -16232,8 +16236,8 @@ static void run_pick_up_colonist_cases(void) { run_popup_ask_cases(colonist_pick
  *         (16-bit each); each power's sales of each goods (32-bit each); the current power's
  *         price (one byte) and pressure (16-bit) for each goods; for each goods its least and
  *         most price, rise, fall and drift (one byte each). The text pool holds SEARCH_POOL's
- *         texts: each goods' name and each power's name is the first for an even number and
- *         the second for an odd one.
+ *         texts: each goods' name and each power's home port is the first for an even number
+ *         and the second for an odd one, and each power's country the other.
  * answer: before popup_ask's answer, the market's own sales (16-bit each); the current
  *         power's prices (one byte each) and pressures (16-bit each); its goods' values (one
  *         byte each). */
@@ -16276,6 +16280,7 @@ static int prices_adjusted(void *name, int only, void *typed, int reset)
     for (nation = 0; nation < 4; nation++) {
         g_nation_text[nation].control = market.controls[nation];
         g_nation_name_word[nation] = nation % 2;
+        g_nation_name[nation] = (nation + 1) % 2;
         for (index = 0; index < MARKET_GOODS; index++)
             g_nations[nation].sold[index] = market.sold[nation][index];
     }
@@ -16325,8 +16330,9 @@ static void run_europe_adjust_prices_cases(void) { run_popup_ask_cases(prices_ad
  *         was asked for, the tracks the player counts, the tune asked for, the tune playing,
  *         the mood and the mood before, and whether the game's disc and another disc are in
  *         the drive (16-bit each); the generator's state (32-bit). The text pool holds
- *         SEARCH_POOL's texts: each goods' name and each power's name is the first for an
- *         even number and the second for an odd one. Colony N is named TAX_COLONY_NAMES[N].
+ *         SEARCH_POOL's texts: each goods' name and each power's home port is the first for
+ *         an even number and the second for an odd one, and each power's country the other.
+ *         Colony N is named TAX_COLONY_NAMES[N].
  * answer: before popup_ask's answer, the power's tax (one byte) and boycotted goods (16-bit);
  *         each colony's stock of each goods (16-bit each) and bells (32-bit); whether a
  *         change of tune is still asked for, the notes of the game's disc and of another
@@ -16422,24 +16428,21 @@ static void write_the_music(void)
     write_i16(last_track_played);
 }
 
-static int taxes_changed(void *name, int change, void *typed, int flags)
+/* Sets up the power, its colonies and the music as raise_taxes's case gives them. */
+static void set_up_the_tax_case(const struct tax_case *given)
 {
-    struct tax_case tax;
+    struct tax_case tax = *given;
     Nation *current;
     int index;
     int nation;
     int colony;
-    u32 state;
 
-    (void)typed;
-    (void)flags;
-    if (!read_exactly(&tax, sizeof tax))
-        exit(1);
     serve_the_search_pool();
     __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
     for (nation = 0; nation < 4; nation++) {
         g_nation_text[nation].control = 1;
         g_nation_name_word[nation] = nation % 2;
+        g_nation_name[nation] = (nation + 1) % 2;
     }
     g_nation_text[tax.nation].control = (signed char)tax.control;
     g_cur_nation = tax.nation;
@@ -16464,7 +16467,16 @@ static int taxes_changed(void *name, int change, void *typed, int flags)
     set_up_the_music(&tax);
     generator_state = tax.generator_state;
     __builtin_memset(g_text_buf, 0, TEXT_LINE_BYTES);
-    raise_taxes(name, change);
+}
+
+/* Writes what raise_taxes's answer holds before popup_ask's. */
+static void write_the_tax_case(void)
+{
+    Nation *current = g_cur_nation_rec;
+    int index;
+    int colony;
+    u32 state;
+
     write_exactly(&current->tax, 1);
     write_i16(current->boycott);
     for (colony = 0; colony < TAX_COLONIES; colony++) {
@@ -16476,10 +16488,72 @@ static int taxes_changed(void *name, int change, void *typed, int flags)
     state = (u32)generator_state;
     write_exactly(&state, 4);
     write_exactly(g_text_buf, TEXT_LINE_BYTES);
+}
+
+static int taxes_changed(void *name, int change, void *typed, int flags)
+{
+    struct tax_case tax;
+
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&tax, sizeof tax))
+        exit(1);
+    set_up_the_tax_case(&tax);
+    raise_taxes(name, change);
+    write_the_tax_case();
     return 0;
 }
 
 static void run_raise_taxes_cases(void) { run_popup_ask_cases(taxes_changed); }
+
+/* intervention
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * The case goes on with raise_taxes's own case and then the intervention's:
+ * case:   the player's nation, the intervening nation, the mother country and the game's
+ *         flags (16-bit each); each colony's population (one byte each). The texts FRIEND
+ *         and INTERVENTION are among START_TEXTS; each power's adjective is the second of
+ *         SEARCH_POOL's texts for an even number and the first for an odd one.
+ * answer: before popup_ask's answer, what raise_taxes writes, then the game's flags
+ *         (16-bit). */
+extern void intervention(void);
+
+struct intervention_case {
+    i16 player_nation;
+    i16 intervention_nation;
+    i16 mother_country;
+    i16 game_flags;
+    signed char populations[TAX_COLONIES];
+} __attribute__((packed));
+
+static int intervention_declared(void *name, int chosen, void *typed, int flags)
+{
+    struct tax_case tax;
+    struct intervention_case declared;
+    int nation;
+    int colony;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&tax, sizeof tax) || !read_exactly(&declared, sizeof declared))
+        exit(1);
+    set_up_the_tax_case(&tax);
+    for (nation = 0; nation < 4; nation++)
+        g_nation_adjective[nation] = (nation + 1) % 2;
+    for (colony = 0; colony < TAX_COLONIES; colony++)
+        g_colonies[colony].pop = declared.populations[colony];
+    g_game.player_nation = declared.player_nation;
+    g_game.intervention_nation = declared.intervention_nation;
+    g_game.mother_country_idx = declared.mother_country;
+    g_game.game_flags = declared.game_flags;
+    intervention();
+    write_the_tax_case();
+    write_i16(g_game.game_flags);
+    return 0;
+}
+
+static void run_intervention_cases(void) { run_popup_ask_cases(intervention_declared); }
 
 /* route_get
  * Run as popup_ask's runner runs its routines, the text asked with given as the case's
@@ -18197,6 +18271,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_field", run_set_field_cases },
     { "pick_up_colonist", run_pick_up_colonist_cases },
     { "raise_taxes", run_raise_taxes_cases },
+    { "intervention", run_intervention_cases },
     { "route_get", run_route_get_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },

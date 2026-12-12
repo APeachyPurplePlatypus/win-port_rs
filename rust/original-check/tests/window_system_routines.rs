@@ -117,6 +117,7 @@ use colonization_rules::icon_drag::{
 };
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
+use colonization_rules::intervention::intervention;
 use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::land_taking::{pick_up_colonist, set_field};
 use colonization_rules::list_window::ListWindow;
@@ -930,7 +931,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 112] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 114] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1078,6 +1079,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 112] = [
     (b"BUY0", b"%NUMBER2 %STRING0 by %STRING1 for %NUMBER0 of %NUMBER3, %NUMBER1 at least\n\0"),
     (b"BUY1", b"Then %NUMBER0 for %STRING0\n\0"),
     (b"NOTENOUGH", b"Only %NUMBER0 gold\n\0"),
+    (b"FRIEND", b"Ally zero\nAlly one\nAlly two\nAlly three\n\0"),
+    (
+        b"INTERVENTION",
+        b"%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0",
+    ),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -20659,7 +20665,7 @@ fn report_win_trade_route1_matches_the_original() {
                 colony.fill(0);
                 colony[NAME_OFFSET..][..name.len()].copy_from_slice(name);
             }
-            for (nation, word) in game.nation_names.iter_mut().enumerate() {
+            for (nation, word) in game.data_words.home_ports.iter_mut().enumerate() {
                 *word = FIRST_NATION_NAME_TEXT + nation as i16;
             }
             game.header.0[HEADER_TURN_NATION_OFFSET..][..2]
@@ -29036,6 +29042,7 @@ struct AskCase {
     workplaces: Option<[i8; WORKPLACE_BYTES]>,
     market: Option<MarketCase>,
     tax: Option<TaxCase>,
+    intervention: Option<InterventionCase>,
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
     removal: Option<VillageRemoval>,
@@ -29389,9 +29396,10 @@ impl SayWhere {
             name[COLONY_NAME.len()] = b'A' + record as u8;
         }
         game.map.terrain = vec![self.terrain; SEARCH_PLANE_BYTES];
-        for (nation, word) in game.nation_names.iter_mut().enumerate() {
-            *word = nation as i16 % SEARCH_POOL_TEXT_COUNT;
-        }
+        game.data_words.home_ports =
+            std::array::from_fn(|nation| nation as i16 % SEARCH_POOL_TEXT_COUNT);
+        game.nation_names =
+            std::array::from_fn(|nation| (nation as i16 + 1) % SEARCH_POOL_TEXT_COUNT);
         game.misc_words[MISC_HIGH_SEAS_WORD] = HIGH_SEAS_TEXT;
         game.current.colony_requested = COLONY_ASKED_BEFORE;
         let asker = Asker {
@@ -29483,7 +29491,7 @@ impl BurnCase {
             words.0[2..4].copy_from_slice(&ADJECTIVE_WORD.to_le_bytes());
         }
         game.nation_adjectives = std::array::from_fn(|power| power as i16 % 2);
-        game.nation_names = game
+        game.data_words.home_ports = game
             .nation_adjectives
             .map(|adjective| NAME_WORD + ADJECTIVE_WORD - adjective);
         for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
@@ -30263,7 +30271,8 @@ impl MarketCase {
         for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
             nation_text.set_control(NationControl(control as i8));
         }
-        game.nation_names = std::array::from_fn(|power| power as i16 % 2);
+        game.data_words.home_ports = std::array::from_fn(|power| power as i16 % 2);
+        game.nation_names = std::array::from_fn(|power| (power as i16 + 1) % 2);
         game.current.nation = self.nation;
         game.header.0[HEADER_YEAR_OFFSET..][..2].copy_from_slice(&self.year.to_le_bytes());
         game.header.0[HEADER_TURN_OFFSET..][..2].copy_from_slice(&self.turn.to_le_bytes());
@@ -30358,7 +30367,8 @@ impl TaxCase {
             nation_text.set_control(NationControl::COMPUTER);
         }
         game.nation_texts[self.nation as usize].set_control(NationControl(self.control as i8));
-        game.nation_names = std::array::from_fn(|power| power as i16 % 2);
+        game.data_words.home_ports = std::array::from_fn(|power| power as i16 % 2);
+        game.nation_names = std::array::from_fn(|power| (power as i16 + 1) % 2);
         game.current.nation = self.nation;
         let current = &mut game.nations[self.nation as usize];
         current.0[nation::TAX_OFFSET] = self.tax as u8;
@@ -30486,6 +30496,59 @@ fn random_tax_case(dice: &mut Dice) -> TaxCase {
             dice.roll(2) as i16,
         ],
         generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+/// The intervention's own case: who plays, who intervenes, the mother country, the game's
+/// flags and the colonies' populations, laid over the tax's case.
+#[derive(Clone)]
+struct InterventionCase {
+    player_nation: i16,
+    intervention_nation: i16,
+    mother_country: i16,
+    game_flags: i16,
+    populations: [i8; TAX_COLONIES],
+}
+
+impl InterventionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.player_nation,
+            self.intervention_nation,
+            self.mother_country,
+            self.game_flags,
+        ]);
+        bytes.extend(self.populations.map(|population| population as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.nation_adjectives = std::array::from_fn(|power| (power as i16 + 1) % 2);
+        for (record, population) in game.colonies.iter_mut().zip(self.populations) {
+            record.set_population(population);
+        }
+        game.header.set_player_nation(self.player_nation);
+        game.header
+            .set_intervention_nation(self.intervention_nation);
+        game.header.set_mother_country(self.mother_country);
+        game.header.set_game_flags(self.game_flags);
+    }
+}
+
+/// The game's flags given: none, independence declared, and the intervention's own bit with
+/// others.
+const GAME_FLAGS_GIVEN: [i16; 5] = [0, 1, 1, 3, 0x2c];
+const INTERVENTION_POPULATIONS: [i8; 8] = [0, 1, 1, 3, 3, 8, 127, -2];
+
+/// Left out: players and intervening powers not among the four, whose country the original
+/// reads outside its table of names.
+fn random_intervention_case(dice: &mut Dice) -> InterventionCase {
+    InterventionCase {
+        player_nation: dice.roll(4) as i16,
+        intervention_nation: dice.roll(4) as i16,
+        mother_country: dice.roll(4) as i16,
+        game_flags: dice.pick(&GAME_FLAGS_GIVEN),
+        populations: std::array::from_fn(|_| dice.pick(&INTERVENTION_POPULATIONS)),
     }
 }
 
@@ -31568,6 +31631,9 @@ impl AskCase {
         if let Some(tax) = &self.tax {
             bytes.extend(tax.oracle_input());
         }
+        if let Some(intervention) = &self.intervention {
+            bytes.extend(intervention.oracle_input());
+        }
         if let Some(routes) = &self.routes {
             bytes.extend(routes.oracle_input());
         }
@@ -31654,6 +31720,9 @@ impl AskCase {
         }
         if let Some(tax) = &self.tax {
             tax.set_up(&mut game);
+        }
+        if let Some(intervention) = &self.intervention {
+            intervention.set_up(&mut game);
         }
         if let Some(routes) = &self.routes {
             routes.set_up(&mut game);
@@ -31760,6 +31829,9 @@ impl AskCase {
         }
         if self.tax.is_some() {
             bytes.extend(TaxCase::written(&game, &system, tracks_played));
+        }
+        if self.intervention.is_some() {
+            bytes.extend(game.header.game_flags().to_le_bytes());
         }
         if self.routes.is_some() {
             bytes.extend(RoutesListed::written(&game));
@@ -31907,6 +31979,9 @@ enum Asking {
     /// The unit given as the letters a box takes trades with a village for the power given
     /// as the flags, which may run a popup for each offer.
     Trading,
+    /// A foreign power declares for the rebels, as the tax's case and the intervention's
+    /// give the game, which runs a popup once.
+    Intervening,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32039,6 +32114,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
+        Asking::Intervening => 0,
     };
     let kind = loop {
         let kind = match asking {
@@ -32160,7 +32236,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let tax = match asking {
-        Asking::ChangingTaxes => Some(random_tax_case(dice)),
+        Asking::ChangingTaxes | Asking::Intervening => Some(random_tax_case(dice)),
+        _ => None,
+    };
+    let intervention = match asking {
+        Asking::Intervening => Some(random_intervention_case(dice)),
         _ => None,
     };
     let routes = match asking {
@@ -32236,6 +32316,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         workplaces,
         market,
         tax,
+        intervention,
         routes,
         defence,
         removal,
@@ -33143,6 +33224,20 @@ fn raise_taxes_matches_the_original() {
         Asking::ChangingTaxes,
         4000,
         0x5cb0,
+    );
+}
+
+#[test]
+fn intervention_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "intervention",
+        |game, system, controls, report, _, _, fonts| {
+            intervention(game, system, controls, report, fonts);
+            0
+        },
+        Asking::Intervening,
+        3000,
+        0x5ea0,
     );
 }
 
