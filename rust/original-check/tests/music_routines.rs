@@ -114,6 +114,22 @@ impl CdPlayer for NotingPlayer {
     fn call_load_tray_when_a_track_ends(&mut self) {
         panic!("PlayRandomTrack does not ask to be told when a track ends")
     }
+
+    fn pause_cd(&mut self) {
+        panic!("PlayRandomTrack does not pause the disc")
+    }
+
+    fn unpause_cd(&mut self) {
+        panic!("PlayRandomTrack does not go on with the disc")
+    }
+
+    fn open_cd_tray(&mut self) {
+        panic!("PlayRandomTrack does not open the tray")
+    }
+
+    fn close_cd_tray(&mut self) {
+        panic!("PlayRandomTrack does not close the tray")
+    }
 }
 
 /// Every count of tracks from below none to past the game's own 27, some longer discs and
@@ -225,6 +241,22 @@ impl CdPlayer for NotingPlayers {
 
     fn call_load_tray_when_a_track_ends(&mut self) {
         self.calls.push(PlayerCall::WatchTrackEnd);
+    }
+
+    fn pause_cd(&mut self) {
+        panic!("no routine checked here pauses the disc")
+    }
+
+    fn unpause_cd(&mut self) {
+        panic!("no routine checked here goes on with the disc")
+    }
+
+    fn open_cd_tray(&mut self) {
+        panic!("no routine checked here opens the tray")
+    }
+
+    fn close_cd_tray(&mut self) {
+        panic!("no routine checked here closes the tray")
     }
 }
 

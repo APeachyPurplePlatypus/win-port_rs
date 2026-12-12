@@ -270,6 +270,7 @@ ShowMapRegion
 win_clamp_client_size
 PutLabel
 CDControlWin_DrawTrack
+CDControlWin_ButtonProc
 CDControlWin_DrawTime
 ReportWin_ColonyReportTop
 ReportWin_ShipReportTop
