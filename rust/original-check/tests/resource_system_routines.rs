@@ -7,12 +7,14 @@
 //! as well as the routines' own search: the program first, then each open library in the
 //! order it was opened.
 
-use colonization_host::memory::{block_size, Memory};
+use colonization_host::memory::{block_size, msallocate_handle, mshlock, Memory};
 use colonization_host::resource_library::ResourceLibrary;
 use colonization_host::resources::{
     close_resource_dll, msget_named_resource, msget_resource, mslock_resource, msopen_res_file,
     msrelease_resource, msunlock_resource, LibraryFiles, ResourceSystem,
 };
+use colonization_host::sprite_loading::{sprite_init, sprite_lock, sprite_unlock};
+use colonization_rules::drawing::Sprite;
 use colonization_rules::far_pointer::FarPointer;
 use original_check::assert_drawing_matches_original;
 
@@ -28,35 +30,36 @@ enum Known {
     Name(&'static str),
 }
 
-struct StandIn {
+#[derive(Clone, Copy)]
+struct StandIn<'a> {
     kind: &'static str,
     known: Known,
-    contents: &'static str,
+    contents: &'a [u8],
 }
 
-const fn numbered(kind: &'static str, number: i16, contents: &'static str) -> StandIn {
+const fn numbered(kind: &'static str, number: i16, contents: &'static str) -> StandIn<'static> {
     StandIn {
         kind,
         known: Known::Number(number),
-        contents,
+        contents: contents.as_bytes(),
     }
 }
 
-const fn named(kind: &'static str, name: &'static str, contents: &'static str) -> StandIn {
+const fn named(kind: &'static str, name: &'static str, contents: &'static str) -> StandIn<'static> {
     StandIn {
         kind,
         known: Known::Name(name),
-        contents,
+        contents: contents.as_bytes(),
     }
 }
 
 /// The program's resources, and the libraries', as the oracle's stand-ins have them.
-const PROGRAM: &[StandIn] = &[
+const PROGRAM: &[StandIn<'static>] = &[
     numbered("SPRT", 1, "program sprite one"),
     named("TEXT", "ABANDON", "program text"),
     numbered("CVPC", 7, "program picture"),
 ];
-const LIBRARIES: [(&str, &[StandIn]); 3] = [
+const LIBRARIES: [(&str, &[StandIn<'static>]); 3] = [
     (
         "LIBA.DLL",
         &[
@@ -130,7 +133,7 @@ fn library_bytes(resources: &[StandIn]) -> Vec<u8> {
             table.extend([0; 2]);
             table.extend(id.to_le_bytes());
             table.extend([0; 4]);
-            data.extend(resource.contents.as_bytes());
+            data.extend(resource.contents);
         }
     }
     table.extend([0, 0]);
@@ -358,4 +361,294 @@ fn the_resource_routines_match_the_original() {
         ported_results.extend(run_steps(&steps));
     }
     assert_drawing_matches_original("MSGetResource", &oracle_input, &ported_results);
+}
+
+const CASE_PICTURE: i16 = 5000;
+const PICTURE_BYTES: usize = 256;
+const PICTURE_HEADER_BYTES: usize = 25;
+const SHOWN_PIXEL_BYTES: usize = PICTURE_BYTES - PICTURE_HEADER_BYTES;
+const EARLIER_MEMORY_BYTES: u32 = 16;
+
+/// What a sprite holds before it is loaded: no memory, memory it does not hold in place,
+/// or memory it holds.
+#[derive(Clone, Copy, PartialEq)]
+enum EarlierMemory {
+    None,
+    Kept,
+    Held,
+}
+
+/// A picture as the game's libraries keep it: its header, then its rows, each its first
+/// column, its count of pixels and the pixels.
+struct Picture {
+    hot_spot: (i16, i16),
+    bounds: [i16; 4],
+    area: [i16; 4],
+    key: u8,
+    rows: Vec<(u16, Vec<u8>)>,
+    trailing: Vec<u8>,
+}
+
+impl Picture {
+    fn rows_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (first_column, pixels) in &self.rows {
+            bytes.extend(first_column.to_le_bytes());
+            bytes.extend((pixels.len() as u16).to_le_bytes());
+            bytes.extend(pixels);
+        }
+        bytes.extend(&self.trailing);
+        bytes
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let rows = self.rows_bytes();
+        assert_ne!(
+            rows.len() as u32,
+            EARLIER_MEMORY_BYTES,
+            "a picture's memory must differ in size from the sprite's earlier memory"
+        );
+        let mut bytes = Vec::new();
+        bytes.extend(self.hot_spot.0.to_le_bytes());
+        bytes.extend(self.hot_spot.1.to_le_bytes());
+        for edge in self.bounds.iter().chain(&self.area) {
+            bytes.extend(edge.to_le_bytes());
+        }
+        bytes.push(self.key);
+        bytes.extend((rows.len() as u32).to_le_bytes());
+        bytes.extend(rows);
+        assert!(bytes.len() <= PICTURE_BYTES, "a case's picture is too long");
+        bytes
+    }
+}
+
+struct PictureCase {
+    earlier: EarlierMemory,
+    number: i16,
+    picture: Picture,
+}
+
+impl PictureCase {
+    fn oracle_bytes(&self) -> Vec<u8> {
+        let picture = self.picture.bytes();
+        let mut bytes = Vec::new();
+        for word in [
+            i16::from(self.earlier != EarlierMemory::None),
+            i16::from(self.earlier == EarlierMemory::Held),
+            self.number,
+            picture.len() as i16,
+        ] {
+            bytes.extend(word.to_le_bytes());
+        }
+        let mut field = [0; PICTURE_BYTES];
+        field[..picture.len()].copy_from_slice(&picture);
+        bytes.extend(field);
+        bytes
+    }
+
+    /// Loads the case's sprite, and gives what the oracle reports of it.
+    fn run(&self) -> Vec<u8> {
+        let picture = self.picture.bytes();
+        let mut program: Vec<StandIn> = PROGRAM.to_vec();
+        program.push(StandIn {
+            kind: "SPRT",
+            known: Known::Number(CASE_PICTURE),
+            contents: &picture,
+        });
+        let resources = ResourceSystem::new(
+            ResourceLibrary::read("program", library_bytes(&program))
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+        let mut memory = Memory::default();
+        let mut sprite = Sprite::EMPTY;
+        if self.earlier != EarlierMemory::None {
+            sprite.handle = msallocate_handle(&mut memory, EARLIER_MEMORY_BYTES) as i16;
+        }
+        if self.earlier == EarlierMemory::Held {
+            sprite.pixels = mshlock(&memory, sprite.handle as u16);
+        }
+        let earlier_memory = mshlock(&memory, sprite.handle as u16);
+
+        sprite_init(&resources, &mut memory, &mut sprite, self.number);
+
+        let mut results = Vec::new();
+        push_word(&mut results, sprite.hot_spot.x);
+        push_word(&mut results, sprite.hot_spot.y);
+        for area in [sprite.bounds, sprite.area] {
+            for edge in [area.left, area.top, area.right, area.bottom] {
+                push_word(&mut results, edge);
+            }
+        }
+        push_word(&mut results, i16::from(sprite.key));
+        push_word(&mut results, i16::from(sprite.handle != 0));
+        push_word(&mut results, i16::from(sprite.pixels != FarPointer::NONE));
+        let is_earlier_memory_kept = earlier_memory != FarPointer::NONE
+            && memory.is_lent(earlier_memory)
+            && block_size(&memory, earlier_memory) == EARLIER_MEMORY_BYTES;
+        let is_earlier_memory_freed = earlier_memory != FarPointer::NONE && !is_earlier_memory_kept;
+        push_word(&mut results, i16::from(is_earlier_memory_freed));
+        let blocks_the_sprite_holds = usize::from(sprite.handle != 0)
+            + usize::from(
+                is_earlier_memory_kept && earlier_memory != mshlock(&memory, sprite.handle as u16),
+            );
+        let is_resource_released =
+            self.number == CASE_PICTURE && memory.lent_block_count() == blocks_the_sprite_holds;
+        push_word(&mut results, i16::from(is_resource_released));
+        let mut shown = [0; SHOWN_PIXEL_BYTES];
+        if sprite.pixels != FarPointer::NONE {
+            let pixels = memory.bytes(sprite.pixels, "test");
+            let count = pixels.len().min(SHOWN_PIXEL_BYTES);
+            shown[..count].copy_from_slice(&pixels[..count]);
+        }
+        results.extend(shown);
+        results
+    }
+}
+
+fn pixels(first: u8, count: u8) -> Vec<u8> {
+    (0..count)
+        .map(|step| first.wrapping_add(step.wrapping_mul(37)))
+        .collect()
+}
+
+fn picture_cases() -> Vec<PictureCase> {
+    let two_rows = || Picture {
+        hot_spot: (-3, 7),
+        bounds: [-1, -2, 10, 20],
+        area: [0, 0, 3, 2],
+        key: 0xfe,
+        rows: vec![(0, vec![1, 2, 3]), (1, vec![4, 5])],
+        trailing: Vec::new(),
+    };
+    let mut cases = Vec::new();
+    for earlier in [
+        EarlierMemory::None,
+        EarlierMemory::Kept,
+        EarlierMemory::Held,
+    ] {
+        for number in [CASE_PICTURE, CASE_PICTURE + 1, 0, -1] {
+            cases.push(PictureCase {
+                earlier,
+                number,
+                picture: two_rows(),
+            });
+        }
+    }
+    let pictures = [
+        Picture {
+            hot_spot: (0, 0),
+            bounds: [0, 0, 0, 0],
+            area: [4, 9, 4, 9],
+            key: 0,
+            rows: Vec::new(),
+            trailing: Vec::new(),
+        },
+        Picture {
+            hot_spot: (i16::MIN, i16::MAX),
+            bounds: [i16::MAX, i16::MIN, -1, 1],
+            area: [2, 5, 1, 2],
+            key: 0xff,
+            rows: Vec::new(),
+            trailing: vec![9, 8, 7, 6, 5, 4],
+        },
+        Picture {
+            hot_spot: (12, -12),
+            bounds: [3, 4, 5, 6],
+            area: [-2, -3, 40, 2],
+            key: 0x80,
+            rows: vec![
+                (0, pixels(10, 40)),
+                (7, Vec::new()),
+                (0xffff, pixels(200, 1)),
+                (3, pixels(0, 60)),
+                (40, pixels(99, 77)),
+            ],
+            trailing: vec![0xaa, 0xbb],
+        },
+        Picture {
+            hot_spot: (1, 2),
+            bounds: [0, 0, 8, 1],
+            area: [0, 0, 8, 1],
+            key: 0x7f,
+            rows: vec![(2, pixels(0xf0, 6))],
+            trailing: pixels(1, 20),
+        },
+        Picture {
+            hot_spot: (-1, -1),
+            bounds: [0, 0, 1, 3],
+            area: [0, 0, 1, 3],
+            key: 1,
+            rows: vec![(0, Vec::new()), (0, Vec::new()), (0, Vec::new())],
+            trailing: Vec::new(),
+        },
+        Picture {
+            hot_spot: (0, 1),
+            bounds: [0, 0, 1, 3],
+            area: [0, 0, 1, 3],
+            key: 2,
+            rows: vec![(0, vec![0xff]), (0xffff, Vec::new()), (0, Vec::new())],
+            trailing: Vec::new(),
+        },
+    ];
+    for picture in pictures {
+        cases.push(PictureCase {
+            earlier: EarlierMemory::Held,
+            number: CASE_PICTURE,
+            picture,
+        });
+    }
+    cases
+}
+
+#[test]
+fn loading_a_sprite_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in picture_cases() {
+        oracle_input.extend(case.oracle_bytes());
+        ported_results.extend(case.run());
+    }
+    assert_drawing_matches_original("Sprite_Init", &oracle_input, &ported_results);
+}
+
+#[test]
+fn holding_a_sprite_in_place_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for earlier in [
+        EarlierMemory::None,
+        EarlierMemory::Kept,
+        EarlierMemory::Held,
+    ] {
+        for is_unlocked in [false, true] {
+            for word in [
+                i16::from(earlier != EarlierMemory::None),
+                i16::from(earlier == EarlierMemory::Held),
+                i16::from(is_unlocked),
+            ] {
+                oracle_input.extend(word.to_le_bytes());
+            }
+            let mut memory = Memory::default();
+            let mut sprite = Sprite::EMPTY;
+            if earlier != EarlierMemory::None {
+                sprite.handle = msallocate_handle(&mut memory, EARLIER_MEMORY_BYTES) as i16;
+            }
+            if earlier == EarlierMemory::Held {
+                sprite.pixels = mshlock(&memory, sprite.handle as u16);
+            }
+            if is_unlocked {
+                sprite_unlock(&mut sprite);
+            } else {
+                sprite_lock(&memory, &mut sprite);
+            }
+            push_word(
+                &mut ported_results,
+                i16::from(sprite.pixels != FarPointer::NONE),
+            );
+            let is_at_its_memory =
+                sprite.handle != 0 && sprite.pixels == mshlock(&memory, sprite.handle as u16);
+            push_word(&mut ported_results, i16::from(is_at_its_memory));
+        }
+    }
+    assert_drawing_matches_original("Sprite_Lock", &oracle_input, &ported_results);
 }

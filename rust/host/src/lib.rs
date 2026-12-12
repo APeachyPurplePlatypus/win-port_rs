@@ -11,5 +11,6 @@ pub mod ports;
 pub mod resource_library;
 pub mod resources;
 pub mod sprite_drawing;
+pub mod sprite_loading;
 pub mod sprite_scale;
 pub mod surfaces;
