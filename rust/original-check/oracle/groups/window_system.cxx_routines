@@ -241,6 +241,7 @@ raise_taxes
 route_get
 choose_cargo
 dest_get
+game_colony_options
 ask_port
 tribe_trade
 EuropeWin_DrawUnits

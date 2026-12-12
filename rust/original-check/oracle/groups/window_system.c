@@ -15127,6 +15127,7 @@ extern Font *g_popup_font_small;
     "LEARNLATER\0Later\n\0" \
     "LEARNDONE\0Now a %STRING1\n\0" \
     "INTERVENTION\0%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0" \
+    "COLONYOPTIONS\0@CHECKBOX\nReport on\n\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16777,6 +16778,22 @@ static int stop_picked(void *name, int stop, void *typed, int kind)
 }
 
 static void run_dest_get_cases(void) { run_popup_ask_cases(stop_picked); }
+
+/* game_colony_options
+ * Run as popup_ask's runner runs its routines, the colony options before given as the case's
+ * letters.
+ * answer: popup_ask's answer is the colony options after. */
+static int colony_options_set(void *name, int options, void *typed, int kind)
+{
+    (void)name;
+    (void)typed;
+    (void)kind;
+    g_game.colony_options = (i16)options;
+    game_colony_options();
+    return g_game.colony_options;
+}
+
+static void run_game_colony_options_cases(void) { run_popup_ask_cases(colony_options_set); }
 
 /* get_defense
  * Run as village_anger's runner runs it, the defender given as the case's letters and the
@@ -18612,6 +18629,7 @@ const struct oracle_runner window_system_runners[] = {
     { "route_get", run_route_get_cases },
     { "choose_cargo", run_choose_cargo_cases },
     { "dest_get", run_dest_get_cases },
+    { "game_colony_options", run_game_colony_options_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },
     { "menaced", run_menaced_cases },

@@ -93,6 +93,7 @@ pub const RESOURCE_NAME_COUNT: usize = 14;
 pub const COLONY_MAP_SIDE: usize = 5;
 
 const GAME_FLAGS_OFFSET: usize = 2;
+const COLONY_OPTIONS_OFFSET: usize = 4;
 const HINT_FLAGS_OFFSET: usize = 6;
 const YEAR_OFFSET: usize = 10;
 const SEASON_OFFSET: usize = 12;
@@ -142,6 +143,15 @@ impl GameHeader {
 
     pub fn set_game_flags(&mut self, flags: i16) {
         write_i16(&mut self.0, GAME_FLAGS_OFFSET, flags);
+    }
+
+    /// The colony reports and labels turned off, one bit each.
+    pub fn colony_options(&self) -> i16 {
+        read_i16(&self.0, COLONY_OPTIONS_OFFSET)
+    }
+
+    pub fn set_colony_options(&mut self, options: i16) {
+        write_i16(&mut self.0, COLONY_OPTIONS_OFFSET, options);
     }
 
     pub fn is_independence_declared(&self) -> bool {
