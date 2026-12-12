@@ -701,6 +701,9 @@ pub struct Game {
     pub music_change: i16,
     /// Not nought while the game is run to be tried out.
     pub debug_mode: i8,
+    /// Set once the cheat menu has handed every power to the computer, so that the game plays
+    /// on by itself.
+    pub is_autoplay: bool,
     /// Sixteen numbered marks a list of choices keeps, one bit each.
     pub check_mask: i16,
     /// Which of its buttons besides its own the last text dialog run was closed with. Kept,
@@ -954,6 +957,7 @@ impl Game {
             pending_tune: 0,
             music_change: 0,
             debug_mode: 0,
+            is_autoplay: false,
             check_mask: 0,
             dialog_extra_button: 0,
             dialog_offered_help: 0,

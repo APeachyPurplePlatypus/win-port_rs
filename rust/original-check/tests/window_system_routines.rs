@@ -145,7 +145,9 @@ use colonization_rules::map_region::{
 use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
-use colonization_rules::map_unit_picture::{generate_active_unit, generate_unit_stack};
+use colonization_rules::map_unit_picture::{
+    generate_active_unit, generate_unit, generate_unit_stack,
+};
 use colonization_rules::map_view::MapCursor;
 use colonization_rules::map_window::{
     map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
@@ -330,7 +332,7 @@ use colonization_rules::unit::{
 use colonization_rules::unit_chain::{next_unit, top_unit};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
-use colonization_rules::unit_type::{ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
+use colonization_rules::unit_type::{self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
 use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_threat::village_anger;
 use colonization_rules::village_trade::tribe_trade;
@@ -17485,6 +17487,131 @@ fn generate_active_unit_matches_the_original() {
         &unit_stack_cases(),
         draw_active_unit_case,
     );
+}
+
+/// A unit drawn by `GenerateUnit`, as in its runner: the case of [`UnitStackCase`], whose
+/// first flag is whether the selected unit blinks; then the unit drawn, the unit selected,
+/// the units there are, the nation whose turn it is, the view mode, the autoplay and debug
+/// flags, the moves of every unit kind and the column | row<<8 of unit 1.
+struct UnitCase {
+    stack: UnitStackCase,
+    unit: [i16; 9],
+}
+
+impl DrawnCaseWithMore for UnitCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.stack.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.stack.more_input();
+        bytes.extend(self.unit.iter().flat_map(|number| number.to_le_bytes()));
+        bytes
+    }
+}
+
+/// Each condition for drawing the unit as the selected one, alone and together, with the
+/// selected unit on the square drawn, beside it in its row or column, or elsewhere. Half
+/// the units belong to the four powers, most powers are human and the turn is mostly the
+/// selected unit's nation's, so that the conditions often hold together. A selected unit
+/// past the table is left out: the original reads past its units for it, and the port
+/// refuses it.
+fn unit_cases() -> Vec<UnitCase> {
+    const NATION_BITS: i16 = 0xf;
+    let mut dice = Dice(0x5e50);
+    unit_stack_cases()
+        .into_iter()
+        .map(|mut stack| {
+            let more = &mut stack.drawn.more;
+            if dice.roll(3) != 0 {
+                more[2] = byte_pair(low_byte(more[2]), 0);
+            }
+            let numbers = &mut stack.drawn.numbers;
+            let owner_and_flags = high_byte(numbers[0]);
+            let owner_and_flags = if dice.roll(2) == 0 {
+                owner_and_flags & !NATION_BITS | dice.roll(4) as i16
+            } else {
+                owner_and_flags
+            };
+            numbers[0] = byte_pair(low_byte(numbers[0]), owner_and_flags);
+            if dice.roll(2) == 0 {
+                more[8] = more[8] & !NATION_BITS | dice.roll(4) as i16;
+            }
+            let selected_unit = dice.pick(&[0, 0, 1, 2]);
+            let selected_nation = match selected_unit {
+                0 => owner_and_flags & NATION_BITS,
+                1 => more[8] & NATION_BITS,
+                _ => 0,
+            };
+            let unit_square = numbers[5];
+            let (column, row) = (low_byte(unit_square), high_byte(unit_square));
+            let mut play_flags = [0; 3];
+            if dice.roll(4) == 0 {
+                play_flags[dice.roll(3) as usize] = dice.pick(&[1, 2, -1]);
+            }
+            let [view_mode, autoplay, debug_mode] = play_flags;
+            let turn_nation = if dice.roll(3) != 0 {
+                selected_nation
+            } else {
+                dice.pick(&[0, 1, 3, 4])
+            };
+            let unit = [
+                dice.pick(&[0, 1]),
+                selected_unit,
+                dice.pick(&[1, 2, 2, 3]),
+                turn_nation,
+                view_mode,
+                autoplay,
+                debug_mode,
+                dice.pick(&[0, 1, 3, 3]),
+                dice.pick(&[
+                    unit_square,
+                    unit_square,
+                    byte_pair(column ^ 1, row),
+                    byte_pair(column, row ^ 1),
+                    byte_pair(5, 7),
+                ]),
+            ];
+            UnitCase { stack, unit }
+        })
+        .collect()
+}
+
+fn draw_unit_case(
+    case: &UnitCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_unit_stack_case(&case.stack, game, system);
+    let [drawn_unit, selected_unit, unit_count, turn_nation, view_mode, autoplay, debug_mode, kind_moves, second_place] =
+        case.unit;
+    game.is_unit_blinking = case.stack.stack[0] != 0;
+    game.units.records[1].set_position(low_byte(second_place) as u8, high_byte(second_place) as u8);
+    for unit_type in game.unit_types.iter_mut() {
+        unit_type.0[unit_type::MOVES_OFFSET] = kind_moves as u8;
+    }
+    game.header.set_selected_unit(selected_unit);
+    game.header.set_unit_count(unit_count);
+    game.header.set_turn_nation(turn_nation);
+    game.header.set_view_mode(view_mode);
+    game.is_autoplay = autoplay != 0;
+    game.debug_mode = debug_mode as i8;
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    generate_unit(
+        game,
+        system,
+        &mut controls,
+        &report,
+        drawn_unit,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, Vec::new())
+}
+
+#[test]
+fn generate_unit_matches_the_original() {
+    assert_drawn_with_more_as_the_original("GenerateUnit", &unit_cases(), draw_unit_case);
 }
 
 #[test]

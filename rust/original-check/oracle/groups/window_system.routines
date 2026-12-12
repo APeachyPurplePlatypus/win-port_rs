@@ -636,3 +636,6 @@ menaced
 coronado_colony
 GenerateUnitStack
 GenerateActiveUnit
+GenerateUnit
+unit_is_active
+move_rate

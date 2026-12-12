@@ -8649,6 +8649,49 @@ static void run_GenerateActiveUnit_cases(void)
     run_drawn_cases(draw_GenerateActiveUnit);
 }
 
+/* GenerateUnit
+ * As GenerateUnitStack, the first flag being whether the selected unit blinks. Then come: the
+ * unit drawn; the unit selected; the units there are; the nation whose turn it is; the view
+ * mode; the autoplay and debug flags; the moves of every unit kind; and the column | row<<8
+ * of unit 1. */
+struct unit_case {
+    struct unit_stack_case stack;
+    i16 drawn_unit;
+    i16 selected_unit;
+    i16 unit_count;
+    i16 turn_nation;
+    i16 view_mode;
+    i16 autoplay;
+    i16 debug_mode;
+    i16 kind_moves;
+    i16 second_place;
+};
+
+static void draw_GenerateUnit(void)
+{
+    struct unit_case unit;
+    int kind;
+
+    read_exactly(&unit, sizeof unit);
+    set_up_unit_stack(&unit.stack);
+    g_unit_blinking = unit.stack.active;
+    g_units[1].x = (unsigned char)low_byte(unit.second_place);
+    g_units[1].y = (unsigned char)high_byte(unit.second_place);
+    for (kind = 0; kind < UNIT_KINDS; kind++)
+        g_unit_types[kind].moves = (unsigned char)unit.kind_moves;
+    g_game.selected_unit = unit.selected_unit;
+    g_game.unit_count = unit.unit_count;
+    g_game.turn_nation = unit.turn_nation;
+    g_game.view_mode = unit.view_mode;
+    g_autoplay = unit.autoplay;
+    g_debug_mode = (char)unit.debug_mode;
+    GenerateUnit(unit.drawn_unit);
+}
+static void run_GenerateUnit_cases(void)
+{
+    run_drawn_cases(draw_GenerateUnit);
+}
+
 /* The system answers the clip of a drawing port with the desktop it is given. */
 __attribute__((weak)) void GRPort_GetClip(GRPort *port, RECT *clip)
 {
@@ -18119,6 +18162,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PieceDraw_noport", run_PieceDraw_noport_cases },
     { "GenerateUnitStack", run_GenerateUnitStack_cases },
     { "GenerateActiveUnit", run_GenerateActiveUnit_cases },
+    { "GenerateUnit", run_GenerateUnit_cases },
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },

@@ -1,11 +1,13 @@
-//! Draws a unit on the map window at its square, the selected unit solid or blinking.
+//! Draws a unit on the map window at its square, solid or blinking with the selected unit.
 
 use crate::control_chain::Controls;
 use crate::game::Game;
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::map_searches::find_colony;
+use crate::nation::{NationControl, EUROPEAN_NATION_COUNT};
 use crate::popup_text::PopupFonts;
-use crate::unit_facts::unit_record;
+use crate::unit::Unit;
+use crate::unit_facts::{unit_is_active, unit_record};
 use crate::unit_piece::piece_draw_noport;
 use crate::window_classes::ReportWindowParts;
 
@@ -94,4 +96,59 @@ pub fn generate_active_unit(
     if blink != 0 {
         draw_selected(game, BLINK_SHOWN);
     }
+}
+
+/// Asks `GenerateActiveUnit` to draw the frame a blinking unit is shown in.
+const WITH_BLINK_SHOWN: i16 = 1;
+const PLAYING_NORMALLY: i16 = 0;
+
+/// The original's `GenerateUnit`: draws a unit on the map. Every unit on the square of the
+/// selected unit, while a human player is giving that unit its orders, is drawn as the
+/// selected unit is; any other unit is drawn solid.
+pub fn generate_unit(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    unit_index: i16,
+    fonts: PopupFonts,
+) {
+    if is_on_square_given_orders(game, unit_index) {
+        generate_active_unit(game, host, controls, report, WITH_BLINK_SHOWN, fonts);
+    } else {
+        let (active, blink) = SOLID;
+        generate_unit_stack(
+            game, host, controls, report, unit_index, active, blink, fonts,
+        );
+    }
+}
+
+/// Whether the unit stands on the square of the selected unit while a human player is
+/// giving that unit its orders.
+fn is_on_square_given_orders(game: &Game, unit_index: i16) -> bool {
+    let is_playing_normally =
+        game.header.view_mode() == PLAYING_NORMALLY && !game.is_autoplay && game.debug_mode == 0;
+    if !is_playing_normally {
+        return false;
+    }
+    let selected_index = game.header.selected_unit();
+    let selected = selected_unit(game, selected_index);
+    let nation = selected.owner_nation();
+    let is_human_power = nation < EUROPEAN_NATION_COUNT
+        && game.nation_texts[usize::from(nation)].control() == NationControl::HUMAN;
+    if !is_human_power || !unit_is_active(game, selected_index) {
+        return false;
+    }
+    let unit = unit_record(game, unit_index);
+    unit.x() == selected.x() && unit.y() == selected.y()
+}
+
+fn selected_unit(game: &Game, selected_index: i16) -> Unit {
+    *game
+        .units
+        .records
+        .get(selected_index as usize)
+        .unwrap_or_else(|| {
+            panic!("GenerateUnit reads selected unit {selected_index}, past the unit table")
+        })
 }
