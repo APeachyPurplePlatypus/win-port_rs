@@ -1,18 +1,24 @@
-//! Locking the drawing library's ports, and filling and copying areas of them, give the same
-//! results as the original's.
+//! Locking the drawing library's ports, filling and copying areas of them, and cutting
+//! pictures out of them give the same results as the original's.
 //!
 //! Each port is 32 pixels wide, its rows packed or padded, on a surface that lies top-down,
 //! bottom-up, or with an orientation word that is neither 1 nor nought. Ports without a
 //! surface or without a bitmap are left out of the fills and copies, where the original
 //! writes through a null pointer; so are ports of no height in the locking, where it writes
 //! past the table it makes. The port stops in both, as the host crate's own tests show.
+//! The oracle's pointers do not wrap at 64 kilobytes, so the cuts are of bitmaps smaller
+//! than that; the host crate's own tests show the wrap (B99).
 
+use colonization_host::memory::{msallocate_handle, mshlock};
 use colonization_host::ports::{
     grport_copy_to_port, grport_fill_color, grport_fill_color_all, grport_get_clip,
     grport_is_locked, mslock_graf, msunlock_graf, CopyPorts,
 };
+use colonization_host::sprite_extraction::{
+    sprite_extract, sprite_extract_key_rect, sprite_extract_mask, sprite_extract_sprite,
+};
 use colonization_host::surfaces::{DrawingSystem, GrafRec};
-use colonization_rules::drawing::Port;
+use colonization_rules::drawing::{Port, Sprite};
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::screen_area::Rect;
 use colonization_rules::window_ref::WindowRef;
@@ -341,4 +347,275 @@ fn tables_given_back(
         }
     }
     given_back.len() as u8
+}
+
+/// What a cut takes a picture from, and how, as `oracle/drawing_groups/port_pixels.c` has
+/// it.
+#[derive(Clone, Copy)]
+enum CutRoutine {
+    ExtractSprite = 0,
+    Extract = 1,
+    ExtractKeyRect = 2,
+    ExtractMask = 3,
+}
+
+/// The memory a picture holds before the cut.
+#[derive(Clone, Copy, PartialEq)]
+enum EarlierMemory {
+    None = 0,
+    Kept = 1,
+    Held = 2,
+}
+
+const EARLIER_MEMORY_BYTES: u32 = 16;
+const PACKED_BYTES_SHOWN: usize = 900;
+
+#[derive(Clone, Copy)]
+struct CutCase {
+    routine: CutRoutine,
+    key: i16,
+    area: Rect,
+    earlier: EarlierMemory,
+}
+
+impl CutCase {
+    fn oracle_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_words(&mut bytes, &[self.routine as i16, self.key]);
+        push_rect(&mut bytes, &self.area);
+        push_words(&mut bytes, &[self.earlier as i16]);
+        bytes
+    }
+
+    /// Cuts the picture as the case says, and gives the handle of the memory the cut gave.
+    fn cut(&self, system: &mut DrawingSystem, sprite: &mut Sprite, port: &mut Port) -> i16 {
+        let area = &self.area;
+        let place = (area.left, area.top);
+        let size = (area.right, area.bottom);
+        match self.routine {
+            CutRoutine::ExtractSprite => {
+                return sprite_extract_sprite(system, sprite, port, self.key, area);
+            }
+            CutRoutine::Extract => sprite_extract(system, sprite, port, place, size),
+            CutRoutine::ExtractKeyRect => {
+                sprite_extract_key_rect(system, sprite, port, self.key as u8, area);
+            }
+            CutRoutine::ExtractMask => {
+                sprite_extract_mask(system, sprite, port, self.key as u8, place, size);
+            }
+        }
+        sprite.handle
+    }
+}
+
+/// Where row `y` of a port's pixels starts in its bitmap.
+fn row_start(case: &PortCase, y: i16) -> usize {
+    let row = if case.top_down == 1 {
+        y
+    } else {
+        case.height - 1 - y
+    };
+    row as usize * case.stride as usize
+}
+
+/// A bitmap all of the colour `key` but for a few shapes of patterned pixels, and,
+/// where `speckled`, patterned pixels scattered over it.
+fn shapes_on(
+    case: &PortCase,
+    key: u8,
+    shapes: &[Rect],
+    speckled: bool,
+    salt: usize,
+) -> [u8; BITMAP_BYTES] {
+    let mut pixels = [key; BITMAP_BYTES];
+    for y in 0..case.height {
+        for x in 0..32i16 {
+            let position = row_start(case, y) + x as usize;
+            let is_in_a_shape = shapes.iter().any(|shape| {
+                (shape.left..shape.right).contains(&x) && (shape.top..shape.bottom).contains(&y)
+            });
+            let is_speckle = speckled && pattern_byte(position, salt).is_multiple_of(7);
+            if is_in_a_shape || is_speckle {
+                pixels[position] = pattern_byte(position, salt);
+            }
+        }
+    }
+    pixels
+}
+
+/// Pictures that tell apart every pass of the cut: shapes away from every edge, against
+/// the edges, a single pixel, a line down the last column, rows with nothing between rows
+/// with something, no shape at all, scattered pixels, and shapes on a background of colour
+/// nought.
+fn cut_pictures(case: &PortCase) -> Vec<(u8, [u8; BITMAP_BYTES])> {
+    const KEY: u8 = 0x2a;
+    let last_row = case.height - 1;
+    vec![
+        (KEY, shapes_on(case, KEY, &[rect(5, 4, 12, 9)], false, 3)),
+        (
+            KEY,
+            shapes_on(
+                case,
+                KEY,
+                &[rect(0, 0, 3, 2), rect(28, last_row, 32, last_row + 1)],
+                false,
+                5,
+            ),
+        ),
+        (KEY, shapes_on(case, KEY, &[rect(17, 6, 18, 7)], false, 9)),
+        (
+            KEY,
+            shapes_on(
+                case,
+                KEY,
+                &[rect(31, 2, 32, 6), rect(29, 8, 30, 12)],
+                false,
+                7,
+            ),
+        ),
+        (
+            KEY,
+            shapes_on(
+                case,
+                KEY,
+                &[rect(2, 1, 6, 3), rect(20, 8, 30, 10)],
+                false,
+                11,
+            ),
+        ),
+        (KEY, shapes_on(case, KEY, &[], false, 13)),
+        (KEY, shapes_on(case, KEY, &[], true, 17)),
+        (0, shapes_on(case, 0, &[rect(8, 3, 15, 6)], false, 19)),
+    ]
+}
+
+/// The cut numbered `number`: routines, keys, areas and the memory held before vary
+/// independently, so that over the cases each meets each. Keys are of the top left pixel, of
+/// none, of the picture's own colour, of another colour and of more than a byte; areas are
+/// whole, inside the port, over its edges, of no width or height and of less.
+fn cut_case(picture_key: u8, number: usize) -> CutCase {
+    let key = i16::from(picture_key);
+    let areas = [
+        rect(0, 0, 32, 24),
+        rect(1, 1, 30, 20),
+        rect(-6, -3, 14, 12),
+        rect(4, 4, 4, 10),
+        rect(10, 2, 3, 9),
+        rect(16, 5, 32, 24),
+        rect(2, 0, 32, 12),
+    ];
+    let keys = [-1, -2, key, 0x55, key | 0x100, 0xff];
+    let earlier_memories = [
+        EarlierMemory::None,
+        EarlierMemory::Kept,
+        EarlierMemory::Held,
+    ];
+    let routines = [
+        CutRoutine::ExtractSprite,
+        CutRoutine::Extract,
+        CutRoutine::ExtractKeyRect,
+        CutRoutine::ExtractMask,
+    ];
+    let routine = routines[number % routines.len()];
+    let key = keys[number / routines.len() % keys.len()];
+    let area = areas[number / (routines.len() * keys.len()) % areas.len()];
+    let earlier = earlier_memories
+        [number / (routines.len() * keys.len() * areas.len()) % earlier_memories.len()];
+    let area = match routine {
+        CutRoutine::Extract | CutRoutine::ExtractMask => rect(
+            area.left,
+            area.top,
+            area.right.wrapping_sub(area.left),
+            area.bottom.wrapping_sub(area.top),
+        ),
+        CutRoutine::ExtractSprite | CutRoutine::ExtractKeyRect => area,
+    };
+    CutCase {
+        routine,
+        key,
+        area,
+        earlier,
+    }
+}
+
+/// Ports of every shape and orientation with a bitmap, locked before the cut or not; their
+/// clips lie on them, where the original would read rows past the table of where they start.
+#[test]
+fn sprite_extract_sprite_matches_the_original() {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    const CUTS_OF_EACH_PICTURE: usize = 5;
+    let mut number = 0;
+    let port_cases_with_pixels = port_cases()
+        .into_iter()
+        .filter(|case| case.has_surface && case.has_bitmap);
+    for case in port_cases_with_pixels {
+        for (picture_key, pixels) in cut_pictures(&case) {
+            for _ in 0..CUTS_OF_EACH_PICTURE {
+                let cut = cut_case(picture_key, number);
+                number += 1;
+                oracle_input.extend(case.oracle_bytes());
+                oracle_input.extend(pixels);
+                oracle_input.extend(cut.oracle_bytes());
+                ported_results.extend(run_cut(&case, &pixels, &cut));
+            }
+        }
+    }
+    assert_drawing_matches_original("Sprite_ExtractSprite", &oracle_input, &ported_results);
+}
+
+fn run_cut(case: &PortCase, pixels: &[u8], cut: &CutCase) -> Vec<u8> {
+    let mut system = DrawingSystem::default();
+    let unlocked = PortCase {
+        is_locked: false,
+        ..*case
+    };
+    let mut port = make_port(&mut system, &unlocked, pixels).port;
+    if case.is_locked {
+        mslock_graf(&mut system, &mut port);
+    }
+    let mut sprite = Sprite::EMPTY;
+    let mut earlier_handle = 0;
+    if cut.earlier != EarlierMemory::None {
+        earlier_handle = msallocate_handle(&mut system.memory, EARLIER_MEMORY_BYTES) as i16;
+        sprite.handle = earlier_handle;
+    }
+    if cut.earlier == EarlierMemory::Held {
+        sprite.pixels = mshlock(&system.memory, sprite.handle as u16);
+    }
+    let handle = cut.cut(&mut system, &mut sprite, &mut port);
+
+    let mut results = Vec::new();
+    push_words(
+        &mut results,
+        &[
+            i16::from(handle != 0),
+            i16::from(handle != 0 && handle == earlier_handle),
+        ],
+    );
+    push_rect(&mut results, &sprite.bounds);
+    push_rect(&mut results, &sprite.area);
+    push_words(
+        &mut results,
+        &[
+            sprite.hot_spot.x,
+            sprite.hot_spot.y,
+            i16::from(sprite.key),
+            i16::from(sprite.handle != 0),
+            i16::from(sprite.pixels != FarPointer::NONE),
+        ],
+    );
+    results.push(grport_is_locked(&port) as u8);
+    let mut packed = [0; PACKED_BYTES_SHOWN];
+    let mut size_asked = 0;
+    if handle != 0 {
+        let memory = system
+            .memory
+            .bytes(mshlock(&system.memory, handle as u16), "test");
+        packed[..memory.len()].copy_from_slice(memory);
+        size_asked = memory.len() as i16;
+    }
+    push_words(&mut results, &[size_asked]);
+    results.extend(packed);
+    results
 }

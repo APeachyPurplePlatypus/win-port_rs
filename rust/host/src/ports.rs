@@ -8,6 +8,7 @@ use colonization_rules::window_ref::WindowRef;
 
 use crate::blitters::{asm_copy_bits, asm_fill_rect, Area, BitmapShape};
 use crate::library_fields::{min_int_1068_9847, rect_height_1068_96c8, rect_width_1068_96a9};
+use crate::memory::{moved_by, Memory};
 use crate::surfaces::{
     intersect_rect, msgraf_orient, return_null, wing_dib_pointer, DrawingSystem,
 };
@@ -115,6 +116,45 @@ pub fn msunlock_graf(system: &mut DrawingSystem, port: &mut Port) {
     }
     port.pixels = return_null(port.window);
     system.memory.free(port.rows, "MSUnlockGraf");
+}
+
+/// The original's `GRPort_PixelMap`: where the pixel at `x` and `y` of a locked port is,
+/// found through the port's table of where its rows start and moved to as a huge pointer
+/// moves. A row outside the table, or a port without pixels, stops the port.
+pub fn grport_pixel_map(memory: &Memory, port: &Port, x: i16, y: i16) -> FarPointer {
+    const ROUTINE: &str = "GRPort_PixelMap";
+    let entry = moved_by(port.rows, i32::from(y.wrapping_mul(ROW_START_BYTES as i16)));
+    let row_start = memory
+        .bytes(entry, ROUTINE)
+        .get(..ROW_START_BYTES)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(i32::from_le_bytes)
+        .unwrap_or_else(|| panic!("`{ROUTINE}` reads row {y} past the end of its table"));
+    memory.huge_moved_by(port.pixels, row_start.wrapping_add(i32::from(x)), ROUTINE)
+}
+
+/// The original's `GRPort_NextScanLine`: a pointer into one row of a port moved to the row
+/// below it, as a far pointer moves.
+pub fn grport_next_scan_line(system: &DrawingSystem, port: &Port, row: FarPointer) -> FarPointer {
+    // BUG(1995) B99: the step moves a far pointer, which wraps inside its 64 kilobytes.
+    moved_by(row, i32::from(row_below_step(system, port)))
+}
+
+/// The original's `GRPort_PrevScanLine`: a pointer into one row of a port moved to the row
+/// above it, as a far pointer moves.
+pub fn grport_prev_scan_line(system: &DrawingSystem, port: &Port, row: FarPointer) -> FarPointer {
+    // BUG(1995) B99: the step moves a far pointer, which wraps inside its 64 kilobytes.
+    moved_by(row, i32::from(row_below_step(system, port).wrapping_neg()))
+}
+
+/// How far in memory the row below a row of a port starts: back by a row's bytes where the
+/// surface is not top-down.
+fn row_below_step(system: &DrawingSystem, port: &Port) -> i16 {
+    if msgraf_orient(system, port.window) == 0 {
+        port.row_bytes.wrapping_neg()
+    } else {
+        port.row_bytes
+    }
 }
 
 /// The original's `GRPort_FillColor`: fills the part of an area inside a port's clip with
@@ -243,5 +283,60 @@ mod tests {
             ..Port::default()
         };
         mslock_graf(&mut system, &mut port);
+    }
+
+    /// A locked port of 640 by 200 pixels lying bottom-up: 128000 bytes, over two numbers.
+    fn locked_port_of_two_64_kilobytes(system: &mut DrawingSystem) -> Port {
+        const WIDTH: i16 = 640;
+        const HEIGHT: i16 = 200;
+        let bitmap = system.create_bitmap(WIDTH as usize * HEIGHT as usize);
+        let window = system.keep_record(GrafRec {
+            bitmap,
+            ..GrafRec::default()
+        });
+        let mut port = Port {
+            width: WIDTH,
+            height: HEIGHT,
+            row_bytes: WIDTH,
+            window,
+            ..Port::default()
+        };
+        mslock_graf(system, &mut port);
+        port
+    }
+
+    #[test]
+    fn a_pixel_is_found_across_64_kilobytes() {
+        let mut system = DrawingSystem::default();
+        let port = locked_port_of_two_64_kilobytes(&mut system);
+        let row_crossing = 97;
+        assert_eq!(
+            grport_pixel_map(&system.memory, &port, 0, row_crossing),
+            FarPointer(0x1_ff00)
+        );
+        assert_eq!(
+            grport_pixel_map(&system.memory, &port, 300, row_crossing),
+            FarPointer(0x2_002c)
+        );
+    }
+
+    #[test]
+    fn a_step_to_the_next_row_wraps_inside_its_64_kilobytes() {
+        let mut system = DrawingSystem::default();
+        let port = locked_port_of_two_64_kilobytes(&mut system);
+        let row_above = grport_pixel_map(&system.memory, &port, 0, 96);
+        assert_eq!(row_above, FarPointer(0x2_0180));
+        let stepped = grport_next_scan_line(&system, &port, row_above);
+        assert_eq!(stepped, FarPointer(0x2_ff00));
+        assert_ne!(stepped, grport_pixel_map(&system.memory, &port, 0, 97));
+        assert_eq!(grport_prev_scan_line(&system, &port, stepped), row_above);
+    }
+
+    #[test]
+    #[should_panic(expected = "`GRPort_PixelMap` reads row 200 past the end of its table")]
+    fn a_row_past_the_table_stops_the_port() {
+        let mut system = DrawingSystem::default();
+        let port = locked_port_of_two_64_kilobytes(&mut system);
+        grport_pixel_map(&system.memory, &port, 0, 200);
     }
 }
