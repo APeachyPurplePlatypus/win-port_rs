@@ -60,7 +60,7 @@ use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
-use colonization_rules::dialog_buttons::CdControlWindow;
+use colonization_rules::dialog_buttons::{CdControlWindow, ChoiceDialog};
 use colonization_rules::directions::StepTables;
 use colonization_rules::dock_units::europe_win_draw_land_unit;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
@@ -82,6 +82,12 @@ use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{
     Game, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
+};
+use colonization_rules::game_setup_dialogs::{
+    customize_init, set_difficulty_init, set_nations_init, ChoiceOfOneDialog, ChoiceWindow,
+    CustomizeDialog, DialogPlaces, CUSTOMIZE_LEFT_MOUSE_CLICK, CUSTOMIZE_OK_BUTTON_CLICK,
+    SET_DIFFICULTY_LEFT_MOUSE_CLICK, SET_DIFFICULTY_OK_BUTTON_CLICK, SET_NATIONS_LEFT_MOUSE_CLICK,
+    SET_NATIONS_OK_BUTTON_CLICK,
 };
 use colonization_rules::game_window::{
     game_win_redraw, game_win_resize, game_win_resize_port, grport_resize_port,
@@ -263,8 +269,8 @@ use colonization_rules::window_placement::{
     game_prefs_default, GamePrefs, Placement, MOST_PLACEMENTS,
 };
 use colonization_rules::window_ref::{
-    event_win_end_modal, ColorTable, EventWindow, Screen, WindowRef, MAIN_WINDOW_OBJECT,
-    REPORT_WINDOW_DIALOG,
+    event_win_end_modal, set_event_window, ColorTable, EventWindow, Screen, WindowRef,
+    MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
@@ -589,6 +595,12 @@ struct NotingSystem {
     /// Where the mouse is at each look while a runner holds the button down, as the
     /// oracle's `mouse_script` gives them: the button comes up once no looks are left.
     mouse_looks: Option<VecDeque<(i16, i16)>>,
+    /// The button clicked in a dialog that sets a game up once as many tasks as the answer
+    /// says have been handled.
+    clicked_button: i16,
+    /// The object whose controls a focus given is noted by, as their distance into it,
+    /// where they are not those of the chain of the focus cases.
+    focus_object: Option<WindowRef>,
 }
 
 /// The player of the disc as the music group's stand-ins have it: the tracks it counts and
@@ -1015,6 +1027,32 @@ impl WindowSystem for NotingSystem {
         self.answer as i16
     }
 
+    /// Matches the oracle's runner of the dialogs that set a game up: each task is noted
+    /// with which of the dialog's handlers its left button going down and its two buttons
+    /// call. Once as many tasks as the answer says have been handled, the dialog is the
+    /// window whose event is being handled while the button clicked is.
+    fn do_choice_task(&mut self, game: &mut Game, dialog: &mut impl ChoiceWindow) -> i16 {
+        let parts = dialog.parts();
+        let handlers = [
+            parts.window.table.handlers[Event::LeftButtonDown as usize],
+            parts.accept_button.action,
+            parts.cancel_button.action,
+        ];
+        self.note(SystemCall::DoTask, WindowRef::NONE).numbers =
+            handlers.map(choice_handler_number);
+        let tasks_handled = self
+            .calls
+            .iter()
+            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
+            .count();
+        if tasks_handled == self.answer as usize {
+            let handled_before = set_event_window(game, CHOICE_DIALOG_PART);
+            dialog.click_button(game, self.clicked_button);
+            set_event_window(game, handled_before);
+        }
+        self.answer as i16
+    }
+
     /// Matches the oracle's runner of ColChild_DragIcon: the tasks handled are scripted, and
     /// each calls the window's routine for the mouse only where that is the drag's own. Each
     /// is noted with whether the window has a routine for a left click.
@@ -1364,7 +1402,11 @@ impl WindowSystem for NotingSystem {
     }
 
     fn focus_at_or_after(&mut self, window: WindowRef, _controls: &Controls, control: FarPointer) {
-        self.note(SystemCall::FocusAtOrAfter, window).numbers[0] = chained_control_at(control);
+        let control_number = match self.focus_object {
+            Some(object) => control.0.wrapping_sub(object.0) as i16,
+            None => chained_control_at(control),
+        };
+        self.note(SystemCall::FocusAtOrAfter, window).numbers[0] = control_number;
     }
 
     fn set_scroll_bar_range(&mut self, control_window: i16, least: i16, greatest: i16) {
@@ -3414,6 +3456,8 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 marks_cut_pictures: false,
                 disc: DiscPlayer::default(),
                 mouse_looks: None,
+                clicked_button: 0,
+                focus_object: None,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -3832,6 +3876,8 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
+                    clicked_button: 0,
+                    focus_object: None,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -3934,6 +3980,8 @@ fn map_win_show_map_matches_the_original() {
                             marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
+                            clicked_button: 0,
+                            focus_object: None,
                         };
                         map_win_show_map(
                             &mut system,
@@ -4066,6 +4114,8 @@ fn show_map_region_matches_the_original() {
                                 marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
+                                clicked_button: 0,
+                                focus_object: None,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -4231,6 +4281,8 @@ fn the_mini_window_click_routines_match_the_original() {
                                 marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
+                                clicked_button: 0,
+                                focus_object: None,
                             };
                             ported_routine(
                                 &mut game,
@@ -4317,6 +4369,8 @@ fn the_scroll_page_routines_match_the_original() {
                         marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
+                        clicked_button: 0,
+                        focus_object: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4388,6 +4442,8 @@ fn set_bar_page_matches_the_original() {
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
+                    clicked_button: 0,
+                    focus_object: None,
                 };
                 let control = Control {
                     system_window: handle,
@@ -4482,6 +4538,8 @@ fn the_closing_screens_match_the_original() {
                         marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
+                        clicked_button: 0,
+                        focus_object: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4575,6 +4633,8 @@ fn the_screens_asked_to_close_match_the_original() {
                             marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
+                            clicked_button: 0,
+                            focus_object: None,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -4656,6 +4716,8 @@ fn win_clamp_client_size_matches_the_original() {
                         marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
+                        clicked_button: 0,
+                        focus_object: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4740,6 +4802,8 @@ fn col_child_resize_cwin_matches_the_original() {
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
+                    clicked_button: 0,
+                    focus_object: None,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -4983,6 +5047,8 @@ fn assert_placement_handler_matches(
                                 marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
+                                clicked_button: 0,
+                                focus_object: None,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -5051,6 +5117,8 @@ fn quiet_system() -> NotingSystem {
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
+        clicked_button: 0,
+        focus_object: None,
     }
 }
 
@@ -5707,6 +5775,8 @@ fn noting_system(answer: u32) -> NotingSystem {
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
+        clicked_button: 0,
+        focus_object: None,
     }
 }
 
@@ -7307,6 +7377,8 @@ fn the_ok_clicks_match_the_original() {
                             marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
+                            clicked_button: 0,
+                            focus_object: None,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -7380,6 +7452,8 @@ fn europe_win_europe_show_big_matches_the_original() {
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
+                    clicked_button: 0,
+                    focus_object: None,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -7678,6 +7752,8 @@ fn script_system(script: &Script) -> NotingSystem {
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
+        clicked_button: 0,
+        focus_object: None,
     }
 }
 
@@ -8844,6 +8920,8 @@ impl DrawnCase {
             marks_cut_pictures: false,
             disc: DiscPlayer::default(),
             mouse_looks: None,
+            clicked_button: 0,
+            focus_object: None,
         }
     }
 
@@ -14384,6 +14462,8 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
+        clicked_button: 0,
+        focus_object: None,
     };
     list_hide_items(&mut system, &list);
 }
@@ -25830,4 +25910,361 @@ fn draw_marker_refuses_an_icon_past_the_games() {
         0,
         WITH_THE_PICTURE,
     );
+}
+
+/// Matches the oracle's runner of the dialogs that set a game up: the handlers it names, in
+/// the order of the numbers it notes them by, from one.
+const CHOICE_HANDLERS: [Handler; 6] = [
+    SET_NATIONS_LEFT_MOUSE_CLICK,
+    SET_NATIONS_OK_BUTTON_CLICK,
+    SET_DIFFICULTY_LEFT_MOUSE_CLICK,
+    SET_DIFFICULTY_OK_BUTTON_CLICK,
+    CUSTOMIZE_LEFT_MOUSE_CLICK,
+    CUSTOMIZE_OK_BUTTON_CLICK,
+];
+const CHOICE_HANDLER_NONE: i16 = 0;
+const CHOICE_HANDLER_OTHER: i16 = -1;
+/// Where the dialog's part is that the original makes the window whose event is handled.
+const CHOICE_DIALOG_PART: WindowRef = WindowRef(INITIALISED_SCREEN_AT.0 + 0x26);
+
+fn choice_handler_number(handler: Handler) -> i16 {
+    if handler == Handler::NONE {
+        return CHOICE_HANDLER_NONE;
+    }
+    CHOICE_HANDLERS
+        .iter()
+        .position(|named| *named == handler)
+        .map_or(CHOICE_HANDLER_OTHER, |place| place as i16 + 1)
+}
+
+/// Matches the oracle's runner: the size of a game window object, and of a button.
+const GAME_WINDOW_BYTES: u32 = 0xc4;
+const BUTTON_BYTES: u32 = 0x22;
+const RECT_BYTES: u32 = 8;
+
+/// Where the oracle's dialog keeps its two buttons, after its boxes and `kept_numbers`
+/// numbers.
+fn choice_dialog_places(box_count: u32, kept_numbers: u32) -> DialogPlaces {
+    let accept =
+        INITIALISED_SCREEN_AT.0 + GAME_WINDOW_BYTES + box_count * RECT_BYTES + kept_numbers * 2;
+    DialogPlaces {
+        object: INITIALISED_SCREEN_AT,
+        accept_control: FarPointer(accept),
+        cancel_control: FarPointer(accept + BUTTON_BYTES),
+    }
+}
+
+const CHOICE_CONTROL_NONE: i16 = 0;
+const CHOICE_CONTROL_ACCEPT: i16 = 1;
+const CHOICE_CONTROL_CANCEL: i16 = 2;
+const CHOICE_CONTROL_OTHER: i16 = 3;
+
+fn choice_control_number(control: FarPointer, places: &DialogPlaces) -> i16 {
+    match control {
+        FarPointer(0) => CHOICE_CONTROL_NONE,
+        _ if control == places.accept_control => CHOICE_CONTROL_ACCEPT,
+        _ if control == places.cancel_control => CHOICE_CONTROL_CANCEL,
+        _ => CHOICE_CONTROL_OTHER,
+    }
+}
+
+/// A case of the dialogs that set a game up, as `oracle/groups/window_system.c` reads it.
+struct ChoiceDialogCase {
+    has_backdrop: bool,
+    main_window: u32,
+    backdrop_window: u32,
+    options: [i16; 4],
+    button: i16,
+    port_size: (i16, i16),
+    answer: u32,
+}
+
+impl ChoiceDialogCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![u8::from(self.has_backdrop)];
+        bytes.extend(self.main_window.to_le_bytes());
+        bytes.extend(self.backdrop_window.to_le_bytes());
+        let (width, height) = self.port_size;
+        for number in self.options.into_iter().chain([self.button, width, height]) {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.answer.to_le_bytes());
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = DrawnCase::PLAIN.game();
+        give_the_powers_their_texts(&mut game);
+        give_the_levels_their_texts(&mut game);
+        game.world_options = self.options;
+        game.main_window = Screen {
+            window: WindowRef(self.main_window),
+            ..Screen::default()
+        };
+        if self.has_backdrop {
+            game.backdrop_window = BACKDROP_OBJECT;
+            game.backdrop = Some(EventWindowParts {
+                screen: Screen {
+                    window: WindowRef(self.backdrop_window),
+                    ..Screen::default()
+                },
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+            });
+        }
+        game
+    }
+
+    fn system(&self) -> NotingSystem {
+        let mut system = DrawnCase::PLAIN.system();
+        system.answer = self.answer;
+        system.pair = (640, 480);
+        system.clicked_button = self.button;
+        system.focus_object = Some(INITIALISED_SCREEN_AT);
+        system
+    }
+}
+
+const UNTOUCHED_BYTE: u8 = 0x5a;
+
+/// The dialog's window parts and its buttons' controls, made by its class over bytes that
+/// were all `UNTOUCHED_BYTE`, its drawing port given its surface.
+fn made_choice_window(
+    case: &ChoiceDialogCase,
+    make: MakeChoiceWindow,
+    places: &DialogPlaces,
+) -> (ChoiceWindowParts, Controls) {
+    let mut accept_control = filled_control(UNTOUCHED_BYTE);
+    let mut cancel_control = filled_control(UNTOUCHED_BYTE);
+    let mut window = ChoiceWindowParts {
+        window: game_window_of_all_bytes(UNTOUCHED_BYTE),
+        accept_button: filled_button(UNTOUCHED_BYTE),
+        cancel_button: filled_button(UNTOUCHED_BYTE),
+        picture: filled_port(UNTOUCHED_BYTE),
+    };
+    make(&mut window, &mut accept_control, &mut cancel_control);
+    window.window.port.window = GAME_WINDOW_SURFACE;
+    (window.window.port.width, window.window.port.height) = case.port_size;
+    let mut controls = Controls::default();
+    controls.keep_at(places.accept_control, accept_control);
+    controls.keep_at(places.cancel_control, cancel_control);
+    (window, controls)
+}
+
+/// The answer after the numbers the dialog keeps, as the oracle writes it.
+fn choice_dialog_answer(
+    window: &ChoiceWindowParts,
+    controls: &Controls,
+    places: &DialogPlaces,
+    system: &NotingSystem,
+) -> Vec<u8> {
+    let mut answer = Vec::new();
+    for (address, button) in [
+        (places.accept_control, &window.accept_button),
+        (places.cancel_control, &window.cancel_button),
+    ] {
+        let control = controls.get(address).expect("the dialog keeps its buttons");
+        let mut numbers = vec![control.kind, control.id];
+        numbers.extend([
+            control.area.left,
+            control.area.top,
+            control.area.right,
+            control.area.bottom,
+        ]);
+        numbers.extend([
+            control.system_window,
+            i16::from(control.initial_focus),
+            i16::from(control.hotkey),
+            control.hotkey_position,
+            i16::from(control.window == CHOICE_DIALOG_PART),
+            choice_control_number(control.next, places),
+            button.enabled,
+        ]);
+        for number in numbers {
+            answer.extend(number.to_le_bytes());
+        }
+    }
+    let first = choice_control_number(window.window.dialog.first_control, places);
+    answer.extend(first.to_le_bytes());
+    extend_with_calls(&mut answer, system);
+    answer
+}
+
+fn numbers_bytes(numbers: &[i16]) -> Vec<u8> {
+    numbers
+        .iter()
+        .flat_map(|number| number.to_le_bytes())
+        .collect()
+}
+
+type ChoiceOfOneInit<const BOXES: usize> = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    &mut ChoiceOfOneDialog<BOXES>,
+    &DialogPlaces,
+) -> i16;
+
+fn choice_of_one_answer<const BOXES: usize>(
+    case: &ChoiceDialogCase,
+    make: MakeChoiceWindow,
+    init: ChoiceOfOneInit<BOXES>,
+) -> Vec<u8> {
+    const KEPT_NUMBERS: u32 = 2;
+    let places = choice_dialog_places(BOXES as u32, KEPT_NUMBERS);
+    let mut game = case.game();
+    let mut system = case.system();
+    let (window, mut controls) = made_choice_window(case, make, &places);
+    let untouched_number = i16::from_le_bytes([UNTOUCHED_BYTE; 2]);
+    let mut dialog = ChoiceOfOneDialog {
+        window,
+        boxes: [Rect {
+            left: untouched_number,
+            top: untouched_number,
+            right: untouched_number,
+            bottom: untouched_number,
+        }; BOXES],
+        choice: ChoiceOfOne {
+            last_over: untouched_number,
+            chosen: untouched_number,
+        },
+        ending: ChoiceDialog {
+            done: untouched_number,
+            cancelled: untouched_number,
+        },
+    };
+    let given = init(&mut game, &mut system, &mut controls, &mut dialog, &places);
+    let mut answer = numbers_bytes(&[given]);
+    answer.extend(numbers_bytes(&game.world_options));
+    answer.extend(dialog.boxes.iter().flat_map(area_bytes));
+    answer.extend(numbers_bytes(&[
+        dialog.choice.last_over,
+        dialog.choice.chosen,
+    ]));
+    answer.extend(numbers_bytes(&[
+        dialog.ending.done,
+        dialog.ending.cancelled,
+    ]));
+    answer.extend(choice_dialog_answer(
+        &dialog.window,
+        &controls,
+        &places,
+        &system,
+    ));
+    answer
+}
+
+fn customize_answer(case: &ChoiceDialogCase) -> Vec<u8> {
+    const KEPT_NUMBERS: u32 = 8;
+    let places = choice_dialog_places(CUSTOMIZE_BOX_COUNT as u32, KEPT_NUMBERS);
+    let mut game = case.game();
+    let mut system = case.system();
+    let (window, mut controls) = made_choice_window(case, customize_ctor, &places);
+    let untouched_number = i16::from_le_bytes([UNTOUCHED_BYTE; 2]);
+    let mut dialog = CustomizeDialog {
+        window,
+        boxes: [Rect {
+            left: untouched_number,
+            top: untouched_number,
+            right: untouched_number,
+            bottom: untouched_number,
+        }; CUSTOMIZE_BOX_COUNT],
+        state: CustomizeState {
+            last_over: [untouched_number; 4],
+            chosen_boxes: [untouched_number; 4],
+            chosen_family: untouched_number,
+        },
+        ending: ChoiceDialog {
+            done: untouched_number,
+            cancelled: untouched_number,
+        },
+    };
+    let given = customize_init(&mut game, &mut system, &mut controls, &mut dialog, &places);
+    let mut answer = numbers_bytes(&[given]);
+    answer.extend(numbers_bytes(&game.world_options));
+    answer.extend(dialog.boxes.iter().flat_map(area_bytes));
+    answer.extend(numbers_bytes(&dialog.state.last_over));
+    answer.extend(numbers_bytes(&dialog.state.chosen_boxes));
+    answer.extend(numbers_bytes(&[
+        dialog.ending.done,
+        dialog.ending.cancelled,
+        dialog.state.chosen_family,
+    ]));
+    answer.extend(choice_dialog_answer(
+        &dialog.window,
+        &controls,
+        &places,
+        &system,
+    ));
+    answer
+}
+
+/// Over the main window and over a backdrop; the accept button, the cancel button and a
+/// button of another number clicked, after one, two and three tasks; the options of the
+/// New World each at nought, one and two; the dialog's drawing port as large as the screen,
+/// and smaller and larger, short enough that its buttons rise above its top.
+///
+/// Left out: options outside nought to two, which the game never holds, and whose boxes
+/// Customize_DrawIt refuses to outline.
+fn choice_dialog_cases() -> Vec<ChoiceDialogCase> {
+    const OPTIONS: [[i16; 4]; 5] = [
+        [0, 0, 0, 0],
+        [1, 2, 0, 1],
+        [2, 2, 2, 2],
+        [2, 1, 0, 2],
+        [0, 1, 2, 0],
+    ];
+    const PORT_SIZES: [(i16, i16); 5] =
+        [(640, 480), (300, 20), (1000, 700), (3, 29), (30000, 30000)];
+    let mut cases = Vec::new();
+    let mut variant = 0;
+    for has_backdrop in [false, true] {
+        for button in [0x64, 0x65, 0x66] {
+            for options in OPTIONS {
+                variant += 1;
+                cases.push(ChoiceDialogCase {
+                    has_backdrop,
+                    main_window: cycled(&WINDOWS, variant),
+                    backdrop_window: cycled(&WINDOWS, variant + 1),
+                    options,
+                    button,
+                    port_size: cycled(&PORT_SIZES, variant),
+                    answer: cycled(&[1, 2, 3], variant),
+                });
+            }
+        }
+    }
+    cases
+}
+
+fn assert_choice_dialog_matches(
+    routine: &str,
+    ported_answer: impl Fn(&ChoiceDialogCase) -> Vec<u8>,
+) {
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in choice_dialog_cases() {
+        oracle_input.extend(case.oracle_input());
+        ported_results.extend(ported_answer(&case));
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn set_nations_init_matches_the_original() {
+    assert_choice_dialog_matches("SetNations_Init", |case| {
+        choice_of_one_answer(case, set_nations_ctor, set_nations_init)
+    });
+}
+
+#[test]
+fn set_difficulty_init_matches_the_original() {
+    assert_choice_dialog_matches("SetDifficulty_Init", |case| {
+        choice_of_one_answer(case, set_difficulty_ctor, set_difficulty_init)
+    });
+}
+
+#[test]
+fn customize_init_matches_the_original() {
+    assert_choice_dialog_matches("Customize_Init", customize_answer);
 }
