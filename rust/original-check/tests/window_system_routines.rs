@@ -240,6 +240,7 @@ use colonization_rules::popup_text::{
 use colonization_rules::popup_window::{
     popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
 };
+use colonization_rules::port_asking::ask_port;
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
 use colonization_rules::prefs_file::{
@@ -918,7 +919,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 95] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 98] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1049,6 +1050,9 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 95] = [
     (b"TRADENONE", b"No trade routes.\n\0"),
     (b"TRADENONE2", b"No %STRING0 routes.\n\0"),
     (b"EXTINCT", b"The %STRING0 are no more.\n\0"),
+    (b"SAILPORT", b"Sail to which port?\n\0"),
+    (b"TRAVELPLACE", b"Travel to which colony?\n\0"),
+    (b"TRADESTART", b"Select destination number %NUMBER0 for route\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -28183,6 +28187,7 @@ struct AskCase {
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
     removal: Option<VillageRemoval>,
+    ports: Option<PortAsking>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -29748,6 +29753,186 @@ fn random_village_removal(dice: &mut Dice) -> VillageRemoval {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the small map, the colonies and the unit of a
+/// port asked for, and the texts its labels are.
+const PORT_MAP_SIZE: MapSize = MapSize {
+    width: 8,
+    height: 8,
+};
+const PORT_MAP_BYTES: usize = 64;
+const ASKED_PORTS: usize = 34;
+const PORT_NAME_BYTES: usize = 4;
+const PORT_UNIT: usize = 0;
+const PORT_MORE_TITLE: usize = 6;
+const PORT_EXTRA_LABEL: usize = 8;
+
+/// The rest of `ask_port`'s arguments as a case's flags give them.
+struct PortArguments {
+    current: i16,
+    is_here_marked: bool,
+    is_extra_offered: bool,
+}
+
+impl PortArguments {
+    fn as_flags(&self) -> i16 {
+        self.current << 2 | i16::from(self.is_here_marked) << 1 | i16::from(self.is_extra_offered)
+    }
+
+    fn from_flags(flags: i16) -> PortArguments {
+        PortArguments {
+            current: flags >> 2,
+            is_here_marked: flags & 2 != 0,
+            is_extra_offered: flags & 1 != 0,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct AskedPort {
+    x: u8,
+    y: u8,
+    nation: u8,
+    name: [u8; PORT_NAME_BYTES],
+}
+
+#[derive(Clone)]
+struct PortAsking {
+    colony_count: i16,
+    turn_nation: i16,
+    terrain: [u8; PORT_MAP_BYTES],
+    continents: [u8; PORT_MAP_BYTES],
+    unit_x: u8,
+    unit_y: u8,
+    unit_kind: u8,
+    colonies: [AskedPort; ASKED_PORTS],
+}
+
+impl PortAsking {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.colony_count, self.turn_nation]);
+        bytes.extend(self.terrain);
+        bytes.extend(self.continents);
+        bytes.extend([self.unit_x, self.unit_y, self.unit_kind]);
+        for colony in &self.colonies {
+            bytes.extend([colony.x, colony.y, colony.nation]);
+            bytes.extend(colony.name);
+        }
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = PORT_MAP_SIZE;
+        game.map = MapPlanes {
+            terrain: self.terrain.to_vec(),
+            features: vec![0; PORT_MAP_BYTES],
+            continents: self.continents.to_vec(),
+            sites: vec![0; PORT_MAP_BYTES],
+        };
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        serve_the_search_pool(game);
+        for nation in 0..EUROPEAN_NATION_COUNT as usize {
+            game.data_words.home_ports[nation] = nation as i16 % 2;
+            game.nation_names[nation] = (nation as i16 + 1) % 2;
+        }
+        game.data_words.colony_titles[PORT_MORE_TITLE] = 0;
+        game.data_words.route_labels[PORT_EXTRA_LABEL] = 1;
+        for (record, given) in game.colonies.iter_mut().zip(&self.colonies) {
+            record.0[colony::X_OFFSET] = given.x;
+            record.0[colony::Y_OFFSET] = given.y;
+            record.0[colony::NATION_OFFSET] = given.nation;
+            record.0[colony::NAME_OFFSET..][..PORT_NAME_BYTES].copy_from_slice(&given.name);
+        }
+        game.header.set_colony_count(self.colony_count);
+        game.header.set_turn_nation(self.turn_nation);
+        let unit = &mut game.units.records[PORT_UNIT];
+        unit.set_position(self.unit_x, self.unit_y);
+        unit.set_kind(UnitKind(self.unit_kind));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[
+            game.ocean_x,
+            game.ocean_y,
+            game.current.colony_record as i16,
+        ])
+    }
+}
+
+/// The units asked about: none, as for a trade route's stop, and the one placed.
+const PORT_ASKING_UNITS: [i16; 2] = [-1, PORT_UNIT as i16];
+/// Ports chosen to begin with: none, colonies on each page, and Europe.
+const PORTS_CHOSEN: [i16; 6] = [-1, 0, 1, 12, 25, 0x3e7];
+/// Colonies counted: none, around one page, and around the counts past ten that are a
+/// multiple of ten, up to every colony placed.
+const PORT_COLONY_COUNTS: [i16; 14] = [0, 1, 2, 9, 10, 11, 12, 19, 20, 21, 29, 30, 31, 34];
+/// Unit kinds: two that go by land, the first, a middle and the last ship, and one past.
+const PORT_UNIT_KINDS: [u8; 6] = [0, 0x0c, 0x0d, 0x0f, 0x12, 0x13];
+/// Land terrain kinds and the two of water.
+const PORT_LAND_KINDS: [u8; 4] = [0, 3, 10, 24];
+const PORT_WATER_KINDS: [u8; 2] = [OCEAN, SEA_LANE];
+/// Places: on the map, and one past its right or bottom.
+const PORT_PLACES: u32 = 9;
+/// Answers: dismissed, colonies, the pages before and after, Europe, the extra item and one
+/// cancelled. The page after is given twice as often, to reach the third page.
+const PORT_ANSWERS: [i16; 10] = [0, 1, 2, 7, 0x3e6, 0x3e7, 0x3e7, 0x3e8, 0x3e9, -1];
+
+/// The rest of `ask_port`'s arguments: the unit's own colony is marked only for a unit, as
+/// every caller does; for no unit the original reads before the unit table.
+fn random_port_arguments(dice: &mut Dice, unit: i16) -> PortArguments {
+    PortArguments {
+        current: dice.pick(&PORTS_CHOSEN),
+        is_here_marked: unit >= 0 && dice.roll(2) == 0,
+        is_extra_offered: dice.roll(2) == 0,
+    }
+}
+
+/// A small map of water and bodies of land, mostly the same water, with colonies on it,
+/// all of the nation on turn or some of others, and a unit on or off it.
+fn random_port_asking(dice: &mut Dice) -> PortAsking {
+    let mut terrain = [0; PORT_MAP_BYTES];
+    let mut continents = [0; PORT_MAP_BYTES];
+    for square in 0..PORT_MAP_BYTES {
+        let high_bits = (dice.roll(8) as u8) << 5;
+        let is_water = dice.roll(5) < 3;
+        let (kind, region) = match is_water {
+            true => (
+                dice.pick(&PORT_WATER_KINDS),
+                1 + u8::from(dice.roll(6) == 0),
+            ),
+            false => (dice.pick(&PORT_LAND_KINDS), 3 + dice.roll(3) as u8),
+        };
+        terrain[square] = kind | high_bits;
+        continents[square] = region | (dice.roll(0x10) as u8) << 4;
+    }
+    let turn_nation = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16;
+    let are_all_of_the_nation = dice.roll(2) == 0;
+    let colonies = std::array::from_fn(|index| AskedPort {
+        x: dice.roll(PORT_PLACES) as u8,
+        y: dice.roll(PORT_PLACES) as u8,
+        nation: match are_all_of_the_nation {
+            true => turn_nation as u8,
+            false => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8,
+        },
+        name: [
+            b'A' + (index % 26) as u8,
+            b'0' + (index / 10) as u8,
+            b'0' + (index % 10) as u8,
+            0,
+        ],
+    });
+    PortAsking {
+        colony_count: dice.pick(&PORT_COLONY_COUNTS),
+        turn_nation,
+        terrain,
+        continents,
+        unit_x: dice.roll(PORT_PLACES) as u8,
+        unit_y: dice.roll(PORT_PLACES) as u8,
+        unit_kind: dice.pick(&PORT_UNIT_KINDS),
+        colonies,
+    }
+}
+
 /// Matches `oracle/groups/window_system.c`: the kinds of terrain whose defence is given.
 const DEFENCE_TERRAIN_KINDS: usize = 29;
 const SECOND_FATHERS_BYTE: usize = 1;
@@ -30132,6 +30317,9 @@ impl AskCase {
         if let Some(removal) = &self.removal {
             bytes.extend(removal.oracle_input());
         }
+        if let Some(ports) = &self.ports {
+            bytes.extend(ports.oracle_input());
+        }
         bytes
     }
 
@@ -30206,6 +30394,9 @@ impl AskCase {
         }
         if let Some(removal) = &self.removal {
             removal.set_up(&mut game);
+        }
+        if let Some(ports) = &self.ports {
+            ports.set_up(&mut game);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -30300,6 +30491,9 @@ impl AskCase {
         }
         if self.removal.is_some() {
             bytes.extend(VillageRemoval::written(&game));
+        }
+        if self.ports.is_some() {
+            bytes.extend(PortAsking::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -30411,6 +30605,9 @@ enum Asking {
     /// A defender given as the letters a box takes attacked by a unit given as the flags,
     /// which may run a popup once.
     Defending,
+    /// A port asked for the unit given as the letters a box takes, with the rest of
+    /// `ask_port`'s arguments given as the flags, which may run a popup for each page.
+    PickingPort,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -30537,6 +30734,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingRoute => dice.pick(&ROUTES_CHOSEN),
         Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
         Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
+        Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
     };
     let kind = loop {
         let kind = match asking {
@@ -30551,6 +30749,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::AdjustingPrices => i16::from(dice.roll(4) == 0),
             Asking::PickingRoute => dice.pick(&ROUTE_KINDS),
             Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
+            Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -30565,7 +30764,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Once | Asking::OnceFramed => dice.roll(0x10000) as i16,
         _ => 0,
     };
-    let has_check_boxes = text == TEXT_OF_CHECK_BOXES && kind & HAS_LIST_FLAG == 0;
+    let has_check_boxes =
+        text == TEXT_OF_CHECK_BOXES && kind & HAS_LIST_FLAG == 0 && asking != Asking::PickingPort;
     let flipped_checks = match has_check_boxes {
         true => dice.roll(0x10) as u16,
         false => 0,
@@ -30660,6 +30860,14 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::RemovingVillage => Some(random_village_removal(dice)),
         _ => None,
     };
+    let ports = match asking {
+        Asking::PickingPort => Some(random_port_asking(dice)),
+        _ => None,
+    };
+    let answers: &[i16] = match asking {
+        Asking::PickingPort => &PORT_ANSWERS,
+        _ => &ASK_ANSWERS,
+    };
     AskCase {
         text,
         letter_limit,
@@ -30668,8 +30876,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         run: PopupRun {
             modal_tasks,
             answering_task: modal_tasks + 1 + dice.roll(3) as usize,
-            answer: dice.pick(&ASK_ANSWERS),
-            later_answers: [dice.pick(&ASK_ANSWERS), CANCELLED],
+            answer: dice.pick(answers),
+            later_answers: [dice.pick(answers), CANCELLED],
             empty_texts: dice.roll(4) as u16,
             flipped_checks,
             ticks: dice.pick(&[0, 1000, -20, 0x1234_5678]),
@@ -30700,6 +30908,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         routes,
         defence,
         removal,
+        ports,
         is_production_written: asking == Asking::RefreshingColony,
     }
 }
@@ -31611,6 +31820,32 @@ fn route_get_matches_the_original() {
         Asking::PickingRoute,
         3000,
         0x5cc0,
+    );
+}
+
+/// The popup's answers are scripted, so the item ask_port makes active, and whether an item is
+/// greyed, are not seen here.
+#[test]
+fn ask_port_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "ask_port",
+        |game, system, controls, report, text, flags, fonts| {
+            let arguments = PortArguments::from_flags(flags);
+            ask_port(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                arguments.current,
+                i16::from(arguments.is_here_marked),
+                i16::from(arguments.is_extra_offered),
+                fonts,
+            )
+        },
+        Asking::PickingPort,
+        4000,
+        0x5d00,
     );
 }
 
