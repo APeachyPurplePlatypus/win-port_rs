@@ -433,6 +433,10 @@ ShowFloor
 build_check
 bloop
 buffer_put
+island
+blob
+blob2
+rand_range
 KingHowdy
 draw_palette_chart
 map_draw_marker

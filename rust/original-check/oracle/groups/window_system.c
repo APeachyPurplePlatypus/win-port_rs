@@ -11028,6 +11028,50 @@ static void run_bloop_cases(void)
     }
 }
 
+/* island, blob, blob2
+ * On a sites plane as for bloop, the compass's steps, the brush bounds and the generator
+ * given; the routine walks from a square.
+ * case:   as for bloop, then the brush bounds' west, east, north and south edges and the
+ *         generator's seed (16-bit each)
+ * answer: as for bloop, then the generator's state (32-bit) */
+extern void island(int x, int y);
+extern void blob(int x, int y);
+extern void blob2(int x, int y);
+
+static void run_brush_cases(void (*brush)(int x, int y))
+{
+    i16 brush_given[10];
+
+    while (read_exactly(brush_given, sizeof brush_given)) {
+        set_up_the_sites_plane(brush_given[0], brush_given[1], brush_given[4]);
+        __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+        __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+        g_x_lo = (signed char)brush_given[5];
+        g_x_hi = (signed char)brush_given[6];
+        g_y_lo = (signed char)brush_given[7];
+        g_y_hi = (signed char)brush_given[8];
+        generator_state = (u16)brush_given[9];
+        brush(brush_given[2], brush_given[3]);
+        write_the_sites_plane_and_the_calls();
+        write_generator_state();
+    }
+}
+
+static void run_island_cases(void)
+{
+    run_brush_cases(island);
+}
+
+static void run_blob_cases(void)
+{
+    run_brush_cases(blob);
+}
+
+static void run_blob2_cases(void)
+{
+    run_brush_cases(blob2);
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -13712,6 +13756,9 @@ const struct oracle_runner window_system_runners[] = {
     { "show_ship", run_show_ship_cases },
     { "build_check", run_build_check_cases },
     { "bloop", run_bloop_cases },
+    { "island", run_island_cases },
+    { "blob", run_blob_cases },
+    { "blob2", run_blob2_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

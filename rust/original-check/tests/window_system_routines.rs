@@ -112,7 +112,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
-use colonization_rules::map_making::bloop;
+use colonization_rules::map_making::{blob, blob2, bloop, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -17939,6 +17939,99 @@ fn bloop_matches_the_original() {
         }
     }
     assert_matches_original("bloop", &oracle_input, &ported_results);
+}
+
+/// A brush that walks from a square of a map.
+type Brush = fn(&mut Game, &mut NotingSystem, &Controls, i16, i16);
+
+/// The brush bounds the map is made with, with and without a margin north and south; bounds
+/// that hold one square; bounds with an edge past what a signed byte holds, so that the
+/// east edge is below the west, or the west edge below the map. From the middle of the map, near each corner of the bounds,
+/// and on the west edge; generators seeded at each end of their range and between; the
+/// opening sent away or not.
+fn assert_brush_matches_the_original(routine: &str, brush: Brush) {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    const SEEDS: [u16; 5] = [0, 1, 12345, 0x7fff, 0xffff];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for map_size in MAP_SIZES {
+        let (width, height) = (map_size.width, map_size.height);
+        let all_bounds: [[i16; 4]; 5] = [
+            [3, width - 6, 0, height],
+            [3, width - 6, 5, height - 6],
+            [19, 21, 9, 11],
+            [3, 200, -1, height],
+            [200, width - 6, 0, height],
+        ];
+        for [west, east, north, south] in all_bounds {
+            let starts = [
+                (width / 2, height / 2),
+                (4, 6),
+                (width - 7, height - 7),
+                (west, height / 2),
+                (20, 10),
+            ];
+            for (x, y) in starts {
+                for seed in SEEDS {
+                    let is_sent_away = seed % 2 == 1;
+                    let numbers = [
+                        width,
+                        height,
+                        x,
+                        y,
+                        i16::from(is_sent_away),
+                        west,
+                        east,
+                        north,
+                        south,
+                        seed as i16,
+                    ];
+                    for number in numbers {
+                        oracle_input.extend(number.to_le_bytes());
+                    }
+                    let mut game = game_with_patterned_sites(map_size, is_sent_away);
+                    game.steps.column_steps = COMPASS_COLUMN_STEPS;
+                    game.steps.row_steps = COMPASS_ROW_STEPS;
+                    game.brush_bounds = BrushBounds {
+                        west: west as i8,
+                        east: east as i8,
+                        north: north as i8,
+                        south: south as i8,
+                    };
+                    game.random = RandomGenerator::seeded_with(seed);
+                    let mut system = noting_system(0);
+                    brush(&mut game, &mut system, &Controls::default(), x, y);
+                    ported_results.extend(sites_and_calls(&game, &system));
+                    ported_results.extend(game.random.state.to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn island_matches_the_original() {
+    assert_brush_matches_the_original("island", island);
+}
+
+#[test]
+fn blob_matches_the_original() {
+    assert_brush_matches_the_original("blob", blob);
+}
+
+#[test]
+fn blob2_matches_the_original() {
+    assert_brush_matches_the_original("blob2", blob2);
 }
 
 /// Up to twelve checks in a row from the first page, with the clock moving on by more and
