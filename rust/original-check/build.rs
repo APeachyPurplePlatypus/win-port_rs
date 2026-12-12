@@ -9,6 +9,9 @@
 //! A group whose routines include some that only a C++ compiler builds (those that reach into
 //! the base of a window object) lists them in `NAME.cxx_routines` instead.
 //!
+//! A routine that the shared stand-ins already define, for the routines that call it, is
+//! listed in `NAME.renamed_routines` as `routine new_name`, and built under the new name.
+//!
 //! The game's groups stand in for the drawing library's routines, so the drawing library's
 //! own groups are built into an oracle of their own.
 
@@ -95,6 +98,16 @@ fn build_oracle_program(
         println!("cargo:rerun-if-changed={}", original.display());
         sources.push(c_source_of(&original, output_directory));
     }
+    for (routine, new_name) in renamed_routines_listed_by(groups_directory, &group_names) {
+        let original = find_original_routine(repository_root, &routine);
+        println!("cargo:rerun-if-changed={}", original.display());
+        sources.push(renamed_c_source(
+            &original,
+            &routine,
+            &new_name,
+            output_directory,
+        ));
+    }
     for routine in cxx_routines_listed_by(groups_directory, &group_names) {
         let original = find_original_routine(repository_root, &routine);
         println!("cargo:rerun-if-changed={}", original.display());
@@ -170,6 +183,34 @@ fn cxx_routines_listed_by(groups_directory: &Path, group_names: &[String]) -> BT
     routines
 }
 
+/// Every original routine the groups list as built under another name, with that name. A
+/// group need not have such a list.
+fn renamed_routines_listed_by(
+    groups_directory: &Path,
+    group_names: &[String],
+) -> BTreeSet<(String, String)> {
+    let mut renamed = BTreeSet::new();
+    for group_name in group_names {
+        let list = groups_directory.join(format!("{group_name}.renamed_routines"));
+        if !list.exists() {
+            continue;
+        }
+        let listed = fs::read_to_string(&list)
+            .unwrap_or_else(|error| panic!("could not read {}: {error}", list.display()));
+        for line in names_listed_in(&listed) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let [routine, new_name] = fields[..] else {
+                panic!(
+                    "{}: expected `routine new_name`, found `{line}`",
+                    list.display()
+                );
+            };
+            renamed.insert((routine.to_string(), new_name.to_string()));
+        }
+    }
+    renamed
+}
+
 fn names_listed_in(list: &str) -> impl Iterator<Item = String> + '_ {
     list.lines()
         .map(str::trim)
@@ -201,6 +242,27 @@ fn c_source_of(original: &Path, output_directory: &Path) -> PathBuf {
     }
     let copy = output_directory.join(original.file_name().expect("a file name"));
     fs::write(&copy, text.replace(C_LINKAGE_MARK, "extern"))
+        .unwrap_or_else(|error| panic!("could not write {}: {error}", copy.display()));
+    copy
+}
+
+/// A copy of an original routine, as `c_source_of` gives it, in which the routine's name
+/// stands for `new_name`.
+fn renamed_c_source(
+    original: &Path,
+    routine: &str,
+    new_name: &str,
+    output_directory: &Path,
+) -> PathBuf {
+    let text = fs::read_to_string(original)
+        .unwrap_or_else(|error| panic!("could not read {}: {error}", original.display()));
+    let copy = output_directory.join(format!("{new_name}.c"));
+    let renamed = format!(
+        "#define {routine} {new_name}\n#line 1 \"{}\"\n{}",
+        original.display(),
+        text.replace(C_LINKAGE_MARK, "extern")
+    );
+    fs::write(&copy, renamed)
         .unwrap_or_else(|error| panic!("could not write {}: {error}", copy.display()));
     copy
 }
