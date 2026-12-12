@@ -53,6 +53,7 @@ pub mod current;
 pub mod custom_house;
 pub mod data_files;
 pub mod data_words;
+pub mod declaration_signing;
 pub mod defeat;
 pub mod desktop_backdrop;
 pub mod dialog_buttons;

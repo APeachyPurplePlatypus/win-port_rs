@@ -46,15 +46,6 @@ extern void VList_Add_1060_693c(VList *list, void *value);
 extern void construct_list(VList *list) __asm__("_ZN5VListC1Ev");
 extern void destroy_list(VList *list) __asm__("_ZN5VListD1Ev");
 
-/* The C++ runtime the original's `new` and `delete` call, which the oracle, linked as C, lacks. */
-extern void *malloc(unsigned size);
-extern void free(void *block);
-__attribute__((weak)) void *allocate_item(unsigned size) __asm__("_Znwj");
-__attribute__((weak)) void release_item(void *item) __asm__("_ZdlPv");
-
-void *allocate_item(unsigned size) { return malloc(size); }
-void release_item(void *item) { free(item); }
-
 static i16 value_number(void *value) { return (i16)(long)value; }
 static void *value_of(i16 number) { return (void *)(long)number; }
 
