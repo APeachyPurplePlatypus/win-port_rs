@@ -214,6 +214,7 @@ use colonization_rules::screen_windows::{
     europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
+use colonization_rules::sheet_pictures::init_sprites;
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::super_window::{
@@ -1830,6 +1831,13 @@ impl Drawing for NotingSystem {
 
     fn set_pixel(&mut self, port: &Port, x: i16, y: i16, color: i16) {
         self.note(SystemCall::SetPixel, port.window).numbers = [x, y, color];
+    }
+
+    /// Matches the oracle's stand-in: a colour made from the port's surface and the place.
+    fn color_at(&mut self, port: &Port, x: i16, y: i16) -> u8 {
+        let across = u32::from(x as u16).wrapping_mul(251);
+        let down = u32::from(y as u16).wrapping_mul(241);
+        port.window.0.wrapping_add(across).wrapping_add(down) as u8
     }
 
     fn draw_sprite(&mut self, sprite: &Sprite, port: &Port, x: i16, y: i16) -> Rect {
@@ -12332,6 +12340,85 @@ fn init_cloak_sprites_matches_the_original() {
     }
     extend_with_calls(&mut ported_results, &system);
     assert_matches_original("init_cloak_sprites", &[UNUSED], &ported_results);
+}
+
+/// Every sheet the same size, on two surfaces and of two sizes, with every picture of the
+/// game's table and every edge picture written, each marked by which cut it holds, so that
+/// a picture cut into the wrong place shows. The calls are compared a stretch at a time.
+#[test]
+fn init_sprites_matches_the_original() {
+    const SHEETS: [(u32, (i16, i16)); 2] = [(0x2200_0010, (0x500, 0x1e0)), (0x7fff_fff1, (7, 3))];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for (surface, size) in SHEETS {
+        let run = || {
+            let mut game = game_with_numbered_pictures(surface);
+            let mut system = NotingSystem {
+                pair: size,
+                marks_cut_pictures: true,
+                ..noting_system(0)
+            };
+            init_sprites(&mut game, &mut system);
+            (game, system)
+        };
+        let calls_made = run().1.calls.len();
+        for first_call in (0..=calls_made).step_by(NOTED_CALLS) {
+            oracle_input.extend(surface.to_le_bytes());
+            oracle_input.extend(size.0.to_le_bytes());
+            oracle_input.extend(size.1.to_le_bytes());
+            oracle_input.extend((first_call as i16).to_le_bytes());
+
+            let (game, mut system) = run();
+            for picture in pictures_of_the_table(&game).chain(&game.map_art.edges) {
+                ported_results.extend(area_bytes(&picture.bounds));
+            }
+            ported_results.extend(game.terrain_colours);
+            ported_results.extend(port_bytes(&game.sprite_sheet));
+            system.calls.drain(..first_call);
+            system.calls.truncate(NOTED_CALLS);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("init_sprites", &oracle_input, &ported_results);
+}
+
+/// A game whose pictures are numbered by their place in the original's one table, and its
+/// edge pictures from `FIRST_EDGE_PICTURE`, with the sprite sheet on `surface`.
+fn game_with_numbered_pictures(surface: u32) -> Game {
+    let mut game = Game::blank();
+    let mut first_number = 0;
+    let art = &mut game.map_art;
+    for table in [
+        &mut art.bases[..],
+        &mut art.terrain[..],
+        &mut art.overlays[..],
+        &mut game.icon_sprites[..],
+        &mut game.flag_art[..],
+        std::slice::from_mut(&mut game.background_tile),
+        std::slice::from_mut(&mut game.route_panel_sprite),
+    ] {
+        number_pictures(table, first_number);
+        first_number += table.len() as i16;
+    }
+    number_pictures(&mut game.map_art.edges, FIRST_EDGE_PICTURE);
+    game.sprite_sheet = Port {
+        window: WindowRef(surface),
+        ..Port::default()
+    };
+    game
+}
+
+/// The pictures of the original's one table, in its order.
+fn pictures_of_the_table(game: &Game) -> impl Iterator<Item = &Sprite> {
+    let art = &game.map_art;
+    art.bases
+        .iter()
+        .chain(&art.terrain)
+        .chain(&art.overlays)
+        .chain(&game.icon_sprites)
+        .chain(&game.flag_art)
+        .chain([&game.background_tile, &game.route_panel_sprite])
 }
 
 /// The window about the game filled with bytes the pictures loaded can be told from. The

@@ -5378,18 +5378,27 @@ static void draw_PieceIconDraw(void)
 }
 static void run_PieceIconDraw_cases(void) { run_drawn_cases(draw_PieceIconDraw); }
 
-/* The game keeps its pictures in one table, of which the grounds and then the terrain
- * pictures are the first two parts: a routine that counts past the grounds reaches the
- * terrain pictures. The oracle holds them the same way. */
+/* The game keeps its pictures in one table: the grounds, the terrain pictures, the
+ * overlays, the icons, the flags' pictures, the background tile and the route panel. A
+ * routine that counts past the grounds reaches the terrain pictures, and init_sprites
+ * numbers them all from the grounds on. The oracle holds them the same way. */
 #define LABEL_STRING(name) #name
 #define LABEL_OF(prefix, name) LABEL_STRING(prefix) name
 #define LABEL(name) LABEL_OF(__USER_LABEL_PREFIX__, name)
 #define PICTURE_BYTES 0x20
 _Static_assert(sizeof(Sprite) == PICTURE_BYTES, "a picture is the game's size");
+#define ICON_PICTURES 0x84
+#define FLAG_PICTURES 0x12
 __attribute__((weak)) struct {
     Sprite grounds[GROUND_PICTURES];
     Sprite terrain[TERRAIN_PICTURES];
+    Sprite overlays[OVERLAY_PICTURES];
+    Sprite icons[ICON_PICTURES];
+    Sprite flags[FLAG_PICTURES];
+    Sprite background_tile;
+    Sprite route_panel;
 } grounds_then_terrain_pictures __asm__(LABEL("g_art_base"));
+#define ALL_PICTURES (sizeof grounds_then_terrain_pictures / PICTURE_BYTES)
 __asm__(".weak " LABEL("g_terrain_sprites") "\n"
         ".set " LABEL("g_terrain_sprites") ", " LABEL("g_art_base") " + 0x360\n");
 _Static_assert(GROUND_PICTURES * PICTURE_BYTES == 0x360, "the terrain pictures follow the grounds");
@@ -5490,6 +5499,69 @@ static void run_init_cloak_sprites_cases(void)
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
     }
+    extracts_mark_pictures = 0;
+}
+
+/* The colours read off the sheet of pictures, as many bytes as the game keeps for them. */
+#define TERRAIN_COLOURS 0x1e
+__attribute__((weak)) unsigned char g_terrain_colour[TERRAIN_COLOURS];
+
+/* The system answers where a dot of a held surface is with the place of one byte, which
+ * holds a colour made from the port's surface and the dot's place, so that a dot read
+ * from the wrong port or the wrong place reads a colour of its own. */
+__attribute__((weak)) char *GRPort_PixelMap(GRPort *port, int x, int y)
+{
+    static char dot;
+
+    dot = (char)(unsigned char)((u32)(far_ref)port->win + (u32)(u16)x * 251 + (u32)(u16)y * 241);
+    return &dot;
+}
+
+/* init_sprites
+ * case:   the sprite sheet's surface before (32-bit); the width and the height of every
+ *         sheet's picture (16-bit each); the first call noted (16-bit)
+ * answer: the bounds of every picture of the game's table and of every edge picture, each
+ *         first numbered by its place in its table and marked by which cut it holds if it
+ *         holds one; the terrain colours; the sheet's bytes after its class pointer; how
+ *         many of the calls from the first noted on were noted (one byte) and those calls */
+extern void init_sprites(void);
+
+static void run_init_sprites_cases(void)
+{
+    struct {
+        far_ref surface;
+        i16 size[2];
+        i16 first_call;
+    } __attribute__((packed)) sheets_given;
+    unsigned picture;
+
+    extracts_mark_pictures = 1;
+    noting_a_stretch = 1;
+    while (read_exactly(&sheets_given, sizeof sheets_given)) {
+        number_pictures((Sprite *)&grounds_then_terrain_pictures, ALL_PICTURES, 0);
+        number_pictures(g_edge_sprites, EDGE_PICTURES, FIRST_EDGE_PICTURE);
+        __builtin_memset(g_terrain_colour, 0, sizeof g_terrain_colour);
+        __builtin_memset(&g_sprite_sheet, 0, sizeof g_sprite_sheet);
+        g_sprite_sheet.win = (void *)sheets_given.surface;
+        picture_given.width = sheets_given.size[0];
+        picture_given.height = sheets_given.size[1];
+        first_call_noted = sheets_given.first_call;
+        calls_passed_over = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        pictures_cut = 0;
+        init_sprites();
+        for (picture = 0; picture < ALL_PICTURES; picture++)
+            write_exactly(&((Sprite *)&grounds_then_terrain_pictures)[picture].bounds, sizeof(RECT));
+        for (picture = 0; picture < EDGE_PICTURES; picture++)
+            write_exactly(&g_edge_sprites[picture].bounds, sizeof g_edge_sprites[picture].bounds);
+        write_exactly(g_terrain_colour, sizeof g_terrain_colour);
+        write_exactly((char *)&g_sprite_sheet + sizeof g_sprite_sheet.vptr,
+                      sizeof g_sprite_sheet - sizeof g_sprite_sheet.vptr);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    noting_a_stretch = 0;
     extracts_mark_pictures = 0;
 }
 
@@ -13878,6 +13950,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_ctor", run_Popup_ctor_cases },
     { "init_water_sprites", run_init_water_sprites_cases },
     { "init_cloak_sprites", run_init_cloak_sprites_cases },
+    { "init_sprites", run_init_sprites_cases },
     { "ColonyWin_build_list_add", run_ColonyWin_build_list_add_cases },
     { "DialogWin_SetDefaultControlFocus", run_DialogWin_SetDefaultControlFocus_cases },
     { "Popup_item", run_popup_script_cases },
