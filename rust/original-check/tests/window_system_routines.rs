@@ -155,6 +155,7 @@ use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
     NationControl, NATION_TEXT_RECORD_BYTES, START_COLUMN_OFFSET, START_ROW_OFFSET,
 };
+use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
@@ -256,6 +257,8 @@ use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::sheet_pictures::init_sprites;
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
+use colonization_rules::stack_counts::{num_cargo_vessels, reset_colony_units, reset_europe_units};
+use colonization_rules::stack_placing::{put_down_unit, Square};
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
     SUPER_WIN_LEFT_MOUSE_DOWN, SUPER_WIN_RIGHT_MOUSE_DOWN,
@@ -291,9 +294,12 @@ use colonization_rules::text_dialogs::{
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
-use colonization_rules::unit::{Orders, Unit, UnitKind, OWNER_AND_FLAGS_OFFSET};
+use colonization_rules::unit::{
+    Orders, Unit, UnitKind, CONDITION_FLAGS_OFFSET, OWNER_AND_FLAGS_OFFSET,
+};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
+use colonization_rules::unit_type::HOLDS_OFFSET;
 use colonization_rules::vlist::VList;
 use colonization_rules::water_pictures::init_water_sprites;
 use colonization_rules::window_caption::*;
@@ -28132,6 +28138,8 @@ struct AskCase {
     kind: i16,
     check_marks: i16,
     square: Option<SquareSearch>,
+    stack: Option<StackSearch>,
+    put_down: Option<PutDown>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -28199,6 +28207,211 @@ impl SquareSearch {
     }
 }
 
+/// The stack case of the routines that pick or count the units of a stack: the current
+/// power, the current colony's square, the units picked on it and in Europe, and each
+/// unit's kind, the holds and job of that kind and the unit under it.
+#[derive(Clone)]
+struct StackSearch {
+    nation: i16,
+    colony_square: (u8, u8),
+    colony_picked: i16,
+    europe_picked: i16,
+    units: [StackedUnit; SEARCHED_RECORDS],
+}
+
+#[derive(Clone, Copy)]
+struct StackedUnit {
+    kind: u8,
+    holds: u8,
+    job: i8,
+    condition: u8,
+    below: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: what the counts of a stack hold before each
+/// case, and where the count of cargo vessels is put beside those damaged.
+const STACK_COUNT_BEFORE: i16 = 0x77;
+const DAMAGED_COUNT_PLACE: i16 = 0x100;
+
+impl StackSearch {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.nation.to_le_bytes().to_vec();
+        bytes.extend([self.colony_square.0, self.colony_square.1]);
+        bytes.extend(numbers_bytes(&[self.colony_picked, self.europe_picked]));
+        for unit in &self.units {
+            bytes.extend([unit.kind, unit.holds, unit.job as u8, unit.condition]);
+            bytes.extend(unit.below.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn counts_written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[
+            game.colony_square_colonists,
+            game.colony_square_units,
+            game.colony_square_non_carriers,
+            game.colony_square_first_unit,
+            game.colony_square_picked,
+            game.europe_land_units,
+            game.europe_land_picked,
+        ])
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.current.nation = self.nation;
+        game.current.colony_record = 0;
+        let colony = game.colonies[0].as_mut();
+        colony[colony::X_OFFSET] = self.colony_square.0;
+        colony[colony::Y_OFFSET] = self.colony_square.1;
+        for (index, stacked) in self.units.iter().enumerate() {
+            let unit = &mut game.units.records[index];
+            unit.set_kind(UnitKind(stacked.kind));
+            unit.set_unit_below(stacked.below);
+            unit.as_mut()[CONDITION_FLAGS_OFFSET] = stacked.condition;
+            game.unit_types[usize::from(stacked.kind)].as_mut()[HOLDS_OFFSET] = stacked.holds;
+            game.unit_type_jobs[usize::from(stacked.kind)].0[0] = stacked.job as u8;
+        }
+        game.colony_square_colonists = STACK_COUNT_BEFORE;
+        game.colony_square_units = STACK_COUNT_BEFORE;
+        game.colony_square_non_carriers = STACK_COUNT_BEFORE;
+        game.colony_square_first_unit = STACK_COUNT_BEFORE;
+        game.colony_square_picked = self.colony_picked;
+        game.europe_land_units = STACK_COUNT_BEFORE;
+        game.europe_land_picked = self.europe_picked;
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: where a power's units in Europe stand.
+const EUROPE_SQUARE_OFFSET: i16 = 0x14;
+/// The powers made current: the four European powers, and numbers whose square in Europe is
+/// on the map or one of its borders.
+const STACKED_NATIONS: [i16; 7] = [0, 1, 3, 19, 20, 21, 25];
+/// Unit kinds stacked: a colonist, artillery, the last kind on land, the first and last
+/// ships, and kinds after them.
+const STACKED_KINDS: [u8; 8] = [0, 11, 12, 13, 15, 18, 19, 23];
+const STACKED_HOLDS: [u8; 4] = [0, 0, 2, 6];
+/// Jobs of the kinds stacked: none, so not a colonist, and two jobs.
+const STACKED_JOBS: [i8; 3] = [-1, 0, 3];
+/// Condition flags of the units stacked: damaged or not, beside the other flags or not.
+const STACKED_CONDITIONS: [u8; 4] = [0, 0x80, 0x7f, 0xff];
+/// Units picked: the first, within any stack, past most, and below nought.
+const STACK_PICKS: [i16; 5] = [0, 1, 3, 5, -2];
+/// Numbers looked for: before the first, the first few, and past any stack.
+const STACK_NUMBERS: [i16; 6] = [-1, 0, 1, 2, 3, 5];
+
+/// A stack searched on the current colony's square or on the current power's square in
+/// Europe, each unit over none or over one listed after it, so that no stack loops; and the
+/// square the records were placed on.
+fn random_stack_search(
+    dice: &mut Dice,
+    is_on_the_colony_square: bool,
+) -> (SquareSearch, StackSearch, (i16, i16)) {
+    let nation = dice.pick(&STACKED_NATIONS);
+    let colony_square = (
+        dice.pick(&SEARCHED_PLACES) as u8,
+        dice.pick(&SEARCHED_PLACES) as u8,
+    );
+    let europe_place = nation.wrapping_sub(EUROPE_SQUARE_OFFSET);
+    let (x, y) = match is_on_the_colony_square {
+        true => (i16::from(colony_square.0), i16::from(colony_square.1)),
+        false => (europe_place, europe_place),
+    };
+    let units = std::array::from_fn(|index| StackedUnit {
+        kind: dice.pick(&STACKED_KINDS),
+        holds: dice.pick(&STACKED_HOLDS),
+        job: dice.pick(&STACKED_JOBS),
+        condition: dice.pick(&STACKED_CONDITIONS),
+        below: random_record_after(dice, index),
+    });
+    let stack = StackSearch {
+        nation,
+        colony_square,
+        colony_picked: dice.pick(&STACK_PICKS),
+        europe_picked: dice.pick(&STACK_PICKS),
+        units,
+    };
+    (random_square_search(dice, x, y), stack, (x, y))
+}
+
+/// The unit case of `put_down_unit`: the owner byte of the unit put down, the terrain byte
+/// every square holds, and the scenery seed.
+#[derive(Clone)]
+struct PutDown {
+    owner: u8,
+    terrain: u8,
+    scenery_seed: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: how many unit records `put_down_unit`'s cases
+/// write, the flags that put a unit down on the current colony's square, and what ends the
+/// list of changes to a map plane.
+const PUT_DOWN_RECORDS: usize = 6;
+const PUT_ON_THE_COLONY_SQUARE: i16 = 0;
+const PLANE_CHANGES_END: i16 = -1;
+/// Units put down: some of the stack, and one past it.
+const PUT_DOWN_UNITS: [i16; 4] = [0, 1, 3, 5];
+/// Owner bytes of the unit put down: European powers, tribes, and a tribe in the high bits.
+const PUT_DOWN_OWNERS: [u8; 5] = [0x00, 0x03, 0x04, 0x0b, 0xf5];
+/// Terrain bytes: land, the arctic, the ocean, a sea lane, and land with the high bits set.
+const PUT_DOWN_TERRAINS: [u8; 5] = [0x03, 0x18, 0x19, 0x1a, 0xe5];
+/// The parts of the scenery seed's sum that pick the place of rumours in a block.
+const SCENERY_BLOCK_SHIFT: u32 = 2;
+const PLACE_OF_LOST_CITY_MASK: i16 = 0x1f;
+
+impl PutDown {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.owner, self.terrain];
+        bytes.extend(self.scenery_seed.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit_index: i16) {
+        game.map.terrain = vec![self.terrain; SEARCH_PLANE_BYTES];
+        game.units.records[unit_index as usize].as_mut()[OWNER_AND_FLAGS_OFFSET] = self.owner;
+        game.scenery_seed = self.scenery_seed;
+    }
+
+    fn written(game: &Game, square: &SquareSearch) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game.units.records[..PUT_DOWN_RECORDS]
+            .iter()
+            .flat_map(|unit| unit.0)
+            .collect();
+        bytes.extend(plane_changes(&game.map.features, square.features));
+        bytes.extend(plane_changes(&game.map.continents, square.continent));
+        bytes
+    }
+}
+
+fn plane_changes(plane: &[u8], given: u8) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (place, &byte) in plane.iter().enumerate() {
+        if byte != given {
+            bytes.extend((place as i16).to_le_bytes());
+            bytes.push(byte);
+        }
+    }
+    bytes.extend(PLANE_CHANGES_END.to_le_bytes());
+    bytes
+}
+
+/// A unit's case, half the time with the scenery seed that puts rumours of a lost city on
+/// the square it is put down on.
+fn random_put_down(dice: &mut Dice, (x, y): (i16, i16)) -> PutDown {
+    let scenery_seed = match dice.roll(2) {
+        0 => {
+            let place_in_block = ((x & 3) << 2) + (y & 3);
+            let block_sum = (x >> SCENERY_BLOCK_SHIFT) * 17 + (y >> SCENERY_BLOCK_SHIFT) * 19 + 8;
+            (place_in_block - block_sum) & PLACE_OF_LOST_CITY_MASK | 0x40
+        }
+        _ => dice.pick(&[0, 5, 0x1234]),
+    };
+    PutDown {
+        owner: dice.pick(&PUT_DOWN_OWNERS),
+        terrain: dice.pick(&PUT_DOWN_TERRAINS),
+        scenery_seed,
+    }
+}
+
 impl AskCase {
     fn oracle_input(&self) -> Vec<u8> {
         let mut bytes = numbers_bytes(&[
@@ -28237,6 +28450,12 @@ impl AskCase {
         if let Some(square) = &self.square {
             bytes.extend(square.oracle_input());
         }
+        if let Some(stack) = &self.stack {
+            bytes.extend(stack.oracle_input());
+        }
+        if let Some(put_down) = &self.put_down {
+            bytes.extend(put_down.oracle_input());
+        }
         bytes
     }
 
@@ -28270,6 +28489,12 @@ impl AskCase {
         game.dialog_offered_help = HELP_OFFERED_BEFORE;
         if let Some(square) = &self.square {
             square.set_up(&mut game);
+        }
+        if let Some(stack) = &self.stack {
+            stack.set_up(&mut game);
+        }
+        if let Some(put_down) = &self.put_down {
+            put_down.set_up(&mut game, self.letter_limit);
         }
         game
     }
@@ -28316,14 +28541,21 @@ impl AskCase {
         let first_call = (self.first_call as usize).min(system.calls.len());
         system.calls.drain(..first_call);
         system.calls.truncate(NOTED_CALLS);
-        let mut bytes = numbers_bytes(&[
+        let mut bytes = match self.stack {
+            Some(_) => StackSearch::counts_written(&game),
+            None => Vec::new(),
+        };
+        if let (Some(_), Some(square)) = (&self.put_down, &self.square) {
+            bytes.extend(PutDown::written(&game, square));
+        }
+        bytes.extend(numbers_bytes(&[
             answer,
             game.popup_figure,
             game.popup_tribe,
             game.popup_nation,
             i16::from(game.main_window.disabled),
             i16::from(game.popup_is_current),
-        ]);
+        ]));
         bytes.extend(game.message_arguments.numbers[0].to_le_bytes());
         bytes.extend(game.message_arguments.numbers[1].to_le_bytes());
         bytes.extend(numbers_bytes(&[
@@ -28377,6 +28609,12 @@ enum Asking {
     /// A search of a square given as the letters a box takes (its column) and the flags (its
     /// row), which may run a popup once.
     OnSquare,
+    /// A search of a stack for a unit whose number is given as the letters a box takes,
+    /// which may run a popup once.
+    InStack,
+    /// A unit given as the letters a box takes put down on the current colony's square for
+    /// flags of 0, the current power's in Europe otherwise, which may run a popup once.
+    PuttingDown,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -28407,15 +28645,10 @@ fn random_square_search(dice: &mut Dice, x: i16, y: i16) -> SquareSearch {
             1 => (x as u8, dice.pick(&SEARCHED_PLACES) as u8),
             _ => (dice.pick(&SEARCHED_PLACES) as u8, y as u8),
         };
-        let records_after = (SEARCHED_RECORDS - 1 - index) as u32;
-        let under = match dice.roll(records_after + 1) {
-            0 => NO_FRAME,
-            after => (index as u32 + after) as i16,
-        };
         SearchedRecord {
             x: record_x,
             y: record_y,
-            under,
+            under: random_record_after(dice, index),
         }
     });
     SquareSearch {
@@ -28424,6 +28657,15 @@ fn random_square_search(dice: &mut Dice, x: i16, y: i16) -> SquareSearch {
         continent: dice.pick(&SEARCHED_HOLDERS),
         record_count: dice.pick(&SEARCHED_RECORD_COUNTS),
         records,
+    }
+}
+
+/// No record, or one of the records listed after `index`.
+fn random_record_after(dice: &mut Dice, index: usize) -> i16 {
+    let records_after = (SEARCHED_RECORDS - 1 - index) as u32;
+    match dice.roll(records_after + 1) {
+        0 => NO_FRAME,
+        after => (index as u32 + after) as i16,
     }
 }
 
@@ -28474,12 +28716,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ForNumber => dice.pick(&NUMBERS_ASKED),
         Asking::Once | Asking::OnceFramed => dice.pick(&CHOSEN_ITEMS),
         Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
+        Asking::InStack => dice.pick(&STACK_NUMBERS),
+        Asking::PuttingDown => dice.pick(&PUT_DOWN_UNITS),
     };
     let kind = loop {
         let kind = match asking {
             Asking::Once => dice.pick(&GIVEN_KINDS),
             Asking::OnceFramed => dice.pick(&FRAMES_GIVEN),
             Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
+            Asking::PuttingDown => dice.roll(2) as i16,
             _ => 0,
         };
         if text == TEXT_OF_A_LIST || kind & HAS_LIST_FLAG == 0 {
@@ -28500,6 +28745,28 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         0 => (dice.roll(6) as i16, NO_FRAME),
         1 => (NO_FRAME, dice.roll(4) as i16),
         _ => (NO_FRAME, NO_FRAME),
+    };
+    let (square, stack, put_down) = match asking {
+        Asking::OnSquare => (
+            Some(random_square_search(dice, letter_limit, kind)),
+            None,
+            None,
+        ),
+        Asking::InStack => {
+            let is_on_the_colony_square = dice.roll(2) == 0;
+            let (square, stack, _) = random_stack_search(dice, is_on_the_colony_square);
+            (Some(square), Some(stack), None)
+        }
+        Asking::PuttingDown => {
+            let is_on_the_colony_square = kind == PUT_ON_THE_COLONY_SQUARE;
+            let (square, stack, place) = random_stack_search(dice, is_on_the_colony_square);
+            (
+                Some(square),
+                Some(stack),
+                Some(random_put_down(dice, place)),
+            )
+        }
+        _ => (None, None, None),
     };
     AskCase {
         text,
@@ -28527,10 +28794,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         desktop: dice.pick(&DESKTOPS),
         kind,
         check_marks,
-        square: match asking {
-            Asking::OnSquare => Some(random_square_search(dice, letter_limit, kind)),
-            _ => None,
-        },
+        square,
+        stack,
+        put_down,
     }
 }
 
@@ -29070,6 +29336,78 @@ fn top_unit_in_square_matches_the_original() {
         Asking::OnSquare,
         400,
         0x5c02,
+    );
+}
+
+#[test]
+fn stack_searches_match_the_original() {
+    let searches: [(&str, AskingRoutine); 6] = [
+        (
+            "nth_cargo_vessel",
+            |game, system, controls, report, text, _, fonts| {
+                nth_cargo_vessel(game, system, controls, report, text.chosen, fonts)
+            },
+        ),
+        (
+            "nth_europe_vessel",
+            |game, system, controls, report, text, _, fonts| {
+                nth_europe_vessel(game, system, controls, report, text.chosen, fonts)
+            },
+        ),
+        (
+            "nth_land_unit",
+            |game, system, controls, report, text, _, fonts| {
+                nth_land_unit(game, system, controls, report, text.chosen, fonts)
+            },
+        ),
+        (
+            "num_cargo_vessels",
+            |game, system, controls, report, _, _, fonts| {
+                let vessels = num_cargo_vessels(game, system, controls, report, fonts);
+                vessels.count * DAMAGED_COUNT_PLACE + vessels.damaged
+            },
+        ),
+        (
+            "reset_colony_units",
+            |game, system, controls, report, _, _, fonts| {
+                reset_colony_units(game, system, controls, report, fonts);
+                0
+            },
+        ),
+        (
+            "reset_europe_units",
+            |game, system, controls, report, _, _, fonts| {
+                reset_europe_units(game, system, controls, report, fonts);
+                0
+            },
+        ),
+    ];
+    for (seed, (routine, search)) in (0x5c10..).zip(searches) {
+        assert_popups_asked_as_the_original(routine, search, Asking::InStack, 400, seed);
+    }
+}
+
+#[test]
+fn put_down_unit_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "put_down_unit",
+        |game, system, controls, report, text, kind, fonts| {
+            let square = match kind {
+                PUT_ON_THE_COLONY_SQUARE => Square {
+                    x: i16::from(game.colonies[0].x()),
+                    y: i16::from(game.colonies[0].y()),
+                },
+                _ => {
+                    let place = game.current.nation.wrapping_sub(EUROPE_SQUARE_OFFSET);
+                    Square { x: place, y: place }
+                }
+            };
+            put_down_unit(game, system, controls, report, text.chosen, square, fonts);
+            0
+        },
+        Asking::PuttingDown,
+        400,
+        0x5c20,
     );
 }
 
