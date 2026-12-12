@@ -89,6 +89,8 @@ pub const GOODS_NAME_WORD_COUNT: usize = 20;
 pub const COLONY_MESSAGE_WORD_COUNT: usize = 19;
 pub const FOREST_PATTERN_SQUARES: usize = 9;
 pub const RESOURCE_NAME_COUNT: usize = 14;
+/// The colony screen's map is five squares by five.
+pub const COLONY_MAP_SIDE: usize = 5;
 
 const GAME_FLAGS_OFFSET: usize = 2;
 const HINT_FLAGS_OFFSET: usize = 6;
@@ -173,6 +175,10 @@ impl GameHeader {
     /// The nation whose turn it is.
     pub fn turn_nation(&self) -> i16 {
         read_i16(&self.0, TURN_NATION_OFFSET)
+    }
+
+    pub fn set_turn_nation(&mut self, nation: i16) {
+        write_i16(&mut self.0, TURN_NATION_OFFSET, nation);
     }
 
     /// The nation whose view of the map is on screen.
@@ -625,6 +631,12 @@ pub struct Game {
     /// How much the cargo slot last found by `find_cargo` holds.
     pub found_cargo_amount: i16,
     pub pending_land_use: PendingLandUse,
+    /// The nation of the tribe that still claims each square of the colony screen's map, by
+    /// column and then row, or -1 for none.
+    pub land_claims: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+    /// Set while colonists are put on squares only to try where they would go, so no land is
+    /// taken.
+    pub is_placing_on_trial: bool,
     /// How far away the place last found by `find_close_colony` or `find_close_village` is.
     pub nearest_distance: i16,
     /// The ocean square last found by `water_access`.
@@ -899,6 +911,8 @@ impl Game {
             found_cargo_amount: 0,
             job_popup_active: 0,
             pending_land_use: PendingLandUse::NONE,
+            land_claims: [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+            is_placing_on_trial: false,
             nearest_distance: 0,
             ocean_x: 0,
             ocean_y: 0,

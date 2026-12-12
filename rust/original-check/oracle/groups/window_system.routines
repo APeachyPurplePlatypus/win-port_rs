@@ -598,3 +598,13 @@ land_region_at
 next_unit
 is_city
 map_dist
+set_field
+field_index
+find_close_village
+village_bribe
+check_gold
+subtract_gold
+set_indian
+set_colony
+set_village
+is_unit

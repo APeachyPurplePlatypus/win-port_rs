@@ -7,7 +7,7 @@ use crate::game::Game;
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::message_arguments::popup_say;
 use crate::mission_burning::tribe_burn_missions;
-use crate::nation::{has_father, NationControl, EUROPEAN_NATION_COUNT};
+use crate::nation::{has_father, is_played_by_a_person, EUROPEAN_NATION_COUNT};
 use crate::nation_words::get_adjective;
 use crate::popup_text::PopupFonts;
 use crate::random::rand_range;
@@ -140,21 +140,11 @@ fn change_felt(game: &Game, nation: i16, change: i16) -> i16 {
 }
 
 fn difficulty_for_burning(game: &Game, nation: i16) -> i16 {
-    if is_played_by_a_person(game, nation) {
+    if is_played_by_a_person(&game.nation_texts, nation, ROUTINE) {
         i16::from(game.header.difficulty())
     } else {
         COMPUTER_DIFFICULTY
     }
-}
-
-fn is_played_by_a_person(game: &Game, nation: i16) -> bool {
-    if nation >= i16::from(EUROPEAN_NATION_COUNT) {
-        return false;
-    }
-    let nation_text = game.nation_texts.get(nation as usize).unwrap_or_else(|| {
-        panic!("{ROUTINE} reads the control of nation {nation}, before the nation table")
-    });
-    nation_text.control() == NationControl::HUMAN
 }
 
 fn cut_settlements_anger(game: &mut Game, tribe_nation: i16, nation: i16, anger_kept: i16) {
