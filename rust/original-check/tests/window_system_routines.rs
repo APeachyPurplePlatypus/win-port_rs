@@ -168,6 +168,7 @@ use colonization_rules::nation::{
     START_COLUMN_OFFSET, START_ROW_OFFSET,
 };
 use colonization_rules::native_trade::VillagePrices;
+use colonization_rules::neighbour_threats::menaced;
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
@@ -28207,6 +28208,7 @@ struct AskCase {
     removal: Option<VillageRemoval>,
     ports: Option<PortAsking>,
     trade: Option<TradeCase>,
+    threat: Option<MenaceCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -29059,6 +29061,99 @@ fn random_village_case(dice: &mut Dice) -> VillageCase {
         third_fathers_bytes: std::array::from_fn(|_| dice.pick(&THIRD_FATHERS_BYTES)),
         difficulty: dice.roll(DIFFICULTY_LEVELS_GIVEN) as u8,
     }
+}
+
+/// The threat's case of `menaced`: the village's case, with each tribe's and settlement's
+/// anger at each power, each unit's home and the colony's power noted before.
+#[derive(Clone)]
+struct MenaceCase {
+    village: VillageCase,
+    tribe_angers: [[i16; EUROPEAN_NATION_COUNT as usize]; TRIBE_COUNT],
+    settlement_angers: [[i16; EUROPEAN_NATION_COUNT as usize]; VILLAGE_SETTLEMENTS],
+    homes: [i8; VILLAGE_UNITS],
+    adjacent_colony_nation: i16,
+}
+
+const MENACE_CASE_WRITER: &str = "the threat's case";
+/// Angers: calm, each side of what makes a tribe and a settlement a threat, and furious.
+const MENACING_ANGERS: [i16; 7] = [0, 0x4a, 0x4b, 0x7f, 0x80, 0x200, -5];
+/// The colony's power noted before: none, and a power.
+const ADJACENT_COLONY_NATIONS_BEFORE: [i16; 2] = [-1, 2];
+/// Whether tribes are asked about: no, and two ways of yes.
+const TRIBES_ASKED_ABOUT: [i16; 3] = [0, 1, 2];
+const SQUARE_ROW_SHIFT: u32 = 8;
+const MENACING_HOLDERS: [u8; 8] = [0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0xb0, 0xf0];
+
+impl MenaceCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        for angers in self.tribe_angers.iter().chain(&self.settlement_angers) {
+            bytes.extend(numbers_bytes(angers));
+        }
+        bytes.extend(self.homes.map(|home| home as u8));
+        bytes.extend(self.adjacent_colony_nation.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.village.set_up(game);
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        for (tribe, angers) in self.tribe_angers.iter().enumerate() {
+            for (power, anger) in angers.iter().enumerate() {
+                set_anger(
+                    &mut game.tribes,
+                    tribe as i16,
+                    power as i16,
+                    *anger,
+                    MENACE_CASE_WRITER,
+                );
+            }
+        }
+        for (record, angers) in game.settlements.iter_mut().zip(&self.settlement_angers) {
+            let anger_bytes = &mut record.0[settlement::ANGER_OFFSET..][..2 * angers.len()];
+            anger_bytes.copy_from_slice(&numbers_bytes(angers));
+        }
+        for (unit, home) in game.units.records.iter_mut().zip(self.homes) {
+            unit.set_home(home);
+        }
+        game.adjacent_colony_nation = self.adjacent_colony_nation;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        game.adjacent_colony_nation.to_le_bytes().to_vec()
+    }
+}
+
+/// A village's case whose squares are held by the four powers, the first, a middle and the
+/// last tribe, and nobody.
+fn random_menace_case(dice: &mut Dice) -> MenaceCase {
+    let mut village = random_village_case(dice);
+    for continent in &mut village.planes[2] {
+        *continent = dice.pick(&MENACING_HOLDERS) | *continent & REGION_MASK;
+    }
+    MenaceCase {
+        village,
+        tribe_angers: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&MENACING_ANGERS))),
+        settlement_angers: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&MENACING_ANGERS))
+        }),
+        homes: std::array::from_fn(|_| dice.roll(VILLAGE_SETTLEMENTS as u32) as i8),
+        adjacent_colony_nation: dice.pick(&ADJACENT_COLONY_NATIONS_BEFORE),
+    }
+}
+
+/// A square on the map, on its border or one past it, as the letters a box takes.
+fn random_menaced_square(dice: &mut Dice) -> i16 {
+    let x = dice.roll(13) as i16;
+    let y = dice.roll(13) as i16;
+    x | y << SQUARE_ROW_SHIFT
+}
+
+/// A European power and whether tribes are asked about, as a popup's flags.
+fn random_menaced_flags(dice: &mut Dice) -> i16 {
+    let nation = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16;
+    nation | dice.pick(&TRIBES_ASKED_ABOUT) << SQUARE_ROW_SHIFT
 }
 
 /// Matches `oracle/groups/window_system.c`: the colony screen's map and the bonus resource
@@ -30604,6 +30699,9 @@ impl AskCase {
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
+        if let Some(threat) = &self.threat {
+            bytes.extend(threat.oracle_input());
+        }
         bytes
     }
 
@@ -30684,6 +30782,9 @@ impl AskCase {
         }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
+        }
+        if let Some(threat) = &self.threat {
+            threat.set_up(&mut game);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -30784,6 +30885,9 @@ impl AskCase {
         }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.written(&game, self.letter_limit));
+        }
+        if self.threat.is_some() {
+            bytes.extend(MenaceCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -30901,6 +31005,9 @@ enum Asking {
     /// The defender of the stack of the unit given as the letters a box takes, against an
     /// attacker given as the flags, each of whose units may run a popup once.
     ChoosingDefender,
+    /// A square given as the letters a box takes looked at for threats to the nation given
+    /// as the flags, which may run a popup for each neighbour's units.
+    Menacing,
     /// The unit given as the letters a box takes trades with a village for the power given
     /// as the flags, which may run a popup for each offer.
     Trading,
@@ -31034,6 +31141,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
+        Asking::Menacing => random_menaced_square(dice),
     };
     let kind = loop {
         let kind = match asking {
@@ -31050,6 +31158,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::Defending | Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::Trading => dice.pick(&TRADE_POWERS),
+            Asking::Menacing => random_menaced_flags(dice),
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -31173,6 +31282,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingPort => Some(random_port_asking(dice)),
         _ => None,
     };
+    let threat = match asking {
+        Asking::Menacing => Some(random_menace_case(dice)),
+        _ => None,
+    };
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
@@ -31226,6 +31339,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         removal,
         ports,
         trade,
+        threat,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
@@ -32168,6 +32282,32 @@ fn best_defender_matches_the_original() {
         Asking::ChoosingDefender,
         4000,
         0x5e10,
+    );
+}
+
+/// Left out: a tribe's nation looked at for threats, whose anger `menace` reads past the
+/// tribe's record, and for the last tribes past the table.
+#[test]
+fn menaced_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "menaced",
+        |game, system, controls, report, text, flags, fonts| {
+            let square = text.chosen;
+            menaced(
+                game,
+                system,
+                controls,
+                report,
+                square & 0xff,
+                square >> SQUARE_ROW_SHIFT,
+                i16::from(flags as i8),
+                flags >> SQUARE_ROW_SHIFT,
+                fonts,
+            )
+        },
+        Asking::Menacing,
+        4000,
+        0x5e20,
     );
 }
 
