@@ -1192,11 +1192,18 @@ static DlgControl *chained_control(int which)
     return which < 0 ? 0 : &chained[which];
 }
 
+/* The object whose controls a focus given is noted by, as their distance into it, where
+ * they are not those of the chain of the focus cases. */
+static char *focus_object;
+
 __attribute__((weak)) void focus_at_or_after(void *window, void *control)
 {
     struct noted_call *note = note_call(FOCUS_AT_OR_AFTER, ((DialogWin *)window)->win);
 
-    note->numbers[0] = (DlgControl *)control - chained;
+    if (focus_object != 0)
+        note->numbers[0] = (i16)((char *)control - focus_object);
+    else
+        note->numbers[0] = (DlgControl *)control - chained;
 }
 
 static int read_focus_case(void)
@@ -8949,6 +8956,215 @@ static void run_Customize_LeftMouseClick_cases(void)
     run_drawn_cases(draw_Customize_LeftMouseClick);
 }
 
+/* SetNations_Init, SetDifficulty_Init, Customize_Init
+ * The dialog is the runner's own object, at INITIALISED_SCREEN_AT, every byte of it
+ * UNTOUCHED_BYTE before its class makes it, and its drawing port's surface
+ * GAME_WINDOW_SURFACE afterwards. The texts, the fonts,
+ * the colour drawn with and the width of a letter are those of the plain drawn case, and
+ * the powers' and the levels' texts those of their DoMessage runners; pictures are as large
+ * as the screen. Each task handled is noted with which handler (CHOICE_HANDLER_*) the
+ * dialog's left button going down, its accept button and its cancel button call, as the
+ * three numbers; after as many tasks as the system answers, the dialog is the window whose
+ * event is being handled while its accept button's action is called with the button given.
+ * case:   whether a backdrop is open (one byte); the main window's and the backdrop's
+ *         windows (32-bit each); the game's four options for the New World and the button
+ *         clicked (16-bit each); what the system answers (32-bit)
+ * answer: what the routine gives and the four options afterwards (16-bit each); the numbers
+ *         the dialog keeps between its boxes and its buttons, and after its picture's port
+ *         (16-bit each); for each button, its control's kind, id, area, handle, whether it
+ *         takes the keyboard first, its key and where the key is in its title, whether its
+ *         window is the dialog's part, where its next control is (CHOICE_CONTROL_*), and
+ *         whether it is enabled (16-bit each); where the dialog's first control is
+ *         (16-bit); how many calls were made on the system (one byte) and the calls */
+#define CHOICE_HANDLER_NONE 0
+#define CHOICE_HANDLER_OTHER -1
+#define CHOICE_CONTROL_NONE 0
+#define CHOICE_CONTROL_ACCEPT 1
+#define CHOICE_CONTROL_CANCEL 2
+#define CHOICE_CONTROL_OTHER 3
+#define CHOICE_DIALOG_BYTES (PORT_SIZEOF_GAMEWIN + CUSTOMIZE_BOXES * (int)sizeof(RECT)         \
+                             + 2 * CUSTOMIZE_CHOICES * 2 + 2 * PORT_SIZEOF_SBUTTON             \
+                             + PORT_SIZEOF_GRPORT + 3 * 2)
+
+extern int SetNations_Init(void *dialog);
+extern int SetDifficulty_Init(void *dialog);
+extern int Customize_Init(void *dialog);
+extern void SetNations_OkButtonClick(int button);
+extern void SetDifficulty_OkButtonClick(int button);
+extern void Customize_OkButtonClick(int button);
+extern void make_difficulty_window(void *window) __asm__("_ZN13SetDifficultyC1Ev");
+extern void make_nations_window(void *window) __asm__("_ZN10SetNationsC1Ev");
+extern void make_customize_window(void *window) __asm__("_ZN9CustomizeC1Ev");
+
+struct choice_button {
+    i16 kind;
+    i16 id;
+    void *win;
+    RECT rect;
+    i16 hwnd;
+    void *next;
+    signed char initial_focus;
+    signed char hotkey;
+    i16 hotkey_pos;
+    i16 enabled;
+    void (*action)(int button);
+    i16 colour;
+} __attribute__((packed));
+
+static char choice_dialog[CHOICE_DIALOG_BYTES];
+static int tasks_handled;
+static struct choice_button *choice_accept;
+static struct choice_button *choice_cancel;
+
+static i16 choice_handler_number(void *handler)
+{
+    static void *const handlers[] = {
+        (void *)SetNations_LeftMouseClick,    (void *)SetNations_OkButtonClick,
+        (void *)SetDifficulty_LeftMouseClick, (void *)SetDifficulty_OkButtonClick,
+        (void *)Customize_LeftMouseClick,     (void *)Customize_OkButtonClick,
+    };
+    int number;
+
+    if (handler == 0)
+        return CHOICE_HANDLER_NONE;
+    for (number = 0; number < (int)(sizeof handlers / sizeof handlers[0]); number++)
+        if (handlers[number] == handler)
+            return (i16)(number + 1);
+    return CHOICE_HANDLER_OTHER;
+}
+
+static i16 choice_control_number(void *control)
+{
+    if (control == 0)
+        return CHOICE_CONTROL_NONE;
+    if (control == choice_accept)
+        return CHOICE_CONTROL_ACCEPT;
+    if (control == choice_cancel)
+        return CHOICE_CONTROL_CANCEL;
+    return CHOICE_CONTROL_OTHER;
+}
+
+static i16 choice_button_given;
+
+static void click_a_choice_button_after_the_tasks_asked(struct noted_call *note)
+{
+    char *dialog_part = choice_dialog + PORT_DIALOG_BASE;
+    EventTable *table = (EventTable *)(dialog_part + PORT_SCREEN_DSIZE);
+
+    note->numbers[0] = choice_handler_number(table->on_lbutton_down);
+    note->numbers[1] = choice_handler_number((void *)choice_accept->action);
+    note->numbers[2] = choice_handler_number((void *)choice_cancel->action);
+    if (++tasks_handled == (int)given.system_answer) {
+        void *handled_before = g_current_window;
+
+        g_current_window = dialog_part;
+        choice_accept->action(choice_button_given);
+        g_current_window = handled_before;
+    }
+}
+
+static void write_choice_button(struct choice_button *button)
+{
+    write_i16(button->kind);
+    write_i16(button->id);
+    write_area(&button->rect);
+    write_i16(button->hwnd);
+    write_i16(button->initial_focus);
+    write_i16(button->hotkey);
+    write_i16(button->hotkey_pos);
+    write_i16(button->win == choice_dialog + PORT_DIALOG_BASE);
+    write_i16(choice_control_number(button->next));
+    write_i16(button->enabled);
+}
+
+/* The dialog, made by `make`, keeps `kept_numbers` numbers between its `box_count` boxes
+ * and its buttons, and `last_numbers` after its picture's port. */
+static void run_choice_dialog_cases(void (*make)(void *dialog), int (*init)(void *dialog),
+                                    int box_count, int kept_numbers, int last_numbers)
+{
+    static EventWin backdrop;
+    struct {
+        signed char has_backdrop;
+        far_ref main_window;
+        far_ref backdrop_window;
+        i16 options[CUSTOMIZE_CHOICES];
+        i16 button;
+        u32 answer;
+    } __attribute__((packed)) choice_given;
+    char *kept = choice_dialog + PORT_SIZEOF_GAMEWIN + box_count * (int)sizeof(RECT);
+    char *last = kept + kept_numbers * 2 + 2 * PORT_SIZEOF_SBUTTON + PORT_SIZEOF_GRPORT;
+    int number;
+
+    choice_accept = (struct choice_button *)(kept + kept_numbers * 2);
+    choice_cancel = (struct choice_button *)((char *)choice_accept + PORT_SIZEOF_SBUTTON);
+    store_two_letter_texts();
+    give_the_powers_their_texts();
+    give_the_levels_their_texts();
+    g_font_small.hfont = 0x71;
+    g_font_small.height = 9;
+    g_heading_font.hfont = 0x72;
+    g_heading_font.height = 9;
+    g_draw_color = 0xa3;
+    width_of_a_letter = 5;
+    copy_to_port_listener = note_copy_to_port;
+    do_task_listener = click_a_choice_button_after_the_tasks_asked;
+    init_button_listener = note_button_made;
+    focus_object = choice_dialog;
+    game_window_initialised = choice_dialog;
+    object_initialised = choice_dialog + PORT_DIALOG_BASE;
+    while (read_exactly(&choice_given, sizeof choice_given)) {
+        tasks_handled = 0;
+        __builtin_memset(choice_dialog, UNTOUCHED_BYTE, sizeof choice_dialog);
+        make(choice_dialog);
+        ((GRPort *)choice_dialog)->win = (void *)GAME_WINDOW_SURFACE;
+        fill_with_pattern(&g_main_win, sizeof g_main_win, 47);
+        ((Screen *)&g_main_win)->win = (void *)choice_given.main_window;
+        fill_with_pattern(&backdrop, sizeof backdrop, 48);
+        ((Screen *)&backdrop)->win = (void *)choice_given.backdrop_window;
+        g_backdrop_win = choice_given.has_backdrop ? &backdrop : 0;
+        for (number = 0; number < CUSTOMIZE_CHOICES; number++)
+            g_world_opt[number] = choice_given.options[number];
+        choice_button_given = choice_given.button;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = choice_given.answer;
+        picture_given.width = 640;
+        picture_given.height = 480;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        write_i16((i16)init(choice_dialog));
+        for (number = 0; number < CUSTOMIZE_CHOICES; number++)
+            write_i16((i16)g_world_opt[number]);
+        write_exactly(kept, kept_numbers * 2);
+        write_exactly(last, last_numbers * 2);
+        write_choice_button(choice_accept);
+        write_choice_button(choice_cancel);
+        write_i16(choice_control_number(
+            ((DialogWin *)(choice_dialog + PORT_DIALOG_BASE))->first_ctl));
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+    do_task_listener = 0;
+    init_button_listener = 0;
+    focus_object = 0;
+    copy_to_port_listener = 0;
+    width_of_a_letter = 0;
+    g_backdrop_win = 0;
+}
+static void run_SetNations_Init_cases(void)
+{
+    run_choice_dialog_cases(make_nations_window, SetNations_Init, EUROPEAN_NATION_COUNT, 2, 2);
+}
+static void run_SetDifficulty_Init_cases(void)
+{
+    run_choice_dialog_cases(make_difficulty_window, SetDifficulty_Init, DIFFICULTY_LEVELS, 2, 2);
+}
+static void run_Customize_Init_cases(void)
+{
+    run_choice_dialog_cases(make_customize_window, Customize_Init, CUSTOMIZE_BOXES, 2 * CUSTOMIZE_CHOICES, 3);
+}
+
 WINDOW_RUNNER(win_disable_1010_e459)
 SILENT_RUNNER(MSDoAllTasks_1010_e5bd)
 WINDOW_RUNNER(win_enable_1010_e4d4)
@@ -9004,7 +9220,6 @@ WINDOW_RUNNER(dialog_dispose_window_1050_906a)
  * serves every modal loop. */
 #define WINDOW_OBJECT_MARK 0x57494e00
 
-static int tasks_handled;
 static EventWin *window_of_the_loop;
 
 static void end_modal_after_the_tasks_asked(struct noted_call *note)
@@ -14130,6 +14345,9 @@ const struct oracle_runner window_system_runners[] = {
     { "build_window_1060_983a", run_build_window_1060_983a_cases },
     { "build_window_1060_98d7", run_build_window_1060_98d7_cases },
     { "GameWin_Init", run_GameWin_Init_cases },
+    { "SetNations_Init", run_SetNations_Init_cases },
+    { "SetDifficulty_Init", run_SetDifficulty_Init_cases },
+    { "Customize_Init", run_Customize_Init_cases },
     { "build_window_with_port", run_build_window_with_port_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
     { "init_letter_sprites", run_init_letter_sprites_cases },
