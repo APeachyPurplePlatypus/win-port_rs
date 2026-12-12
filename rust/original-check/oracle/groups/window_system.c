@@ -6811,12 +6811,10 @@ static void set_up_keyed_pictures(int count, int current, int first_left)
     }
 }
 
-static void draw_key_click(void)
+static EventWin *set_up_keyed_popup(void)
 {
     EventWin *window = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
     GRPort *port = (GRPort *)drawn_window;
-    struct oracle_picture *current;
-    far_ref modal_window;
 
     __builtin_memset(&popup, 0, sizeof popup);
     SetRect(&port->bounds, 0, 0, drawn.port_width, KEYED_WINDOW_HEIGHT);
@@ -6828,16 +6826,45 @@ static void draw_key_click(void)
     g_modal_win = (EventWin *)MODAL_WINDOW;
     set_up_keyed_pictures(drawn.numbers[2], drawn.numbers[3], drawn.numbers[5]);
     set_up_popup_regions();
+    return window;
+}
+
+static void write_keyed_answer(void)
+{
+    struct oracle_picture *current = (struct oracle_picture *)popup.cur_sprite;
+
+    drawn_result = popup.result;
+    second_drawn_result = current != 0 ? (i16)(current - keyed_pictures) : -1;
+}
+
+static void draw_key_click(void)
+{
+    EventWin *window = set_up_keyed_popup();
+    far_ref modal_window;
+
     key_click(drawn.numbers[1]);
-    current = (struct oracle_picture *)popup.cur_sprite;
     modal_window = (far_ref)g_modal_win;
     write_i16(popup.flags);
     write_i16(window->running);
     write_exactly(&modal_window, sizeof modal_window);
-    drawn_result = popup.result;
-    second_drawn_result = current != 0 ? (i16)(current - keyed_pictures) : -1;
+    write_keyed_answer();
 }
 static void run_key_click_cases(void) { run_drawn_cases(draw_key_click); }
+
+/* sprite_click
+ * The popup is set up as for key_click.
+ * numbers: as for key_click, but the second is the id of the region clicked
+ * more: as for DrawSpriteSquare
+ * answer: the popup's answer and which picture is current, -1 for none */
+extern void sprite_click(int id);
+
+static void draw_sprite_click(void)
+{
+    set_up_keyed_popup();
+    sprite_click(drawn.numbers[1]);
+    write_keyed_answer();
+}
+static void run_sprite_click_cases(void) { run_drawn_cases(draw_sprite_click); }
 
 /* radio_double_click
  * The popup's window is the window drawn on, its modal loop runs, and MODAL_WINDOW is the
@@ -6956,7 +6983,6 @@ static void run_button_click_cases(void) { run_drawn_cases(draw_button_click); }
  * A control's name is NAMED_* and its place among those made together; a routine it calls
  * is named by handler_name. The system's buttons are noted as its check boxes are. */
 extern void Popup_make_controls(Popup *popup);
-extern void sprite_click(int id);
 extern void *g_control_font;
 extern void *g_button_font;
 extern void *g_default_font_ref;
@@ -6965,9 +6991,6 @@ extern Popup *g_cur_dialog;
 extern unsigned (*init_button_listener)(RECT *area, SButton *made_for, const char *title,
                                         int shown);
 static unsigned note_button_made(RECT *area, SButton *made_for, const char *title, int shown);
-
-/* The popup's pictures call it; none of these cases clicks one. */
-__attribute__((weak)) void sprite_click(int id) { (void)id; }
 
 #define MADE_CONTROLS_OWNER 0x0e0e0001u
 #define MORE_ITEM_TEXT "x"
@@ -7304,8 +7327,13 @@ static void run_popup_close_cases(void)
  *         one, nought for none, and whether it is the current popup (16-bit each); the
  *         area of each of PICTURE_SLOTS pictures, nought past its last (16-bit edges); how
  *         many of the last drawing's calls on the system were noted (one byte) and the
- *         calls. */
+ *         calls.
+ *
+ * port_update
+ * case and answer: as for Popup_draw, but the last drawing is port_update's, with no
+ * current popup where it is the only one. */
 extern void Popup_draw(Popup *popup);
+extern void port_update(void);
 extern FontRec *g_current_font;
 
 /* Noted as GRPort_String's stand-in notes text, in the current font. */
@@ -7364,7 +7392,8 @@ static void write_popup_picture_areas(void)
     }
 }
 
-static void run_popup_draw_cases(void)
+/* Draws the popup at each drawing but the last, and at the last calls `last_drawing`. */
+static void run_drawn_popup_cases(void (*last_drawing)(void))
 {
     struct popup_script script;
     struct size_layout layout;
@@ -7406,7 +7435,10 @@ static void run_popup_draw_cases(void)
             noting_a_stretch = 1;
             first_call_noted = first_call;
             calls_passed_over = 0;
-            Popup_draw(&popup);
+            if (step == drawings - 1)
+                last_drawing();
+            else
+                Popup_draw(&popup);
             noting_a_stretch = 0;
         }
         init_button_listener = 0;
@@ -7434,6 +7466,10 @@ static void run_popup_draw_cases(void)
     picture_width_of = 0;
     picture_height_of = 0;
 }
+
+static void draw_the_popup(void) { Popup_draw(&popup); }
+static void run_popup_draw_cases(void) { run_drawn_popup_cases(draw_the_popup); }
+static void run_port_update_cases(void) { run_drawn_popup_cases(port_update); }
 
 /* Popup_DrawDude
  * The popup's window is on the case's window, and its portrait is PORTRAIT_PICTURE.
@@ -15071,6 +15107,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_make_controls", run_make_controls_cases },
     { "Popup_close", run_popup_close_cases },
     { "Popup_draw", run_popup_draw_cases },
+    { "port_update", run_port_update_cases },
     { "Popup_StringPourDraw", run_string_pour_draw_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },
@@ -15156,6 +15193,7 @@ const struct oracle_runner window_system_runners[] = {
     { "RedrawSpriteSquare", run_RedrawSpriteSquare_cases },
     { "DrawSpriteSquare", run_DrawSpriteSquare_cases },
     { "key_click", run_key_click_cases },
+    { "sprite_click", run_sprite_click_cases },
     { "radio_double_click", run_radio_double_click_cases },
     { "button_click", run_button_click_cases },
     { "Popup_DrawDude", run_Popup_DrawDude_cases },
