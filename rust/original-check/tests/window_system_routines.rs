@@ -202,7 +202,7 @@ use colonization_rules::screen_windows::{
     europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
-use colonization_rules::sprite_drag::drag_sprite;
+use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
@@ -12199,19 +12199,7 @@ fn drag_sprite_matches_the_original() {
     }
 
     assert_drawn_as_the_original("drag_sprite", &cases, |case, _, system| {
-        let [width, height, x, y, picture_left, _] = case.numbers;
-        let window = GameWindowParts {
-            port: Port {
-                width,
-                height,
-                ..case.port()
-            },
-            screen: case.screen(),
-            table: EventTable::EMPTY,
-            events: EventWindow::NOT_RUNNING,
-            dialog: DialogWindow::default(),
-            game: GameWindow::default(),
-        };
+        let [_, _, x, y, picture_left, _] = case.numbers;
         let picture = Sprite {
             bounds: Rect {
                 left: picture_left,
@@ -12220,9 +12208,73 @@ fn drag_sprite_matches_the_original() {
             ..Sprite::EMPTY
         };
         hold_the_button(system, case, DRAG_LOOKS_AT);
+        let window = game_window_sized_by(case);
         let (let_go_x, let_go_y) = drag_sprite(system, &window, &picture, x, y);
         [let_go_x, let_go_y]
     });
+}
+
+/// The window whose event is handled while a click is dragged over it.
+const CLICKED_WINDOW_OBJECT: WindowRef = WindowRef(0x0031_2000);
+
+/// The case's window, with a port as wide and as tall as its first two numbers.
+fn game_window_sized_by(case: &DrawnCase) -> GameWindowParts {
+    let [width, height, ..] = case.numbers;
+    GameWindowParts {
+        port: Port {
+            width,
+            height,
+            ..case.port()
+        },
+        screen: case.screen(),
+        table: EventTable::EMPTY,
+        events: EventWindow::NOT_RUNNING,
+        dialog: DialogWindow::default(),
+        game: GameWindow::default(),
+    }
+}
+
+/// Two windows of two sizes, each clicked at two places and dragged along paths that let
+/// go at once, stay inside and leave.
+#[test]
+fn dispatch_click_matches_the_original() {
+    const SIZES: [(i16, i16); 2] = [(640, 480), (40, 0)];
+    const CLICKS: [(i16, i16); 2] = [(12, 34), (-3, 500)];
+    let paths: [&[(i16, i16)]; 3] = [&[], &[(5, 6), (30, 0)], &[(700, 3), (-1, -1)]];
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for (width, height) in SIZES {
+            for (x, y) in CLICKS {
+                for path in paths {
+                    let numbers = [width, height, 0, 0, 0, 0];
+                    cases.push(press_case(window, numbers, &[x, y], path));
+                }
+            }
+        }
+    }
+
+    assert_drawn_as_the_original("dispatch_click", &cases, |case, game, system| {
+        game.event_window = CLICKED_WINDOW_OBJECT;
+        hold_the_button(system, case, LOOKS_AFTER_A_CLICK_AT);
+        let (x, y) = clicked_place(case);
+        dispatch_click(game, system, &game_window_sized_by(case), x, y);
+        [0, 0]
+    });
+}
+
+#[test]
+#[should_panic(expected = "dispatch_click drags a picture over no window")]
+fn a_click_dragged_over_no_window_is_refused() {
+    const BUTTON_IS_UP: u32 = 1;
+    let case = DrawnCase::PLAIN;
+    let mut system = noting_system(BUTTON_IS_UP);
+    dispatch_click(
+        &Game::blank(),
+        &mut system,
+        &game_window_sized_by(&case),
+        1,
+        2,
+    );
 }
 
 /// Each window with each box of `count` pressed and none, each followed along each path of

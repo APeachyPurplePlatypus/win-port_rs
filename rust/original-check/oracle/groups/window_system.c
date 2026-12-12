@@ -8617,6 +8617,22 @@ static void click_as_the_event_window(int is_it, void (*click)(int, int))
     g_current_window = before;
 }
 
+/* dispatch_click: the window's port is numbers[0] wide and numbers[1] tall. The click is at
+ * more[0], more[1] on the window whose event is being handled, and the button is held
+ * from more[2]. */
+extern void dispatch_click(int x, int y);
+
+static void draw_dispatch_click(void)
+{
+    GRPort *port = (GRPort *)drawn_window;
+
+    port->w = drawn.numbers[0];
+    port->h = drawn.numbers[1];
+    click_as_the_event_window(1, dispatch_click);
+    mouse_script = 0;
+}
+static void run_dispatch_click_cases(void) { run_drawn_cases(draw_dispatch_click); }
+
 /* As SetDifficulty_DrawIt's, with the box the mouse was last over before the press as
  * numbers[1]. A press is on box more[0], from one, and the button is held from more[1];
  * a click is at more[0], more[1], the dialog is the window whose event is being handled
@@ -12505,6 +12521,7 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_wrapped_text", run_draw_wrapped_text_cases },
     { "DoFancyText", run_DoFancyText_cases },
     { "drag_sprite", run_drag_sprite_cases },
+    { "dispatch_click", run_dispatch_click_cases },
     { "draw_text_resource", run_draw_text_resource_cases },
     { "PediaWin_DoBuildingsArticle", run_PediaWin_DoBuildingsArticle_cases },
     { "PediaWin_DoCargoArticle", run_PediaWin_DoCargoArticle_cases },

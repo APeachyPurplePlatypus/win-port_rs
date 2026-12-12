@@ -1,10 +1,12 @@
 //! Carrying a picture across a window under the mouse until its button is let go.
 
 use crate::drawing::{port_height_1050_8ba9, port_width_1050_8b8a, Port, Sprite};
+use crate::game::Game;
 use crate::host::{Drawing, WindowSystem};
 use crate::port_making::grport_ctor;
 use crate::screen_area::Rect;
 use crate::window_making::GameWindowParts;
+use crate::window_ref::WindowRef;
 use crate::window_system::{
     copy_rect_to_screen_1050_8bfa, get_mouse_pos_for_1050_8f2b, screen_lbutton_pressed,
 };
@@ -20,6 +22,8 @@ const BEFORE_THE_FIRST_DRAWING: Rect = Rect {
     right: 1,
     bottom: 1,
 };
+/// The icon a click drags.
+const DRAGGED_ICON: usize = 0x65;
 const NOT_OWN_WINDOW: i8 = 0;
 const REMOVE_THE_CLICK: i8 = 1;
 const DO_NOT_WAIT: i8 = 0;
@@ -75,4 +79,23 @@ pub fn drag_sprite(
     host.copy_to_port(&kept_window, &window.port, &whole_window, &whole_window);
     host.dispose_port(&mut kept_window);
     mouse
+}
+
+/// The original's `dispatch_click`: a click at `x`, `y` on the window whose event is being
+/// handled drags the dragged icon over it from there.
+///
+/// Panics while no window's event is being handled, where the original drags over a window
+/// object at nothing.
+pub fn dispatch_click(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    window: &GameWindowParts,
+    x: i16,
+    y: i16,
+) {
+    assert!(
+        game.event_window != WindowRef::NONE,
+        "dispatch_click drags a picture over no window"
+    );
+    drag_sprite(host, window, &game.icon_sprites[DRAGGED_ICON], x, y);
 }
