@@ -2,7 +2,7 @@
 //! for it from the tribe that claims it.
 
 use crate::colony::{Colony, WORKPLACES_OFFSET};
-use crate::colony_fields::set_indian;
+use crate::colony_fields::{colonist_find, set_indian};
 use crate::control_chain::Controls;
 use crate::directions::field_index;
 use crate::game::Game;
@@ -23,6 +23,7 @@ const ROUTINE: &str = "set_field";
 /// Where the colony itself is on the colony screen's map.
 const MIDDLE_OF_COLONY_MAP: i16 = 2;
 const NO_CLAIM: i8 = -1;
+const NOBODY: i8 = -1;
 const ANY_NATION: i16 = -1;
 const NO_RESOURCE: i16 = -1;
 /// The tribe's alarm at land taken from it: five, and the level of difficulty more when a
@@ -77,6 +78,24 @@ pub fn set_field(
         *land_claim_mut(game, column, row) = NO_CLAIM;
     }
     set_indian(game, column, row, true);
+}
+
+/// The original's `pick_up_colonist`: takes a colonist off the place of the colony screen's
+/// map that names it, the last such place when several do. The colonist is matched by the
+/// low byte of its number alone.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_up_colonist(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    colonist: i16,
+    fonts: PopupFonts,
+) {
+    let Some((column, row)) = colonist_find(game, colonist as i8) else {
+        return;
+    };
+    set_field(game, host, controls, report, column, row, NOBODY, fonts);
 }
 
 fn land_claim_mut(game: &mut Game, column: i16, row: i16) -> &mut i8 {

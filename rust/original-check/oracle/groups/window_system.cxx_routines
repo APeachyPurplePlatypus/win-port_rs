@@ -237,3 +237,4 @@ Popup_dtor
 popup_ask
 popup_ask_nocancel
 run_text_dialog
+raise_taxes

@@ -14727,6 +14727,8 @@ extern Font *g_popup_font_small;
     "POPNAME\0Name the colony\n@PROMPT\nName:\n\0"                                             \
     "COLONYFLAG\0The map shows a colony here.\n\0"                                             \
     "UNITFLAG\0The map shows units here.\n\0"                                                  \
+    "TAXOPTIONS\0Pay the %NUMBER0 more\nDump %STRING3 at %NUMBER1%%\n\0"                           \
+    "TEAPARTY\0%NUMBER0 %STRING0 thrown in at %STRING1 by %STRING2\n\0"                           \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -15670,19 +15672,12 @@ struct field_case {
     u32 generator_state;
 } __attribute__((packed));
 
-static int field_set(void *name, int column, void *typed, int row)
+static void set_up_the_field(struct field_case *given)
 {
-    struct field_case field;
+    struct field_case field = *given;
     int index;
     int nation;
-    i16 number;
-    u32 state;
 
-    (void)name;
-    (void)typed;
-    set_up_the_village();
-    if (!read_exactly(&field, sizeof field))
-        exit(1);
     __builtin_memcpy(g_tile_tribe, field.claims, sizeof field.claims);
     g_trial_placement = (char)field.is_trial;
     for (nation = 0; nation < 4; nation++) {
@@ -15706,11 +15701,19 @@ static int field_set(void *name, int column, void *typed, int row)
     g_nearest_dist = 0;
     set_colony(field.colony);
     set_village(0);
-    set_field(column, row, field.colonist);
+}
+
+static void write_the_field(void)
+{
+    int index;
+    int nation;
+    i16 number;
+    u32 state;
+
     write_exactly(g_cur_colony_rec->slots, WORKPLACES);
     write_exactly(village_planes[1], VILLAGE_MAP_BYTES);
     write_exactly(village_planes[2], VILLAGE_MAP_BYTES);
-    write_exactly(g_tile_tribe, sizeof field.claims);
+    write_exactly(g_tile_tribe, sizeof g_tile_tribe);
     for (index = 0; index < TRIBE_RECORDS; index++)
         write_exactly(&g_tribes[index].count, 1);
     for (nation = 0; nation < 4; nation++) {
@@ -15727,10 +15730,51 @@ static int field_set(void *name, int column, void *typed, int row)
     write_exactly(&number, 2);
     number = (i16)g_nearest_dist;
     write_exactly(&number, 2);
+}
+
+static void read_the_field(struct field_case *field)
+{
+    set_up_the_village();
+    if (!read_exactly(field, sizeof *field))
+        exit(1);
+}
+
+static int field_set(void *name, int column, void *typed, int row)
+{
+    struct field_case field;
+
+    (void)name;
+    (void)typed;
+    read_the_field(&field);
+    set_up_the_field(&field);
+    set_field(column, row, field.colonist);
+    write_the_field();
     return 0;
 }
 
 static void run_set_field_cases(void) { run_popup_ask_cases(field_set); }
+
+/* pick_up_colonist
+ * Run as set_field's runner runs it, the colonist given as the case's letters. The field's
+ * case goes on with the current colony's workplaces (one byte each), put in place of those
+ * the colony would have; the answer is set_field's. */
+static int colonist_picked_up(void *name, int colonist, void *typed, int flags)
+{
+    struct field_case field;
+
+    (void)name;
+    (void)typed;
+    (void)flags;
+    read_the_field(&field);
+    set_up_the_field(&field);
+    if (!read_exactly(g_cur_colony_rec->slots, WORKPLACES))
+        exit(1);
+    pick_up_colonist(colonist);
+    write_the_field();
+    return 0;
+}
+
+static void run_pick_up_colonist_cases(void) { run_popup_ask_cases(colonist_picked_up); }
 
 /* europe_adjust_prices
  * Run as popup_ask's runner runs its routines, the one goods moved given as the case's
@@ -15821,6 +15865,174 @@ static int prices_adjusted(void *name, int only, void *typed, int reset)
 }
 
 static void run_europe_adjust_prices_cases(void) { run_popup_ask_cases(prices_adjusted); }
+
+/* raise_taxes
+ * Run as popup_ask's runner runs its routines, the text of the announcement given as the
+ * case's text and the change of the tax as its letters. The case goes on with the tax's own
+ * case:
+ * case:   the current power (16-bit); its tax (one byte); the goods it boycotts (16-bit);
+ *         what it has traded of each goods (32-bit each); its control byte (one byte); how
+ *         many colonies the game counts (16-bit); for each colony its power and its status
+ *         (one byte each), its stock of each goods (16-bit each) and its bells (32-bit);
+ *         whether tunes, the music of events and sounds are played, whether a change of tune
+ *         was asked for, the tracks the player counts, the tune asked for, the tune playing,
+ *         the mood and the mood before, and whether the game's disc and another disc are in
+ *         the drive (16-bit each); the generator's state (32-bit). The text pool holds
+ *         SEARCH_POOL's texts: each goods' name and each power's name is the first for an
+ *         even number and the second for an odd one. Colony N is named TAX_COLONY_NAMES[N].
+ * answer: before popup_ask's answer, the power's tax (one byte) and boycotted goods (16-bit);
+ *         each colony's stock of each goods (16-bit each) and bells (32-bit); whether a
+ *         change of tune is still asked for, the notes of the game's disc and of another
+ *         disc, the tune asked for, the tune playing, the mood, the mood before and the mood
+ *         to come, how many calls were made on the players of the disc and of sounds, how
+ *         many tracks were played and the last of them (16-bit each); the generator's state
+ *         (32-bit); the line read last (TEXT_LINE_BYTES bytes). */
+#define TAX_COLONIES 4
+#define TAX_GOODS 16
+#define TEXT_LINE_BYTES 80
+
+/* The runtime library's absolute value of a long, as src/host/borland_rtl.c has it. */
+__attribute__((weak)) long LABS(long value)
+{
+    return value < 0 ? -value : value;
+}
+
+extern int g_sound_event_music;
+extern int g_sound_effects;
+extern int g_music_change;
+extern int g_pending_track;
+extern int g_cur_track;
+extern int g_prev_group;
+extern i16 disc_tracks;
+extern i16 player_calls_made;
+extern i16 tracks_played;
+extern i16 last_track_played;
+
+static const char *const tax_colony_names[TAX_COLONIES] = {
+    "Plymouth", "Jamestown", "Roanoke", "A name of twenty-three",
+};
+
+struct tax_colony {
+    unsigned char nation;
+    unsigned char status;
+    i16 stock[TAX_GOODS];
+    i32 bells;
+} __attribute__((packed));
+
+struct tax_case {
+    i16 nation;
+    signed char tax;
+    i16 boycott;
+    i32 traded[TAX_GOODS];
+    unsigned char control;
+    i16 colony_count;
+    struct tax_colony colonies[TAX_COLONIES];
+    i16 music;
+    i16 event_music;
+    i16 effects;
+    i16 change;
+    i16 tracks;
+    i16 pending;
+    i16 playing;
+    i16 mood;
+    i16 mood_before;
+    i16 game_disc;
+    i16 other_disc;
+    u32 generator_state;
+} __attribute__((packed));
+
+static void set_up_the_music(const struct tax_case *tax)
+{
+    g_sound_music = tax->music;
+    g_sound_event_music = tax->event_music;
+    g_sound_effects = tax->effects;
+    g_music_change = tax->change;
+    disc_tracks = tax->tracks;
+    g_pending_track = tax->pending;
+    g_cur_track = tax->playing;
+    g_mood = tax->mood;
+    g_next_mood = 0;
+    g_prev_group = tax->mood_before;
+    g_cd_is_game_disc = tax->game_disc;
+    g_cd_wrong_disc = tax->other_disc;
+    player_calls_made = 0;
+    tracks_played = 0;
+    last_track_played = 0;
+}
+
+static void write_the_music(void)
+{
+    write_i16(g_music_change);
+    write_i16(g_cd_is_game_disc);
+    write_i16(g_cd_wrong_disc);
+    write_i16(g_pending_track);
+    write_i16(g_cur_track);
+    write_i16(g_mood);
+    write_i16(g_prev_group);
+    write_i16(g_next_mood);
+    write_i16(player_calls_made);
+    write_i16(tracks_played);
+    write_i16(last_track_played);
+}
+
+static int taxes_changed(void *name, int change, void *typed, int flags)
+{
+    struct tax_case tax;
+    Nation *current;
+    int index;
+    int nation;
+    int colony;
+    u32 state;
+
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&tax, sizeof tax))
+        exit(1);
+    serve_the_search_pool();
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    for (nation = 0; nation < 4; nation++) {
+        g_nation_text[nation].control = 1;
+        g_nation_name_word[nation] = nation % 2;
+    }
+    g_nation_text[tax.nation].control = (signed char)tax.control;
+    g_cur_nation = tax.nation;
+    g_cur_nation_rec = &g_nations[tax.nation];
+    current = g_cur_nation_rec;
+    current->tax = tax.tax;
+    current->boycott = tax.boycott;
+    for (index = 0; index < TAX_GOODS; index++) {
+        current->trade_tons[index] = tax.traded[index];
+        g_goods_name_word[index] = index % 2;
+    }
+    __builtin_memset(g_colonies, 0, TAX_COLONIES * sizeof g_colonies[0]);
+    g_game.colony_count = tax.colony_count;
+    for (colony = 0; colony < TAX_COLONIES; colony++) {
+        __builtin_strcpy(g_colonies[colony].name, tax_colony_names[colony]);
+        g_colonies[colony].nation = tax.colonies[colony].nation;
+        g_colonies[colony].status = tax.colonies[colony].status;
+        for (index = 0; index < TAX_GOODS; index++)
+            g_colonies[colony].stock[index] = tax.colonies[colony].stock[index];
+        g_colonies[colony].bells = tax.colonies[colony].bells;
+    }
+    set_up_the_music(&tax);
+    generator_state = tax.generator_state;
+    __builtin_memset(g_text_buf, 0, TEXT_LINE_BYTES);
+    raise_taxes(name, change);
+    write_exactly(&current->tax, 1);
+    write_i16(current->boycott);
+    for (colony = 0; colony < TAX_COLONIES; colony++) {
+        for (index = 0; index < TAX_GOODS; index++)
+            write_i16(g_colonies[colony].stock[index]);
+        write_exactly(&g_colonies[colony].bells, 4);
+    }
+    write_the_music();
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    write_exactly(g_text_buf, TEXT_LINE_BYTES);
+    return 0;
+}
+
+static void run_raise_taxes_cases(void) { run_popup_ask_cases(taxes_changed); }
 
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
@@ -16964,6 +17176,8 @@ const struct oracle_runner window_system_runners[] = {
     { "piss_off", run_piss_off_cases },
     { "village_anger", run_village_anger_cases },
     { "set_field", run_set_field_cases },
+    { "pick_up_colonist", run_pick_up_colonist_cases },
+    { "raise_taxes", run_raise_taxes_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },

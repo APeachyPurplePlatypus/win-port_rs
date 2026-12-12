@@ -114,7 +114,7 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::king_room::{king_howdy, king_room};
-use colonization_rules::land_taking::set_field;
+use colonization_rules::land_taking::{pick_up_colonist, set_field};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -283,6 +283,7 @@ use colonization_rules::system_object_copies::*;
 use colonization_rules::system_objects::*;
 use colonization_rules::system_resources::{ResourceKind, ResourceRef};
 use colonization_rules::tagged_text::do_fancy_text;
+use colonization_rules::tax_raising::raise_taxes;
 use colonization_rules::terrain::{
     DEFENCE_OFFSET as TERRAIN_DEFENCE_OFFSET, MOVEMENT_OFFSET as TERRAIN_MOVEMENT_OFFSET,
     NAME_OFFSET as TERRAIN_NAME_OFFSET, TERRAIN_FACTS_RECORD_BYTES,
@@ -911,7 +912,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 90] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 92] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1037,6 +1038,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 90] = [
     (b"POPNAME", b"Name the colony\n@PROMPT\nName:\n\0"),
     (b"COLONYFLAG", b"The map shows a colony here.\n\0"),
     (b"UNITFLAG", b"The map shows units here.\n\0"),
+    (b"TAXOPTIONS", b"Pay the %NUMBER0 more\nDump %STRING3 at %NUMBER1%%\n\0"),
+    (b"TEAPARTY", b"%NUMBER0 %STRING0 thrown in at %STRING1 by %STRING2\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -28164,7 +28167,10 @@ struct AskCase {
     alarm: Option<AlarmCase>,
     village: Option<VillageCase>,
     field: Option<FieldCase>,
+    /// The current colony's workplaces, put in place of those it would have.
+    workplaces: Option<[i8; WORKPLACE_BYTES]>,
     market: Option<MarketCase>,
+    tax: Option<TaxCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -29134,6 +29140,12 @@ impl FieldCase {
     }
 }
 
+/// Colonists taken off the map: nobody, colonists on it or not, and numbers whose low byte
+/// names a colonist on it.
+const COLONISTS_PICKED_UP: [i16; 8] = [-1, 0, 3, 7, 9, 0x103, -253, 0x7f];
+/// Workers of the colony's workplaces.
+const WORKERS_GIVEN: [i8; 5] = [-1, 0, 3, 7, 0x7f];
+
 thread_local! {
     static COLONIST_PUT: Cell<i8> = const { Cell::new(0) };
 }
@@ -29259,6 +29271,200 @@ impl MarketCase {
         bytes.extend(&current.0[nation::PRICE_PRESSURE_OFFSET..][..2 * MARKET_GOODS]);
         bytes.extend(game.goods_values[nation]);
         bytes
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the colonies of a tax case, their names and
+/// the line read last.
+const TAX_COLONIES: usize = 4;
+const TAX_COLONY_NAMES: [&[u8]; TAX_COLONIES] = [
+    b"Plymouth",
+    b"Jamestown",
+    b"Roanoke",
+    b"A name of twenty-three",
+];
+const TEXT_LINE_BYTES: usize = 80;
+
+#[derive(Clone, Copy)]
+struct TaxColony {
+    nation: u8,
+    status: u8,
+    stock: [i16; MARKET_GOODS],
+    bells: i32,
+}
+
+/// The current power's tax, trade and colonies, and the music playing.
+#[derive(Clone)]
+struct TaxCase {
+    nation: i16,
+    tax: i8,
+    boycott: i16,
+    traded: [i32; MARKET_GOODS],
+    control: u8,
+    colony_count: i16,
+    colonies: [TaxColony; TAX_COLONIES],
+    /// Whether tunes, the music of events and sounds are played, whether a change of tune
+    /// was asked for, the tracks the player counts, the tune asked for, the tune playing,
+    /// the mood and the mood before, and whether the game's disc and another disc are in
+    /// the drive.
+    music: [i16; 11],
+    generator_state: u32,
+}
+
+impl TaxCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.nation.to_le_bytes().to_vec();
+        bytes.push(self.tax as u8);
+        bytes.extend(self.boycott.to_le_bytes());
+        for traded in self.traded {
+            bytes.extend(traded.to_le_bytes());
+        }
+        bytes.push(self.control);
+        bytes.extend(self.colony_count.to_le_bytes());
+        for colony in &self.colonies {
+            bytes.extend([colony.nation, colony.status]);
+            bytes.extend(numbers_bytes(&colony.stock));
+            bytes.extend(colony.bells.to_le_bytes());
+        }
+        bytes.extend(numbers_bytes(&self.music));
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        for nation_text in game.nation_texts.iter_mut() {
+            nation_text.set_control(NationControl::COMPUTER);
+        }
+        game.nation_texts[self.nation as usize].set_control(NationControl(self.control as i8));
+        game.nation_names = std::array::from_fn(|power| power as i16 % 2);
+        game.current.nation = self.nation;
+        let current = &mut game.nations[self.nation as usize];
+        current.0[nation::TAX_OFFSET] = self.tax as u8;
+        current.0[nation::BOYCOTTED_GOODS_OFFSET..][..2]
+            .copy_from_slice(&self.boycott.to_le_bytes());
+        for (goods, traded) in self.traded.iter().enumerate() {
+            current.0[nation::TRADE_AMOUNT_OFFSET + 4 * goods..][..4]
+                .copy_from_slice(&traded.to_le_bytes());
+        }
+        game.goods_name_words = std::array::from_fn(|goods| goods as i16 % 2);
+        game.header.set_colony_count(self.colony_count);
+        for ((record, given), name) in game
+            .colonies
+            .iter_mut()
+            .zip(&self.colonies)
+            .zip(TAX_COLONY_NAMES)
+        {
+            record.0[colony::NAME_OFFSET..][..name.len()].copy_from_slice(name);
+            record.0[colony::NATION_OFFSET] = given.nation;
+            record.0[colony::STATUS_OFFSET] = given.status;
+            record.0[colony::STOCK_OFFSET..][..2 * MARKET_GOODS]
+                .copy_from_slice(&numbers_bytes(&given.stock));
+            record.0[colony::BELLS_OFFSET..][..4].copy_from_slice(&given.bells.to_le_bytes());
+        }
+        let [music, event_music, effects, change, _, pending, playing, mood, mood_before, game_disc, other_disc] =
+            self.music;
+        game.background_music_on = music;
+        game.event_music_on = event_music;
+        game.sound_effects_on = effects;
+        game.music_change = change;
+        game.pending_tune = pending;
+        game.current_tune = playing;
+        game.mood = mood;
+        game.next_mood = 0;
+        game.previous_mood = mood_before;
+        game.is_game_disc_in_drive = game_disc != 0;
+        game.is_other_disc_in_drive = other_disc != 0;
+        game.random.state = self.generator_state;
+    }
+
+    fn tracks(&self) -> i16 {
+        self.music[4]
+    }
+
+    fn written(
+        game: &Game,
+        system: &NotingSystem,
+        (tracks_played, last_track): (i16, i16),
+    ) -> Vec<u8> {
+        let current = &game.nations[game.current.nation as usize];
+        let mut bytes = vec![current.0[nation::TAX_OFFSET]];
+        bytes.extend(&current.0[nation::BOYCOTTED_GOODS_OFFSET..][..2]);
+        for record in &game.colonies[..TAX_COLONIES] {
+            bytes.extend(&record.0[colony::STOCK_OFFSET..][..2 * MARKET_GOODS]);
+            bytes.extend(&record.0[colony::BELLS_OFFSET..][..4]);
+        }
+        bytes.extend(numbers_bytes(&[
+            game.music_change,
+            i16::from(game.is_game_disc_in_drive),
+            i16::from(game.is_other_disc_in_drive),
+            game.pending_tune,
+            game.current_tune,
+            game.mood,
+            game.previous_mood,
+            game.next_mood,
+            system.disc.player_calls,
+            tracks_played,
+            last_track,
+        ]));
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes.extend(&game.text_reader.line[..TEXT_LINE_BYTES]);
+        bytes
+    }
+}
+
+/// Changes of the tax: cuts and raises small and large, each side of what the rate allows.
+/// Left out: cuts within 255 of -32768, which a rate taken past 75 can bring to -32768, whose
+/// size the original gives as -32768 and the oracle as 32768.
+const TAX_CHANGES: [i16; 18] = [
+    -32000, -300, -200, -100, -30, -10, -5, -1, 0, 1, 3, 10, 30, 80, 128, 200, 300, 32767,
+];
+const TAXES_GIVEN: [i8; 10] = [0, 5, 10, 40, 70, 75, 100, -5, 127, -128];
+const BOYCOTTS_GIVEN: [i16; 5] = [0, 0, 0x0101, 0x4000, -1];
+/// Amounts traded whose hundredths fit sixteen bits, as the original cuts them, among them
+/// amounts whose weights halving or quartering takes to nought.
+const AMOUNTS_TRADED: [i32; 11] = [
+    99, 100, 150, 250, 399, 1000, 5000, -4000, -150, 3_276_799, -3_276_799,
+];
+const STOCKS_GIVEN: [i16; 8] = [0, 0, 1, 50, 100, 150, 300, -5];
+const COLONY_STATUSES: [u8; 3] = [0, 0x40, 0xff];
+const BELLS_GIVEN: [i32; 3] = [0, 7, -1];
+const TRACK_COUNTS: [i16; 4] = [0, 1, 10, 27];
+const TUNES_ASKED: [i16; 3] = [-1, 5, 0x20];
+const TUNES_PLAYING: [i16; 3] = [-1, 3, 0x20];
+
+/// Left out: powers not among the four, whose records the original reads outside its table.
+fn random_tax_case(dice: &mut Dice) -> TaxCase {
+    TaxCase {
+        nation: dice.roll(4) as i16,
+        tax: dice.pick(&TAXES_GIVEN),
+        boycott: dice.pick(&BOYCOTTS_GIVEN),
+        traded: std::array::from_fn(|_| match dice.roll(4) {
+            0 => dice.pick(&AMOUNTS_TRADED),
+            _ => 0,
+        }),
+        control: dice.pick(&[0, 0, 0, 1, 2]),
+        colony_count: dice.roll(TAX_COLONIES as u32 + 1) as i16,
+        colonies: std::array::from_fn(|_| TaxColony {
+            nation: dice.roll(5) as u8,
+            status: dice.pick(&COLONY_STATUSES),
+            stock: std::array::from_fn(|_| dice.pick(&STOCKS_GIVEN)),
+            bells: dice.pick(&BELLS_GIVEN),
+        }),
+        music: [
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.pick(&TRACK_COUNTS),
+            dice.pick(&TUNES_ASKED),
+            dice.pick(&TUNES_PLAYING),
+            dice.roll(5) as i16,
+            dice.roll(5) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+        ],
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
     }
 }
 
@@ -29401,8 +29607,14 @@ impl AskCase {
         if let Some(field) = &self.field {
             bytes.extend(field.oracle_input());
         }
+        if let Some(workplaces) = &self.workplaces {
+            bytes.extend(workplaces.map(|colonist| colonist as u8));
+        }
         if let Some(market) = &self.market {
             bytes.extend(market.oracle_input());
+        }
+        if let Some(tax) = &self.tax {
+            bytes.extend(tax.oracle_input());
         }
         bytes
     }
@@ -29459,8 +29671,16 @@ impl AskCase {
         if let Some(field) = &self.field {
             field.set_up(&mut game);
         }
+        if let Some(workplaces) = &self.workplaces {
+            let colony = &mut game.colonies[game.current.colony_record];
+            let slots = &mut colony.0[colony::WORKPLACES_OFFSET..][..WORKPLACE_BYTES];
+            slots.copy_from_slice(&workplaces.map(|colonist| colonist as u8));
+        }
         if let Some(market) = &self.market {
             market.set_up(&mut game);
+        }
+        if let Some(tax) = &self.tax {
+            tax.set_up(&mut game);
         }
         game
     }
@@ -29481,6 +29701,9 @@ impl AskCase {
     fn asked(&self, ask: AskingRoutine) -> (i16, Game, NotingSystem) {
         let mut game = self.game();
         let mut system = self.system();
+        if let Some(tax) = &self.tax {
+            system.disc.track_count = tax.tracks();
+        }
         let typed = usize::try_from(self.typed)
             .ok()
             .map(|typed| TYPED_TEXTS[typed]);
@@ -29504,6 +29727,7 @@ impl AskCase {
 
     fn ported_answer(&self, ask: AskingRoutine) -> Vec<u8> {
         let (answer, game, mut system) = self.asked(ask);
+        let tracks_played = take_tracks_played(&mut system);
         let first_call = (self.first_call as usize).min(system.calls.len());
         system.calls.drain(..first_call);
         system.calls.truncate(NOTED_CALLS);
@@ -29531,6 +29755,9 @@ impl AskCase {
         }
         if self.market.is_some() {
             bytes.extend(MarketCase::written(&game));
+        }
+        if self.tax.is_some() {
+            bytes.extend(TaxCase::written(&game, &system, tracks_played));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -29622,9 +29849,15 @@ enum Asking {
     /// (its column) and the flags (its row), which may run a popup for each square around a
     /// settlement and one more.
     SettingField,
+    /// The same, the colonist given as the letters a box takes taken off the place that
+    /// names it.
+    PickingUpColonist,
     /// The current power's prices moved, the one goods moved given as the letters a box
     /// takes and whether prices are reset as the flags, which may run a popup for each goods.
     AdjustingPrices,
+    /// The current power's tax changed by the letters a box takes, told with the case's
+    /// text, which may run a popup and one more.
+    ChangingTaxes,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -29745,7 +29978,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
         Asking::ThreateningVillage => dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
         Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
+        Asking::PickingUpColonist => dice.pick(&COLONISTS_PICKED_UP),
         Asking::AdjustingPrices => dice.pick(&GOODS_MOVED),
+        Asking::ChangingTaxes => dice.pick(&TAX_CHANGES),
     };
     let kind = loop {
         let kind = match asking {
@@ -29839,11 +30074,19 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let field = match asking {
-        Asking::SettingField => Some(random_field_case(dice)),
+        Asking::SettingField | Asking::PickingUpColonist => Some(random_field_case(dice)),
+        _ => None,
+    };
+    let workplaces = match asking {
+        Asking::PickingUpColonist => Some(std::array::from_fn(|_| dice.pick(&WORKERS_GIVEN))),
         _ => None,
     };
     let market = match asking {
         Asking::AdjustingPrices => Some(random_market_case(dice)),
+        _ => None,
+    };
+    let tax = match asking {
+        Asking::ChangingTaxes => Some(random_tax_case(dice)),
         _ => None,
     };
     AskCase {
@@ -29880,7 +30123,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         alarm,
         village,
         field,
+        workplaces,
         market,
+        tax,
     }
 }
 
@@ -30655,6 +30900,20 @@ fn set_field_matches_the_original() {
 }
 
 #[test]
+fn pick_up_colonist_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "pick_up_colonist",
+        |game, system, controls, report, text, _, fonts| {
+            pick_up_colonist(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::PickingUpColonist,
+        2000,
+        0x5c98,
+    );
+}
+
+#[test]
 fn europe_adjust_prices_matches_the_original() {
     assert_popups_asked_as_the_original(
         "europe_adjust_prices",
@@ -30665,6 +30924,28 @@ fn europe_adjust_prices_matches_the_original() {
         Asking::AdjustingPrices,
         4000,
         0x5ca0,
+    );
+}
+
+#[test]
+fn raise_taxes_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "raise_taxes",
+        |game, system, controls, report, text, _, fonts| {
+            raise_taxes(
+                game,
+                system,
+                controls,
+                report,
+                text.name,
+                text.chosen,
+                fonts,
+            );
+            0
+        },
+        Asking::ChangingTaxes,
+        4000,
+        0x5cb0,
     );
 }
 

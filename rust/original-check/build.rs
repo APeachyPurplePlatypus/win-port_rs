@@ -12,7 +12,8 @@
 //! A routine that the shared stand-ins already define, for the routines that call it, is
 //! listed in `NAME.renamed_routines` as `routine new_name`, and built under the new name. A
 //! routine whose calls to such a routine must reach the original instead is listed in
-//! `NAME.redirected_routines` as `routine called new_name`, and built calling `new_name`.
+//! `NAME.redirected_routines` as `routine called new_name`, and built calling `new_name`,
+//! whichever compiler builds it.
 //!
 //! The game's groups stand in for the drawing library's routines, so the drawing library's
 //! own groups are built into an oracle of their own.
@@ -110,23 +111,33 @@ fn build_oracle_program(
             output_directory,
         ));
     }
-    for (routine, called, new_name) in redirected_routines_listed_by(groups_directory, &group_names)
-    {
-        let original = find_original_routine(repository_root, &routine);
+    let redirected_routines = redirected_routines_listed_by(groups_directory, &group_names);
+    let cxx_routines = cxx_routines_listed_by(groups_directory, &group_names);
+    for (routine, called, new_name) in &redirected_routines {
+        if cxx_routines.contains(routine) {
+            continue;
+        }
+        let original = find_original_routine(repository_root, routine);
         println!("cargo:rerun-if-changed={}", original.display());
         sources.push(c_source_naming(
             &original,
-            (&called, &new_name),
-            &routine,
+            (called, new_name),
+            routine,
             output_directory,
         ));
     }
-    for routine in cxx_routines_listed_by(groups_directory, &group_names) {
-        let original = find_original_routine(repository_root, &routine);
+    for routine in &cxx_routines {
+        let original = find_original_routine(repository_root, routine);
         println!("cargo:rerun-if-changed={}", original.display());
+        let redirections: Vec<(&str, &str)> = redirected_routines
+            .iter()
+            .filter(|(redirected, _, _)| redirected == routine)
+            .map(|(_, called, new_name)| (called.as_str(), new_name.as_str()))
+            .collect();
         sources.push(compile_cxx_routine(
             repository_root,
             &original,
+            &redirections,
             output_directory,
         ));
     }
@@ -398,11 +409,13 @@ fn shared_compiler_options(repository_root: &Path) -> Vec<OsString> {
     options
 }
 
-/// Compiles an original routine that only a C++ compiler builds, and gives the object file
+/// Compiles an original routine that only a C++ compiler builds, each of its calls to a
+/// routine of `redirections` sent to the new name given with it, and gives the object file
 /// to link into the oracle.
 fn compile_cxx_routine(
     repository_root: &Path,
     original: &Path,
+    redirections: &[(&str, &str)],
     output_directory: &Path,
 ) -> PathBuf {
     let compiler = env::var("CXX").unwrap_or_else(|_| "c++".to_string());
@@ -414,6 +427,11 @@ fn compile_cxx_routine(
         // The oracle is linked as a C program, which has no C++ runtime to call.
         .args(["-fno-exceptions", "-fno-rtti"])
         .args(shared_compiler_options(repository_root))
+        .args(
+            redirections
+                .iter()
+                .map(|(called, new_name)| format!("-D{called}={new_name}")),
+        )
         .arg("-c")
         .arg(original)
         .arg("-o")
