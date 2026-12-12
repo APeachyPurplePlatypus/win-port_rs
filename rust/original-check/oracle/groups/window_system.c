@@ -17377,6 +17377,33 @@ STACK_RUNNER(num_cargo_vessels, count_cargo_vessels)
 STACK_RUNNER(reset_colony_units, count_colony_units)
 STACK_RUNNER(reset_europe_units, count_europe_units)
 
+/* compute_europe_parameters
+ * Run as reset_europe_units' runner runs it, the ships in port, those damaged and the two
+ * ship selections set beforehand to STACK_COUNT_BEFORE, SHIP_PICKED_BEFORE and
+ * SHIP_HIGHLIGHTED_BEFORE.
+ * answer: the ships in port times SHIPS_PLACE, plus those damaged times DAMAGED_PLACE, plus
+ *         the ship picked times PICKED_PLACE, plus the ship highlighted. With at most
+ *         SEARCHED_RECORDS units, each part fits its four bits. */
+#define SHIP_PICKED_BEFORE 5
+#define SHIP_HIGHLIGHTED_BEFORE 0xa
+#define SHIPS_PLACE 0x1000
+#define DAMAGED_PLACE 0x100
+#define PICKED_PLACE 0x10
+
+static int recount_the_dock(int number)
+{
+    (void)number;
+    g_ships_in_port = STACK_COUNT_BEFORE;
+    g_damaged_in_port = STACK_COUNT_BEFORE;
+    g_europe_selected_ship = SHIP_PICKED_BEFORE;
+    g_europe_ship_highlight = SHIP_HIGHLIGHTED_BEFORE;
+    compute_europe_parameters();
+    return g_ships_in_port * SHIPS_PLACE + g_damaged_in_port * DAMAGED_PLACE +
+           g_europe_selected_ship * PICKED_PLACE + g_europe_ship_highlight;
+}
+
+STACK_RUNNER(compute_europe_parameters, recount_the_dock)
+
 /* compute_colony_dynamic
  * Run as reset_colony_units' runner runs it, the stack's case going on with the current
  * colony's workplaces (one byte each). Every building is the greatest of its line.
@@ -18455,6 +18482,7 @@ const struct oracle_runner window_system_runners[] = {
     { "num_cargo_vessels", run_num_cargo_vessels_cases },
     { "reset_colony_units", run_reset_colony_units_cases },
     { "reset_europe_units", run_reset_europe_units_cases },
+    { "compute_europe_parameters", run_compute_europe_parameters_cases },
     { "put_down_unit", run_put_down_unit_cases },
     { "relocate_unit", run_relocate_unit_cases },
     { "make_fake_unit", run_make_fake_unit_cases },

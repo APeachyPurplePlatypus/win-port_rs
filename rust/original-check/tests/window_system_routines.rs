@@ -285,7 +285,9 @@ use colonization_rules::sheet_pictures::init_sprites;
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::square_names::{say_where, Asker};
-use colonization_rules::stack_counts::{num_cargo_vessels, reset_colony_units, reset_europe_units};
+use colonization_rules::stack_counts::{
+    compute_europe_parameters, num_cargo_vessels, reset_colony_units, reset_europe_units,
+};
 use colonization_rules::stack_defence::best_defender;
 use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_stack_by_class};
 use colonization_rules::stack_placing::{
@@ -33280,6 +33282,35 @@ fn stack_searches_match_the_original() {
     for (seed, (routine, search)) in (0x5c10..).zip(searches) {
         assert_popups_asked_as_the_original(routine, search, Asking::InStack, 400, seed);
     }
+}
+
+/// Matches `oracle/groups/window_system.c`: the ship selections before `compute_europe_parameters`.
+const SHIP_PICKED_BEFORE: i16 = 5;
+const SHIP_HIGHLIGHTED_BEFORE: i16 = 0xa;
+/// Matches `oracle/groups/window_system.c`: where each count stands in the dock's answer.
+const SHIPS_PLACE: i16 = 0x1000;
+const DAMAGED_PLACE: i16 = 0x100;
+const PICKED_PLACE: i16 = 0x10;
+
+#[test]
+fn compute_europe_parameters_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "compute_europe_parameters",
+        |game, system, controls, report, _, _, fonts| {
+            game.ships_in_port = STACK_COUNT_BEFORE;
+            game.damaged_ships_in_port = STACK_COUNT_BEFORE;
+            game.europe_selected_ship = SHIP_PICKED_BEFORE;
+            game.europe_ship_highlight = SHIP_HIGHLIGHTED_BEFORE;
+            compute_europe_parameters(game, system, controls, report, fonts);
+            game.ships_in_port * SHIPS_PLACE
+                + game.damaged_ships_in_port * DAMAGED_PLACE
+                + game.europe_selected_ship * PICKED_PLACE
+                + game.europe_ship_highlight
+        },
+        Asking::InStack,
+        400,
+        0x5c18,
+    );
 }
 
 /// What the current colony makes and uses, as `compute_colony_dynamic`'s runner writes it.
