@@ -647,3 +647,4 @@ site_get
 GameBrains_CursorUpdate
 set_cursor_pos
 on_screen
+MainWin_CheckMenuItems
