@@ -115,3 +115,7 @@ pub fn swap_word_identity_1068_9518(word: i16) -> i16 {
 /// The original's `report_error_1068_963d`: an empty routine; the errors the library
 /// reports through it go nowhere.
 pub fn report_error_1068_963d() {}
+
+/// The original's `report_error_1068_98bc`: an empty routine; the errors the library
+/// reports through it, with a place, go nowhere.
+pub fn report_error_1068_98bc() {}

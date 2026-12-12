@@ -188,10 +188,12 @@ __attribute__((weak)) unsigned long GlobalSize(unsigned found)
 
 /* Memory the system lends: a few blocks, each found by its handle, its number plus one. */
 #define BLOCK_COUNT 8
-#define BLOCK_BYTES 512
+#define BLOCK_BYTES 1024
 static unsigned char blocks[BLOCK_COUNT][BLOCK_BYTES];
 static int block_lent[BLOCK_COUNT];
 static unsigned blocks_freed;
+/* How many bytes each block was asked for; other groups report it. */
+unsigned long block_sizes_asked[BLOCK_COUNT];
 
 __attribute__((weak)) unsigned GlobalAlloc(unsigned flags, unsigned long size)
 {
@@ -203,6 +205,7 @@ __attribute__((weak)) unsigned GlobalAlloc(unsigned flags, unsigned long size)
     for (block = 0; block < BLOCK_COUNT; block++)
         if (!block_lent[block]) {
             block_lent[block] = 1;
+            block_sizes_asked[block] = size;
             __builtin_memset(blocks[block], 0, BLOCK_BYTES);
             return block + 1;
         }

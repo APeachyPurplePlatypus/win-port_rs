@@ -1,5 +1,5 @@
-/* port_pixels.c -- oracle runners for locking the drawing library's ports, and filling and
- * copying areas of them.
+/* port_pixels.c -- oracle runners for locking the drawing library's ports, filling and
+ * copying areas of them, and cutting pictures out of them.
  *
  * A case describes each port: its height and stride, how its surface lies, whether it has a
  * surface and a bitmap, whether it is locked, and its clip. The surface's pixels are the
@@ -243,6 +243,113 @@ static void run_grport_copy_to_port_cases(void)
     }
 }
 
+/* What a cut takes a picture from, and how: Sprite_ExtractSprite with a key and an area,
+ * Sprite_Extract at a place and of a size, keyed on the top left pixel, Sprite_Extract_key_rect
+ * with a key colour and an area, and Sprite_Extract_mask with a key colour, a place and a
+ * size. A place and a size travel as an area's left and top, and its right and bottom. */
+enum cut_routine { EXTRACT_SPRITE, EXTRACT, EXTRACT_KEY_RECT, EXTRACT_MASK };
+
+/* The memory a picture holds before the cut: none, a block it does not hold in place, or one
+ * it holds. */
+enum earlier_memory { NO_EARLIER_MEMORY, EARLIER_MEMORY_KEPT, EARLIER_MEMORY_HELD };
+
+#define EARLIER_MEMORY_BYTES 16
+
+/* How many bytes each block of memory the system lends was asked for, by its handle less
+ * one; resource_system.c keeps it. */
+extern unsigned long block_sizes_asked[];
+#define PACKED_BYTES_SHOWN 900
+
+struct cut_case {
+    i16 routine;
+    i16 key;
+    RECT area;
+    i16 earlier;
+};
+
+static void write_rect(const RECT *area)
+{
+    write_i16(area->left);
+    write_i16(area->top);
+    write_i16(area->right);
+    write_i16(area->bottom);
+}
+
+static int cut(Sprite *sprite, GRPort *port, const struct cut_case *described)
+{
+    const RECT *area = &described->area;
+
+    switch (described->routine) {
+    case EXTRACT_SPRITE:
+        return Sprite_ExtractSprite(sprite, port, described->key, (RECT *)area);
+    case EXTRACT:
+        Sprite_Extract(sprite, port, area->left, area->top, area->right, area->bottom);
+        return sprite->handle;
+    case EXTRACT_KEY_RECT:
+        Sprite_Extract_key_rect(sprite, port, (unsigned char)described->key, (RECT *)area);
+        return sprite->handle;
+    default:
+        Sprite_Extract_mask(sprite, port, (unsigned char)described->key, area->left, area->top,
+                            area->right, area->bottom);
+        return sprite->handle;
+    }
+}
+
+/* case: a port, which is locked before the cut where it says so; its pixels; the cut
+ * answer: whether the cut gave memory, and whether it is the memory the picture held before
+ * (16-bit each); the picture's bounds, area, hot spot and key, whether it has a handle and
+ * whether its memory is held (16-bit each); whether the port is locked (1 byte); how many bytes the
+ * memory given was asked for (16-bit) and its first PACKED_BYTES_SHOWN bytes, or noughts */
+static void run_sprite_extract_sprite_cases(void)
+{
+    static unsigned char pixels[BITMAP_BYTES];
+    static const unsigned char no_packed_bytes[PACKED_BYTES_SHOWN];
+    struct port_case described;
+    struct cut_case cut_described;
+    struct case_port made;
+    Sprite sprite;
+    int earlier_handle, handle;
+    int locked_before;
+
+    while (read_exactly(&described, sizeof described) && read_exactly(pixels, sizeof pixels)
+           && read_exactly(&cut_described, sizeof cut_described)) {
+        start_case();
+        locked_before = described.locked;
+        described.locked = 0;
+        make_port(&made, &described, FROM_BITMAP, pixels);
+        if (locked_before)
+            MSLockGraf(&made.port);
+        __builtin_memset(&sprite, 0, sizeof sprite);
+        earlier_handle = 0;
+        if (cut_described.earlier != NO_EARLIER_MEMORY) {
+            earlier_handle = MSAllocateHandle(EARLIER_MEMORY_BYTES);
+            sprite.handle = earlier_handle;
+            if (cut_described.earlier == EARLIER_MEMORY_HELD)
+                sprite.bits = MSHLock(sprite.handle);
+        }
+        handle = cut(&sprite, &made.port, &cut_described);
+        write_i16(handle != 0);
+        write_i16(handle != 0 && handle == earlier_handle);
+        write_rect(&sprite.bounds);
+        write_rect(&sprite.area);
+        write_i16(sprite.hx);
+        write_i16(sprite.hy);
+        write_i16(sprite.key);
+        write_i16(sprite.handle != 0);
+        write_i16(sprite.bits != 0);
+        write_truth(made.port.bits != 0);
+        write_i16(handle != 0 ? (int)block_sizes_asked[handle - 1] : 0);
+        if (handle != 0)
+            write_exactly(MSHLock(handle), PACKED_BYTES_SHOWN);
+        else
+            write_exactly(no_packed_bytes, PACKED_BYTES_SHOWN);
+        if (handle != 0)
+            MSDisposeHandle(handle);
+        if (earlier_handle != 0)
+            MSDisposeHandle(earlier_handle);
+    }
+}
+
 const struct oracle_runner port_pixels_runners[] = {
     { "GRPort_IsLocked", run_grport_is_locked_cases },
     { "GRPort_GetClip", run_grport_get_clip_cases },
@@ -251,5 +358,6 @@ const struct oracle_runner port_pixels_runners[] = {
     { "GRPort_FillColor", run_grport_fill_color_cases },
     { "GRPort_FillColor_all", run_grport_fill_color_all_cases },
     { "GRPort_CopyToPort", run_grport_copy_to_port_cases },
+    { "Sprite_ExtractSprite", run_sprite_extract_sprite_cases },
 };
 const unsigned port_pixels_runner_count = sizeof port_pixels_runners / sizeof port_pixels_runners[0];
