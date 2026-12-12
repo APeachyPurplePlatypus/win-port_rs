@@ -14878,11 +14878,13 @@ TEXT_DIALOG_PLAIN_RUNNER(text_dialog_plain_1048_e7f3)
  *         noted (16-bit each); what the system answers (32-bit); the width of a letter
  *         (16-bit); the popup text, highlight, third and fourth colours (one byte each);
  *         the desktop's edges; the popup's flags, the check marks and the check boxes
- *         changed when it is answered (16-bit each)
+ *         changed when it is answered (16-bit each); the system's first tick count (32-bit)
+ *         and how far each reading moves it on (16-bit)
  * answer: what the routine gives; the popup's figure, tribe and nation afterwards; whether
  *         the window popups open over takes no input and whether a popup is current
  *         (16-bit each); the first number of the messages (32-bit); the check marks, the
- *         extra button kept and whether help was offered (16-bit each); the name slots; how
+ *         extra button kept and whether help was offered (16-bit each); the tick count the
+ *         system would give next (32-bit); the name slots; how
  *         many calls were noted (one byte) and the calls, each task noted with the game's
  *         modal window. */
 #define ASKING_ROUNDS_TOLD_APART 3
@@ -14920,6 +14922,8 @@ struct ask_case {
     i16 kind;
     i16 check_marks;
     i16 flipped_checks;
+    i32 ticks;
+    i16 tick_step;
 } __attribute__((packed));
 
 static struct ask_case ask_given;
@@ -15018,6 +15022,8 @@ static void run_popup_ask_cases(int (*ask)(void *name, int number, void *typed, 
         g_check_mask = ask_given.check_marks;
         g_chosen_item = EXTRA_BUTTON_BEFORE;
         g_dialog_help_used = HELP_OFFERED_BEFORE;
+        ticks_to_report = ask_given.ticks;
+        ticks_step = ask_given.tick_step;
         __builtin_strcpy(name, start_text_names[ask_given.text]);
         if (ask_given.typed >= 0)
             __builtin_strcpy(typed, typed_texts[ask_given.typed]);
@@ -15041,6 +15047,7 @@ static void run_popup_ask_cases(int (*ask)(void *name, int number, void *typed, 
         write_i16(g_check_mask);
         write_i16(g_chosen_item);
         write_i16(g_dialog_help_used);
+        write_exactly(&ticks_to_report, sizeof(int32_t));
         write_exactly(g_name_slots, EXEC_NAME_SLOT_BYTES);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
@@ -15053,6 +15060,7 @@ static void run_popup_ask_cases(int (*ask)(void *name, int number, void *typed, 
     asked_dialog_part = 0;
     asking_a_stack_popup = 0;
     do_task_listener = 0;
+    ticks_step = 0;
     serve_named_texts(0);
     g_popup_font_small = 0;
     stop_drawing_popups();
@@ -15173,6 +15181,13 @@ DIALOG_RUNNER(text_dialog_sel_b0, text_dialog_sel_b0(name, kind))
 DIALOG_RUNNER(text_dialog_dude, text_dialog_dude(name, chosen, kind))
 DIALOG_RUNNER(text_dialog_nation, text_dialog_nation(name, chosen, kind))
 DIALOG_RUNNER(text_dialog_tribe, text_dialog_tribe(name, chosen, kind))
+/* The shared stand-ins define popm for the routines that show their messages through it, so
+ * the original is built under another name (window_system.renamed_routines). */
+extern int original_popm(void *msg, int value);
+DIALOG_RUNNER(popm, original_popm(name, kind))
+DIALOG_RUNNER(popi, popi(name, kind))
+DIALOG_RUNNER(popk, popk(name))
+DIALOG_RUNNER(ask_text_resource, ask_text_resource((char *)name))
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -16054,6 +16069,10 @@ const struct oracle_runner window_system_runners[] = {
     { "text_dialog_dude", run_text_dialog_dude_cases },
     { "text_dialog_nation", run_text_dialog_nation_cases },
     { "text_dialog_tribe", run_text_dialog_tribe_cases },
+    { "popm", run_popm_cases },
+    { "popi", run_popi_cases },
+    { "popk", run_popk_cases },
+    { "ask_text_resource", run_ask_text_resource_cases },
     { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
     { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
     { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },

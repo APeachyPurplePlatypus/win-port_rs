@@ -9,6 +9,7 @@ use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::popup::Popup;
 use crate::popup_asking::run_text_dialog;
 use crate::popup_making::PopupPlace;
+use crate::popup_running::KING_TRIBE;
 use crate::popup_text::{
     text_dialog_plain_1008_db4e, text_dialog_plain_1010_ef3c, text_dialog_plain_1018_b4bd,
     text_dialog_plain_1020_ad27, text_dialog_plain_1028_e509, text_dialog_plain_1030_ef1a,
@@ -366,4 +367,60 @@ pub fn text_dialog_tribe(
 ) -> i16 {
     game.popup_tribe = tribe;
     game_text_dialog(game, host, controls, report, name, chosen, fonts)
+}
+
+/// The original's `popm`: runs the popup the text describes once, framed with the figure
+/// given, with the first item chosen and no flags. Gives its answer.
+pub fn popm(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    name: &[u8],
+    figure: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let chosen = FIRST_ITEM_CHOSEN;
+    text_dialog_dude(game, host, controls, report, name, chosen, figure, fonts)
+}
+
+/// The original's `popi`: runs the popup the text describes once, framed for the tribe
+/// given, with the first item chosen and no flags. Gives its answer.
+pub fn popi(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    name: &[u8],
+    tribe: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let chosen = FIRST_ITEM_CHOSEN;
+    text_dialog_tribe(game, host, controls, report, name, chosen, tribe, fonts)
+}
+
+/// The original's `popk`: runs the popup the text describes once as a message from the
+/// crown, with the first item chosen and no flags. Gives its answer.
+pub fn popk(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    name: &[u8],
+    fonts: PopupFonts,
+) -> i16 {
+    popi(game, host, controls, report, name, KING_TRIBE, fonts)
+}
+
+/// The original's `ask_text_resource`: runs the popup the text describes once, as
+/// [`text_dialog_1048_e6ed`] does. Gives its answer.
+pub fn ask_text_resource(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    name: &[u8],
+    fonts: PopupFonts,
+) -> i16 {
+    text_dialog_1048_e6ed(game, host, controls, report, name, fonts)
 }
