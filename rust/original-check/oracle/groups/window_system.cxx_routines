@@ -232,3 +232,4 @@ Popup_compute_size
 Popup_make_window
 Popup_make_controls
 Popup_close
+Popup_draw

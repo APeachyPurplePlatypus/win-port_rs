@@ -7,7 +7,7 @@ use crate::game::Game;
 use crate::heap::Heap;
 use crate::host::{Drawing, WindowSystem};
 use crate::popup::{popup_done, Popup};
-use crate::popup_lists::{PICTURE_AREA, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS};
+use crate::popup_lists::{picture_area, PICTURE_ID, PICTURE_NEXT, PICTURE_PREVIOUS};
 use crate::screen_area::Rect;
 use crate::window_system::{copy_all_to_screen_1050_843b, msshow_control_1050_8459};
 
@@ -26,16 +26,6 @@ fn current_picture(popup: &Popup, routine: &str) -> usize {
     popup
         .current_picture
         .unwrap_or_else(|| panic!("{routine} is given a popup with no current picture"))
-}
-
-fn picture_area(arena: &Heap, picture: usize, reader: &str) -> Rect {
-    let edge = |index: usize| arena.number_at(picture + PICTURE_AREA + 2 * index, reader);
-    Rect {
-        left: edge(0),
-        top: edge(1),
-        right: edge(2),
-        bottom: edge(3),
-    }
 }
 
 fn moved_to_origin(area: &Rect) -> Rect {

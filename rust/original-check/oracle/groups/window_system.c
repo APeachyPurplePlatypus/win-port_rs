@@ -1202,12 +1202,17 @@ static DlgControl *chained_control(int which)
 /* Gives the object whose controls a focus given is noted by, as their distance into it,
  * where they are not those of the chain of the focus cases. */
 static char *(*focus_object)(void);
+/* Set where a focus given is noted by the control's id and kind instead. */
+static int focus_noted_by_id;
 
 __attribute__((weak)) void focus_at_or_after(void *window, void *control)
 {
     struct noted_call *note = note_call(FOCUS_AT_OR_AFTER, ((DialogWin *)window)->win);
 
-    if (focus_object != 0)
+    if (focus_noted_by_id) {
+        note->numbers[0] = ((DlgControl *)control)->id;
+        note->numbers[1] = ((DlgControl *)control)->kind;
+    } else if (focus_object != 0)
         note->numbers[0] = (i16)((char *)control - focus_object());
     else
         note->numbers[0] = (DlgControl *)control - chained;
@@ -4616,11 +4621,13 @@ static int (*picture_height_of)(int resource);
 #define PICTURE_SLOTS 3
 #define FIGURE_FRAMES 6
 #define NATION_FRAMES 4
-#define TEXT_OF_A_PICTURE "pic"
+/* The texts a picture may have, by number: none, then texts with the marks that change the
+ * colour of what follows and end the text. */
+static const char *const picture_texts[] = { 0, "pic", "{hi}lo", "ab|cd", "{x", "q}{r}s" };
 
 struct sized_picture {
     i16 icon;
-    i16 has_text;
+    i16 text;
     i16 width;
     i16 height;
 };
@@ -4683,7 +4690,7 @@ static void set_up_sized_popup(const struct size_layout *layout)
         __builtin_memset(sprite, 0, sizeof *sprite);
         sprite->bounds.right = sprite->area.right = picture->width;
         sprite->bounds.bottom = sprite->area.bottom = picture->height;
-        Popup_sprite(&popup, sprite, place, picture->has_text ? TEXT_OF_A_PICTURE : 0);
+        Popup_sprite(&popup, sprite, place, (char *)picture_texts[picture->text]);
     }
     popup.width = layout->width;
     popup.cols = layout->columns;
@@ -7281,6 +7288,149 @@ static void run_popup_close_cases(void)
         popup.win = 0;
         width_of_a_letter = 0;
     }
+    picture_width_of = 0;
+    picture_height_of = 0;
+}
+
+/* Popup_draw
+ * case:   as for Popup_make_controls, then how many times the popup is drawn, once or
+ *         twice, the second time over the window and controls of the first, and the first
+ *         call of the last drawing to be noted, then the popup's text, other and highlight
+ *         colours (16-bit each). The popup's window goes over
+ *         the main window, whose system window is MADE_CONTROLS_OWNER, and the current
+ *         font is the game's log font, which the game never loads. The memory the
+ *         system gives a set of radio buttons holds the set's buttons.
+ * answer: the popup's flags and answer, which of its pictures is current, counted from
+ *         one, nought for none, and whether it is the current popup (16-bit each); the
+ *         area of each of PICTURE_SLOTS pictures, nought past its last (16-bit edges); how
+ *         many of the last drawing's calls on the system were noted (one byte) and the
+ *         calls. */
+extern void Popup_draw(Popup *popup);
+extern FontRec *g_current_font;
+
+/* Noted as GRPort_String's stand-in notes text, in the current font. */
+__attribute__((weak)) void GRPort_String_curfont(GRPort *port, const char *text, int x, int y,
+                                                 int align)
+{
+    GRPort_String(port, (unsigned *)g_current_font, text, x, y, align);
+}
+
+static FontRec log_font_never_loaded;
+
+/* The radio buttons the system keeps in the memory it gives a set, each button's window
+ * numbered as the port's stand-in numbers it: the memory's handle times RADIO_WINDOW_STEP,
+ * plus the button's place. */
+#define RADIO_WINDOW_STEP 0x10
+#define MOST_RADIO_ITEMS 64
+
+static ListItem radio_items_in_memory[MOST_RADIO_ITEMS];
+
+static void keep_radio_items_in_memory(int handle)
+{
+    int place;
+
+    for (place = 0; place < MOST_RADIO_ITEMS; place++)
+        radio_items_in_memory[place].hwnd = (i16)(handle * RADIO_WINDOW_STEP + place);
+    memory_by_handle[handle] = radio_items_in_memory;
+}
+
+static int current_picture_number(void)
+{
+    const struct oracle_picture *picture = (const struct oracle_picture *)popup.sprites;
+    int number;
+
+    for (number = 1; picture != 0; number++, picture = picture->next)
+        if (picture == (const struct oracle_picture *)popup.cur_sprite)
+            return number;
+    return 0;
+}
+
+static void write_popup_picture_areas(void)
+{
+    const struct oracle_picture *picture = (const struct oracle_picture *)popup.sprites;
+    int place;
+
+    for (place = 0; place < PICTURE_SLOTS; place++) {
+        RECT area = { 0 };
+
+        if (picture != 0) {
+            area = picture->area;
+            picture = picture->next;
+        }
+        write_i16(area.left);
+        write_i16(area.top);
+        write_i16(area.right);
+        write_i16(area.bottom);
+    }
+}
+
+static void run_popup_draw_cases(void)
+{
+    struct popup_script script;
+    struct size_layout layout;
+    i16 more_items;
+    i16 drawings;
+    i16 first_call;
+    i16 colours[3];
+    int step;
+
+    picture_width_of = frame_picture_width;
+    picture_height_of = frame_picture_height;
+    g_current_font = &log_font_never_loaded;
+    focus_noted_by_id = 1;
+    copy_to_port_listener = note_copy_to_port;
+    while (read_popup_script(&script) && read_exactly(&layout, sizeof layout)
+           && read_exactly(&more_items, sizeof more_items)
+           && read_exactly(&drawings, sizeof drawings)
+           && read_exactly(&first_call, sizeof first_call)
+           && read_exactly(colours, sizeof colours)) {
+        for (step = 0; step < SCRIPT_STEPS; step++)
+            run_popup_step(&script.steps[step]);
+        set_up_sized_popup(&layout);
+        for (step = 0; step < more_items; step++)
+            Popup_item(&popup, MORE_ITEM_TEXT, FIRST_MORE_ITEM_ID + step);
+        popup.text_color = colours[0];
+        popup.f94 = colours[1];
+        popup.hilite_color = colours[2];
+        __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+        ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+        g_backdrop_win = 0;
+        g_popup_owner = (EventWin *)&g_main_win;
+        popup.win = 0;
+        g_cur_dialog = 0;
+        init_button_listener = note_button_made;
+        keep_radio_items_in_memory((int)(given.system_answer % MEMORY_HANDLE_COUNT));
+        for (step = 0; step < drawings; step++) {
+            __builtin_memset(noted, 0, sizeof noted);
+            calls_made = 0;
+            noting_a_stretch = 1;
+            first_call_noted = first_call;
+            calls_passed_over = 0;
+            Popup_draw(&popup);
+            noting_a_stretch = 0;
+        }
+        init_button_listener = 0;
+        memory_by_handle[given.system_answer % MEMORY_HANDLE_COUNT] = 0;
+        write_i16(popup.flags);
+        write_i16(popup.result);
+        write_i16(current_picture_number());
+        write_i16(g_cur_dialog == &popup);
+        write_popup_picture_areas();
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        g_cur_dialog = 0;
+        popup.win = 0;
+        popup.listbox = 0;
+        popup.checks = 0;
+        popup.radios = 0;
+        popup.regions = 0;
+        popup.edit_boxes = 0;
+        popup.buttons = 0;
+        width_of_a_letter = 0;
+    }
+    g_current_font = 0;
+    focus_noted_by_id = 0;
+    copy_to_port_listener = 0;
     picture_width_of = 0;
     picture_height_of = 0;
 }
@@ -14920,6 +15070,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Popup_make_window", run_make_window_cases },
     { "Popup_make_controls", run_make_controls_cases },
     { "Popup_close", run_popup_close_cases },
+    { "Popup_draw", run_popup_draw_cases },
     { "Popup_StringPourDraw", run_string_pour_draw_cases },
     { "Popup_set_title", run_popup_script_cases },
     { "Popup_button", run_popup_script_cases },

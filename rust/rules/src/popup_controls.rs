@@ -42,7 +42,7 @@ const ROUTINE: &str = "Popup_make_controls";
 /// Set in a popup's flags once its controls are made: they are made once.
 pub const CONTROLS_MADE_FLAG: i16 = 0x200;
 /// Set in a popup's flags when its items are check boxes.
-const CHECK_BOXES_FLAG: i16 = 4;
+pub const CHECK_BOXES_FLAG: i16 = 4;
 /// Set in an item's flags where it cannot be chosen, and where it is checked.
 const GREYED_ITEM_FLAG: i16 = 1;
 const CHECKED_ITEM_FLAG: i16 = 4;

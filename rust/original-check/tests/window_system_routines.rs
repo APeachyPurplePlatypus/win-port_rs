@@ -190,6 +190,7 @@ use colonization_rules::popup_closing::{popup_close, LEAVES_WINDOW_FLAG};
 use colonization_rules::popup_controls::{
     popup_make_controls, BUTTON_CLICK, CONTROLS_MADE_FLAG, RADIO_DOUBLE_CLICK, SPRITE_CLICK,
 };
+use colonization_rules::popup_drawing::popup_draw;
 use colonization_rules::popup_king::draw_kingo;
 use colonization_rules::popup_lists::{
     clear_list_bit_1, clear_list_bit_2, list_find_by_field6, popup_button, popup_check, popup_edit,
@@ -612,6 +613,8 @@ struct NotingSystem {
     /// The object whose controls a focus given is noted by, as their distance into it,
     /// where they are not those of the chain of the focus cases.
     focus_object: Option<WindowRef>,
+    /// Whether a focus given is noted by the control's id and kind instead.
+    focus_noted_by_id: bool,
 }
 
 /// The player of the disc as the music group's stand-ins have it: the tracks it counts and
@@ -1412,7 +1415,13 @@ impl WindowSystem for NotingSystem {
         noted.long_number = item_id as u32;
     }
 
-    fn focus_at_or_after(&mut self, window: WindowRef, _controls: &Controls, control: FarPointer) {
+    fn focus_at_or_after(&mut self, window: WindowRef, controls: &Controls, control: FarPointer) {
+        if self.focus_noted_by_id {
+            let focused = controls.get(control).expect("the focus goes to a control");
+            self.note(SystemCall::FocusAtOrAfter, window).numbers[..2]
+                .copy_from_slice(&[focused.id, focused.kind]);
+            return;
+        }
         let control_number = match self.focus_object {
             Some(object) => control.0.wrapping_sub(object.0) as i16,
             None => chained_control_at(control),
@@ -3476,6 +3485,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 mouse_looks: None,
                 clicked_button: 0,
                 focus_object: None,
+                focus_noted_by_id: false,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -3896,6 +3906,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     mouse_looks: None,
                     clicked_button: 0,
                     focus_object: None,
+                    focus_noted_by_id: false,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -4000,6 +4011,7 @@ fn map_win_show_map_matches_the_original() {
                             mouse_looks: None,
                             clicked_button: 0,
                             focus_object: None,
+                            focus_noted_by_id: false,
                         };
                         map_win_show_map(
                             &mut system,
@@ -4134,6 +4146,7 @@ fn show_map_region_matches_the_original() {
                                 mouse_looks: None,
                                 clicked_button: 0,
                                 focus_object: None,
+                                focus_noted_by_id: false,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -4301,6 +4314,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 mouse_looks: None,
                                 clicked_button: 0,
                                 focus_object: None,
+                                focus_noted_by_id: false,
                             };
                             ported_routine(
                                 &mut game,
@@ -4389,6 +4403,7 @@ fn the_scroll_page_routines_match_the_original() {
                         mouse_looks: None,
                         clicked_button: 0,
                         focus_object: None,
+                        focus_noted_by_id: false,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4462,6 +4477,7 @@ fn set_bar_page_matches_the_original() {
                     mouse_looks: None,
                     clicked_button: 0,
                     focus_object: None,
+                    focus_noted_by_id: false,
                 };
                 let control = Control {
                     system_window: handle,
@@ -4558,6 +4574,7 @@ fn the_closing_screens_match_the_original() {
                         mouse_looks: None,
                         clicked_button: 0,
                         focus_object: None,
+                        focus_noted_by_id: false,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4653,6 +4670,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             mouse_looks: None,
                             clicked_button: 0,
                             focus_object: None,
+                            focus_noted_by_id: false,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -4736,6 +4754,7 @@ fn win_clamp_client_size_matches_the_original() {
                         mouse_looks: None,
                         clicked_button: 0,
                         focus_object: None,
+                        focus_noted_by_id: false,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -4822,6 +4841,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     mouse_looks: None,
                     clicked_button: 0,
                     focus_object: None,
+                    focus_noted_by_id: false,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -5067,6 +5087,7 @@ fn assert_placement_handler_matches(
                                 mouse_looks: None,
                                 clicked_button: 0,
                                 focus_object: None,
+                                focus_noted_by_id: false,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -5137,6 +5158,7 @@ fn quiet_system() -> NotingSystem {
         mouse_looks: None,
         clicked_button: 0,
         focus_object: None,
+        focus_noted_by_id: false,
     }
 }
 
@@ -5795,6 +5817,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         mouse_looks: None,
         clicked_button: 0,
         focus_object: None,
+        focus_noted_by_id: false,
     }
 }
 
@@ -7407,6 +7430,7 @@ fn the_ok_clicks_match_the_original() {
                             mouse_looks: None,
                             clicked_button: 0,
                             focus_object: None,
+                            focus_noted_by_id: false,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -7482,6 +7506,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     mouse_looks: None,
                     clicked_button: 0,
                     focus_object: None,
+                    focus_noted_by_id: false,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -7782,6 +7807,7 @@ fn script_system(script: &Script) -> NotingSystem {
         mouse_looks: None,
         clicked_button: 0,
         focus_object: None,
+        focus_noted_by_id: false,
     }
 }
 
@@ -8950,6 +8976,7 @@ impl DrawnCase {
             mouse_looks: None,
             clicked_button: 0,
             focus_object: None,
+            focus_noted_by_id: false,
         }
     }
 
@@ -14492,6 +14519,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         mouse_looks: None,
         clicked_button: 0,
         focus_object: None,
+        focus_noted_by_id: false,
     };
     list_hide_items(&mut system, &list);
 }
@@ -26403,19 +26431,29 @@ fn customize_matches_the_original() {
 
 /// Matches `oracle/groups/window_system.c`.
 const SIZED_PICTURE_SLOTS: usize = 3;
-const TEXT_OF_A_PICTURE: &[u8] = b"pic";
+/// The texts a picture may have, by number: none, then texts with the marks that change the
+/// colour of what follows and end the text.
+const PICTURE_TEXTS: [Option<&[u8]>; 6] = [
+    None,
+    Some(b"pic"),
+    Some(b"{hi}lo"),
+    Some(b"ab|cd"),
+    Some(b"{x"),
+    Some(b"q}{r}s"),
+];
 
-/// A picture a sized popup is given: the game's icon it shows, whether it has a text, and
+/// A picture a sized popup is given: the game's icon it shows, the number of its text, and
 /// the icon's width and height.
 #[derive(Clone, Copy)]
 struct SizedPicture {
     icon: i16,
-    has_text: bool,
+    text: i16,
     width: i16,
     height: i16,
 }
 
 /// A case of `Popup_compute_size`, as `oracle/groups/window_system.c` reads it.
+#[derive(Clone)]
 struct ComputeSizeCase {
     script: Script,
     width: i16,
@@ -26479,16 +26517,11 @@ impl ComputeSizeCase {
         for slot in 0..SIZED_PICTURE_SLOTS {
             let picture = self.pictures.get(slot).copied().unwrap_or(SizedPicture {
                 icon: 0,
-                has_text: false,
+                text: 0,
                 width: 0,
                 height: 0,
             });
-            numbers.extend([
-                picture.icon,
-                i16::from(picture.has_text),
-                picture.width,
-                picture.height,
-            ]);
+            numbers.extend([picture.icon, picture.text, picture.width, picture.height]);
         }
         bytes.extend(numbers_bytes(&numbers));
         bytes
@@ -26534,7 +26567,7 @@ impl ComputeSizeCase {
         }
         for (place, picture) in self.pictures.iter().enumerate() {
             let sprite_at = FarPointer(ICON_SPRITES_AT.0 + picture.icon as u32 * 0x20);
-            let text = picture.has_text.then_some(TEXT_OF_A_PICTURE);
+            let text = PICTURE_TEXTS[picture.text as usize];
             popup_sprite(system, &mut popup, sprite_at, place as i16, text);
         }
         popup.width = self.width;
@@ -26679,7 +26712,7 @@ fn random_compute_size_case(dice: &mut Dice) -> ComputeSizeCase {
     let pictures = (0..dice.roll(SIZED_PICTURE_SLOTS as u32 + 1))
         .map(|_| SizedPicture {
             icon: dice.roll(0x84) as i16,
-            has_text: dice.one_in(3),
+            text: i16::from(dice.one_in(3)),
             width: dice.pick(&[0, 8, 20, 32, 40]),
             height: dice.pick(&[0, 10, 20, 32, 50]),
         })
@@ -27082,6 +27115,7 @@ fn made_controls_answer(game: &Game, controls: &Controls, popup: &Popup) -> Vec<
 /// A case of `Popup_make_controls`: a popup sized as for `Popup_compute_size`, with as many
 /// more items after its pictures as it says, then given its window over the main window and
 /// its controls.
+#[derive(Clone)]
 struct MakeControlsCase {
     sized: ComputeSizeCase,
     more_items: i16,
@@ -27102,6 +27136,13 @@ impl MakeControlsCase {
     /// The game, the system and the popup sized, and whether it was: `Popup_draw` makes
     /// controls only for a popup with something to show.
     fn sized(&self) -> (Game, NotingSystem, Popup, bool) {
+        let (game, mut system, mut popup) = self.given();
+        let is_sized = popup_compute_size(&game, &mut system, &mut popup) == SIZED;
+        (game, system, popup, is_sized)
+    }
+
+    /// The game, the system and the popup given all it holds, before it is sized.
+    fn given(&self) -> (Game, NotingSystem, Popup) {
         let sized = &self.sized;
         let mut game = sized.game();
         game.main_window.window = MADE_CONTROLS_OWNER;
@@ -27118,8 +27159,7 @@ impl MakeControlsCase {
             let id = FIRST_MORE_ITEM_ID + item;
             popup_item(&mut system, &mut popup, &font, MORE_ITEM_TEXT, id);
         }
-        let is_sized = popup_compute_size(&game, &mut system, &mut popup) == SIZED;
-        (game, system, popup, is_sized)
+        (game, system, popup)
     }
 
     fn ported_answer(&self) -> Vec<u8> {
@@ -27319,4 +27359,188 @@ fn popup_close_matches_the_original() {
     let oracle_input: Vec<u8> = cases.iter().flat_map(CloseCase::oracle_input).collect();
     let ported_results: Vec<u8> = cases.iter().flat_map(CloseCase::ported_answer).collect();
     assert_matches_original("Popup_close", &oracle_input, &ported_results);
+}
+
+/// A case of `Popup_draw`: a popup given all it holds, drawn once or twice, the second time
+/// as its window is repainted, with the last drawing's calls noted from `first_call` on.
+#[derive(Clone)]
+struct DrawPopupCase {
+    given: MakeControlsCase,
+    drawings: i16,
+    first_call: i16,
+    /// The popup's text, other and highlight colours.
+    colours: [i16; 3],
+}
+
+/// Matches `oracle/groups/window_system.c`: how many pictures a case's answer gives the
+/// area of.
+const ANSWERED_PICTURES: usize = SIZED_PICTURE_SLOTS;
+
+impl DrawPopupCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.given.oracle_input();
+        bytes.extend(self.drawings.to_le_bytes());
+        bytes.extend(self.first_call.to_le_bytes());
+        bytes.extend(numbers_bytes(&self.colours));
+        bytes
+    }
+
+    /// The popup drawn, with the last drawing's calls on the system.
+    fn drawn(&self) -> (Game, NotingSystem, Popup) {
+        let (mut game, mut system, mut popup) = self.given.given();
+        [
+            popup.text_color,
+            popup.alternate_color,
+            popup.highlight_color,
+        ] = self.colours;
+        system.focus_noted_by_id = true;
+        let mut controls = Controls::default();
+        for _ in 0..self.drawings {
+            system.calls.clear();
+            popup_draw(&mut game, &mut system, &mut controls, &mut popup);
+        }
+        (game, system, popup)
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let (game, mut system, popup) = self.drawn();
+        let first_call = (self.first_call as usize).min(system.calls.len());
+        system.calls.drain(..first_call);
+        system.calls.truncate(NOTED_CALLS);
+        let pictures = popup_pictures(&popup);
+        let current_picture_number = pictures
+            .iter()
+            .position(|&picture| Some(picture) == popup.current_picture)
+            .map_or(0, |place| place as i16 + 1);
+        let mut bytes = numbers_bytes(&[
+            popup.flags,
+            popup.result,
+            current_picture_number,
+            i16::from(game.popup_is_current),
+        ]);
+        for place in 0..ANSWERED_PICTURES {
+            let area = pictures
+                .get(place)
+                .map_or(Rect::default(), |&picture| picture_area_of(&popup, picture));
+            bytes.extend(numbers_bytes(&[
+                area.left,
+                area.top,
+                area.right,
+                area.bottom,
+            ]));
+        }
+        extend_with_calls(&mut bytes, &system);
+        bytes
+    }
+
+    /// The case once for each stretch of calls its last drawing makes.
+    fn in_stretches(self) -> Vec<DrawPopupCase> {
+        let (_, system, _) = self.drawn();
+        (0..=system.calls.len())
+            .step_by(NOTED_CALLS)
+            .map(|first_call| DrawPopupCase {
+                first_call: first_call as i16,
+                ..self.clone()
+            })
+            .collect()
+    }
+}
+
+fn popup_pictures(popup: &Popup) -> Vec<usize> {
+    let memory = popup.arena.memory.as_ref().unwrap();
+    let mut pictures = Vec::new();
+    let mut next = popup.first_picture;
+    while let Some(picture) = next {
+        pictures.push(picture);
+        next = place_held_at(memory, picture + PICTURE_NEXT);
+    }
+    pictures
+}
+
+fn picture_area_of(popup: &Popup, picture: usize) -> Rect {
+    let memory = popup.arena.memory.as_ref().unwrap();
+    let edge = |index: usize| number_at(memory, picture + PICTURE_AREA + 2 * index);
+    Rect {
+        left: edge(0),
+        top: edge(1),
+        right: edge(2),
+        bottom: edge(3),
+    }
+}
+
+/// Wide enough that a row of pictures laid across a popup fills it and starts another.
+const WIDEST_PICTURE: i16 = 400;
+
+/// Whether a popup is drawn again over the window of a drawing before: the original stops
+/// there for a popup whose items are a list (`B104`), and reads its radio buttons from the
+/// memory the system gave them, which a handle of nought does not name.
+fn may_be_drawn_twice(case: &MakeControlsCase) -> bool {
+    let script = &case.sized.script;
+    script.flags & HAS_LIST_FLAG == 0 && !script.answer.is_multiple_of(MEMORY_HANDLE_COUNT)
+}
+
+/// A popup to draw, whose controls are made by the drawing: only `Popup_make_controls` marks
+/// them made.
+fn random_draw_popup_case(dice: &mut Dice) -> DrawPopupCase {
+    let mut given = random_make_controls_case(dice);
+    given.sized.script.flags &= !CONTROLS_MADE_FLAG;
+    let are_wide = dice.one_in(3);
+    for picture in &mut given.sized.pictures {
+        picture.text = dice.roll(PICTURE_TEXTS.len() as u32) as i16;
+        if are_wide {
+            picture.width = dice.roll(WIDEST_PICTURE as u32 + 1) as i16;
+        }
+    }
+    let drawings = if may_be_drawn_twice(&given) && dice.one_in(2) {
+        2
+    } else {
+        1
+    };
+    DrawPopupCase {
+        given,
+        drawings,
+        first_call: 0,
+        colours: [0x11, 0x22, 0x33].map(|colour| colour * dice.roll(3) as i16),
+    }
+}
+
+/// Popups of items with three pictures laid across them, the second of every width up to
+/// the widest, so that a row of pictures comes out exactly as wide as its popup.
+fn rows_of_every_width(dice: &mut Dice) -> Vec<DrawPopupCase> {
+    const POPUPS: usize = 2;
+    let has_items = |case: &DrawPopupCase| {
+        let script = &case.given.sized.script;
+        script
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::AddItem(..)))
+    };
+    std::iter::repeat_with(|| random_draw_popup_case(dice))
+        .filter(|case| has_items(case) && case.given.sized.pictures.len() == SIZED_PICTURE_SLOTS)
+        .take(POPUPS)
+        .flat_map(|case| {
+            (0..=WIDEST_PICTURE).map(move |width| {
+                let mut case = case.clone();
+                case.given.sized.pictures[1].width = width;
+                case
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn popup_draw_matches_the_original() {
+    let mut dice = Dice(0xd1a3);
+    let rows = rows_of_every_width(&mut dice);
+    let cases: Vec<DrawPopupCase> = (0..1500)
+        .map(|_| random_draw_popup_case(&mut dice))
+        .chain(rows)
+        .flat_map(DrawPopupCase::in_stretches)
+        .collect();
+    let oracle_input: Vec<u8> = cases.iter().flat_map(DrawPopupCase::oracle_input).collect();
+    let ported_results: Vec<u8> = cases
+        .iter()
+        .flat_map(DrawPopupCase::ported_answer)
+        .collect();
+    assert_matches_original("Popup_draw", &oracle_input, &ported_results);
 }

@@ -161,6 +161,7 @@ pub mod popup_clearing;
 pub mod popup_clicks;
 pub mod popup_closing;
 pub mod popup_controls;
+pub mod popup_drawing;
 pub mod popup_king;
 pub mod popup_labels;
 pub mod popup_lists;

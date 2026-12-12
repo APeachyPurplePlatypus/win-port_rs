@@ -35,7 +35,7 @@ const CLOSE_COMMAND: i16 = 0;
 const OWN_BUTTON_LABELS: usize = 3;
 
 /// How tall each row of the pictures after the first is.
-const PICTURE_ROW_HEIGHT: i16 = 0x20;
+pub const PICTURE_ROW_HEIGHT: i16 = 0x20;
 /// How wide each row of the pictures after the first is before any picture is put in it.
 const PICTURE_ROW_START_WIDTH: i16 = 0x20;
 /// The largest desktop on which a popup is centred rather than placed where asked.
