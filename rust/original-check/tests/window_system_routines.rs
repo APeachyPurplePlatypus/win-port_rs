@@ -112,6 +112,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
+use colonization_rules::map_making::bloop;
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -141,7 +142,7 @@ use colonization_rules::nation::{NationControl, NATION_TEXT_RECORD_BYTES};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
-use colonization_rules::opening_pages::show_ship;
+use colonization_rules::opening_pages::{build_check, show_ship};
 use colonization_rules::opening_ship::opening_do_ship;
 use colonization_rules::opening_tick::opening_timer_proc;
 use colonization_rules::orders_menu::{
@@ -779,7 +780,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show and KingRoom in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 70] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 73] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -864,6 +865,9 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 70] = [
     (b"BUILD5", b"A plain page\n"),
     (b"BUILD6", b"Another page\n"),
     (b"BUILD7", b"For the glory of\n"),
+    (b"BUILD8", b"Page eight\n"),
+    (b"BUILD9", b"Page nine\nunread\n"),
+    (b"BUILD10", b"The last page\n"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -17615,10 +17619,10 @@ const SHIP_DIFFICULTY_WORDS: i16 = 30;
 const SHIP_HOME_PORTS: i16 = 40;
 const SHIP_COUNTRIES: i16 = 50;
 
-/// A case of show_ship, as `oracle/groups/window_system.c` reads it.
+/// The opening's player, the windows it opens over, and the game's random numbers, as the
+/// runners of show_ship and build_check in `oracle/groups/window_system.c` read them.
 #[derive(Clone, Copy)]
-struct ShipCase {
-    pages: [i16; 2],
+struct OpeningGiven {
     nation: i16,
     difficulty: u8,
     has_backdrop: bool,
@@ -17628,12 +17632,21 @@ struct ShipCase {
     first_call: i16,
 }
 
-impl ShipCase {
-    fn oracle_input(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for number in [self.pages[0], self.pages[1], self.nation] {
-            bytes.extend(number.to_le_bytes());
+impl OpeningGiven {
+    fn of_variant(variant: usize, nation: i16) -> OpeningGiven {
+        OpeningGiven {
+            nation,
+            difficulty: (variant % 5) as u8,
+            has_backdrop: variant.is_multiple_of(2),
+            main_window: cycled(&WINDOWS, variant),
+            backdrop_window: cycled(&WINDOWS, variant + 1),
+            random: (variant as u32).wrapping_mul(0x9e37_79b9),
+            first_call: 0,
         }
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.nation.to_le_bytes().to_vec();
         bytes.push(self.difficulty);
         bytes.push(u8::from(self.has_backdrop));
         for number in [self.main_window, self.backdrop_window, self.random] {
@@ -17684,10 +17697,57 @@ impl ShipCase {
         system
     }
 
+    /// What the runners answer after the routine, from the case's first noted call on.
+    fn ported_answer(&self, game: &Game, mut system: NotingSystem) -> Vec<u8> {
+        let mut answer = game.random.state.to_le_bytes().to_vec();
+        answer.extend(opening_dismissals(game).to_le_bytes());
+        let first_call = (self.first_call as usize).min(system.calls.len());
+        system.calls.drain(..first_call);
+        system.calls.truncate(NOTED_CALLS);
+        extend_with_calls(&mut answer, &system);
+        answer
+    }
+}
+
+/// Makes a case for each stretch of calls its routine makes, the first call noted being
+/// what `with_first_call` sets.
+fn in_stretches<Case: Copy>(
+    case: Case,
+    calls_made: usize,
+    with_first_call: impl Fn(&mut Case, i16),
+) -> Vec<Case> {
+    (0..=calls_made)
+        .step_by(NOTED_CALLS)
+        .map(|first_call| {
+            let mut stretch = case;
+            with_first_call(&mut stretch, first_call as i16);
+            stretch
+        })
+        .collect()
+}
+
+/// A case of show_ship, as `oracle/groups/window_system.c` reads it.
+#[derive(Clone, Copy)]
+struct ShipCase {
+    pages: [i16; 2],
+    opening: OpeningGiven,
+}
+
+impl ShipCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes: Vec<u8> = self
+            .pages
+            .iter()
+            .flat_map(|page| page.to_le_bytes())
+            .collect();
+        bytes.extend(self.opening.oracle_input());
+        bytes
+    }
+
     /// Shows the two pages and gives the game and the system afterwards.
     fn shown(&self) -> (Game, NotingSystem) {
-        let mut game = self.game();
-        let mut system = self.system();
+        let mut game = self.opening.game();
+        let mut system = self.opening.system();
         for page in self.pages {
             show_ship(&mut game, &mut system, &Controls::default(), page);
         }
@@ -17695,13 +17755,78 @@ impl ShipCase {
     }
 
     fn ported_answer(&self) -> Vec<u8> {
-        let (game, mut system) = self.shown();
-        let mut answer = game.random.state.to_le_bytes().to_vec();
-        answer.extend(opening_dismissals(&game).to_le_bytes());
-        let first_call = (self.first_call as usize).min(system.calls.len());
-        system.calls.drain(..first_call);
-        system.calls.truncate(NOTED_CALLS);
-        extend_with_calls(&mut answer, &system);
+        let (game, system) = self.shown();
+        self.opening.ported_answer(&game, system)
+    }
+}
+
+/// A case of build_check, as `oracle/groups/window_system.c` reads it.
+#[derive(Clone, Copy)]
+struct CheckCase {
+    flag: i16,
+    sent_away: bool,
+    over: bool,
+    next_page: i16,
+    last_shown: i32,
+    first_ticks: i32,
+    step: i16,
+    checks: i16,
+    opening: OpeningGiven,
+}
+
+impl CheckCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for number in [
+            self.flag,
+            i16::from(self.sent_away),
+            i16::from(self.over),
+            self.next_page,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.last_shown.to_le_bytes());
+        bytes.extend(self.first_ticks.to_le_bytes());
+        bytes.extend(self.step.to_le_bytes());
+        bytes.extend(self.checks.to_le_bytes());
+        bytes.extend(self.opening.oracle_input());
+        bytes
+    }
+
+    /// The clock at the check numbered `check`, which the system also answers with.
+    fn ticks_at(&self, check: i16) -> i32 {
+        self.first_ticks + i32::from(check) * i32::from(self.step)
+    }
+
+    /// Makes the checks and gives the answer of each, a bit each from the lowest, with the
+    /// game and the system afterwards.
+    fn checked(&self) -> (u16, Game, NotingSystem) {
+        let mut game = self.opening.game();
+        game.is_opening_dismissed = self.sent_away;
+        game.are_opening_pages_over = self.over;
+        game.next_opening_page = self.next_page;
+        game.opening_page_shown_at = self.last_shown;
+        let mut system = self.opening.system();
+        let mut answers = 0u16;
+        for check in 0..self.checks {
+            system.answer = self.ticks_at(check) as u32;
+            let answer = build_check(&mut game, &mut system, &Controls::default(), self.flag);
+            answers |= (answer as u16) << check;
+        }
+        (answers, game, system)
+    }
+
+    fn ported_answer(&self) -> Vec<u8> {
+        let (answers, game, system) = self.checked();
+        let mut answer = answers.to_le_bytes().to_vec();
+        for number in [
+            i16::from(game.are_opening_pages_over),
+            game.next_opening_page,
+        ] {
+            answer.extend(number.to_le_bytes());
+        }
+        answer.extend(game.opening_page_shown_at.to_le_bytes());
+        answer.extend(self.opening.ported_answer(&game, system));
         answer
     }
 }
@@ -17733,27 +17858,20 @@ fn opening_dismissals(game: &Game) -> i16 {
 fn show_ship_matches_the_original() {
     let mut cases = Vec::new();
     let mut variant = 0;
-    let page_pairs = (-1..=7)
+    let page_pairs = (-1..=10)
         .map(|page| [0, page])
         .chain((1..=6).map(|page| [page, page]));
     for pages in page_pairs {
         for nation in 0..4 {
             variant += 1;
-            let mut case = ShipCase {
+            let case = ShipCase {
                 pages,
-                nation,
-                difficulty: (variant % 5) as u8,
-                has_backdrop: variant % 2 == 0,
-                main_window: cycled(&WINDOWS, variant),
-                backdrop_window: cycled(&WINDOWS, variant + 1),
-                random: (variant as u32).wrapping_mul(0x9e37_79b9),
-                first_call: 0,
+                opening: OpeningGiven::of_variant(variant, nation),
             };
             let calls_made = case.shown().1.calls.len();
-            for first_call in (0..=calls_made).step_by(NOTED_CALLS) {
-                case.first_call = first_call as i16;
-                cases.push(case);
-            }
+            cases.extend(in_stretches(case, calls_made, |case, first_call| {
+                case.opening.first_call = first_call;
+            }));
         }
     }
 
@@ -17764,6 +17882,120 @@ fn show_ship_matches_the_original() {
         ported_results.extend(case.ported_answer());
     }
     assert_matches_original("show_ship", &oracle_input, &ported_results);
+}
+
+/// Matches the runner of bloop in `oracle/groups/window_system.c`.
+const SITES_BYTES: usize = 4176;
+const SITES_PATTERN_SALT: usize = 91;
+
+/// A game whose sites plane holds the pattern's bytes, on a map of `map_size`, and whose
+/// opening's pages are not due.
+fn game_with_patterned_sites(map_size: MapSize, is_opening_sent_away: bool) -> Game {
+    let mut game = Game::blank();
+    game.is_opening_dismissed = is_opening_sent_away;
+    game.map.sites = (0..SITES_BYTES)
+        .map(|position| pattern_byte(position, SITES_PATTERN_SALT))
+        .collect();
+    game.map_size = map_size;
+    game
+}
+
+fn sites_and_calls(game: &Game, system: &NotingSystem) -> Vec<u8> {
+    let mut answer = game.map.sites.clone();
+    extend_with_calls(&mut answer, system);
+    answer
+}
+
+/// Squares off the map on each side, at its first and last column and row and just inside
+/// them, and in the middle, on a map as large as the plane and a smaller one; the opening
+/// sent away by the player or not.
+#[test]
+fn bloop_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for map_size in MAP_SIZES {
+        let (width, height) = (map_size.width, map_size.height);
+        for x in [-1, 0, 1, 2, 20, width - 2, width - 1, width] {
+            for y in [-1, 0, 1, 2, 14, height - 2, height - 1, height] {
+                let is_sent_away = (x + y) % 3 == 0;
+                for number in [width, height, x, y, i16::from(is_sent_away)] {
+                    oracle_input.extend(number.to_le_bytes());
+                }
+                let mut game = game_with_patterned_sites(map_size, is_sent_away);
+                let mut system = noting_system(0);
+                bloop(&mut game, &mut system, &Controls::default(), x, y);
+                ported_results.extend(sites_and_calls(&game, &system));
+            }
+        }
+    }
+    assert_matches_original("bloop", &oracle_input, &ported_results);
+}
+
+/// Up to twelve checks in a row from the first page, with the clock moving on by more and
+/// by less than the time between pages, and standing still; a first check before any page,
+/// at the time between pages since the last and one tick short of it, and with the clock
+/// gone back past it; the tenth page next and every page past it; the pages over before
+/// the first check; the opening sent away or not, with the flag 1 and otherwise. Each case
+/// is compared a stretch of calls at a time.
+#[test]
+fn build_check_matches_the_original() {
+    let mut cases = Vec::new();
+    let mut variant = 0;
+    let starts: [(i16, i32, i32); 7] = [
+        (0, -1, 0),
+        (0, 1000, 1600),
+        (0, 1000, 1599),
+        (0, 1000, 400),
+        (9, -1, 50),
+        (10, -1, 50),
+        (12, 30, 700),
+    ];
+    for (next_page, last_shown, first_ticks) in starts {
+        for (step, checks) in [(600, 12), (650, 4), (599, 3), (0, 2), (1200, 1)] {
+            for (flag, sent_away, over) in [
+                (1, false, false),
+                (1, true, false),
+                (0, true, false),
+                (2, true, false),
+                (0, false, true),
+            ] {
+                variant += 1;
+                let case = CheckCase {
+                    flag,
+                    sent_away,
+                    over,
+                    next_page,
+                    last_shown,
+                    first_ticks,
+                    step,
+                    checks,
+                    opening: OpeningGiven::of_variant(variant, (variant % 4) as i16),
+                };
+                let calls_made = case.checked().2.calls.len();
+                cases.extend(in_stretches(case, calls_made, |case, first_call| {
+                    case.opening.first_call = first_call;
+                }));
+            }
+        }
+    }
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for case in &cases {
+        oracle_input.extend(case.oracle_input());
+        ported_results.extend(case.ported_answer());
+    }
+    assert_matches_original("build_check", &oracle_input, &ported_results);
 }
 
 #[test]

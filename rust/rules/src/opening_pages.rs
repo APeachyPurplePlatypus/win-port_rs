@@ -1,6 +1,6 @@
-//! The pages of the game's opening that say who the player is: each a picture with a line of
-//! the game's text on it, brought onto the opening's window with a wipe. The first page also
-//! makes the window.
+//! The pages of the game's opening that say who the player is, shown one after another
+//! while the map is made: each a picture with a line of the game's text on it, brought onto
+//! the opening's window with a wipe. The first page also makes the window.
 
 use crate::control_chain::Controls;
 use crate::desktop_backdrop::GAME_PALETTE_AT;
@@ -10,7 +10,7 @@ use crate::event_table::{
     set_on_lclick_1040_ab03, set_on_rclick_1040_ab3c,
 };
 use crate::game::Game;
-use crate::host::{Drawing, Resources, WindowSystem};
+use crate::host::{Drawing, Resources, TickClock, WindowSystem};
 use crate::nation::leader_name;
 use crate::port_making::grport_ctor;
 use crate::row_wipe::{do_fizzle, Wipe};
@@ -22,9 +22,11 @@ use crate::window_making::{game_win_init, EventWindowParts};
 use crate::window_marks::{OPENING_DISMISS_1040_7D80, OPENING_DISMISS_1040_7D94};
 use crate::window_object::WindowMaking;
 use crate::window_ref::{is_backdrop, WindowRef};
+use crate::window_release::win_release_1040_acac;
 use crate::window_system::{
-    copy_all_to_screen_1040_abe0, msdo_all_tasks_1040_ac99, show_window_1040_a79d,
-    win_center_1040_a778, win_show_and_focus_1040_ac70,
+    copy_all_to_screen_1040_abe0, msdo_all_tasks_1040_ac99, msget_ticks_1040_aaa0,
+    mshide_window_of_1040_a80c, show_window_1040_a79d, win_center_1040_a778,
+    win_show_and_focus_1040_ac70,
 };
 
 const ROUTINE: &str = "show_ship";
@@ -44,6 +46,10 @@ const WINDOW_LOOK: WindowMaking = WindowMaking {
 };
 
 const FIRST_PAGE: i16 = 0;
+const PAGE_COUNT: i16 = 10;
+const TICKS_BETWEEN_PAGES: i32 = 600;
+/// What the caller of [`build_check`] gives where the player may send the pages away.
+const DISMISSAL_ENDS_THE_PAGES: i16 = 1;
 const FIRST_PAGE_PICTURE: i16 = 0x4b0;
 const PICTURE_FIRST_COLOR: i16 = 10;
 const PICTURE_COLOR_COUNT: i16 = 0xea;
@@ -77,6 +83,63 @@ const PAGE_OF_THE_LEADER: i16 = 1;
 const PAGE_OF_THE_HOME_PORT: i16 = 2;
 const PAGE_OF_THE_RULER: i16 = 3;
 const PAGE_OF_THE_COUNTRY: i16 = 6;
+
+/// What the opening's pages need of the system: its windows, drawing, the game's
+/// resources and its clock.
+pub trait OpeningHost: WindowSystem + Drawing + Resources + TickClock {}
+
+impl<Host: WindowSystem + Drawing + Resources + TickClock> OpeningHost for Host {}
+
+/// The original's `build_check`: once 600 ticks have passed since the last page of the
+/// opening was shown, shows the next, or, after the tenth, notes that the pages are over.
+/// Once they are over, or the player has sent the opening away where `flag` is 1, the
+/// opening's window is hidden and let go of. Gives 1 once the pages are over, and 0 before.
+pub fn build_check(
+    game: &mut Game,
+    host: &mut impl OpeningHost,
+    controls: &Controls,
+    flag: i16,
+) -> i16 {
+    let now = msget_ticks_1040_aaa0(host);
+    if is_a_page_due(game, now) {
+        turn_the_page(game, host, controls, now);
+    }
+    msdo_all_tasks_1040_ac99(host);
+    let is_sent_away = game.is_opening_dismissed && flag == DISMISSAL_ENDS_THE_PAGES;
+    if is_sent_away || game.are_opening_pages_over {
+        game.are_opening_pages_over = true;
+        close_the_opening_window(game, host);
+    }
+    i16::from(game.are_opening_pages_over)
+}
+
+fn is_a_page_due(game: &Game, now: i32) -> bool {
+    let last_shown = game.opening_page_shown_at;
+    last_shown < 0 || now.wrapping_sub(last_shown) >= TICKS_BETWEEN_PAGES
+}
+
+fn turn_the_page(
+    game: &mut Game,
+    host: &mut (impl WindowSystem + Drawing + Resources),
+    controls: &Controls,
+    now: i32,
+) {
+    let page = game.next_opening_page;
+    if page >= PAGE_COUNT {
+        game.are_opening_pages_over = true;
+    } else {
+        show_ship(game, host, controls, page);
+        game.next_opening_page = page.wrapping_add(1);
+    }
+    game.opening_page_shown_at = now;
+}
+
+fn close_the_opening_window(game: &mut Game, host: &mut (impl WindowSystem + Drawing)) {
+    let window = &mut game.opening_window;
+    mshide_window_of_1040_a80c(host, &window.screen);
+    msdo_all_tasks_1040_ac99(host);
+    win_release_1040_acac(host, &mut window.port, &mut window.screen);
+}
 
 /// The original's `show_ship`: brings the opening's page `page` onto the opening's window
 /// with a wipe: its picture, numbered from 0x4b0, with a line from the text `BUILD<page+1>`.

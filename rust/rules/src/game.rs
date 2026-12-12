@@ -535,6 +535,12 @@ pub struct Game {
     /// The window the opening's pages are shown in, an object of the program's data that
     /// lasts as long as the program.
     pub opening_window: GameWindowParts,
+    /// The page of the opening shown next while the map is made.
+    pub next_opening_page: i16,
+    /// When the last page of the opening was shown, in ticks; below nought for never.
+    pub opening_page_shown_at: i32,
+    /// Raised once the opening's pages are over.
+    pub are_opening_pages_over: bool,
     pub is_viewer_dismissed: bool,
     pub is_work_buffer_dismissed: bool,
     pub is_bordered_window_dismissed: bool,
@@ -807,6 +813,9 @@ impl Game {
             is_quitting: false,
             is_opening_dismissed: false,
             opening_window: opening_window_made(),
+            next_opening_page: 0,
+            opening_page_shown_at: 0,
+            are_opening_pages_over: false,
             is_viewer_dismissed: false,
             is_work_buffer_dismissed: false,
             is_bordered_window_dismissed: false,
