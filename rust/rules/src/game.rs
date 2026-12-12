@@ -686,6 +686,9 @@ pub struct Game {
     pub europe_land_units: i16,
     /// Which of the current power's units in Europe that are not ships is picked.
     pub europe_land_picked: i16,
+    /// What the mouse is dragging on the Europe screen, by the original's numbers; nought for
+    /// nothing.
+    pub europe_drag_mode: i16,
     /// The space after each portrait in the colony screen's row of people; it can be below
     /// nought.
     pub portrait_gap: i8,
@@ -952,6 +955,7 @@ impl Game {
             colony_square_picked: 0,
             europe_land_units: 0,
             europe_land_picked: 0,
+            europe_drag_mode: 0,
             portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,

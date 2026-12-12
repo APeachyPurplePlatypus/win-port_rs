@@ -71,7 +71,7 @@ use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_P
 use colonization_rules::dialog_buttons::{CdControlWindow, ChoiceDialog};
 use colonization_rules::diplomacy::{get_treaty, set_treaty};
 use colonization_rules::directions::StepTables;
-use colonization_rules::dock_units::europe_win_draw_land_unit;
+use colonization_rules::dock_units::{europe_win_draw_land_unit, europe_win_draw_units};
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
 use colonization_rules::drawn_icons::*;
@@ -21957,6 +21957,131 @@ fn europe_win_draw_land_unit_matches_the_original() {
         })
         .collect();
     assert_drawn_with_more_as_the_original("EuropeWin_DrawLandUnit", &cases, draw_land_unit_case);
+}
+
+/// The docks drawn by `EuropeWin_DrawUnits`, as in its runner: units 0 and 1 set up as for
+/// `PieceDraw`; then the power whose Europe the screen shows, the units there are, the
+/// column | row<<8 of unit 0 and of unit 1, the unit picked on the docks, what is being
+/// dragged and whether the docks are shown at once.
+struct DockUnitsCase {
+    drawn: DrawnCase,
+    docks: [i16; 7],
+}
+
+impl DrawnCaseWithMore for DockUnitsCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        self.docks
+            .iter()
+            .flat_map(|number| number.to_le_bytes())
+            .collect()
+    }
+}
+
+/// The column, and row, of a power's units in Europe.
+const EUROPE_SQUARE_OF_FIRST_POWER: i16 = 236;
+
+fn europe_square_of(nation: i16) -> i16 {
+    let square = EUROPE_SQUARE_OF_FIRST_POWER + nation;
+    byte_pair(square, square)
+}
+
+/// Units in the shown power's Europe, in another's, half in it and on the map; ships and
+/// others, stacked either way; each of them picked, or neither; dragged or not; shown at once
+/// or not.
+fn dock_units_cases() -> Vec<DockUnitsCase> {
+    let mut dice = Dice(0x5e80);
+    piece_cases()
+        .into_iter()
+        .step_by(3)
+        .map(|drawn| {
+            let nation = dice.roll(4) as i16;
+            let place = |dice: &mut Dice| {
+                dice.pick(&[
+                    europe_square_of(nation),
+                    europe_square_of(nation),
+                    europe_square_of((nation + 1) % 4),
+                    byte_pair(EUROPE_SQUARE_OF_FIRST_POWER + nation, 5),
+                    byte_pair(5, 7),
+                ])
+            };
+            let docks = [
+                nation,
+                dice.pick(&[2, 2, 1, 0]),
+                place(&mut dice),
+                place(&mut dice),
+                dice.pick(&[0, 1, 2, -1]),
+                dice.pick(&[0, 4, 1]),
+                dice.pick(&[0, 1, -0x100]),
+            ];
+            DockUnitsCase { drawn, docks }
+        })
+        .collect()
+}
+
+fn draw_dock_units_case(
+    case: &DockUnitsCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let drawn = &case.drawn;
+    put_piece_case_into(game, system, drawn);
+    let [nation, unit_count, first_place, second_place, picked, drag_mode, shown_at_once] =
+        case.docks;
+    game.header.set_unit_count(unit_count);
+    for (unit, place) in game
+        .units
+        .records
+        .iter_mut()
+        .zip([first_place, second_place])
+    {
+        unit.set_position(low_byte(place) as u8, high_byte(place) as u8);
+    }
+    game.europe_land_picked = picked;
+    game.europe_drag_mode = drag_mode;
+
+    let port = drawn.port();
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let window = EuropeWindow { nation };
+    let view = EuropeView {
+        port: &port,
+        frame: &frame.rect,
+        window: &window,
+    };
+    let europe_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    let report = report_window_showing(-1);
+    let mut controls = Controls::default();
+    europe_win_draw_units(
+        game,
+        system,
+        &mut controls,
+        &report,
+        &view,
+        &europe_screen,
+        &drawn.screen(),
+        shown_at_once != 0,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, Vec::new())
+}
+
+/// The brighter outline of a unit dragged is not seen here: `EuropeWin_DrawLandUnit` only
+/// asks whether the outline is below nought.
+#[test]
+fn europe_win_draw_units_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "EuropeWin_DrawUnits",
+        &dock_units_cases(),
+        draw_dock_units_case,
+    );
 }
 
 /// A unit of a row of ships: the drawn case sets the unit up as for `PieceDraw`, and the

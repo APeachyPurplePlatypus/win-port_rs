@@ -9660,6 +9660,44 @@ static void draw_EuropeWin_DrawLandUnit(void)
 }
 static void run_EuropeWin_DrawLandUnit_cases(void) { run_drawn_cases(draw_EuropeWin_DrawLandUnit); }
 
+/* EuropeWin_DrawUnits
+ * The units are set up as for PieceDraw, unit 0 and unit 1, and the window's client area is
+ * the case's inside. Then come: the power whose Europe the screen shows; the units there are;
+ * the column | row<<8 of unit 0 and of unit 1; the unit picked on the docks; what is being
+ * dragged; and whether the docks are shown at once. */
+struct dock_units_case {
+    i16 nation;
+    i16 unit_count;
+    i16 first_place;
+    i16 second_place;
+    i16 picked;
+    i16 drag_mode;
+    i16 shown_at_once;
+};
+
+static void draw_EuropeWin_DrawUnits(void)
+{
+    struct dock_units_case docks;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+
+    read_exactly(&docks, sizeof docks);
+    EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_piece_case();
+    *shown_nation = docks.nation;
+    g_game.unit_count = docks.unit_count;
+    g_units[0].x = (unsigned char)low_byte(docks.first_place);
+    g_units[0].y = (unsigned char)high_byte(docks.first_place);
+    g_units[1].x = (unsigned char)low_byte(docks.second_place);
+    g_units[1].y = (unsigned char)high_byte(docks.second_place);
+    g_land_unit_index = docks.picked;
+    g_drag_mode = docks.drag_mode;
+    EuropeWin_DrawUnits((void *)drawn_window, docks.shown_at_once);
+}
+static void run_EuropeWin_DrawUnits_cases(void) { run_drawn_cases(draw_EuropeWin_DrawUnits); }
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -18269,6 +18307,7 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_colonies_view", run_draw_colonies_view_cases },
     { "EuropeWin_DrawTransitUnit", run_EuropeWin_DrawTransitUnit_cases },
     { "EuropeWin_DrawLandUnit", run_EuropeWin_DrawLandUnit_cases },
+    { "EuropeWin_DrawUnits", run_EuropeWin_DrawUnits_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
