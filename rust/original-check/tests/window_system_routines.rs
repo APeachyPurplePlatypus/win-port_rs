@@ -39,6 +39,7 @@ use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
+use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::colony_site_scores::map_analysis;
 use colonization_rules::combat_strength::CombatSides;
@@ -28179,6 +28180,8 @@ struct AskCase {
     tax: Option<TaxCase>,
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
+    /// Whether the colony's production is written after the stack's counts.
+    is_production_written: bool,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -29153,6 +29156,10 @@ impl FieldCase {
 const COLONISTS_PICKED_UP: [i16; 8] = [-1, 0, 3, 7, 9, 0x103, -253, 0x7f];
 /// Workers of the colony's workplaces.
 const WORKERS_GIVEN: [i8; 5] = [-1, 0, 3, 7, 0x7f];
+/// The stack case's colony has nobody in it, so nobody works its fields.
+const NOBODY_WORKING: i8 = -1;
+/// Matches `oracle/groups/window_system.c`: every building is the greatest of its line.
+const NO_GREATER_BUILDING: u8 = 0xff;
 
 thread_local! {
     static COLONIST_PUT: Cell<i8> = const { Cell::new(0) };
@@ -29994,6 +30001,11 @@ impl AskCase {
         if let Some(defence) = &self.defence {
             defence.set_up(&mut game);
         }
+        if self.is_production_written {
+            for building in &mut game.buildings {
+                building.0[GREATER_BUILDING_OFFSET] = NO_GREATER_BUILDING;
+            }
+        }
         game
     }
 
@@ -30047,6 +30059,9 @@ impl AskCase {
             Some(_) => StackSearch::counts_written(&game),
             None => Vec::new(),
         };
+        if self.is_production_written {
+            bytes.extend(production_written(&game));
+        }
         if let (Some(_), Some(square)) = (&self.put_down, &self.square) {
             bytes.extend(PutDown::written(&game, square));
         }
@@ -30179,6 +30194,9 @@ enum Asking {
     /// A trade route picked, the route chosen to begin with given as the letters a box
     /// takes and the kind of route as the flags, which may run a popup once.
     PickingRoute,
+    /// The current colony's square recounted, as for `InStack`, and its production worked
+    /// out.
+    RefreshingColony,
     /// A defender given as the letters a box takes attacked by a unit given as the flags,
     /// which may run a popup once.
     Defending,
@@ -30292,7 +30310,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ForNumber => dice.pick(&NUMBERS_ASKED),
         Asking::Once | Asking::OnceFramed => dice.pick(&CHOSEN_ITEMS),
         Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
-        Asking::InStack => dice.pick(&STACK_NUMBERS),
+        Asking::InStack | Asking::RefreshingColony => dice.pick(&STACK_NUMBERS),
         Asking::PuttingDown => dice.pick(&PUT_DOWN_UNITS),
         Asking::MakingUnit => dice.pick(&PICTURES_OR_KINDS_MADE),
         Asking::MovingStack => dice.pick(&UNITS_MOVED),
@@ -30352,7 +30370,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             None,
             None,
         ),
-        Asking::InStack => {
+        Asking::InStack | Asking::RefreshingColony => {
             let is_on_the_colony_square = dice.roll(2) == 0;
             let (square, stack, _) = random_stack_search(dice, is_on_the_colony_square);
             (Some(square), Some(stack), None)
@@ -30407,6 +30425,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let workplaces = match asking {
         Asking::PickingUpColonist => Some(std::array::from_fn(|_| dice.pick(&WORKERS_GIVEN))),
+        Asking::RefreshingColony => Some([NOBODY_WORKING; WORKPLACE_BYTES]),
         _ => None,
     };
     let market = match asking {
@@ -30464,6 +30483,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         tax,
         routes,
         defence,
+        is_production_written: asking == Asking::RefreshingColony,
     }
 }
 
@@ -31052,6 +31072,46 @@ fn stack_searches_match_the_original() {
     for (seed, (routine, search)) in (0x5c10..).zip(searches) {
         assert_popups_asked_as_the_original(routine, search, Asking::InStack, 400, seed);
     }
+}
+
+/// What the current colony makes and uses, as `compute_colony_dynamic`'s runner writes it.
+fn production_written(game: &Game) -> Vec<u8> {
+    let cash_flow = &game.cash_flow;
+    let mut bytes = Vec::new();
+    for tally in [
+        &cash_flow.production,
+        &cash_flow.consumption,
+        &cash_flow.deficit,
+        &cash_flow.shortfall,
+    ] {
+        bytes.extend(numbers_bytes(tally));
+    }
+    bytes.extend([
+        game.center_food,
+        game.center_goods as u8,
+        game.center_amount as u8,
+        game.fish_food,
+        game.depletion_rolls,
+        game.bells_extra,
+    ]);
+    bytes
+}
+
+/// Nobody works the colony's fields, so the order of the recount and the yield is not seen:
+/// the yield looks at the units on the square only for the people working its fields, and
+/// those would need jobs that fit the fields they work.
+#[test]
+fn compute_colony_dynamic_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "compute_colony_dynamic",
+        |game, system, controls, report, _, _, fonts| {
+            compute_colony_dynamic(game, system, controls, report, fonts);
+            0
+        },
+        Asking::RefreshingColony,
+        1000,
+        0x5ce0,
+    );
 }
 
 /// Matches `oracle/groups/window_system.c`: the square the case's flags put a unit on.

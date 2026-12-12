@@ -618,3 +618,4 @@ min_long_1048_ddb5
 min_char_ptr_1048_efbd
 max_ptr_1048_efef
 get_defense
+compute_colony_dynamic
