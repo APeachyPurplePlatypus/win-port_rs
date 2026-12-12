@@ -16703,6 +16703,81 @@ static int route_picked(void *name, int route, void *typed, int kind)
 
 static void run_route_get_cases(void) { run_popup_ask_cases(route_picked); }
 
+/* choose_cargo
+ * Run as popup_ask's runner runs its routines, the text asked with given as the case's
+ * text. Goods G is named by the search pool's text G % CARGO_NAME_TEXTS, the last of them
+ * the empty text at the pool's count.
+ * answer: popup_ask's answer alone. */
+#define CARGO_GOODS 16
+#define CARGO_NAME_TEXTS 3
+
+static int cargo_chosen(void *name, int number, void *typed, int kind)
+{
+    int goods;
+
+    (void)number;
+    (void)typed;
+    (void)kind;
+    serve_the_search_pool();
+    for (goods = 0; goods < CARGO_GOODS; goods++)
+        g_goods_name_word[goods] = (i16)(goods % CARGO_NAME_TEXTS);
+    return choose_cargo(name);
+}
+
+static void run_choose_cargo_cases(void) { run_popup_ask_cases(cargo_chosen); }
+
+/* dest_get
+ * Run as popup_ask's runner runs its routines, the stop chosen to begin with given as the
+ * case's letters. The first route is current and the one after it is all zeros; colony C
+ * is named STOP_COLONY_NAMES[C], and each European power's home port is the search pool's
+ * text N % 2.
+ * case:   whether the route goes by sea and its count of stops (one byte each), the colony
+ *         of each of ROUTE_STOPS stops and the nation on turn (16-bit each)
+ * answer: popup_ask's answer alone. */
+#define ROUTE_STOPS 4
+#define STOP_COLONIES 4
+#define STOP_ROUTES 2
+
+static const char *const stop_colony_names[STOP_COLONIES] = {
+    "Jamestown", "", "Plymouth", "Twenty-three letters...",
+};
+
+struct stops_case {
+    unsigned char by_sea;
+    unsigned char count;
+    i16 colonies[ROUTE_STOPS];
+    i16 turn_nation;
+} __attribute__((packed));
+
+static int stop_picked(void *name, int stop, void *typed, int kind)
+{
+    struct stops_case stops;
+    int index;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&stops, sizeof stops))
+        exit(1);
+    serve_the_search_pool();
+    __builtin_memset(g_routes, 0, STOP_ROUTES * sizeof g_routes[0]);
+    __builtin_memset(g_colonies, 0, STOP_COLONIES * sizeof g_colonies[0]);
+    for (index = 0; index < STOP_COLONIES; index++)
+        __builtin_strcpy(g_colonies[index].name, stop_colony_names[index]);
+    g_routes[0].sea = stops.by_sea;
+    g_routes[0].count = stops.count;
+    for (index = 0; index < ROUTE_STOPS; index++)
+        g_routes[0].stops[index].colony = stops.colonies[index];
+    g_game.turn_nation = stops.turn_nation;
+    for (index = 0; index < EUROPEAN_NATION_COUNT; index++)
+        g_nation_name_word[index] = (i16)(index % 2);
+    g_cur_route = 0;
+    g_cur_route_rec = &g_routes[0];
+    return dest_get(stop);
+}
+
+static void run_dest_get_cases(void) { run_popup_ask_cases(stop_picked); }
+
 /* get_defense
  * Run as village_anger's runner runs it, the defender given as the case's letters and the
  * attacker as its flags. The village's case goes on with the defence's own case:
@@ -18535,6 +18610,8 @@ const struct oracle_runner window_system_runners[] = {
     { "intervention", run_intervention_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
+    { "choose_cargo", run_choose_cargo_cases },
+    { "dest_get", run_dest_get_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },
     { "menaced", run_menaced_cases },
