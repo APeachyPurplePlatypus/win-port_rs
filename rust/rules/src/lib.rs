@@ -88,6 +88,7 @@ pub mod game_brains;
 pub mod game_data;
 pub mod game_setup_dialogs;
 pub mod game_window;
+pub mod ground_defence;
 pub mod hall_of_fame;
 pub mod heap;
 pub mod held_text_lines;

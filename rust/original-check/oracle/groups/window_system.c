@@ -16085,6 +16085,103 @@ static int route_picked(void *name, int route, void *typed, int kind)
 
 static void run_route_get_cases(void) { run_popup_ask_cases(route_picked); }
 
+/* get_defense
+ * Run as village_anger's runner runs it, the defender given as the case's letters and the
+ * attacker as its flags. The village's case goes on with the defence's own case:
+ * case:   for each of VILLAGE_UNITS units, its orders, specialty, condition and cargo count
+ *         (one byte each); each unit kind's defence (one byte each); how many settlements the
+ *         game counts (16-bit); each settlement's flags (one byte each); each kind of
+ *         terrain's defence (one byte each); each power's second byte of founding fathers
+ *         (one byte each); the game's flags, the viewing power, each side's combat flags and
+ *         strength, and the terrain's defence, settlement and colony last noted (16-bit
+ *         each).
+ * answer: before popup_ask's answer, each side's combat flags and strength, the terrain's
+ *         defence, settlement and colony noted, the colony asked for, whether it is the
+ *         viewing player's, and the current colony's record (16-bit each). */
+#define DEFENCE_TERRAIN_KINDS 29
+
+struct defending_unit {
+    unsigned char orders;
+    signed char specialty;
+    unsigned char condition;
+    unsigned char cargo_count;
+} __attribute__((packed));
+
+struct defence_case {
+    struct defending_unit units[VILLAGE_UNITS];
+    unsigned char defences[UNIT_KINDS_ARMED];
+    i16 settlement_count;
+    unsigned char settlement_flags[VILLAGE_SETTLEMENTS];
+    unsigned char terrain_defences[DEFENCE_TERRAIN_KINDS];
+    unsigned char second_fathers_bytes[4];
+    i16 game_flags;
+    i16 view_nation;
+    i16 combat_flags[2];
+    i16 strengths[2];
+    i16 terrain_defence;
+    i16 settlement;
+    i16 colony;
+} __attribute__((packed));
+
+static void set_up_the_defence(void)
+{
+    struct defence_case defence;
+    int index;
+
+    set_up_the_village();
+    if (!read_exactly(&defence, sizeof defence))
+        exit(1);
+    for (index = 0; index < VILLAGE_UNITS; index++) {
+        g_units[index].orders = defence.units[index].orders;
+        g_units[index].spec = defence.units[index].specialty;
+        g_units[index].flags2 = defence.units[index].condition;
+        g_units[index].cargo_count = defence.units[index].cargo_count;
+    }
+    for (index = 0; index < UNIT_KINDS_ARMED; index++)
+        g_unit_types[index].defence = defence.defences[index];
+    g_game.settlement_count = defence.settlement_count;
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++)
+        g_settlements[index].flags = defence.settlement_flags[index];
+    for (index = 0; index < DEFENCE_TERRAIN_KINDS; index++)
+        g_terrain_rows[index].defence = defence.terrain_defences[index];
+    for (index = 0; index < 4; index++)
+        g_nations[index].father_bits[1] = defence.second_fathers_bytes[index];
+    g_game.game_flags = defence.game_flags;
+    g_game.view_nation = defence.view_nation;
+    for (index = 0; index < 2; index++) {
+        g_combat_flags[index] = defence.combat_flags[index];
+        g_combat_str[index] = defence.strengths[index];
+    }
+    g_terrain_defence = defence.terrain_defence;
+    g_defence_village = defence.settlement;
+    g_defence_colony = defence.colony;
+    set_colony(0);
+}
+
+static int defended(void *name, int defender, void *typed, int attacker)
+{
+    int strength;
+    int index;
+
+    (void)name;
+    (void)typed;
+    set_up_the_defence();
+    strength = get_defense(defender, attacker);
+    for (index = 0; index < 2; index++) {
+        write_i16(g_combat_flags[index]);
+        write_i16(g_combat_str[index]);
+    }
+    write_i16(g_terrain_defence);
+    write_i16(g_defence_village);
+    write_i16(g_defence_colony);
+    write_i16(g_cur_colony_idx);
+    write_i16(g_cur_colony_is_players);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    return strength;
+}
+
+static void run_get_defense_cases(void) { run_popup_ask_cases(defended); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -17230,6 +17327,7 @@ const struct oracle_runner window_system_runners[] = {
     { "pick_up_colonist", run_pick_up_colonist_cases },
     { "raise_taxes", run_raise_taxes_cases },
     { "route_get", run_route_get_cases },
+    { "get_defense", run_get_defense_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
