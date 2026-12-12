@@ -571,3 +571,12 @@ put_down_unit
 lost_city_at
 owner_set
 owner_of
+relocate_unit
+make_fake_unit
+make_fake_unit_2
+pick_up_unit
+set_owner
+make_fake_type
+relocate_stacked_units
+move_to_top
+sort_stack_by_class
