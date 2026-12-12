@@ -450,6 +450,10 @@ water_access
 continent_at
 site_loc
 minimax
+map_find_continents
+buffer_fill
+min_int_1038_e446
+max_int_1038_e46c
 KingHowdy
 draw_palette_chart
 map_draw_marker

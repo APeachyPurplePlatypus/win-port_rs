@@ -11194,6 +11194,50 @@ static void run_map_analysis_cases(void)
     }
 }
 
+/* map_find_continents
+ * On the terrain plane given and continent and site planes of the pattern's bytes, the
+ * opening's pages not due.
+ * case:   the map's width and height, whether the player has sent the opening away (16-bit
+ *         each), then the terrain plane's bytes
+ * answer: the routine's answer, the sizes of the first sixteen regions (16-bit each), the
+ *         continent plane's bytes, then as for bloop */
+/* The handle heap.c's stand-in for MSAllocateHandle gives. */
+#define REGION_COUNTS_HANDLE 5
+#define REGION_COUNTS_BYTES 0x4000
+
+extern int map_find_continents(void);
+
+static unsigned char region_counts[REGION_COUNTS_BYTES];
+/* What plane_buffer.c's stand-in for MSBlockSize answers. */
+extern long bytes_the_system_reports;
+
+static void run_map_find_continents_cases(void)
+{
+    i16 continents_given[3];
+    i16 answer;
+
+    while (read_exactly(continents_given, sizeof continents_given)) {
+        set_up_the_sites_plane(continents_given[0], continents_given[1], continents_given[2]);
+        read_exactly(terrain_plane, sizeof terrain_plane);
+        fill_with_pattern(continents_plane, sizeof continents_plane, SITES_PATTERN_SALT + 1);
+        fill_with_pattern(region_counts, sizeof region_counts, SITES_PATTERN_SALT + 2);
+        memory_by_handle[REGION_COUNTS_HANDLE] = region_counts;
+        memory_by_handle[TERRAIN_HANDLE] = terrain_plane;
+        memory_by_handle[CONTINENTS_HANDLE] = continents_plane;
+        g_plane0_handle = TERRAIN_HANDLE;
+        g_plane2_handle = CONTINENTS_HANDLE;
+        g_plane0 = terrain_plane;
+        g_plane2 = continents_plane;
+        g_plane3 = sites_plane;
+        bytes_the_system_reports = SITES_BYTES;
+        answer = (i16)map_find_continents();
+        write_exactly(&answer, 2);
+        write_exactly(g_region_size, sizeof g_region_size);
+        write_exactly(continents_plane, sizeof continents_plane);
+        write_the_sites_plane_and_the_calls();
+    }
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -13883,6 +13927,7 @@ const struct oracle_runner window_system_runners[] = {
     { "blob2", run_blob2_cases },
     { "do_rivers", run_do_rivers_cases },
     { "map_analysis", run_map_analysis_cases },
+    { "map_find_continents", run_map_find_continents_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },
