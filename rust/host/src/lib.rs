@@ -5,6 +5,7 @@
 //! is the program's own, outside this crate.
 
 pub mod blitters;
+pub mod library_fields;
 pub mod memory;
 pub mod ports;
 pub mod sprite_drawing;
