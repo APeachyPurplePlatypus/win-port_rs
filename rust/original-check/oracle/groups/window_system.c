@@ -15658,6 +15658,52 @@ static int village_threatened(void *name, int settlement, void *typed, int is_st
 
 static void run_village_anger_cases(void) { run_popup_ask_cases(village_threatened); }
 
+/* menaced
+ * Run as village_anger's runner runs it, the square given as the case's letters, its column
+ * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
+ * whether tribes are asked about in their high byte. The village's case goes on with the
+ * threat's own case, and the steps to the eight neighbours are compass_columns and
+ * compass_rows:
+ * case:   each tribe's anger at each power, and each settlement's (16-bit each); each unit's
+ *         home settlement (one byte each); the colony's power noted before (16-bit).
+ * answer: before popup_ask's answer, the colony's power noted (16-bit). */
+struct menace_case {
+    i16 tribe_angers[TRIBE_RECORDS][4];
+    i16 settlement_angers[VILLAGE_SETTLEMENTS][4];
+    signed char homes[VILLAGE_UNITS];
+    i16 adjacent_colony_nation;
+} __attribute__((packed));
+
+static int menaced_asked(void *name, int square, void *typed, int flags)
+{
+    struct menace_case threat;
+    int index;
+    int power;
+    int threatening;
+
+    (void)name;
+    (void)typed;
+    set_up_the_village();
+    if (!read_exactly(&threat, sizeof threat))
+        exit(1);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    for (index = 0; index < TRIBE_RECORDS; index++)
+        for (power = 0; power < 4; power++)
+            g_tribes[index].anger[power] = threat.tribe_angers[index][power];
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++)
+        for (power = 0; power < 4; power++)
+            g_settlements[index].anger[power] = threat.settlement_angers[index][power];
+    for (index = 0; index < VILLAGE_UNITS; index++)
+        g_units[index].home = threat.homes[index];
+    g_adjacent_colony_nation = threat.adjacent_colony_nation;
+    threatening = menaced(square & 0xff, (square >> 8) & 0xff, (signed char)flags, flags >> 8);
+    write_i16((i16)g_adjacent_colony_nation);
+    return threatening;
+}
+
+static void run_menaced_cases(void) { run_popup_ask_cases(menaced_asked); }
+
 /* set_field
  * Run as village_anger's runner runs it, the place of the colony screen's map given as the
  * case's letters (its column) and flags (its row). The village's case goes on with the
@@ -17778,6 +17824,7 @@ const struct oracle_runner window_system_runners[] = {
     { "route_get", run_route_get_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },
+    { "menaced", run_menaced_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
     { "ask_port", run_ask_port_cases },

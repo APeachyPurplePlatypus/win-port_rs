@@ -378,6 +378,8 @@ pub struct Game {
     pub slot_spans: [i16; SLOT_KINDS],
     pub random: RandomGenerator,
     pub combat: CombatSides,
+    /// The first European power found with a colony next to a square looked at for threats.
+    pub adjacent_colony_nation: i16,
     pub current: CurrentRecords,
     pub text_pool: TextPool,
     /// The buffer a string loaded from a list of strings is put in.
@@ -756,6 +758,7 @@ impl Game {
             slot_spans: [0; SLOT_KINDS],
             random: RandomGenerator::seeded_with(0),
             combat: CombatSides::NOTHING_NOTED,
+            adjacent_colony_nation: 0,
             current: CurrentRecords::NONE_CHOSEN,
             text_pool: TextPool::empty(),
             loaded_string: [0; LOADED_STRING_BYTES],

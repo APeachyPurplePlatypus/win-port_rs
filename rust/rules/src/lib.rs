@@ -140,6 +140,7 @@ pub mod nation;
 pub mod nation_words;
 pub mod native_trade;
 pub mod nearest;
+pub mod neighbour_threats;
 pub mod numbered_units;
 pub mod opening;
 pub mod opening_credits;
