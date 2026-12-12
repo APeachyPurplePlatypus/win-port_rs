@@ -270,22 +270,22 @@ use colonization_rules::terrain::{
 use colonization_rules::terrain_square::generate_terrain;
 use colonization_rules::text::TextPool;
 use colonization_rules::text_dialogs::{
-    game_text_dialog, show_plain_dialog_1008_cd53, show_plain_dialog_1010_ec06,
-    show_plain_dialog_1018_b41f, show_plain_dialog_1020_a8d3, show_plain_dialog_1028_e43b,
-    show_plain_dialog_1030_ebb7, show_plain_dialog_1048_dde3, show_plain_step_1010_e484,
-    show_plain_step_1048_e8e4, show_text_dialog_1008_cdf3, show_text_dialog_1010_e528,
-    show_text_dialog_1018_b3d1, show_text_dialog_1020_aa02, show_text_dialog_1020_e73b,
-    show_text_dialog_1028_e48e, show_text_dialog_1030_ec0a, show_text_dialog_1038_865b,
-    show_text_dialog_1048_e35c, show_text_dialog_1048_e3ae, show_text_dialog_a,
-    text_dialog_1008_db8c, text_dialog_1008_e651, text_dialog_1008_ebd0, text_dialog_1010_ed45,
-    text_dialog_1010_f0c1, text_dialog_1010_f161, text_dialog_1018_b496, text_dialog_1018_b4fb,
-    text_dialog_1018_b525, text_dialog_1020_ad65, text_dialog_1020_b05e, text_dialog_1020_b169,
-    text_dialog_1020_e760, text_dialog_1020_e787, text_dialog_1020_e7b1, text_dialog_1028_e547,
-    text_dialog_1028_e56e, text_dialog_1028_e598, text_dialog_1030_ef58, text_dialog_1030_f158,
-    text_dialog_1030_f2a8, text_dialog_1038_8940, text_dialog_1038_8b3c, text_dialog_1038_8c3c,
-    text_dialog_1048_e6ed, text_dialog_1048_e911, text_dialog_1048_ecef, text_dialog_1050_8e85,
-    text_dialog_dude, text_dialog_nation, text_dialog_sel_b0, text_dialog_tribe,
-    text_plain_step_1010_ed15, text_plain_step_1048_de5f,
+    ask_text_resource, game_text_dialog, popi, popk, popm, show_plain_dialog_1008_cd53,
+    show_plain_dialog_1010_ec06, show_plain_dialog_1018_b41f, show_plain_dialog_1020_a8d3,
+    show_plain_dialog_1028_e43b, show_plain_dialog_1030_ebb7, show_plain_dialog_1048_dde3,
+    show_plain_step_1010_e484, show_plain_step_1048_e8e4, show_text_dialog_1008_cdf3,
+    show_text_dialog_1010_e528, show_text_dialog_1018_b3d1, show_text_dialog_1020_aa02,
+    show_text_dialog_1020_e73b, show_text_dialog_1028_e48e, show_text_dialog_1030_ec0a,
+    show_text_dialog_1038_865b, show_text_dialog_1048_e35c, show_text_dialog_1048_e3ae,
+    show_text_dialog_a, text_dialog_1008_db8c, text_dialog_1008_e651, text_dialog_1008_ebd0,
+    text_dialog_1010_ed45, text_dialog_1010_f0c1, text_dialog_1010_f161, text_dialog_1018_b496,
+    text_dialog_1018_b4fb, text_dialog_1018_b525, text_dialog_1020_ad65, text_dialog_1020_b05e,
+    text_dialog_1020_b169, text_dialog_1020_e760, text_dialog_1020_e787, text_dialog_1020_e7b1,
+    text_dialog_1028_e547, text_dialog_1028_e56e, text_dialog_1028_e598, text_dialog_1030_ef58,
+    text_dialog_1030_f158, text_dialog_1030_f2a8, text_dialog_1038_8940, text_dialog_1038_8b3c,
+    text_dialog_1038_8c3c, text_dialog_1048_e6ed, text_dialog_1048_e911, text_dialog_1048_ecef,
+    text_dialog_1050_8e85, text_dialog_dude, text_dialog_nation, text_dialog_sel_b0,
+    text_dialog_tribe, text_plain_step_1010_ed15, text_plain_step_1048_de5f,
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
@@ -28161,6 +28161,8 @@ impl AskCase {
             self.check_marks,
             self.run.flipped_checks as i16,
         ]));
+        bytes.extend(self.run.ticks.to_le_bytes());
+        bytes.extend((self.run.tick_step as i16).to_le_bytes());
         bytes
     }
 
@@ -28250,6 +28252,8 @@ impl AskCase {
             game.dialog_extra_button,
             game.dialog_offered_help,
         ]));
+        let next_ticks = system.popup_run.as_ref().map_or(0, |run| run.ticks);
+        bytes.extend(next_ticks.to_le_bytes());
         bytes.extend(game.message_arguments.names);
         extend_with_calls(&mut bytes, &system);
         bytes
@@ -28377,6 +28381,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             later_answers: [dice.pick(&ASK_ANSWERS), CANCELLED],
             empty_texts: dice.roll(4) as u16,
             flipped_checks,
+            ticks: dice.pick(&[0, 1000, -20, 0x1234_5678]),
+            tick_step: dice.pick(&[1, 4, 15, 16]),
             ..PopupRun::default()
         },
         figure,
@@ -28836,7 +28842,28 @@ fn text_dialogs_run_once_match_the_original() {
 
 #[test]
 fn text_dialogs_framed_match_the_original() {
-    let dialogs: [(&str, AskingRoutine); 5] = [
+    let dialogs: [(&str, AskingRoutine); 9] = [
+        (
+            "popm",
+            |game, system, controls, report, text, figure, fonts| {
+                popm(game, system, controls, report, text.name, figure, fonts)
+            },
+        ),
+        (
+            "popi",
+            |game, system, controls, report, text, tribe, fonts| {
+                popi(game, system, controls, report, text.name, tribe, fonts)
+            },
+        ),
+        ("popk", |game, system, controls, report, text, _, fonts| {
+            popk(game, system, controls, report, text.name, fonts)
+        }),
+        (
+            "ask_text_resource",
+            |game, system, controls, report, text, _, fonts| {
+                ask_text_resource(game, system, controls, report, text.name, fonts)
+            },
+        ),
         (
             "game_text_dialog",
             |game, system, controls, report, text, _, fonts| {

@@ -45,7 +45,7 @@ const BYTES_OF_A_COLOUR: usize = 3;
 const KEPT_COLOUR_BYTES: usize = KEPT_COLOURS as usize * BYTES_OF_A_COLOUR;
 
 /// The popup's tribe for a message from the crown, shown after the king's animation.
-const KING_TRIBE: i16 = 8;
+pub(crate) const KING_TRIBE: i16 = 8;
 const KING_FRAMES: i16 = 5;
 const TICKS_PER_KING_FRAME: i32 = 15;
 /// The popup's tile laid over where the king's frames are drawn, before each frame.
