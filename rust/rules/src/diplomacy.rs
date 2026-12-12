@@ -91,7 +91,7 @@ fn change_treaty_both_ways(
 }
 
 /// The treaty term two nations at peace hold.
-const PEACE_TERM: i16 = 0x40;
+pub(crate) const PEACE_TERM: i16 = 0x40;
 /// A treaty term whose meaning is not established. `is_enemy` looks for treaties that have
 /// it and are not at peace.
 const DEALINGS_TERM: i16 = 0x20;

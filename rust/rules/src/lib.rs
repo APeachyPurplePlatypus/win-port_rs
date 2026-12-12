@@ -236,6 +236,7 @@ pub mod trade_route_background;
 pub mod transit;
 pub mod treasury;
 pub mod tribe;
+pub mod tribe_alarm;
 pub mod tribe_census;
 pub mod tribe_reach;
 pub mod unit;

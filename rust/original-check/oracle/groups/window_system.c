@@ -15355,12 +15355,15 @@ static void run_say_where_cases(void) { run_popup_ask_cases(say_where_asked); }
  * case:   the control byte of each European power (one byte each); how many settlements
  *         the game counts (16-bit); for each of BURNED_SETTLEMENTS settlements, its owner
  *         and mission bytes (one byte each). The text pool holds SEARCH_POOL's texts; every
- *         tribe's and power's name is the second and its adjective the first.
+ *         tribe's name is the second and its adjective the first, and each power's name and
+ *         adjective are the two, its adjective the first for an even power.
  * answer: before popup_ask's answer, the settlements' mission bytes. */
 #define BURNED_SETTLEMENTS 4
 #define TRIBES_NAMED 8
 #define NAME_WORD 1
 #define ADJECTIVE_WORD 0
+#define POWER_ADJECTIVE_WORD(nation) ((nation) % 2)
+#define POWER_NAME_WORD(nation) (1 - POWER_ADJECTIVE_WORD(nation))
 
 struct burned_settlement {
     unsigned char owner;
@@ -15373,13 +15376,11 @@ struct burn_case {
     struct burned_settlement settlements[BURNED_SETTLEMENTS];
 } __attribute__((packed));
 
-static int burn_missions_asked(void *name, int tribe, void *typed, int nation)
+static void read_and_set_up_the_burn(void)
 {
     struct burn_case burn;
     int index;
 
-    (void)name;
-    (void)typed;
     if (!read_exactly(&burn, sizeof burn))
         exit(1);
     serve_the_search_pool();
@@ -15388,8 +15389,8 @@ static int burn_missions_asked(void *name, int tribe, void *typed, int nation)
         g_tribe[index].adjective = ADJECTIVE_WORD;
     }
     for (index = 0; index < 4; index++) {
-        g_nation_name_word[index] = NAME_WORD;
-        g_nation_adjective[index] = ADJECTIVE_WORD;
+        g_nation_name_word[index] = POWER_NAME_WORD(index);
+        g_nation_adjective[index] = POWER_ADJECTIVE_WORD(index);
         g_nation_text[index].control = burn.controls[index];
     }
     __builtin_memset(g_settlements, 0, BURNED_SETTLEMENTS * sizeof g_settlements[0]);
@@ -15398,13 +15399,93 @@ static int burn_missions_asked(void *name, int tribe, void *typed, int nation)
         g_settlements[index].owner = burn.settlements[index].owner;
         g_settlements[index].mission = burn.settlements[index].mission;
     }
-    tribe_burn_missions(tribe, nation);
+}
+
+static void write_the_missions(void)
+{
+    int index;
+
     for (index = 0; index < BURNED_SETTLEMENTS; index++)
         write_exactly(&g_settlements[index].mission, 1);
+}
+
+static int burn_missions_asked(void *name, int tribe, void *typed, int nation)
+{
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    tribe_burn_missions(tribe, nation);
+    write_the_missions();
     return 0;
 }
 
 static void run_tribe_burn_missions_cases(void) { run_popup_ask_cases(burn_missions_asked); }
+
+/* piss_off
+ * Run as tribe_burn_missions' runner runs it, the tribe given as the case's letters and the
+ * European power, one of the four, as its flags. The burn's case goes on with the alarm's
+ * own case:
+ * case:   the change in alarm and the tribe's alarm at the power (16-bit each); the tribe's
+ *         treaty with the power, the power's with the tribe, the power's third byte of
+ *         founding fathers and the level of difficulty (one byte each); the generator's state
+ *         (32-bit); each settlement's anger at the power (16-bit each). Every other tribe and
+ *         power byte is nought.
+ * answer: before popup_ask's answer, the settlements' mission bytes; the tribe's alarm at
+ *         the power (16-bit); the two treaties (one byte each); each settlement's anger at the
+ *         power (16-bit each); the generator's state (32-bit). */
+#define TRIBE_RECORDS 8
+#define FIRST_TRIBE_NATION 4
+
+struct alarm_case {
+    i16 change;
+    i16 anger;
+    unsigned char tribe_treaty;
+    unsigned char power_treaty;
+    unsigned char third_fathers_byte;
+    unsigned char difficulty;
+    u32 generator_state;
+    i16 settlement_angers[BURNED_SETTLEMENTS];
+} __attribute__((packed));
+
+static unsigned char *treaty_of_power_with(int nation, int tribe)
+{
+    return (unsigned char *)&g_nations[nation] + NATION_TREATIES + FIRST_TRIBE_NATION + tribe;
+}
+
+static int alarm_raised(void *name, int tribe, void *typed, int nation)
+{
+    struct alarm_case alarm;
+    u32 state;
+    int index;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&alarm, sizeof alarm))
+        exit(1);
+    __builtin_memset(g_tribes, 0, TRIBE_RECORDS * sizeof g_tribes[0]);
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    g_tribes[tribe].anger[nation] = alarm.anger;
+    g_tribes[tribe].b3a[nation] = alarm.tribe_treaty;
+    *treaty_of_power_with(nation, tribe) = alarm.power_treaty;
+    g_nations[nation].father_bits[2] = alarm.third_fathers_byte;
+    g_game.difficulty = alarm.difficulty;
+    generator_state = alarm.generator_state;
+    for (index = 0; index < BURNED_SETTLEMENTS; index++)
+        g_settlements[index].anger[nation] = alarm.settlement_angers[index];
+    piss_off(tribe, nation, alarm.change, 0);
+    write_the_missions();
+    write_exactly(&g_tribes[tribe].anger[nation], 2);
+    write_exactly(&g_tribes[tribe].b3a[nation], 1);
+    write_exactly(treaty_of_power_with(nation, tribe), 1);
+    for (index = 0; index < BURNED_SETTLEMENTS; index++)
+        write_exactly(&g_settlements[index].anger[nation], 2);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    return 0;
+}
+
+static void run_piss_off_cases(void) { run_popup_ask_cases(alarm_raised); }
 
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
@@ -16545,6 +16626,7 @@ const struct oracle_runner window_system_runners[] = {
     { "top_unit_in_square", run_top_unit_in_square_cases },
     { "say_where", run_say_where_cases },
     { "tribe_burn_missions", run_tribe_burn_missions_cases },
+    { "piss_off", run_piss_off_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
     { "nth_land_unit", run_nth_land_unit_cases },

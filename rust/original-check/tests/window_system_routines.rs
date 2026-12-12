@@ -65,6 +65,7 @@ use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop as popup_backdrop;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
 use colonization_rules::dialog_buttons::{CdControlWindow, ChoiceDialog};
+use colonization_rules::diplomacy::{get_treaty, set_treaty};
 use colonization_rules::directions::StepTables;
 use colonization_rules::dock_units::europe_win_draw_land_unit;
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
@@ -155,7 +156,7 @@ use colonization_rules::mission_burning::tribe_burn_missions;
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
-    NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES, START_COLUMN_OFFSET,
+    self, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES, START_COLUMN_OFFSET,
     START_ROW_OFFSET,
 };
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
@@ -239,6 +240,7 @@ use colonization_rules::prefs_file::{
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::record::write_i16;
+use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
@@ -257,7 +259,7 @@ use colonization_rules::screen_windows::{
     europe_win_on_okclick, ColonyWindow, EuropeWindow, ScreenPicture,
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
-use colonization_rules::settlement;
+use colonization_rules::settlement::{self, Settlement};
 use colonization_rules::sheet_pictures::init_sprites;
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
@@ -302,6 +304,8 @@ use colonization_rules::text_dialogs::{
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
+use colonization_rules::tribe::{pissed, set_anger, TRIBE_COUNT};
+use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::unit::{
     Orders, Unit, UnitKind, CONDITION_FLAGS_OFFSET, OWNER_AND_FLAGS_OFFSET,
 };
@@ -28150,6 +28154,7 @@ struct AskCase {
     put_down: Option<PutDown>,
     said: Option<SayWhere>,
     burn: Option<BurnCase>,
+    alarm: Option<AlarmCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -28560,7 +28565,8 @@ struct BurnCase {
 }
 
 /// Matches `oracle/groups/window_system.c`: the settlements set, and the words every tribe
-/// and every power is given.
+/// is given. Each power's adjective is the first word for an even power, the second for an
+/// odd one, and its name the other.
 const BURNED_SETTLEMENTS: usize = 4;
 const NAME_WORD: i16 = 1;
 const ADJECTIVE_WORD: i16 = 0;
@@ -28594,8 +28600,10 @@ impl BurnCase {
             words.0[..2].copy_from_slice(&NAME_WORD.to_le_bytes());
             words.0[2..4].copy_from_slice(&ADJECTIVE_WORD.to_le_bytes());
         }
-        game.nation_names = [NAME_WORD; EUROPEAN_NATION_COUNT as usize];
-        game.nation_adjectives = [ADJECTIVE_WORD; EUROPEAN_NATION_COUNT as usize];
+        game.nation_adjectives = std::array::from_fn(|power| power as i16 % 2);
+        game.nation_names = game
+            .nation_adjectives
+            .map(|adjective| NAME_WORD + ADJECTIVE_WORD - adjective);
         for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
             nation_text.set_control(NationControl(control as i8));
         }
@@ -28632,6 +28640,121 @@ fn random_burn_case(dice: &mut Dice, tribe: i16, nation: i16) -> BurnCase {
         controls: std::array::from_fn(|_| dice.pick(&CONTROLS_GIVEN)),
         settlement_count: dice.pick(&SETTLEMENT_COUNTS_BURNED),
         settlements,
+    }
+}
+
+/// What a tribe's alarm at a power is changed from and by, and what it acts on.
+#[derive(Clone)]
+struct AlarmCase {
+    change: i16,
+    anger: i16,
+    tribe_treaty: u8,
+    power_treaty: u8,
+    third_fathers_byte: u8,
+    difficulty: u8,
+    generator_state: u32,
+    settlement_angers: [i16; BURNED_SETTLEMENTS],
+}
+
+const ALARM_CASE_WRITER: &str = "the alarm case";
+/// Changes in alarm: none, small and large, each way, and those that halve to an odd number.
+const ALARM_CHANGES: [i16; 14] = [-120, -30, -11, -6, -5, -1, 0, 1, 2, 5, 6, 11, 30, 120];
+/// Alarms: each side of every step of five and of every mood, those a fall of one or five
+/// leaves at the alarm of war, the highest, and past both ends.
+const ALARMS_GIVEN: [i16; 15] = [-10, 0, 3, 24, 25, 49, 50, 74, 75, 76, 80, 98, 99, 100, 130];
+/// Treaties: none, the war and the agreement to attack, peace with and without them, and
+/// every term.
+const TREATIES_GIVEN: [u8; 7] = [0, 0x02, 0x04, 0x06, 0x40, 0x46, 0xff];
+/// Founding fathers' third byte: with and without Pocahontas, its lowest bit.
+const THIRD_FATHERS_BYTES: [u8; 4] = [0, 1, 0xfe, 0xff];
+const DIFFICULTY_LEVELS: u32 = 5;
+const POCAHONTAS_BYTE: usize = 2;
+/// Settlements' anger: below nought, each side of the two kept at most, and large.
+const SETTLEMENT_ANGERS: [i16; 11] = [
+    -0x100, -1, 0, 0x1f, 0x20, 0x21, 0x5f, 0x60, 0x61, 0x100, 0x7fff,
+];
+
+impl AlarmCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.change, self.anger]);
+        bytes.extend([
+            self.tribe_treaty,
+            self.power_treaty,
+            self.third_fathers_byte,
+            self.difficulty,
+        ]);
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes.extend(numbers_bytes(&self.settlement_angers));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, tribe: i16, nation: i16) {
+        let tribe_nation = tribe + i16::from(EUROPEAN_NATION_COUNT);
+        set_anger(
+            &mut game.tribes,
+            tribe,
+            nation,
+            self.anger,
+            ALARM_CASE_WRITER,
+        );
+        let treaties = [
+            (tribe_nation, nation, self.tribe_treaty),
+            (nation, tribe_nation, self.power_treaty),
+        ];
+        for (holder, other, treaty) in treaties {
+            set_treaty(
+                &mut game.nations,
+                &mut game.tribes,
+                holder,
+                other,
+                i16::from(treaty),
+            );
+        }
+        game.nations[nation as usize].0[nation::FATHER_BITS_OFFSET + POCAHONTAS_BYTE] =
+            self.third_fathers_byte;
+        game.header.set_difficulty(self.difficulty);
+        game.random.state = self.generator_state;
+        for (index, anger) in self.settlement_angers.into_iter().enumerate() {
+            let position = settlement_anger_position(index as i16, nation);
+            write_table_i16(&mut game.settlements, position, anger, ALARM_CASE_WRITER);
+        }
+        CHANGE_OF_ALARM.with(|given| given.set(self.change));
+    }
+
+    fn written(game: &Game, tribe: i16, nation: i16) -> Vec<u8> {
+        let tribe_nation = tribe + i16::from(EUROPEAN_NATION_COUNT);
+        let mut bytes = pissed(&game.tribes, tribe, nation).to_le_bytes().to_vec();
+        bytes.push(get_treaty(&game.nations, &game.tribes, tribe_nation, nation) as u8);
+        bytes.push(get_treaty(&game.nations, &game.tribes, nation, tribe_nation) as u8);
+        for index in 0..BURNED_SETTLEMENTS as i16 {
+            let position = settlement_anger_position(index, nation);
+            let anger = table_i16(&game.settlements, position, ALARM_CASE_WRITER);
+            bytes.extend(anger.to_le_bytes());
+        }
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
+fn settlement_anger_position(index: i16, nation: i16) -> i32 {
+    field_position::<Settlement>(index, settlement::ANGER_OFFSET)
+        + i32::from(nation) * settlement::ANGER_ENTRY_BYTES
+}
+
+thread_local! {
+    static CHANGE_OF_ALARM: Cell<i16> = const { Cell::new(0) };
+}
+
+fn random_alarm_case(dice: &mut Dice) -> AlarmCase {
+    AlarmCase {
+        change: dice.pick(&ALARM_CHANGES),
+        anger: dice.pick(&ALARMS_GIVEN),
+        tribe_treaty: dice.pick(&TREATIES_GIVEN),
+        power_treaty: dice.pick(&TREATIES_GIVEN),
+        third_fathers_byte: dice.pick(&THIRD_FATHERS_BYTES),
+        difficulty: dice.roll(DIFFICULTY_LEVELS) as u8,
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+        settlement_angers: std::array::from_fn(|_| dice.pick(&SETTLEMENT_ANGERS)),
     }
 }
 
@@ -28720,6 +28843,9 @@ impl AskCase {
         if let Some(burn) = &self.burn {
             bytes.extend(burn.oracle_input());
         }
+        if let Some(alarm) = &self.alarm {
+            bytes.extend(alarm.oracle_input());
+        }
         bytes
     }
 
@@ -28765,6 +28891,9 @@ impl AskCase {
         }
         if let Some(burn) = &self.burn {
             burn.set_up(&mut game);
+        }
+        if let Some(alarm) = &self.alarm {
+            alarm.set_up(&mut game, self.letter_limit, self.kind);
         }
         game
     }
@@ -28823,6 +28952,9 @@ impl AskCase {
         }
         if self.burn.is_some() {
             bytes.extend(BurnCase::written(&game));
+        }
+        if self.alarm.is_some() {
+            bytes.extend(AlarmCase::written(&game, self.letter_limit, self.kind));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -28905,6 +29037,8 @@ enum Asking {
     /// A tribe given as the letters a box takes, whose missions of a power given as the
     /// flags are burned, which may run a popup once.
     BurningMissions,
+    /// The same, the tribe's alarm at the power changed.
+    RaisingAlarm,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -29013,6 +29147,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SortingStack => dice.pick(&UNITS_SORTED),
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
         Asking::BurningMissions => dice.pick(&TRIBES_BURNING),
+        Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
     };
     let kind = loop {
         let kind = match asking {
@@ -29021,6 +29156,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
             Asking::SayingWhere => dice.pick(&PLACES_SAID),
             Asking::BurningMissions => dice.pick(&POWERS_BURNED),
+            Asking::RaisingAlarm => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
@@ -29088,7 +29224,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let burn = match asking {
-        Asking::BurningMissions => Some(random_burn_case(dice, letter_limit, kind)),
+        Asking::BurningMissions | Asking::RaisingAlarm => {
+            Some(random_burn_case(dice, letter_limit, kind))
+        }
+        _ => None,
+    };
+    let alarm = match asking {
+        Asking::RaisingAlarm => Some(random_alarm_case(dice)),
         _ => None,
     };
     AskCase {
@@ -29122,6 +29264,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         put_down,
         said,
         burn,
+        alarm,
     }
 }
 
@@ -29823,6 +29966,32 @@ fn tribe_burn_missions_matches_the_original() {
         Asking::BurningMissions,
         400,
         0x5c60,
+    );
+}
+
+/// Left out: powers past the four, whose alarm the original keeps outside the tribe's
+/// record; the callers pass a European power's units' owner or a European power.
+#[test]
+fn piss_off_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "piss_off",
+        |game, system, controls, report, text, nation, fonts| {
+            let change = CHANGE_OF_ALARM.with(|given| given.get());
+            piss_off(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                nation,
+                change,
+                fonts,
+            );
+            0
+        },
+        Asking::RaisingAlarm,
+        3000,
+        0x5c70,
     );
 }
 

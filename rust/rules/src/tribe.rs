@@ -1,6 +1,6 @@
 //! The eight native tribes: their records and how angry they are.
 
-use crate::record::{field_position, table_i16, Record};
+use crate::record::{field_position, table_i16, write_table_i16, Record};
 
 pub const TRIBE_RECORD_BYTES: usize = 78;
 pub const TRIBE_COUNT: usize = 8;
@@ -86,12 +86,17 @@ pub type TribeTable = [Tribe; TRIBE_COUNT];
 
 /// The original's `pissed`: how angry a tribe is with a European nation.
 pub fn pissed(tribes: &TribeTable, tribe: i16, nation: i16) -> i16 {
+    table_i16(tribes, anger_position(tribe, nation), "pissed")
+}
+
+/// Sets how angry a tribe is with a European nation, where [`pissed`] reads it.
+pub fn set_anger(tribes: &mut TribeTable, tribe: i16, nation: i16, anger: i16, writer: &str) {
+    write_table_i16(tribes, anger_position(tribe, nation), anger, writer);
+}
+
+fn anger_position(tribe: i16, nation: i16) -> i32 {
     let anger_entry = ANGER_OFFSET as i32 + i32::from(nation) * ANGER_ENTRY_BYTES as i32;
-    table_i16(
-        tribes,
-        field_position::<Tribe>(tribe, 0) + anger_entry,
-        "pissed",
-    )
+    field_position::<Tribe>(tribe, 0) + anger_entry
 }
 
 const CONTENT_BELOW: i16 = 25;
