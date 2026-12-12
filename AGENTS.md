@@ -29,6 +29,8 @@ The original's bugs are fixed after v1.0, not before. They are recorded in
   belong to the C port.
 - `rust/`: the Rust port, a Cargo workspace.
   - `rust/rules`: the game rules. No dependencies, no operating-system calls.
+  - `rust/host`: the original's drawing library and pixel routines (`src/gfx`, `src/asm`),
+    ported. No dependencies, no operating-system calls.
   - `rust/original-check`: runs ported routines beside the original C routines and compares
     the results (rule 9).
   - `rust/port-plan`: `port_plan.py` and the call graph it writes: which original routine
@@ -139,9 +141,11 @@ the same lines:
   No converter and no repackaged assets for now.
 - **Features.** v1.0 has exactly the features of the decompiled 1995 game. The C port's
   additions (water colour cycling, paced unit slides, its bug fixes) are not part of v1.0.
-- **Engine.** Bevy may be used for the host layer (window, drawing, sound, input) if it is
-  needed. The choice is made when step 5 starts, by what fits a game that draws a 640 by 480
-  palette image itself and blocks on its own message boxes. `rust/rules` never depends on it.
+- **Engine.** No engine. The host layer uses small libraries that work on all three
+  platforms: `minifb` for the window, the drawing and the input, and `rodio` for sound once
+  the game first needs it. Bevy was set aside because it runs the main loop itself, where
+  the game draws its own palette image and waits inside its own message boxes.
+  `rust/rules` never depends on them.
 
 ## Licence
 

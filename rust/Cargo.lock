@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "colonization-host"
+version = "0.0.0"
+
+[[package]]
 name = "colonization-rules"
 version = "0.0.0"
 
@@ -10,5 +14,6 @@ version = "0.0.0"
 name = "original-check"
 version = "0.0.0"
 dependencies = [
+ "colonization-host",
  "colonization-rules",
 ]

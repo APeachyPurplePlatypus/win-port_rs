@@ -1,0 +1,7 @@
+//! The drawing library of *Colonization for Windows* (1995): the original's own routines that
+//! fill, copy and draw pixels, ported one at a time.
+//!
+//! Nothing in this crate talks to the operating system. The window that shows what is drawn
+//! is the program's own, outside this crate.
+
+pub mod blitters;

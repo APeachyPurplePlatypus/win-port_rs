@@ -36,7 +36,8 @@ jobs:
         run: python3 port-plan/port_plan.py check
 
   build-on-other-platforms:
-    # The rules crate builds and passes its own tests on the other two platforms v1.0 supports.
+    # The rules and host crates build and pass their own tests on the other two platforms v1.0
+    # supports.
     # The comparison with the original is left to the Linux job.
     strategy:
       fail-fast: false
@@ -48,6 +49,6 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Lints
-        run: cargo clippy -p colonization-rules --all-targets -- -D warnings
+        run: cargo clippy -p colonization-rules -p colonization-host --all-targets -- -D warnings
       - name: Tests
-        run: cargo test -p colonization-rules
+        run: cargo test -p colonization-rules -p colonization-host
