@@ -2816,6 +2816,55 @@ static void run_sprite_extract_from_sheet_cases(void)
     }
 }
 
+/* init_letter_sprites: case: the byte the window about the game is filled with first, never
+ * nought. answer: for each picture the routine loads, the logo (1000) and then the letters
+ * from 2000 on, how many pictures past the logo it landed, found by the mark the stand-in
+ * for Sprite_Init leaves; then how many calls were made on the system (one byte) and the
+ * calls. The window is given room past its end for the letters the routine loads beyond
+ * those it holds. */
+#define ABOUT_WINDOW_ROOM 0x4000
+#define LOGO_PICTURE 1000
+#define FIRST_LETTER_PICTURE 2000
+#define LETTER_PICTURES_LOADED 26
+static unsigned char about_window[ABOUT_WINDOW_ROOM];
+
+static int place_of_picture(int number)
+{
+    int place, after;
+
+    for (place = 0; place + (int)sizeof(Sprite) <= ABOUT_WINDOW_ROOM; place += 2) {
+        if (*(i16 *)&about_window[place] != number)
+            continue;
+        for (after = 2; after < (int)sizeof(Sprite) && about_window[place + after] == 0; after++)
+            ;
+        if (after == (int)sizeof(Sprite))
+            return place;
+    }
+    return -1;
+}
+
+static void run_init_letter_sprites_cases(void)
+{
+    unsigned char fill;
+    int letter, logo_place;
+
+    while (read_exactly(&fill, 1)) {
+        __builtin_memset(about_window, fill, sizeof about_window);
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        init_letter_sprites((AboutWin *)about_window);
+        logo_place = place_of_picture(LOGO_PICTURE);
+        write_i16(logo_place < 0 ? -1 : 0);
+        for (letter = 0; letter < LETTER_PICTURES_LOADED; letter++) {
+            int place = place_of_picture(FIRST_LETTER_PICTURE + letter);
+
+            write_i16(place < 0 || logo_place < 0 ? -1 : (place - logo_place) / (int)sizeof(Sprite));
+        }
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 static SScrollBar bar_set_up;
 
 /* The system holds a drawing port's surface in place, and lets it go: noted with the
@@ -14010,6 +14059,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GameWin_Init", run_GameWin_Init_cases },
     { "build_window_with_port", run_build_window_with_port_cases },
     { "sprite_extract_from_sheet", run_sprite_extract_from_sheet_cases },
+    { "init_letter_sprites", run_init_letter_sprites_cases },
     { "scrollbar_init", run_scrollbar_init_cases },
     { "sregion_init_1010_e8bc", run_sregion_init_1010_e8bc_cases },
     { "sregion_init_1048_dfb0", run_sregion_init_1048_dfb0_cases },
