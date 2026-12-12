@@ -7258,6 +7258,7 @@ static void run_make_controls_cases(void)
  *         system were made (one byte) and the calls. */
 extern void Popup_close(Popup *popup);
 extern unsigned char unlocks_asked;
+extern unsigned char heap_block_unlocks_asked;
 
 #define CLOSED_ONCE 0
 #define CLOSED_IN_A_WINDOW_NOT_ITS_OWN 1
@@ -7330,6 +7331,7 @@ static void run_popup_close_cases(void)
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         unlocks_asked = 0;
+        heap_block_unlocks_asked = 0;
         Popup_close(&popup);
         if (how == CLOSED_TWICE)
             Popup_close(&popup);
@@ -13789,6 +13791,7 @@ static void run_exec_cases(int (*run)(Popup *popup, char *text))
         g_modal_done = 0;
         palette_fills_noted = exec_given.report != TRADE_ROUTES_REPORT;
         unlocks_asked = 0;
+        heap_block_unlocks_asked = 0;
         note_from(first_call);
         answer = run(&popup, exec_given.has_text ? text : 0);
         noting_a_stretch = 0;
@@ -14613,6 +14616,7 @@ static void run_started_popup_cases(void (*finish)(const struct popup_init_case 
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         unlocks_asked = 0;
+        heap_block_unlocks_asked = 0;
         finish(&starting, window);
         write_exactly(&calls_made, 1);
         write_exactly(noted, sizeof noted);
@@ -14732,6 +14736,9 @@ extern Font *g_popup_font_small;
     "TRADENONE\0No trade routes.\n\0"                                                           \
     "TRADENONE2\0No %STRING0 routes.\n\0"                                                       \
     "EXTINCT\0The %STRING0 are no more.\n\0"                                                    \
+    "SAILPORT\0Sail to which port?\n\0"                                                         \
+    "TRAVELPLACE\0Travel to which colony?\n\0"                                                  \
+    "TRADESTART\0Select destination number %NUMBER0 for route\n\0"                              \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -15043,6 +15050,7 @@ static void run_popup_ask_cases(int (*ask)(void *name, int number, void *typed, 
         tasks_handled = 0;
         g_modal_done = 0;
         unlocks_asked = 0;
+        heap_block_unlocks_asked = 0;
         note_from(ask_given.first_call);
         answer = ask(name, ask_given.letter_limit, ask_given.typed >= 0 ? typed : 0, ask_given.kind);
         noting_a_stretch = 0;
@@ -16302,6 +16310,108 @@ static int village_deleted(void *name, int settlement, void *typed, int kind)
 
 static void run_delete_village_cases(void) { run_popup_ask_cases(village_deleted); }
 
+/* ask_port
+ * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
+ * the port chosen to begin with as its flags shifted left by two, above whether the unit's
+ * own colony is marked (2) and whether the extra item is offered (1). The case goes on with
+ * the ports' own case:
+ * case:   how many colonies the game counts and the nation on turn (16-bit each); the small map's terrain and continents (one byte a
+ *         square); the column, row and type of unit PORT_UNIT; each colony's column, row,
+ *         nation and name (PORT_NAME_BYTES bytes). The map is PORT_MAP_COLUMNS by
+ *         PORT_MAP_ROWS and its directions go round from north. Each home port and country
+ *         is the first of SEARCH_POOL's texts for an even nation and the second for an odd
+ *         one, the other way round for the country; "More" is the first and the extra
+ *         item's label the second.
+ * answer: before popup_ask's answer, the ocean square noted and the current colony (16-bit
+ *         each). */
+#define PORT_MAP_COLUMNS 8
+#define PORT_MAP_ROWS 8
+#define PORT_MAP_BYTES (PORT_MAP_COLUMNS * PORT_MAP_ROWS)
+#define ASKED_PORTS 34
+#define PORT_NAME_BYTES 4
+#define PORT_UNIT 0
+#define PORT_MORE_TITLE 6
+#define PORT_EXTRA_LABEL 8
+
+struct asked_port {
+    unsigned char x;
+    unsigned char y;
+    unsigned char nation;
+    char name[PORT_NAME_BYTES];
+} __attribute__((packed));
+
+struct port_asking_case {
+    i16 colony_count;
+    i16 turn_nation;
+    unsigned char terrain[PORT_MAP_BYTES];
+    unsigned char continents[PORT_MAP_BYTES];
+    unsigned char unit_x;
+    unsigned char unit_y;
+    unsigned char unit_type;
+    struct asked_port colonies[ASKED_PORTS];
+} __attribute__((packed));
+
+static unsigned char port_planes[4][PORT_MAP_BYTES];
+
+static void set_up_the_ports(const struct port_asking_case *ports)
+{
+    int index;
+
+    __builtin_memset(port_planes, 0, sizeof port_planes);
+    __builtin_memcpy(port_planes[0], ports->terrain, PORT_MAP_BYTES);
+    __builtin_memcpy(port_planes[2], ports->continents, PORT_MAP_BYTES);
+    g_plane0 = port_planes[0];
+    g_plane1 = port_planes[1];
+    g_plane2 = port_planes[2];
+    g_plane3 = port_planes[3];
+    g_map_size.w = PORT_MAP_COLUMNS;
+    g_map_size.h = PORT_MAP_ROWS;
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    serve_the_search_pool();
+    for (index = 0; index < 4; index++) {
+        g_nation_name_word[index] = (i16)(index % 2);
+        g_nation_name[index] = (i16)((index + 1) % 2);
+    }
+    g_ctitle_word[PORT_MORE_TITLE] = 0;
+    g_route_label[PORT_EXTRA_LABEL] = 1;
+    __builtin_memset(g_colonies, 0, ASKED_PORTS * sizeof g_colonies[0]);
+    for (index = 0; index < ASKED_PORTS; index++) {
+        g_colonies[index].x = ports->colonies[index].x;
+        g_colonies[index].y = ports->colonies[index].y;
+        g_colonies[index].nation = ports->colonies[index].nation;
+        __builtin_memcpy(g_colonies[index].name, ports->colonies[index].name, PORT_NAME_BYTES);
+    }
+    g_game.colony_count = ports->colony_count;
+    g_game.turn_nation = ports->turn_nation;
+    __builtin_memset(&g_units[PORT_UNIT], 0, sizeof g_units[0]);
+    g_units[PORT_UNIT].x = ports->unit_x;
+    g_units[PORT_UNIT].y = ports->unit_y;
+    g_units[PORT_UNIT].type = ports->unit_type;
+    g_cur_colony_rec = &g_colonies[0];
+    g_ocean_x = 0;
+    g_ocean_y = 0;
+}
+
+static int port_asked(void *name, int unit, void *typed, int kind)
+{
+    struct port_asking_case ports;
+    int picked;
+
+    (void)name;
+    (void)typed;
+    if (!read_exactly(&ports, sizeof ports))
+        exit(1);
+    set_up_the_ports(&ports);
+    picked = ask_port(unit, kind >> 2, (kind >> 1) & 1, kind & 1);
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    return picked;
+}
+
+static void run_ask_port_cases(void) { run_popup_ask_cases(port_asked); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units and num_cargo_vessels
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -16725,7 +16835,8 @@ __attribute__((weak)) void listbox_release(unsigned h) { note_call(RELEASE_LIST_
 __attribute__((weak)) void image_button_release(unsigned h) { note_call(RELEASE_IMAGE_BUTTON, 0)->numbers[0] = h; }
 
 /* The heap group's count of the memory let go of, noted with the buttons to show which
- * comes first. */
+ * comes first. The port keeps a heap's block itself and asks the system nothing about it,
+ * so the unlocks of the heap's own block are left out. */
 extern unsigned char unlocks_asked;
 
 __attribute__((weak)) void MSDisposeRadio(int count, unsigned h)
@@ -16734,7 +16845,7 @@ __attribute__((weak)) void MSDisposeRadio(int count, unsigned h)
 
     note->numbers[0] = (i16)h;
     note->numbers[1] = (i16)count;
-    note->numbers[2] = unlocks_asked;
+    note->numbers[2] = (unsigned char)(unlocks_asked - heap_block_unlocks_asked);
 }
 
 extern void end_control(void *control) __asm__("_ZN10DlgControlD1Ev");
@@ -16768,6 +16879,7 @@ static void end_radio_set(void *control)
     radios->count = count_and_memory[0];
     radios->hmem = count_and_memory[1];
     unlocks_asked = 0;
+    heap_block_unlocks_asked = 0;
     end_radio_set_itself(control);
 }
 
@@ -17502,6 +17614,7 @@ const struct oracle_runner window_system_runners[] = {
     { "get_defense", run_get_defense_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
+    { "ask_port", run_ask_port_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },

@@ -19,6 +19,8 @@ static char block[BLOCK_BYTES];
 static MemBlock heap;
 static unsigned char blocks_given_up;
 unsigned char unlocks_asked;
+/* Of those, the unlocks of the block MSAllocateHandle gave. */
+unsigned char heap_block_unlocks_asked;
 static unsigned long size_last_asked_for;
 
 /* The record the heap routines hand the empty reporters; the oracle's globals lack it. */
@@ -40,8 +42,9 @@ __attribute__((weak)) int MSDisposeHandle(unsigned handle)
 
 __attribute__((weak)) void *MSHUnlock(int handle)
 {
-    (void)handle;
     unlocks_asked++;
+    if (handle == HEAP_HANDLE)
+        heap_block_unlocks_asked++;
     return 0;
 }
 
