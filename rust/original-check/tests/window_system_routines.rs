@@ -112,7 +112,7 @@ use colonization_rules::map_clicks::{
     MapPointer, PLAIN_CLICK, SEND_TO_SQUARE,
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
-use colonization_rules::map_making::bloop;
+use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
@@ -17939,6 +17939,212 @@ fn bloop_matches_the_original() {
         }
     }
     assert_matches_original("bloop", &oracle_input, &ported_results);
+}
+
+/// A brush that walks from a square of a map.
+type Brush = fn(&mut Game, &mut NotingSystem, &Controls, i16, i16);
+
+/// The brush bounds the map is made with, with and without a margin north and south; bounds
+/// that hold one square; bounds with an edge past what a signed byte holds, so that the
+/// east edge is below the west, or the west edge below the map. From the middle of the map, near each corner of the bounds,
+/// and on the west edge; generators seeded at each end of their range and between; the
+/// opening sent away or not.
+fn assert_brush_matches_the_original(routine: &str, brush: Brush) {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    const SEEDS: [u16; 5] = [0, 1, 12345, 0x7fff, 0xffff];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for map_size in MAP_SIZES {
+        let (width, height) = (map_size.width, map_size.height);
+        let all_bounds: [[i16; 4]; 5] = [
+            [3, width - 6, 0, height],
+            [3, width - 6, 5, height - 6],
+            [19, 21, 9, 11],
+            [3, 200, -1, height],
+            [200, width - 6, 0, height],
+        ];
+        for [west, east, north, south] in all_bounds {
+            let starts = [
+                (width / 2, height / 2),
+                (4, 6),
+                (width - 7, height - 7),
+                (west, height / 2),
+                (20, 10),
+            ];
+            for (x, y) in starts {
+                for seed in SEEDS {
+                    let is_sent_away = seed % 2 == 1;
+                    let numbers = [
+                        width,
+                        height,
+                        x,
+                        y,
+                        i16::from(is_sent_away),
+                        west,
+                        east,
+                        north,
+                        south,
+                        seed as i16,
+                    ];
+                    for number in numbers {
+                        oracle_input.extend(number.to_le_bytes());
+                    }
+                    let mut game = game_with_patterned_sites(map_size, is_sent_away);
+                    game.steps.column_steps = COMPASS_COLUMN_STEPS;
+                    game.steps.row_steps = COMPASS_ROW_STEPS;
+                    game.brush_bounds = BrushBounds {
+                        west: west as i8,
+                        east: east as i8,
+                        north: north as i8,
+                        south: south as i8,
+                    };
+                    game.random = RandomGenerator::seeded_with(seed);
+                    let mut system = noting_system(0);
+                    brush(&mut game, &mut system, &Controls::default(), x, y);
+                    ported_results.extend(sites_and_calls(&game, &system));
+                    ported_results.extend(game.random.state.to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_matches_original(routine, &oracle_input, &ported_results);
+}
+
+#[test]
+fn island_matches_the_original() {
+    assert_brush_matches_the_original("island", island);
+}
+
+#[test]
+fn blob_matches_the_original() {
+    assert_brush_matches_the_original("blob", blob);
+}
+
+#[test]
+fn blob2_matches_the_original() {
+    assert_brush_matches_the_original("blob2", blob2);
+}
+
+const RING_COLUMN_STEPS: [i8; 21] = [
+    0, 1, 1, 1, 0, -1, -1, -1, 0, 2, 2, 2, 0, -2, -2, -2, -1, 1, 1, -1, 0,
+];
+const RING_ROW_STEPS: [i8; 21] = [
+    -1, -1, 0, 1, 1, 1, 0, -1, -2, -1, 0, 1, 2, 1, 0, -1, -2, -2, 2, 2, 0,
+];
+const TERRAIN_PATTERN_SALT: usize = 37;
+const OCEAN_BYTE: u8 = 25;
+const HIGH_GROUND_BIT: u8 = 0x20;
+const RIVER_BIT: u8 = 0x40;
+
+/// A map of a land in an ocean, or of land to its edges, its kinds of land, high ground and
+/// rivers drawn from the pattern; the bytes past the map hold the pattern itself.
+fn land_in_an_ocean(map_size: MapSize, is_land_to_the_edges: bool) -> Vec<u8> {
+    let (width, height) = (i32::from(map_size.width), i32::from(map_size.height));
+    let mut terrain: Vec<u8> = (0..SITES_BYTES)
+        .map(|position| pattern_byte(position, TERRAIN_PATTERN_SALT))
+        .collect();
+    for y in 0..height {
+        for x in 0..width {
+            let position = (y * width + x) as usize;
+            let across = (2 * x - width) * height;
+            let down = (2 * y - height) * width;
+            let is_land = is_land_to_the_edges
+                || across * across + down * down < (width * height * 7 / 10).pow(2);
+            let seed = terrain[position];
+            terrain[position] = if !is_land {
+                OCEAN_BYTE
+            } else if seed.is_multiple_of(7) {
+                (seed % 24) | HIGH_GROUND_BIT
+            } else if seed.is_multiple_of(23) {
+                (seed % 16) | RIVER_BIT
+            } else if seed.is_multiple_of(11) {
+                16 + seed % 9
+            } else {
+                seed % 16
+            };
+        }
+    }
+    terrain
+}
+
+/// Every land mass and climate the game draws, from none to 3, with the two other options
+/// set; seeds at each end of their range and between; two map sizes, each with a land in
+/// an ocean and with land to its edges; the planes' bytes in use as many as the map has,
+/// and fewer. A count of bytes past 16 bits is left out: the oracle's copy takes all 32 of
+/// them.
+#[test]
+fn do_rivers_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    const SEEDS: [u16; 3] = [1, 12345, 0xffff];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let maps = MAP_SIZES
+        .into_iter()
+        .flat_map(|map_size| [(map_size, false), (map_size, true)]);
+    for (map_size, is_land_to_the_edges) in maps {
+        let terrain = land_in_an_ocean(map_size, is_land_to_the_edges);
+        let squares = (map_size.width * map_size.height) as u16;
+        for map_bytes in [squares, squares / 2] {
+            for land_mass in 0..=3 {
+                for climate in 0..=3 {
+                    for seed in SEEDS {
+                        let world_options = [land_mass, 2 - land_mass % 3, 1, climate];
+                        let is_sent_away = seed % 2 == 1;
+                        let numbers = [
+                            map_size.width,
+                            map_size.height,
+                            map_bytes as i16,
+                            world_options[0],
+                            world_options[1],
+                            world_options[2],
+                            world_options[3],
+                            seed as i16,
+                            i16::from(is_sent_away),
+                        ];
+                        for number in numbers {
+                            oracle_input.extend(number.to_le_bytes());
+                        }
+                        oracle_input.extend(&terrain);
+                        let mut game = game_with_patterned_sites(map_size, is_sent_away);
+                        game.map.terrain = terrain.clone();
+                        game.map_bytes = u32::from(map_bytes);
+                        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+                        game.steps.row_steps = COMPASS_ROW_STEPS;
+                        game.steps.side_column_steps = SIDE_COLUMN_STEPS;
+                        game.steps.side_row_steps = SIDE_ROW_STEPS;
+                        game.steps.field_column_steps = RING_COLUMN_STEPS;
+                        game.steps.field_row_steps = RING_ROW_STEPS;
+                        game.world_options = world_options;
+                        game.random = RandomGenerator::seeded_with(seed);
+                        let mut system = noting_system(0);
+                        do_rivers(&mut game, &mut system, &Controls::default());
+                        ported_results.extend(&game.map.terrain);
+                        ported_results.extend(sites_and_calls(&game, &system));
+                        ported_results.extend(game.random.state.to_le_bytes());
+                    }
+                }
+            }
+        }
+    }
+    assert_matches_original("do_rivers", &oracle_input, &ported_results);
 }
 
 /// Up to twelve checks in a row from the first page, with the clock moving on by more and

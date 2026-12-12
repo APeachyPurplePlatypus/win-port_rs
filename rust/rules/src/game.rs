@@ -34,6 +34,7 @@ use crate::leader::{LeaderTraits, LEADER_TRAITS_BYTES};
 use crate::map::MapSize;
 use crate::map::{CoarseGrid, COARSE_GRID_COLUMNS, COARSE_GRID_ROWS};
 use crate::map_file::MAP_FILE_NAME_BYTES;
+use crate::map_making::{BrushBounds, WORLD_OPTION_COUNT};
 use crate::map_pictures::{MapArt, MapDrawing};
 use crate::map_planes::MapPlanes;
 use crate::map_view::{MapCursor, MapView};
@@ -541,6 +542,10 @@ pub struct Game {
     pub opening_page_shown_at: i32,
     /// Raised once the opening's pages are over.
     pub are_opening_pages_over: bool,
+    /// Where the brushes that make a new map may walk.
+    pub brush_bounds: BrushBounds,
+    /// The player's choices for the new world's land, from 0 to 2 each.
+    pub world_options: [i16; WORLD_OPTION_COUNT],
     pub is_viewer_dismissed: bool,
     pub is_work_buffer_dismissed: bool,
     pub is_bordered_window_dismissed: bool,
@@ -816,6 +821,8 @@ impl Game {
             next_opening_page: 0,
             opening_page_shown_at: 0,
             are_opening_pages_over: false,
+            brush_bounds: BrushBounds::default(),
+            world_options: [0; WORLD_OPTION_COUNT],
             is_viewer_dismissed: false,
             is_work_buffer_dismissed: false,
             is_bordered_window_dismissed: false,
