@@ -233,3 +233,4 @@ Popup_make_window
 Popup_make_controls
 Popup_close
 Popup_draw
+Popup_dtor

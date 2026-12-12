@@ -81,17 +81,41 @@ pub fn popup_make_window(
     WINDOW_MADE
 }
 
-/// The window object popups open over: the main window, or the backdrop while it is open.
-fn popup_owner_screen(game: &Game) -> Screen {
+/// The window objects popups may open over.
+enum PopupOwner {
+    MainWindow,
+    Backdrop,
+}
+
+/// Which window object popups open over: the main window, or the backdrop while it is open.
+fn popup_owner(game: &Game, routine: &str) -> PopupOwner {
     match popup_owner_get(game) {
-        MAIN_WINDOW_OBJECT => game.main_window,
-        BACKDROP_OBJECT => match &game.backdrop {
-            Some(backdrop) => backdrop.screen,
-            None => panic!("{ROUTINE} opens a popup over the backdrop, which is not open"),
-        },
+        MAIN_WINDOW_OBJECT => PopupOwner::MainWindow,
+        BACKDROP_OBJECT if game.backdrop.is_some() => PopupOwner::Backdrop,
+        BACKDROP_OBJECT => panic!("{routine} finds popups opening over the backdrop, which is not open"),
         other => panic!(
-            "{ROUTINE} opens a popup over the window object at {:#010x}, which the port does not keep",
+            "{routine} finds popups opening over the window object at {:#010x}, which the port does not keep",
             other.0
         ),
     }
 }
+
+fn popup_owner_screen(game: &Game) -> Screen {
+    match popup_owner(game, ROUTINE) {
+        PopupOwner::MainWindow => game.main_window,
+        PopupOwner::Backdrop => game.backdrop.as_ref().expect(BACKDROP_IS_OPEN).screen,
+    }
+}
+
+/// The window object popups open over, to be changed by `routine`.
+pub(crate) fn popup_owner_screen_mut<'game>(
+    game: &'game mut Game,
+    routine: &str,
+) -> &'game mut Screen {
+    match popup_owner(game, routine) {
+        PopupOwner::MainWindow => &mut game.main_window,
+        PopupOwner::Backdrop => &mut game.backdrop.as_mut().expect(BACKDROP_IS_OPEN).screen,
+    }
+}
+
+const BACKDROP_IS_OPEN: &str = "popups open over the backdrop only while it is open";
