@@ -7,6 +7,7 @@ use crate::far_pointer::FarPointer;
 use crate::heap::{heap_create, heap_destroy, heap_get, Heap};
 use crate::host::WindowSystem;
 use crate::popup::{popup_item_x_size, Popup, EXTRA_BUTTON_LIMIT};
+use crate::screen_area::Rect;
 use crate::window_system::{msget_line_height_1050_834b, msget_text_length_1050_8391};
 
 /// Where an item's fields are in its record, and how long the record is.
@@ -140,7 +141,25 @@ pub const PICTURE_NEXT: usize = 0x14;
 pub const PICTURE_PREVIOUS: usize = 0x18;
 const PICTURE_BYTES: u16 = 0x1c;
 /// How wide a picture is before its text.
-const PICTURE_WIDTH_WITHOUT_TEXT: i16 = 0x20;
+pub const PICTURE_WIDTH_WITHOUT_TEXT: i16 = 0x20;
+
+/// The area a popup's picture takes, as it was last drawn.
+pub(crate) fn picture_area(arena: &Heap, picture: usize, reader: &str) -> Rect {
+    let edge = |index: usize| arena.number_at(picture + PICTURE_AREA + 2 * index, reader);
+    Rect {
+        left: edge(0),
+        top: edge(1),
+        right: edge(2),
+        bottom: edge(3),
+    }
+}
+
+pub(crate) fn set_picture_area(arena: &mut Heap, picture: usize, area: &Rect, writer: &str) {
+    let edges = [area.left, area.top, area.right, area.bottom];
+    for (index, edge) in edges.into_iter().enumerate() {
+        arena.set_number_at(picture + PICTURE_AREA + 2 * index, edge, writer);
+    }
+}
 
 /// The original's `Popup_sprite`: adds a picture, with an id and a text if one is given,
 /// to the end of the popup's pictures, the first one also becoming the chosen one, and

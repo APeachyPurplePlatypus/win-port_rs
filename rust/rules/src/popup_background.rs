@@ -22,7 +22,7 @@ const LIGHT_FRAME_COLOR: u8 = 0x19;
 const DARK_OUTLINES: usize = 4;
 const LIGHT_OUTLINES: usize = 2;
 /// The tribe whose portrait a framed popup draws as it fills its window.
-const PORTRAIT_TRIBE: i16 = 5;
+pub const PORTRAIT_TRIBE: i16 = 5;
 
 /// The original's `Popup_fill_area`: fills the popup's window. A framed popup tiles its
 /// window, draws the portrait of [`PORTRAIT_TRIBE`] where that is the popup's tribe, and
