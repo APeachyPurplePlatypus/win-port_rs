@@ -6,14 +6,6 @@
  * compared. See oracle_support.h.
  */
 #include "oracle_support.h"
-
-/* Other groups bring their own weak stand-ins for these routines, so the originals are built
- * under names of this group's own. */
-#define asm_fill_rect original_asm_fill_rect
-#define asm_copy_bits original_asm_copy_bits
-#define asm_draw_sprite original_asm_draw_sprite
-#define asm_draw_mono_sprite original_asm_draw_mono_sprite
-#define asm_wipe_rows original_asm_wipe_rows
 #include "../../../../src/asm/seg19_blit.c"
 
 #define BITMAP_BYTES 768
