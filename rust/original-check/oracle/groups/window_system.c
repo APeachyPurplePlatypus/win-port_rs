@@ -18050,6 +18050,55 @@ static int power_beside_colony(void *name, int chosen, void *typed, int kind)
 static void run_siege_check_cases(void) { run_popup_ask_cases(colony_besieged); }
 static void run_siege_check_2_cases(void) { run_popup_ask_cases(power_beside_colony); }
 
+/* job_change_legal
+ * Run as siege_check's runner runs it, the case's letters and flags unused. The siege's case
+ * goes on with the job's own:
+ * case:   the current colony's population, each of its people's jobs and specialities and its
+ *         building bits (one byte each); the first unit on its square (16-bit); each unit
+ *         kind's job (one byte each); each speciality's school (16-bit each); the person and
+ *         the job (16-bit each).
+ * answer: the objection, as popup_ask's answer. */
+#define JOB_PEOPLE 32
+#define JOB_BUILDING_BYTES 6
+#define JOB_SPECIALTIES 28
+
+struct job_legal_case {
+    signed char population;
+    unsigned char jobs[JOB_PEOPLE];
+    unsigned char specialties[JOB_PEOPLE];
+    unsigned char buildings[JOB_BUILDING_BYTES];
+    i16 first_unit;
+    signed char unit_kind_jobs[SIEGE_UNIT_KINDS];
+    i16 schools[JOB_SPECIALTIES];
+    i16 arguments[2];
+} __attribute__((packed));
+
+static int job_objected(void *name, int chosen, void *typed, int kind)
+{
+    struct job_legal_case given;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_siege();
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_colonies[0].pop = given.population;
+    __builtin_memcpy(g_colonies[0].jobs, given.jobs, JOB_PEOPLE);
+    __builtin_memcpy(g_colonies[0].spec, given.specialties, JOB_PEOPLE);
+    __builtin_memcpy(g_colonies[0].flags, given.buildings, JOB_BUILDING_BYTES);
+    g_tile_first_unit = given.first_unit;
+    for (index = 0; index < SIEGE_UNIT_KINDS; index++)
+        g_unit_type_class[index] = given.unit_kind_jobs[index];
+    for (index = 0; index < JOB_SPECIALTIES; index++)
+        g_spec_recs[index].school = given.schools[index];
+    return job_change_legal(given.arguments[0], given.arguments[1]);
+}
+
+static void run_job_change_legal_cases(void) { run_popup_ask_cases(job_objected); }
+
 /* ask_port
  * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
  * the port chosen to begin with as its flags shifted left by two, above whether the unit's
@@ -21075,6 +21124,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_fortify", run_orders_fortify_cases },
     { "siege_check", run_siege_check_cases },
     { "siege_check_2", run_siege_check_2_cases },
+    { "job_change_legal", run_job_change_legal_cases },
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },

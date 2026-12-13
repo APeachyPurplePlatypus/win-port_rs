@@ -35,6 +35,7 @@ use colonization_rules::child_window_making::{
 };
 use colonization_rules::choice_presses::*;
 use colonization_rules::colonist::NAME_OFFSET as SPECIALTY_NAME_OFFSET;
+use colonization_rules::colonist::SCHOOL_OFFSET as SPECIALTY_SCHOOL_OFFSET;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony;
 use colonization_rules::colony::{
@@ -143,6 +144,7 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::intervention::intervention;
+use colonization_rules::job_objections::job_change_legal;
 use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
@@ -29238,6 +29240,7 @@ struct AskCase {
     promotion: Option<PromotionCase>,
     fortification: Option<FortifyCase>,
     siege: Option<SiegeCase>,
+    job_legal: Option<JobLegalCase>,
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
     stop_naming: Option<StopNaming>,
@@ -34592,6 +34595,125 @@ impl SiegeCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: a colony's bytes of buildings and the
+/// specialities whose school is given.
+const JOB_BUILDING_BYTES: usize = 6;
+const JOB_SPECIALTIES: usize = 28;
+
+/// The job's case of `job_change_legal`: the siege's case, with the current colony's people
+/// and buildings, the first unit on its square, each unit kind's job, each speciality's
+/// school, and the person given the job.
+#[derive(Clone)]
+struct JobLegalCase {
+    siege: SiegeCase,
+    population: i8,
+    jobs: [u8; JOB_PEOPLE],
+    specialties: [u8; JOB_PEOPLE],
+    buildings: [u8; JOB_BUILDING_BYTES],
+    first_unit: i16,
+    unit_kind_jobs: [i8; SIEGE_UNIT_KINDS],
+    schools: [i16; JOB_SPECIALTIES],
+    arguments: [i16; 2],
+}
+
+thread_local! {
+    static JOB_LEGAL_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
+/// Populations: one, the three a stockade keeps, four, and a colony full or nearly.
+const JOB_LEGAL_POPULATIONS: [i8; 6] = [1, 2, 3, 4, 31, 32];
+/// Jobs held: farmers and fishermen, the last unlimited job and one above it, a teacher,
+/// the plain colonist's, a soldier's and the last counted, so that some are held three
+/// times.
+const JOBS_HELD: [u8; 9] = [0, 8, 9, 10, 13, 18, 18, 21, 24];
+/// Jobs given: those held, the jobs just inside the limits and a dragoon's. Left out: jobs
+/// past the 25 the original counts, which it would count past its list.
+const JOBS_GIVEN: [i16; 11] = [0, 8, 9, 10, 13, 18, 19, 20, 21, 23, 24];
+/// Specialities: a few kinds, the indentured servant and the plain colonist from the docks
+/// looked up as one.
+const JOB_SPECIALTIES_HELD: [u8; 6] = [0, 4, 13, 18, 25, 28];
+/// Building bytes: none, every bit, the stockade and docks, the schoolhouse alone, the
+/// college alone and the two together.
+const JOB_BUILDING_BYTES_GIVEN: [u8; 6] = [0x00, 0xff, 0x41, 0x10, 0x20, 0x30];
+/// Schools: anywhere, the college's, the university's and none.
+const SCHOOLS_GIVEN: [i16; 5] = [0, 1, 2, 3, 4];
+/// Unit kinds' jobs: a job, and none for a unit that is not a colonist.
+const UNIT_KIND_JOBS: [i8; 3] = [0, 19, -1];
+
+impl JobLegalCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.siege.oracle_input();
+        bytes.push(self.population as u8);
+        bytes.extend(self.jobs);
+        bytes.extend(self.specialties);
+        bytes.extend(self.buildings);
+        bytes.extend(self.first_unit.to_le_bytes());
+        bytes.extend(self.unit_kind_jobs.map(|job| job as u8));
+        bytes.extend(numbers_bytes(&self.schools));
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.siege.set_up(game);
+        let colony = game.colonies[0].as_mut();
+        colony[colony::POPULATION_OFFSET] = self.population as u8;
+        colony[JOBS_OFFSET..][..JOB_PEOPLE].copy_from_slice(&self.jobs);
+        colony[SPECIALTIES_OFFSET..][..JOB_PEOPLE].copy_from_slice(&self.specialties);
+        colony[BUILDING_BITS_OFFSET..][..JOB_BUILDING_BYTES].copy_from_slice(&self.buildings);
+        game.colony_square_first_unit = self.first_unit;
+        for (record, job) in game.unit_type_jobs.iter_mut().zip(self.unit_kind_jobs) {
+            record.0[0] = job as u8;
+        }
+        for (record, school) in game.specialties.iter_mut().zip(self.schools) {
+            record.0[SPECIALTY_SCHOOL_OFFSET..][..2].copy_from_slice(&school.to_le_bytes());
+        }
+        JOB_LEGAL_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+}
+
+/// A colony of the siege's case with people inside it and colonists on its square, one of
+/// whom is given a job. A person past those on the square is left out: the original would
+/// read the record before the unit table for it, and so is a unit's speciality outside the
+/// table, which the original reads before or past it for a teacher.
+fn random_job_legal_case(dice: &mut Dice) -> JobLegalCase {
+    let mut siege = random_siege_case(dice);
+    for unit in &mut siege.units {
+        unit.specialty = dice.pick(&JOB_SPECIALTIES_HELD);
+    }
+    let unit_kind_jobs: [i8; SIEGE_UNIT_KINDS] =
+        std::array::from_fn(|_| dice.pick(&UNIT_KIND_JOBS));
+    let colony_square = (siege.colony_x, siege.colony_y);
+    let first_unit = (0..siege.unit_count.min(SIEGE_UNITS as i16))
+        .find(|&unit| {
+            let unit = &siege.units[unit as usize];
+            (unit.x, unit.y) == colony_square && unit.above == NO_FRAME
+        })
+        .unwrap_or(NO_FRAME);
+    let mut colonists_on_square = 0;
+    let mut unit = first_unit;
+    while unit >= 0 {
+        let given = &siege.units[unit as usize];
+        if unit_kind_jobs[usize::from(given.kind)] >= 0 {
+            colonists_on_square += 1;
+        }
+        unit = given.below;
+    }
+    let population = dice.pick(&JOB_LEGAL_POPULATIONS);
+    let people = i16::from(population) + colonists_on_square;
+    JobLegalCase {
+        siege,
+        population,
+        jobs: std::array::from_fn(|_| dice.pick(&JOBS_HELD)),
+        specialties: std::array::from_fn(|_| dice.pick(&JOB_SPECIALTIES_HELD)),
+        buildings: std::array::from_fn(|_| dice.pick(&JOB_BUILDING_BYTES_GIVEN)),
+        first_unit,
+        unit_kind_jobs,
+        schools: std::array::from_fn(|_| dice.pick(&SCHOOLS_GIVEN)),
+        arguments: [dice.roll(people as u32) as i16, dice.pick(&JOBS_GIVEN)],
+    }
+}
+
 /// A tribe meeting a wagon train, laid over the trade's case: the tribe's anger with each
 /// power, after the word the original reads as its anger with no power, the wagon train's owner byte, home and the units above and below it, the records
 /// after it, the units counted past it, the unit selected, each power's count of units and
@@ -35561,6 +35683,9 @@ impl AskCase {
         if let Some(siege) = &self.siege {
             bytes.extend(siege.oracle_input());
         }
+        if let Some(job_legal) = &self.job_legal {
+            bytes.extend(job_legal.oracle_input());
+        }
         if let Some(ports) = &self.ports {
             bytes.extend(ports.oracle_input());
         }
@@ -35754,6 +35879,9 @@ impl AskCase {
         }
         if let Some(siege) = &self.siege {
             siege.set_up(&mut game);
+        }
+        if let Some(job_legal) = &self.job_legal {
+            job_legal.set_up(&mut game);
         }
         if let Some(ports) = &self.ports {
             ports.set_up(&mut game);
@@ -36250,6 +36378,9 @@ enum Asking {
     Fortifying,
     /// The units around the current colony are counted, as the siege's case lays out.
     Besieging,
+    /// One of the current colony's people is given a job, as the job's case lays out, which
+    /// may run a popup for each square around the colony.
+    ObjectingToJob,
     /// A tribe meets a wagon train, as the trade's case and the meeting's lay out.
     MeetingWagons,
 }
@@ -36410,6 +36541,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MakingOnTheDocks
         | Asking::Preassigning
         | Asking::Beaching
+        | Asking::ObjectingToJob
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::Landing
@@ -36495,6 +36627,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Promoting
                 | Asking::Fortifying
                 | Asking::Besieging
+                | Asking::ObjectingToJob
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -36653,6 +36786,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let siege = match asking {
         Asking::Besieging => Some(random_siege_case(dice)),
+        _ => None,
+    };
+    let job_legal = match asking {
+        Asking::ObjectingToJob => Some(random_job_legal_case(dice)),
         _ => None,
     };
     let fortification = match asking {
@@ -36908,6 +37045,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         promotion,
         fortification,
         siege,
+        job_legal,
         defence,
         removal,
         ports,
@@ -39846,6 +39984,22 @@ fn orders_fortify_matches_the_original() {
         Asking::Fortifying,
         3000,
         0x5c6a,
+    );
+}
+
+/// A person inside the colony or on its square given each job, by colonies of each size
+/// with and without a stockade, docks and schools, under siege or not.
+#[test]
+fn job_change_legal_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "job_change_legal",
+        |game, system, controls, report, _, _, fonts| {
+            let [colonist, job] = JOB_LEGAL_ARGUMENTS.with(Cell::get);
+            job_change_legal(game, system, controls, report, colonist, job, fonts)
+        },
+        Asking::ObjectingToJob,
+        4000,
+        0x5c85,
     );
 }
 
