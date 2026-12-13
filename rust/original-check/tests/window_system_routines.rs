@@ -51,6 +51,7 @@ use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
+use colonization_rules::colony_misc_panel::colony_win_draw_miscellaneous;
 use colonization_rules::colony_options::game_colony_options;
 use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
@@ -12988,6 +12989,115 @@ fn a_hammer_one_less_than_nought_wide_is_refused() {
             panel: 0,
         },
     );
+}
+
+/// Each colony mode the panel shows, and ones it does not; shown at once and not, as nought,
+/// one and another number; buttons with no window of their own and with one; what is built
+/// a building, a unit and nothing, with hammers put in and none; goods made rising from
+/// nought, from below it and not at all.
+#[test]
+fn colony_win_draw_miscellaneous_matches_the_original() {
+    const NOT_SHOWN_MODES: [i16; 2] = [3, 0xff];
+    let mut dice = Dice(0x3c15);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for mode in [0, 1, 2].into_iter().chain(NOT_SHOWN_MODES) {
+            for _ in 0..30 {
+                let colony = dice.pick(&[0, 1, 3]);
+                cases.push(DrawnCase {
+                    numbers: [
+                        colony,
+                        mode,
+                        dice.pick(&[0, 1, 7]),
+                        dice.pick(&[0, 0x51]),
+                        dice.pick(&[0, 0x63]),
+                        colony + dice.pick(&[1, 2]),
+                    ],
+                    more: [
+                        dice.pick(&[0, -3, 2]),
+                        dice.pick(&[0, 1, 3]),
+                        dice.pick(&[-1, 0, 12, 42, 45]),
+                        dice.pick(&[0, 30, 200]),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                    ..window
+                });
+            }
+        }
+    }
+    let cases: Vec<DrawnCase> = cases
+        .into_iter()
+        .filter(|case| {
+            let mut game = case.game();
+            let mut system = case.system();
+            draw_miscellaneous_case(case, &mut game, &mut system);
+            system.calls.len() <= NOTED_CALLS
+        })
+        .collect();
+    assert!(cases.len() > 200, "only {} cases", cases.len());
+    assert_drawn_as_the_original(
+        "ColonyWin_DrawMiscellaneous",
+        &cases,
+        draw_miscellaneous_case,
+    );
+}
+
+fn draw_miscellaneous_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    use colonization_rules::colony::{CONSTRUCTION_ITEM_OFFSET, HAMMERS_OFFSET};
+    const TALLIED_GOODS: usize = 20;
+
+    let [colony, mode, shown_at_once, buy_button, change_button, colony_count] = case.numbers;
+    let [made, made_step, item, hammers, ..] = case.more;
+    game.header.set_colony_count(colony_count);
+    game.header.set_unit_count(0);
+    let record = &mut game.colonies[colony as usize].0;
+    record[CONSTRUCTION_ITEM_OFFSET] = item as u8;
+    record[HAMMERS_OFFSET..HAMMERS_OFFSET + 2].copy_from_slice(&hammers.to_le_bytes());
+    for goods in 0..TALLIED_GOODS {
+        game.cash_flow.production[goods] = made + goods as i16 * made_step;
+        game.cash_flow.deficit[goods] = 0;
+        game.cash_flow.shortfall[goods] = 0;
+        game.goods_input[goods] = 0;
+        game.cash_flow.consumption[goods] = 0;
+    }
+    game.colony_mode = mode as u8;
+    let button = |system_window| Control {
+        system_window,
+        ..Control::default()
+    };
+    let port = case.port();
+    let picture = picture_port_of(case);
+    let frame = case.frame();
+    let colony_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    colony_win_draw_miscellaneous(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &colony_screen,
+        &case.screen(),
+        &ColonyWindow { colony, panel: 0 },
+        [&button(buy_button), &button(change_button)],
+        shown_at_once != 0,
+        START_FONTS[0],
+    );
+    [
+        game.current.colony_requested,
+        game.current.colony_record as i16,
+    ]
 }
 
 /// What a colony makes in a turn, as a case of the make list gives it.
