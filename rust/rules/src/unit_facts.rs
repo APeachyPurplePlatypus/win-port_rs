@@ -2,6 +2,7 @@
 
 use crate::arithmetic::{max_int_1030_ead6, xy_dist};
 use crate::cargo::{get_cargo, get_cargo_amount, FULL_SLOT_AMOUNT};
+use crate::colonist;
 use crate::colony::{self, Colony};
 use crate::game::Game;
 use crate::map::on_map;
@@ -39,6 +40,21 @@ pub fn move_rate(game: &Game, unit_index: i16) -> u8 {
     } else {
         moves_of_kind
     }
+}
+
+/// How many jobs, from the colonist's on, have a unit kind in [`Game::job_unit_kinds`].
+pub const JOB_UNIT_KIND_COUNT: usize = 9;
+
+/// The original's `unit_of_job`: the unit kind a job makes when its colonist leaves a colony.
+/// Panics for a job before the colonist's or past the table, whose kind the original reads
+/// from the data beside it.
+pub fn unit_of_job(game: &Game, job: i16) -> i16 {
+    let place = job.wrapping_sub(colonist::COLONIST);
+    usize::try_from(place)
+        .ok()
+        .and_then(|place| game.job_unit_kinds.get(place))
+        .map(|&kind| i16::from(kind))
+        .unwrap_or_else(|| panic!("unit_of_job reads the unit kind of job {job}, past the table"))
 }
 
 /// The original's `job_of_unit`: the job a unit's kind does as a colonist, negative for a

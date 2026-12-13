@@ -34,6 +34,22 @@ static void run_job_is_useful_cases(void)
     }
 }
 
+#define JOB_UNIT_KIND_COUNT 9
+
+/* case: the unit kind of each job from the colonist's on (one signed byte each), then the
+ *       job (16-bit)
+ * answer: the routine's result (16-bit) */
+static void run_unit_of_job_cases(void)
+{
+    signed char job_unit_kinds[JOB_UNIT_KIND_COUNT];
+    i16 job;
+
+    while (read_exactly(job_unit_kinds, sizeof job_unit_kinds) && read_exactly(&job, sizeof job)) {
+        __builtin_memcpy(g_job_unit_type, job_unit_kinds, sizeof job_unit_kinds);
+        write_i16(unit_of_job(job));
+    }
+}
+
 #define COLONY_JOBS_PATTERN_SALT 151
 #define PATTERNED_COLONY_COUNT 2
 
@@ -311,6 +327,7 @@ const struct oracle_runner colony_jobs_runners[] = {
     { "crc", run_crc_cases },
     { "assess_upkeep", run_assess_upkeep_cases },
     { "job_is_useful", run_job_is_useful_cases },
+    { "unit_of_job", run_unit_of_job_cases },
     { "nth_guy_in_job", run_nth_guy_in_job_cases },
     { "specialty_count", run_specialty_count_cases },
     { "rebel_level", run_rebel_level_cases },
