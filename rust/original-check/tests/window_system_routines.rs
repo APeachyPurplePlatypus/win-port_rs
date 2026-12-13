@@ -96,6 +96,7 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::edge_pictures::init_cloak_sprites;
+use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
 use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
@@ -195,6 +196,7 @@ use colonization_rules::map_window::{
 };
 use colonization_rules::market::{
     DRIFT_OFFSET, FALL_OFFSET, LEAST_PRICE_OFFSET, MOST_PRICE_OFFSET, RISE_OFFSET,
+    STARTING_PRICE_HIGH_OFFSET, STARTING_PRICE_LOW_OFFSET,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
@@ -29318,6 +29320,7 @@ struct AskCase {
     war: Option<WarCase>,
     sound: Option<SoundCase>,
     music: Option<MusicCase>,
+    europe_start: Option<EuropeStartCase>,
     peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
@@ -36843,6 +36846,9 @@ impl AskCase {
         if let Some(music) = &self.music {
             bytes.extend(music.oracle_input());
         }
+        if let Some(europe_start) = &self.europe_start {
+            bytes.extend(europe_start.oracle_input());
+        }
         if let Some(peace) = &self.peace {
             bytes.extend(peace.oracle_input());
         }
@@ -37064,6 +37070,9 @@ impl AskCase {
         if let Some(music) = &self.music {
             music.set_up(&mut game);
         }
+        if let Some(europe_start) = &self.europe_start {
+            europe_start.set_up(&mut game);
+        }
         if let Some(peace) = &self.peace {
             peace.set_up(&mut game);
         }
@@ -37272,6 +37281,9 @@ impl AskCase {
         if self.music.is_some() {
             bytes.extend(MusicCase::written(&game, &system, tracks_played));
         }
+        if self.europe_start.is_some() {
+            bytes.extend(EuropeStartCase::written(&game));
+        }
         if self.peace.is_some() {
             bytes.extend(PeaceCase::written(&game));
         }
@@ -37475,6 +37487,9 @@ enum Asking {
     /// The tunes are listed with the one playing given marked, and the one picked played,
     /// which runs a popup once and may run a second.
     PickingMusic,
+    /// The powers' records and Europe's market are started for a new game, as the start's
+    /// case lays them out.
+    StartingEurope,
     /// The units at the current power's square in Europe, the power also on turn, count a
     /// turn of a crossing, as the put-down case and the turns at sea give them, to the place
     /// whose offset is given as the letters a box takes. The power on turn and the current
@@ -37733,7 +37748,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::DeclaringWar
         | Asking::MakingPeace
         | Asking::ChoosingCargo
-        | Asking::ShowingOwnText => 0,
+        | Asking::ShowingOwnText
+        | Asking::StartingEurope => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning | Asking::MeetingWagons => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
@@ -37822,6 +37838,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::CheckingTutorial
                 | Asking::MarkingField
                 | Asking::PickingMusic
+                | Asking::StartingEurope
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -38052,6 +38069,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         }),
         _ => None,
     };
+    let europe_start = match asking {
+        Asking::StartingEurope => Some(random_europe_start_case(dice)),
+        _ => None,
+    };
     let peace = match asking {
         Asking::MakingPeace => Some(random_peace_case(dice)),
         _ => None,
@@ -38240,7 +38261,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             empty_texts: dice.roll(4) as u16,
             flipped_checks,
             ticks: match asking {
-                Asking::Raiding => dice.roll(RAID_SEEDS) as i32,
+                Asking::Raiding | Asking::StartingEurope => dice.roll(RAID_SEEDS) as i32,
                 Asking::DeclaringWar => match &war {
                     Some(war) => war_ticks(dice, war),
                     None => 0,
@@ -38303,6 +38324,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         war,
         sound,
         music,
+        europe_start,
         peace,
         offboard_kinds,
         purge,
@@ -40004,6 +40026,97 @@ fn game_menu_music_matches_the_original() {
         Asking::PickingMusic,
         3000,
         0x5cfd,
+    );
+}
+
+/// A new game's start: the level of difficulty and who plays each power, every byte of the
+/// powers' records, each goods' starting prices and the least and most it may cost, and the
+/// market's own sales.
+#[derive(Clone)]
+struct EuropeStartCase {
+    difficulty: u8,
+    controls: [u8; 4],
+    nations: [[u8; nation::NATION_RECORD_BYTES]; 4],
+    /// Each goods' lowest and highest starting price and least and most price.
+    goods: [[i8; 4]; MARKET_GOODS],
+    base_sales: [i16; MARKET_GOODS],
+}
+
+const EUROPE_START_GOODS_OFFSETS: [usize; 4] = [
+    STARTING_PRICE_LOW_OFFSET,
+    STARTING_PRICE_HIGH_OFFSET,
+    LEAST_PRICE_OFFSET,
+    MOST_PRICE_OFFSET,
+];
+/// Levels of difficulty: each, and two past the last.
+const EUROPE_START_DIFFICULTIES: [u8; 7] = [0, 1, 2, 3, 4, 5, 0xff];
+/// Starting prices: ranges of one price, of several, and backwards, below nought too.
+const STARTING_PRICES: [i8; 7] = [-3, 0, 1, 2, 7, 12, 30];
+
+impl EuropeStartCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.difficulty];
+        bytes.extend(self.controls);
+        bytes.extend(self.nations.concat());
+        bytes.extend(self.goods.concat().iter().map(|byte| *byte as u8));
+        bytes.extend(numbers_bytes(&self.base_sales));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, bytes) in game.nations.iter_mut().zip(self.nations) {
+            record.0 = bytes;
+        }
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control as i8));
+        }
+        game.header.set_difficulty(self.difficulty);
+        for goods in 0..MARKET_GOODS {
+            for (offset, byte) in EUROPE_START_GOODS_OFFSETS.iter().zip(self.goods[goods]) {
+                game.goods_trade[goods].0[*offset] = byte as u8;
+            }
+            game.header.set_base_sales(goods, self.base_sales[goods]);
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game.nations[..4]
+            .iter()
+            .flat_map(|record| record.0)
+            .collect();
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
+fn random_europe_start_case(dice: &mut Dice) -> EuropeStartCase {
+    EuropeStartCase {
+        difficulty: dice.pick(&EUROPE_START_DIFFICULTIES),
+        controls: std::array::from_fn(|_| dice.pick(&CONTROLS_GIVEN)),
+        nations: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+        goods: std::array::from_fn(|_| {
+            [
+                dice.pick(&STARTING_PRICES),
+                dice.pick(&STARTING_PRICES),
+                dice.pick(&LEAST_PRICES),
+                dice.pick(&MOST_PRICES),
+            ]
+        }),
+        base_sales: std::array::from_fn(|_| dice.pick(&BASE_SALES_GIVEN)),
+    }
+}
+
+#[test]
+fn europe_init_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "europe_init",
+        |game, system, controls, report, _, _, fonts| {
+            europe_init(game, system, controls, report, fonts);
+            0
+        },
+        Asking::StartingEurope,
+        2000,
+        0x5cfe,
     );
 }
 
