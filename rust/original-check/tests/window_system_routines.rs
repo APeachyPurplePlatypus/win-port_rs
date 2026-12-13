@@ -432,7 +432,7 @@ use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{
     self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET, UNIT_TYPE_COUNT,
 };
-use colonization_rules::village_missions::tribe_mission;
+use colonization_rules::village_missions::{tribe_heresy, tribe_mission};
 use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_teaching::tribe_live;
 use colonization_rules::village_threat::village_anger;
@@ -1033,7 +1033,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 223] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 225] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1345,6 +1345,14 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 223] = [
     ),
     (b"MISSION2", b"%STRING0 of %STRING1 watched by the %STRING3\n\0"),
     (b"MISSION3", b"%STRING0 of %STRING1 feared\n\0"),
+    (
+        b"HERESY0",
+        b"%STRING0 heresy upheld against %STRING1 by the %STRING2\n\0",
+    ),
+    (
+        b"HERESY1",
+        b"%STRING0 heresy rejected for %STRING1 by the %STRING2\n\0",
+    ),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -31330,6 +31338,7 @@ struct AskCase {
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     founding: Option<FoundingCase>,
+    heresy: Option<HeresyCase>,
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     village_turn: Option<VillageTurnCase>,
@@ -38948,6 +38957,135 @@ impl FoundingCase {
     }
 }
 
+/// A mission denounced, laid over the founding's case: each settlement's square, flags,
+/// size and mission; the tribe's anger at each power; the missionary's speciality; each
+/// colony's power, one of the four, as the threat the routine weighs counts only theirs; each
+/// unit's square, on or near the trade's map, its kind, one the unit kinds' table holds, and
+/// the units above and below it, higher and lower in the table so that no stack runs in a
+/// circle, which the original would follow for ever; the map's continents, each square's
+/// owner one of the twelve nations or nobody. The
+/// denounced mission is always a power's, as the original only offers a denunciation then;
+/// the squares are on the trade's map. Angers and sizes stay small enough that the sums the
+/// routine makes fit 16 bits, where the 32-bit oracle would not wrap.
+#[derive(Clone)]
+struct HeresyCase {
+    places: [[u8; HERESY_PLACE_BYTES]; BURNED_SETTLEMENTS],
+    angers: [i16; EUROPEAN_NATION_COUNT as usize],
+    specialty: i8,
+    colony_nations: [u8; MISSION_COLONIES],
+    unit_places: [UnitPlace; MISSION_UNITS],
+    continents: [u8; TRADE_MAP_BYTES],
+}
+
+#[derive(Clone, Copy)]
+struct UnitPlace {
+    x: u8,
+    y: u8,
+    kind: u8,
+    above: i16,
+    below: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const HERESY_PLACE_BYTES: usize = 5;
+/// The village of the trade's case, whose mission is denounced.
+const HERESY_VILLAGE: usize = 1;
+/// Flags: none, the capital's, and others beside it.
+const HERESY_FLAGS: [u8; 4] = [0, 0x04, 0x0b, 0xff];
+const HERESY_SIZES: [u8; 5] = [0, 1, 3, 8, 20];
+/// Missions: none, each power's, and each power's expert one.
+const HERESY_MISSIONS: [i8; 9] = [-1, 0, 1, 2, 3, 0x10, 0x11, 0x12, 0x13];
+/// Angers on each side of the moods' bounds, and below nought.
+const HERESY_ANGERS: [i16; 12] = [-60, -1, 0, 1, 24, 25, 49, 50, 74, 75, 255, 1000];
+/// A continent byte's owner, in its high four bits; 15 is nobody.
+const HERESY_OWNER_SHIFT: u32 = 4;
+const HERESY_NOBODY: u8 = 15;
+/// Specialities: the cotton planter the routine looks for, a missionary, a farmer, none.
+const HERESY_SPECIALTIES: [i8; 4] = [3, 24, 0, -1];
+
+fn random_heresy_case(dice: &mut Dice) -> HeresyCase {
+    HeresyCase {
+        places: std::array::from_fn(|settlement| {
+            let mut mission = dice.pick(&HERESY_MISSIONS);
+            while settlement == HERESY_VILLAGE && mission < 0 {
+                mission = dice.pick(&HERESY_MISSIONS);
+            }
+            [
+                dice.roll(TRADE_MAP_SIZE.width as u32) as u8,
+                dice.roll(TRADE_MAP_SIZE.height as u32) as u8,
+                dice.pick(&HERESY_FLAGS),
+                dice.pick(&HERESY_SIZES),
+                mission as u8,
+            ]
+        }),
+        angers: std::array::from_fn(|_| dice.pick(&HERESY_ANGERS)),
+        specialty: dice.pick(&HERESY_SPECIALTIES),
+        colony_nations: std::array::from_fn(|_| dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8),
+        unit_places: std::array::from_fn(|index| UnitPlace {
+            x: dice.roll(TRADE_MAP_SIZE.width as u32 + 2) as u8,
+            y: dice.roll(TRADE_MAP_SIZE.height as u32 + 2) as u8,
+            kind: dice.roll(colonization_rules::unit_type::UNIT_TYPE_COUNT as u32) as u8,
+            above: match dice.roll(2) {
+                0 if index + 1 < MISSION_UNITS => {
+                    (index + 1 + dice.roll((MISSION_UNITS - index - 1) as u32) as usize) as i16
+                }
+                _ => -1,
+            },
+            below: match dice.roll(2) {
+                0 if index > 0 => dice.roll(index as u32) as i16,
+                _ => -1,
+            },
+        }),
+        continents: std::array::from_fn(|_| {
+            let owner = match dice.roll(13) {
+                12 => HERESY_NOBODY,
+                nation => nation as u8,
+            };
+            owner << HERESY_OWNER_SHIFT | dice.roll(0x10) as u8
+        }),
+    }
+}
+
+impl HeresyCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.places.concat();
+        bytes.extend(numbers_bytes(&self.angers));
+        bytes.push(self.specialty as u8);
+        bytes.extend(self.colony_nations);
+        for place in &self.unit_places {
+            bytes.extend([place.x, place.y, place.kind]);
+            bytes.extend(numbers_bytes(&[place.above, place.below]));
+        }
+        bytes.extend(self.continents);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, missionary: i16) {
+        for (settlement, place) in game.settlements.iter_mut().zip(&self.places) {
+            settlement.0[settlement::X_OFFSET] = place[0];
+            settlement.0[settlement::Y_OFFSET] = place[1];
+            settlement.0[settlement::FLAGS_OFFSET] = place[2];
+            settlement.0[settlement::SIZE_OFFSET] = place[3];
+            settlement.0[settlement::MISSION_OFFSET] = place[4];
+        }
+        let tribe = game.current.tribe_requested as usize;
+        for (nation, anger) in self.angers.iter().enumerate() {
+            let anger_at = TRIBE_ANGER_OFFSET + nation * 2;
+            game.tribes[tribe].0[anger_at..anger_at + 2].copy_from_slice(&anger.to_le_bytes());
+        }
+        game.units.records[missionary as usize].0[MISSION_UNIT_SPECIALTY] = self.specialty as u8;
+        for (colony, nation) in game.colonies.iter_mut().zip(self.colony_nations) {
+            colony.0[colony::NATION_OFFSET] = nation;
+        }
+        for (unit, place) in game.units.records.iter_mut().zip(&self.unit_places) {
+            unit.0[..3].copy_from_slice(&[place.x, place.y, place.kind]);
+            put_i16(&mut unit.0, MISSION_UNIT_LINKS, place.above);
+            put_i16(&mut unit.0, MISSION_UNIT_LINKS + 2, place.below);
+        }
+        game.map.continents.copy_from_slice(&self.continents);
+    }
+}
+
 /// A visit to learn, laid over the trade's case: whether only the skill is found, the
 /// game's seed, the unit's speciality, the village's flags and the tribe's drift in rum,
 /// which can turn the price it asks for rum above nought.
@@ -39581,6 +39719,9 @@ impl AskCase {
         if let Some(founding) = &self.founding {
             bytes.extend(founding.oracle_input());
         }
+        if let Some(heresy) = &self.heresy {
+            bytes.extend(heresy.oracle_input());
+        }
         if let Some(meeting) = &self.meeting {
             bytes.extend(meeting.oracle_input());
         }
@@ -39831,6 +39972,9 @@ impl AskCase {
         }
         if let Some(founding) = &self.founding {
             founding.set_up(&mut game, self.letter_limit);
+        }
+        if let Some(heresy) = &self.heresy {
+            heresy.set_up(&mut game, self.letter_limit);
         }
         if let Some(meeting) = &self.meeting {
             meeting.set_up(&mut game, self.letter_limit);
@@ -40263,6 +40407,7 @@ enum Asking {
     /// given as the flags, which may run a popup and one more.
     Learning,
     Missioning,
+    Denouncing,
     /// The current colony's strength against an attack is counted over the stack's case and
     /// the strength's, which may run a popup for the colony's square.
     CountingStrength,
@@ -40578,7 +40723,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::LeavingGame => 0,
         Asking::BringingTreasure => dice.roll(4) as i16,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
-        Asking::Learning | Asking::MeetingWagons | Asking::Missioning => dice.pick(&TRADE_UNITS),
+        Asking::Learning | Asking::MeetingWagons | Asking::Missioning | Asking::Denouncing => {
+            dice.pick(&TRADE_UNITS)
+        }
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
@@ -40603,7 +40750,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::Defending | Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::Trading | Asking::MeetingWagons => dice.pick(&TRADE_POWERS),
-            Asking::Learning | Asking::Missioning => {
+            Asking::Learning | Asking::Missioning | Asking::Denouncing => {
                 dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16
             }
             Asking::Menacing => random_menaced_flags(dice),
@@ -40632,6 +40779,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Trading
                 | Asking::Learning
                 | Asking::Missioning
+                | Asking::Denouncing
                 | Asking::MeetingWagons
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
@@ -40768,9 +40916,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let trade = match asking {
-        Asking::Trading | Asking::Learning | Asking::MeetingWagons | Asking::Missioning => {
-            Some(random_trade_case(dice))
-        }
+        Asking::Trading
+        | Asking::Learning
+        | Asking::MeetingWagons
+        | Asking::Missioning
+        | Asking::Denouncing => Some(random_trade_case(dice)),
         _ => None,
     };
     let learning = match asking {
@@ -40778,9 +40928,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let founding = match (asking, &trade) {
-        (Asking::Missioning, Some(trade)) => {
+        (Asking::Missioning | Asking::Denouncing, Some(trade)) => {
             Some(random_founding_case(dice, trade.tribe, letter_limit))
         }
+        _ => None,
+    };
+    let heresy = match (asking, &trade) {
+        (Asking::Denouncing, Some(_)) => Some(random_heresy_case(dice)),
         _ => None,
     };
     let meeting = match asking {
@@ -40791,7 +40945,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::BurningMissions | Asking::RaisingAlarm | Asking::BurningMission => {
             Some(random_burn_case(dice, letter_limit, kind))
         }
-        Asking::Trading | Asking::Learning | Asking::MeetingWagons | Asking::Missioning => trade
+        Asking::Trading
+        | Asking::Learning
+        | Asking::MeetingWagons
+        | Asking::Missioning
+        | Asking::Denouncing => trade
             .as_ref()
             .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
@@ -41267,6 +41425,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         trade,
         learning,
         founding,
+        heresy,
         meeting,
         threat,
         village_turn,
@@ -42192,6 +42351,33 @@ fn tribe_mission_matches_the_original() {
         Asking::Missioning,
         3000,
         0x3155,
+    );
+}
+
+/// A mission denounced in the village of the trade's case, by each power, against each
+/// power's mission, with the tribe's settlements, missions and anger varied.
+#[test]
+fn tribe_heresy_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_heresy",
+        |game, system, controls, report, text, nation, fonts| {
+            let tribe_nation =
+                (game.current.tribe_requested + i16::from(EUROPEAN_NATION_COUNT)) as u8;
+            tribe_heresy(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                nation,
+                tribe_nation,
+                fonts,
+            );
+            0
+        },
+        Asking::Denouncing,
+        3000,
+        0x4e25,
     );
 }
 

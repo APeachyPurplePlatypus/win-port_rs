@@ -15989,6 +15989,8 @@ extern Font *g_popup_font_small;
     "MISSION1\0%STRING0 of %STRING1 tolerated in %STRING2 %NUMBER0\n\0" \
     "MISSION2\0%STRING0 of %STRING1 watched by the %STRING3\n\0" \
     "MISSION3\0%STRING0 of %STRING1 feared\n\0" \
+    "HERESY0\0%STRING0 heresy upheld against %STRING1 by the %STRING2\n\0" \
+    "HERESY1\0%STRING0 heresy rejected for %STRING1 by the %STRING2\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22253,24 +22255,14 @@ static void write_the_mission(void)
     write_i16((i16)g_cd_is_game_disc);
 }
 
-static int missioned(void *name, int unit, void *typed, int nation)
+static void write_the_village_visit(const struct trade_case *trade, int unit)
 {
-    struct trade_case trade;
-    struct founding_case mission;
     int index;
     u32 state;
 
-    (void)name;
-    (void)typed;
-    read_and_set_up_the_burn();
-    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&mission, sizeof mission))
-        exit(1);
-    set_up_the_trade(&trade, unit);
-    set_up_the_mission(&mission, unit);
-    tribe_mission(unit, nation, trade.tribe_nation);
     write_the_missions();
     write_exactly(&g_settlements[TRADE_VILLAGE], sizeof g_settlements[0]);
-    write_exactly(&g_tribes[trade.tribe], sizeof g_tribes[0]);
+    write_exactly(&g_tribes[trade->tribe], sizeof g_tribes[0]);
     write_exactly(g_nations, TRADE_POWERS * sizeof g_nations[0]);
     write_exactly(&g_units[unit], sizeof g_units[0]);
     for (index = 0; index < TRADE_GOODS; index++)
@@ -22284,10 +22276,102 @@ static int missioned(void *name, int unit, void *typed, int nation)
     for (index = 0; index < TRADE_MESSAGE_NUMBERS; index++)
         write_exactly(&g_text_args[index], 4);
     write_the_mission();
+}
+
+static int missioned(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct founding_case mission;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&mission, sizeof mission))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_mission(&mission, unit);
+    tribe_mission(unit, nation, trade.tribe_nation);
+    write_the_village_visit(&trade, unit);
     return 0;
 }
 
 static void run_tribe_mission_cases(void) { run_popup_ask_cases(missioned); }
+
+/* tribe_heresy
+ * Run as tribe_mission's runner runs it, with the denunciation's own case laid over the
+ * settlements, the tribe and the missionary, and the same answer.
+ * case:   after tribe_mission's case, each settlement's column, row, flags, size and
+ *         mission (one byte each); the tribe's anger at each power (16-bit each); the
+ *         missionary's speciality and each colony's power (one byte each); the column,
+ *         row and kind (one byte each) and the units above and below (16-bit each) of each
+ *         of the first MISSION_UNITS units; the map's continents. */
+#define HERESY_PLACE_BYTES 5
+
+extern void tribe_heresy(int u, int nat, unsigned char tribe);
+
+struct heresy_case {
+    unsigned char places[BURNED_SETTLEMENTS][HERESY_PLACE_BYTES];
+    i16 angers[TRADE_POWERS];
+    signed char specialty;
+    unsigned char colony_nations[MISSION_COLONIES];
+    struct {
+        unsigned char x, y, kind;
+        i16 above, below;
+    } __attribute__((packed)) unit_places[MISSION_UNITS];
+    unsigned char continents[TRADE_MAP_BYTES];
+} __attribute__((packed));
+
+static unsigned char heresy_continents[TRADE_MAP_BYTES];
+
+static void set_up_the_heresy(const struct heresy_case *heresy, int tribe, int unit)
+{
+    int index;
+
+    for (index = 0; index < BURNED_SETTLEMENTS; index++) {
+        g_settlements[index].x = heresy->places[index][0];
+        g_settlements[index].y = heresy->places[index][1];
+        g_settlements[index].flags = heresy->places[index][2];
+        g_settlements[index].size = heresy->places[index][3];
+        g_settlements[index].mission = (signed char)heresy->places[index][4];
+    }
+    for (index = 0; index < TRADE_POWERS; index++)
+        g_tribes[tribe].anger[index] = heresy->angers[index];
+    g_units[unit].spec = heresy->specialty;
+    for (index = 0; index < MISSION_COLONIES; index++)
+        g_colonies[index].nation = heresy->colony_nations[index];
+    for (index = 0; index < MISSION_UNITS; index++) {
+        g_units[index].x = heresy->unit_places[index].x;
+        g_units[index].y = heresy->unit_places[index].y;
+        g_units[index].type = heresy->unit_places[index].kind;
+        g_units[index].link = heresy->unit_places[index].above;
+        g_units[index].link2 = heresy->unit_places[index].below;
+    }
+    __builtin_memcpy(heresy_continents, heresy->continents, TRADE_MAP_BYTES);
+    g_plane2 = heresy_continents;
+}
+
+static int denounced(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct founding_case mission;
+    struct heresy_case heresy;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&mission, sizeof mission)
+        || !read_exactly(&heresy, sizeof heresy))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_mission(&mission, unit);
+    set_up_the_heresy(&heresy, trade.tribe, unit);
+    tribe_heresy(unit, nation, (unsigned char)trade.tribe_nation);
+    write_the_village_visit(&trade, unit);
+    return 0;
+}
+
+static void run_tribe_heresy_cases(void) { run_popup_ask_cases(denounced); }
+
 
 /* tribe_hostile
  * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
@@ -23989,6 +24073,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_ColonyClickUnits", run_ColonyWin_ColonyClickUnits_cases },
     { "europe_click_unit", run_europe_click_unit_cases },
     { "tribe_mission", run_tribe_mission_cases },
+    { "tribe_heresy", run_tribe_heresy_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },
