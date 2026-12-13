@@ -14,7 +14,7 @@ use colonization_rules::route::{set_dest, set_order, set_route};
 use colonization_rules::screen_area::in_shipyard;
 use colonization_rules::teaching::spec_nibble_tier;
 use colonization_rules::terrain::terrain_tile_index;
-use colonization_rules::unit_facts::orders_sentry;
+use colonization_rules::unit_facts::{orders_sentry, unit_of_job, JOB_UNIT_KIND_COUNT};
 use original_check::{assert_matches_original, pattern_byte};
 
 const COLONY_RECORD_BYTES: usize = 202;
@@ -94,6 +94,30 @@ fn job_is_useful_matches_the_original() {
         }
     }
     assert_matches_original("job_is_useful", &oracle_input, &ported_results);
+}
+
+/// Every job of the table, with two tables: one of small kinds, and one of a byte's signed
+/// extremes. Jobs before the colonist's and past the table are left out: the port stops at
+/// them.
+#[test]
+fn unit_of_job_matches_the_original() {
+    const FIRST_JOB: i16 = 19;
+    let tables: [[i8; JOB_UNIT_KIND_COUNT]; 2] = [
+        [3, 0, 2, 1, 4, 5, 9, -1, 11],
+        [i8::MIN, i8::MAX, -1, 0, 1, -2, 0x40, -0x41, 7],
+    ];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for table in tables {
+        let mut game = Game::blank();
+        game.job_unit_kinds = table;
+        for job in FIRST_JOB..FIRST_JOB + JOB_UNIT_KIND_COUNT as i16 {
+            oracle_input.extend(table.map(|kind| kind as u8));
+            oracle_input.extend(job.to_le_bytes());
+            ported_results.extend(unit_of_job(&game, job).to_le_bytes());
+        }
+    }
+    assert_matches_original("unit_of_job", &oracle_input, &ported_results);
 }
 
 fn game_with_patterned_colony(population: i8) -> Game {

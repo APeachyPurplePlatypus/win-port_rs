@@ -364,9 +364,12 @@ use colonization_rules::unit::{
     OWNER_AND_FLAGS_OFFSET, ROUTE_OFFSET, SPECIALTY_OFFSET,
 };
 use colonization_rules::unit_chain::{next_unit, top_unit};
+use colonization_rules::unit_creation::create_unit;
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
-use colonization_rules::unit_type::{self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET};
+use colonization_rules::unit_type::{
+    self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET, UNIT_TYPE_COUNT,
+};
 use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_teaching::tribe_live;
 use colonization_rules::village_threat::village_anger;
@@ -965,7 +968,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 149] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 150] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1168,6 +1171,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 149] = [
         b"TRADEWITH",
         b"%NUMBER1 %STRING1 for %NUMBER0 %STRING0 or %NUMBER2 gold\n\nSwap\nSell\nLeave\n\0",
     ),
+    (b"TOOMANYUNITS", b"No room for another unit\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29212,6 +29216,7 @@ struct AskCase {
     kill: Option<KillCase>,
     foreign: Option<ForeignCase>,
     exploration: Option<ExploreCase>,
+    creation: Option<CreateCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -32096,6 +32101,121 @@ impl ExploreCase {
     }
 }
 
+/// A unit made on an explored map: every place of the unit table past the exploration's
+/// units holds one filler record, standing on no stack; the unit count; the turn; each unit
+/// kind's holds; the four powers' counts of units, colonies and free colonists; and the
+/// arguments: a unit kind, a nation, a column and a row.
+#[derive(Clone)]
+struct CreateCase {
+    filler: [u8; UNIT_BYTES],
+    unit_count: i16,
+    turn: i16,
+    holds: [u8; UNIT_TYPE_COUNT],
+    tallies: [[u8; 4]; CREATE_TALLY_ROWS],
+    arguments: [i16; 4],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CREATE_TALLY_ROWS: usize = 3;
+/// Unit counts about each limit: the places kept for a person, the table's end, and past it.
+const CREATE_UNIT_COUNTS: [i16; 13] = [
+    0, 3, 7, 8, 9, 100, 0x123, 0x124, 0x125, 0x12a, 0x12b, 0x12c, 0x12d,
+];
+/// A power's count of units about its limit, and the byte's last.
+const CREATE_POWER_UNIT_COUNTS: [u8; 5] = [0, 5, 0xc8, 0xc9, 0xff];
+/// Each power and each tribe. Nations past the tribes are left out: their count of units
+/// would fall past the free colonists' counts, where the port stops.
+const CREATE_NATIONS: [i16; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+/// Squares off the map the game makes units on, all of them for some power.
+const CREATE_OFF_MAP_SQUARES: [i16; 4] = [-2, -20, -24, -28];
+/// Where the filler records stand: on the map, or on one of the squares off it.
+const CREATE_FILLER_SQUARES: [u8; 3] = [3, 0xfe, 0xec];
+/// Holds of unit kinds: none, or some.
+const CREATE_HOLDS: [u8; 4] = [0, 0, 1, 4];
+
+fn random_create_case(dice: &mut Dice) -> CreateCase {
+    let mut filler = Unit(std::array::from_fn(|_| dice.roll(0x100) as u8));
+    let filler_square = dice.pick(&CREATE_FILLER_SQUARES);
+    filler.set_position(filler_square, filler_square);
+    filler.set_unit_above(-1);
+    filler.set_unit_below(-1);
+    let tallies = [
+        std::array::from_fn(|_| dice.pick(&CREATE_POWER_UNIT_COUNTS)),
+        std::array::from_fn(|_| dice.roll(0x100) as u8),
+        std::array::from_fn(|_| dice.roll(0x100) as u8),
+    ];
+    let (x, y) = if dice.roll(4) == 0 {
+        let off_map = dice.pick(&CREATE_OFF_MAP_SQUARES);
+        (off_map, off_map)
+    } else {
+        (
+            dice.roll(EXPLORE_MAP_SIDE as u32) as i16,
+            dice.roll(EXPLORE_MAP_SIDE as u32) as i16,
+        )
+    };
+    CreateCase {
+        filler: filler.0,
+        unit_count: dice.pick(&CREATE_UNIT_COUNTS),
+        turn: dice.roll(0x10000) as u16 as i16,
+        holds: std::array::from_fn(|_| dice.pick(&CREATE_HOLDS)),
+        tallies,
+        arguments: [
+            dice.roll(UNIT_TYPE_COUNT as u32) as i16,
+            dice.pick(&CREATE_NATIONS),
+            x,
+            y,
+        ],
+    }
+}
+
+impl CreateCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.filler.to_vec();
+        bytes.extend(numbers_bytes(&[self.unit_count, self.turn]));
+        bytes.extend(self.holds);
+        bytes.extend(self.tallies.concat());
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for record in &mut game.units.records[EXPLORE_UNITS..] {
+            record.0 = self.filler;
+        }
+        game.header.set_unit_count(self.unit_count);
+        game.header.set_turn_counter(self.turn);
+        for (record, holds) in game.unit_types.iter_mut().zip(self.holds) {
+            record.0[HOLDS_OFFSET] = holds;
+        }
+        let standings = &mut game.standings;
+        standings.unit_counts = self.tallies[0];
+        standings.colony_counts = self.tallies[1];
+        standings.free_colonists = self.tallies[2];
+        CREATE_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+
+    fn written(&self, game: &Game) -> Vec<u8> {
+        let new_place = (self.unit_count as usize).clamp(EXPLORE_UNITS, UNIT_TABLE_CAPACITY - 1);
+        let mut bytes = game.units.records[new_place].0.to_vec();
+        bytes.extend(game.header.unit_count().to_le_bytes());
+        let standings = &game.standings;
+        for tally in [
+            standings.unit_counts,
+            standings.colony_counts,
+            standings.free_colonists,
+        ] {
+            bytes.extend(tally);
+        }
+        bytes.extend(CREATE_MADE.with(Cell::get).to_le_bytes());
+        bytes
+    }
+}
+
+thread_local! {
+    static CREATE_ARGUMENTS: Cell<[i16; 4]> = const { Cell::new([0; 4]) };
+    static CREATE_MADE: Cell<i16> = const { Cell::new(0) };
+}
+
 fn random_kill_units(
     dice: &mut Dice,
     kinds: &[[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]],
@@ -34016,6 +34136,9 @@ impl AskCase {
         if let Some(exploration) = &self.exploration {
             bytes.extend(exploration.oracle_input());
         }
+        if let Some(creation) = &self.creation {
+            bytes.extend(creation.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -34177,6 +34300,9 @@ impl AskCase {
         if let Some(exploration) = &self.exploration {
             exploration.set_up(&mut game);
         }
+        if let Some(creation) = &self.creation {
+            creation.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -34333,6 +34459,9 @@ impl AskCase {
         }
         if self.exploration.is_some() {
             bytes.extend(ExploreCase::written(&game));
+        }
+        if let Some(creation) = &self.creation {
+            bytes.extend(creation.written(&game));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -34551,6 +34680,8 @@ enum Asking {
     TradingAbroad,
     /// A power explores the map, as the case lays out.
     Exploring,
+    /// A unit is made on an explored map, as the case lays out.
+    Creating,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -34717,6 +34848,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::KillingStack
         | Asking::TradingAbroad
         | Asking::Exploring
+        | Asking::Creating
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -34782,6 +34914,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::KillingStack
                 | Asking::TradingAbroad
                 | Asking::Exploring
+                | Asking::Creating
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -34968,7 +35101,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let exploration = match asking {
-        Asking::Exploring => Some(random_explore_case(dice)),
+        Asking::Exploring | Asking::Creating => Some(random_explore_case(dice)),
+        _ => None,
+    };
+    let creation = match asking {
+        Asking::Creating => Some(random_create_case(dice)),
         _ => None,
     };
     let port_order = match asking {
@@ -35127,6 +35264,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         kill,
         foreign,
         exploration,
+        creation,
         offboard_kinds,
         purge,
         promotion,
@@ -37653,8 +37791,8 @@ fn explore_square_matches_the_original() {
 
 /// The oracle's cases begin with the Pacific's woodcut already called for, since its runner
 /// cannot show a woodcut. Here, on a map with one square marked as the Pacific's, beside a
-/// person's square, that square calls for it if it is ocean; a land square so marked, a computer's power and a woodcut
-/// already called for do not.
+/// person's square, that square calls for it if it is ocean; a land square so marked, a
+/// computer's power and a woodcut already called for do not.
 #[test]
 fn exploring_beside_the_pacific_calls_for_its_woodcut_once() {
     const NATION: i16 = 0;
@@ -37706,6 +37844,26 @@ fn exploring_beside_the_pacific_calls_for_its_woodcut_once() {
             "{case_named}"
         );
     }
+}
+
+/// Unit kinds past the table are left out: the port stops at a read of their holds.
+#[test]
+fn create_unit_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "create_unit",
+        |game, system, controls, report, _, _, fonts| {
+            let [kind, nation, x, y] = CREATE_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let made = create_unit(
+                game, system, &mut clock, controls, report, kind, nation, x, y, fonts,
+            );
+            CREATE_MADE.with(|created| created.set(made));
+            0
+        },
+        Asking::Creating,
+        4000,
+        0x5c79,
+    );
 }
 
 #[test]

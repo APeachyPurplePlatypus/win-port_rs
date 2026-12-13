@@ -278,6 +278,7 @@ pub mod tribe_ending;
 pub mod tribe_reach;
 pub mod unit;
 pub mod unit_chain;
+pub mod unit_creation;
 pub mod unit_facts;
 pub mod unit_piece;
 pub mod unit_removal;

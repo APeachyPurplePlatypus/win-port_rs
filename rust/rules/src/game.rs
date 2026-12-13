@@ -69,6 +69,7 @@ use crate::terrain::{TerrainFacts, TerrainFactsTable, TERRAIN_FACTS_COUNT};
 use crate::text::{TextPlace, TextPool};
 use crate::text_reader::TextReader;
 use crate::tribe::{Tribe, TribeTable, TRIBE_COUNT};
+use crate::unit_facts::JOB_UNIT_KIND_COUNT;
 use crate::unit_table::UnitTable;
 use crate::unit_type::{UnitType, UnitTypeJob, UnitTypeJobTable, UnitTypeTable, UNIT_TYPE_COUNT};
 use crate::window_making::{EventWindowParts, GameWindowParts};
@@ -416,6 +417,8 @@ pub struct Game {
     pub units: UnitTable,
     pub unit_types: UnitTypeTable,
     pub unit_type_jobs: UnitTypeJobTable,
+    /// The unit kind each job from the colonist's on makes when it leaves a colony.
+    pub job_unit_kinds: [i8; JOB_UNIT_KIND_COUNT],
     pub colonies: ColonyTable,
     pub nations: NationTable,
     pub nation_texts: NationTextTable,
@@ -827,6 +830,7 @@ impl Game {
             units: UnitTable::empty(),
             unit_types: [UnitType::BLANK; UNIT_TYPE_COUNT],
             unit_type_jobs: [UnitTypeJob::BLANK; UNIT_TYPE_COUNT],
+            job_unit_kinds: [0; JOB_UNIT_KIND_COUNT],
             colonies: [Colony::BLANK; COLONY_TABLE_CAPACITY],
             nations: [Nation::BLANK; EUROPEAN_NATION_COUNT as usize],
             nation_texts: [NationText::BLANK; EUROPEAN_NATION_COUNT as usize],
