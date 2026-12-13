@@ -20,7 +20,7 @@ use colonization_rules::building::{
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::cargo_choosing::choose_cargo;
 use colonization_rules::carried_goods_row::info_cargo;
-use colonization_rules::cheat_menu::memory_check;
+use colonization_rules::cheat_menu::{memory_check, test_routine};
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
@@ -129,7 +129,7 @@ use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::intervention::intervention;
 use colonization_rules::king_room::{king_howdy, king_room};
-use colonization_rules::land_taking::{pick_up_colonist, set_field};
+use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -344,6 +344,7 @@ use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_ti
 use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::tribe::{self, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
+use colonization_rules::tribe_ending::kill_tribe;
 use colonization_rules::unit::{
     Orders, Specialty, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
     OWNER_AND_FLAGS_OFFSET, SPECIALTY_OFFSET,
@@ -948,7 +949,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 132] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 133] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1131,6 +1132,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 132] = [
     (b"KINGLOWER", b"Down %NUMBER0\nnow %NUMBER1%%\n\0"),
     (b"KINGNOTHING", b"The tax stands\n\0"),
     (b"KINGWELCOME0", b"At %STRING0, hail %STRING1\n\0"),
+    (b"TEST", b"%NUMBER0 units\n%NUMBER1 colonies\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29149,11 +29151,14 @@ struct AskCase {
     field: Option<FieldCase>,
     /// The current colony's workplaces, put in place of those it would have.
     workplaces: Option<[i8; WORKPLACE_BYTES]>,
+    /// The colony screen's grid marks, by column and then row.
+    grid_marks: Option<[[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE]>,
     market: Option<MarketCase>,
     tax: Option<TaxCase>,
     intervention: Option<InterventionCase>,
     king_tax: Option<KingTaxCase>,
     welcome: Option<WelcomeCase>,
+    cheat_test: Option<CheatTestCase>,
     edict: Option<EdictCase>,
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
@@ -30294,6 +30299,9 @@ impl FieldCase {
 /// Colonists taken off the map: nobody, colonists on it or not, and numbers whose low byte
 /// names a colonist on it.
 const COLONISTS_PICKED_UP: [i16; 8] = [-1, 0, 3, 7, 9, 0x103, -253, 0x7f];
+/// Marks of the colony screen's squares: none, the mark the label skips, and others, half
+/// the squares unmarked.
+const GRID_MARKS_GIVEN: [i8; 8] = [0, 0, 0, 0, 1, 0x10, -1, 0x40];
 /// Workers of the colony's workplaces.
 const WORKERS_GIVEN: [i8; 5] = [-1, 0, 3, 7, 0x7f];
 /// The stack case's colony has nobody in it, so nobody works its fields.
@@ -30767,6 +30775,16 @@ impl WelcomeCase {
     }
 }
 
+/// The game's flags and the counts the cheat menu's test entry shows.
+#[derive(Clone)]
+struct CheatTestCase {
+    game_flags: i16,
+    unit_count: i16,
+    colony_count: i16,
+}
+
+const COUNTS_SHOWN: [i16; 7] = [0, 1, 9, 10, 1234, 32767, -32768];
+
 /// The crown's war chest and force: the game's flags, difficulty, year and mother country,
 /// the expeditionary force, and for each power its control, war chest, the count the
 /// crown's purchases add to and its free colonists.
@@ -31093,6 +31111,10 @@ const REMOVAL_HOMES: [i8; 9] = [-1, 0, 1, 2, 3, 4, 5, -128, 0x7f];
 const TRIBE_SETTLEMENT_COUNTS: [u8; 6] = [0, 1, 1, 2, 5, 0xff];
 const HORSE_HERDS_GIVEN: [i8; 6] = [-128, -3, 0, 1, 5, 127];
 const HORSES_GIVEN: [i16; 8] = [-32768, -300, -1, 0, 1, 7, 100, 32767];
+
+/// Tribes whose settlements are removed: every tribe, and a number either side of them
+/// that owns none.
+const TRIBES_KILLED: [i16; 10] = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8];
 
 /// Settlements owned by tribes on and off a small map, and tribes' and a power's units,
 /// each starting a stack or under the one before, at home in each settlement or none.
@@ -32049,6 +32071,9 @@ impl AskCase {
         if let Some(workplaces) = &self.workplaces {
             bytes.extend(workplaces.map(|colonist| colonist as u8));
         }
+        if let Some(grid_marks) = &self.grid_marks {
+            bytes.extend(grid_marks.as_flattened().iter().map(|&mark| mark as u8));
+        }
         if let Some(market) = &self.market {
             bytes.extend(market.oracle_input());
         }
@@ -32063,6 +32088,13 @@ impl AskCase {
         }
         if let Some(welcome) = &self.welcome {
             bytes.extend(welcome.oracle_input());
+        }
+        if let Some(cheat_test) = &self.cheat_test {
+            bytes.extend(numbers_bytes(&[
+                cheat_test.game_flags,
+                cheat_test.unit_count,
+                cheat_test.colony_count,
+            ]));
         }
         if let Some(edict) = &self.edict {
             bytes.extend(edict.oracle_input());
@@ -32160,6 +32192,9 @@ impl AskCase {
             let slots = &mut colony.0[colony::WORKPLACES_OFFSET..][..WORKPLACE_BYTES];
             slots.copy_from_slice(&workplaces.map(|colonist| colonist as u8));
         }
+        if let Some(grid_marks) = &self.grid_marks {
+            game.grid_marks = *grid_marks;
+        }
         if let Some(market) = &self.market {
             market.set_up(&mut game);
         }
@@ -32174,6 +32209,11 @@ impl AskCase {
         }
         if let Some(welcome) = &self.welcome {
             welcome.set_up(&mut game);
+        }
+        if let Some(cheat_test) = &self.cheat_test {
+            game.header.set_game_flags(cheat_test.game_flags);
+            game.header.set_unit_count(cheat_test.unit_count);
+            game.header.set_colony_count(cheat_test.colony_count);
         }
         if let Some(edict) = &self.edict {
             edict.set_up(&mut game);
@@ -32299,7 +32339,7 @@ impl AskCase {
         if self.tax.is_some() {
             bytes.extend(TaxCase::written(&game, &system, tracks_played));
         }
-        if self.intervention.is_some() {
+        if self.intervention.is_some() || self.cheat_test.is_some() {
             bytes.extend(game.header.game_flags().to_le_bytes());
         }
         if self.edict.is_some() {
@@ -32422,6 +32462,9 @@ enum Asking {
     /// The same, the colonist given as the letters a box takes taken off the place that
     /// names it.
     PickingUpColonist,
+    /// The colonists on marked squares are taken off the map, as the field's case, the
+    /// workplaces and the marks given lay out.
+    PickingUpInvalid,
     /// The current power's prices moved, the one goods moved given as the letters a box
     /// takes and whether prices are reset as the flags, which may run a popup for each goods.
     AdjustingPrices,
@@ -32436,6 +32479,8 @@ enum Asking {
     RefreshingColony,
     /// A settlement given as the letters a box takes removed, which may run a popup once.
     RemovingVillage,
+    /// A tribe's settlements are all removed, as the village removal's case lays them out.
+    KillingTribe,
     /// A defender given as the letters a box takes attacked by a unit given as the flags,
     /// which may run a popup once.
     Defending,
@@ -32489,6 +32534,9 @@ enum Asking {
     AdjustingTax,
     /// The king welcomes a power, at a level of difficulty.
     Welcoming,
+    /// The cheat menu's test entry starts the war of independence over, as the game's flags
+    /// and counts given lay out.
+    TestingTheWar,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32619,6 +32667,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Defending => dice.roll(VILLAGE_UNITS as u32) as i16,
         Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32 + 1) as i16 - 1,
         Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
+        Asking::KillingTribe => dice.pick(&TRIBES_KILLED),
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
@@ -32626,6 +32675,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Intervening
         | Asking::AdjustingTax
         | Asking::Welcoming
+        | Asking::TestingTheWar
+        | Asking::PickingUpInvalid
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -32680,6 +32731,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::ShowingOwnText
                 | Asking::AdjustingTax
                 | Asking::Welcoming
+                | Asking::TestingTheWar
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -32773,11 +32825,21 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let field = match asking {
-        Asking::SettingField | Asking::PickingUpColonist => Some(random_field_case(dice)),
+        Asking::SettingField | Asking::PickingUpColonist | Asking::PickingUpInvalid => {
+            Some(random_field_case(dice))
+        }
+        _ => None,
+    };
+    let grid_marks = match asking {
+        Asking::PickingUpInvalid => Some(std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&GRID_MARKS_GIVEN))
+        })),
         _ => None,
     };
     let workplaces = match asking {
-        Asking::PickingUpColonist => Some(std::array::from_fn(|_| dice.pick(&WORKERS_GIVEN))),
+        Asking::PickingUpColonist | Asking::PickingUpInvalid => {
+            Some(std::array::from_fn(|_| dice.pick(&WORKERS_GIVEN)))
+        }
         Asking::RefreshingColony => Some([NOBODY_WORKING; WORKPLACE_BYTES]),
         _ => None,
     };
@@ -32797,6 +32859,14 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let king_tax = match asking {
         Asking::AdjustingTax => Some(random_king_tax_case(dice)),
+        _ => None,
+    };
+    let cheat_test = match asking {
+        Asking::TestingTheWar => Some(CheatTestCase {
+            game_flags: dice.roll(0x10000) as i16,
+            unit_count: dice.pick(&COUNTS_SHOWN),
+            colony_count: dice.pick(&COUNTS_SHOWN),
+        }),
         _ => None,
     };
     let welcome = match asking {
@@ -32820,7 +32890,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let removal = match asking {
-        Asking::RemovingVillage => Some(random_village_removal(dice)),
+        Asking::RemovingVillage | Asking::KillingTribe => Some(random_village_removal(dice)),
         _ => None,
     };
     let ports = match asking {
@@ -32893,11 +32963,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         village,
         field,
         workplaces,
+        grid_marks,
         market,
         tax,
         intervention,
         king_tax,
         welcome,
+        cheat_test,
         edict,
         routes,
         defence,
@@ -33940,6 +34012,20 @@ fn pick_up_colonist_matches_the_original() {
 }
 
 #[test]
+fn pick_up_invalid_colonists_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "pick_up_invalid_colonists",
+        |game, system, controls, report, _, _, fonts| {
+            pick_up_invalid_colonists(game, system, controls, report, fonts);
+            0
+        },
+        Asking::PickingUpInvalid,
+        2000,
+        0x5c99,
+    );
+}
+
+#[test]
 fn europe_adjust_prices_matches_the_original() {
     assert_popups_asked_as_the_original(
         "europe_adjust_prices",
@@ -34006,6 +34092,20 @@ fn king_welcome_matches_the_original() {
 }
 
 #[test]
+fn test_routine_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "test_routine",
+        |game, system, controls, report, _, _, fonts| {
+            test_routine(game, system, controls, report, fonts);
+            0
+        },
+        Asking::TestingTheWar,
+        400,
+        0x5cc7,
+    );
+}
+
+#[test]
 fn intervention_matches_the_original() {
     assert_popups_asked_as_the_original(
         "intervention",
@@ -34057,6 +34157,20 @@ fn tribe_live_matches_the_original() {
         Asking::Learning,
         4000,
         0x5ec0,
+    );
+}
+
+#[test]
+fn kill_tribe_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "kill_tribe",
+        |game, system, controls, report, text, _, fonts| {
+            kill_tribe(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::KillingTribe,
+        4000,
+        0x5cb3,
     );
 }
 
