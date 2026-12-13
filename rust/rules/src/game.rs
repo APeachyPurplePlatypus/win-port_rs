@@ -93,7 +93,10 @@ pub const FOREST_PATTERN_SQUARES: usize = 9;
 pub const RESOURCE_NAME_COUNT: usize = 14;
 /// The colony screen's map is five squares by five.
 pub const COLONY_MAP_SIDE: usize = 5;
+/// The bodies of land whose size the game keeps.
+pub const REGION_SIZE_COUNT: usize = 16;
 
+const TUTORIAL_FLAGS_OFFSET: usize = 0;
 const GAME_FLAGS_OFFSET: usize = 2;
 const COLONY_OPTIONS_OFFSET: usize = 4;
 const HINT_FLAGS_OFFSET: usize = 6;
@@ -137,6 +140,15 @@ pub struct GameHeader(pub [u8; GAME_HEADER_BYTES]);
 
 impl GameHeader {
     pub const BLANK: GameHeader = GameHeader([0; GAME_HEADER_BYTES]);
+
+    /// The tutorial's messages already shown that the hint flags do not hold, a bit each.
+    pub fn tutorial_flags(&self) -> i16 {
+        read_i16(&self.0, TUTORIAL_FLAGS_OFFSET)
+    }
+
+    pub fn set_tutorial_flags(&mut self, flags: i16) {
+        write_i16(&mut self.0, TUTORIAL_FLAGS_OFFSET, flags);
+    }
 
     /// The game's flags word: independence declared, intervention declared and so on.
     pub fn game_flags(&self) -> i16 {
@@ -734,6 +746,8 @@ pub struct Game {
     /// The ocean square last found by `water_access`.
     pub ocean_x: i16,
     pub ocean_y: i16,
+    /// How many squares each body of land numbered on the map has.
+    pub region_sizes: [i16; REGION_SIZE_COUNT],
     /// How far away the unit last found by `find_my_close_unit` is.
     pub nearest_unit_distance: i16,
     /// The nation last found by `zoc_4`, -1 for none.
@@ -1043,6 +1057,7 @@ impl Game {
             nearest_distance: 0,
             ocean_x: 0,
             ocean_y: 0,
+            region_sizes: [0; REGION_SIZE_COUNT],
             nearest_unit_distance: 0,
             foreign_owner: 0,
             scenery_seed: 0,

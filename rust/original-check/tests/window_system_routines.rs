@@ -378,6 +378,7 @@ use colonization_rules::tribe::{self, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::tribe_ending::kill_tribe;
 use colonization_rules::tribe_peace::indian_make_peace;
+use colonization_rules::tutorial_hints::check_tut;
 use colonization_rules::unit::{
     Orders, Specialty, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
     OWNER_AND_FLAGS_OFFSET, ROUTE_OFFSET, SPECIALTY_OFFSET,
@@ -988,7 +989,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 181] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 190] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1223,6 +1224,15 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 181] = [
     (b"INDIANLAND", b"The %STRING0 claim this land\n@OPTIONS\nTake it\nRespect the claim\nPay %NUMBER1 gold\n\0"),
     (b"INDIANBRIBE", b"The %STRING0 take the gold\n\0"),
     (b"TUTORIAL7", b"Build a stockade in %STRING0\n\0"),
+    (b"TUTORIAL1", b"The %STRING0 carries the first colonists\n\0"),
+    (b"TUTORIAL11", b"Explore with the %STRING0 of the %STRING1\n\0"),
+    (b"TUTORIAL13", b"Find a site for a colony\n\0"),
+    (b"TUTORIAL14", b"Soldiers guard the colonies\n\0"),
+    (b"TUTORIAL15", b"Put the people of %STRING0 to work\n\0"),
+    (b"TUTORIAL3", b"A good site, with %STRING0 near\n\0"),
+    (b"TUTORIAL8", b"The natives teach a %STRING0\n\0"),
+    (b"TUTORIAL9", b"Build a road here\n\0"),
+    (b"TUTORIAL10", b"Plough or clear this land\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29273,6 +29283,7 @@ struct AskCase {
     creation: Option<CreateCase>,
     job: Option<JobCase>,
     job_try: Option<JobTryCase>,
+    tutorial: Option<TutorialCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
     preassign: Option<PreassignCase>,
@@ -33162,6 +33173,236 @@ impl JobTryCase {
     }
 }
 
+/// The tutorial's hints for the unit selected on an explored map: the turn, the hint flags,
+/// the tutorial flags and the unit selected; each power's colonies counted; the size of each
+/// body of land; each terrain's food; each power's treaty with each tribe; each terrain's
+/// resource; and the words for the goods, the powers, the unit kinds and the specialities.
+#[derive(Clone)]
+struct TutorialCase {
+    turn: i16,
+    hint_flags: i16,
+    tutorial_flags: i16,
+    selected: i16,
+    colony_counts: [u8; 4],
+    region_sizes: [i16; TUTORIAL_REGIONS],
+    food: [u8; TUTORIAL_TERRAINS],
+    treaties: [[u8; TUTORIAL_TRIBES]; 4],
+    terrain_resources: [i16; TUTORIAL_TERRAINS],
+    goods_words: [i16; TUTORIAL_GOODS],
+    nation_words: [i16; 4],
+    unit_kind_words: [i16; UNIT_TYPE_COUNT],
+    specialty_words: [i16; TUTORIAL_SPECIALTIES],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const TUTORIAL_REGIONS: usize = 16;
+const TUTORIAL_TERRAINS: usize = 29;
+const TUTORIAL_TRIBES: usize = 8;
+const TUTORIAL_GOODS: usize = 8;
+const TUTORIAL_SPECIALTIES: usize = 28;
+const TUTORIAL_TREATIES_WITH_TRIBES_OFFSET: usize = 0x38;
+const TUTORIAL_DISTANCE_BEFORE: i16 = 0x63;
+const TUTORIAL_OCEAN_BEFORE: i16 = 0x47;
+const TUTORIAL_COLONY_BEFORE: i16 = 0;
+/// Turns about each limit the hints are given by, and before the first.
+const TUTORIAL_TURNS: [i16; 10] = [-1, 0, 0, 1, 15, 16, 16, 19, 20, 40];
+/// The terrain under each square: open ground, forests, the arctic, water, hills and
+/// mountains. Kinds past the hills have no terrain record and are left out.
+const TUTORIAL_TERRAINS_GIVEN: [u8; 16] = [
+    2, 3, 4, 5, 8, 10, 11, 13, 16, 21, 23, 0x18, 0x19, 0x1a, 0x23, 0xa3,
+];
+/// Bodies of land and water: the open ocean's more often, so that colony sites are found.
+const TUTORIAL_REGIONS_GIVEN: [u8; 5] = [0, 1, 1, 2, 5];
+const TUTORIAL_REGION_SIZES: [i16; 4] = [0, 6, 7, 100];
+const TUTORIAL_FOOD: [u8; 4] = [0, 0, 2, 4];
+/// The terrain of open water, whose body is more often the open ocean, so that colony sites
+/// touch it.
+const TUTORIAL_WATER: [u8; 2] = [0x19, 0x1a];
+const TUTORIAL_OPEN_OCEAN: u8 = 1;
+/// Steps from the unit's square to a colony put beside it.
+const TUTORIAL_STEPS: [i8; 3] = [-1, 0, 1];
+const TUTORIAL_TREATIES: [u8; 5] = [0, 0x20, 0x40, 0xdf, 0xff];
+/// Each resource, numbered up to 14, nought taking the resource of a terrain without one;
+/// plain food and lumber twice more, which the colony site's hint takes only when it has
+/// found nothing better.
+const TUTORIAL_TERRAIN_RESOURCES: [i16; 19] = [
+    0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 11, 12, 13, 14,
+];
+/// Words the stored texts hold, and the one just past them, which reads as empty.
+const TUTORIAL_WORDS: u32 = 3;
+const TUTORIAL_COLONY_COUNTS: [u8; 4] = [0, 0, 0, 2];
+/// Kinds selected: colonists, soldiers, pioneers most often, a scout and ships.
+const TUTORIAL_UNIT_KINDS: [u8; 12] = [0, 0, 1, 2, 2, 2, 2, 2, 5, 13, 14, 18];
+/// The terrain under the unit half the time: open ground, forests over open ground and over
+/// other ground, hills, mountains and the arctic.
+/// Forests over open ground and over other ground, and ground neither forest nor open: the
+/// arctic, the ocean, hills and mountains.
+const TUTORIAL_GROUND_AROUND_COLONIES: [u8; 8] = [9, 10, 12, 16, 0x18, 0x19, 0x23, 0xa3];
+const TUTORIAL_UNIT_TERRAINS: [u8; 10] = [2, 3, 5, 9, 10, 12, 13, 0x23, 0xa3, 0x18];
+const TUTORIAL_ORDERS: [u8; 6] = [0, 0, 0, 0, 0, 3];
+/// Specialities: a plain colonist from the docks, an indentured servant, and others.
+const TUTORIAL_SPECIALTIES_GIVEN: [i8; 5] = [0x1c, 0x1c, 25, 0, 19];
+const TUTORIAL_CARGO_COUNTS: [u8; 3] = [0, 0, 2];
+
+fn random_tutorial_case(dice: &mut Dice, explored: &mut ExploreCase) -> TutorialCase {
+    explored.planes[0] = std::array::from_fn(|_| dice.pick(&TUTORIAL_TERRAINS_GIVEN));
+    for continent in &mut explored.planes[2] {
+        *continent = (*continent & 0xf0) | dice.pick(&TUTORIAL_REGIONS_GIVEN);
+    }
+    let selected = dice.roll(EXPLORE_UNITS as u32) as i16;
+    let mut unit = Unit(explored.units[selected as usize]);
+    unit.set_kind(UnitKind(dice.pick(&TUTORIAL_UNIT_KINDS)));
+    unit.set_owner_nation(dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8);
+    unit.set_orders(colonization_rules::unit::Orders(
+        dice.pick(&TUTORIAL_ORDERS),
+    ));
+    unit.set_specialty(colonization_rules::unit::Specialty(
+        dice.pick(&TUTORIAL_SPECIALTIES_GIVEN),
+    ));
+    unit.set_cargo_count(dice.pick(&TUTORIAL_CARGO_COUNTS));
+    explored.units[selected as usize] = unit.0;
+    let unit_square = usize::from(unit.y()) * EXPLORE_MAP_SIDE as usize + usize::from(unit.x());
+    if dice.roll(2) == 0 {
+        explored.planes[0][unit_square] = dice.pick(&TUTORIAL_UNIT_TERRAINS);
+    }
+    if dice.roll(4) == 0 {
+        explored.planes[1][unit_square] |= EXPLORE_SETTLEMENT_FEATURE;
+    }
+    let terrains = explored.planes[0];
+    for (terrain, continent) in terrains.iter().zip(&mut explored.planes[2]) {
+        if TUTORIAL_WATER.contains(terrain) && dice.roll(4) != 0 {
+            *continent = (*continent & 0xf0) | TUTORIAL_OPEN_OCEAN;
+        }
+    }
+    for colony in &mut explored.colonies {
+        colony[colony::NATION_OFFSET] = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8;
+        colony[colony::NAME_OFFSET..][..TRY_COLONY_NAME.len()].copy_from_slice(TRY_COLONY_NAME);
+    }
+    if dice.roll(3) == 0 {
+        let next_door = |place: u8, dice: &mut Dice| {
+            (place as i8 + dice.pick(&TUTORIAL_STEPS)).clamp(0, EXPLORE_MAP_SIDE as i8 - 1) as u8
+        };
+        let colony = &mut explored.colonies[0];
+        colony[colony::X_OFFSET] = next_door(unit.x(), dice);
+        colony[colony::Y_OFFSET] = next_door(unit.y(), dice);
+        if dice.roll(4) != 0 {
+            colony[colony::NATION_OFFSET] = unit.owner_nation();
+        }
+        explored.colony_count = explored.colony_count.max(1);
+        if dice.roll(2) == 0 {
+            let (colony_x, colony_y) = (colony[colony::X_OFFSET], colony[colony::Y_OFFSET]);
+            cover_the_ground_around(dice, explored, colony_x, colony_y, unit_square);
+        }
+    }
+    if dice.roll(4) != 0 {
+        explored.scenery_seed = dice.roll(0x10000).max(1) as u16 as i16;
+    }
+    let mut word = || dice.roll(TUTORIAL_WORDS + 1) as i16;
+    let goods_words = std::array::from_fn(|_| word());
+    let nation_words = std::array::from_fn(|_| word());
+    let unit_kind_words = std::array::from_fn(|_| word());
+    let specialty_words = std::array::from_fn(|_| word());
+    TutorialCase {
+        turn: dice.pick(&TUTORIAL_TURNS),
+        hint_flags: dice.roll(0x10000) as u16 as i16,
+        tutorial_flags: dice.roll(0x10000) as u16 as i16,
+        selected,
+        colony_counts: std::array::from_fn(|_| dice.pick(&TUTORIAL_COLONY_COUNTS)),
+        region_sizes: std::array::from_fn(|_| dice.pick(&TUTORIAL_REGION_SIZES)),
+        food: std::array::from_fn(|_| dice.pick(&TUTORIAL_FOOD)),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&TUTORIAL_TREATIES))),
+        terrain_resources: std::array::from_fn(|_| dice.pick(&TUTORIAL_TERRAIN_RESOURCES)),
+        goods_words,
+        nation_words,
+        unit_kind_words,
+        specialty_words,
+    }
+}
+
+/// Covers the squares around a colony with forests and with ground that is not open, so that
+/// a forest may be worth clearing, leaving the unit's own square as it is.
+fn cover_the_ground_around(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    colony_x: u8,
+    colony_y: u8,
+    unit_square: usize,
+) {
+    let side = EXPLORE_MAP_SIDE;
+    for (column_step, row_step) in COMPASS_COLUMN_STEPS.iter().zip(COMPASS_ROW_STEPS).take(8) {
+        let x = i16::from(colony_x) + i16::from(*column_step);
+        let y = i16::from(colony_y) + i16::from(row_step);
+        let square = (y * side + x) as usize;
+        if (0..side).contains(&x) && (0..side).contains(&y) && square != unit_square {
+            explored.planes[0][square] = dice.pick(&TUTORIAL_GROUND_AROUND_COLONIES);
+        }
+    }
+}
+
+impl TutorialCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.turn,
+            self.hint_flags,
+            self.tutorial_flags,
+            self.selected,
+        ]);
+        bytes.extend(self.colony_counts);
+        bytes.extend(numbers_bytes(&self.region_sizes));
+        bytes.extend(self.food);
+        bytes.extend(self.treaties.concat());
+        bytes.extend(numbers_bytes(&self.terrain_resources));
+        bytes.extend(numbers_bytes(&self.goods_words));
+        bytes.extend(numbers_bytes(&self.nation_words));
+        bytes.extend(numbers_bytes(&self.unit_kind_words));
+        bytes.extend(numbers_bytes(&self.specialty_words));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_turn_counter(self.turn);
+        game.header.set_hint_flags(self.hint_flags);
+        game.header.set_tutorial_flags(self.tutorial_flags);
+        game.header.set_selected_unit(self.selected);
+        game.header.set_settlement_count(0);
+        game.standings.colony_counts = self.colony_counts;
+        game.nation_names = self.nation_words;
+        for (record, treaties) in game.nations.iter_mut().zip(&self.treaties) {
+            record.0[TUTORIAL_TREATIES_WITH_TRIBES_OFFSET..][..TUTORIAL_TRIBES]
+                .copy_from_slice(treaties);
+        }
+        game.region_sizes = self.region_sizes;
+        for (facts, food) in game.terrain_facts.iter_mut().zip(self.food) {
+            facts.0[TERRAIN_YIELDS_OFFSET] = food;
+        }
+        game.terrain_bonuses[..TUTORIAL_TERRAINS].copy_from_slice(&self.terrain_resources);
+        game.goods_name_words[..TUTORIAL_GOODS].copy_from_slice(&self.goods_words);
+        for (record, word) in game.unit_types.iter_mut().zip(self.unit_kind_words) {
+            record.0[unit_type::NAME_OFFSET..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+        for (record, word) in game.specialties.iter_mut().zip(self.specialty_words) {
+            record.0[SPECIALTY_NAME_OFFSET..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        game.nearest_distance = TUTORIAL_DISTANCE_BEFORE;
+        game.ocean_x = TUTORIAL_OCEAN_BEFORE;
+        game.ocean_y = TUTORIAL_OCEAN_BEFORE;
+        set_colony(game, TUTORIAL_COLONY_BEFORE);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[
+            game.header.hint_flags(),
+            game.header.tutorial_flags(),
+            game.nearest_distance,
+            game.current.colony_record as i16,
+            game.ocean_x,
+            game.ocean_y,
+        ])
+    }
+}
+
 /// A tribe's raid on one of a fight's colonies, the fight's case saying everything else:
 /// the tribe's nation, the colony, the settlement raiding and whether the raid is forced;
 /// every byte of the tribes, the powers, the settlements and the buildings; the job worked
@@ -36105,6 +36346,9 @@ impl AskCase {
         if let Some(job_try) = &self.job_try {
             bytes.extend(job_try.oracle_input());
         }
+        if let Some(tutorial) = &self.tutorial {
+            bytes.extend(tutorial.oracle_input());
+        }
         if let Some(raid) = &self.raid {
             bytes.extend(raid.oracle_input());
         }
@@ -36308,6 +36552,9 @@ impl AskCase {
         if let Some(job_try) = &self.job_try {
             job_try.set_up(&mut game);
         }
+        if let Some(tutorial) = &self.tutorial {
+            tutorial.set_up(&mut game);
+        }
         if let Some(raid) = &self.raid {
             raid.set_up(&mut game);
         }
@@ -36497,6 +36744,9 @@ impl AskCase {
         }
         if self.job_try.is_some() {
             bytes.extend(JobTryCase::written(&game));
+        }
+        if self.tutorial.is_some() {
+            bytes.extend(TutorialCase::written(&game));
         }
         if self.raid.is_some() {
             bytes.extend(RaidCase::written(&game));
@@ -36790,6 +37040,8 @@ enum Asking {
     /// One of the current colony's people is moved to a job on the colony screen, as the
     /// job's case and the try's lay out.
     TryingJob,
+    /// The tutorial's hints are given for the selected unit, as the tutorial's case lays out.
+    CheckingTutorial,
     /// A tribe meets a wagon train, as the trade's case and the meeting's lay out.
     MeetingWagons,
 }
@@ -36952,6 +37204,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Beaching
         | Asking::ObjectingToJob
         | Asking::TryingJob
+        | Asking::CheckingTutorial
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::OrderingCargo
@@ -37041,6 +37294,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Besieging
                 | Asking::ObjectingToJob
                 | Asking::TryingJob
+                | Asking::CheckingTutorial
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -37259,6 +37513,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Creating
         | Asking::SettingJob
         | Asking::TryingJob
+        | Asking::CheckingTutorial
         | Asking::MakingOnTheDocks
         | Asking::Purchasing => Some(random_explore_case(dice)),
         _ => None,
@@ -37281,6 +37536,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         (Asking::TryingJob, Some(explored), Some(created), Some(job)) => {
             Some(random_job_try_case(dice, explored, created, job))
         }
+        _ => None,
+    };
+    let tutorial = match (asking, &mut exploration) {
+        (Asking::CheckingTutorial, Some(explored)) => Some(random_tutorial_case(dice, explored)),
         _ => None,
     };
     let stop_naming = match asking {
@@ -37464,6 +37723,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         creation,
         job,
         job_try,
+        tutorial,
         raid,
         docks,
         preassign,
@@ -40153,6 +40413,21 @@ fn try_to_set_job_matches_the_original() {
         Asking::TryingJob,
         4000,
         0x5c87,
+    );
+}
+
+/// The tutorial's hints, each shown once, for the unit selected on a small explored map.
+#[test]
+fn check_tut_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "check_tut",
+        |game, system, controls, report, _, _, fonts| {
+            check_tut(game, system, controls, report, fonts);
+            0
+        },
+        Asking::CheckingTutorial,
+        16000,
+        0x5cf7,
     );
 }
 
