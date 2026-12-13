@@ -15163,6 +15163,9 @@ extern Font *g_popup_font_small;
     "INDIANCOME\0%STRING0 people will come to trade\n\0" \
     "LANDHO\0Land ho! Name the new land\n@PROMPT\nName:\n\0" \
     "TUTORIAL2\0Now explore the land\n\0" \
+    "SIGNTREATY\0The %STRING0 and the %STRING1 make peace\n\0" \
+    "CANCELPEACE\0The %STRING0 end their peace with the %STRING1\n\0" \
+    "DECLAREWAR\0The %STRING0 declare war on the %STRING1\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18735,6 +18738,113 @@ static int unit_made_on_the_docks(void *name, int chosen, void *typed, int kind)
 
 static void run_unit_from_docks_cases(void) { run_popup_ask_cases(unit_made_on_the_docks); }
 
+/* negotiate_ai
+ * Run as popup_ask's runner runs it, the routine's answer nought, on the fortification's
+ * small map, its directions going round from north. Every body of land weighs nothing for
+ * is_enemy. Power p's adjective is SEARCH_POOL's text p % 2.
+ * case:   the two powers, the game's flags, the count of turns, the player's power and the
+ *         strongest power (16-bit each); each power's colonists in colonies and colonists
+ *         (one byte each); each power's military power (16-bit); each leader's four bytes;
+ *         each power's flags and treaty with each of the four (one byte each); the feature
+ *         and continent planes; the units counted (16-bit); each of NEGOTIATION_UNITS
+ *         units' column, row, owner byte, kind and orders and each of FORTIFY_UNIT_KINDS
+ *         kinds' attack (one byte each).
+ * answer: each power's treaty with each of the four; each unit's orders.
+ */
+extern void negotiate_ai(int nation, int other);
+
+#define NEGOTIATION_POWERS 4
+#define NEGOTIATION_UNITS 8
+
+struct negotiated_unit {
+    unsigned char x;
+    unsigned char y;
+    unsigned char owner;
+    unsigned char kind;
+    unsigned char orders;
+} __attribute__((packed));
+
+struct negotiation_case {
+    i16 nation;
+    i16 other_nation;
+    i16 game_flags;
+    i16 turn;
+    i16 player_nation;
+    i16 strongest_nation;
+    unsigned char colony_populations[NEGOTIATION_POWERS];
+    unsigned char populations[NEGOTIATION_POWERS];
+    u16 military_powers[NEGOTIATION_POWERS];
+    unsigned char leader_traits[NEGOTIATION_POWERS][4];
+    unsigned char flags[NEGOTIATION_POWERS];
+    unsigned char treaties[NEGOTIATION_POWERS][NEGOTIATION_POWERS];
+    unsigned char features[FORTIFY_MAP_BYTES];
+    unsigned char continents[FORTIFY_MAP_BYTES];
+    i16 unit_count;
+    struct negotiated_unit units[NEGOTIATION_UNITS];
+    unsigned char attacks[FORTIFY_UNIT_KINDS];
+} __attribute__((packed));
+
+static int powers_negotiated(void *name, int chosen, void *typed, int kind)
+{
+    struct negotiation_case negotiation;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&negotiation, sizeof negotiation))
+        exit(1);
+    __builtin_memset(fortify_planes, 0, sizeof fortify_planes);
+    __builtin_memcpy(fortify_planes[1], negotiation.features, FORTIFY_MAP_BYTES);
+    __builtin_memcpy(fortify_planes[2], negotiation.continents, FORTIFY_MAP_BYTES);
+    g_plane0 = fortify_planes[0];
+    g_plane1 = fortify_planes[1];
+    g_plane2 = fortify_planes[2];
+    g_plane3 = fortify_planes[3];
+    g_map_size.w = FORTIFY_MAP_SIDE;
+    g_map_size.h = FORTIFY_MAP_SIDE;
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    serve_the_search_pool();
+    g_game.game_flags = negotiation.game_flags;
+    g_game.turn_counter = negotiation.turn;
+    g_game.player_nation = negotiation.player_nation;
+    g_rank_ids[NEGOTIATION_POWERS - 1] = negotiation.strongest_nation;
+    __builtin_memcpy(g_pop_by_nation, negotiation.colony_populations, NEGOTIATION_POWERS);
+    __builtin_memcpy(g_nation_population, negotiation.populations, NEGOTIATION_POWERS);
+    __builtin_memcpy(g_military_power, negotiation.military_powers,
+                     sizeof negotiation.military_powers);
+    __builtin_memcpy(g_leader_traits, negotiation.leader_traits, sizeof negotiation.leader_traits);
+    __builtin_memset(g_region_colony_count, 0, NEGOTIATION_POWERS * sizeof g_region_colony_count[0]);
+    __builtin_memset(g_region_unit_count, 0, NEGOTIATION_POWERS * sizeof g_region_unit_count[0]);
+    __builtin_memset(g_region_attack, 0, NEGOTIATION_POWERS * sizeof g_region_attack[0]);
+    for (index = 0; index < NEGOTIATION_POWERS; index++) {
+        g_nation_adjective[index] = (i16)(index % 2);
+        g_nations[index].flags = negotiation.flags[index];
+        __builtin_memcpy(g_nations[index].rel, negotiation.treaties[index], NEGOTIATION_POWERS);
+    }
+    g_game.unit_count = negotiation.unit_count;
+    __builtin_memset(g_units, 0, NEGOTIATION_UNITS * sizeof g_units[0]);
+    for (index = 0; index < NEGOTIATION_UNITS; index++) {
+        g_units[index].x = negotiation.units[index].x;
+        g_units[index].y = negotiation.units[index].y;
+        g_units[index].flags = negotiation.units[index].owner;
+        g_units[index].type = negotiation.units[index].kind;
+        g_units[index].orders = negotiation.units[index].orders;
+    }
+    for (index = 0; index < FORTIFY_UNIT_KINDS; index++)
+        g_unit_types[index].attack = negotiation.attacks[index];
+    negotiate_ai(negotiation.nation, negotiation.other_nation);
+    for (index = 0; index < NEGOTIATION_POWERS; index++)
+        write_exactly(g_nations[index].rel, NEGOTIATION_POWERS);
+    for (index = 0; index < NEGOTIATION_UNITS; index++)
+        write_exactly(&g_units[index].orders, 1);
+    return 0;
+}
+
+static void run_negotiate_ai_cases(void) { run_popup_ask_cases(powers_negotiated); }
+
 /* route_name
  * Run as ask_port's runner runs it, the case's letters and flags unused. The ports' case
  * goes on with the stop's own:
@@ -20728,6 +20838,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_job", run_set_job_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
+    { "negotiate_ai", run_negotiate_ai_cases },
     { "route_name", run_route_name_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },

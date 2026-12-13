@@ -143,6 +143,7 @@ use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
 use colonization_rules::landfall::land_ho;
+use colonization_rules::leader::LeaderTraits;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -276,6 +277,7 @@ use colonization_rules::port_asking::ask_port;
 use colonization_rules::port_orders::orders_port;
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
+use colonization_rules::power_negotiation::negotiate_ai;
 use colonization_rules::prefs_file::{
     game_prefs_ctor, game_prefs_dtor, game_prefs_load_prefs, game_prefs_save_prefs,
 };
@@ -976,7 +978,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 160] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 163] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1190,6 +1192,9 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 160] = [
     (b"INDIANCOME", b"%STRING0 people will come to trade\n\0"),
     (b"LANDHO", b"Land ho! Name the new land\n@PROMPT\nName:\n\0"),
     (b"TUTORIAL2", b"Now explore the land\n\0"),
+    (b"SIGNTREATY", b"The %STRING0 and the %STRING1 make peace\n\0"),
+    (b"CANCELPEACE", b"The %STRING0 end their peace with the %STRING1\n\0"),
+    (b"DECLAREWAR", b"The %STRING0 declare war on the %STRING1\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29239,6 +29244,7 @@ struct AskCase {
     job: Option<JobCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
+    negotiation: Option<NegotiationCase>,
     landing: Option<LandingCase>,
     purchase: Option<PurchaseCase>,
     peace: Option<PeaceCase>,
@@ -32919,6 +32925,163 @@ impl StopNaming {
     }
 }
 
+/// Two powers negotiating on the fortification's small map: the two powers, the game's
+/// flags, the count of turns, the player's power and the strongest; each power's colonists
+/// in colonies and colonists, military power, leader's bytes, flags and treaties with the
+/// powers; the feature and continent planes; the units counted, and each unit's square,
+/// owner byte, kind and orders; and each kind's attack. Every body of land weighs nothing
+/// for `is_enemy`, which then breaks with any power it reaches the end for.
+#[derive(Clone)]
+struct NegotiationCase {
+    nation: i16,
+    other_nation: i16,
+    game_flags: i16,
+    turn: i16,
+    player_nation: i16,
+    strongest_nation: i16,
+    colony_populations: [u8; 4],
+    populations: [u8; 4],
+    military_powers: [u16; 4],
+    leader_traits: [[u8; 4]; 4],
+    flags: [u8; 4],
+    treaties: [[u8; 4]; 4],
+    features: [u8; FORTIFY_MAP_BYTES],
+    continents: [u8; FORTIFY_MAP_BYTES],
+    unit_count: i16,
+    units: [[u8; 5]; NEGOTIATION_UNITS],
+    attacks: [u8; FORTIFY_UNIT_KINDS],
+}
+
+const NEGOTIATION_UNITS: usize = 8;
+/// Flags: none, independence declared, and others without and with it.
+const NEGOTIATION_GAME_FLAGS: [i16; 4] = [0, 0, 1, 0x7ffe];
+/// Turns: each side of the first turn of enmity, each remainder by three, and later ones.
+const NEGOTIATION_TURNS: [i16; 7] = [0, 38, 39, 40, 41, 42, 200];
+/// Treaties: none, war, peace, both, refusing to talk, and refusing at war and at peace.
+const NEGOTIATION_TREATIES: [u8; 7] = [0, 0x20, 0x40, 0x60, 0x02, 0x22, 0x42];
+const NEGOTIATION_POPULATIONS: [u8; 4] = [0, 7, 8, 14];
+const NEGOTIATION_KINDS: [u8; 6] = [0, 1, 2, 5, 11, 13];
+/// Orders: none, fortifying, fortified and on sentry.
+const NEGOTIATION_ORDERS: [u8; 4] = [0, 5, 6, 1];
+const NEGOTIATION_UNIT_COUNTS: [i16; 3] = [0, 5, 8];
+const COLONY_FEATURE: u8 = 0x02;
+/// Owners of squares in the continent byte's high half: each power and nobody.
+const SQUARE_OWNERS: [u8; 5] = [0x00, 0x10, 0x20, 0x30, 0xf0];
+
+fn random_negotiation_case(dice: &mut Dice) -> NegotiationCase {
+    let nation = dice.roll(4) as i16;
+    let other_nation = (nation + 1 + dice.roll(3) as i16) % 4;
+    NegotiationCase {
+        nation,
+        other_nation,
+        game_flags: dice.pick(&NEGOTIATION_GAME_FLAGS),
+        turn: dice.pick(&NEGOTIATION_TURNS),
+        player_nation: dice.roll(4) as i16,
+        strongest_nation: dice.roll(4) as i16,
+        colony_populations: std::array::from_fn(|_| dice.pick(&NEGOTIATION_POPULATIONS)),
+        populations: std::array::from_fn(|_| dice.pick(&NEGOTIATION_POPULATIONS)),
+        military_powers: std::array::from_fn(|_| dice.roll(4) as u16 * 100),
+        leader_traits: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(5) as u8)),
+        flags: std::array::from_fn(|_| if dice.roll(8) == 0 { 4 } else { 0 }),
+        treaties: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&NEGOTIATION_TREATIES))
+        }),
+        features: std::array::from_fn(|_| if dice.roll(4) == 0 { COLONY_FEATURE } else { 0 }),
+        continents: std::array::from_fn(|_| dice.pick(&SQUARE_OWNERS) | dice.roll(16) as u8),
+        unit_count: dice.pick(&NEGOTIATION_UNIT_COUNTS),
+        units: std::array::from_fn(|_| {
+            [
+                dice.roll(FORTIFY_MAP_SIZE.width as u32) as u8,
+                dice.roll(FORTIFY_MAP_SIZE.height as u32) as u8,
+                dice.roll(4) as u8,
+                dice.pick(&NEGOTIATION_KINDS),
+                dice.pick(&NEGOTIATION_ORDERS),
+            ]
+        }),
+        attacks: std::array::from_fn(|_| dice.roll(4) as u8),
+    }
+}
+
+impl NegotiationCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.nation,
+            self.other_nation,
+            self.game_flags,
+            self.turn,
+            self.player_nation,
+            self.strongest_nation,
+        ]);
+        bytes.extend(self.colony_populations);
+        bytes.extend(self.populations);
+        for military_power in self.military_powers {
+            bytes.extend(military_power.to_le_bytes());
+        }
+        bytes.extend(self.leader_traits.concat());
+        bytes.extend(self.flags);
+        bytes.extend(self.treaties.concat());
+        bytes.extend(self.features);
+        bytes.extend(self.continents);
+        bytes.extend(self.unit_count.to_le_bytes());
+        bytes.extend(self.units.concat());
+        bytes.extend(self.attacks);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = FORTIFY_MAP_SIZE;
+        game.map = MapPlanes {
+            terrain: vec![0; FORTIFY_MAP_BYTES],
+            features: self.features.to_vec(),
+            continents: self.continents.to_vec(),
+            sites: vec![0; FORTIFY_MAP_BYTES],
+        };
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        serve_the_search_pool(game);
+        game.nation_adjectives = std::array::from_fn(|power| power as i16 % 2);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_turn_counter(self.turn);
+        game.header.set_player_nation(self.player_nation);
+        game.standings.nations_by_rank[3] = self.strongest_nation;
+        game.standings.colony_populations = self.colony_populations;
+        game.standings.populations = self.populations;
+        game.standings.military_powers = self.military_powers;
+        game.leader_traits = self.leader_traits.map(LeaderTraits);
+        for (power, record) in game.nations.iter_mut().enumerate() {
+            record.0[colonization_rules::nation::FLAGS_OFFSET] = self.flags[power];
+            record.0[colonization_rules::nation::TREATIES_OFFSET..][..4]
+                .copy_from_slice(&self.treaties[power]);
+        }
+        game.header.set_unit_count(self.unit_count);
+        for (record, [x, y, owner, kind, orders]) in game.units.records.iter_mut().zip(self.units) {
+            record.set_position(x, y);
+            record.0[OWNER_AND_FLAGS_OFFSET] = owner;
+            record.set_kind(UnitKind(kind));
+            record.0[ORDERS_OFFSET] = orders;
+        }
+        for (record, attack) in game.unit_types.iter_mut().zip(self.attacks) {
+            record.0[unit_type::ATTACK_OFFSET] = attack;
+        }
+        NEGOTIATION_POWERS.with(|powers| powers.set([self.nation, self.other_nation]));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.nations {
+            bytes.extend(&record.0[colonization_rules::nation::TREATIES_OFFSET..][..4]);
+        }
+        for record in &game.units.records[..NEGOTIATION_UNITS] {
+            bytes.push(record.0[ORDERS_OFFSET]);
+        }
+        bytes
+    }
+}
+
+thread_local! {
+    static NEGOTIATION_POWERS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
 thread_local! {
     static DOCKS_CALLING: Cell<i16> = const { Cell::new(0) };
 }
@@ -34980,6 +35143,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             bytes.extend(docks.oracle_input());
         }
+        if let Some(negotiation) = &self.negotiation {
+            bytes.extend(negotiation.oracle_input());
+        }
         if let Some(landing) = &self.landing {
             bytes.extend(landing.oracle_input());
         }
@@ -35165,6 +35331,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             docks.set_up(&mut game);
         }
+        if let Some(negotiation) = &self.negotiation {
+            negotiation.set_up(&mut game);
+        }
         if let Some(landing) = &self.landing {
             landing.set_up(&mut game);
         }
@@ -35342,6 +35511,9 @@ impl AskCase {
         }
         if self.docks.is_some() {
             bytes.extend(DocksCase::written(&game));
+        }
+        if self.negotiation.is_some() {
+            bytes.extend(NegotiationCase::written(&game));
         }
         if self.landing.is_some() {
             bytes.extend(LandingCase::written(&game));
@@ -35580,6 +35752,8 @@ enum Asking {
     Raiding,
     /// A unit is made on a power's docks, as the created unit's case and the docks' lay out.
     MakingOnTheDocks,
+    /// Two powers negotiate, as the negotiation's case lays out.
+    Negotiating,
     /// A stop of a trade route is set, as the ports' case and the stop's lay out.
     NamingStop,
     /// A power names its land, as the landing's case lays out.
@@ -35759,6 +35933,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::Raiding
         | Asking::MakingOnTheDocks
+        | Asking::Negotiating
         | Asking::NamingStop
         | Asking::Landing
         | Asking::Purchasing
@@ -35832,6 +36007,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::SettingJob
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
+                | Asking::Negotiating
                 | Asking::NamingStop
                 | Asking::Landing
                 | Asking::Purchasing
@@ -36019,6 +36195,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let docks = match asking {
         Asking::MakingOnTheDocks => Some(random_docks_case(dice)),
+        _ => None,
+    };
+    let negotiation = match asking {
+        Asking::Negotiating => Some(random_negotiation_case(dice)),
         _ => None,
     };
     let landing = match asking {
@@ -36231,6 +36411,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         job,
         raid,
         docks,
+        negotiation,
         landing,
         purchase,
         peace,
@@ -38957,6 +39138,21 @@ fn route_name_matches_the_original() {
         Asking::NamingStop,
         4000,
         0x5c80,
+    );
+}
+
+#[test]
+fn negotiate_ai_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "negotiate_ai",
+        |game, system, controls, report, _, _, fonts| {
+            let [nation, other_nation] = NEGOTIATION_POWERS.with(Cell::get);
+            negotiate_ai(game, system, controls, report, nation, other_nation, fonts);
+            0
+        },
+        Asking::Negotiating,
+        4000,
+        0x5c81,
     );
 }
 
