@@ -70,6 +70,7 @@ pub mod control_release;
 pub mod control_setups;
 pub mod crossings;
 pub mod crown_demands;
+pub mod crown_grants;
 pub mod crown_purchases;
 pub mod crown_seizures;
 pub mod crown_taxes;

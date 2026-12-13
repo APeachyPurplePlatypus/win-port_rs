@@ -89,6 +89,7 @@ use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::crossings::transit_class;
 use colonization_rules::crown_demands::europe_new_taxes;
+use colonization_rules::crown_grants::king_grant_funds;
 use colonization_rules::crown_purchases::royal_edicts;
 use colonization_rules::crown_seizures::{kill_offboard, purge_square};
 use colonization_rules::crown_taxes::king_adjust_tax;
@@ -1025,7 +1026,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 211] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 214] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1308,6 +1309,12 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 211] = [
         b"%STRING1 boycotts %STRING0\nPay %NUMBER0?\n@OPTIONS\nNo\nNot now\nPay\n\0",
     ),
     (b"KISSSORRY", b"Only %NUMBER0 in the treasury\n\0"),
+    (b"KINGNO", b"No more gold for you\n\0"),
+    (
+        b"KINGFUND",
+        b"The crown offers %NUMBER0\n@OPTIONS\nNo\nYes\n\0",
+    ),
+    (b"KINGTAX", b"Tax up %NUMBER0 to %NUMBER1%%\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -44820,6 +44827,145 @@ fn free_boycott_matches_the_original() {
     assert!(cases.len() > 100, "only {} cases", cases.len());
     assert_drawn_with_more_as_the_original("free_boycott", &cases, |case, game, system| {
         let (numbers, more_answer) = draw_boycott_case(case, game, system);
+        let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        (numbers, more_answer)
+    });
+}
+
+/// `europe_change_mode`'s case with the power it shows made current, played by a person,
+/// the computer or no one, the game's difficulty, the power's tax and the grants it has
+/// taken, the task at which each popup's first loop is ended, each being answered at the
+/// next, how far the clock moves each time it is read from nought, the answers to the
+/// first, the second and every later popup, and the power's gold.
+#[derive(Clone, Copy)]
+struct GrantCase {
+    mode: EuropeModeCase,
+    control: i16,
+    difficulty: i16,
+    tax: i16,
+    grants_taken: i16,
+    popup_task: i16,
+    tick_step: i16,
+    answers: [i16; 3],
+    gold: i32,
+}
+
+impl DrawnCaseWithMore for GrantCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.control,
+            self.difficulty,
+            self.tax,
+            self.grants_taken,
+            self.popup_task,
+            self.tick_step,
+        ]));
+        bytes.extend(numbers_bytes(&self.answers));
+        bytes.extend(self.gold.to_le_bytes());
+        bytes
+    }
+}
+
+/// Answers the title weighted by place and the power's tax, then, as the more answer, the
+/// power's gold, the first number for the next message and the grants the power has taken.
+fn draw_grant_case(
+    case: &GrantCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::nation::{GOLD_OFFSET, GRANTS_TAKEN_OFFSET, TAX_OFFSET};
+
+    let nation = case.mode.title_numbers[5];
+    let mut events = EventWindow::NOT_RUNNING;
+    answer_the_lesson_at(case.popup_task as usize, game, system);
+    if let Some(run) = system.popup_run.as_mut() {
+        run.answer = case.answers[0];
+        run.later_answers = [case.answers[1], case.answers[2]];
+        run.ticks = 0;
+        run.tick_step = i32::from(case.tick_step);
+    }
+    let weighted_title = run_on_europe_mode_case(
+        &case.mode,
+        game,
+        system,
+        &mut events,
+        |game, system, parts| {
+            set_europe(game, nation);
+            game.nation_texts[nation as usize].set_control(NationControl(case.control as i8));
+            game.header.set_difficulty(case.difficulty as u8);
+            let record = &mut game.nations[nation as usize].0;
+            record[TAX_OFFSET] = case.tax as u8;
+            record[GRANTS_TAKEN_OFFSET] = case.grants_taken as u8;
+            record[GOLD_OFFSET..][..4].copy_from_slice(&case.gold.to_le_bytes());
+            king_grant_funds(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts,
+                START_FONTS[0],
+            );
+        },
+    );
+    let record = &game.nations[nation as usize].0;
+    let tax = i16::from(record[TAX_OFFSET] as i8);
+    let mut more_answer = record[GOLD_OFFSET..][..4].to_vec();
+    more_answer.extend(game.message_arguments.numbers[0].to_le_bytes());
+    more_answer.push(record[GRANTS_TAKEN_OFFSET]);
+    ([weighted_title as i16, tax], more_answer)
+}
+
+/// The Europe screen's cases, a power each played by a person, the computer or no one, at
+/// each level of difficulty, taxed below, at and above the rate the crown refuses at, with
+/// none, a few and the most grants a byte holds taken; the offer taken, refused or answered
+/// past its options, each popup answered at its first chance or the next; and gold of any
+/// sum; every call of each compared in turn.
+#[test]
+fn king_grant_funds_matches_the_original() {
+    const CONTROLS: [i16; 5] = [0, 0, 0, 1, 2];
+    const TAXES: [i16; 7] = [0, 10, 59, 60, 61, 74, -3];
+    const GRANTS_TAKEN: [i16; 6] = [0, 1, 2, 5, 12, 255];
+    const OFFER_ANSWERS: [i16; 4] = [1, 1, 0, 2];
+    let mut dice = Dice(0x6a17);
+    let mut cases = Vec::new();
+    for mode in europe_mode_cases(draw_europe_mode_case)
+        .into_iter()
+        .filter(|mode| mode.first_call_noted == 0)
+    {
+        let case = GrantCase {
+            mode,
+            control: dice.pick(&CONTROLS),
+            difficulty: dice.roll(5) as i16,
+            tax: dice.pick(&TAXES),
+            grants_taken: dice.pick(&GRANTS_TAKEN),
+            popup_task: dice.pick(&[1, 1, 2]),
+            tick_step: dice.pick(&[1, 4, 16]),
+            answers: [dice.pick(&OFFER_ANSWERS), dice.pick(&[0, 1]), 0],
+            gold: dice.pick(&[0, 1000, -1, 999_999, 0x7fff_ff00]),
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_grant_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(GrantCase {
+                mode: EuropeModeCase {
+                    first_call_noted: first_call_noted as i16,
+                    ..case.mode
+                },
+                ..case
+            });
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original("king_grant_funds", &cases, |case, game, system| {
+        let (numbers, more_answer) = draw_grant_case(case, game, system);
         let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
         system.calls.drain(..first_call_noted);
         system.calls.truncate(NOTED_CALLS);

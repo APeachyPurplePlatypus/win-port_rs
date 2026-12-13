@@ -426,6 +426,7 @@ DialogWin_RemoveControl
 colony_window_draw_status
 colony_change_mode
 colony_change_selected
+king_grant_funds
 MainWin_DefaultDesktop
 EventWin_Modal
 SuperWin_Execute
