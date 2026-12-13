@@ -56,6 +56,7 @@ use colonization_rules::colony_rows::{
 };
 use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
+use colonization_rules::colony_square_units::colony_win_draw_colony_units;
 use colonization_rules::colony_strength::get_strength;
 use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
@@ -23097,6 +23098,154 @@ fn europe_win_draw_europe_ships_matches_the_original() {
         "EuropeWin_DrawEuropeShips",
         &europe_ships_cases(),
         draw_europe_ships_case,
+    );
+}
+
+/// The colony screen's strip of units drawn by `ColonyWin_DrawColonyUnits`, as in its
+/// runner: units 0 and 1 set up as for `PieceDraw` and put off the map; then the colony, the
+/// column | row<<8 of its square, the units there are, which of those that carry no cargo is
+/// picked, whether a scout is visiting, how many more units stand below units 0 and 1,
+/// copies of them, all stacked one below the other; the item the colony builds and the text
+/// that names it; the text written while no scout visits; and the holds of each kind of unit.
+struct ColonyUnitsCase {
+    drawn: DrawnCase,
+    units: [i16; 9],
+    kind_holds: [u8; UNIT_KINDS_HELD],
+}
+
+impl DrawnCaseWithMore for ColonyUnitsCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.units);
+        bytes.extend(self.kind_holds);
+        bytes
+    }
+}
+
+/// Matches `COLONY_MISC_SQUARE_LABEL` in the oracle's runner.
+const COLONY_MISC_SQUARE_LABEL: usize = 1;
+/// No item, buildings, units, numbers past both, and an item byte read as negative.
+const CONSTRUCTION_ITEMS_GIVEN: [i16; 7] = [-1, 0, 41, 42, 48, 49, 0x80];
+
+/// Squares of none, one and two units and of columns of up to 46; units that carry cargo,
+/// which are passed over, and others; on the colony's square and off it; each place in
+/// each row picked, and none; a scout visiting and not; each kind of item built, named by
+/// any text.
+///
+/// Left out: squares whose units fill all three rows, whose calls are more than are
+/// compared. So the stop after the third row is not seen here.
+fn colony_units_cases() -> Vec<ColonyUnitsCase> {
+    let mut dice = Dice(0xc0a7);
+    piece_cases()
+        .into_iter()
+        .step_by(2)
+        .map(|drawn| {
+            let kind_holds = std::array::from_fn(|_| dice.pick(&[0, 0, 0, 2]));
+            let fleet = dice.pick(&[0, 0, 0, 3, 6, 10, 20, 38, 44]);
+            let unit_count = if fleet == 0 {
+                dice.pick(&[0, 1, 2, 2])
+            } else {
+                2 + fleet
+            };
+            let square = dice.pick(&[drawn.numbers[5], drawn.numbers[5], byte_pair(5, 7)]);
+            let picked = dice.pick(&[0, 1, 4, 5, 6, 21, 22, 23, 38, 39, 40, -1]);
+            let units = [
+                dice.pick(&[0, 1, 3]),
+                square,
+                unit_count,
+                picked,
+                dice.pick(&[0, 0, 1]),
+                fleet,
+                dice.pick(&CONSTRUCTION_ITEMS_GIVEN),
+                dice.roll(STORED_TEXTS as u32) as i16,
+                dice.roll(STORED_TEXTS as u32) as i16,
+            ];
+            ColonyUnitsCase {
+                drawn,
+                units,
+                kind_holds,
+            }
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, draw_colony_units_case))
+        .collect()
+}
+
+fn draw_colony_units_case(
+    case: &ColonyUnitsCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::colony::CONSTRUCTION_ITEM_OFFSET;
+    use colonization_rules::unit_type::{HOLDS_OFFSET, NAME_OFFSET};
+
+    let drawn = &case.drawn;
+    put_piece_case_into(game, system, drawn);
+    let [colony, square, unit_count, picked, scout_visit, fleet, item, item_name, square_label] =
+        case.units;
+    game.map_size = MapSize {
+        width: 0,
+        height: 0,
+    };
+    number_the_misc_words(game);
+    for (kind, (record, holds)) in game.unit_types.iter_mut().zip(case.kind_holds).enumerate() {
+        record.0[NAME_OFFSET..NAME_OFFSET + 2].copy_from_slice(&(kind as i16).to_le_bytes());
+        record.0[HOLDS_OFFSET] = holds;
+    }
+    if fleet != 0 {
+        stack_a_column_of_copies(game, 2 + fleet);
+    }
+    game.header.set_colony_count(colony + 1);
+    let colony_record = &mut game.colonies[colony as usize];
+    *colony_record = colony::Colony::BLANK;
+    colony_record.0[colonization_rules::colony::X_OFFSET] = low_byte(square) as u8;
+    colony_record.0[colonization_rules::colony::Y_OFFSET] = high_byte(square) as u8;
+    colony_record.0[CONSTRUCTION_ITEM_OFFSET] = item as u8;
+    let item_record = ItemRecord {
+        hammers: 0,
+        tools_in_tens: 0,
+        name: item_name,
+    };
+    item_record.put_into(game, i16::from(item as u8 as i8));
+    game.data_words.colony_misc[COLONY_MISC_SQUARE_LABEL] = square_label;
+    game.header.set_unit_count(unit_count);
+    game.colony_square_picked = picked;
+    game.scout_visit = scout_visit;
+
+    let port = drawn.port();
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let colony_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    colony_win_draw_colony_units(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &colony_screen,
+        &ColonyWindow { colony, panel: 0 },
+        START_FONTS[0],
+    );
+    (
+        [
+            game.current.colony_requested,
+            game.current.colony_record as i16,
+        ],
+        Vec::new(),
+    )
+}
+
+#[test]
+fn colony_win_draw_colony_units_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColonyWin_DrawColonyUnits",
+        &colony_units_cases(),
+        draw_colony_units_case,
     );
 }
 

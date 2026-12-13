@@ -10024,6 +10024,82 @@ static void run_EuropeWin_DrawEuropeShips_cases(void)
     run_drawn_cases(draw_EuropeWin_DrawEuropeShips);
 }
 
+/* ColonyWin_DrawColonyUnits
+ * Units 0 and 1 are set up as for PieceDraw, misc words are numbered as
+ * number_the_misc_words does, and each kind of unit is named by the stored text of its
+ * number. Then come: the colony the screen shows; the column | row<<8 of its square; the
+ * units there are; which of the units that carry no cargo is picked; whether a scout is
+ * visiting; how many more units stand below units 0 and 1, each a copy of one of them and
+ * with all of them stacked one below the other (none leaves the two as PieceDraw stacks
+ * them); the item the colony builds and the stored text that names it; the stored text of
+ * the line written while no scout visits (16-bit each); and the holds of each kind of unit.
+ * answer's numbers: the colony the game was last asked for, and the record that is current. */
+struct colony_units_case {
+    i16 colony;
+    i16 square;
+    i16 unit_count;
+    i16 picked;
+    i16 scout_visit;
+    i16 fleet;
+    i16 item;
+    i16 item_name;
+    i16 square_label;
+    unsigned char kind_holds[UNIT_KINDS];
+} __attribute__((packed));
+
+#define COLONY_MISC_SQUARE_LABEL 1
+
+extern void ColonyWin_DrawColonyUnits(void *window);
+
+static void name_the_item(int item, i16 name)
+{
+    if (item >= 0 && item < BUILDING_KINDS)
+        g_buildings[item].name = name;
+    else if (item >= BUILDING_KINDS && item < BUILDING_KINDS + BUILDABLE_UNIT_KINDS)
+        g_unit_types[item - BUILDING_KINDS + FIRST_BUILDABLE_UNIT_KIND].name = name;
+    else
+        g_misc_words[MISC_NOTHING] = name;
+}
+
+static void draw_ColonyWin_DrawColonyUnits(void)
+{
+    struct colony_units_case units;
+    int number_place = colony_number_place();
+    int kind;
+
+    read_exactly(&units, sizeof units);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_piece_case();
+    *(i16 *)(drawn_window + number_place) = units.colony;
+    g_map_size.w = 0;
+    g_map_size.h = 0;
+    number_the_misc_words();
+    for (kind = 0; kind < UNIT_KINDS; kind++) {
+        g_unit_types[kind].name = (i16)kind;
+        g_unit_types[kind].holds = units.kind_holds[kind];
+    }
+    if (units.fleet != 0)
+        stack_a_column_of_copies(2 + units.fleet);
+    g_game.colony_count = units.colony + 1;
+    __builtin_memset(&g_colonies[units.colony], 0, sizeof g_colonies[0]);
+    g_colonies[units.colony].x = (unsigned char)low_byte(units.square);
+    g_colonies[units.colony].y = (unsigned char)high_byte(units.square);
+    g_colonies[units.colony].item = (signed char)units.item;
+    name_the_item((signed char)units.item, units.item_name);
+    g_cmisc_word[COLONY_MISC_SQUARE_LABEL] = units.square_label;
+    g_game.unit_count = units.unit_count;
+    g_tile_sel = units.picked;
+    g_scout_visit = units.scout_visit;
+    ColonyWin_DrawColonyUnits((void *)drawn_window);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawColonyUnits_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DrawColonyUnits);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -22822,6 +22898,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
+    { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
