@@ -80,6 +80,8 @@ Opening_OpeningMouse
 ColonyWin_DrawProduction
 ColonyWin_DrawColonists
 ColonyWin_DrawFort
+ColonyWin_DrawABuilding
+ColonyWin_DrawBuildings
 ColonyWin_DrawColonyShips
 ColonyWin_DrawColonyMap
 EuropeWin_DrawEuropeShips

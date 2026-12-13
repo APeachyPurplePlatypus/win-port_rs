@@ -8537,6 +8537,162 @@ static void draw_ColonyWin_DrawFort(void)
 }
 static void run_ColonyWin_DrawFort_cases(void) { run_drawn_cases(draw_ColonyWin_DrawFort); }
 
+/* ColonyWin_DrawABuilding
+ * The colony screen names its colony as for ColonyWin_DrawColonists, and the colony's people
+ * and the units on its square are put in as for ColonyWin_DrawFort. The slots' spans are the
+ * program's own. Every building has no lesser level and no job but the one drawn.
+ * numbers: the colony; the building; where the site is, across and down; the kind of site;
+ *          the colonist chosen
+ * more: as for ColonyWin_DrawFort
+ * then, 16-bit each: the building being brought in; whether the game draws counts over rows;
+ * the bells the printing press and newspaper add; what is made of the first kind of goods,
+ * each next kind making one more; the warehouse's level and the capitol's (a byte each); the
+ * colony's bits of buildings, the first sixteen and the next; the building's job and its
+ * lesser level; how many colonists the square is counted to hold; and for each kind of site
+ * its width and height, where its row of workers starts, across and down, and where its row
+ * of what is made starts, across and down, and how wide that row is.
+ * answer's numbers: the colony the game was last asked for, and the record that is current;
+ * then whether counts are drawn over rows afterwards. */
+#define SITE_LAYOUT_NUMBERS 7
+
+struct building_site_case {
+    i16 new_building;
+    i16 show_icon_counts;
+    i16 bells_extra;
+    i16 first_production;
+    i16 levels;
+    i16 building_bits[2];
+    i16 job;
+    i16 lesser_building;
+    i16 square_colonists;
+    i16 layouts[SITE_KINDS][SITE_LAYOUT_NUMBERS];
+} __attribute__((packed));
+
+extern void ColonyWin_DrawABuilding(void *window, int building, int x, int y, int kind);
+
+static void put_the_site_layouts(const struct building_site_case *site)
+{
+    int kind;
+
+    for (kind = 0; kind < SITE_KINDS; kind++) {
+        g_kind_w[kind] = site->layouts[kind][0];
+        g_kind_h[kind] = site->layouts[kind][1];
+        g_kind_row_x[kind] = site->layouts[kind][2];
+        g_kind_row_y[kind] = site->layouts[kind][3];
+        g_kind_out_x[kind] = site->layouts[kind][4];
+        g_kind_out_y[kind] = site->layouts[kind][5];
+        g_kind_out_w[kind] = site->layouts[kind][6];
+    }
+}
+
+static void put_a_building_site(const struct building_site_case *given)
+{
+    struct building_site_case site = *given;
+    Colony *colony = &g_colonies[drawn.numbers[0]];
+    int number_place = colony_number_place();
+    int building = drawn.numbers[1];
+    int on_square = high_byte(drawn.more[1]);
+    int index;
+
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+
+    g_game.colony_count = drawn.more[0];
+    __builtin_memset(&g_colonies[0], 0, sizeof g_colonies[0]);
+    __builtin_memset(colony, 0, sizeof *colony);
+    put_people_into(colony);
+    colony->x = (unsigned char)drawn.more[5];
+    colony->y = (unsigned char)(drawn.more[5] >> 8);
+    colony->warehouses = (unsigned char)low_byte(site.levels);
+    colony->capitols = (unsigned char)high_byte(site.levels);
+    __builtin_memcpy(colony->flags, site.building_bits, sizeof site.building_bits);
+    g_unit_type_class[SQUARE_SHIP_KIND] = NOT_A_COLONIST;
+    for (index = 0; index < on_square; index++) {
+        g_units[index].link = index - 1;
+        g_units[index].x = colony->x;
+        g_units[index].y = colony->y;
+        if (drawn.more[4] >> index & 1)
+            g_units[index].type = SQUARE_SHIP_KIND;
+    }
+    g_game.unit_count = drawn.more[6];
+    g_map_size.w = 0;
+    g_map_size.h = 0;
+    __builtin_memcpy(g_slot_span, program_slot_spans, sizeof program_slot_spans);
+    g_tile_colonists = site.square_colonists;
+    g_selected_colonist = drawn.numbers[5];
+    g_text_colour = SELECTION_TEXT_COLOUR;
+
+    for (index = 0; index < CONSTRUCTION_BUILDINGS; index++) {
+        g_buildings[index].prev_level = -1;
+        g_job_of_building[index] = -1;
+    }
+    g_buildings[building].prev_level = (signed char)site.lesser_building;
+    g_job_of_building[building] = (signed char)site.job;
+    for (index = 0; index < TALLIES; index++)
+        g_prod[index] = site.first_production + index;
+    g_bells_extra = (unsigned char)site.bells_extra;
+    g_new_building = site.new_building;
+    g_show_icon_counts = (unsigned char)site.show_icon_counts;
+    g_draw_labels = 0;
+    put_the_site_layouts(&site);
+}
+
+static void draw_ColonyWin_DrawABuilding(void)
+{
+    struct building_site_case site;
+
+    read_exactly(&site, sizeof site);
+    put_a_building_site(&site);
+    ColonyWin_DrawABuilding((void *)drawn_window, drawn.numbers[1], drawn.numbers[2],
+                            drawn.numbers[3], drawn.numbers[4]);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+    write_i16(g_draw_labels);
+}
+static void run_ColonyWin_DrawABuilding_cases(void) { run_drawn_cases(draw_ColonyWin_DrawABuilding); }
+
+/* ColonyWin_DrawBuildings
+ * The colony and its buildings are put in as for ColonyWin_DrawABuilding, the building given
+ * being the one with a job and a lesser level; then the sites. The ground of each kind of
+ * site is the program's own, as for ColonyWin_DrawATree.
+ * numbers, more and the site: as for ColonyWin_DrawABuilding
+ * then: for each of the fifteen places its building, a signed byte; where it is, across and
+ * down, 16-bit each; its kind, a byte; and, 16-bit, whether the sites are shown at once.
+ * answer's numbers: the colony the game was last asked for, and the record that is current;
+ * then whether counts are drawn over rows afterwards. */
+#define SITE_PLACES 15
+
+struct building_sites_case {
+    signed char buildings[SITE_PLACES];
+    Pos places[SITE_PLACES];
+    unsigned char kinds[SITE_PLACES];
+    i16 shown_at_once;
+} __attribute__((packed));
+
+extern void ColonyWin_DrawBuildings(void *window, int redraw);
+
+static void draw_ColonyWin_DrawBuildings(void)
+{
+    struct building_site_case site;
+    struct building_sites_case sites;
+
+    read_exactly(&site, sizeof site);
+    read_exactly(&sites, sizeof sites);
+    put_a_building_site(&site);
+    __builtin_memcpy(g_site_ground, program_site_grounds, sizeof program_site_grounds);
+    __builtin_memcpy(g_site_building, sites.buildings, sizeof sites.buildings);
+    __builtin_memcpy(g_site_pos, sites.places, sizeof sites.places);
+    __builtin_memcpy(g_site_kind, sites.kinds, sizeof sites.kinds);
+    ColonyWin_DrawBuildings((void *)drawn_window, sites.shown_at_once);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+    write_i16(g_draw_labels);
+}
+static void run_ColonyWin_DrawBuildings_cases(void) { run_drawn_cases(draw_ColonyWin_DrawBuildings); }
+
 __attribute__((weak)) Sprite g_flag_art[0x12];
 __attribute__((weak)) Sprite g_flag_sprite;
 __attribute__((weak)) Sprite g_icon_sprite;
@@ -22946,6 +23102,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawFort", run_ColonyWin_DrawFort_cases },
+    { "ColonyWin_DrawABuilding", run_ColonyWin_DrawABuilding_cases },
+    { "ColonyWin_DrawBuildings", run_ColonyWin_DrawBuildings_cases },
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },

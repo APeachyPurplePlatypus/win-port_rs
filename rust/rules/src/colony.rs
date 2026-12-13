@@ -103,6 +103,10 @@ impl Colony {
         self.0[WAREHOUSE_LEVEL_OFFSET]
     }
 
+    pub fn capitol_level(&self) -> u8 {
+        self.0[CAPITOL_LEVEL_OFFSET]
+    }
+
     /// The kind of goods the colony asks ships to bring, negative for none.
     pub fn wanted_goods(&self) -> i8 {
         self.0[WANTED_GOODS_OFFSET] as i8

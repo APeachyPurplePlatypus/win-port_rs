@@ -8,6 +8,7 @@ use crate::cash_flow::{
 use crate::child_window::OwnMessage;
 use crate::colonist::{Specialty, SpecialtyTable, SPECIALTY_COUNT};
 use crate::colony::{Colony, ColonyTable, COLONY_TABLE_CAPACITY};
+use crate::colony_building_site::SiteKindLayout;
 use crate::colony_facts::{
     BuildingOfJobTable, JobOfBuildingTable, BUILDING_COUNT, BUILDING_JOB_COUNT,
 };
@@ -482,6 +483,9 @@ pub struct Game {
     /// How wide the row of people's pictures is in each kind of slot of a building on the
     /// colony screen, as the program's data holds it.
     pub slot_spans: [i16; SLOT_KINDS],
+    /// Where things are drawn on each kind of building site of the colony screen, as the
+    /// program's data holds it.
+    pub site_kind_layouts: [SiteKindLayout; SLOT_KINDS],
     pub random: RandomGenerator,
     pub combat: CombatSides,
     /// The first European power found with a colony next to a square looked at for threats.
@@ -913,6 +917,7 @@ impl Game {
             job_of_building: [0; BUILDING_COUNT as usize],
             building_of_job: [0; BUILDING_JOB_COUNT as usize],
             slot_spans: [0; SLOT_KINDS],
+            site_kind_layouts: [SiteKindLayout::NOTHING; SLOT_KINDS],
             random: RandomGenerator::seeded_with(0),
             combat: CombatSides::NOTHING_NOTED,
             adjacent_colony_nation: 0,
