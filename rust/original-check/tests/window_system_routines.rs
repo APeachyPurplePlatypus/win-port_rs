@@ -99,6 +99,7 @@ use colonization_rules::fancy_text::{
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::files::DiskFile;
+use colonization_rules::fortify_orders::orders_fortify;
 use colonization_rules::game::{
     Game, DIFFICULTY_LEVEL_COUNT, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT,
     WOODCUTS_SEEN_OFFSET,
@@ -270,6 +271,7 @@ use colonization_rules::prefs_file::{
 };
 use colonization_rules::price_drift::europe_adjust_prices;
 use colonization_rules::production_panel::colony_win_draw_production;
+use colonization_rules::promotions::try_to_improve;
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::record::write_i16;
 use colonization_rules::record::{field_position, table_i16, write_table_i16};
@@ -954,7 +956,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 140] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 144] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1145,6 +1147,10 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 140] = [
     (b"SEIZURE", b"%STRING0 seized\n\0"),
     (b"SEIZURESEA", b"%STRING0 taken at sea\n\0"),
     (b"SEIZURELAND", b"%STRING0 taken ashore\n\0"),
+    (b"CONTINENTAL", b"%STRING0 joins the line\n\0"),
+    (b"VETERAN", b"%STRING0 hardened\n\0"),
+    (b"VALOR", b"%STRING0: %STRING1 to %STRING2\n\0"),
+    (b"HAVETREATY", b"%STRING0 near\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29179,6 +29185,8 @@ struct AskCase {
     removal: Option<VillageRemoval>,
     offboard_kinds: Option<[u8; REMOVAL_UNITS]>,
     purge: Option<PurgeCase>,
+    promotion: Option<PromotionCase>,
+    fortification: Option<FortifyCase>,
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
     overboard: Option<OverboardCase>,
@@ -31598,6 +31606,278 @@ impl PurgeCase {
     }
 }
 
+/// A unit that may be promoted after a fight: its kind, specialty and owner byte, the
+/// chances given, and what decides them: the level of difficulty, the game's flags, the
+/// player's power and its flags, which powers have George Washington, power p at bit p,
+/// each power's control byte and the generator's state.
+#[derive(Clone)]
+struct PromotionCase {
+    kind: u8,
+    specialty: i8,
+    owner: u8,
+    base: i16,
+    bonus: i16,
+    difficulty: u8,
+    game_flags: i16,
+    player_nation: i16,
+    player_flags: u8,
+    washingtons: u8,
+    controls: [i8; 4],
+    generator_state: u32,
+}
+
+/// Matches `oracle/groups/window_system.c`: the unit, the texts kinds and specialties are
+/// named by, in turn, and where George Washington is among a power's fathers.
+const PROMOTED_UNIT: usize = 1;
+const PROMOTION_NAMES: i16 = 3;
+const PROMOTION_UNIT_KINDS: usize = 24;
+const WASHINGTON_BYTE: usize = 1;
+const WASHINGTON_BIT: u8 = 0x08;
+/// Kinds: a colonist, soldiers and dragoons twice as often, and two others.
+const PROMOTION_KINDS: [u8; 7] = [0, 1, 1, 4, 4, 5, 9];
+/// Specialties: none below nought, an expert, a colonist, a veteran twice as often, a
+/// dragoon's, a servant twice as often and a criminal three times, whose chances are cut,
+/// a convert, a colonist from the docks, and the last a byte holds.
+const PROMOTION_SPECIALTIES: [i8; 14] = [-1, 0, 19, 21, 21, 23, 25, 25, 26, 26, 26, 27, 28, 127];
+/// Owners: each power, and two tribes, under random high bits.
+const PROMOTION_OWNERS: [u8; 6] = [0, 1, 2, 3, 4, 9];
+/// Chances given: kept small enough that a chance with the difficulty fits 16 bits, where
+/// the oracle's 32-bit arithmetic agrees with the original's.
+const PROMOTION_BASES: [i16; 8] = [-20, 0, 1, 5, 10, 30, 100, 1000];
+const PROMOTION_BONUSES: [i16; 7] = [-5, 0, 1, 2, 5, 10, 50];
+const PROMOTION_DIFFICULTIES: [u8; 4] = [0, 1, 2, 4];
+/// Game flags: none, independence alone, every flag, and every flag but independence.
+const PROMOTION_GAME_FLAGS: [i16; 4] = [0, 1, -1, -2];
+/// The player's power's flags: none, the rebels mobilized alone, all but that, and all.
+const PROMOTION_PLAYER_FLAGS: [u8; 4] = [0, 8, 0xf7, 0xff];
+const PROMOTION_CONTROLS: [i8; 4] = [0, 0, 1, 2];
+
+/// Which base and bonus chances a case gives, as indices into their lists, carried in the
+/// item chosen: the base's in the low byte.
+fn promotion_chances(chosen: i16) -> (i16, i16) {
+    let [base, bonus] = chosen.to_le_bytes();
+    (
+        PROMOTION_BASES[base as usize],
+        PROMOTION_BONUSES[bonus as usize],
+    )
+}
+
+/// A promotion's case and the chances it gives, packed as `promotion_chances` reads them.
+fn random_promotion_case(dice: &mut Dice) -> (PromotionCase, i16) {
+    let base = dice.roll(PROMOTION_BASES.len() as u32) as u8;
+    let bonus = dice.roll(PROMOTION_BONUSES.len() as u32) as u8;
+    let chosen = i16::from_le_bytes([base, bonus]);
+    let (base, bonus) = promotion_chances(chosen);
+    let promotion = PromotionCase {
+        kind: dice.pick(&PROMOTION_KINDS),
+        specialty: dice.pick(&PROMOTION_SPECIALTIES),
+        owner: dice.pick(&PROMOTION_OWNERS) | (dice.roll(0x10) as u8) << 4,
+        base,
+        bonus,
+        difficulty: dice.pick(&PROMOTION_DIFFICULTIES),
+        game_flags: dice.pick(&PROMOTION_GAME_FLAGS),
+        player_nation: dice.roll(4) as i16,
+        player_flags: dice.pick(&PROMOTION_PLAYER_FLAGS),
+        washingtons: dice.roll(0x10) as u8,
+        controls: std::array::from_fn(|_| dice.pick(&PROMOTION_CONTROLS)),
+        generator_state: dice.roll(0x10000) | dice.roll(0x10000) << 16,
+    };
+    (promotion, chosen)
+}
+
+impl PromotionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.kind, self.specialty as u8, self.owner];
+        bytes.extend(numbers_bytes(&[self.base, self.bonus]));
+        bytes.push(self.difficulty);
+        bytes.extend(numbers_bytes(&[self.game_flags, self.player_nation]));
+        bytes.extend([self.player_flags, self.washingtons]);
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        for (kind, record) in game
+            .unit_types
+            .iter_mut()
+            .enumerate()
+            .take(PROMOTION_UNIT_KINDS)
+        {
+            let name = kind as i16 % PROMOTION_NAMES;
+            record.0[unit_type::NAME_OFFSET..][..2].copy_from_slice(&name.to_le_bytes());
+        }
+        for (number, specialty) in game.specialties.iter_mut().enumerate() {
+            let name = number as i16 % PROMOTION_NAMES;
+            specialty.0[SPECIALTY_EXPERT_NAME_OFFSET..][..2].copy_from_slice(&name.to_le_bytes());
+        }
+        let unit = &mut game.units.records[PROMOTED_UNIT];
+        unit.set_kind(UnitKind(self.kind));
+        unit.set_specialty(Specialty(self.specialty));
+        unit.0[OWNER_AND_FLAGS_OFFSET] = self.owner;
+        game.header.set_difficulty(self.difficulty);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_player_nation(self.player_nation);
+        for (power, record) in game.nations.iter_mut().enumerate().take(4) {
+            let has_washington = self.washingtons >> power & 1 != 0;
+            record.0[NATION_FATHER_BITS_OFFSET + WASHINGTON_BYTE] =
+                if has_washington { WASHINGTON_BIT } else { 0 };
+            game.nation_texts[power].set_control(NationControl(self.controls[power]));
+        }
+        game.nations[self.player_nation as usize].0[colonization_rules::nation::FLAGS_OFFSET] =
+            self.player_flags;
+        game.random.state = self.generator_state;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.units.records[PROMOTED_UNIT].0.to_vec();
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
+/// A unit fortified on a small map with colonies: the feature and continent planes, the
+/// unit's square, owner byte, kind, orders, counter and moves used, the treaties each power
+/// and tribe holds with each power, each power's first byte of fathers, whether sound
+/// effects are on and the turn's phase before.
+#[derive(Clone)]
+struct FortifyCase {
+    features: [u8; FORTIFY_MAP_BYTES],
+    continents: [u8; FORTIFY_MAP_BYTES],
+    x: u8,
+    y: u8,
+    owner: u8,
+    kind: u8,
+    orders: u8,
+    counter: u8,
+    moves_used: u8,
+    treaties: [[u8; 4]; FORTIFY_NATIONS],
+    first_fathers_bytes: [u8; 4],
+    effects: i16,
+    phase: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: the map, the unit fortified, and the nations
+/// whose treaties are given: the powers and the tribes.
+const FORTIFY_MAP_SIZE: MapSize = MapSize {
+    width: 8,
+    height: 8,
+};
+const FORTIFY_MAP_BYTES: usize = 64;
+const FORTIFIED_UNIT: usize = 1;
+const FORTIFY_NATIONS: usize = 12;
+const FORTIFY_UNIT_KINDS: usize = 24;
+/// Features: nothing twice as often, a colony or settlement twice as often, and every bit.
+const FORTIFY_FEATURES: [u8; 6] = [0, 0, SETTLEMENT_FEATURE, SETTLEMENT_FEATURE, 0xfd, 0xff];
+/// Holders of a square: each power, a tribe, and nobody, under random low bits.
+const FORTIFY_HOLDERS: [u8; 6] = [0, 1, 2, 3, 4, HOLDER_OF_NOBODY];
+/// Owners: each power, the first twice as often, and the first and last tribes, under
+/// random high bits. A nation past the tribes is left out: the original would read its
+/// treaties past the tribes' records.
+const FORTIFY_OWNERS: [u8; 7] = [0, 0, 1, 2, 3, 4, 11];
+const FORTIFY_KINDS: [u8; 6] = [0, 1, 4, 13, 16, 18];
+/// Treaties: none, peace alone twice as often, all but peace, and every bit.
+const FORTIFY_TREATIES: [u8; 5] = [0, 0x40, 0x40, 0xbf, 0xff];
+const FORTIFY_EFFECTS: [i16; 2] = [0, 1];
+const FORTIFY_PHASE_BEFORE: i16 = 7;
+/// Answers: the one that fortifies all the same twice as often, and others.
+const FORTIFY_ANSWERS: [i16; 6] = [0, 1, 2, 2, 3, -1];
+
+fn random_fortify_case(dice: &mut Dice) -> FortifyCase {
+    FortifyCase {
+        features: std::array::from_fn(|_| dice.pick(&FORTIFY_FEATURES)),
+        continents: std::array::from_fn(|_| {
+            dice.pick(&FORTIFY_HOLDERS) << HOLDER_SHIFT | dice.roll(0x10) as u8
+        }),
+        x: dice.roll(FORTIFY_MAP_SIZE.width as u32) as u8,
+        y: dice.roll(FORTIFY_MAP_SIZE.height as u32) as u8,
+        owner: dice.pick(&FORTIFY_OWNERS) | (dice.roll(0x10) as u8) << 4,
+        kind: dice.pick(&FORTIFY_KINDS),
+        orders: dice.roll(0x100) as u8,
+        counter: dice.roll(0x100) as u8,
+        moves_used: dice.roll(0x100) as u8,
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&FORTIFY_TREATIES))),
+        first_fathers_bytes: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        effects: dice.pick(&FORTIFY_EFFECTS),
+        phase: FORTIFY_PHASE_BEFORE,
+    }
+}
+
+impl FortifyCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.features.to_vec();
+        bytes.extend(self.continents);
+        bytes.extend([
+            self.x,
+            self.y,
+            self.owner,
+            self.kind,
+            self.orders,
+            self.counter,
+            self.moves_used,
+        ]);
+        bytes.extend(self.treaties.iter().flatten());
+        bytes.extend(self.first_fathers_bytes);
+        bytes.extend(numbers_bytes(&[self.effects, self.phase]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = FORTIFY_MAP_SIZE;
+        game.map = MapPlanes {
+            terrain: vec![0; FORTIFY_MAP_BYTES],
+            features: self.features.to_vec(),
+            continents: self.continents.to_vec(),
+            sites: vec![0; FORTIFY_MAP_BYTES],
+        };
+        serve_the_search_pool(game);
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        game.nation_adjectives = std::array::from_fn(|power| power as i16);
+        game.header.set_game_flags(0);
+        game.header.set_selected_unit(FORTIFIED_UNIT as i16);
+        for (kind, record) in game
+            .unit_types
+            .iter_mut()
+            .enumerate()
+            .take(FORTIFY_UNIT_KINDS)
+        {
+            record.0[unit_type::MOVES_OFFSET] = kind as u8 + 1;
+        }
+        let unit = &mut game.units.records[FORTIFIED_UNIT];
+        unit.set_position(self.x, self.y);
+        unit.0[OWNER_AND_FLAGS_OFFSET] = self.owner;
+        unit.set_kind(UnitKind(self.kind));
+        unit.0[ORDERS_OFFSET] = self.orders;
+        unit.set_counter(self.counter);
+        unit.set_moves_used(self.moves_used);
+        for (nation, treaties) in self.treaties.iter().enumerate() {
+            match nation.checked_sub(4) {
+                None => game.nations[nation].0[colonization_rules::nation::TREATIES_OFFSET..][..4]
+                    .copy_from_slice(treaties),
+                Some(tribe) => {
+                    game.tribes[tribe].0[tribe::TREATIES_OFFSET..][..4].copy_from_slice(treaties)
+                }
+            }
+        }
+        for (record, fathers) in game.nations.iter_mut().zip(self.first_fathers_bytes) {
+            record.0[NATION_FATHER_BITS_OFFSET] = fathers;
+        }
+        game.sound_effects_on = self.effects;
+        game.brains.phase = self.phase;
+    }
+
+    fn written(game: &Game, system: &NotingSystem) -> Vec<u8> {
+        let mut bytes = game.units.records[FORTIFIED_UNIT].0.to_vec();
+        bytes.extend(numbers_bytes(&[
+            game.brains.phase,
+            system.disc.player_calls,
+        ]));
+        bytes
+    }
+}
+
 /// The units asked about: none, as for a trade route's stop, and the one placed.
 const PORT_ASKING_UNITS: [i16; 2] = [-1, PORT_UNIT as i16];
 /// Ports chosen to begin with: none, colonies on each page, and Europe.
@@ -32441,6 +32721,12 @@ impl AskCase {
         if let Some(purge) = &self.purge {
             bytes.extend(purge.oracle_input());
         }
+        if let Some(promotion) = &self.promotion {
+            bytes.extend(promotion.oracle_input());
+        }
+        if let Some(fortification) = &self.fortification {
+            bytes.extend(fortification.oracle_input());
+        }
         if let Some(ports) = &self.ports {
             bytes.extend(ports.oracle_input());
         }
@@ -32577,6 +32863,12 @@ impl AskCase {
         }
         if let Some(purge) = &self.purge {
             purge.set_up(&mut game);
+        }
+        if let Some(promotion) = &self.promotion {
+            promotion.set_up(&mut game);
+        }
+        if let Some(fortification) = &self.fortification {
+            fortification.set_up(&mut game);
         }
         if let Some(ports) = &self.ports {
             ports.set_up(&mut game);
@@ -32722,6 +33014,12 @@ impl AskCase {
         }
         if self.overboard.is_some() {
             bytes.extend(OverboardCase::written(&game));
+        }
+        if self.promotion.is_some() {
+            bytes.extend(PromotionCase::written(&game));
+        }
+        if self.fortification.is_some() {
+            bytes.extend(FortifyCase::written(&game, &system));
         }
         if self.ports.is_some() {
             bytes.extend(PortAsking::written(&game));
@@ -32924,6 +33222,10 @@ enum Asking {
     /// The units on a square are taken away, as the village's case, the units' kinds and
     /// the purge's case lay out.
     PurgingSquare,
+    /// A unit may be promoted after a fight, as the promotion's case lays out.
+    Promoting,
+    /// The selected unit is fortified, as the fortification's case lays out.
+    Fortifying,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -33057,7 +33359,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
         Asking::KillingTribe => dice.pick(&TRIBES_KILLED),
         Asking::KillingOffboard => dice.pick(&OFFBOARD_NATIONS),
-        Asking::PurgingSquare => 0,
+        Asking::PurgingSquare | Asking::Promoting | Asking::Fortifying => 0,
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
@@ -33131,6 +33433,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Overboarding
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
+                | Asking::Promoting
+                | Asking::Fortifying
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -33275,6 +33579,17 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         }
         _ => None,
     };
+    let (promotion, letter_limit) = match asking {
+        Asking::Promoting => {
+            let (promotion, chances) = random_promotion_case(dice);
+            (Some(promotion), chances)
+        }
+        _ => (None, letter_limit),
+    };
+    let fortification = match asking {
+        Asking::Fortifying => Some(random_fortify_case(dice)),
+        _ => None,
+    };
     let overboard = match asking {
         Asking::Overboarding => Some(random_overboard_case(dice)),
         _ => None,
@@ -33371,6 +33686,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
+        Asking::Fortifying => &FORTIFY_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -33429,6 +33745,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         overboard,
         offboard_kinds,
         purge,
+        promotion,
+        fortification,
         defence,
         removal,
         ports,
@@ -35766,5 +36084,43 @@ fn stack_icon_matches_the_original() {
         Asking::IconOfStack,
         3000,
         0x5c68,
+    );
+}
+
+#[test]
+fn try_to_improve_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "try_to_improve",
+        |game, system, controls, report, text, _, fonts| {
+            let (base, bonus) = promotion_chances(text.chosen);
+            try_to_improve(
+                game,
+                system,
+                controls,
+                report,
+                PROMOTED_UNIT as i16,
+                base,
+                bonus,
+                fonts,
+            );
+            0
+        },
+        Asking::Promoting,
+        4000,
+        0x5c69,
+    );
+}
+
+#[test]
+fn orders_fortify_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "orders_fortify",
+        |game, system, controls, report, _, _, fonts| {
+            orders_fortify(game, system, controls, report, fonts);
+            0
+        },
+        Asking::Fortifying,
+        3000,
+        0x5c6a,
     );
 }
