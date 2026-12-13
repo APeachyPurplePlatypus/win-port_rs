@@ -106,6 +106,7 @@ use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::edge_pictures::init_cloak_sprites;
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
+use colonization_rules::europe_screen_redraw::europe_change_mode;
 use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
 use colonization_rules::europe_voyages::{europe_win_draw_inbound, europe_win_draw_out_bound};
@@ -11148,9 +11149,6 @@ fn picture_port_of(case: &DrawnCase) -> Port {
 /// which the port refuses.
 #[test]
 fn europe_win_draw_market_matches_the_original() {
-    const NATION_PRICES_OFFSET: usize = 76;
-    const NATION_BOYCOTT_OFFSET: usize = 32;
-    const GOODS_SPREAD_OFFSET: usize = 4;
     const MARKETS: [[i16; 4]; 4] = [
         [1, 1, 0, 0],
         [-3, 1, -2, 0x8421u16 as i16],
@@ -11177,14 +11175,11 @@ fn europe_win_draw_market_matches_the_original() {
     assert_drawn_as_the_original("EuropeWin_DrawMarket", &cases, |case, game, system| {
         let [nation, shown_at_once, ..] = case.numbers;
         let [first_price, price_step, first_spread, boycotted, ..] = case.more;
-        let nation_bytes = &mut game.nations[nation as usize].0;
-        for goods in 0..16 {
-            nation_bytes[NATION_PRICES_OFFSET + goods] =
-                (first_price + goods as i16 * price_step) as u8;
-            game.goods_trade[goods].0[GOODS_SPREAD_OFFSET] = (first_spread + goods as i16) as u8;
-        }
-        nation_bytes[NATION_BOYCOTT_OFFSET..NATION_BOYCOTT_OFFSET + 2]
-            .copy_from_slice(&boycotted.to_le_bytes());
+        put_market_case_into(
+            game,
+            nation,
+            [first_price, price_step, first_spread, boycotted],
+        );
         let port = case.port();
         let picture = picture_port_of(case);
         let frame = case.frame();
@@ -11204,6 +11199,26 @@ fn europe_win_draw_market_matches_the_original() {
         );
         NO_NUMBERS
     });
+}
+
+/// Matches the oracle's market setup: each kind of goods priced one step above the last
+/// from the first price, spread one more than the last from the first spread, and the goods
+/// boycotted as bits.
+fn put_market_case_into(game: &mut Game, nation: i16, market: [i16; 4]) {
+    const NATION_PRICES_OFFSET: usize = 76;
+    const NATION_BOYCOTT_OFFSET: usize = 32;
+    const GOODS_SPREAD_OFFSET: usize = 4;
+    const GOODS_KINDS: usize = 16;
+
+    let [first_price, price_step, first_spread, boycotted] = market;
+    let nation_bytes = &mut game.nations[nation as usize].0;
+    for goods in 0..GOODS_KINDS {
+        nation_bytes[NATION_PRICES_OFFSET + goods] =
+            (first_price + goods as i16 * price_step) as u8;
+        game.goods_trade[goods].0[GOODS_SPREAD_OFFSET] = (first_spread + goods as i16) as u8;
+    }
+    nation_bytes[NATION_BOYCOTT_OFFSET..NATION_BOYCOTT_OFFSET + 2]
+        .copy_from_slice(&boycotted.to_le_bytes());
 }
 
 /// A frame that ends at the last place across that sixteen bits hold.
@@ -22561,6 +22576,36 @@ fn draw_europe_title_case(
     game: &mut Game,
     system: &mut NotingSystem,
 ) -> [i16; 2] {
+    let (port, child, mut title) = set_up_europe_title_case(case, game, system);
+    let window = TitledWindow {
+        port: &port,
+        screen: &case.screen(),
+        child: &child,
+        title: &mut title,
+    };
+    draw_title(
+        game,
+        system,
+        window,
+        &EuropeWindow {
+            nation: case.numbers[5],
+        },
+    );
+    [weighted_title(&title) as i16, 0]
+}
+
+fn weighted_title(title: &[u8]) -> u16 {
+    title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
+        sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
+    })
+}
+
+/// Matches `set_up_europe_title` in the oracle.
+fn set_up_europe_title_case(
+    case: &DrawnCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> (Port, ChildWindow, [u8; TITLE_BYTES_OF_A_CHILD]) {
     use colonization_rules::nation::{GOLD_OFFSET, TAX_OFFSET};
 
     let [.., message_timer, nation] = case.numbers;
@@ -22579,19 +22624,9 @@ fn draw_europe_title_case(
     record[GOLD_OFFSET..][..2].copy_from_slice(&gold_low.to_le_bytes());
     record[GOLD_OFFSET + 2..][..2].copy_from_slice(&gold_high.to_le_bytes());
 
-    let (port, mut child, mut title) = put_title_bar_case_into(game, system, case);
+    let (port, mut child, title) = put_title_bar_case_into(game, system, case);
     child.message_timer = message_timer;
-    let window = TitledWindow {
-        port: &port,
-        screen: &case.screen(),
-        child: &child,
-        title: &mut title,
-    };
-    draw_title(game, system, window, &EuropeWindow { nation });
-    let weighted_title = title.iter().zip(1u16..).fold(0u16, |sum, (byte, place)| {
-        sum.wrapping_add(u16::from(*byte).wrapping_mul(place))
-    });
-    [weighted_title as i16, 0]
+    (port, child, title)
 }
 
 /// The four powers in both seasons, with taxes, years and gold of every size and sign the
@@ -23387,6 +23422,7 @@ fn colony_win_draw_colony_ships_matches_the_original() {
 /// more units stand below units 0 and 1, copies of them, all stacked one below the other;
 /// the holds of each kind of unit; and the bytes from the cargo count to the holds of unit 0
 /// and of unit 1.
+#[derive(Clone, Copy)]
 struct EuropeShipsCase {
     drawn: DrawnCase,
     ships: [i16; 10],
@@ -23606,6 +23642,145 @@ fn europe_win_draw_europe_ships_matches_the_original() {
         &europe_ships_cases(),
         draw_europe_ships_case,
     );
+}
+
+/// The whole Europe screen drawn again, as in the runner of `europe_change_mode`: ships and
+/// units as for `EuropeWin_DrawEuropeShips`, the title as for `EuropeWin_DrawTitle` from
+/// numbers of its own, the market's first price, its step, its first spread and the goods
+/// boycotted, the unit picked on the docks, and the first call compared.
+#[derive(Clone, Copy)]
+struct EuropeModeCase {
+    ships: EuropeShipsCase,
+    title_numbers: [i16; 6],
+    title_more: [i16; 10],
+    market: [i16; 4],
+    docks_picked: i16,
+    first_call_noted: i16,
+}
+
+impl DrawnCaseWithMore for EuropeModeCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.ships.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.ships.more_input();
+        bytes.extend(numbers_bytes(&self.title_numbers));
+        bytes.extend(numbers_bytes(&self.title_more));
+        bytes.extend(numbers_bytes(&self.market));
+        bytes.extend(numbers_bytes(&[self.docks_picked, self.first_call_noted]));
+        bytes
+    }
+}
+
+/// The Europe ships cases, a quarter of them, each with a title of any power's year, tax and
+/// gold, a bar that shows a message and one that does not, a market of rising, falling and
+/// boycotted prices, and each unit or none picked on the docks; every call of each compared
+/// in turn.
+#[test]
+fn europe_change_mode_matches_the_original() {
+    const MARKETS: [[i16; 4]; 3] = [[1, 1, 0, 0], [-3, 1, -2, 0x8421u16 as i16], [100, 7, 1, -1]];
+    let mut dice = Dice(0xe40d);
+    let mut cases = Vec::new();
+    for ships in europe_ships_cases().into_iter().step_by(4) {
+        let nation = ships.ships[0];
+        let gold = dice.pick(&[0, 1000, 999_999, -1]);
+        let case = EuropeModeCase {
+            title_numbers: [
+                dice.pick(&[0, 200]),
+                dice.pick(&[16, 32]),
+                16,
+                dice.roll(TITLE_BAR_TITLES.len() as u32) as i16,
+                dice.pick(&[-1, -1, 3]),
+                nation,
+            ],
+            title_more: [
+                0,
+                0,
+                640,
+                480,
+                1,
+                1,
+                byte_pair(dice.roll(2) as i16, dice.pick(&[0, 9, 70])),
+                dice.pick(&[1492, 1850]),
+                gold as i16,
+                (gold >> 16) as i16,
+            ],
+            market: dice.pick(&MARKETS),
+            docks_picked: dice.pick(&[-1, 0, 1]),
+            first_call_noted: 0,
+            ships,
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_europe_mode_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(EuropeModeCase {
+                first_call_noted: first_call_noted as i16,
+                ..case
+            });
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original("europe_change_mode", &cases, |case, game, system| {
+        let numbers = draw_europe_mode_case(case, game, system);
+        let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        (numbers, Vec::new())
+    });
+}
+
+fn draw_europe_mode_case(
+    case: &EuropeModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    let drawn = &case.ships.drawn;
+    let title_case = DrawnCase {
+        numbers: case.title_numbers,
+        more: case.title_more,
+        ..*drawn
+    };
+    let (title_port, child, mut title) = set_up_europe_title_case(&title_case, game, system);
+    set_up_europe_ships_case(&case.ships, game, system);
+    let nation = case.title_numbers[5];
+    put_market_case_into(game, nation, case.market);
+    game.europe_land_picked = case.docks_picked;
+
+    let port = drawn.port();
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let window = EuropeWindow { nation };
+    let view = EuropeView {
+        port: &port,
+        frame: &frame.rect,
+        window: &window,
+    };
+    let europe_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    let screen = drawn.screen();
+    let title_window = TitledWindow {
+        port: &title_port,
+        screen: &screen,
+        child: &child,
+        title: &mut title,
+    };
+    europe_change_mode(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        title_window,
+        &view,
+        &europe_screen,
+        &screen,
+        START_FONTS[0],
+    );
+    [weighted_title(&title) as i16, 0]
 }
 
 /// The colony screen's strip of units drawn by `ColonyWin_DrawColonyUnits`, as in its
