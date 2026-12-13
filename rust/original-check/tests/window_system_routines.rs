@@ -15,6 +15,7 @@ use colonization_rules::battle_losses::{special_kill, special_kill_stack};
 use colonization_rules::bordered_window::{
     popup_box_draw, BORDERED_WIN_DISMISS_1020_665A, BORDERED_WIN_DISMISS_1020_667C,
 };
+use colonization_rules::boycott_lifting::free_boycott;
 use colonization_rules::building::{
     GREATER_BUILDING_OFFSET, LESSER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET,
 };
@@ -93,7 +94,7 @@ use colonization_rules::crown_seizures::{kill_offboard, purge_square};
 use colonization_rules::crown_taxes::king_adjust_tax;
 use colonization_rules::crown_wars::europe_new_wars;
 use colonization_rules::crown_welcome::king_welcome;
-use colonization_rules::current::{set_colony, set_tribe, set_village};
+use colonization_rules::current::{set_colony, set_europe, set_tribe, set_village};
 use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop as popup_backdrop;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
@@ -1024,7 +1025,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 209] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 211] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1302,6 +1303,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 209] = [
     (b"KINGNEWWAR", b"%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0"),
     (b"DOS", b"Leave for the system?\n@OPTIONS\nKeep playing\nSave first\nLeave\n\0"),
     (b"TUTORIAL16", b"Grow more food\n\0"),
+    (
+        b"KISSUP",
+        b"%STRING1 boycotts %STRING0\nPay %NUMBER0?\n@OPTIONS\nNo\nNot now\nPay\n\0",
+    ),
+    (b"KISSSORRY", b"Only %NUMBER0 in the treasury\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -44668,6 +44674,157 @@ fn colony_change_selected_matches_the_original() {
             (numbers, more_answer)
         },
     );
+}
+
+/// `europe_change_mode`'s case with the power it shows made current, played by a person,
+/// the computer or no one, the goods whose boycott is lifted, the task at which the notice's
+/// first loop is ended, the notice being answered at the next, the answer, and the power's
+/// gold and war chest.
+#[derive(Clone, Copy)]
+struct BoycottCase {
+    mode: EuropeModeCase,
+    control: i16,
+    goods: i16,
+    notice_task: i16,
+    answer: i16,
+    gold: i32,
+    war_chest: i32,
+}
+
+impl DrawnCaseWithMore for BoycottCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.control,
+            self.goods,
+            self.notice_task,
+            self.answer,
+        ]));
+        bytes.extend(self.gold.to_le_bytes());
+        bytes.extend(self.war_chest.to_le_bytes());
+        bytes
+    }
+}
+
+/// Answers the title weighted by place and what the routine gives, then, as the more
+/// answer, the power's gold, its war chest and the goods it boycotts.
+fn draw_boycott_case(
+    case: &BoycottCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::nation::{BOYCOTTED_GOODS_OFFSET, GOLD_OFFSET, ROYAL_GOLD_OFFSET};
+
+    let nation = case.mode.title_numbers[5];
+    let mut events = EventWindow::NOT_RUNNING;
+    let mut is_lifted = false;
+    answer_the_lesson_at(case.notice_task as usize, game, system);
+    if let Some(run) = system.popup_run.as_mut() {
+        run.answer = case.answer;
+    }
+    let weighted_title = run_on_europe_mode_case(
+        &case.mode,
+        game,
+        system,
+        &mut events,
+        |game, system, parts| {
+            set_europe(game, nation);
+            for (goods, word) in game.goods_name_words.iter_mut().enumerate() {
+                *word = FIRST_GOODS_NAME_TEXT + goods as i16;
+            }
+            for (power, word) in game.data_words.home_ports.iter_mut().enumerate() {
+                *word = FIRST_NATION_NAME_TEXT + power as i16;
+            }
+            game.nation_texts[nation as usize].set_control(NationControl(case.control as i8));
+            let record = &mut game.nations[nation as usize].0;
+            record[GOLD_OFFSET..][..4].copy_from_slice(&case.gold.to_le_bytes());
+            record[ROYAL_GOLD_OFFSET..][..4].copy_from_slice(&case.war_chest.to_le_bytes());
+            is_lifted = free_boycott(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts,
+                START_FONTS[0],
+                case.goods,
+            );
+        },
+    );
+    let record = &game.nations[nation as usize].0;
+    let mut more_answer = record[GOLD_OFFSET..][..4].to_vec();
+    more_answer.extend(&record[ROYAL_GOLD_OFFSET..][..4]);
+    more_answer.extend(&record[BOYCOTTED_GOODS_OFFSET..][..2]);
+    ([weighted_title as i16, i16::from(is_lifted)], more_answer)
+}
+
+/// What Europe asks for one of the goods in a market of the Europe screen's cases, as
+/// `put_market_case_into` lays it out.
+fn price_asked_in(market: [i16; 4], goods: i16) -> i16 {
+    let [first_price, price_step, first_spread, _] = market;
+    let price = i16::from((first_price + goods * price_step) as i8);
+    let spread = i16::from((first_spread + goods) as i8);
+    (price + spread).max(0)
+}
+
+/// The Europe screen's cases, a power each played by a person, the computer or no one,
+/// lifting the boycott of goods of any price; the notice answered with paying, either other
+/// answer or one past them, at its first chance or the next; and gold short of the arrears,
+/// just enough, more, none and less than none; every call of each compared in turn.
+///
+/// Left out: goods whose arrears, 500 times their price, pass 16 bits, which the oracle's
+/// 32-bit `int` would keep and the 1995 program would wrap; and powers past the four,
+/// whose records the original would write beside the table.
+#[test]
+fn free_boycott_matches_the_original() {
+    const GOODS_KINDS: i16 = 16;
+    const CONTROLS: [i16; 5] = [0, 0, 0, 1, 2];
+    const ANSWERS: [i16; 5] = [2, 2, 0, 1, 3];
+    let mut dice = Dice(0xb0c7);
+    let mut cases = Vec::new();
+    for mode in europe_mode_cases(draw_europe_mode_case)
+        .into_iter()
+        .filter(|mode| mode.first_call_noted == 0)
+    {
+        let goods = dice.roll(GOODS_KINDS as u32) as i16;
+        let price = price_asked_in(mode.market, goods);
+        let Some(arrears) = price.checked_mul(500) else {
+            continue;
+        };
+        let arrears = i32::from(arrears);
+        let case = BoycottCase {
+            mode,
+            control: dice.pick(&CONTROLS),
+            goods,
+            notice_task: dice.pick(&[1, 1, 2]),
+            answer: dice.pick(&ANSWERS),
+            gold: dice.pick(&[arrears - 1, arrears, arrears + 1, 0, 999_999, -1]),
+            war_chest: dice.pick(&[0, 1800, -5]),
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_boycott_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(BoycottCase {
+                mode: EuropeModeCase {
+                    first_call_noted: first_call_noted as i16,
+                    ..case.mode
+                },
+                ..case
+            });
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original("free_boycott", &cases, |case, game, system| {
+        let (numbers, more_answer) = draw_boycott_case(case, game, system);
+        let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        (numbers, more_answer)
+    });
 }
 
 #[test]

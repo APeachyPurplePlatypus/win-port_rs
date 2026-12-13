@@ -15953,6 +15953,8 @@ extern Font *g_popup_font_small;
     "KINGNEWWAR\0%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0" \
     "DOS\0Leave for the system?\n@OPTIONS\nKeep playing\nSave first\nLeave\n\0" \
     "TUTORIAL16\0Grow more food\n\0" \
+    "KISSUP\0%STRING1 boycotts %STRING0\nPay %NUMBER0?\n@OPTIONS\nNo\nNot now\nPay\n\0" \
+    "KISSSORRY\0Only %NUMBER0 in the treasury\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -21002,6 +21004,69 @@ static void draw_colony_change_selected(void)
 }
 static void run_colony_change_selected_cases(void) { run_drawn_cases(draw_colony_change_selected); }
 
+/* free_boycott
+ * As europe_change_mode's case, the current power being the one the screen shows, as
+ * set_europe makes it, its goods named by stored texts from FIRST_GOODS_NAME_TEXT on and
+ * each power by FIRST_NATION_NAME_TEXT and its number; then who plays the power, the goods
+ * whose boycott is lifted, the task at which the notice's first loop is ended, the notice
+ * being answered at the next, and the answer (16-bit each); the power's gold and the
+ * crown's war chest (32-bit each). A second popup is answered as the lesson's is.
+ * answer's numbers: the title's bytes weighted by their places, and what the routine
+ * gives; more answer: the power's gold and war chest (32-bit each) and the goods it
+ * boycotts (16-bit). */
+struct boycott_case {
+    i16 control;
+    i16 goods;
+    i16 notice_task;
+    i16 answer;
+    i32 gold;
+    i32 war_chest;
+} __attribute__((packed));
+
+extern int free_boycott(int good);
+extern void set_europe(int n);
+
+static int boycott_goods_given;
+static int boycott_lifted;
+
+static void lift_the_boycott_given(void)
+{
+    boycott_lifted = free_boycott(boycott_goods_given);
+}
+
+static void draw_free_boycott(void)
+{
+    struct europe_mode_case mode;
+    struct boycott_case lifting;
+    ColChild *child = put_europe_mode_case(&mode);
+    int nation = mode.title_numbers[5];
+    i32 treasury[2];
+    int index;
+
+    if (!read_exactly(&lifting, sizeof lifting))
+        exit(1);
+    set_europe(nation);
+    for (index = 0; index < GOODS_NAME_WORDS; index++)
+        g_goods_name_word[index] = (i16)(FIRST_GOODS_NAME_TEXT + index);
+    for (index = 0; index < (int)(sizeof g_nation_name_word / sizeof *g_nation_name_word); index++)
+        g_nation_name_word[index] = (i16)(FIRST_NATION_NAME_TEXT + index);
+    g_nation_text[nation].control = (signed char)lifting.control;
+    g_nations[nation].gold = lifting.gold;
+    g_nations[nation].royal_gold = lifting.war_chest;
+    boycott_goods_given = lifting.goods;
+    answer_the_lesson_at(lifting.notice_task);
+    ask_given.answers[0] = lifting.answer;
+    run_noting_a_stretch_on_europe(mode.first_call_noted, lift_the_boycott_given);
+    stop_answering_the_lesson();
+    drawn_result = weighted_title(child);
+    second_drawn_result = (i16)boycott_lifted;
+    treasury[0] = (i32)g_nations[nation].gold;
+    treasury[1] = (i32)g_nations[nation].royal_gold;
+    write_exactly(treasury, sizeof treasury);
+    write_i16(g_nations[nation].boycott);
+}
+static void run_free_boycott_cases(void) { run_drawn_cases(draw_free_boycott); }
+
 /* EuropeWin_DrawInbound and EuropeWin_DrawOutBound
  * The units are set up as for PieceDraw, unit 0 and unit 1, misc words are numbered as
  * number_the_misc_words does, and each power's country is as for the crown's demands. Then
@@ -23613,6 +23678,7 @@ const struct oracle_runner window_system_runners[] = {
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
     { "draw_europe_screen", run_draw_europe_screen_cases },
+    { "free_boycott", run_free_boycott_cases },
     { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
     { "EuropeWin_MotherFuckinAsciiParse", run_EuropeWin_MotherFuckinAsciiParse_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
