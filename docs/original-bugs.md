@@ -40,7 +40,7 @@ Game rules:
 | B4 | `tribe_trade` | The "last bought" marker compares a unit index with goods numbers; only units 8 and 15 clear it. |
 | B5 | `new_turn_colony` | Overflow accounting adds the goods index to the nation's total, not the amount sold. |
 | B6 | `special_kill` | The search loop steps once past its match: the tax cut is read from the next record, past the table for the last entry, and record 0 is skipped. The message it prepares is never shown. For the last entry the byte read is the third of the bonus resources' values, which follow the table; the port reads that byte, as a signed one. |
-| B7 | `indian_make_peace` | Arguments reversed in the anger lookup; reads the four records before the tribe table. |
+| B7 | `indian_make_peace` | Arguments reversed in the anger lookup; reads the four records before the tribe table. The settlement table ends where the tribe table begins, so the first three powers read a word from the last settlements' records and the fourth one from the first tribe's; the port reads those bytes. Whether the tribe's people are said to come follows that word, not the tribe's anger. |
 | B8 | `revolution` | A claim bit is cleared by nation number instead of by the nation's bit; nothing is cleared for nation 0. |
 | B9 | `lost_city_exploration` | The shrine outcome tests a village index where a distance was meant. |
 | B10 | `king_invasion` | The defence pass reads a unit index before it is set for that square; one rejection test can never be true. |

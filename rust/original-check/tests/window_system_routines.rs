@@ -362,6 +362,7 @@ use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::tribe::{self, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::tribe_ending::kill_tribe;
+use colonization_rules::tribe_peace::indian_make_peace;
 use colonization_rules::unit::{
     Orders, Specialty, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
     OWNER_AND_FLAGS_OFFSET, ROUTE_OFFSET, SPECIALTY_OFFSET,
@@ -972,7 +973,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 156] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 158] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1182,6 +1183,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 156] = [
     (b"RAIDSHIP", b"%STRING0 sink a %STRING2 at %STRING1\n\0"),
     (b"RAIDGOLD", b"%STRING0 take %NUMBER0 gold from %STRING1\n\0"),
     (b"RAIDNOTHING", b"%STRING0 driven off from %STRING1\n\0"),
+    (b"INDIANPEACE", b"The %STRING0 make peace with the %STRING1\n\0"),
+    (b"INDIANCOME", b"%STRING0 people will come to trade\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29230,6 +29233,7 @@ struct AskCase {
     job: Option<JobCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
+    peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -32555,6 +32559,129 @@ impl DocksCase {
     }
 }
 
+/// A tribe making peace with a power: the power and the tribe, the game's flags, the
+/// player's power and the mother country, each power's control, the tribes' and the powers'
+/// records, and the records at the end of the settlement table, which the original reads as
+/// the tribe's anger (B7).
+#[derive(Clone)]
+struct PeaceCase {
+    nation: i16,
+    tribe: i16,
+    game_flags: i16,
+    player_nation: i16,
+    mother_country: i16,
+    controls: [i8; 4],
+    tribes: [[u8; colonization_rules::tribe::TRIBE_RECORD_BYTES]; PEACE_TRIBES],
+    nations: [[u8; nation::NATION_RECORD_BYTES]; 4],
+    settlements: [[u8; settlement::SETTLEMENT_RECORD_BYTES]; PEACE_SETTLEMENTS],
+}
+
+/// Matches `oracle/groups/window_system.c`: the tribes, and the settlements at the end of
+/// the table, enough to hold every word the first three powers read as a tribe's anger.
+const PEACE_TRIBES: usize = 8;
+const PEACE_SETTLEMENTS: usize = 13;
+/// Powers, each often; tribes taken for a power, which the original lets through.
+const PEACE_NATIONS: [i16; 10] = [0, 1, 2, 3, 0, 1, 2, 3, 4, 11];
+const PEACE_GAME_FLAGS: [i16; 2] = [0, 1];
+const PEACE_CONTROLS: [i8; 4] = [0, 0, 1, 2];
+/// Words the records are filled with: about the anger that tells a content tribe apart,
+/// either end, and anything.
+const PEACE_WORDS: [i16; 6] = [24, 25, -1, i16::MIN, i16::MAX, 0];
+const MISC_REBELS: usize = 86;
+const MISC_TORIES: usize = 87;
+
+fn random_peace_case(dice: &mut Dice) -> PeaceCase {
+    PeaceCase {
+        nation: dice.pick(&PEACE_NATIONS),
+        tribe: 4 + dice.roll(PEACE_TRIBES as u32) as i16,
+        game_flags: dice.pick(&PEACE_GAME_FLAGS),
+        player_nation: dice.roll(4) as i16,
+        mother_country: dice.roll(4) as i16,
+        controls: std::array::from_fn(|_| dice.pick(&PEACE_CONTROLS)),
+        tribes: std::array::from_fn(|_| random_peace_words(dice)),
+        nations: std::array::from_fn(|_| random_peace_words(dice)),
+        settlements: std::array::from_fn(|_| random_peace_words(dice)),
+    }
+}
+
+fn random_peace_words<const BYTES: usize>(dice: &mut Dice) -> [u8; BYTES] {
+    let mut bytes = [0; BYTES];
+    for word in bytes.chunks_mut(2) {
+        let value = if dice.roll(2) == 0 {
+            dice.pick(&PEACE_WORDS)
+        } else {
+            dice.roll(0x10000) as u16 as i16
+        };
+        word.copy_from_slice(&value.to_le_bytes()[..word.len()]);
+    }
+    bytes
+}
+
+impl PeaceCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.nation,
+            self.tribe,
+            self.game_flags,
+            self.player_nation,
+            self.mother_country,
+        ]);
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.tribes.concat());
+        bytes.extend(self.nations.concat());
+        bytes.extend(self.settlements.concat());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_player_nation(self.player_nation);
+        game.header.set_mother_country(self.mother_country);
+        for (power, text) in game.nation_texts.iter_mut().enumerate().take(4) {
+            text.set_control(NationControl(self.controls[power]));
+        }
+        game.nation_adjectives = std::array::from_fn(|power| power as i16 % 2);
+        for (index, words) in game.tribe_words.iter_mut().enumerate() {
+            let name = index as i16 % 2;
+            let adjective = (index as i16 + 1) % 2;
+            words.0[..2].copy_from_slice(&name.to_le_bytes());
+            words.0[2..4].copy_from_slice(&adjective.to_le_bytes());
+        }
+        game.misc_words[MISC_REBELS] = 0;
+        game.misc_words[MISC_TORIES] = 1;
+        for (record, bytes) in game.tribes.iter_mut().zip(&self.tribes) {
+            record.0 = *bytes;
+        }
+        for (record, bytes) in game.nations.iter_mut().zip(&self.nations) {
+            record.0 = *bytes;
+        }
+        let first_settlement = settlement::SETTLEMENT_TABLE_CAPACITY - PEACE_SETTLEMENTS;
+        for (record, bytes) in game.settlements[first_settlement..]
+            .iter_mut()
+            .zip(&self.settlements)
+        {
+            record.0 = *bytes;
+        }
+        PEACE_ARGUMENTS.with(|arguments| arguments.set([self.nation, self.tribe]));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.tribes {
+            bytes.extend(record.0);
+        }
+        for record in &game.nations {
+            bytes.extend(record.0);
+        }
+        bytes
+    }
+}
+
+thread_local! {
+    static PEACE_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
 thread_local! {
     static DOCKS_CALLING: Cell<i16> = const { Cell::new(0) };
 }
@@ -34613,6 +34740,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             bytes.extend(docks.oracle_input());
         }
+        if let Some(peace) = &self.peace {
+            bytes.extend(peace.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -34786,6 +34916,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             docks.set_up(&mut game);
         }
+        if let Some(peace) = &self.peace {
+            peace.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -34954,6 +35087,9 @@ impl AskCase {
         }
         if self.docks.is_some() {
             bytes.extend(DocksCase::written(&game));
+        }
+        if self.peace.is_some() {
+            bytes.extend(PeaceCase::written(&game));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -35180,6 +35316,8 @@ enum Asking {
     Raiding,
     /// A unit is made on a power's docks, as the created unit's case and the docks' lay out.
     MakingOnTheDocks,
+    /// A tribe makes peace with a power, as the peace's case lays out.
+    MakingPeace,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -35350,6 +35488,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::Raiding
         | Asking::MakingOnTheDocks
+        | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -35419,6 +35558,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::SettingJob
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
+                | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -35602,6 +35742,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let docks = match asking {
         Asking::MakingOnTheDocks => Some(random_docks_case(dice)),
+        _ => None,
+    };
+    let peace = match asking {
+        Asking::MakingPeace => Some(random_peace_case(dice)),
         _ => None,
     };
     let raid = match (asking, &mut kill) {
@@ -35793,6 +35937,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         job,
         raid,
         docks,
+        peace,
         offboard_kinds,
         purge,
         promotion,
@@ -38447,6 +38592,20 @@ fn unit_from_docks_matches_the_original() {
         Asking::MakingOnTheDocks,
         4000,
         0x5c7c,
+    );
+}
+
+#[test]
+fn indian_make_peace_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "indian_make_peace",
+        |game, system, controls, report, _, _, fonts| {
+            let [nation, tribe] = PEACE_ARGUMENTS.with(Cell::get);
+            indian_make_peace(game, system, controls, report, nation, tribe, fonts)
+        },
+        Asking::MakingPeace,
+        4000,
+        0x5c7d,
     );
 }
 

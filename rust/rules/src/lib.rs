@@ -278,6 +278,7 @@ pub mod tribe;
 pub mod tribe_alarm;
 pub mod tribe_census;
 pub mod tribe_ending;
+pub mod tribe_peace;
 pub mod tribe_reach;
 pub mod unit;
 pub mod unit_chain;

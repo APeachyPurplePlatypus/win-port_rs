@@ -15159,6 +15159,8 @@ extern Font *g_popup_font_small;
     "RAIDSHIP\0%STRING0 sink a %STRING2 at %STRING1\n\0" \
     "RAIDGOLD\0%STRING0 take %NUMBER0 gold from %STRING1\n\0" \
     "RAIDNOTHING\0%STRING0 driven off from %STRING1\n\0" \
+    "INDIANPEACE\0The %STRING0 make peace with the %STRING1\n\0" \
+    "INDIANCOME\0%STRING0 people will come to trade\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18731,6 +18733,87 @@ static int unit_made_on_the_docks(void *name, int chosen, void *typed, int kind)
 
 static void run_unit_from_docks_cases(void) { run_popup_ask_cases(unit_made_on_the_docks); }
 
+/* indian_make_peace
+ * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
+ * original's pissed is replaced by one that reads the tribe table where the original's memory
+ * has it, just after the settlement table (B7).
+ * case:   the power and the tribe, the game's flags, the player's power and the mother
+ *         country (16-bit each); each power's control (one byte each); the tribes' records;
+ *         the powers' records; the last PEACE_SETTLEMENTS settlements' records. Tribe t's
+ *         plural noun is word t % 2 and its adjective (t + 1) % 2, power p's adjective p % 2,
+ *         "Rebels" word 0 and "Tories" word 1, words of the search pool.
+ * answer: the tribes' records; the powers' records.
+ */
+#define PEACE_POWERS 4
+#define PEACE_TRIBES 8
+#define PEACE_SETTLEMENTS 13
+#define SETTLEMENT_TABLE_RECORDS 84
+
+extern int indian_make_peace(int nation, int tribe);
+
+struct peace_case {
+    i16 nation;
+    i16 tribe;
+    i16 game_flags;
+    i16 player_nation;
+    i16 mother_country;
+    signed char controls[PEACE_POWERS];
+    unsigned char tribes[PEACE_TRIBES][sizeof(Tribe)];
+    unsigned char nations[PEACE_POWERS][sizeof(Nation)];
+    unsigned char settlements[PEACE_SETTLEMENTS][sizeof(Settlement)];
+} __attribute__((packed));
+
+__attribute__((weak)) int pissed_as_laid_out(int tribe, int nation)
+{
+    int position = tribe * (int)sizeof(Tribe) + (int)__builtin_offsetof(Tribe, anger) + nation * 2;
+    char *settlement_table_end = (char *)g_settlements + SETTLEMENT_TABLE_RECORDS * sizeof(Settlement);
+    i16 anger;
+
+    if (position >= 0)
+        __builtin_memcpy(&anger, (char *)g_tribes + position, 2);
+    else
+        __builtin_memcpy(&anger, settlement_table_end + position, 2);
+    return anger;
+}
+
+static int peace_made(void *name, int chosen, void *typed, int kind)
+{
+    struct peace_case peace;
+    int index;
+    int treaty;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&peace, sizeof peace))
+        exit(1);
+    serve_the_search_pool();
+    g_game.game_flags = peace.game_flags;
+    g_game.player_nation = peace.player_nation;
+    g_game.mother_country_idx = peace.mother_country;
+    for (index = 0; index < PEACE_POWERS; index++) {
+        g_nation_text[index].control = peace.controls[index];
+        g_nation_adjective[index] = (i16)(index % 2);
+    }
+    for (index = 0; index < PEACE_TRIBES; index++) {
+        g_tribe[index].name = index % 2;
+        g_tribe[index].adjective = (index + 1) % 2;
+    }
+    g_misc_words[MISC_REBELS] = 0;
+    g_misc_words[MISC_TORIES] = 1;
+    __builtin_memcpy(g_tribes, peace.tribes, sizeof peace.tribes);
+    __builtin_memcpy(g_nations, peace.nations, sizeof peace.nations);
+    __builtin_memcpy(&g_settlements[SETTLEMENT_TABLE_RECORDS - PEACE_SETTLEMENTS], peace.settlements,
+                     sizeof peace.settlements);
+    treaty = indian_make_peace(peace.nation, peace.tribe);
+    write_exactly(g_tribes, sizeof peace.tribes);
+    write_exactly(g_nations, sizeof peace.nations);
+    return treaty;
+}
+
+static void run_indian_make_peace_cases(void) { run_popup_ask_cases(peace_made); }
+
 /* resolve_raid
  * Run as special_kill's runner runs it, the fight's case going on with the raid's own.
  * Every tribe is named by text NAME_WORD. Where the original reads the kind of the record
@@ -20490,6 +20573,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_job", run_set_job_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
+    { "indian_make_peace", run_indian_make_peace_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },
