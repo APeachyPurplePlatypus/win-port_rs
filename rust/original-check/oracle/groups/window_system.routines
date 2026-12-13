@@ -714,3 +714,5 @@ any_spec
 crc
 LabelKeyProc
 tribe_extortion
+colony_add_unit
+colony_add_unit_2

@@ -20404,6 +20404,85 @@ static int job_tried(void *name, int chosen, void *typed, int kind)
 
 static void run_try_to_set_job_cases(void) { run_popup_ask_cases(job_tried); }
 
+/* The colony made current before a unit joins another, so that the routine's own choice of
+ * colony is seen. */
+static int another_explored_colony(int colony) { return (colony + 1) % EXPLORE_COLONIES; }
+
+/* colony_add_unit
+ * Run as try_to_set_job's runner runs it, on its cases, the unit selected asked to join the
+ * job's colony, with the colonist of the row and the one selected the colony's last, or
+ * nought where it has nobody, as the colony is worked out afresh first, and another colony
+ * current. Where the colony
+ * already holds JOB_MOST_PEOPLE, set_job leaves its answer unset (B114) for a unit of the
+ * colony's square that joins, so the colonist of the row and the one selected, and the
+ * person brought in where the unit's job is one outside, are written as nought, as the port
+ * takes it. A unit off the square
+ * has no number among the colony's people and is moved as any colonist is.
+ * answer: what try_to_set_job's runner writes, with the routine's answer in place of
+ *         try_to_set_job's. */
+extern int colony_add_unit(int colony, int u);
+
+static int unit_added(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct job_case given;
+    struct job_try_case tried;
+    int population;
+    int joiner;
+    int answer;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_job(&created, &given);
+    if (!read_exactly(&tried, sizeof tried))
+        exit(1);
+    set_up_the_try(&tried);
+    population = g_colonies[given.colony].pop;
+    g_row_colonist = population > 0 ? population - 1 : 0;
+    g_selected_colonist = g_row_colonist;
+    set_colony(another_explored_colony(given.colony));
+    answer = colony_add_unit(given.colony, given.selected);
+    joiner = guy_number_of_unit(given.selected);
+    if (answer == 0 && population >= JOB_MOST_PEOPLE && joiner >= 0) {
+        g_row_colonist = JOB_ANSWER_UNSET;
+        g_selected_colonist = JOB_ANSWER_UNSET;
+        if (get_job(joiner) >= TRY_FIRST_JOB_OUTSIDE)
+            g_colony_c24 = JOB_ANSWER_UNSET;
+    }
+    write_the_job(&created, (i16)answer);
+    write_the_try();
+    return 0;
+}
+
+static void run_colony_add_unit_cases(void) { run_popup_ask_cases(unit_added); }
+
+/* colony_add_unit_2
+ * Run as set_job's runner runs it, on its cases, the unit selected joining the job's colony,
+ * with another colony current.
+ * The routine's answer is a word of its frame it never sets (B122), so nought is written
+ * for it. */
+extern int colony_add_unit_2(int colony, int u);
+
+static int unit_added_without_objection(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct job_case given;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_job(&created, &given);
+    set_colony(another_explored_colony(given.colony));
+    colony_add_unit_2(given.colony, given.selected);
+    write_the_job(&created, JOB_ANSWER_UNSET);
+    return 0;
+}
+
+static void run_colony_add_unit_2_cases(void) { run_popup_ask_cases(unit_added_without_objection); }
+
 /* check_tut
  * Run on an exploration's case, read first, as explore_map_square's runner reads it, the
  * routine's answer nought, with the compass's steps laid out and no settlements. The
@@ -24201,6 +24280,8 @@ const struct oracle_runner window_system_runners[] = {
     { "create_unit", run_create_unit_cases },
     { "set_job", run_set_job_cases },
     { "try_to_set_job", run_try_to_set_job_cases },
+    { "colony_add_unit", run_colony_add_unit_cases },
+    { "colony_add_unit_2", run_colony_add_unit_2_cases },
     { "check_tut", run_check_tut_cases },
     { "colony_field_status", run_colony_field_status_cases },
     { "colony_field_table", run_colony_field_table_cases },

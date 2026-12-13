@@ -39,6 +39,7 @@ pub mod colony_facts;
 pub mod colony_fields;
 pub mod colony_ground;
 pub mod colony_icon;
+pub mod colony_joining;
 pub mod colony_misc_panel;
 pub mod colony_name;
 pub mod colony_options;

@@ -54,6 +54,7 @@ use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
+use colonization_rules::colony_joining::{colony_add_unit, colony_add_unit_2};
 use colonization_rules::colony_misc_panel::colony_win_draw_miscellaneous;
 use colonization_rules::colony_options::game_colony_options;
 use colonization_rules::colony_raids::resolve_raid;
@@ -35493,6 +35494,55 @@ const JOB_ASKED_COUNT: u32 = 19 + JOB_UNIT_KIND_COUNT as u32;
 /// Unit counts from the exploration's units on: every unit a person can be is counted.
 const JOB_LEAST_UNIT_COUNT: i16 = EXPLORE_UNITS as i16;
 
+/// The squares a colony's claims are read around: the colony's own and two on each side.
+const CLAIMED_AROUND: u8 = 2;
+
+/// Whether a colony on the square has every square of its map on the map.
+fn is_colony_map_inside((x, y): (u8, u8)) -> bool {
+    let inside = CLAIMED_AROUND..EXPLORE_MAP_SIDE as u8 - CLAIMED_AROUND;
+    inside.contains(&x) && inside.contains(&y)
+}
+
+/// An exploration's case with a unit where a colony's map would be on the map.
+fn random_explore_case_with_a_unit_inside(dice: &mut Dice) -> ExploreCase {
+    loop {
+        let explored = random_explore_case(dice);
+        let units = explored.units.map(Unit);
+        if units
+            .iter()
+            .any(|unit| is_colony_map_inside((unit.x(), unit.y())))
+        {
+            return explored;
+        }
+    }
+}
+
+/// A job's case whose colony stands where every square of its map is on the map: its claims
+/// are worked out afresh. Stacks drawn on the way keep the nation the draw gave them.
+fn random_job_case_inside(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    created: &mut CreateCase,
+) -> JobCase {
+    loop {
+        let job = random_job_case(dice, explored, created);
+        if is_colony_map_inside(job.square) {
+            return job;
+        }
+    }
+}
+
+/// Leaves each workplace of the job's colony empty or worked by one of its people, as the
+/// colony's own records keep them.
+fn keep_workplaces_to_the_people(dice: &mut Dice, explored: &mut ExploreCase, job: &JobCase) {
+    let colony = &mut explored.colonies[job.colony as usize];
+    let workplaces = &mut colony[colony::WORKPLACES_OFFSET..][..colony::WORKPLACE_COUNT];
+    for workplace in workplaces {
+        let worker = dice.roll(u32::from(job.population.max(0) as u8) + 1) as i16 - 1;
+        *workplace = worker as u8;
+    }
+}
+
 fn random_job_case(
     dice: &mut Dice,
     explored: &mut ExploreCase,
@@ -35557,6 +35607,10 @@ fn random_job_case(
     }
 }
 
+/// The fields a colony reaches at each size of its map, as the original's data holds them.
+/// The oracle leaves them as they are there.
+const JOB_FIELDS_REACHED: [u8; MAP_STATUS_COUNT] = [4, 8, 12, 20];
+
 impl JobCase {
     fn oracle_input(&self) -> Vec<u8> {
         let mut bytes = self.colony.to_le_bytes().to_vec();
@@ -35595,6 +35649,7 @@ impl JobCase {
             kind.0[unit_type::MOVES_OFFSET] = moves;
         }
         game.job_unit_kinds = self.job_unit_kinds;
+        game.fields_reached = JOB_FIELDS_REACHED;
         game.colony_square_first_unit = self.first_unit;
         game.colony_square_colonists = JOB_SQUARE_COUNT_BEFORE;
         game.colony_square_units = JOB_SQUARE_COUNT_BEFORE;
@@ -40834,6 +40889,12 @@ enum Asking {
     /// One of the current colony's people is moved to a job on the colony screen, as the
     /// job's case and the try's lay out.
     TryingJob,
+    /// A unit on a colony's square asks to join its people, on the try's cases with the
+    /// colony's workplaces kept to its people.
+    AddingToColony,
+    /// A unit on a colony's square joins its people, on the job's cases with the colony's
+    /// workplaces kept to its people.
+    JoiningColony,
     /// The tutorial's hints are given for the selected unit, as the tutorial's case lays out.
     CheckingTutorial,
     /// A square of the current colony's map is marked, as the field status's case lays out.
@@ -41005,6 +41066,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Exploring
         | Asking::Creating
         | Asking::SettingJob
+        | Asking::JoiningColony
         | Asking::Raiding
         | Asking::MakingOnTheDocks
         | Asking::Preassigning
@@ -41013,6 +41075,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Beaching
         | Asking::ObjectingToJob
         | Asking::TryingJob
+        | Asking::AddingToColony
         | Asking::CheckingTutorial
         | Asking::MarkingField
         | Asking::TablingFields
@@ -41112,6 +41175,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Exploring
                 | Asking::Creating
                 | Asking::SettingJob
+                | Asking::JoiningColony
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
                 | Asking::Preassigning
@@ -41132,6 +41196,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Besieging
                 | Asking::ObjectingToJob
                 | Asking::TryingJob
+                | Asking::AddingToColony
                 | Asking::CheckingTutorial
                 | Asking::MarkingField
                 | Asking::TablingFields
@@ -41451,6 +41516,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let mut exploration = match asking {
+        Asking::JoiningColony | Asking::AddingToColony => {
+            Some(random_explore_case_with_a_unit_inside(dice))
+        }
         Asking::Exploring
         | Asking::Creating
         | Asking::SettingJob
@@ -41467,7 +41535,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     let mut creation = match asking {
         Asking::Creating
         | Asking::SettingJob
+        | Asking::JoiningColony
         | Asking::TryingJob
+        | Asking::AddingToColony
         | Asking::MakingOnTheDocks
         | Asking::Purchasing
         | Asking::DeclaringWar => Some(random_create_case(dice)),
@@ -41477,14 +41547,22 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         (Asking::SettingJob | Asking::TryingJob, Some(explored), Some(created)) => {
             Some(random_job_case(dice, explored, created))
         }
+        (Asking::JoiningColony | Asking::AddingToColony, Some(explored), Some(created)) => {
+            Some(random_job_case_inside(dice, explored, created))
+        }
         _ => None,
     };
     let job_try = match (asking, &mut exploration, &mut creation, &mut job) {
-        (Asking::TryingJob, Some(explored), Some(created), Some(job)) => {
+        (Asking::TryingJob | Asking::AddingToColony, Some(explored), Some(created), Some(job)) => {
             Some(random_job_try_case(dice, explored, created, job))
         }
         _ => None,
     };
+    if let (Asking::JoiningColony | Asking::AddingToColony, Some(explored), Some(job)) =
+        (asking, &mut exploration, &job)
+    {
+        keep_workplaces_to_the_people(dice, explored, job);
+    }
     let tutorial = match (asking, &mut exploration) {
         (Asking::CheckingTutorial, Some(explored)) => Some(random_tutorial_case(dice, explored)),
         _ => None,
@@ -41649,7 +41727,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Some(click) if click.is_on_the_colony() => &PORT_ANSWERS,
             _ => &CARGO_ORDER_ANSWERS,
         },
-        Asking::TryingJob => &TRY_ANSWERS,
+        Asking::TryingJob | Asking::AddingToColony => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
         Asking::Inciting => &INCITE_ANSWERS,
@@ -44943,6 +45021,75 @@ fn try_to_set_job_matches_the_original() {
         Asking::TryingJob,
         4000,
         0x5c87,
+    );
+}
+
+/// The colony made current before a unit joins another, so that the routine's own choice of
+/// colony is seen.
+fn another_explored_colony(colony: i16) -> i16 {
+    (colony + 1) % EXPLORE_COLONIES as i16
+}
+
+/// The unit selected asked to join the job's colony, with another colony current, on
+/// try_to_set_job's cases: the colony
+/// is worked out afresh, and the unit moved to the first job past the advisor's objections
+/// and a tribe's claim on the land.
+#[test]
+fn colony_add_unit_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "colony_add_unit",
+        |game, system, controls, report, _, _, fonts| {
+            let colony = game.current.colony_requested;
+            let unit = game.header.selected_unit();
+            let population = i16::from(game.colonies[colony as usize].population());
+            game.row_colonist = (population - 1).max(0);
+            game.selected_colonist = game.row_colonist;
+            set_colony(game, another_explored_colony(colony));
+            let mut clock = ClockReporting { ticks: 0 };
+            let mut colony_screen = Screen {
+                window: WindowRef(TRY_COLONY_SCREEN),
+                ..Screen::default()
+            };
+            let answer = colony_add_unit(
+                game,
+                system,
+                &mut clock,
+                controls,
+                report,
+                &mut colony_screen,
+                colony,
+                unit,
+                fonts,
+            );
+            CREATE_MADE.with(|made| made.set(answer));
+            0
+        },
+        Asking::AddingToColony,
+        4000,
+        0x5c88,
+    );
+}
+
+/// The unit selected joining the job's colony without objections, with another colony
+/// current, on set_job's cases.
+#[test]
+fn colony_add_unit_2_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "colony_add_unit_2",
+        |game, system, controls, report, _, _, fonts| {
+            let colony = game.current.colony_requested;
+            let unit = game.header.selected_unit();
+            set_colony(game, another_explored_colony(colony));
+            let mut clock = ClockReporting { ticks: 0 };
+            colony_add_unit_2(
+                game, system, &mut clock, controls, report, colony, unit, fonts,
+            );
+            CREATE_MADE.with(|made| made.set(0));
+            0
+        },
+        Asking::JoiningColony,
+        4000,
+        0x5c89,
     );
 }
 
