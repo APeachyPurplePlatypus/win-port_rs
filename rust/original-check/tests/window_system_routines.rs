@@ -42,7 +42,7 @@ use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
 };
 use colonization_rules::colony_backdrop::colony_win_load_colony;
-use colonization_rules::colony_base::compute_colony_base_parameters;
+use colonization_rules::colony_base::{compute_colony_base_parameters, compute_colony_parameters};
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
 use colonization_rules::colony_ground::colony_win_draw_atree;
@@ -37313,8 +37313,8 @@ impl AskCase {
         if self.preassign.is_some() {
             bytes.extend(PreassignCase::written(&game));
         }
-        if self.base.is_some() {
-            bytes.extend(BaseCase::written(&game));
+        if let Some(base) = &self.base {
+            bytes.extend(base.written(&game));
         }
         if self.negotiation.is_some() {
             bytes.extend(NegotiationCase::written(&game));
@@ -37600,6 +37600,9 @@ enum Asking {
     /// The current colony is worked out before the colony screen shows it, as the field's
     /// case, the colonist's and the base's lay out.
     ComputingBase,
+    /// The current colony is worked out and recounted, as the field's case, the colonist's
+    /// and the base's lay out.
+    ComputingParameters,
     /// Two powers negotiate, as the negotiation's case lays out.
     Negotiating,
     /// A stop of a trade route is set, as the ports' case and the stop's lay out.
@@ -37805,6 +37808,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MakingOnTheDocks
         | Asking::Preassigning
         | Asking::ComputingBase
+        | Asking::ComputingParameters
         | Asking::Beaching
         | Asking::ObjectingToJob
         | Asking::TryingJob
@@ -37895,6 +37899,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::MakingOnTheDocks
                 | Asking::Preassigning
                 | Asking::ComputingBase
+                | Asking::ComputingParameters
                 | Asking::Negotiating
                 | Asking::NamingStop
                 | Asking::OrderingCargo
@@ -38027,7 +38032,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::PickingUpColonist
         | Asking::PickingUpInvalid
         | Asking::Preassigning
-        | Asking::ComputingBase => Some(random_field_case(dice)),
+        | Asking::ComputingBase
+        | Asking::ComputingParameters => Some(random_field_case(dice)),
         _ => None,
     };
     let grid_marks = match asking {
@@ -38116,13 +38122,17 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let preassign = match (asking, &mut field) {
-        (Asking::Preassigning | Asking::ComputingBase, Some(field)) => {
-            Some(random_preassign_case(dice, field))
-        }
+        (
+            Asking::Preassigning | Asking::ComputingBase | Asking::ComputingParameters,
+            Some(field),
+        ) => Some(random_preassign_case(dice, field)),
         _ => None,
     };
     let base = match (asking, &preassign) {
-        (Asking::ComputingBase, Some(preassign)) => Some(random_base_case(dice, preassign)),
+        (Asking::ComputingBase, Some(preassign)) => Some(random_base_case(dice, preassign, false)),
+        (Asking::ComputingParameters, Some(preassign)) => {
+            Some(random_base_case(dice, preassign, true))
+        }
         _ => None,
     };
     let negotiation = match asking {
@@ -41688,19 +41698,26 @@ struct BaseCase {
     done: u8,
     picked_colonist: i16,
     carriers: [i16; 3],
+    /// Whether the units on the colony's square and in Europe are recounted, as
+    /// `compute_colony_parameters` does, their counts set to [`PARAMETERS_COUNT_BEFORE`] first.
+    is_recounted: bool,
 }
+
+/// Matches `oracle/groups/window_system.c`.
+const PARAMETERS_COUNT_BEFORE: i16 = 0x11;
 
 /// Carriers counted, picked and lit before: none, and a few.
 const BASE_CARRIERS_BEFORE: [i16; 3] = [0, 1, 3];
 
 /// A base case on a colonist's: the colonist picked is one of the colony's, as the sort
 /// carries the pick along.
-fn random_base_case(dice: &mut Dice, preassign: &PreassignCase) -> BaseCase {
+fn random_base_case(dice: &mut Dice, preassign: &PreassignCase, is_recounted: bool) -> BaseCase {
     let population = preassign.colony[colony::POPULATION_OFFSET] as i8;
     BaseCase {
         done: dice.pick(&FIELD_TABLE_NOTES),
         picked_colonist: dice.roll(population.max(1) as u32) as i16,
         carriers: std::array::from_fn(|_| dice.pick(&BASE_CARRIERS_BEFORE)),
+        is_recounted,
     }
 }
 
@@ -41721,9 +41738,18 @@ impl BaseCase {
         game.colony_square_carriers = counted;
         game.selected_carrier = picked;
         game.highlighted_carrier = lit;
+        if self.is_recounted {
+            game.colony_square_colonists = PARAMETERS_COUNT_BEFORE;
+            game.colony_square_units = PARAMETERS_COUNT_BEFORE;
+            game.colony_square_non_carriers = PARAMETERS_COUNT_BEFORE;
+            game.colony_square_first_unit = PARAMETERS_COUNT_BEFORE;
+            game.colony_square_picked = PARAMETERS_COUNT_BEFORE;
+            game.europe_land_units = PARAMETERS_COUNT_BEFORE;
+            game.europe_land_picked = PARAMETERS_COUNT_BEFORE;
+        }
     }
 
-    fn written(game: &Game) -> Vec<u8> {
+    fn written(&self, game: &Game) -> Vec<u8> {
         let mut bytes: Vec<u8> = game
             .grid_marks
             .as_flattened()
@@ -41737,6 +41763,9 @@ impl BaseCase {
             game.selected_carrier,
             game.highlighted_carrier,
         ]));
+        if self.is_recounted {
+            bytes.extend(StackSearch::counts_written(game));
+        }
         bytes
     }
 }
@@ -41755,6 +41784,23 @@ fn compute_colony_base_parameters_matches_the_original() {
         Asking::ComputingBase,
         4000,
         0x5d02,
+    );
+}
+
+/// The current colony worked out and recounted, in the same cases as
+/// `compute_colony_base_parameters`.
+#[test]
+fn compute_colony_parameters_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "compute_colony_parameters",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            compute_colony_parameters(game, system, &mut clock, controls, report, fonts);
+            0
+        },
+        Asking::ComputingParameters,
+        4000,
+        0x5d03,
     );
 }
 

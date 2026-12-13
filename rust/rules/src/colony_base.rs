@@ -1,6 +1,7 @@
 //! What the colony screen works out about the current colony before it shows it.
 
 use crate::colony_people::sort_colonists_by_profession;
+use crate::colony_refreshing::compute_colony_dynamic;
 use crate::control_chain::Controls;
 use crate::field_assignment::preassign_colonists_to_fields;
 use crate::field_status::colony_field_table;
@@ -40,4 +41,25 @@ pub fn compute_colony_base_parameters(
     game.colony_square_carriers = colony_cargo_units(game, host, controls, report, fonts);
     game.selected_carrier = FIRST_CARRIER;
     game.highlighted_carrier = FIRST_CARRIER;
+}
+
+/// The original's `compute_colony_parameters`: works out the current colony as
+/// [`compute_colony_base_parameters`] does, then recounts the units on its square and what
+/// it makes.
+pub fn compute_colony_parameters(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    compute_colony_base_parameters(game, host, clock, controls, report, fonts);
+    compute_colony_dynamic(game, host, controls, report, fonts);
 }
