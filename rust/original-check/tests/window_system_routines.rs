@@ -100,6 +100,7 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::edge_pictures::init_cloak_sprites;
+use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
 use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
 use colonization_rules::event_table::{
@@ -9690,6 +9691,17 @@ impl DrawnCaseWithMore for DrawnCase {
     fn more_input(&self) -> Vec<u8> {
         Vec::new()
     }
+}
+
+/// Whether `draw` makes no more calls for the case than are compared.
+fn is_drawn_in_calls_compared<Case: DrawnCaseWithMore>(
+    case: &Case,
+    draw: impl Fn(&Case, &mut Game, &mut NotingSystem) -> ([i16; 2], Vec<u8>),
+) -> bool {
+    let mut game = case.drawn().game();
+    let mut system = case.drawn().system();
+    draw(case, &mut game, &mut system);
+    system.calls.len() <= NOTED_CALLS
 }
 
 /// As [`assert_drawn_as_the_original`], for a runner that reads more after each case and
@@ -22857,6 +22869,234 @@ fn colony_win_draw_colony_ships_matches_the_original() {
         "ColonyWin_DrawColonyShips",
         &colony_ships_cases(),
         draw_colony_ships_case,
+    );
+}
+
+/// The Europe screen's ships in port drawn by `EuropeWin_DrawEuropeShips`, as in its runner:
+/// units 0 and 1 set up as for `PieceDraw`; then the power whose Europe is shown, the units
+/// there are, where units 0 and 1 are, how many ships are in port, the ship chosen and the
+/// one highlighted, what is being dragged, whether the ships are shown at once, and how many
+/// more units stand below units 0 and 1, copies of them, all stacked one below the other;
+/// the holds of each kind of unit; and the bytes from the cargo count to the holds of unit 0
+/// and of unit 1.
+struct EuropeShipsCase {
+    drawn: DrawnCase,
+    ships: [i16; 10],
+    kind_holds: [u8; UNIT_KINDS_HELD],
+    carried: [[u8; CARRIED_BYTES]; 2],
+}
+
+impl DrawnCaseWithMore for EuropeShipsCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.ships);
+        bytes.extend(self.kind_holds);
+        bytes.extend(self.carried.concat());
+        bytes
+    }
+}
+
+/// Matches the oracle's `g_drag_mode` for goods dragged from a ship, and a unit dragged from
+/// the docks.
+const DRAG_MODES_GIVEN: [i16; 4] = [0, 0, 1, 4];
+
+/// Ports with no ship, one, two, and columns of up to eleven, drawn full-size and half-size;
+/// ships and others, merchantmen and other kinds, stacked either way, in the shown power's
+/// Europe, in another's and on the map; each of them chosen and highlighted, or neither;
+/// goods dragged from a ship or not; kinds with no holds, some and all six; holds empty,
+/// partly and fully loaded with each kind of goods; shown at once or not.
+///
+/// Left out: a ship chosen, or counted in port, that Europe does not have, for which the
+/// original reads the bytes before the unit table, and the port stops; and ports of more
+/// ships than about eleven, whose calls are more than are compared. So the row's room for
+/// quarter-size ships, which only a seventeenth ship reaches, is not seen here.
+fn europe_ships_cases() -> Vec<EuropeShipsCase> {
+    let mut dice = Dice(0xe5d0);
+    piece_cases()
+        .into_iter()
+        .step_by(2)
+        .filter_map(|drawn| {
+            let nation = dice.roll(4) as i16;
+            let place = |dice: &mut Dice| {
+                dice.pick(&[
+                    europe_square_of(nation),
+                    europe_square_of(nation),
+                    europe_square_of((nation + 1) % 4),
+                    byte_pair(5, 7),
+                ])
+            };
+            let first_place = place(&mut dice);
+            let second_place = place(&mut dice);
+            let fleet = dice.pick(&[0, 0, 0, 3, 8, 20]);
+            let unit_count = if fleet == 0 {
+                dice.pick(&[0, 1, 2, 2])
+            } else {
+                2 + fleet
+            };
+            let mut kind_holds: [u8; UNIT_KINDS_HELD] =
+                std::array::from_fn(|_| dice.pick(&[0, 0, 1, 2, 4, 6]));
+            kind_holds[MERCHANTMAN_KIND] = dice.pick(&[0, 4]);
+            let carried = std::array::from_fn(|_| {
+                let mut bytes = [0; CARRIED_BYTES];
+                bytes[0] = dice.roll(7) as u8;
+                for byte in &mut bytes[1..4] {
+                    *byte = dice.roll(0x100) as u8;
+                }
+                for byte in &mut bytes[4..] {
+                    *byte = dice.pick(&[0, 1, 50, 99, 100, 200]);
+                }
+                bytes
+            });
+            let mut ships = [
+                nation,
+                unit_count,
+                first_place,
+                second_place,
+                0,
+                0,
+                0,
+                dice.pick(&DRAG_MODES_GIVEN),
+                dice.pick(&[0, 1]),
+                fleet,
+            ];
+            let case = EuropeShipsCase {
+                drawn,
+                ships,
+                kind_holds,
+                carried,
+            };
+            let vessels = vessels_in_europe(&case);
+            let chosen = if vessels == 0 {
+                0
+            } else {
+                dice.roll(vessels as u32) as i16
+            };
+            let any_vessel = dice.roll(22) as i16;
+            ships[4] = dice.pick(&[0, vessels, vessels, vessels.min(1)]);
+            ships[5] = chosen;
+            ships[6] = dice.pick(&[chosen, 1 - chosen, -1, any_vessel]);
+            let has_the_chosen = ships[4] == 0 || chosen < vessels;
+            has_the_chosen.then_some(EuropeShipsCase { ships, ..case })
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, draw_europe_ships_case))
+        .collect()
+}
+
+/// How many units that carry cargo the shown power's Europe has, as `nth_europe_vessel`
+/// counts them.
+fn vessels_in_europe(case: &EuropeShipsCase) -> i16 {
+    let mut game = case.drawn.game();
+    let mut system = case.drawn.system();
+    set_up_europe_ships_case(case, &mut game, &mut system);
+    let europe_square = europe_square_of(case.ships[0]);
+    let (x, y) = (
+        low_byte(europe_square) as u8,
+        high_byte(europe_square) as u8,
+    );
+    let records = &game.units.records;
+    let Some(first) = (0..game.header.unit_count())
+        .find(|&unit| records[unit as usize].x() == x && records[unit as usize].y() == y)
+    else {
+        return 0;
+    };
+    let mut top = first;
+    while records[top as usize].unit_above() >= 0 {
+        top = records[top as usize].unit_above();
+    }
+    let mut vessels = 0;
+    let mut unit = top;
+    while unit >= 0 {
+        let kind = records[unit as usize].kind().0 as usize;
+        if case.kind_holds.get(kind).is_some_and(|&holds| holds != 0) {
+            vessels += 1;
+        }
+        unit = records[unit as usize].unit_below();
+    }
+    vessels
+}
+
+/// Matches `UNIT_MERCHANTMAN`.
+const MERCHANTMAN_KIND: usize = 14;
+
+fn set_up_europe_ships_case(case: &EuropeShipsCase, game: &mut Game, system: &mut NotingSystem) {
+    use colonization_rules::unit::CARGO_COUNT_OFFSET;
+    use colonization_rules::unit_type::{HOLDS_OFFSET, NAME_OFFSET};
+
+    put_piece_case_into(game, system, &case.drawn);
+    number_the_misc_words(game);
+    for (kind, (record, holds)) in game.unit_types.iter_mut().zip(case.kind_holds).enumerate() {
+        record.0[NAME_OFFSET..NAME_OFFSET + 2].copy_from_slice(&(kind as i16).to_le_bytes());
+        record.0[HOLDS_OFFSET] = holds;
+    }
+    for (record, carried) in game.units.records.iter_mut().zip(case.carried) {
+        record.0[CARGO_COUNT_OFFSET..CARGO_COUNT_OFFSET + CARRIED_BYTES].copy_from_slice(&carried);
+    }
+    let [_, unit_count, first_place, second_place, ships_in_port, chosen, highlighted, drag_mode, _, fleet] =
+        case.ships;
+    for (unit, place) in game
+        .units
+        .records
+        .iter_mut()
+        .zip([first_place, second_place])
+    {
+        unit.set_position(low_byte(place) as u8, high_byte(place) as u8);
+    }
+    if fleet != 0 {
+        stack_a_column_of_copies(game, 2 + fleet);
+    }
+    game.header.set_unit_count(unit_count);
+    game.ships_in_port = ships_in_port;
+    game.europe_selected_ship = chosen;
+    game.europe_ship_highlight = highlighted;
+    game.europe_drag_mode = drag_mode;
+}
+
+fn draw_europe_ships_case(
+    case: &EuropeShipsCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_europe_ships_case(case, game, system);
+    let drawn = &case.drawn;
+    let port = drawn.port();
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let window = EuropeWindow {
+        nation: case.ships[0],
+    };
+    let view = EuropeView {
+        port: &port,
+        frame: &frame.rect,
+        window: &window,
+    };
+    let europe_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    europe_win_draw_europe_ships(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &view,
+        &europe_screen,
+        &drawn.screen(),
+        case.ships[8] != 0,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, Vec::new())
+}
+
+#[test]
+fn europe_win_draw_europe_ships_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "EuropeWin_DrawEuropeShips",
+        &europe_ships_cases(),
+        draw_europe_ships_case,
     );
 }
 
@@ -42584,7 +42824,7 @@ fn colony_map_cases() -> Vec<ColonyMapCase> {
                 conditions: std::array::from_fn(|_| dice.pick(&CONDITIONS_GIVEN)),
             }
         })
-        .filter(is_drawn_in_calls_compared)
+        .filter(|case| is_drawn_in_calls_compared(case, draw_colony_map_case))
         .collect()
 }
 
@@ -42620,13 +42860,6 @@ fn squares_held_by_no_unit_recorded(
         }
     }
     squares
-}
-
-fn is_drawn_in_calls_compared(case: &ColonyMapCase) -> bool {
-    let mut game = case.drawn.game();
-    let mut system = case.drawn.system();
-    draw_colony_map_case(case, &mut game, &mut system);
-    system.calls.len() <= NOTED_CALLS
 }
 
 fn draw_colony_map_case(
