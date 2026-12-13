@@ -15202,6 +15202,7 @@ extern Font *g_popup_font_small;
     "KINGWAR\0War with %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0" \
     "KINGNAVACT\0A naval act, %STRING0\nUp %NUMBER0\n\0" \
     "KINGSTAMPACT\0Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0" \
+    "KINGNEWWAR\0%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -19816,6 +19817,105 @@ static int unit_bought(void *name, int chosen, void *typed, int kind)
 
 static void run_try_to_purchase_cases(void) { run_popup_ask_cases(unit_bought); }
 
+/* europe_new_wars
+ * Run on a created unit's case, read first, as create_unit's runner reads it, the answer
+ * standing for the unit made being nought; the routine makes its own units.
+ * case:   the created unit's case; the current power (16-bit); its control byte and the
+ *         level of difficulty (one byte each); the turn counter and the mother country
+ *         (16-bit each); whether the current power has Benjamin Franklin (one byte); each
+ *         power's flags (one byte each); each power's treaty with each power (one byte
+ *         each); each power's attack strength in the field (one byte each); the current
+ *         power's gold (32-bit), the others' being nought, as is the turn each war started;
+ *         the generator's state (32-bit). Level L is named by SEARCH_POOL's text L % 2, power p's
+ *         adjective by text (p + 1) % 2; each power's leader is DEMANDING_LEADERS's.
+ * answer: the created unit's answer; the WAR_UNITS_WRITTEN unit records after the one it
+ *         writes, as far as the table goes; each power's treaties, gold (32-bit) and the
+ *         turn its war started (16-bit); the generator's state (32-bit).
+ */
+extern void europe_new_wars(void);
+
+#define WAR_UNITS_WRITTEN 5
+#define FRANKLIN_BYTE 2
+#define FRANKLIN_BIT 0x08
+
+__attribute__((weak)) unsigned char g_nation_strength[4];
+
+struct war_case {
+    i16 nation;
+    signed char control;
+    unsigned char difficulty;
+    i16 turn;
+    i16 mother_country;
+    unsigned char has_franklin;
+    unsigned char flags[4];
+    unsigned char treaties[4][4];
+    unsigned char strengths[4];
+    i32 gold;
+    u32 generator_state;
+} __attribute__((packed));
+
+static int war_declared(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct war_case war;
+    int index;
+    int other;
+    int first_place;
+    u32 state;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_creation(&created);
+    if (!read_exactly(&war, sizeof war))
+        exit(1);
+    serve_the_search_pool();
+    g_cur_nation = war.nation;
+    for (index = 0; index < 4; index++) {
+        g_nations[index].flags = war.flags[index];
+        for (other = 0; other < 4; other++)
+            g_nations[index].rel[other] = war.treaties[index][other];
+        g_nations[index].gold = 0;
+        g_game.war_started[index] = 0;
+        g_difficulty_words[index] = (i16)(index % 2);
+        g_nation_adjective[index] = (i16)((index + 1) % 2);
+        __builtin_memset(g_nation_text[index].leader, 0, sizeof g_nation_text[index].leader);
+        __builtin_strcpy(g_nation_text[index].leader, demanding_leaders[index]);
+    }
+    g_difficulty_words[4] = 0;
+    if (war.nation < 4) {
+        g_cur_nation_rec = &g_nations[war.nation];
+        g_nation_text[war.nation].control = war.control;
+        g_nations[war.nation].gold = war.gold;
+        if (war.has_franklin)
+            g_nations[war.nation].father_bits[FRANKLIN_BYTE] |= FRANKLIN_BIT;
+        else
+            g_nations[war.nation].father_bits[FRANKLIN_BYTE] &= (unsigned char)~FRANKLIN_BIT;
+    }
+    __builtin_memcpy(g_nation_strength, war.strengths, 4);
+    g_game.difficulty = war.difficulty;
+    g_game.turn_counter = war.turn;
+    g_game.mother_country_idx = war.mother_country;
+    generator_state = war.generator_state;
+    europe_new_wars();
+    write_the_creation(&created, 0);
+    first_place = created.unit_count < EXPLORE_UNITS ? EXPLORE_UNITS : created.unit_count;
+    for (index = first_place + 1; index <= first_place + WAR_UNITS_WRITTEN; index++)
+        if (index < UNIT_TABLE_CAPACITY)
+            write_exactly(&g_units[index], sizeof g_units[0]);
+    for (index = 0; index < 4; index++) {
+        write_exactly(g_nations[index].rel, 4);
+        write_exactly(&g_nations[index].gold, 4);
+        write_i16(g_game.war_started[index]);
+    }
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    return 0;
+}
+
+static void run_europe_new_wars_cases(void) { run_popup_ask_cases(war_declared); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -21669,6 +21769,7 @@ const struct oracle_runner window_system_runners[] = {
     { "route_order", run_route_order_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
+    { "europe_new_wars", run_europe_new_wars_cases },
     { "indian_make_peace", run_indian_make_peace_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },

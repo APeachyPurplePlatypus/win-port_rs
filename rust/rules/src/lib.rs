@@ -66,6 +66,7 @@ pub mod crown_demands;
 pub mod crown_purchases;
 pub mod crown_seizures;
 pub mod crown_taxes;
+pub mod crown_wars;
 pub mod crown_welcome;
 pub mod current;
 pub mod custom_house;

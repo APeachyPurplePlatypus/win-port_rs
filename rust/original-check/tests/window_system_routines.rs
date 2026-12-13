@@ -79,6 +79,7 @@ use colonization_rules::crown_demands::europe_new_taxes;
 use colonization_rules::crown_purchases::royal_edicts;
 use colonization_rules::crown_seizures::{kill_offboard, purge_square};
 use colonization_rules::crown_taxes::king_adjust_tax;
+use colonization_rules::crown_wars::europe_new_wars;
 use colonization_rules::crown_welcome::king_welcome;
 use colonization_rules::current::{set_colony, set_tribe, set_village};
 use colonization_rules::declaration_signing::declaration_of_independence;
@@ -991,7 +992,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 197] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 198] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1242,6 +1243,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 197] = [
     (b"KINGWAR", b"War with %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0"),
     (b"KINGNAVACT", b"A naval act, %STRING0\nUp %NUMBER0\n\0"),
     (b"KINGSTAMPACT", b"Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0"),
+    (b"KINGNEWWAR", b"%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29301,6 +29303,7 @@ struct AskCase {
     negotiation: Option<NegotiationCase>,
     landing: Option<LandingCase>,
     purchase: Option<PurchaseCase>,
+    war: Option<WarCase>,
     peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
@@ -34031,6 +34034,173 @@ thread_local! {
     static PURCHASE_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
 }
 
+/// The crown's war, on a created unit's case: the current power, its control byte, the level
+/// of difficulty, the turn, the mother country, whether the power has Benjamin Franklin,
+/// each power's flags, treaties with the others and attack strength, the power's gold, and
+/// the generator's state.
+#[derive(Clone)]
+struct WarCase {
+    nation: i16,
+    control: i8,
+    difficulty: u8,
+    turn: i16,
+    mother_country: i16,
+    has_franklin: u8,
+    flags: [u8; 4],
+    treaties: [[u8; 4]; 4],
+    strengths: [u8; 4],
+    gold: i32,
+    generator_state: u32,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const WAR_UNITS_WRITTEN: usize = 5;
+const FRANKLIN_BYTE: usize = 2;
+const FRANKLIN_BIT: u8 = 0x08;
+const HEADER_WAR_STARTED_OFFSET: usize = 72;
+const WAR_WORDS: i16 = 2;
+
+impl WarCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.nation.to_le_bytes().to_vec();
+        bytes.extend([self.control as u8, self.difficulty]);
+        bytes.extend(numbers_bytes(&[self.turn, self.mother_country]));
+        bytes.push(self.has_franklin);
+        bytes.extend(self.flags);
+        bytes.extend(self.treaties.concat());
+        bytes.extend(self.strengths);
+        bytes.extend(self.gold.to_le_bytes());
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.current.nation = self.nation;
+        game.random.state = self.generator_state;
+        for (power, record) in game.nations.iter_mut().enumerate() {
+            record.0[nation::FLAGS_OFFSET] = self.flags[power];
+            record.0[nation::TREATIES_OFFSET..][..4].copy_from_slice(&self.treaties[power]);
+        }
+        game.difficulty_words = std::array::from_fn(|level| level as i16 % WAR_WORDS);
+        game.nation_adjectives = std::array::from_fn(|power| (power as i16 + 1) % WAR_WORDS);
+        for (record, leader) in game.nation_texts.iter_mut().zip(DEMANDING_LEADERS) {
+            record.0[nation::LEADER_NAME_OFFSET..][..24].fill(0);
+            record.0[nation::LEADER_NAME_OFFSET..][..leader.len()].copy_from_slice(leader);
+        }
+        if let Some(power) = self.european_power() {
+            game.nation_texts[power].set_control(NationControl(self.control));
+            let record = &mut game.nations[power].0;
+            record[nation::GOLD_OFFSET..][..4].copy_from_slice(&self.gold.to_le_bytes());
+            let franklin = &mut record[NATION_FATHER_BITS_OFFSET + FRANKLIN_BYTE];
+            if self.has_franklin != 0 {
+                *franklin |= FRANKLIN_BIT;
+            } else {
+                *franklin &= !FRANKLIN_BIT;
+            }
+        }
+        game.standings.field_attack_strengths = self.strengths;
+        game.header.set_difficulty(self.difficulty);
+        game.header.set_turn_counter(self.turn);
+        game.header.set_mother_country(self.mother_country);
+    }
+
+    fn european_power(&self) -> Option<usize> {
+        usize::try_from(self.nation)
+            .ok()
+            .filter(|power| *power < usize::from(EUROPEAN_NATION_COUNT))
+    }
+
+    fn written(game: &Game, created: &CreateCase) -> Vec<u8> {
+        let first_place = (created.unit_count as usize).max(EXPLORE_UNITS);
+        let mut bytes = Vec::new();
+        let following = game.units.records[..UNIT_TABLE_CAPACITY]
+            .iter()
+            .skip(first_place + 1)
+            .take(WAR_UNITS_WRITTEN);
+        for record in following {
+            bytes.extend(record.0);
+        }
+        for (power, record) in game.nations.iter().enumerate() {
+            bytes.extend(&record.0[nation::TREATIES_OFFSET..][..4]);
+            bytes.extend(&record.0[nation::GOLD_OFFSET..][..4]);
+            bytes.extend(&game.header.0[HEADER_WAR_STARTED_OFFSET + 2 * power..][..2]);
+        }
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+
+    /// The powers the current power is at peace with that the crown may fight: not itself,
+    /// the mother country or an independent power.
+    fn powers_at_peace(&self) -> i16 {
+        let Some(power) = self.european_power() else {
+            return 0;
+        };
+        (0..4)
+            .filter(|&other| {
+                other != power
+                    && other as i16 != self.mother_country
+                    && self.flags[other] & nation::INDEPENDENT_FLAG == 0
+                    && self.treaties[power][other] & WAR_PEACE_TERM != 0
+            })
+            .count() as i16
+    }
+}
+
+const WAR_PEACE_TERM: u8 = 0x40;
+const WAR_CONTROLS: [i8; 4] = [0, 0, 0, 1];
+/// Nations whose crown might go to war: each power, and two past them, whose crown never
+/// does. Nations before the first are left out: the original reads their control byte
+/// before the table.
+const WAR_NATIONS: [i16; 6] = [0, 1, 2, 3, 3, 4];
+/// Turns each side of the first turn of war at each level of difficulty. Turns at which the
+/// measure outgrows sixteen bits are left out, which the oracle would not wrap.
+const WAR_TURNS: [i16; 14] = [
+    -400, -5, 0, 100, 133, 134, 160, 199, 200, 266, 267, 399, 400, 5000,
+];
+const WAR_FLAGS: [u8; 6] = [0, 0, 0, 4, 0x10, 0xff];
+/// Treaties at peace, dealing, both, at war, none and every term.
+const WAR_TREATIES: [u8; 8] = [0x40, 0x40, 0x40, 0x60, 0x20, 0x10, 0, 0xff];
+const WAR_STRENGTHS: [u8; 6] = [0, 7, 8, 40, 200, 255];
+const WAR_GOLD: [i32; 4] = [0, 1000, -50, i32::MAX - 100];
+const WAR_SEEDS: u32 = 0x8000;
+const WAR_ROLL_WITHOUT_PEACE: i16 = 80;
+const WAR_ROLL_LOST_PER_PEACE: i16 = 20;
+
+/// Left out: levels of difficulty past the table of their names, which the original reads
+/// beyond.
+fn random_war_case(dice: &mut Dice) -> WarCase {
+    WarCase {
+        nation: dice.pick(&WAR_NATIONS),
+        control: dice.pick(&WAR_CONTROLS),
+        difficulty: dice.roll(DIFFICULTY_LEVEL_COUNT as u32) as u8,
+        turn: dice.pick(&WAR_TURNS),
+        mother_country: dice.roll(5) as i16,
+        has_franklin: (dice.roll(4) == 0) as u8,
+        flags: std::array::from_fn(|_| dice.pick(&WAR_FLAGS)),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&WAR_TREATIES))),
+        strengths: std::array::from_fn(|_| dice.pick(&WAR_STRENGTHS)),
+        gold: dice.pick(&WAR_GOLD),
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+/// The ticks the generator is restarted from: in half the cases ticks whose first roll
+/// lets the crown go to war, where the case brings it that far.
+fn war_ticks(dice: &mut Dice, war: &WarCase) -> i32 {
+    let highest_roll = WAR_ROLL_WITHOUT_PEACE - war.powers_at_peace() * WAR_ROLL_LOST_PER_PEACE;
+    if dice.roll(2) == 0 {
+        for _ in 0..WAR_SEEDS {
+            let seed = dice.roll(WAR_SEEDS);
+            let mut generator = RandomGenerator::seeded_with(seed as u16);
+            if rand_range(&mut generator, 0, highest_roll) <= i16::from(war.difficulty) {
+                return seed as i32;
+            }
+        }
+    }
+    dice.roll(WAR_SEEDS) as i32
+}
+
 /// A power naming its land: the power whose turn it is, the game's flags, each power's
 /// texts and the bytes of woodcuts seen. The discovery of the New World is always among
 /// them: showing a woodcut is `woodcut`'s, checked on its own, and the popups' harness does
@@ -36650,6 +36820,9 @@ impl AskCase {
         if let Some(purchase) = &self.purchase {
             bytes.extend(purchase.oracle_input());
         }
+        if let Some(war) = &self.war {
+            bytes.extend(war.oracle_input());
+        }
         if let Some(peace) = &self.peace {
             bytes.extend(peace.oracle_input());
         }
@@ -36862,6 +37035,9 @@ impl AskCase {
         if let Some(purchase) = &self.purchase {
             purchase.set_up(&mut game);
         }
+        if let Some(war) = &self.war {
+            war.set_up(&mut game);
+        }
         if let Some(peace) = &self.peace {
             peace.set_up(&mut game);
         }
@@ -37060,6 +37236,9 @@ impl AskCase {
         }
         if self.purchase.is_some() {
             bytes.extend(PurchaseCase::written(&game));
+        }
+        if let (Some(_), Some(created)) = (&self.war, &self.creation) {
+            bytes.extend(WarCase::written(&game, created));
         }
         if self.peace.is_some() {
             bytes.extend(PeaceCase::written(&game));
@@ -37314,6 +37493,8 @@ enum Asking {
     OrderingCargo,
     /// A power names its land, as the landing's case lays out.
     Landing,
+    /// The crown goes to war, as the created unit's case and the war's lay out.
+    DeclaringWar,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
     /// lay out.
     Purchasing,
@@ -37511,6 +37692,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::OrderingCargo
         | Asking::Landing
         | Asking::Purchasing
+        | Asking::DeclaringWar
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
@@ -37588,6 +37770,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::OrderingCargo
                 | Asking::Landing
                 | Asking::Purchasing
+                | Asking::DeclaringWar
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -37809,6 +37992,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Purchasing => Some(random_purchase_case(dice)),
         _ => None,
     };
+    let war = match asking {
+        Asking::DeclaringWar => Some(random_war_case(dice)),
+        _ => None,
+    };
     let peace = match asking {
         Asking::MakingPeace => Some(random_peace_case(dice)),
         _ => None,
@@ -37829,7 +38016,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::CheckingTutorial
         | Asking::MarkingField
         | Asking::MakingOnTheDocks
-        | Asking::Purchasing => Some(random_explore_case(dice)),
+        | Asking::Purchasing
+        | Asking::DeclaringWar => Some(random_explore_case(dice)),
         _ => None,
     };
     let mut creation = match asking {
@@ -37837,7 +38025,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::TryingJob
         | Asking::MakingOnTheDocks
-        | Asking::Purchasing => Some(random_create_case(dice)),
+        | Asking::Purchasing
+        | Asking::DeclaringWar => Some(random_create_case(dice)),
         _ => None,
     };
     let mut job = match (asking, &mut exploration, &mut creation) {
@@ -37995,6 +38184,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             flipped_checks,
             ticks: match asking {
                 Asking::Raiding => dice.roll(RAID_SEEDS) as i32,
+                Asking::DeclaringWar => match &war {
+                    Some(war) => war_ticks(dice, war),
+                    None => 0,
+                },
                 _ => dice.pick(&[0, 1000, -20, 0x1234_5678]),
             },
             tick_step: dice.pick(&[1, 4, 15, 16]),
@@ -38050,6 +38243,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         negotiation,
         landing,
         purchase,
+        war,
         peace,
         offboard_kinds,
         purge,
@@ -40871,6 +41065,25 @@ fn indian_make_peace_matches_the_original() {
         Asking::MakingPeace,
         4000,
         0x5c7d,
+    );
+}
+
+/// The crown's war, for each power and level, with and without Benjamin Franklin, before
+/// and after its first turn, at peace and dealing with the other powers, and giving as
+/// many soldiers as there is room for.
+#[test]
+fn europe_new_wars_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "europe_new_wars",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            europe_new_wars(game, system, &mut clock, controls, report, fonts);
+            CREATE_MADE.with(|made| made.set(0));
+            0
+        },
+        Asking::DeclaringWar,
+        4000,
+        0x5cfb,
     );
 }
 
