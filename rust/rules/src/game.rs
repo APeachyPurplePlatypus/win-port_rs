@@ -106,6 +106,7 @@ const TURN_COUNTER_OFFSET: usize = 14;
 const BASE_SALES_OFFSET: usize = 106;
 const VIEW_MODE_OFFSET: usize = 16;
 const GAME_IN_PROGRESS_OFFSET: usize = 66;
+const WAR_STARTED_OFFSET: usize = 72;
 const SELECTED_UNIT_OFFSET: usize = 18;
 const TURN_NATION_OFFSET: usize = 20;
 const VIEW_NATION_OFFSET: usize = 22;
@@ -375,6 +376,18 @@ impl GameHeader {
 
     pub fn set_kings_enemy(&mut self, country: i8) {
         self.0[DECLARATION_REST_OFFSET] = country as u8;
+    }
+
+    /// Records the turn a European power's war, started by the crown, began.
+    ///
+    /// Panics for a nation that is not one of the four powers: the original would write
+    /// over the fields that follow, and no routine has been shown to.
+    pub fn set_war_started(&mut self, nation: i16, turn: i16) {
+        assert!(
+            (0..i16::from(EUROPEAN_NATION_COUNT)).contains(&nation),
+            "the turn a war started is recorded for nation {nation}"
+        );
+        write_i16(&mut self.0, WAR_STARTED_OFFSET + 2 * nation as usize, turn);
     }
 
     /// The share of the player's colonists, in percent, who back independence.
