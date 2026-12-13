@@ -15135,6 +15135,7 @@ extern Font *g_popup_font_small;
     "KINGLOWER\0Down %NUMBER0\nnow %NUMBER1%%\n\0" \
     "KINGNOTHING\0The tax stands\n\0" \
     "KINGWELCOME0\0At %STRING0, hail %STRING1\n\0" \
+    "TEST\0%NUMBER0 units\n%NUMBER1 colonies\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -15603,6 +15604,39 @@ DIALOG_RUNNER(popk, popk(name))
 DIALOG_RUNNER(ask_text_resource, ask_text_resource((char *)name))
 /* memory_check shows a text of its own, and the case's is not read. */
 DIALOG_RUNNER(memory_check, (memory_check(), 0))
+
+/* test_routine
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * case:   the game's flags, how many units and how many colonies the game counts (16-bit
+ *         each).
+ * answer: before popup_ask's answer, the game's flags (16-bit). */
+extern void test_routine(void);
+
+struct cheat_test_case {
+    i16 game_flags;
+    i16 unit_count;
+    i16 colony_count;
+} __attribute__((packed));
+
+static int war_tested(void *name, int chosen, void *typed, int kind)
+{
+    struct cheat_test_case test;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&test, sizeof test))
+        exit(1);
+    g_game.game_flags = test.game_flags;
+    g_game.unit_count = test.unit_count;
+    g_game.colony_count = test.colony_count;
+    test_routine();
+    write_i16(g_game.game_flags);
+    return 0;
+}
+
+static void run_test_routine_cases(void) { run_popup_ask_cases(war_tested); }
 
 /* find_colony and top_unit_in_square
  * Run as popup_ask's runner runs its routines, the square searched given as the case's
@@ -16271,6 +16305,35 @@ static int colonist_picked_up(void *name, int colonist, void *typed, int flags)
 }
 
 static void run_pick_up_colonist_cases(void) { run_popup_ask_cases(colonist_picked_up); }
+
+/* pick_up_invalid_colonists
+ * Run as pick_up_colonist's runner runs it, the case's letters and flags unused. The case
+ * goes on with the colony screen's grid marks, by column and then row (one byte each); the
+ * answer is set_field's. */
+extern void pick_up_invalid_colonists(void);
+
+static int invalid_colonists_picked_up(void *name, int chosen, void *typed, int flags)
+{
+    struct field_case field;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    read_the_field(&field);
+    set_up_the_field(&field);
+    if (!read_exactly(g_cur_colony_rec->slots, WORKPLACES) ||
+        !read_exactly(g_grid_marks, sizeof g_grid_marks))
+        exit(1);
+    pick_up_invalid_colonists();
+    write_the_field();
+    return 0;
+}
+
+static void run_pick_up_invalid_colonists_cases(void)
+{
+    run_popup_ask_cases(invalid_colonists_picked_up);
+}
 
 /* europe_adjust_prices
  * Run as popup_ask's runner runs its routines, the one goods moved given as the case's
@@ -17120,15 +17183,11 @@ static void set_up_the_removal(void)
     }
 }
 
-static int village_deleted(void *name, int settlement, void *typed, int kind)
+/* Writes what delete_village's answer holds before popup_ask's. */
+static void write_the_removal(void)
 {
     int index;
 
-    (void)name;
-    (void)typed;
-    (void)kind;
-    set_up_the_removal();
-    delete_village(settlement);
     write_exactly(removal_planes[1], REMOVAL_MAP_BYTES);
     write_i16(g_game.settlement_count);
     write_i16(g_game.unit_count);
@@ -17144,10 +17203,43 @@ static int village_deleted(void *name, int settlement, void *typed, int kind)
     }
     write_i16(g_cur_settlement);
     write_i16(g_cur_tribe);
+}
+
+static int village_deleted(void *name, int settlement, void *typed, int kind)
+{
+    (void)name;
+    (void)typed;
+    (void)kind;
+    set_up_the_removal();
+    delete_village(settlement);
+    write_the_removal();
     return 0;
 }
 
 static void run_delete_village_cases(void) { run_popup_ask_cases(village_deleted); }
+
+/* kill_tribe
+ * Run as popup_ask's runner runs its routines, the tribe given as the case's letters.
+ * case:   delete_village's.
+ * answer: delete_village's. */
+extern void kill_tribe(int tribe);
+
+static int tribe_killed(void *name, int tribe, void *typed, int kind)
+{
+    (void)name;
+    (void)typed;
+    (void)kind;
+    set_up_the_removal();
+    /* The port starts each case with none asked for; a tribe that owns no settlement
+     * leaves them as they were. */
+    g_cur_settlement = 0;
+    g_cur_tribe = 0;
+    kill_tribe(tribe);
+    write_the_removal();
+    return 0;
+}
+
+static void run_kill_tribe_cases(void) { run_popup_ask_cases(tribe_killed); }
 
 /* ask_port
  * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
@@ -18762,6 +18854,7 @@ const struct oracle_runner window_system_runners[] = {
     { "popk", run_popk_cases },
     { "ask_text_resource", run_ask_text_resource_cases },
     { "memory_check", run_memory_check_cases },
+    { "test_routine", run_test_routine_cases },
     { "find_colony", run_find_colony_cases },
     { "top_unit_in_square", run_top_unit_in_square_cases },
     { "say_where", run_say_where_cases },
@@ -18770,6 +18863,7 @@ const struct oracle_runner window_system_runners[] = {
     { "village_anger", run_village_anger_cases },
     { "set_field", run_set_field_cases },
     { "pick_up_colonist", run_pick_up_colonist_cases },
+    { "pick_up_invalid_colonists", run_pick_up_invalid_colonists_cases },
     { "raise_taxes", run_raise_taxes_cases },
     { "king_adjust_tax", run_king_adjust_tax_cases },
     { "king_welcome", run_king_welcome_cases },
@@ -18787,6 +18881,7 @@ const struct oracle_runner window_system_runners[] = {
     { "coronado_colony", run_coronado_colony_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
+    { "kill_tribe", run_kill_tribe_cases },
     { "ask_port", run_ask_port_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_live", run_tribe_live_cases },

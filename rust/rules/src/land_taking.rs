@@ -5,7 +5,7 @@ use crate::colony::{Colony, WORKPLACES_OFFSET};
 use crate::colony_fields::{colonist_find, set_indian};
 use crate::control_chain::Controls;
 use crate::directions::field_index;
-use crate::game::Game;
+use crate::game::{Game, COLONY_MAP_SIDE};
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::map_planes::{is_city, is_unit, land_region_at, owner_set};
 use crate::nation::{is_played_by_a_person, EUROPEAN_NATION_COUNT};
@@ -143,4 +143,31 @@ fn alarm_at_taken_land(game: &Game, x: i16, y: i16) -> i16 {
         alarm *= 2;
     }
     alarm
+}
+
+/// The original's `pick_up_invalid_colonists`: takes the colonists off every square of the
+/// colony screen's map that has a mark, row by row.
+pub fn pick_up_invalid_colonists(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    for row in 0..COLONY_MAP_SIDE {
+        for column in 0..COLONY_MAP_SIDE {
+            if game.grid_marks[column][row] != 0 {
+                set_field(
+                    game,
+                    host,
+                    controls,
+                    report,
+                    column as i16,
+                    row as i16,
+                    NOBODY,
+                    fonts,
+                );
+            }
+        }
+    }
 }
