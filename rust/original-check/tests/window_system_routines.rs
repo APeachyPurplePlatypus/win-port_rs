@@ -33205,7 +33205,7 @@ const TUTORIAL_DISTANCE_BEFORE: i16 = 0x63;
 const TUTORIAL_OCEAN_BEFORE: i16 = 0x47;
 const TUTORIAL_COLONY_BEFORE: i16 = 0;
 /// Turns about each limit the hints are given by, and before the first.
-const TUTORIAL_TURNS: [i16; 9] = [-1, 0, 0, 1, 15, 16, 19, 20, 40];
+const TUTORIAL_TURNS: [i16; 10] = [-1, 0, 0, 1, 15, 16, 16, 19, 20, 40];
 /// The terrain under each square: open ground, forests, the arctic, water, hills and
 /// mountains. Kinds past the hills have no terrain record and are left out.
 const TUTORIAL_TERRAINS_GIVEN: [u8; 16] = [
@@ -33222,8 +33222,12 @@ const TUTORIAL_OPEN_OCEAN: u8 = 1;
 /// Steps from the unit's square to a colony put beside it.
 const TUTORIAL_STEPS: [i8; 3] = [-1, 0, 1];
 const TUTORIAL_TREATIES: [u8; 5] = [0, 0x20, 0x40, 0xdf, 0xff];
-/// Resources are numbered up to 14; nought takes the resource of a terrain without one.
-const TUTORIAL_RESOURCE_KINDS: u32 = 15;
+/// Each resource, numbered up to 14, nought taking the resource of a terrain without one;
+/// plain food and lumber twice more, which the colony site's hint takes only when it has
+/// found nothing better.
+const TUTORIAL_TERRAIN_RESOURCES: [i16; 19] = [
+    0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 11, 12, 13, 14,
+];
 /// Words the stored texts hold, and the one just past them, which reads as empty.
 const TUTORIAL_WORDS: u32 = 3;
 const TUTORIAL_COLONY_COUNTS: [u8; 4] = [0, 0, 0, 2];
@@ -33231,8 +33235,9 @@ const TUTORIAL_COLONY_COUNTS: [u8; 4] = [0, 0, 0, 2];
 const TUTORIAL_UNIT_KINDS: [u8; 12] = [0, 0, 1, 2, 2, 2, 2, 2, 5, 13, 14, 18];
 /// The terrain under the unit half the time: open ground, forests over open ground and over
 /// other ground, hills, mountains and the arctic.
-/// Forests over open ground and over other ground.
-const TUTORIAL_FORESTS: [u8; 6] = [9, 10, 12, 13, 16, 21];
+/// Forests over open ground and over other ground, and ground neither forest nor open: the
+/// arctic, the ocean, hills and mountains.
+const TUTORIAL_GROUND_AROUND_COLONIES: [u8; 8] = [9, 10, 12, 16, 0x18, 0x19, 0x23, 0xa3];
 const TUTORIAL_UNIT_TERRAINS: [u8; 10] = [2, 3, 5, 9, 10, 12, 13, 0x23, 0xa3, 0x18];
 const TUTORIAL_ORDERS: [u8; 6] = [0, 0, 0, 0, 0, 3];
 /// Specialities: a plain colonist from the docks, an indentured servant, and others.
@@ -33271,6 +33276,7 @@ fn random_tutorial_case(dice: &mut Dice, explored: &mut ExploreCase) -> Tutorial
     }
     for colony in &mut explored.colonies {
         colony[colony::NATION_OFFSET] = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8;
+        colony[colony::NAME_OFFSET..][..TRY_COLONY_NAME.len()].copy_from_slice(TRY_COLONY_NAME);
     }
     if dice.roll(3) == 0 {
         let next_door = |place: u8, dice: &mut Dice| {
@@ -33279,10 +33285,13 @@ fn random_tutorial_case(dice: &mut Dice, explored: &mut ExploreCase) -> Tutorial
         let colony = &mut explored.colonies[0];
         colony[colony::X_OFFSET] = next_door(unit.x(), dice);
         colony[colony::Y_OFFSET] = next_door(unit.y(), dice);
+        if dice.roll(4) != 0 {
+            colony[colony::NATION_OFFSET] = unit.owner_nation();
+        }
         explored.colony_count = explored.colony_count.max(1);
         if dice.roll(2) == 0 {
             let (colony_x, colony_y) = (colony[colony::X_OFFSET], colony[colony::Y_OFFSET]);
-            plant_forests_around(dice, explored, colony_x, colony_y, unit_square);
+            cover_the_ground_around(dice, explored, colony_x, colony_y, unit_square);
         }
     }
     if dice.roll(4) != 0 {
@@ -33302,7 +33311,7 @@ fn random_tutorial_case(dice: &mut Dice, explored: &mut ExploreCase) -> Tutorial
         region_sizes: std::array::from_fn(|_| dice.pick(&TUTORIAL_REGION_SIZES)),
         food: std::array::from_fn(|_| dice.pick(&TUTORIAL_FOOD)),
         treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&TUTORIAL_TREATIES))),
-        terrain_resources: std::array::from_fn(|_| dice.roll(TUTORIAL_RESOURCE_KINDS) as i16),
+        terrain_resources: std::array::from_fn(|_| dice.pick(&TUTORIAL_TERRAIN_RESOURCES)),
         goods_words,
         nation_words,
         unit_kind_words,
@@ -33310,9 +33319,9 @@ fn random_tutorial_case(dice: &mut Dice, explored: &mut ExploreCase) -> Tutorial
     }
 }
 
-/// Covers the squares around a colony with forests, so that one may be worth clearing,
-/// leaving the unit's own square as it is.
-fn plant_forests_around(
+/// Covers the squares around a colony with forests and with ground that is not open, so that
+/// a forest may be worth clearing, leaving the unit's own square as it is.
+fn cover_the_ground_around(
     dice: &mut Dice,
     explored: &mut ExploreCase,
     colony_x: u8,
@@ -33325,7 +33334,7 @@ fn plant_forests_around(
         let y = i16::from(colony_y) + i16::from(row_step);
         let square = (y * side + x) as usize;
         if (0..side).contains(&x) && (0..side).contains(&y) && square != unit_square {
-            explored.planes[0][square] = dice.pick(&TUTORIAL_FORESTS);
+            explored.planes[0][square] = dice.pick(&TUTORIAL_GROUND_AROUND_COLONIES);
         }
     }
 }
