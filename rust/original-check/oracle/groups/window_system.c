@@ -15150,6 +15150,8 @@ extern Font *g_popup_font_small;
     "KILLWAGONS\0%STRING0 burn the wagons\n\0" \
     "MADATWAGONS\0%STRING0 turn the wagons back\n\0" \
     "GRUDGEWAGONS\0%STRING0 trade, grudgingly\n\0" \
+    "GREATLEADER2\0First of the leaders\nSecond\n\nFourth and last\n\0" \
+    "TRADEWITH\0%NUMBER1 %STRING1 for %NUMBER0 %STRING0 or %NUMBER2 gold\n\nSwap\nSell\nLeave\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18280,6 +18282,85 @@ static int unit_killed(void *name, int chosen, void *typed, int kind)
 
 static void run_special_kill_cases(void) { run_popup_ask_cases(unit_killed); }
 
+/* foreign_cargo
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * The trading unit is unit FOREIGN_UNIT and the colony, made current, colony FOREIGN_COLONY,
+ * the only one. Goods are named as for choose_cargo.
+ * case:   every byte of the unit, of the colony and of the four powers' records; each
+ *         power's control byte; the game flags (16-bit), the difficulty (one byte) and the
+ *         intervening power (16-bit); each power's worth of each kind of goods (16 bytes
+ *         each); the search pool's text naming nothing (16-bit); the generator's state.
+ * answer: before popup_ask's answer, what the routine gives (16-bit), every byte of the
+ *         unit, of the colony and of the four powers' records, the third number of the
+ *         message (32-bit, FOREIGN_PRICE_BEFORE before the routine runs), the nation the
+ *         popup is framed for and the amount noted last (16-bit each), and the generator's
+ *         state. */
+extern int foreign_cargo(int u);
+extern void set_colony(int colony);
+
+#define FOREIGN_UNIT 0
+#define FOREIGN_COLONY 0
+#define FOREIGN_POWERS 4
+#define FOREIGN_PRICE_NUMBER 2
+#define FOREIGN_PRICE_BEFORE 0x7a7a
+
+struct foreign_case {
+    unsigned char unit[sizeof(Unit)];
+    unsigned char colony[sizeof(Colony)];
+    unsigned char nations[FOREIGN_POWERS][sizeof(Nation)];
+    signed char controls[FOREIGN_POWERS];
+    i16 game_flags;
+    unsigned char difficulty;
+    i16 intervention_nation;
+    unsigned char goods_values[FOREIGN_POWERS][CARGO_GOODS];
+    i16 nothing_word;
+    u32 generator_state;
+} __attribute__((packed));
+
+static int cargo_traded_abroad(void *name, int chosen, void *typed, int kind)
+{
+    struct foreign_case trade;
+    int index;
+    int given;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&trade, sizeof trade))
+        exit(1);
+    serve_the_search_pool();
+    for (index = 0; index < CARGO_GOODS; index++)
+        g_goods_name_word[index] = (i16)(index % CARGO_NAME_TEXTS);
+    g_misc_words[MISC_NOTHING] = trade.nothing_word;
+    __builtin_memcpy(&g_units[FOREIGN_UNIT], trade.unit, sizeof(Unit));
+    g_game.colony_count = FOREIGN_COLONY + 1;
+    __builtin_memcpy(&g_colonies[FOREIGN_COLONY], trade.colony, sizeof(Colony));
+    set_colony(FOREIGN_COLONY);
+    __builtin_memcpy(g_nations, trade.nations, sizeof trade.nations);
+    for (index = 0; index < FOREIGN_POWERS; index++)
+        g_nation_text[index].control = trade.controls[index];
+    g_game.game_flags = trade.game_flags;
+    g_game.difficulty = trade.difficulty;
+    g_game.intervention_nation = trade.intervention_nation;
+    __builtin_memcpy(g_goods_value, trade.goods_values, sizeof trade.goods_values);
+    g_cargo_amount = CAPTURE_NOT_NOTED;
+    g_text_args[FOREIGN_PRICE_NUMBER] = FOREIGN_PRICE_BEFORE;
+    generator_state = trade.generator_state;
+    given = foreign_cargo(FOREIGN_UNIT);
+    write_i16((i16)given);
+    write_exactly(&g_units[FOREIGN_UNIT], sizeof(Unit));
+    write_exactly(&g_colonies[FOREIGN_COLONY], sizeof(Colony));
+    write_exactly(g_nations, FOREIGN_POWERS * sizeof g_nations[0]);
+    write_exactly(&g_text_args[FOREIGN_PRICE_NUMBER], 4);
+    write_i16((i16)g_popup_nation);
+    write_i16((i16)g_cargo_amount);
+    write_generator_state();
+    return 0;
+}
+
+static void run_foreign_cargo_cases(void) { run_popup_ask_cases(cargo_traded_abroad); }
+
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
  * the unit given as the case's letters and the power, one of the four or none, as its flags.
@@ -19956,6 +20037,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_overboard", run_orders_overboard_cases },
     { "capture_cargo", run_capture_cargo_cases },
     { "special_kill", run_special_kill_cases },
+    { "foreign_cargo", run_foreign_cargo_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },

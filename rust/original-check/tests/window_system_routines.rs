@@ -101,6 +101,7 @@ use colonization_rules::fancy_text::{
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::files::DiskFile;
+use colonization_rules::foreign_trade::foreign_cargo;
 use colonization_rules::fortify_orders::orders_fortify;
 use colonization_rules::game::{
     Game, DIFFICULTY_LEVEL_COUNT, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT,
@@ -960,7 +961,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 147] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 149] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1158,6 +1159,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 147] = [
     (b"KILLWAGONS", b"%STRING0 burn the wagons\n\0"),
     (b"MADATWAGONS", b"%STRING0 turn the wagons back\n\0"),
     (b"GRUDGEWAGONS", b"%STRING0 trade, grudgingly\n\0"),
+    (b"GREATLEADER2", b"First of the leaders\nSecond\n\nFourth and last\n\0"),
+    (
+        b"TRADEWITH",
+        b"%NUMBER1 %STRING1 for %NUMBER0 %STRING0 or %NUMBER2 gold\n\nSwap\nSell\nLeave\n\0",
+    ),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29200,6 +29206,7 @@ struct AskCase {
     overboard: Option<OverboardCase>,
     capture: Option<CaptureCase>,
     kill: Option<KillCase>,
+    foreign: Option<ForeignCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -31756,6 +31763,152 @@ thread_local! {
     static KILL_GIVEN: Cell<i16> = const { Cell::new(0) };
 }
 
+/// A unit trading at another power's colony: every byte of the unit, of the colony and of
+/// the four powers' records, each power's control byte, the game's flags, difficulty and
+/// intervening power, the goods' worth to each power, the search pool's text naming
+/// nothing and the generator's state.
+#[derive(Clone)]
+struct ForeignCase {
+    unit: [u8; UNIT_BYTES],
+    colony: [u8; COLONY_BYTES],
+    nations: [[u8; nation::NATION_RECORD_BYTES]; 4],
+    controls: [i8; 4],
+    game_flags: i16,
+    difficulty: u8,
+    intervention_nation: i16,
+    goods_values: [[u8; 16]; 4],
+    nothing_word: i16,
+    generator_state: u32,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const FOREIGN_UNIT: usize = 0;
+const FOREIGN_COLONY: i16 = 0;
+const FOREIGN_PRICE_NUMBER: usize = 2;
+const FOREIGN_PRICE_BEFORE: i32 = 0x7a7a;
+/// The trading unit's owner: each power, and tribes, who do not trade.
+const FOREIGN_OWNERS: [u8; 6] = [0, 1, 2, 3, 4, 9];
+const FOREIGN_SLOT_COUNTS: [u8; 6] = [0, 1, 1, 2, 3, 6];
+/// What the colony holds of a kind of goods: none, some, a little past an offer's hundred,
+/// a lot, and a little below none.
+const FOREIGN_STOCKS: [i16; 7] = [0, 0, 30, 101, 250, 0x2000, -7];
+/// The owner's tax, a byte, here kept within what makes the tax on a hold fit 16 bits.
+const FOREIGN_TAXES: [i8; 5] = [0, 10, 50, 65, -5];
+const FOREIGN_GAME_FLAGS: [i16; 4] = [0, 1, -1, -2];
+/// Most traders are a person's, at peace with the colony's power and with Jan de Witt.
+const FOREIGN_AT_PEACE: u8 = 0x40;
+const FOREIGN_JAN_DE_WITT_BIT: u8 = 1 << 4;
+const FOREIGN_INTERVENERS: [i16; 6] = [0, 1, 2, 3, 5, -1];
+/// Goods are worth at most this to a power, so that the tax and the random cut on a hold
+/// of a hundred fit 16 bits, where the oracle's 32-bit arithmetic agrees with the
+/// original's. Larger values, which wrap in the original (B112), are left out.
+const FOREIGN_GOODS_WORTH: u32 = 6;
+/// The answers: dismissed, the first and second items (a slot, or a swap and a sale), the
+/// nothing item's answer, and cancelled. Answers past the slots are left out: the person is
+/// offered only the slots there are.
+const FOREIGN_ANSWERS: [i16; 5] = [0, 1, 2, 0x64, -1];
+
+thread_local! {
+    static FOREIGN_GIVEN: Cell<i16> = const { Cell::new(0) };
+}
+
+fn random_foreign_case(dice: &mut Dice) -> ForeignCase {
+    let mut unit = Unit(std::array::from_fn(|_| dice.roll(0x100) as u8));
+    unit.0[OWNER_AND_FLAGS_OFFSET] = dice.pick(&FOREIGN_OWNERS) | (dice.roll(0x10) as u8) << 4;
+    unit.set_cargo_count(dice.pick(&FOREIGN_SLOT_COUNTS));
+    for amount in &mut unit.0[colonization_rules::unit::HOLD_OFFSET..][..6] {
+        *amount = dice.roll(101) as u8;
+    }
+    let mut colony: [u8; COLONY_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    colony[colony::NATION_OFFSET] = dice.roll(4) as u8;
+    for stock in colony[STOCK_OFFSET..][..32].chunks_mut(2) {
+        stock.copy_from_slice(&dice.pick(&FOREIGN_STOCKS).to_le_bytes());
+    }
+    let mut nations: [[u8; nation::NATION_RECORD_BYTES]; 4] = std::array::from_fn(|_| {
+        let mut record: [u8; nation::NATION_RECORD_BYTES] =
+            std::array::from_fn(|_| dice.roll(0x100) as u8);
+        record[nation::TAX_OFFSET] = dice.pick(&FOREIGN_TAXES) as u8;
+        record
+    });
+    let mut controls = std::array::from_fn(|_| dice.pick(&PROMOTION_CONTROLS));
+    let trader = usize::from(unit.owner_nation());
+    if let Some(record) = nations.get_mut(trader) {
+        let owner = usize::from(colony[colony::NATION_OFFSET]);
+        if dice.roll(4) != 0 {
+            controls[trader] = NationControl::HUMAN.0;
+            record[nation::TREATIES_OFFSET + owner] |= FOREIGN_AT_PEACE;
+            record[nation::FATHER_BITS_OFFSET] |= FOREIGN_JAN_DE_WITT_BIT;
+        }
+    }
+    ForeignCase {
+        unit: unit.0,
+        colony,
+        nations,
+        controls,
+        game_flags: dice.pick(&FOREIGN_GAME_FLAGS),
+        difficulty: dice.roll(5) as u8,
+        intervention_nation: dice.pick(&FOREIGN_INTERVENERS),
+        goods_values: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.roll(FOREIGN_GOODS_WORTH) as u8)
+        }),
+        nothing_word: dice.roll(CARGO_NAME_TEXTS as u32) as i16,
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+impl ForeignCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.unit.to_vec();
+        bytes.extend(self.colony);
+        bytes.extend(self.nations.concat());
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.game_flags.to_le_bytes());
+        bytes.push(self.difficulty);
+        bytes.extend(self.intervention_nation.to_le_bytes());
+        bytes.extend(self.goods_values.concat());
+        bytes.extend(self.nothing_word.to_le_bytes());
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+        game.misc_words[MISC_NOTHING_WORD] = self.nothing_word;
+        game.units.records[FOREIGN_UNIT].0 = self.unit;
+        game.header.set_colony_count(FOREIGN_COLONY + 1);
+        game.colonies[FOREIGN_COLONY as usize].0 = self.colony;
+        set_colony(game, FOREIGN_COLONY);
+        for (record, bytes) in game.nations.iter_mut().zip(&self.nations) {
+            record.0 = *bytes;
+        }
+        for (record, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            record.set_control(NationControl(control));
+        }
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_difficulty(self.difficulty);
+        game.header
+            .set_intervention_nation(self.intervention_nation);
+        game.goods_values = self.goods_values;
+        game.found_cargo_amount = CAPTURE_NOT_NOTED;
+        game.message_arguments.numbers[FOREIGN_PRICE_NUMBER] = FOREIGN_PRICE_BEFORE;
+        game.random.state = self.generator_state;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = FOREIGN_GIVEN.with(Cell::get).to_le_bytes().to_vec();
+        bytes.extend(game.units.records[FOREIGN_UNIT].0);
+        bytes.extend(game.colonies[FOREIGN_COLONY as usize].0);
+        for record in &game.nations[..4] {
+            bytes.extend(record.0);
+        }
+        bytes.extend(game.message_arguments.numbers[FOREIGN_PRICE_NUMBER].to_le_bytes());
+        bytes.extend(numbers_bytes(&[game.popup_nation, game.found_cargo_amount]));
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
 fn random_kill_units(
     dice: &mut Dice,
     kinds: &[[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]],
@@ -33637,6 +33790,9 @@ impl AskCase {
         if let Some(kill) = &self.kill {
             bytes.extend(kill.oracle_input());
         }
+        if let Some(foreign) = &self.foreign {
+            bytes.extend(foreign.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -33792,6 +33948,9 @@ impl AskCase {
         if let Some(kill) = &self.kill {
             kill.set_up(&mut game);
         }
+        if let Some(foreign) = &self.foreign {
+            foreign.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -33942,6 +34101,9 @@ impl AskCase {
         }
         if self.kill.is_some() {
             bytes.extend(KillCase::written(&game, &system, tracks_played));
+        }
+        if self.foreign.is_some() {
+            bytes.extend(ForeignCase::written(&game));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -34154,6 +34316,8 @@ enum Asking {
     Capturing,
     /// A fight's loser meets its fate, as the case lays out.
     Killing,
+    /// A unit trades its cargo at another power's colony, as the case lays out.
+    TradingAbroad,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -34317,6 +34481,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::OrderingToPort
         | Asking::Overboarding
         | Asking::Killing
+        | Asking::TradingAbroad
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -34379,6 +34544,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Overboarding
                 | Asking::Capturing
                 | Asking::Killing
+                | Asking::TradingAbroad
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -34559,6 +34725,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Killing => Some(random_kill_case(dice)),
         _ => None,
     };
+    let foreign = match asking {
+        Asking::TradingAbroad => Some(random_foreign_case(dice)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -34651,6 +34821,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Capturing => &CAPTURE_ANSWERS,
         Asking::Killing => &KILL_ANSWERS,
+        Asking::TradingAbroad => &FOREIGN_ANSWERS,
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
@@ -34712,6 +34883,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         overboard,
         capture,
         kill,
+        foreign,
         offboard_kinds,
         purge,
         promotion,
@@ -37058,6 +37230,69 @@ fn a_ship_beaten_with_no_winner_reads_the_last_colonys_cloth_as_the_winners_kind
             "cloth {cloth:?}"
         );
     }
+}
+
+#[test]
+fn foreign_cargo_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "foreign_cargo",
+        |game, system, controls, report, _, _, fonts| {
+            let given = foreign_cargo(game, system, controls, report, FOREIGN_UNIT as i16, fonts);
+            FOREIGN_GIVEN.with(|foreign| foreign.set(given));
+            0
+        },
+        Asking::TradingAbroad,
+        8000,
+        0x5c71,
+    );
+}
+
+/// B112: the colony's power's tax on a hold is worked out in 16 bits. A hundred furs worth
+/// 20 apiece, taxed at 65 percent, make a tax of 130000, which wraps to -1072, so -10 is
+/// taken off and the price is 2010 before the intervening power's fixed cut of 5 percent.
+#[test]
+fn the_tax_on_a_hold_sold_abroad_wraps_at_16_bits() {
+    const TRADER: u8 = 0;
+    const OWNER: u8 = 1;
+    const FURS: i16 = 4;
+    const SUGAR: usize = 1;
+    const INDEPENDENCE: i16 = 1;
+    const WRAPPED_PRICE: i32 = 1910;
+
+    let case = random_ask_case(&mut Dice(0x5c72), Asking::TradingAbroad);
+    let mut game = case.game();
+    let mut system = case.system();
+    let unit = &mut game.units.records[FOREIGN_UNIT];
+    unit.set_owner_nation(TRADER);
+    unit.set_cargo_count(1);
+    colonization_rules::cargo::set_cargo(&mut game.units, FOREIGN_UNIT as i16, 0, FURS);
+    colonization_rules::cargo::set_cargo_amount(&mut game.units, FOREIGN_UNIT as i16, 0, 100);
+    let colony = &mut game.colonies[FOREIGN_COLONY as usize].0;
+    colony[colony::NATION_OFFSET] = OWNER;
+    colony[STOCK_OFFSET..][..32].fill(0);
+    colony[STOCK_OFFSET + 2 * SUGAR] = 50;
+    let trader = &mut game.nations[usize::from(TRADER)].0;
+    trader[nation::TREATIES_OFFSET + usize::from(OWNER)] = FOREIGN_AT_PEACE;
+    trader[nation::FATHER_BITS_OFFSET] = FOREIGN_JAN_DE_WITT_BIT;
+    game.nations[usize::from(OWNER)].0[nation::TAX_OFFSET] = 65;
+    game.nation_texts[usize::from(TRADER)].set_control(NationControl::HUMAN);
+    game.header.set_game_flags(INDEPENDENCE);
+    game.header.set_intervention_nation(i16::from(OWNER));
+    game.header.set_difficulty(0);
+    game.goods_values[usize::from(OWNER)] = [1; 16];
+    game.goods_values[usize::from(OWNER)][FURS as usize] = 20;
+    foreign_cargo(
+        &mut game,
+        &mut system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        FOREIGN_UNIT as i16,
+        case.fonts,
+    );
+    assert_eq!(
+        game.message_arguments.numbers[FOREIGN_PRICE_NUMBER],
+        WRAPPED_PRICE
+    );
 }
 
 #[test]
