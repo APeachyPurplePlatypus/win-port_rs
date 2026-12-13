@@ -288,7 +288,7 @@ use colonization_rules::record::write_i16;
 use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::report_closing::*;
-use colonization_rules::route::set_dest;
+use colonization_rules::route::{self, set_dest};
 use colonization_rules::route_deleting::route_delete;
 use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
@@ -325,6 +325,7 @@ use colonization_rules::stack_placing::{
     make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
 };
 use colonization_rules::stop_picking::dest_get;
+use colonization_rules::stop_setting::route_name;
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
     SUPER_WIN_LEFT_MOUSE_DOWN, SUPER_WIN_RIGHT_MOUSE_DOWN,
@@ -29228,6 +29229,7 @@ struct AskCase {
     siege: Option<SiegeCase>,
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
+    stop_naming: Option<StopNaming>,
     overboard: Option<OverboardCase>,
     capture: Option<CaptureCase>,
     kill: Option<KillCase>,
@@ -32836,6 +32838,87 @@ impl LandingCase {
     }
 }
 
+/// A stop of the current trade route set, laid over the ports' case: the route made
+/// current, every route's record, the stop current, the unit the route editor shows, and
+/// the carriers a stop's removal renumbers, as the route deletion's case gives them.
+#[derive(Clone)]
+struct StopNaming {
+    route: i16,
+    routes: [[u8; route::ROUTE_RECORD_BYTES]; route::ROUTE_TABLE_CAPACITY],
+    stop: i16,
+    unit: i16,
+    carriers: RouteDeletion,
+}
+
+/// Routes made current: every one but the last, whose fifth stop would lie past the table.
+const NAMING_ROUTES: u32 = route::ROUTE_TABLE_CAPACITY as u32 - 1;
+/// Stops counted: none to the four a route holds. Left out: counts past four, which the
+/// route editor does not make.
+const NAMING_STOP_COUNTS: [u8; 5] = [0, 1, 2, 3, 4];
+/// Colonies of stops: listed ones, one past the list, Europe and the extra item.
+const NAMING_STOP_COLONIES: [i16; 6] = [0, 1, 2, 7, 0x3e7, 0x3e8];
+/// Stops current: each a route holds and one past. Left out: stops below nought, whose
+/// entries lie before the route's record.
+const NAMING_STOPS: [i16; 6] = [0, 1, 2, 3, 4, 5];
+/// The unit shown: none, as for a route of its own, and the ports' unit.
+const NAMING_UNITS: [i16; 2] = [-1, 0];
+
+fn random_stop_naming(dice: &mut Dice) -> StopNaming {
+    let routes = std::array::from_fn(|_| {
+        let mut record: [u8; route::ROUTE_RECORD_BYTES] =
+            std::array::from_fn(|_| dice.roll(0x100) as u8);
+        record[route::STOP_COUNT_OFFSET as usize] = dice.pick(&NAMING_STOP_COUNTS);
+        for stop in 0..ROUTE_STOPS {
+            let colony = dice.pick(&NAMING_STOP_COLONIES);
+            record[route::STOPS_OFFSET + stop * route::STOP_BYTES..][..2]
+                .copy_from_slice(&colony.to_le_bytes());
+        }
+        record
+    });
+    StopNaming {
+        route: dice.roll(NAMING_ROUTES) as i16,
+        routes,
+        stop: dice.pick(&NAMING_STOPS),
+        unit: dice.pick(&NAMING_UNITS),
+        carriers: random_route_deletion(dice),
+    }
+}
+
+impl StopNaming {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.to_le_bytes().to_vec();
+        bytes.extend(self.routes.concat());
+        bytes.extend(numbers_bytes(&[self.stop, self.unit]));
+        bytes.extend(self.carriers.oracle_input());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, bytes) in game.routes.iter_mut().zip(&self.routes) {
+            record.0 = *bytes;
+        }
+        set_dest(game, self.route);
+        game.current.route_stop = self.stop;
+        game.route_unit = self.unit;
+        self.carriers.set_up(game);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.routes {
+            bytes.extend(record.0);
+        }
+        for record in &game.units.records[..DELETION_UNITS] {
+            bytes.extend([record.0[ROUTE_OFFSET], record.0[ORDERS_OFFSET]]);
+        }
+        bytes.extend(numbers_bytes(&[
+            game.current.route_stop,
+            game.current.route_stop_position as i16,
+        ]));
+        bytes
+    }
+}
+
 thread_local! {
     static DOCKS_CALLING: Cell<i16> = const { Cell::new(0) };
 }
@@ -34867,6 +34950,9 @@ impl AskCase {
         if let Some(order) = &self.port_order {
             bytes.extend(order.oracle_input());
         }
+        if let Some(naming) = &self.stop_naming {
+            bytes.extend(naming.oracle_input());
+        }
         if let Some(overboard) = &self.overboard {
             bytes.extend(overboard.oracle_input());
         }
@@ -35048,6 +35134,9 @@ impl AskCase {
         }
         if let Some(order) = &self.port_order {
             order.set_up(&mut game);
+        }
+        if let Some(naming) = &self.stop_naming {
+            naming.set_up(&mut game);
         }
         if let Some(overboard) = &self.overboard {
             overboard.set_up(&mut game);
@@ -35275,6 +35364,9 @@ impl AskCase {
         if self.ports.is_some() {
             bytes.extend(PortAsking::written(&game));
         }
+        if self.stop_naming.is_some() {
+            bytes.extend(StopNaming::written(&game));
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.written(&game, self.letter_limit));
         }
@@ -35488,6 +35580,8 @@ enum Asking {
     Raiding,
     /// A unit is made on a power's docks, as the created unit's case and the docks' lay out.
     MakingOnTheDocks,
+    /// A stop of a trade route is set, as the ports' case and the stop's lay out.
+    NamingStop,
     /// A power names its land, as the landing's case lays out.
     Landing,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
@@ -35665,6 +35759,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::Raiding
         | Asking::MakingOnTheDocks
+        | Asking::NamingStop
         | Asking::Landing
         | Asking::Purchasing
         | Asking::MakingPeace
@@ -35737,6 +35832,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::SettingJob
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
+                | Asking::NamingStop
                 | Asking::Landing
                 | Asking::Purchasing
                 | Asking::MakingPeace
@@ -35965,6 +36061,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         }
         _ => None,
     };
+    let stop_naming = match asking {
+        Asking::NamingStop => Some(random_stop_naming(dice)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -36028,7 +36128,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => (None, letter_limit),
     };
     let ports = match asking {
-        Asking::PickingPort | Asking::OrderingToPort => Some(random_port_asking(dice)),
+        Asking::PickingPort | Asking::OrderingToPort | Asking::NamingStop => {
+            Some(random_port_asking(dice))
+        }
         _ => None,
     };
     let threat = match asking {
@@ -36052,7 +36154,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let answers: &[i16] = match asking {
-        Asking::PickingPort => &PORT_ANSWERS,
+        Asking::PickingPort | Asking::NamingStop => &PORT_ANSWERS,
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Capturing => &CAPTURE_ANSWERS,
@@ -36119,6 +36221,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         routes,
         route_deletion,
         port_order,
+        stop_naming,
         overboard,
         capture,
         kill,
@@ -38840,6 +38943,20 @@ fn land_ho_matches_the_original() {
         Asking::Landing,
         4000,
         0x5c7f,
+    );
+}
+
+#[test]
+fn route_name_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "route_name",
+        |game, system, controls, report, _, _, fonts| {
+            route_name(game, system, controls, report, fonts);
+            0
+        },
+        Asking::NamingStop,
+        4000,
+        0x5c80,
     );
 }
 

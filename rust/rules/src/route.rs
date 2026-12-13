@@ -282,7 +282,7 @@ pub fn kill_dest(game: &mut Game, stop: i16) {
     close_gap_in_stops(game, stop);
 }
 
-fn stop_count_position(game: &Game) -> i32 {
+pub(crate) fn stop_count_position(game: &Game) -> i32 {
     i32::from(
         game.current
             .route_record_position

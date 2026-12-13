@@ -255,6 +255,7 @@ pub mod stack_icons;
 pub mod stack_order;
 pub mod stack_placing;
 pub mod stop_picking;
+pub mod stop_setting;
 pub mod strategy;
 pub mod string_lists;
 pub mod super_window;
