@@ -685,6 +685,10 @@ route_name
 route_order
 set_route
 colony_field_status
+colony_field_table
+colony_indian_table
+get_indian
+tribe_radius
 europe_new_taxes
 europe_new_wars
 treaty_on

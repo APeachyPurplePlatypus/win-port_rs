@@ -6,7 +6,7 @@ use crate::colony_facts::colony_map_status;
 use crate::colony_fields::on_colony_map;
 use crate::control_chain::Controls;
 use crate::directions::field_index;
-use crate::game::Game;
+use crate::game::{Game, COLONY_MAP_SIDE};
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::map::on_map;
 use crate::map_planes::{is_unit, lost_city_at, site_get, terrain_is_ocean};
@@ -195,4 +195,32 @@ fn other_colonies_marks(
         }
     }
     marks
+}
+
+/// The original's `colony_field_table`: notes the marks of every square of the current
+/// colony's map, by column and row, a row at a time, unless they are noted already.
+pub fn colony_field_table(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    if !game.current.are_grid_marks_done {
+        for row in 0..COLONY_MAP_SIDE {
+            for column in 0..COLONY_MAP_SIDE {
+                let marks = colony_field_status(
+                    game,
+                    host,
+                    controls,
+                    report,
+                    column as i16,
+                    row as i16,
+                    fonts,
+                );
+                game.grid_marks[column][row] = marks as i8;
+            }
+        }
+    }
+    game.current.are_grid_marks_done = true;
 }
