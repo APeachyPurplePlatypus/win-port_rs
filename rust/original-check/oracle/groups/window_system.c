@@ -15136,6 +15136,9 @@ extern Font *g_popup_font_small;
     "KINGNOTHING\0The tax stands\n\0" \
     "KINGWELCOME0\0At %STRING0, hail %STRING1\n\0" \
     "TEST\0%NUMBER0 units\n%NUMBER1 colonies\n\0" \
+    "TRADEDELETE\0Delete which?\n\0" \
+    "SUREDELETE\0Delete %STRING0?\n\nNo\nYes\n\0" \
+    "EUROPENOTLEAVE\0No sailing home\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16880,13 +16883,12 @@ struct route_case {
     unsigned char by_sea[PICKED_ROUTES];
 } __attribute__((packed));
 
-static int route_picked(void *name, int route, void *typed, int kind)
+/* Reads the routes' case and sets the routes up as it gives them. */
+static void read_and_set_up_the_routes(void)
 {
     struct route_case routes;
     int index;
-    int picked;
 
-    (void)typed;
     if (!read_exactly(&routes, sizeof routes))
         exit(1);
     serve_the_search_pool();
@@ -16900,11 +16902,81 @@ static int route_picked(void *name, int route, void *typed, int kind)
         g_route_label[index] = index % 2;
     g_cur_route = 0;
     g_cur_route_rec = &g_routes[0];
+}
+
+static int route_picked(void *name, int route, void *typed, int kind)
+{
+    int picked;
+
+    (void)typed;
+    read_and_set_up_the_routes();
     picked = route_get(kind, route, name);
     write_i16(g_cur_route);
     write_i16((i16)((char *)g_cur_route_rec - (char *)g_routes));
     return picked;
 }
+
+/* route_delete
+ * Run as route_get's runner runs it, the case's text, letters and flags unused. The routes'
+ * case goes on with the carriers':
+ * case:   how many units the game counts (16-bit); for each of DELETION_UNITS units its
+ *         type, its byte of route and stop and its orders; the holds of each of
+ *         DELETION_UNIT_TYPES unit types (one byte each).
+ * answer: before popup_ask's answer, how many routes the game counts (16-bit); every byte
+ *         of the PICKED_ROUTES routes; each unit's byte of route and stop and its orders
+ *         (one byte each); the current route and where its record starts within the table
+ *         of routes (16-bit each). */
+#define DELETION_UNITS 4
+#define DELETION_UNIT_TYPES 4
+
+extern void route_delete(void);
+
+struct deleted_route_unit {
+    unsigned char type;
+    unsigned char route;
+    unsigned char orders;
+} __attribute__((packed));
+
+struct route_deletion_case {
+    i16 unit_count;
+    struct deleted_route_unit units[DELETION_UNITS];
+    unsigned char holds[DELETION_UNIT_TYPES];
+} __attribute__((packed));
+
+static int route_deleted(void *name, int chosen, void *typed, int kind)
+{
+    struct route_deletion_case deletion;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    read_and_set_up_the_routes();
+    if (!read_exactly(&deletion, sizeof deletion))
+        exit(1);
+    g_game.unit_count = deletion.unit_count;
+    __builtin_memset(g_units, 0, DELETION_UNITS * sizeof g_units[0]);
+    for (index = 0; index < DELETION_UNITS; index++) {
+        g_units[index].type = deletion.units[index].type;
+        g_units[index].spec = (char)deletion.units[index].route;
+        g_units[index].orders = deletion.units[index].orders;
+    }
+    for (index = 0; index < DELETION_UNIT_TYPES; index++)
+        g_unit_types[index].holds = deletion.holds[index];
+    route_delete();
+    write_i16(g_game.trade_route_count);
+    write_exactly(g_routes, PICKED_ROUTES * sizeof g_routes[0]);
+    for (index = 0; index < DELETION_UNITS; index++) {
+        write_exactly(&g_units[index].spec, 1);
+        write_exactly(&g_units[index].orders, 1);
+    }
+    write_i16(g_cur_route);
+    write_i16((i16)((char *)g_cur_route_rec - (char *)g_routes));
+    return 0;
+}
+
+static void run_route_delete_cases(void) { run_popup_ask_cases(route_deleted); }
 
 static void run_route_get_cases(void) { run_popup_ask_cases(route_picked); }
 
@@ -17395,6 +17467,50 @@ static int port_asked(void *name, int unit, void *typed, int kind)
 }
 
 static void run_ask_port_cases(void) { run_popup_ask_cases(port_asked); }
+
+/* orders_port
+ * Run as ask_port's runner runs it, the selected unit PORT_UNIT and the case's letters and
+ * flags unused. The ports' case goes on with the order's own:
+ * case:   the game's flags (16-bit); each power's ships on their way (one byte each); the
+ *         control byte of the unit's power, nought; the unit's orders (one byte each).
+ * answer: before popup_ask's answer, every byte of PORT_UNIT and each power's ships on
+ *         their way, then what ask_port's runner writes. */
+extern void orders_port(void);
+
+struct port_order_case {
+    i16 game_flags;
+    unsigned char in_transit[4];
+    signed char control;
+    unsigned char orders;
+} __attribute__((packed));
+
+static int port_ordered(void *name, int chosen, void *typed, int kind)
+{
+    struct port_asking_case ports;
+    struct port_order_case order;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&ports, sizeof ports) || !read_exactly(&order, sizeof order))
+        exit(1);
+    set_up_the_ports(&ports);
+    g_game.game_flags = order.game_flags;
+    __builtin_memcpy(g_nation_ships_in_transit, order.in_transit, 4);
+    g_nation_text[0].control = order.control;
+    g_units[PORT_UNIT].orders = order.orders;
+    g_game.selected_unit = PORT_UNIT;
+    orders_port();
+    write_exactly(&g_units[PORT_UNIT], sizeof g_units[0]);
+    write_exactly(g_nation_ships_in_transit, 4);
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    return 0;
+}
+
+static void run_orders_port_cases(void) { run_popup_ask_cases(port_ordered); }
 
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
@@ -18925,6 +19041,7 @@ const struct oracle_runner window_system_runners[] = {
     { "intervention", run_intervention_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
+    { "route_delete", run_route_delete_cases },
     { "choose_cargo", run_choose_cargo_cases },
     { "dest_get", run_dest_get_cases },
     { "game_colony_options", run_game_colony_options_cases },
@@ -18938,6 +19055,7 @@ const struct oracle_runner window_system_runners[] = {
     { "delete_village", run_delete_village_cases },
     { "kill_tribe", run_kill_tribe_cases },
     { "ask_port", run_ask_port_cases },
+    { "orders_port", run_orders_port_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_live", run_tribe_live_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },

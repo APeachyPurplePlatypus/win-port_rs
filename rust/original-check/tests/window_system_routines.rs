@@ -260,6 +260,7 @@ use colonization_rules::popup_window::{
     popup_make_window, KEY_CLICK, POPUP_WINDOW_OBJECT, PORT_UPDATE, WINDOW_MADE,
 };
 use colonization_rules::port_asking::ask_port;
+use colonization_rules::port_orders::orders_port;
 use colonization_rules::port_setup::*;
 use colonization_rules::poured_text::{popup_string_pour_calculate, popup_string_pour_draw};
 use colonization_rules::prefs_file::{
@@ -273,6 +274,7 @@ use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::set_dest;
+use colonization_rules::route_deleting::route_delete;
 use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
@@ -347,7 +349,7 @@ use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::tribe_ending::kill_tribe;
 use colonization_rules::unit::{
     Orders, Specialty, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
-    OWNER_AND_FLAGS_OFFSET, SPECIALTY_OFFSET,
+    OWNER_AND_FLAGS_OFFSET, ROUTE_OFFSET, SPECIALTY_OFFSET,
 };
 use colonization_rules::unit_chain::{next_unit, top_unit};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
@@ -949,7 +951,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 133] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 136] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1133,6 +1135,9 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 133] = [
     (b"KINGNOTHING", b"The tax stands\n\0"),
     (b"KINGWELCOME0", b"At %STRING0, hail %STRING1\n\0"),
     (b"TEST", b"%NUMBER0 units\n%NUMBER1 colonies\n\0"),
+    (b"TRADEDELETE", b"Delete which?\n\0"),
+    (b"SUREDELETE", b"Delete %STRING0?\n\nNo\nYes\n\0"),
+    (b"EUROPENOTLEAVE", b"No sailing home\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29162,9 +29167,11 @@ struct AskCase {
     mission: Option<MissionCase>,
     edict: Option<EdictCase>,
     routes: Option<RoutesListed>,
+    route_deletion: Option<RouteDeletion>,
     defence: Option<DefenceCase>,
     removal: Option<VillageRemoval>,
     ports: Option<PortAsking>,
+    port_order: Option<PortOrder>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     threat: Option<MenaceCase>,
@@ -31016,6 +31023,79 @@ fn random_routes_listed(dice: &mut Dice) -> RoutesListed {
     }
 }
 
+/// The carriers a route's deletion renumbers: how many units the game counts, each unit's
+/// type, byte of route and stop and orders, and the holds of each type.
+#[derive(Clone)]
+struct RouteDeletion {
+    unit_count: i16,
+    units: [(u8, u8, u8); DELETION_UNITS],
+    holds: [u8; DELETION_UNIT_TYPES],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const DELETION_UNITS: usize = 4;
+const DELETION_UNIT_TYPES: usize = 4;
+/// Units counted: none, some, all, and below nought.
+const DELETION_UNIT_COUNTS: [i16; 5] = [0, 1, 3, 4, -1];
+/// Bytes of route and stop: each route listed at the first stop and at later ones, one
+/// past them, and a stop past the signed range.
+const ROUTE_BYTES_GIVEN: [u8; 10] = [0x00, 0x01, 0x02, 0x03, 0x04, 0x10, 0x31, 0x52, 0x2f, 0xf3];
+/// Orders: none, the trade route's, another, and the trade route's with a high bit.
+const DELETION_ORDERS_GIVEN: [u8; 4] = [0, 2, 3, 0x82];
+/// Holds: none, one, several, and a byte past the signed range.
+const HOLDS_GIVEN: [u8; 4] = [0, 1, 4, 0x80];
+/// Answers of the route asked for and of the question that follows: 1 confirms.
+const ROUTE_DELETION_ANSWERS: [i16; 6] = [0, 1, 1, 2, 4, -1];
+
+impl RouteDeletion {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.unit_count.to_le_bytes().to_vec();
+        for (kind, route, orders) in self.units {
+            bytes.extend([kind, route, orders]);
+        }
+        bytes.extend(self.holds);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_unit_count(self.unit_count);
+        for (record, (kind, route, orders)) in game.units.records.iter_mut().zip(self.units) {
+            record.set_kind(UnitKind(kind));
+            record.0[ROUTE_OFFSET] = route;
+            record.0[ORDERS_OFFSET] = orders;
+        }
+        for (unit_type, holds) in game.unit_types.iter_mut().zip(self.holds) {
+            unit_type.0[HOLDS_OFFSET] = holds;
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.header.trade_route_count().to_le_bytes().to_vec();
+        for record in &game.routes[..PICKED_ROUTES] {
+            bytes.extend(record.0);
+        }
+        for record in &game.units.records[..DELETION_UNITS] {
+            bytes.extend([record.0[ROUTE_OFFSET], record.0[ORDERS_OFFSET]]);
+        }
+        bytes
+    }
+}
+
+fn random_route_deletion(dice: &mut Dice) -> RouteDeletion {
+    RouteDeletion {
+        unit_count: dice.pick(&DELETION_UNIT_COUNTS),
+        units: std::array::from_fn(|_| {
+            let kind = dice.roll(DELETION_UNIT_TYPES as u32) as u8;
+            (
+                kind,
+                dice.pick(&ROUTE_BYTES_GIVEN),
+                dice.pick(&DELETION_ORDERS_GIVEN),
+            )
+        }),
+        holds: std::array::from_fn(|_| dice.pick(&HOLDS_GIVEN)),
+    }
+}
+
 /// Matches `oracle/groups/window_system.c`: the map, settlements and units of a removal.
 const REMOVAL_MAP_BYTES: usize = 64;
 const REMOVAL_SETTLEMENTS: usize = 5;
@@ -31320,6 +31400,50 @@ impl PortAsking {
             game.ocean_y,
             game.current.colony_record as i16,
         ])
+    }
+}
+
+/// The order to go to a port: the game's flags, each power's ships on their way, the
+/// control byte of the unit's power and the unit's orders, laid over the ports' case.
+#[derive(Clone)]
+struct PortOrder {
+    game_flags: i16,
+    in_transit: [u8; 4],
+    control: i8,
+    orders: u8,
+}
+
+/// Flags: none, independence declared, and others without and with it.
+const PORT_ORDER_FLAGS: [i16; 4] = [0, 1, 0x7ffe, -1];
+const SHIPS_ON_THEIR_WAY: [u8; 4] = [0, 1, 9, 0xff];
+/// The ports' answers, Europe twice as often. Left out: the extra item, which the order
+/// does not offer, and whose number the original would take for a colony past its table.
+const PORT_ORDER_ANSWERS: [i16; 9] = [0, 1, 2, 7, 0x3e6, 0x3e7, 0x3e8, 0x3e8, -1];
+/// Control bytes: a person, the computer, and defeated.
+const PORT_ORDER_CONTROLS: [i8; 3] = [0, 1, 2];
+/// Orders: none, a trade route's, and another.
+const PORT_ORDER_ORDERS: [u8; 3] = [0, 2, 5];
+
+impl PortOrder {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.game_flags.to_le_bytes().to_vec();
+        bytes.extend(self.in_transit);
+        bytes.extend([self.control as u8, self.orders]);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_game_flags(self.game_flags);
+        game.standings.ships_in_transit = self.in_transit;
+        game.nation_texts[0].set_control(NationControl(self.control));
+        game.units.records[PORT_UNIT].0[ORDERS_OFFSET] = self.orders;
+        game.header.set_selected_unit(PORT_UNIT as i16);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.units.records[PORT_UNIT].0.to_vec();
+        bytes.extend(game.standings.ships_in_transit);
+        bytes
     }
 }
 
@@ -32151,6 +32275,9 @@ impl AskCase {
         if let Some(routes) = &self.routes {
             bytes.extend(routes.oracle_input());
         }
+        if let Some(deletion) = &self.route_deletion {
+            bytes.extend(deletion.oracle_input());
+        }
         if let Some(defence) = &self.defence {
             bytes.extend(defence.oracle_input());
         }
@@ -32159,6 +32286,9 @@ impl AskCase {
         }
         if let Some(ports) = &self.ports {
             bytes.extend(ports.oracle_input());
+        }
+        if let Some(order) = &self.port_order {
+            bytes.extend(order.oracle_input());
         }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
@@ -32273,6 +32403,9 @@ impl AskCase {
         if let Some(routes) = &self.routes {
             routes.set_up(&mut game);
         }
+        if let Some(deletion) = &self.route_deletion {
+            deletion.set_up(&mut game);
+        }
         if let Some(defence) = &self.defence {
             defence.set_up(&mut game);
         }
@@ -32281,6 +32414,9 @@ impl AskCase {
         }
         if let Some(ports) = &self.ports {
             ports.set_up(&mut game);
+        }
+        if let Some(order) = &self.port_order {
+            order.set_up(&mut game);
         }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
@@ -32400,6 +32536,9 @@ impl AskCase {
         if self.edict.is_some() {
             bytes.extend(EdictCase::written(&game));
         }
+        if self.route_deletion.is_some() {
+            bytes.extend(RouteDeletion::written(&game));
+        }
         if self.routes.is_some() {
             bytes.extend(RoutesListed::written(&game));
         }
@@ -32408,6 +32547,9 @@ impl AskCase {
         }
         if self.removal.is_some() {
             bytes.extend(VillageRemoval::written(&game));
+        }
+        if self.port_order.is_some() {
+            bytes.extend(PortOrder::written(&game));
         }
         if self.ports.is_some() {
             bytes.extend(PortAsking::written(&game));
@@ -32595,6 +32737,11 @@ enum Asking {
     /// A tribe burns a power's missions, as the missions' case and the two nations' treaties
     /// lay out.
     BurningMission,
+    /// A trade route is picked and deleted, as the routes' case and the carriers given lay
+    /// out.
+    DeletingRoute,
+    /// The selected unit is ordered to a port, as the ports' case and the order's lay out.
+    OrderingToPort,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32735,6 +32882,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Welcoming
         | Asking::TestingTheWar
         | Asking::PickingUpInvalid
+        | Asking::DeletingRoute
+        | Asking::OrderingToPort
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -32791,6 +32940,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::AdjustingTax
                 | Asking::Welcoming
                 | Asking::TestingTheWar
+                | Asking::DeletingRoute
+                | Asking::OrderingToPort
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -32920,6 +33071,19 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::AdjustingTax => Some(random_king_tax_case(dice)),
         _ => None,
     };
+    let port_order = match asking {
+        Asking::OrderingToPort => Some(PortOrder {
+            game_flags: dice.pick(&PORT_ORDER_FLAGS),
+            in_transit: std::array::from_fn(|_| dice.pick(&SHIPS_ON_THEIR_WAY)),
+            control: dice.pick(&PORT_ORDER_CONTROLS),
+            orders: dice.pick(&PORT_ORDER_ORDERS),
+        }),
+        _ => None,
+    };
+    let route_deletion = match asking {
+        Asking::DeletingRoute => Some(random_route_deletion(dice)),
+        _ => None,
+    };
     let mission = match asking {
         Asking::BurningMission => Some(MissionCase {
             tribe: letter_limit,
@@ -32949,7 +33113,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let routes = match asking {
-        Asking::PickingRoute => Some(random_routes_listed(dice)),
+        Asking::PickingRoute | Asking::DeletingRoute => Some(random_routes_listed(dice)),
         _ => None,
     };
     let defence = match asking {
@@ -32962,7 +33126,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let ports = match asking {
-        Asking::PickingPort => Some(random_port_asking(dice)),
+        Asking::PickingPort | Asking::OrderingToPort => Some(random_port_asking(dice)),
         _ => None,
     };
     let threat = match asking {
@@ -32987,7 +33151,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
+        Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
+        Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -33041,6 +33207,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         mission,
         edict,
         routes,
+        route_deletion,
+        port_order,
         defence,
         removal,
         ports,
@@ -34363,6 +34531,22 @@ fn coronado_colony_matches_the_original() {
     );
 }
 
+/// The popup's answers are scripted, so the route route_get makes active to begin with is
+/// not seen here.
+#[test]
+fn route_delete_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "route_delete",
+        |game, system, controls, report, _, _, fonts| {
+            route_delete(game, system, controls, report, fonts);
+            0
+        },
+        Asking::DeletingRoute,
+        3000,
+        0x5c63,
+    );
+}
+
 /// The popup's answers are scripted, so the item route_get makes active is not seen here.
 #[test]
 fn route_get_matches_the_original() {
@@ -34573,6 +34757,22 @@ fn game_menu_debug_matches_the_original() {
 
 /// The popup's answers are scripted, so the item ask_port makes active, and whether an item is
 /// greyed, are not seen here.
+/// The popup's answers are scripted, so the port ask_port makes active to begin with is not
+/// seen here.
+#[test]
+fn orders_port_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "orders_port",
+        |game, system, controls, report, _, _, fonts| {
+            orders_port(game, system, controls, report, fonts);
+            0
+        },
+        Asking::OrderingToPort,
+        3000,
+        0x5c64,
+    );
+}
+
 #[test]
 fn ask_port_matches_the_original() {
     assert_popups_asked_as_the_original(

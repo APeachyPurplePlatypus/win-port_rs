@@ -240,16 +240,20 @@ pub fn route_remove(game: &mut Game, route: i16) {
             set_unit_dest(&mut game.units, unit_index, route_of_unit - 1);
         }
     }
-    close_gap_in_routes(game, route);
+    close_gap_in_routes(game, route, "route_remove");
 }
 
-fn close_gap_in_routes(game: &mut Game, removed_route: i16) {
+/// Moves the routes after `removed_route` down one place over it, and counts one route
+/// fewer.
+///
+/// Panics, naming `routine`, where a route moved lies outside the table.
+pub(crate) fn close_gap_in_routes(game: &mut Game, removed_route: i16, routine: &str) {
     let route_count = game.header.trade_route_count();
     let last_route = route_count.wrapping_sub(1);
     for route in removed_route..last_route {
         assert!(
             (0..ROUTE_TABLE_CAPACITY as i16 - 1).contains(&route),
-            "route_remove: route {route} or the one after it is outside the table of routes"
+            "{routine}: route {route} or the one after it is outside the table of routes"
         );
         game.routes[route as usize] = game.routes[route as usize + 1];
     }
