@@ -15,6 +15,8 @@ enum Sound {
 
 /// The sound number that stops the disc.
 pub const STOP_MUSIC: u16 = 0x01;
+/// The sound number of the music of meeting the king.
+pub const MEETING_THE_KING: u16 = 0x3e;
 
 const FIREWORKS_SOUND: &str = "winflc.wav";
 

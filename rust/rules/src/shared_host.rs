@@ -4,7 +4,9 @@
 
 use std::cell::RefCell;
 
+use crate::game::Game;
 use crate::host::{CdPlayer, SoundPlayer, TickClock};
+use crate::music::new_mood;
 
 /// A share of a host: every share of the same host reaches it in turn.
 pub struct SharedHost<'shares, 'host, H>(pub &'shares RefCell<&'host mut H>);
@@ -57,4 +59,20 @@ impl<H: TickClock> TickClock for SharedHost<'_, '_, H> {
     fn ticks(&mut self) -> i32 {
         self.0.borrow_mut().ticks()
     }
+}
+
+/// Changes the group of tunes as [`new_mood`] does, the one host serving as the disc player
+/// and the clock.
+pub fn new_mood_with_one_host(
+    game: &mut Game,
+    host: &mut (impl CdPlayer + SoundPlayer + TickClock),
+    mood: i16,
+) {
+    let shared = RefCell::new(host);
+    new_mood(
+        game,
+        &mut SharedHost(&shared),
+        &mut SharedHost(&shared),
+        mood,
+    );
 }

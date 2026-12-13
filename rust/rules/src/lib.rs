@@ -286,6 +286,7 @@ pub mod text_reader;
 pub mod title_bar;
 pub mod trade_route_background;
 pub mod transit;
+pub mod treasure_delivery;
 pub mod treasury;
 pub mod tribe;
 pub mod tribe_alarm;
