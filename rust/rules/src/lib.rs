@@ -88,6 +88,7 @@ pub mod europe_ships;
 pub mod europe_trade;
 pub mod event_table;
 pub mod expansion;
+pub mod exploration;
 pub mod fancy_text;
 pub mod far_pointer;
 pub mod fathers;

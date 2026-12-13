@@ -18384,6 +18384,109 @@ static int cargo_traded_abroad(void *name, int chosen, void *typed, int kind)
 
 static void run_foreign_cargo_cases(void) { run_popup_ask_cases(cargo_traded_abroad); }
 
+/* explore_map_square, explore_around_square, explore_area and explore_square
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused,
+ * on a map of EXPLORE_MAP_SIDE by EXPLORE_MAP_SIDE squares. The Pacific's woodcut has been
+ * called for already.
+ * case:   the terrain, feature, continent and site planes (64 bytes each); the scenery
+ *         seed (16-bit); every byte of EXPLORE_UNITS units, all counted; the colonies
+ *         counted (16-bit), then every byte of EXPLORE_COLONIES colonies; each power's
+ *         control byte and four bytes of founding fathers; the arguments: a square's
+ *         column and row, a nation, the flag or the radius, whether by ship and a unit
+ *         (16-bit each), each routine taking those it has.
+ * answer: before popup_ask's answer, the continent and site planes, and every byte of the
+ *         units and the colonies. */
+extern void explore_map_square(int x, int y, int nation, int flag);
+extern void explore_around_square(int x, int y, int nation, int radius, int is_ship);
+extern void explore_area(int u, int radius);
+extern void explore_square(int u);
+extern int g_hint6_shown;
+
+#define EXPLORE_MAP_SIDE 8
+#define EXPLORE_MAP_BYTES (EXPLORE_MAP_SIDE * EXPLORE_MAP_SIDE)
+#define EXPLORE_UNITS 8
+#define EXPLORE_COLONIES 4
+#define EXPLORE_POWERS 4
+#define EXPLORE_FATHER_BITS 7
+#define EXPLORE_FATHER_BYTES 4
+#define EXPLORE_BUILDINGS 42
+
+struct explore_case {
+    unsigned char planes[4][EXPLORE_MAP_BYTES];
+    i16 scenery_seed;
+    unsigned char units[EXPLORE_UNITS][sizeof(Unit)];
+    i16 colony_count;
+    unsigned char colonies[EXPLORE_COLONIES][sizeof(Colony)];
+    signed char controls[EXPLORE_POWERS];
+    unsigned char fathers[EXPLORE_POWERS][EXPLORE_FATHER_BYTES];
+    signed char greater_buildings[EXPLORE_BUILDINGS];
+    i16 arguments[6];
+} __attribute__((packed));
+
+static unsigned char explore_planes[4][EXPLORE_MAP_BYTES];
+
+static void set_up_the_exploration(struct explore_case *explored)
+{
+    int index;
+
+    if (!read_exactly(explored, sizeof *explored))
+        exit(1);
+    __builtin_memcpy(explore_planes, explored->planes, sizeof explore_planes);
+    g_plane0 = explore_planes[0];
+    g_plane1 = explore_planes[1];
+    g_plane2 = explore_planes[2];
+    g_plane3 = explore_planes[3];
+    g_map_size.w = EXPLORE_MAP_SIDE;
+    g_map_size.h = EXPLORE_MAP_SIDE;
+    g_scenery_seed = explored->scenery_seed;
+    serve_the_search_pool();
+    g_game.unit_count = EXPLORE_UNITS;
+    __builtin_memcpy(g_units, explored->units, sizeof explored->units);
+    g_game.colony_count = explored->colony_count;
+    __builtin_memcpy(g_colonies, explored->colonies, sizeof explored->colonies);
+    for (index = 0; index < EXPLORE_POWERS; index++) {
+        g_nation_text[index].control = explored->controls[index];
+        __builtin_memcpy((unsigned char *)&g_nations[index] + EXPLORE_FATHER_BITS,
+                         explored->fathers[index], EXPLORE_FATHER_BYTES);
+    }
+    for (index = 0; index < EXPLORE_BUILDINGS; index++)
+        g_buildings[index].next_level = explored->greater_buildings[index];
+    g_hint6_shown = 1;
+}
+
+static void write_the_exploration(void)
+{
+    write_exactly(explore_planes[2], EXPLORE_MAP_BYTES);
+    write_exactly(explore_planes[3], EXPLORE_MAP_BYTES);
+    write_exactly(g_units, EXPLORE_UNITS * sizeof g_units[0]);
+    write_exactly(g_colonies, EXPLORE_COLONIES * sizeof g_colonies[0]);
+}
+
+#define EXPLORE_RUNNER(routine, call)                                                       \
+    static int explored_by_##routine(void *name, int chosen, void *typed, int kind)        \
+    {                                                                                      \
+        struct explore_case explored;                                                      \
+        i16 *arguments = explored.arguments;                                               \
+                                                                                           \
+        (void)name;                                                                        \
+        (void)chosen;                                                                      \
+        (void)typed;                                                                       \
+        (void)kind;                                                                        \
+        set_up_the_exploration(&explored);                                                 \
+        call;                                                                              \
+        write_the_exploration();                                                           \
+        return 0;                                                                          \
+    }                                                                                      \
+    static void run_##routine##_cases(void) { run_popup_ask_cases(explored_by_##routine); }
+
+EXPLORE_RUNNER(explore_map_square,
+               explore_map_square(arguments[0], arguments[1], arguments[2], arguments[3]))
+EXPLORE_RUNNER(explore_around_square,
+               explore_around_square(arguments[0], arguments[1], arguments[2], arguments[3],
+                                     arguments[4]))
+EXPLORE_RUNNER(explore_area, explore_area(arguments[5], arguments[3]))
+EXPLORE_RUNNER(explore_square, explore_square(arguments[5]))
+
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
  * the unit given as the case's letters and the power, one of the four or none, as its flags.
@@ -20062,6 +20165,10 @@ const struct oracle_runner window_system_runners[] = {
     { "special_kill", run_special_kill_cases },
     { "special_kill_stack", run_special_kill_stack_cases },
     { "foreign_cargo", run_foreign_cargo_cases },
+    { "explore_map_square", run_explore_map_square_cases },
+    { "explore_around_square", run_explore_around_square_cases },
+    { "explore_area", run_explore_area_cases },
+    { "explore_square", run_explore_square_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },
