@@ -178,6 +178,7 @@ enum system_call {
     CLICK_RADIO_BUTTON,
     SET_GAME_PALETTE_COLOR,
     LOAD_GAME_PALETTE,
+    DISABLE_LOW_MEMORY_CHECK,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -274,6 +275,7 @@ static void note_text(struct noted_call *note, const char *text)
 
 __attribute__((weak)) void MSDoAllTasks(void) { note_call(DO_ALL_TASKS, 0); }
 __attribute__((weak)) void MSFlushInput(void) { note_call(FLUSH_INPUT, 0); }
+__attribute__((weak)) void DisableLowMemoryCheck(void) { note_call(DISABLE_LOW_MEMORY_CHECK, 0); }
 __attribute__((weak)) void MSShowWindow(MSWin *window) { note_call(SHOW_WINDOW, window); }
 __attribute__((weak)) void MSHideWindow(MSWin *window) { note_call(HIDE_WINDOW, window); }
 __attribute__((weak)) void MSSetFocus(MSWin *window) { note_call(SET_FOCUS, window); }
@@ -15212,6 +15214,7 @@ extern Font *g_popup_font_small;
     "KINGNAVACT\0A naval act, %STRING0\nUp %NUMBER0\n\0" \
     "KINGSTAMPACT\0Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0" \
     "KINGNEWWAR\0%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0" \
+    "DOS\0Leave for the system?\n@OPTIONS\nKeep playing\nSave first\nLeave\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16364,6 +16367,26 @@ static int village_turned(void *name, int settlement, void *typed, int kind)
 }
 
 static void run_indian_village_cases(void) { run_popup_ask_cases(village_turned); }
+
+/* MainWin_CanClose
+ * Run as popup_ask's runner runs it, with the quit flag cleared first.
+ * answer: the routine's answer, with QUIT_NOTED added when the quit flag is set after it. */
+#define QUIT_NOTED 0x10
+
+static int closing_asked(void *name, int chosen, void *typed, int kind)
+{
+    int can_close;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    g_quit_flag = 0;
+    can_close = MainWin_CanClose();
+    return can_close + (g_quit_flag ? QUIT_NOTED : 0);
+}
+
+static void run_main_win_can_close_cases(void) { run_popup_ask_cases(closing_asked); }
 
 /* coronado_colony
  * Run as village_anger's runner runs it, the colony given as the case's letters and the power
@@ -22347,6 +22370,7 @@ const struct oracle_runner window_system_runners[] = {
     { "route_order", run_route_order_cases },
     { "route_box_parse", run_route_box_parse_cases },
     { "indian_village", run_indian_village_cases },
+    { "MainWin_CanClose", run_main_win_can_close_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
     { "europe_new_wars", run_europe_new_wars_cases },
