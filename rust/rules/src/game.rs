@@ -25,6 +25,7 @@ use crate::drawn_square::DrawnSquares;
 use crate::event_table::EventTable;
 use crate::far_pointer::FarPointer;
 use crate::fathers::{Father, FatherTable, FATHER_COUNT};
+use crate::field_assignment::{PairedJobTable, PAIRED_JOB_COUNT};
 use crate::file_names::DataFolder;
 use crate::game_brains::GameBrains;
 use crate::held_text_lines::HeldTextLines;
@@ -720,6 +721,10 @@ pub struct Game {
     /// Set while colonists are put on squares only to try where they would go, so no land is
     /// taken.
     pub is_placing_on_trial: bool,
+    pub is_colony_managed_by_computer: bool,
+    pub best_job_amount: i16,
+    pub best_job_score: i16,
+    pub paired_jobs: PairedJobTable,
     /// How far away the place last found by `find_close_colony` or `find_close_village` is.
     pub nearest_distance: i16,
     /// The ocean square last found by `water_access`.
@@ -1021,6 +1026,10 @@ impl Game {
             land_claims: [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
             grid_marks: [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
             is_placing_on_trial: false,
+            is_colony_managed_by_computer: false,
+            best_job_amount: 0,
+            best_job_score: 0,
+            paired_jobs: [0; PAIRED_JOB_COUNT],
             nearest_distance: 0,
             ocean_x: 0,
             ocean_y: 0,

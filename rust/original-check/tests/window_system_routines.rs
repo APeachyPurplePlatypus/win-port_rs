@@ -42,6 +42,7 @@ use colonization_rules::colony::{
 };
 use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_facts::get_production_cost;
+use colonization_rules::colony_fields::MAP_STATUS_COUNT;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_options::game_colony_options;
@@ -105,6 +106,9 @@ use colonization_rules::fancy_text::{
 };
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::{self, FATHER_COUNT};
+use colonization_rules::field_assignment::{
+    preassign_colonist_to_field, preassign_colonists_to_fields,
+};
 use colonization_rules::files::DiskFile;
 use colonization_rules::foreign_trade::foreign_cargo;
 use colonization_rules::fortify_orders::orders_fortify;
@@ -289,6 +293,7 @@ use colonization_rules::random::RandomGenerator;
 use colonization_rules::record::write_i16;
 use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
+use colonization_rules::regions::REGION_COUNT;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::{self, set_dest};
 use colonization_rules::route_deleting::route_delete;
@@ -29244,6 +29249,7 @@ struct AskCase {
     job: Option<JobCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
+    preassign: Option<PreassignCase>,
     negotiation: Option<NegotiationCase>,
     landing: Option<LandingCase>,
     purchase: Option<PurchaseCase>,
@@ -30435,6 +30441,353 @@ fn random_field_case(dice: &mut Dice) -> FieldCase {
         settlement_flags: std::array::from_fn(|_| dice.pick(&SETTLEMENT_FLAGS_GIVEN)),
         angers: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&ANGERS_GIVEN))),
         generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+/// The colonist's case of `preassign_colonist_to_field`, on top of the field's case: the
+/// current colony's whole record, the facts its yield and the scores read, and the
+/// arguments: the colonist and the job wanted.
+#[derive(Clone)]
+struct PreassignCase {
+    colony: [u8; COLONY_BYTES],
+    nation_flags: u8,
+    tax: i8,
+    last_tribe_adjective_high_byte: u8,
+    greater_buildings: [i8; PREASSIGN_BUILDINGS],
+    upkeeps: [i8; PREASSIGN_BUILDINGS],
+    building_of_job: [i8; PREASSIGN_JOBS],
+    paired_jobs: [i8; PREASSIGN_JOBS],
+    yield_modulus: i16,
+    fields_reached: [u8; MAP_STATUS_COUNT],
+    grid_marks: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+    defences: [u8; UNIT_TYPE_COUNT],
+    goods_values: [[u8; PREASSIGN_VALUED_GOODS]; 4],
+    region_defences: [u8; 4],
+    defence_strengths: [u8; 4],
+    tribe_region_strengths: [u8; TRIBE_COUNT],
+    tribe_strengths: [u8; TRIBE_COUNT],
+    ranks: [u16; 4],
+    player_nation: i16,
+    turn: i16,
+    is_managed_by_computer: i16,
+    arguments: [i16; 2],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PREASSIGN_BUILDINGS: usize = 42;
+const PREASSIGN_JOBS: usize = 19;
+const PREASSIGN_VALUED_GOODS: usize = 16;
+const PREASSIGN_PEOPLE: usize = 32;
+const PREASSIGN_STOCKED_GOODS: usize = 16;
+const PREASSIGN_LAST_TRIBE: usize = 7;
+const PREASSIGN_TERRAIN_FACTS_SALT: usize = 293;
+const PREASSIGN_TERRAIN_FACTS_BYTES: usize = 16;
+const BUILDING_UPKEEP_OFFSET: usize = 9;
+const PREASSIGN_TALLY_BEFORE: i16 = 400;
+const PREASSIGN_BYTE_BEFORE: u8 = 0x77;
+const PREASSIGN_FIGURE_BEFORE: i16 = 0x7777;
+const PREASSIGN_FIRST_JOB_IN_A_BUILDING: usize = 9;
+const PREASSIGN_BUILDINGS_IN_A_LINE: usize = 3;
+const NATION_FLAGS_OFFSET: usize = 0;
+const NATION_TAX_OFFSET: usize = 1;
+const COLONY_WAREHOUSE_LEVEL_OFFSET: usize = 149;
+const COLONY_CONSTRUCTION_ITEM_OFFSET: usize = 148;
+const COLONY_BELLS_OFFSET: usize = 194;
+/// Terrain about the colony: each kind of land, with rivers, hills and roads, the arctic,
+/// and water.
+const PREASSIGN_TERRAIN: [u8; 27] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 23, 24, 25, 26, 0x42, 0xc2, 0x49, 0x51, 0x21, 0xa3,
+    0x59, 0xd9, 0x45, 0xc4,
+];
+/// The colony's own square is land.
+const PREASSIGN_LAND: [u8; 10] = [0, 1, 2, 3, 8, 9, 16, 0x42, 0x49, 0x21];
+/// Populations: one, the carpenter's three, and more.
+const PREASSIGN_POPULATIONS: [i8; 6] = [1, 2, 3, 5, 8, 12];
+/// Jobs held: every job done in the colony, in its fields and its buildings.
+const PREASSIGN_JOBS_HELD: u32 = 19;
+const PREASSIGN_OUTDOOR_JOBS: u32 = 9;
+const PREASSIGN_TRIBE_LEVELS: u32 = 4;
+const PREASSIGN_SPECIALTIES: [u8; 8] = [0, 5, 8, 13, 18, 19, 25, 27];
+const PREASSIGN_BUILDING_BYTES: [u8; 5] = [0x00, 0xff, 0x6d, 0x92, 0x40];
+/// Unit kinds' defences: none, one, which does not count a unit as armed, and two, which
+/// does. Kept low so that one more armed unit still changes what a claim costs.
+const PREASSIGN_UNIT_DEFENCES: [u8; 3] = [0, 1, 2];
+/// Stocks: none, about the two of lumber a lumberjack is wanted below, about the little
+/// lumber that makes forest cost more, and about a warehouse.
+const PREASSIGN_STOCKS: [i16; 12] = [0, 1, 2, 3, 5, 10, 11, 50, 99, 100, 150, 250];
+const PREASSIGN_CONSTRUCTION_ITEMS: [u8; 5] = [0xff, 0x80, 0, 5, 30];
+const PREASSIGN_BELLS: [(i32, i32); 4] = [(0, 0), (50, 100), (100, 100), (300, 200)];
+/// Claims: none, and the first four tribes' nations.
+const PREASSIGN_CLAIMS: [i8; 6] = [-1, -1, 4, 5, 6, 7];
+const PREASSIGN_YIELD_MODULI: [i16; 3] = [1, 2, 4];
+const PREASSIGN_FIELDS_REACHED: [u8; 2] = [8, 20];
+/// Jobs wanted: placing the colonist, the scores only, each outdoor job, and jobs no
+/// square is tried for.
+const PREASSIGN_WANTS: [i16; 10] = [-1, -1, -1, -2, -3, 0, 5, 8, 9, 18];
+const PREASSIGN_TURNS: [i16; 3] = [0, 79, 80];
+const PREASSIGN_FLAGS: [u8; 3] = [0x00, 0x10, 0xef];
+const PREASSIGN_TAXES: [i8; 3] = [0, 7, 30];
+const PREASSIGN_UPKEEPS: [i8; 4] = [0, 5, -5, 10];
+
+thread_local! {
+    static PREASSIGN_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
+/// The field's case is moved to suit: its current colony stands on land, every square of
+/// its ring on the map, with the units of the first stack on it now and then; the
+/// colonies and claims are kept to what the routine reads.
+///
+/// Left out, so that every score fits the 1995 program's 16 bits: yields of more than three
+/// from a kind of terrain, goods priced above five, stocks past 250, and the tribes' level of
+/// 255, whose price for a square of land passes 16 bits. Claims of the last
+/// four tribes are left out: the port stops at them (B116). So are the colonist working a
+/// field and others working one at a job done in a building: the yield of such a job on the
+/// mountains is read past the terrain's facts, where the port stops.
+fn random_preassign_case(dice: &mut Dice, field: &mut FieldCase) -> PreassignCase {
+    let village = &mut field.village;
+    village.colony_count = VILLAGE_COLONIES as i16;
+    for level in &mut village.tribe_levels {
+        *level = dice.roll(PREASSIGN_TRIBE_LEVELS) as u8;
+    }
+    let width = village.map_size.width as u32;
+    let height = village.map_size.height as u32;
+    let x = 2 + dice.roll(width - 4) as u8;
+    let y = 2 + dice.roll(height - 4) as u8;
+    let colony = &mut village.colonies[usize::from(field.colony)];
+    colony.x = x;
+    colony.y = y;
+    let nation = colony.nation;
+    let square_of = |column: i16, row: i16| {
+        (i16::from(y) + row) as usize * width as usize + (i16::from(x) + column) as usize
+    };
+    for row in -2..=2 {
+        for column in -2..=2 {
+            village.planes[0][square_of(column, row)] = dice.pick(&PREASSIGN_TERRAIN);
+        }
+    }
+    village.planes[0][square_of(0, 0)] = dice.pick(&PREASSIGN_LAND);
+    if dice.roll(2) == 0 {
+        let mut unit = 0;
+        while (0..VILLAGE_UNITS as i16).contains(&unit) {
+            village.units[unit as usize].x = x;
+            village.units[unit as usize].y = y;
+            unit = village.units[unit as usize].below;
+        }
+        village.planes[1][square_of(0, 0)] |= UNIT_FEATURE;
+    }
+    for claim in field.claims.as_flattened_mut() {
+        *claim = dice.pick(&PREASSIGN_CLAIMS);
+    }
+    let (colony, colonist) = random_preassign_colony(dice, x, y, nation);
+    PreassignCase {
+        colony,
+        nation_flags: dice.pick(&PREASSIGN_FLAGS),
+        tax: dice.pick(&PREASSIGN_TAXES),
+        last_tribe_adjective_high_byte: dice.pick(&[0, 1, 0x80]),
+        greater_buildings: std::array::from_fn(|building| {
+            let is_last_of_its_line =
+                building % PREASSIGN_BUILDINGS_IN_A_LINE == PREASSIGN_BUILDINGS_IN_A_LINE - 1;
+            if is_last_of_its_line || dice.roll(4) == 0 {
+                -1
+            } else {
+                building as i8 + 1
+            }
+        }),
+        upkeeps: std::array::from_fn(|_| dice.pick(&PREASSIGN_UPKEEPS)),
+        building_of_job: std::array::from_fn(|job| {
+            if job < PREASSIGN_FIRST_JOB_IN_A_BUILDING {
+                -1
+            } else {
+                ((job - PREASSIGN_FIRST_JOB_IN_A_BUILDING + 1) * PREASSIGN_BUILDINGS_IN_A_LINE)
+                    as i8
+            }
+        }),
+        paired_jobs: std::array::from_fn(|_| {
+            if dice.roll(3) == 0 {
+                -1
+            } else {
+                dice.roll(PREASSIGN_JOBS as u32) as i8
+            }
+        }),
+        yield_modulus: dice.pick(&PREASSIGN_YIELD_MODULI),
+        fields_reached: std::array::from_fn(|_| dice.pick(&PREASSIGN_FIELDS_REACHED)),
+        grid_marks: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&GRID_MARKS_GIVEN))),
+        defences: std::array::from_fn(|_| dice.pick(&PREASSIGN_UNIT_DEFENCES)),
+        goods_values: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(6) as u8)),
+        region_defences: std::array::from_fn(|_| dice.roll(4) as u8),
+        defence_strengths: std::array::from_fn(|_| dice.roll(4) as u8),
+        tribe_region_strengths: std::array::from_fn(|_| dice.roll(4) as u8),
+        tribe_strengths: std::array::from_fn(|_| dice.roll(4) as u8),
+        ranks: std::array::from_fn(|_| dice.roll(4) as u16),
+        player_nation: dice.roll(4) as i16,
+        turn: dice.pick(&PREASSIGN_TURNS),
+        is_managed_by_computer: dice.roll(2) as i16,
+        arguments: [colonist, dice.pick(&PREASSIGN_WANTS)],
+    }
+}
+
+/// A colony whose people hold every job done in it, some of them at outdoor jobs on its
+/// fields, and one of its people who works none.
+fn random_preassign_colony(dice: &mut Dice, x: u8, y: u8, nation: u8) -> ([u8; COLONY_BYTES], i16) {
+    let mut record: [u8; COLONY_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    record[colony::X_OFFSET] = x;
+    record[colony::Y_OFFSET] = y;
+    record[colony::NATION_OFFSET] = nation;
+    let population = dice.pick(&PREASSIGN_POPULATIONS);
+    record[colony::POPULATION_OFFSET] = population as u8;
+    for person in 0..PREASSIGN_PEOPLE {
+        record[JOBS_OFFSET + person] = dice.roll(PREASSIGN_JOBS_HELD) as u8;
+        record[SPECIALTIES_OFFSET + person] = dice.pick(&PREASSIGN_SPECIALTIES);
+    }
+    let colonist = dice.roll(population as u32) as u8;
+    for place in 0..WORKPLACE_BYTES {
+        let worker = dice.roll(population as u32) as u8;
+        let is_worked = worker != colonist && dice.roll(3) == 0;
+        record[colony::WORKPLACES_OFFSET + place] = if is_worked {
+            record[JOBS_OFFSET + usize::from(worker)] = dice.roll(PREASSIGN_OUTDOOR_JOBS) as u8;
+            worker
+        } else {
+            NOBODY_WORKING as u8
+        };
+    }
+    for byte in 0..BUILDING_BIT_BYTES {
+        record[BUILDING_BITS_OFFSET + byte] = dice.pick(&PREASSIGN_BUILDING_BYTES);
+    }
+    record[COLONY_WAREHOUSE_LEVEL_OFFSET] = dice.roll(3) as u8;
+    record[COLONY_CONSTRUCTION_ITEM_OFFSET] = dice.pick(&PREASSIGN_CONSTRUCTION_ITEMS);
+    for goods in 0..PREASSIGN_STOCKED_GOODS {
+        let stock = dice.pick(&PREASSIGN_STOCKS);
+        record[STOCK_OFFSET + 2 * goods..][..2].copy_from_slice(&stock.to_le_bytes());
+    }
+    let (bells, bells_for_full_support) = dice.pick(&PREASSIGN_BELLS);
+    record[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&bells.to_le_bytes());
+    record[COLONY_BELLS_OFFSET + 4..][..4].copy_from_slice(&bells_for_full_support.to_le_bytes());
+    (record, i16::from(colonist))
+}
+
+impl PreassignCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.colony.to_vec();
+        bytes.extend([
+            self.nation_flags,
+            self.tax as u8,
+            self.last_tribe_adjective_high_byte,
+        ]);
+        bytes.extend(self.greater_buildings.map(|building| building as u8));
+        bytes.extend(self.upkeeps.map(|upkeep| upkeep as u8));
+        bytes.extend(self.building_of_job.map(|building| building as u8));
+        bytes.extend(self.paired_jobs.map(|job| job as u8));
+        bytes.extend(self.yield_modulus.to_le_bytes());
+        bytes.extend(self.fields_reached);
+        bytes.extend(
+            self.grid_marks
+                .as_flattened()
+                .iter()
+                .map(|&mark| mark as u8),
+        );
+        bytes.extend(self.defences);
+        bytes.extend(self.goods_values.concat());
+        bytes.extend(self.region_defences);
+        bytes.extend(self.defence_strengths);
+        bytes.extend(self.tribe_region_strengths);
+        bytes.extend(self.tribe_strengths);
+        for rank in self.ranks {
+            bytes.extend(rank.to_le_bytes());
+        }
+        bytes.extend(numbers_bytes(&[
+            self.player_nation,
+            self.turn,
+            self.is_managed_by_computer,
+        ]));
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.colonies[game.current.colony_record].0 = self.colony;
+        let nation = usize::from(self.colony[colony::NATION_OFFSET]);
+        game.nations[nation].0[NATION_FLAGS_OFFSET] = self.nation_flags;
+        game.nations[nation].0[NATION_TAX_OFFSET] = self.tax as u8;
+        game.tribe_words[PREASSIGN_LAST_TRIBE].0[TRIBE_ADJECTIVE_OFFSET + 1] =
+            self.last_tribe_adjective_high_byte;
+        for (building, record) in game.buildings.iter_mut().enumerate() {
+            record.0[GREATER_BUILDING_OFFSET] = self.greater_buildings[building] as u8;
+            record.0[BUILDING_UPKEEP_OFFSET] = self.upkeeps[building] as u8;
+        }
+        game.building_of_job = self.building_of_job.map(|building| building as u8);
+        game.paired_jobs = self.paired_jobs;
+        for (kind, facts) in game.terrain_facts.iter_mut().enumerate() {
+            for (offset, byte) in facts.0.iter_mut().enumerate() {
+                let position = kind * PREASSIGN_TERRAIN_FACTS_BYTES + offset;
+                let patterned = pattern_byte(position, PREASSIGN_TERRAIN_FACTS_SALT);
+                *byte = (i16::from(patterned) % self.yield_modulus) as u8;
+            }
+        }
+        game.fields_reached = self.fields_reached;
+        game.grid_marks = self.grid_marks;
+        for (record, defence) in game.unit_types.iter_mut().zip(self.defences) {
+            record.0[UNIT_TYPE_DEFENCE_OFFSET] = defence;
+        }
+        game.goods_values = self.goods_values;
+        for power in 0..4 {
+            game.regions.defences[power] = [self.region_defences[power]; REGION_COUNT];
+        }
+        game.standings.defence_strengths[..4].copy_from_slice(&self.defence_strengths);
+        for tribe in 0..TRIBE_COUNT {
+            game.tribe_region_strengths[tribe] = [self.tribe_region_strengths[tribe]; REGION_COUNT];
+        }
+        game.tribe_strengths = self.tribe_strengths;
+        game.standings.ranks[..4].copy_from_slice(&self.ranks);
+        game.header.set_player_nation(self.player_nation);
+        game.header.set_turn_counter(self.turn);
+        game.is_colony_managed_by_computer = self.is_managed_by_computer != 0;
+        let cash_flow = &mut game.cash_flow;
+        for tally in [
+            &mut cash_flow.production,
+            &mut cash_flow.consumption,
+            &mut cash_flow.deficit,
+            &mut cash_flow.shortfall,
+        ] {
+            *tally = std::array::from_fn(|goods| PREASSIGN_TALLY_BEFORE + goods as i16);
+        }
+        game.center_food = PREASSIGN_BYTE_BEFORE;
+        game.center_goods = PREASSIGN_BYTE_BEFORE as i8;
+        game.center_amount = PREASSIGN_BYTE_BEFORE as i8;
+        game.fish_food = PREASSIGN_BYTE_BEFORE;
+        game.depletion_rolls = PREASSIGN_BYTE_BEFORE;
+        game.bells_extra = PREASSIGN_BYTE_BEFORE;
+        game.best_job_amount = PREASSIGN_FIGURE_BEFORE;
+        game.best_job_score = PREASSIGN_FIGURE_BEFORE;
+        game.is_colony_left_empty = false;
+        PREASSIGN_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.colonies[game.current.colony_record].0.to_vec();
+        let cash_flow = &game.cash_flow;
+        for tally in [
+            &cash_flow.production,
+            &cash_flow.consumption,
+            &cash_flow.deficit,
+            &cash_flow.shortfall,
+        ] {
+            bytes.extend(numbers_bytes(tally));
+        }
+        bytes.extend([
+            game.center_food,
+            game.center_goods as u8,
+            game.center_amount as u8,
+            game.fish_food,
+            game.depletion_rolls,
+            game.bells_extra,
+        ]);
+        bytes.extend(numbers_bytes(&[
+            game.best_job_amount,
+            game.best_job_score,
+            i16::from(game.is_placing_on_trial),
+            i16::from(game.is_colony_left_empty),
+        ]));
+        bytes
     }
 }
 
@@ -35143,6 +35496,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             bytes.extend(docks.oracle_input());
         }
+        if let Some(preassign) = &self.preassign {
+            bytes.extend(preassign.oracle_input());
+        }
         if let Some(negotiation) = &self.negotiation {
             bytes.extend(negotiation.oracle_input());
         }
@@ -35331,6 +35687,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             docks.set_up(&mut game);
         }
+        if let Some(preassign) = &self.preassign {
+            preassign.set_up(&mut game);
+        }
         if let Some(negotiation) = &self.negotiation {
             negotiation.set_up(&mut game);
         }
@@ -35511,6 +35870,9 @@ impl AskCase {
         }
         if self.docks.is_some() {
             bytes.extend(DocksCase::written(&game));
+        }
+        if self.preassign.is_some() {
+            bytes.extend(PreassignCase::written(&game));
         }
         if self.negotiation.is_some() {
             bytes.extend(NegotiationCase::written(&game));
@@ -35752,6 +36114,9 @@ enum Asking {
     Raiding,
     /// A unit is made on a power's docks, as the created unit's case and the docks' lay out.
     MakingOnTheDocks,
+    /// A colonist is put to work on the colony's land, as the field's case and the
+    /// colonist's lay out.
+    Preassigning,
     /// Two powers negotiate, as the negotiation's case lays out.
     Negotiating,
     /// A stop of a trade route is set, as the ports' case and the stop's lay out.
@@ -35933,6 +36298,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::Raiding
         | Asking::MakingOnTheDocks
+        | Asking::Preassigning
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::Landing
@@ -36007,6 +36373,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::SettingJob
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
+                | Asking::Preassigning
                 | Asking::Negotiating
                 | Asking::NamingStop
                 | Asking::Landing
@@ -36122,10 +36489,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ThreateningVillage => Some(random_village_case(dice)),
         _ => None,
     };
-    let field = match asking {
-        Asking::SettingField | Asking::PickingUpColonist | Asking::PickingUpInvalid => {
-            Some(random_field_case(dice))
-        }
+    let mut field = match asking {
+        Asking::SettingField
+        | Asking::PickingUpColonist
+        | Asking::PickingUpInvalid
+        | Asking::Preassigning => Some(random_field_case(dice)),
         _ => None,
     };
     let grid_marks = match asking {
@@ -36195,6 +36563,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let docks = match asking {
         Asking::MakingOnTheDocks => Some(random_docks_case(dice)),
+        _ => None,
+    };
+    let preassign = match (asking, &mut field) {
+        (Asking::Preassigning, Some(field)) => Some(random_preassign_case(dice, field)),
         _ => None,
     };
     let negotiation = match asking {
@@ -36411,6 +36783,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         job,
         raid,
         docks,
+        preassign,
         negotiation,
         landing,
         purchase,
@@ -39032,6 +39405,43 @@ fn set_job_matches_the_original() {
         Asking::SettingJob,
         4000,
         0x5c7a,
+    );
+}
+
+/// Colonists of a colony on a village's map put to work on its land, by a person's colony
+/// and the computer's, with and without a shortage of food, the computer's manager, a
+/// carpenter wanted, claims and marks on the squares, and the jobs wanted.
+#[test]
+fn preassign_colonist_to_field_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "preassign_colonist_to_field",
+        |game, system, controls, report, _, _, fonts| {
+            let [colonist, want] = PREASSIGN_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            preassign_colonist_to_field(
+                game, system, &mut clock, controls, report, colonist, want, fonts,
+            )
+        },
+        Asking::Preassigning,
+        4000,
+        0x5c82,
+    );
+}
+
+/// Every person of a colony on a village's map who works no field put to work on its land,
+/// in the same cases as `preassign_colonist_to_field`.
+#[test]
+fn preassign_colonists_to_fields_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "preassign_colonists_to_fields",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            preassign_colonists_to_fields(game, system, &mut clock, controls, report, fonts);
+            0
+        },
+        Asking::Preassigning,
+        4000,
+        0x5c83,
     );
 }
 

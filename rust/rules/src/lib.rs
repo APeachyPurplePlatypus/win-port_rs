@@ -94,6 +94,7 @@ pub mod exploration;
 pub mod fancy_text;
 pub mod far_pointer;
 pub mod fathers;
+pub mod field_assignment;
 pub mod field_yield;
 pub mod file_names;
 pub mod files;
