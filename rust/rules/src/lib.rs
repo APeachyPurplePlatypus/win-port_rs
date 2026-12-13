@@ -238,6 +238,7 @@ pub mod report_buttons;
 pub mod report_closing;
 pub mod resources;
 pub mod route;
+pub mod route_box;
 pub mod route_deleting;
 pub mod route_picking;
 pub mod row_wipe;

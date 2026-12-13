@@ -20036,11 +20036,45 @@ struct stop_naming_case {
     struct route_deletion_case carriers;
 } __attribute__((packed));
 
+static void set_up_the_stop_naming(const struct stop_naming_case *naming)
+{
+    int index;
+
+    __builtin_memcpy(g_routes, naming->routes, sizeof naming->routes);
+    set_dest(naming->route);
+    g_route_stop = naming->stop;
+    g_route_unit = naming->unit;
+    g_game.unit_count = naming->carriers.unit_count;
+    __builtin_memset(&g_units[PORT_UNIT + 1], 0, (DELETION_UNITS - 1) * sizeof g_units[0]);
+    for (index = 0; index < DELETION_UNITS; index++) {
+        g_units[index].type = naming->carriers.units[index].type;
+        g_units[index].spec = (char)naming->carriers.units[index].route;
+        g_units[index].orders = naming->carriers.units[index].orders;
+    }
+    for (index = 0; index < DELETION_UNIT_TYPES; index++)
+        g_unit_types[index].holds = naming->carriers.holds[index];
+}
+
+static void write_the_stop_naming(void)
+{
+    int index;
+
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    write_exactly(g_routes, NAMING_ROUTE_RECORDS * sizeof g_routes[0]);
+    for (index = 0; index < DELETION_UNITS; index++) {
+        write_exactly(&g_units[index].spec, 1);
+        write_exactly(&g_units[index].orders, 1);
+    }
+    write_i16((i16)g_route_stop);
+    write_i16((i16)((char *)g_cur_route_stop - (char *)g_routes));
+}
+
 static int stop_named(void *name, int chosen, void *typed, int kind)
 {
     struct port_asking_case ports;
     struct stop_naming_case naming;
-    int index;
 
     (void)name;
     (void)chosen;
@@ -20049,30 +20083,9 @@ static int stop_named(void *name, int chosen, void *typed, int kind)
     if (!read_exactly(&ports, sizeof ports) || !read_exactly(&naming, sizeof naming))
         exit(1);
     set_up_the_ports(&ports);
-    __builtin_memcpy(g_routes, naming.routes, sizeof naming.routes);
-    set_dest(naming.route);
-    g_route_stop = naming.stop;
-    g_route_unit = naming.unit;
-    g_game.unit_count = naming.carriers.unit_count;
-    __builtin_memset(&g_units[PORT_UNIT + 1], 0, (DELETION_UNITS - 1) * sizeof g_units[0]);
-    for (index = 0; index < DELETION_UNITS; index++) {
-        g_units[index].type = naming.carriers.units[index].type;
-        g_units[index].spec = (char)naming.carriers.units[index].route;
-        g_units[index].orders = naming.carriers.units[index].orders;
-    }
-    for (index = 0; index < DELETION_UNIT_TYPES; index++)
-        g_unit_types[index].holds = naming.carriers.holds[index];
+    set_up_the_stop_naming(&naming);
     route_name();
-    write_i16((i16)g_ocean_x);
-    write_i16((i16)g_ocean_y);
-    write_i16((i16)(g_cur_colony_rec - g_colonies));
-    write_exactly(g_routes, sizeof naming.routes);
-    for (index = 0; index < DELETION_UNITS; index++) {
-        write_exactly(&g_units[index].spec, 1);
-        write_exactly(&g_units[index].orders, 1);
-    }
-    write_i16((i16)g_route_stop);
-    write_i16((i16)((char *)g_cur_route_stop - (char *)g_routes));
+    write_the_stop_naming();
     return 0;
 }
 
@@ -20136,6 +20149,50 @@ static int cargo_ordered(void *name, int chosen, void *typed, int kind)
 
 static void run_route_order_cases(void) { run_popup_ask_cases(cargo_ordered); }
 
+/* route_box_parse
+ * Run as route_name's runner runs it, the goods named and their icons laid out as for
+ * route_order's. The ports' case goes on with the click's own:
+ * case:   route_name's case; the width of each goods' icon, then the column and the row
+ *         clicked (16-bit each).
+ * answer: before popup_ask's answer, what route_name's runner writes; the first name slot.
+ */
+extern void route_box_parse(int x, int y);
+
+struct route_box_case {
+    struct stop_naming_case naming;
+    i16 icon_widths[ORDERED_GOODS];
+    i16 x;
+    i16 y;
+} __attribute__((packed));
+
+static int route_box_clicked(void *name, int chosen, void *typed, int kind)
+{
+    struct port_asking_case ports;
+    struct route_box_case box;
+    int goods;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&ports, sizeof ports) || !read_exactly(&box, sizeof box))
+        exit(1);
+    set_up_the_ports(&ports);
+    set_up_the_stop_naming(&box.naming);
+    for (goods = 0; goods < CARGO_GOODS; goods++)
+        g_goods_name_word[goods] = (i16)(goods % CARGO_NAME_TEXTS);
+    for (goods = 0; goods < ORDERED_GOODS; goods++) {
+        __builtin_memset(&g_icon_sprites[FIRST_GOODS_ICON + goods], 0, sizeof g_icon_sprites[0]);
+        g_icon_sprites[FIRST_GOODS_ICON + goods].area.right = box.icon_widths[goods];
+    }
+    __builtin_memset(g_name_slots[0], 0, ORDER_NAME_SLOT_BYTES);
+    route_box_parse(box.x, box.y);
+    write_the_stop_naming();
+    write_exactly(g_name_slots[0], ORDER_NAME_SLOT_BYTES);
+    return 0;
+}
+
+static void run_route_box_parse_cases(void) { run_popup_ask_cases(route_box_clicked); }
 
 /* land_ho
  * Run as popup_ask's runner runs it, the routine's answer nought.
@@ -22184,6 +22241,7 @@ const struct oracle_runner window_system_runners[] = {
     { "negotiate_ai", run_negotiate_ai_cases },
     { "route_name", run_route_name_cases },
     { "route_order", run_route_order_cases },
+    { "route_box_parse", run_route_box_parse_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
     { "europe_new_wars", run_europe_new_wars_cases },
