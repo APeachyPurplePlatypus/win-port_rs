@@ -15127,6 +15127,9 @@ extern Font *g_popup_font_small;
     "LEARNLATER\0Later\n\0" \
     "LEARNDONE\0Now a %STRING1\n\0" \
     "INTERVENTION\0%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0" \
+    "COLONYOPTIONS\0@CHECKBOX\nReport on\n\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\n\0" \
+    "GAMEOPTIONS\0@CHECKBOX\nPlay with\n\nNatives\nForeigners\nSlides\nEnd\nSaves\nCombat\nWater\nLessons\n\0" \
+    "DEBUGOPTIONS\0@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16777,6 +16780,49 @@ static int stop_picked(void *name, int stop, void *typed, int kind)
 }
 
 static void run_dest_get_cases(void) { run_popup_ask_cases(stop_picked); }
+
+/* game_colony_options
+ * Run as popup_ask's runner runs its routines, the colony options before given as the case's
+ * letters.
+ * answer: popup_ask's answer is the colony options after. */
+static int colony_options_set(void *name, int options, void *typed, int kind)
+{
+    (void)name;
+    (void)typed;
+    (void)kind;
+    g_game.colony_options = (i16)options;
+    game_colony_options();
+    return g_game.colony_options;
+}
+
+static void run_game_colony_options_cases(void) { run_popup_ask_cases(colony_options_set); }
+
+/* game_menu_options and game_menu_debug
+ * Run as game_colony_options' runner runs it, the game flags or the debugging displays
+ * before given as the case's letters.
+ * answer: popup_ask's answer is the game flags or the debugging displays after. */
+static int game_options_set(void *name, int flags, void *typed, int kind)
+{
+    (void)name;
+    (void)typed;
+    (void)kind;
+    g_game.game_flags = (i16)flags;
+    game_menu_options();
+    return g_game.game_flags;
+}
+
+static int debug_displays_set(void *name, int flags, void *typed, int kind)
+{
+    (void)name;
+    (void)typed;
+    (void)kind;
+    g_debug_flags = flags;
+    game_menu_debug();
+    return g_debug_flags;
+}
+
+static void run_game_menu_options_cases(void) { run_popup_ask_cases(game_options_set); }
+static void run_game_menu_debug_cases(void) { run_popup_ask_cases(debug_displays_set); }
 
 /* get_defense
  * Run as village_anger's runner runs it, the defender given as the case's letters and the
@@ -18612,6 +18658,9 @@ const struct oracle_runner window_system_runners[] = {
     { "route_get", run_route_get_cases },
     { "choose_cargo", run_choose_cargo_cases },
     { "dest_get", run_dest_get_cases },
+    { "game_colony_options", run_game_colony_options_cases },
+    { "game_menu_options", run_game_menu_options_cases },
+    { "game_menu_debug", run_game_menu_debug_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },
     { "menaced", run_menaced_cases },

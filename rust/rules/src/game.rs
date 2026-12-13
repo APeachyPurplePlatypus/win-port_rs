@@ -93,6 +93,7 @@ pub const RESOURCE_NAME_COUNT: usize = 14;
 pub const COLONY_MAP_SIDE: usize = 5;
 
 const GAME_FLAGS_OFFSET: usize = 2;
+const COLONY_OPTIONS_OFFSET: usize = 4;
 const HINT_FLAGS_OFFSET: usize = 6;
 const YEAR_OFFSET: usize = 10;
 const SEASON_OFFSET: usize = 12;
@@ -142,6 +143,15 @@ impl GameHeader {
 
     pub fn set_game_flags(&mut self, flags: i16) {
         write_i16(&mut self.0, GAME_FLAGS_OFFSET, flags);
+    }
+
+    /// The colony reports and labels turned off, one bit each.
+    pub fn colony_options(&self) -> i16 {
+        read_i16(&self.0, COLONY_OPTIONS_OFFSET)
+    }
+
+    pub fn set_colony_options(&mut self, options: i16) {
+        write_i16(&mut self.0, COLONY_OPTIONS_OFFSET, options);
     }
 
     pub fn is_independence_declared(&self) -> bool {
@@ -734,6 +744,8 @@ pub struct Game {
     pub europe_selected_ship: i16,
     /// Which ship in port is drawn highlighted on the Europe screen; nought for none.
     pub europe_ship_highlight: i16,
+    /// The debugging displays turned on from the cheat menu, one bit each.
+    pub debug_flags: i16,
     /// The space after each portrait in the colony screen's row of people; it can be below
     /// nought.
     pub portrait_gap: i8,
@@ -1005,6 +1017,7 @@ impl Game {
             damaged_ships_in_port: 0,
             europe_selected_ship: 0,
             europe_ship_highlight: 0,
+            debug_flags: 0,
             portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,
