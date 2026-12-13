@@ -33231,6 +33231,8 @@ const TUTORIAL_COLONY_COUNTS: [u8; 4] = [0, 0, 0, 2];
 const TUTORIAL_UNIT_KINDS: [u8; 12] = [0, 0, 1, 2, 2, 2, 2, 2, 5, 13, 14, 18];
 /// The terrain under the unit half the time: open ground, forests over open ground and over
 /// other ground, hills, mountains and the arctic.
+/// Forests over open ground and over other ground.
+const TUTORIAL_FORESTS: [u8; 6] = [9, 10, 12, 13, 16, 21];
 const TUTORIAL_UNIT_TERRAINS: [u8; 10] = [2, 3, 5, 9, 10, 12, 13, 0x23, 0xa3, 0x18];
 const TUTORIAL_ORDERS: [u8; 6] = [0, 0, 0, 0, 0, 3];
 /// Specialities: a plain colonist from the docks, an indentured servant, and others.
@@ -33278,6 +33280,10 @@ fn random_tutorial_case(dice: &mut Dice, explored: &mut ExploreCase) -> Tutorial
         colony[colony::X_OFFSET] = next_door(unit.x(), dice);
         colony[colony::Y_OFFSET] = next_door(unit.y(), dice);
         explored.colony_count = explored.colony_count.max(1);
+        if dice.roll(2) == 0 {
+            let (colony_x, colony_y) = (colony[colony::X_OFFSET], colony[colony::Y_OFFSET]);
+            plant_forests_around(dice, explored, colony_x, colony_y, unit_square);
+        }
     }
     if dice.roll(4) != 0 {
         explored.scenery_seed = dice.roll(0x10000).max(1) as u16 as i16;
@@ -33301,6 +33307,26 @@ fn random_tutorial_case(dice: &mut Dice, explored: &mut ExploreCase) -> Tutorial
         nation_words,
         unit_kind_words,
         specialty_words,
+    }
+}
+
+/// Covers the squares around a colony with forests, so that one may be worth clearing,
+/// leaving the unit's own square as it is.
+fn plant_forests_around(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    colony_x: u8,
+    colony_y: u8,
+    unit_square: usize,
+) {
+    let side = EXPLORE_MAP_SIDE as i16;
+    for (column_step, row_step) in COMPASS_COLUMN_STEPS.iter().zip(COMPASS_ROW_STEPS).take(8) {
+        let x = i16::from(colony_x) + i16::from(*column_step);
+        let y = i16::from(colony_y) + i16::from(row_step);
+        let square = (y * side + x) as usize;
+        if (0..side).contains(&x) && (0..side).contains(&y) && square != unit_square {
+            explored.planes[0][square] = dice.pick(&TUTORIAL_FORESTS);
+        }
     }
 }
 
@@ -40391,7 +40417,7 @@ fn check_tut_matches_the_original() {
             0
         },
         Asking::CheckingTutorial,
-        4000,
+        16000,
         0x5cf7,
     );
 }
