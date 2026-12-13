@@ -43,7 +43,9 @@ use colonization_rules::colony::{
 };
 use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_base::{compute_colony_base_parameters, compute_colony_parameters};
-use colonization_rules::colony_building_site::colony_win_draw_abuilding;
+use colonization_rules::colony_building_site::{
+    colony_win_draw_abuilding, colony_win_draw_buildings,
+};
 use colonization_rules::colony_docks::colony_win_draw_colony_ships;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
@@ -12466,74 +12468,7 @@ fn building_site_cases() -> Vec<BuildingSiteCase> {
     let mut cases = Vec::new();
     for window in drawn_windows() {
         for _ in 0..CASES_EACH {
-            let colony = dice.pick(&[0, 1, 3]);
-            let inside = dice.pick(&[0, 1, 3, 8]);
-            let on_square = dice.pick(&[0, 1, 3, 6]);
-            let job_of_every_third = dice.pick(&[0, 5, 20, 25]);
-            let building = dice.pick(&SITE_BUILDINGS_GIVEN);
-            let more = [
-                colony + dice.pick(&[1, 2]),
-                byte_pair(inside, on_square),
-                byte_pair(dice.roll(29) as i16, dice.pick(&[0, 1, 5, 7])),
-                job_of_every_third,
-                dice.roll(1 << on_square) as i16,
-                byte_pair(dice.roll(6) as i16, dice.roll(6) as i16),
-                dice.pick(&[0, on_square.min(1), on_square]),
-                0,
-                0,
-                0,
-            ];
-            let kind = dice.roll(SITE_KINDS as u32) as i16;
-            let numbers = [
-                colony,
-                building,
-                dice.pick(&[0, 7, -20]),
-                dice.pick(&[0, -3, 40]),
-                kind,
-                dice.pick(&[-1, 0, inside, inside + 1]),
-            ];
-            let lesser_building = if building == 0 {
-                -1
-            } else {
-                dice.pick(&[-1, -1, 0])
-            };
-            let any_job = dice.roll(25) as i16;
-            let site = [
-                dice.pick(&[-1, -1, building, WAREHOUSE_BUILDING, STABLES_BUILDING]),
-                dice.pick(&[0, 1]),
-                dice.pick(&[0, 1, 3, 40]),
-                dice.pick(&[0, 1, 4]),
-                byte_pair(dice.pick(&[0, 1, 2, 3]), dice.pick(&[0, 1, 2])),
-                dice.pick(&LOW_BUILDING_BITS_GIVEN),
-                dice.pick(&HIGH_BUILDING_BITS_GIVEN),
-                if kind == UNSPANNED_SITE_KIND {
-                    NO_JOB_GIVEN
-                } else {
-                    dice.pick(&[-1, job_of_every_third, job_of_every_third, any_job])
-                },
-                lesser_building,
-                dice.pick(&[0, 1, on_square, 9]),
-            ];
-            let layouts = std::array::from_fn(|_| {
-                [
-                    dice.pick(&[0x40, 0x41, 0x7e]),
-                    dice.pick(&[0x30, 0x31]),
-                    dice.pick(&[0, 3, 10]),
-                    dice.pick(&[0x18, 0x20]),
-                    dice.pick(&[2, 8]),
-                    dice.pick(&[1, 4]),
-                    dice.pick(&[0x30, 0x40, 0x5a]),
-                ]
-            });
-            cases.push(BuildingSiteCase {
-                drawn: DrawnCase {
-                    numbers,
-                    more,
-                    ..window
-                },
-                site,
-                layouts,
-            });
+            cases.push(building_site_case(&mut dice, window));
         }
     }
     cases
@@ -12542,11 +12477,111 @@ fn building_site_cases() -> Vec<BuildingSiteCase> {
         .collect()
 }
 
+/// One case of a building site in a window, rolled from `dice`.
+fn building_site_case(dice: &mut Dice, window: DrawnCase) -> BuildingSiteCase {
+    let colony = dice.pick(&[0, 1, 3]);
+    let inside = dice.pick(&[0, 1, 3, 8]);
+    let on_square = dice.pick(&[0, 1, 3, 6]);
+    let job_of_every_third = dice.pick(&[0, 5, 20, 25]);
+    let building = dice.pick(&SITE_BUILDINGS_GIVEN);
+    let more = [
+        colony + dice.pick(&[1, 2]),
+        byte_pair(inside, on_square),
+        byte_pair(dice.roll(29) as i16, dice.pick(&[0, 1, 5, 7])),
+        job_of_every_third,
+        dice.roll(1 << on_square) as i16,
+        byte_pair(dice.roll(6) as i16, dice.roll(6) as i16),
+        dice.pick(&[0, on_square.min(1), on_square]),
+        0,
+        0,
+        0,
+    ];
+    let kind = dice.roll(SITE_KINDS as u32) as i16;
+    let numbers = [
+        colony,
+        building,
+        dice.pick(&[0, 7, -20]),
+        dice.pick(&[0, -3, 40]),
+        kind,
+        dice.pick(&[-1, 0, inside, inside + 1]),
+    ];
+    let lesser_building = if building == 0 {
+        -1
+    } else {
+        dice.pick(&[-1, -1, 0])
+    };
+    let any_job = dice.roll(25) as i16;
+    let site = [
+        dice.pick(&[-1, -1, building, WAREHOUSE_BUILDING, STABLES_BUILDING]),
+        dice.pick(&[0, 1]),
+        dice.pick(&[0, 1, 3, 40]),
+        dice.pick(&[0, 1, 4]),
+        byte_pair(dice.pick(&[0, 1, 2, 3]), dice.pick(&[0, 1, 2])),
+        dice.pick(&LOW_BUILDING_BITS_GIVEN),
+        dice.pick(&HIGH_BUILDING_BITS_GIVEN),
+        if kind == UNSPANNED_SITE_KIND {
+            NO_JOB_GIVEN
+        } else {
+            dice.pick(&[-1, job_of_every_third, job_of_every_third, any_job])
+        },
+        lesser_building,
+        dice.pick(&[0, 1, on_square, 9]),
+    ];
+    let layouts = std::array::from_fn(|_| {
+        [
+            dice.pick(&[0x40, 0x41, 0x7e]),
+            dice.pick(&[0x30, 0x31]),
+            dice.pick(&[0, 3, 10]),
+            dice.pick(&[0x18, 0x20]),
+            dice.pick(&[2, 8]),
+            dice.pick(&[1, 4]),
+            dice.pick(&[0x30, 0x40, 0x5a]),
+        ]
+    });
+    BuildingSiteCase {
+        drawn: DrawnCase {
+            numbers,
+            more,
+            ..window
+        },
+        site,
+        layouts,
+    }
+}
+
 fn draw_building_site_case(
     case: &BuildingSiteCase,
     game: &mut Game,
     system: &mut NotingSystem,
 ) -> ([i16; 2], Vec<u8>) {
+    put_building_site_case_into(case, game);
+    let drawn = &case.drawn;
+    let [colony, building, x, y, kind, _] = drawn.numbers;
+    colony_win_draw_abuilding(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &drawn.port(),
+        &drawn.frame().rect,
+        &ColonyWindow { colony, panel: 0 },
+        building,
+        x,
+        y,
+        kind,
+        START_FONTS[0],
+    );
+    (
+        [
+            game.current.colony_requested,
+            game.current.colony_record as i16,
+        ],
+        game.draw_labels.to_le_bytes().to_vec(),
+    )
+}
+
+/// Matches `put_a_building_site` in the oracle's runner.
+fn put_building_site_case_into(case: &BuildingSiteCase, game: &mut Game) {
     use colonization_rules::building::LESSER_BUILDING_OFFSET;
     use colonization_rules::colony::{
         BUILDING_BITS_OFFSET, CAPITOL_LEVEL_OFFSET, WAREHOUSE_LEVEL_OFFSET,
@@ -12554,7 +12589,7 @@ fn draw_building_site_case(
     use colonization_rules::colony_building_site::SiteKindLayout;
 
     let drawn = &case.drawn;
-    let [colony, building, x, y, kind, chosen] = drawn.numbers;
+    let [colony, building, _, _, _, chosen] = drawn.numbers;
     let [colony_count, _, _, _, ships, square, unit_count, ..] = drawn.more;
     let [new_building, show_icon_counts, bells_extra, first_production, levels, low_bits, high_bits, job, lesser_building, square_colonists] =
         case.site;
@@ -12613,28 +12648,6 @@ fn draw_building_site_case(
             }
         },
     );
-
-    colony_win_draw_abuilding(
-        game,
-        system,
-        &mut Controls::default(),
-        &report_window_showing(-1),
-        &drawn.port(),
-        &drawn.frame().rect,
-        &ColonyWindow { colony, panel: 0 },
-        building,
-        x,
-        y,
-        kind,
-        START_FONTS[0],
-    );
-    (
-        [
-            game.current.colony_requested,
-            game.current.colony_record as i16,
-        ],
-        game.draw_labels.to_le_bytes().to_vec(),
-    )
 }
 
 /// Matches the runner: no building has a lesser level or a job but the one drawn.
@@ -12647,6 +12660,143 @@ fn colony_win_draw_abuilding_matches_the_original() {
         "ColonyWin_DrawABuilding",
         &building_site_cases(),
         draw_building_site_case,
+    );
+}
+
+/// A colony screen's building sites: the colony and the one building with a job and a lesser
+/// level as for `BuildingSiteCase`; what stands at each place, where it is and its kind; and
+/// whether the sites are shown at once.
+struct BuildingSitesCase {
+    building_site: BuildingSiteCase,
+    buildings: [i8; SITE_PLACES],
+    places: [[i16; 2]; SITE_PLACES],
+    kinds: [u8; SITE_PLACES],
+    shown_at_once: i16,
+}
+
+/// Matches `SITE_PLACES` in the oracle's runner.
+const SITE_PLACES: usize = 15;
+const NO_BUILDING_AT_PLACE: i16 = -1;
+
+impl DrawnCaseWithMore for BuildingSitesCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.building_site.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.building_site.more_input();
+        bytes.extend(self.buildings.map(|building| building as u8));
+        for place in &self.places {
+            bytes.extend(numbers_bytes(place));
+        }
+        bytes.extend(self.kinds);
+        bytes.extend(self.shown_at_once.to_le_bytes());
+        bytes
+    }
+}
+
+/// Places with nothing built, with the building that has a job and with others; places of
+/// each kind, here and there over the window; shown at once and not, as nought, one and
+/// another number. Most places are bare, as a screen of fifteen buildings takes more calls
+/// than are compared.
+///
+/// Left out: the building with a job on a site of the last kind, whose row the program's
+/// slot spans give no width, so the original never ends laying it out (B65).
+fn building_sites_cases() -> Vec<BuildingSitesCase> {
+    const CASES_EACH: usize = 400;
+
+    let mut dice = Dice(0x51e5);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let building_site = building_site_case(&mut dice, window);
+            let worked_building = building_site.drawn.numbers[1];
+            let buildings: [i16; SITE_PLACES] = std::array::from_fn(|_| {
+                let other_building = dice.pick(&SITE_BUILDINGS_GIVEN);
+                dice.pick(&[
+                    NO_BUILDING_AT_PLACE,
+                    NO_BUILDING_AT_PLACE,
+                    NO_BUILDING_AT_PLACE,
+                    NO_BUILDING_AT_PLACE,
+                    worked_building,
+                    other_building,
+                ])
+            });
+            let kinds = buildings.map(|building| {
+                let spanned_kinds = if building == worked_building {
+                    UNSPANNED_SITE_KIND as u32
+                } else {
+                    SITE_KINDS as u32
+                };
+                dice.roll(spanned_kinds) as u8
+            });
+            let places = std::array::from_fn(|_| {
+                [dice.pick(&[0, 0x50, 0x120]), dice.pick(&[0, 0x40, 0xa0])]
+            });
+            cases.push(BuildingSitesCase {
+                building_site,
+                buildings: buildings.map(|building| building as i8),
+                places,
+                kinds,
+                shown_at_once: dice.pick(&[0, 0, 1, 7]),
+            });
+        }
+    }
+    cases
+        .into_iter()
+        .filter(|case| is_drawn_in_calls_compared(case, draw_building_sites_case))
+        .collect()
+}
+
+fn draw_building_sites_case(
+    case: &BuildingSitesCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    put_building_site_case_into(&case.building_site, game);
+    game.site_buildings = case.buildings;
+    game.site_places = case.places.map(|[x, y]| Point { x, y });
+    game.site_kinds[..SITE_PLACES].copy_from_slice(&case.kinds);
+    let drawn = &case.building_site.drawn;
+    let port = drawn.port();
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let colony_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    colony_win_draw_buildings(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &colony_screen,
+        &drawn.screen(),
+        &ColonyWindow {
+            colony: drawn.numbers[0],
+            panel: 0,
+        },
+        case.shown_at_once != 0,
+        START_FONTS[0],
+    );
+    (
+        [
+            game.current.colony_requested,
+            game.current.colony_record as i16,
+        ],
+        game.draw_labels.to_le_bytes().to_vec(),
+    )
+}
+
+#[test]
+fn colony_win_draw_buildings_matches_the_original() {
+    let cases = building_sites_cases();
+    assert!(cases.len() > 400, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "ColonyWin_DrawBuildings",
+        &cases,
+        draw_building_sites_case,
     );
 }
 

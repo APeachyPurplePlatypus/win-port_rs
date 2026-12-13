@@ -1,23 +1,26 @@
-//! One building site of the colony screen: the building, what is made in it, who works in
-//! it, and how many levels of a warehouse or capitol it has.
+//! The building sites of the colony screen: on each, the building or the bare ground, what
+//! is made in it, who works in it, and how many levels of a warehouse or capitol it has.
 
 use crate::cash_flow::output_of_building;
 use crate::colony::Colony;
 use crate::colony_facts::{base_building, has_building, job_of_building};
+use crate::colony_ground::colony_win_draw_atree;
 use crate::colony_people::guys_at_building;
 use crate::colony_rows::{colony_win_draw_fort, colony_win_draw_individual, SLOT_KINDS};
 use crate::control_chain::Controls;
 use crate::current::set_colony;
 use crate::drawing::{Port, Sprite};
 use crate::drawn_icons::draw_icon_row;
-use crate::game::Game;
+use crate::game::{Game, SITE_COUNT};
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::icon_row::IconRowPlace;
 use crate::popup_text::PopupFonts;
-use crate::screen_area::Rect;
-use crate::screen_windows::ColonyWindow;
+use crate::screen_area::{Point, Rect};
+use crate::screen_windows::{colony_win_update_colony, ColonyWindow, ScreenPicture};
 use crate::text::{write_decimal, LONGEST_NUMBER_BYTES};
 use crate::window_classes::ReportWindowParts;
+use crate::window_ref::Screen;
+use crate::window_system::copy_rect_to_screen_1010_e6a4;
 
 const ROUTINE: &str = "ColonyWin_DrawABuilding";
 
@@ -45,6 +48,10 @@ const OUTPUT_STYLE: i16 = 0;
 const LEVELS_COLOR: u8 = 0xff;
 const STABLES_LEVELS_UP: i16 = 11;
 const LEVELS_ALIGNMENT: i16 = 0;
+
+/// The part of the colony screen the building sites fill, from its corner.
+const SITES_WIDTH: i16 = 0x190;
+const SITES_HEIGHT: i16 = 0x109;
 
 /// Where things are drawn on a building site of each kind, from the site's corner, as the
 /// program's data holds it: how big the site is, where its row of workers starts, and where
@@ -345,4 +352,46 @@ fn colony_record<'game>(game: &'game Game, window: &ColonyWindow) -> &'game Colo
         .ok()
         .and_then(|colony| game.colonies.get(colony))
         .unwrap_or_else(|| panic!("{ROUTINE} reads colony {}", window.colony))
+}
+
+/// The original's `ColonyWin_DrawBuildings`: draws the colony screen's fifteen building
+/// sites over its picture, each place's building or, where it has none, its ground; with
+/// `is_shown_at_once`, the sites are copied to the screen.
+#[allow(clippy::too_many_arguments)]
+pub fn colony_win_draw_buildings(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    colony_screen: &ScreenPicture,
+    screen: &Screen,
+    window: &ColonyWindow,
+    is_shown_at_once: bool,
+    fonts: PopupFonts,
+) {
+    set_colony(game, window.colony);
+    colony_win_update_colony(host, colony_screen, 0, 0, SITES_WIDTH, SITES_HEIGHT);
+    let port = colony_screen.window_port;
+    let frame = colony_screen.shown_at;
+    for site in 0..SITE_COUNT {
+        let building = i16::from(game.site_buildings[site]);
+        let Point { x, y } = game.site_places[site];
+        let kind = i16::from(game.site_kinds[site]);
+        if building >= 0 {
+            colony_win_draw_abuilding(
+                game, host, controls, report, port, frame, window, building, x, y, kind, fonts,
+            );
+        } else {
+            colony_win_draw_atree(game, host, port, frame, window, x, y, kind);
+        }
+    }
+    if is_shown_at_once {
+        let sites = Rect {
+            left: frame.left,
+            top: frame.top,
+            right: frame.left.wrapping_add(SITES_WIDTH),
+            bottom: frame.top.wrapping_add(SITES_HEIGHT),
+        };
+        copy_rect_to_screen_1010_e6a4(host, port, screen, Some(&sites));
+    }
 }

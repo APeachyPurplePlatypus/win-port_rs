@@ -8585,16 +8585,15 @@ static void put_the_site_layouts(const struct building_site_case *site)
     }
 }
 
-static void draw_ColonyWin_DrawABuilding(void)
+static void put_a_building_site(const struct building_site_case *given)
 {
-    struct building_site_case site;
+    struct building_site_case site = *given;
     Colony *colony = &g_colonies[drawn.numbers[0]];
     int number_place = colony_number_place();
     int building = drawn.numbers[1];
     int on_square = high_byte(drawn.more[1]);
     int index;
 
-    read_exactly(&site, sizeof site);
     ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
     last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
     __builtin_memset(noted, 0, sizeof noted);
@@ -8639,13 +8638,60 @@ static void draw_ColonyWin_DrawABuilding(void)
     g_show_icon_counts = (unsigned char)site.show_icon_counts;
     g_draw_labels = 0;
     put_the_site_layouts(&site);
-    ColonyWin_DrawABuilding((void *)drawn_window, building, drawn.numbers[2], drawn.numbers[3],
-                            drawn.numbers[4]);
+}
+
+static void draw_ColonyWin_DrawABuilding(void)
+{
+    struct building_site_case site;
+
+    read_exactly(&site, sizeof site);
+    put_a_building_site(&site);
+    ColonyWin_DrawABuilding((void *)drawn_window, drawn.numbers[1], drawn.numbers[2],
+                            drawn.numbers[3], drawn.numbers[4]);
     drawn_result = (i16)g_cur_colony_idx;
     second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
     write_i16(g_draw_labels);
 }
 static void run_ColonyWin_DrawABuilding_cases(void) { run_drawn_cases(draw_ColonyWin_DrawABuilding); }
+
+/* ColonyWin_DrawBuildings
+ * The colony and its buildings are put in as for ColonyWin_DrawABuilding, the building given
+ * being the one with a job and a lesser level; then the sites. The ground of each kind of
+ * site is the program's own, as for ColonyWin_DrawATree.
+ * numbers, more and the site: as for ColonyWin_DrawABuilding
+ * then: for each of the fifteen places its building, a signed byte; where it is, across and
+ * down, 16-bit each; its kind, a byte; and, 16-bit, whether the sites are shown at once.
+ * answer's numbers: the colony the game was last asked for, and the record that is current;
+ * then whether counts are drawn over rows afterwards. */
+#define SITE_PLACES 15
+
+struct building_sites_case {
+    signed char buildings[SITE_PLACES];
+    Pos places[SITE_PLACES];
+    unsigned char kinds[SITE_PLACES];
+    i16 shown_at_once;
+} __attribute__((packed));
+
+extern void ColonyWin_DrawBuildings(void *window, int redraw);
+
+static void draw_ColonyWin_DrawBuildings(void)
+{
+    struct building_site_case site;
+    struct building_sites_case sites;
+
+    read_exactly(&site, sizeof site);
+    read_exactly(&sites, sizeof sites);
+    put_a_building_site(&site);
+    __builtin_memcpy(g_site_ground, program_site_grounds, sizeof program_site_grounds);
+    __builtin_memcpy(g_site_building, sites.buildings, sizeof sites.buildings);
+    __builtin_memcpy(g_site_pos, sites.places, sizeof sites.places);
+    __builtin_memcpy(g_site_kind, sites.kinds, sizeof sites.kinds);
+    ColonyWin_DrawBuildings((void *)drawn_window, sites.shown_at_once);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+    write_i16(g_draw_labels);
+}
+static void run_ColonyWin_DrawBuildings_cases(void) { run_drawn_cases(draw_ColonyWin_DrawBuildings); }
 
 __attribute__((weak)) Sprite g_flag_art[0x12];
 __attribute__((weak)) Sprite g_flag_sprite;
@@ -23057,6 +23103,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawFort", run_ColonyWin_DrawFort_cases },
     { "ColonyWin_DrawABuilding", run_ColonyWin_DrawABuilding_cases },
+    { "ColonyWin_DrawBuildings", run_ColonyWin_DrawBuildings_cases },
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
