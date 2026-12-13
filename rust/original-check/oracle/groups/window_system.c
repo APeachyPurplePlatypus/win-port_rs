@@ -8481,6 +8481,62 @@ static void run_ColonyWin_DrawColonists_cases(void)
     run_drawn_cases(draw_ColonyWin_DrawColonists);
 }
 
+/* ColonyWin_DrawFort
+ * The colony screen names its colony as for ColonyWin_DrawColonists, and the colony's people
+ * are put in as there. The units on its square stand in one stack from unit 0 down, on the
+ * colony's square, which is off the map. The slots' spans are the program's own.
+ * numbers: the colony; where the row starts, across and down; how many the row is laid out
+ *          for; the colonist chosen; how many colonists the square is counted to hold
+ * more: how many colonies there are; the people inside and on the square, their
+ *       specialities and the job of every third person, as for ColonyWin_DrawColonists;
+ *       which units on the square are ships, a bit each from the lowest; the colony's
+ *       square, across and down; how many units there are
+ * answer: the colony made current, by number and by record */
+#define SQUARE_SHIP_KIND 13
+#define NOT_A_COLONIST (-1)
+
+extern void ColonyWin_DrawFort(void *window, int x, int y, int count);
+
+static void draw_ColonyWin_DrawFort(void)
+{
+    Colony *colony = &g_colonies[drawn.numbers[0]];
+    int number_place = colony_number_place();
+    int on_square = high_byte(drawn.more[1]);
+    int unit;
+
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+
+    g_game.colony_count = drawn.more[0];
+    __builtin_memset(&g_colonies[0], 0, sizeof g_colonies[0]);
+    __builtin_memset(colony, 0, sizeof *colony);
+    put_people_into(colony);
+    colony->x = (unsigned char)drawn.more[5];
+    colony->y = (unsigned char)(drawn.more[5] >> 8);
+    g_unit_type_class[SQUARE_SHIP_KIND] = NOT_A_COLONIST;
+    for (unit = 0; unit < on_square; unit++) {
+        g_units[unit].link = unit - 1;
+        g_units[unit].x = colony->x;
+        g_units[unit].y = colony->y;
+        if (drawn.more[4] >> unit & 1)
+            g_units[unit].type = SQUARE_SHIP_KIND;
+    }
+    g_game.unit_count = drawn.more[6];
+    g_map_size.w = 0;
+    g_map_size.h = 0;
+    __builtin_memcpy(g_slot_span, program_slot_spans, sizeof program_slot_spans);
+    g_tile_colonists = drawn.numbers[5];
+    g_selected_colonist = drawn.numbers[4];
+    g_text_colour = SELECTION_TEXT_COLOUR;
+    ColonyWin_DrawFort((void *)drawn_window, drawn.numbers[1], drawn.numbers[2], drawn.numbers[3]);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawFort_cases(void) { run_drawn_cases(draw_ColonyWin_DrawFort); }
+
 __attribute__((weak)) Sprite g_flag_art[0x12];
 __attribute__((weak)) Sprite g_flag_sprite;
 __attribute__((weak)) Sprite g_icon_sprite;
@@ -22539,6 +22595,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_CargoLine", run_PediaWin_CargoLine_cases },
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
+    { "ColonyWin_DrawFort", run_ColonyWin_DrawFort_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
