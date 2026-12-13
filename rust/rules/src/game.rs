@@ -425,6 +425,8 @@ pub struct Game {
     pub tribes: TribeTable,
     pub settlements: SettlementTable,
     pub routes: RouteTable,
+    /// The unit whose trade route the route editor shows, or a negative number for none.
+    pub route_unit: i16,
     pub job_of_building: JobOfBuildingTable,
     pub building_of_job: BuildingOfJobTable,
     /// How wide the row of people's pictures is in each kind of slot of a building on the
@@ -839,6 +841,7 @@ impl Game {
             tribes: [Tribe::BLANK; TRIBE_COUNT],
             settlements: [Settlement::BLANK; SETTLEMENT_TABLE_CAPACITY],
             routes: [Route::BLANK; ROUTE_TABLE_CAPACITY],
+            route_unit: 0,
             job_of_building: [0; BUILDING_COUNT as usize],
             building_of_job: [0; BUILDING_JOB_COUNT as usize],
             slot_spans: [0; SLOT_KINDS],

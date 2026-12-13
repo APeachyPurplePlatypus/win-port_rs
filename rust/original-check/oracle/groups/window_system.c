@@ -18735,6 +18735,69 @@ static int unit_made_on_the_docks(void *name, int chosen, void *typed, int kind)
 
 static void run_unit_from_docks_cases(void) { run_popup_ask_cases(unit_made_on_the_docks); }
 
+/* route_name
+ * Run as ask_port's runner runs it, the case's letters and flags unused. The ports' case
+ * goes on with the stop's own:
+ * case:   the route made current (16-bit); every route's record; the stop current and the
+ *         unit the route editor shows (16-bit each); the carriers' case, as route_delete's
+ *         runner reads it, laid over unit PORT_UNIT.
+ * answer: before popup_ask's answer, what ask_port's runner writes; every route's record;
+ *         each carrier's byte of route and stop and its orders; the stop current and where
+ *         its entry starts, counted from the route table (16-bit each). */
+extern void route_name(void);
+
+#define NAMING_ROUTE_RECORDS 12
+
+struct stop_naming_case {
+    i16 route;
+    unsigned char routes[NAMING_ROUTE_RECORDS][sizeof g_routes[0]];
+    i16 stop;
+    i16 unit;
+    struct route_deletion_case carriers;
+} __attribute__((packed));
+
+static int stop_named(void *name, int chosen, void *typed, int kind)
+{
+    struct port_asking_case ports;
+    struct stop_naming_case naming;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&ports, sizeof ports) || !read_exactly(&naming, sizeof naming))
+        exit(1);
+    set_up_the_ports(&ports);
+    __builtin_memcpy(g_routes, naming.routes, sizeof naming.routes);
+    set_dest(naming.route);
+    g_route_stop = naming.stop;
+    g_route_unit = naming.unit;
+    g_game.unit_count = naming.carriers.unit_count;
+    __builtin_memset(&g_units[PORT_UNIT + 1], 0, (DELETION_UNITS - 1) * sizeof g_units[0]);
+    for (index = 0; index < DELETION_UNITS; index++) {
+        g_units[index].type = naming.carriers.units[index].type;
+        g_units[index].spec = (char)naming.carriers.units[index].route;
+        g_units[index].orders = naming.carriers.units[index].orders;
+    }
+    for (index = 0; index < DELETION_UNIT_TYPES; index++)
+        g_unit_types[index].holds = naming.carriers.holds[index];
+    route_name();
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    write_exactly(g_routes, sizeof naming.routes);
+    for (index = 0; index < DELETION_UNITS; index++) {
+        write_exactly(&g_units[index].spec, 1);
+        write_exactly(&g_units[index].orders, 1);
+    }
+    write_i16((i16)g_route_stop);
+    write_i16((i16)((char *)g_cur_route_stop - (char *)g_routes));
+    return 0;
+}
+
+static void run_route_name_cases(void) { run_popup_ask_cases(stop_named); }
+
 /* land_ho
  * Run as popup_ask's runner runs it, the routine's answer nought.
  * case:   the power whose turn it is and the game's flags (16-bit each); the powers' texts;
@@ -20665,6 +20728,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_job", run_set_job_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
+    { "route_name", run_route_name_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
     { "indian_make_peace", run_indian_make_peace_cases },
