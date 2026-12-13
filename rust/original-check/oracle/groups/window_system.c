@@ -15985,6 +15985,12 @@ extern Font *g_popup_font_small;
     "EUROPEARM\0Muskets %NUMBER0, tools %NUMBER1, horses %NUMBER2\n\0" \
     "ARMOPTIONS\0Activate\nSentry\nTo front\nArm\nDisarm\nTools\nNo tools\nHorses\n" \
     "No horses\nMissionary\nColonist\nNo changes\n\0" \
+    "MISSION0\0%STRING0 of %STRING1 welcomed in %STRING2 %NUMBER0 by the %STRING3\n\0" \
+    "MISSION1\0%STRING0 of %STRING1 tolerated in %STRING2 %NUMBER0\n\0" \
+    "MISSION2\0%STRING0 of %STRING1 watched by the %STRING3\n\0" \
+    "MISSION3\0%STRING0 of %STRING1 feared\n\0" \
+    "HERESY0\0%STRING0 heresy upheld against %STRING1 by the %STRING2\n\0" \
+    "HERESY1\0%STRING0 heresy rejected for %STRING1 by the %STRING2\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22143,6 +22149,230 @@ static int learned(void *name, int unit, void *typed, int nation)
 
 static void run_tribe_live_cases(void) { run_popup_ask_cases(learned); }
 
+/* tribe_mission
+ * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
+ * its flags, the tribe's nation as the trade gives it, the four settlements' owners given
+ * anew. Mission word N is the first of SEARCH_POOL's texts for an even N and the second for
+ * an odd one, season word S the other way round. The trade's case goes on with:
+ * case:   each settlement's owner (one byte each); how many units there are and the unit
+ *         selected (16-bit each); the records of the first MISSION_UNITS units, the one
+ *         given standing for the trading unit, of which only the owner byte, the home
+ *         settlement, the speciality and the units above and below are laid over it; each
+ *         power's count of units (one byte each); the map's features; how many colonies
+ *         there are (16-bit) and the records of the first MISSION_COLONIES; the year, the
+ *         season, the nation viewing, whether event music is on and whether the game's disc
+ *         is in the drive (16-bit each).
+ * answer: before popup_ask's answer, what tribe_trade's runner writes, then the
+ *         settlements' and the first MISSION_UNITS units' records; how many units there
+ *         are and the unit selected (16-bit each); each power's count of units (one byte
+ *         each); the map's features; the colony current, the distance found (16-bit each)
+ *         and whether the colony is the viewing player's and the grid marks done (one byte
+ *         each); the calls made to the sound player and whether the game's disc is in the
+ *         drive (16-bit each). */
+#define MISSION_UNITS 18
+#define MISSION_COLONIES 2
+#define MISSION_WORDS 4
+#define MISSION_SEASONS 2
+#define MISSION_UNIT_OWNER 3
+#define MISSION_UNIT_HOME 6
+#define MISSION_UNIT_SPECIALTY 23
+#define MISSION_UNIT_LINKS 24
+
+extern void tribe_mission(int u, int nation, int named);
+extern i16 player_calls_made;
+
+struct founding_case {
+    unsigned char owners[BURNED_SETTLEMENTS];
+    i16 unit_count;
+    i16 selected_unit;
+    unsigned char units[MISSION_UNITS][sizeof g_units[0]];
+    unsigned char unit_counts[TRADE_POWERS];
+    unsigned char features[TRADE_MAP_BYTES];
+    i16 colony_count;
+    unsigned char colonies[MISSION_COLONIES][sizeof g_colonies[0]];
+    i16 year;
+    i16 season;
+    i16 view_nation;
+    i16 event_music;
+    i16 game_disc;
+} __attribute__((packed));
+
+static unsigned char mission_features[TRADE_MAP_BYTES];
+
+static void set_up_the_mission(const struct founding_case *mission, int unit)
+{
+    unsigned char *missionary = (unsigned char *)&g_units[unit];
+    const unsigned char *given = mission->units[unit];
+    int index;
+
+    for (index = 0; index < BURNED_SETTLEMENTS; index++)
+        g_settlements[index].owner = mission->owners[index];
+    g_game.unit_count = mission->unit_count;
+    g_game.selected_unit = mission->selected_unit;
+    for (index = 0; index < MISSION_UNITS; index++) {
+        if (index != unit)
+            __builtin_memcpy(&g_units[index], mission->units[index], sizeof g_units[0]);
+    }
+    missionary[MISSION_UNIT_OWNER] = given[MISSION_UNIT_OWNER];
+    missionary[MISSION_UNIT_HOME] = given[MISSION_UNIT_HOME];
+    missionary[MISSION_UNIT_SPECIALTY] = given[MISSION_UNIT_SPECIALTY];
+    __builtin_memcpy(missionary + MISSION_UNIT_LINKS, given + MISSION_UNIT_LINKS, 4);
+    __builtin_memcpy(g_nation_unit_count, mission->unit_counts, TRADE_POWERS);
+    __builtin_memcpy(mission_features, mission->features, TRADE_MAP_BYTES);
+    g_plane1 = mission_features;
+    g_game.colony_count = mission->colony_count;
+    __builtin_memcpy(g_colonies, mission->colonies, sizeof mission->colonies);
+    for (index = 0; index < MISSION_WORDS; index++)
+        g_mission_word[index] = (i16)(index % 2);
+    for (index = 0; index < MISSION_SEASONS; index++)
+        g_season_word[index] = (index + 1) % 2;
+    g_game.year = mission->year;
+    g_game.season = mission->season;
+    g_game.view_nation = mission->view_nation;
+    g_sound_music = 0;
+    g_sound_event_music = mission->event_music;
+    g_sound_effects = 0;
+    g_cd_is_game_disc = mission->game_disc;
+    player_calls_made = 0;
+}
+
+static void write_the_mission(void)
+{
+    i16 colony = (i16)g_cur_colony_idx;
+    i16 distance = (i16)g_nearest_dist;
+
+    write_exactly(g_settlements, BURNED_SETTLEMENTS * sizeof g_settlements[0]);
+    write_exactly(g_units, MISSION_UNITS * sizeof g_units[0]);
+    write_i16(g_game.unit_count);
+    write_i16(g_game.selected_unit);
+    write_exactly(g_nation_unit_count, TRADE_POWERS);
+    write_exactly(mission_features, TRADE_MAP_BYTES);
+    write_i16(colony);
+    write_i16(distance);
+    write_exactly(&g_cur_colony_is_players, 1);
+    write_exactly(&g_grid_marks_done, 1);
+    write_i16(player_calls_made);
+    write_i16((i16)g_cd_is_game_disc);
+}
+
+static void write_the_village_visit(const struct trade_case *trade, int unit)
+{
+    int index;
+    u32 state;
+
+    write_the_missions();
+    write_exactly(&g_settlements[TRADE_VILLAGE], sizeof g_settlements[0]);
+    write_exactly(&g_tribes[trade->tribe], sizeof g_tribes[0]);
+    write_exactly(g_nations, TRADE_POWERS * sizeof g_nations[0]);
+    write_exactly(&g_units[unit], sizeof g_units[0]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_sell[index]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_buy[index]);
+    write_i16((i16)g_cargo_amount);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    write_i16((i16)g_mood);
+    for (index = 0; index < TRADE_MESSAGE_NUMBERS; index++)
+        write_exactly(&g_text_args[index], 4);
+    write_the_mission();
+}
+
+static int missioned(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct founding_case mission;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&mission, sizeof mission))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_mission(&mission, unit);
+    tribe_mission(unit, nation, trade.tribe_nation);
+    write_the_village_visit(&trade, unit);
+    return 0;
+}
+
+static void run_tribe_mission_cases(void) { run_popup_ask_cases(missioned); }
+
+/* tribe_heresy
+ * Run as tribe_mission's runner runs it, with the denunciation's own case laid over the
+ * settlements, the tribe and the missionary, and the same answer.
+ * case:   after tribe_mission's case, each settlement's column, row, flags, size and
+ *         mission (one byte each); the tribe's anger at each power (16-bit each); the
+ *         missionary's speciality and each colony's power (one byte each); the column,
+ *         row and kind (one byte each) and the units above and below (16-bit each) of each
+ *         of the first MISSION_UNITS units; the map's continents. */
+#define HERESY_PLACE_BYTES 5
+
+extern void tribe_heresy(int u, int nat, unsigned char tribe);
+
+struct heresy_case {
+    unsigned char places[BURNED_SETTLEMENTS][HERESY_PLACE_BYTES];
+    i16 angers[TRADE_POWERS];
+    signed char specialty;
+    unsigned char colony_nations[MISSION_COLONIES];
+    struct {
+        unsigned char x, y, kind;
+        i16 above, below;
+    } __attribute__((packed)) unit_places[MISSION_UNITS];
+    unsigned char continents[TRADE_MAP_BYTES];
+} __attribute__((packed));
+
+static unsigned char heresy_continents[TRADE_MAP_BYTES];
+
+static void set_up_the_heresy(const struct heresy_case *heresy, int tribe, int unit)
+{
+    int index;
+
+    for (index = 0; index < BURNED_SETTLEMENTS; index++) {
+        g_settlements[index].x = heresy->places[index][0];
+        g_settlements[index].y = heresy->places[index][1];
+        g_settlements[index].flags = heresy->places[index][2];
+        g_settlements[index].size = heresy->places[index][3];
+        g_settlements[index].mission = (signed char)heresy->places[index][4];
+    }
+    for (index = 0; index < TRADE_POWERS; index++)
+        g_tribes[tribe].anger[index] = heresy->angers[index];
+    g_units[unit].spec = heresy->specialty;
+    for (index = 0; index < MISSION_COLONIES; index++)
+        g_colonies[index].nation = heresy->colony_nations[index];
+    for (index = 0; index < MISSION_UNITS; index++) {
+        g_units[index].x = heresy->unit_places[index].x;
+        g_units[index].y = heresy->unit_places[index].y;
+        g_units[index].type = heresy->unit_places[index].kind;
+        g_units[index].link = heresy->unit_places[index].above;
+        g_units[index].link2 = heresy->unit_places[index].below;
+    }
+    __builtin_memcpy(heresy_continents, heresy->continents, TRADE_MAP_BYTES);
+    g_plane2 = heresy_continents;
+}
+
+static int denounced(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct founding_case mission;
+    struct heresy_case heresy;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&mission, sizeof mission)
+        || !read_exactly(&heresy, sizeof heresy))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_mission(&mission, unit);
+    set_up_the_heresy(&heresy, trade.tribe, unit);
+    tribe_heresy(unit, nation, (unsigned char)trade.tribe_nation);
+    write_the_village_visit(&trade, unit);
+    return 0;
+}
+
+static void run_tribe_heresy_cases(void) { run_popup_ask_cases(denounced); }
+
+
 /* tribe_hostile
  * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
  * its flags, the tribe's nation as the trade gives it. Every record of the first
@@ -23842,6 +24072,8 @@ const struct oracle_runner window_system_runners[] = {
     { "move_to_top", run_move_to_top_cases },
     { "ColonyWin_ColonyClickUnits", run_ColonyWin_ColonyClickUnits_cases },
     { "europe_click_unit", run_europe_click_unit_cases },
+    { "tribe_mission", run_tribe_mission_cases },
+    { "tribe_heresy", run_tribe_heresy_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },

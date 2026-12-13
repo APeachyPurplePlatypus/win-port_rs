@@ -210,6 +210,14 @@ pub fn shift_left_in_sixteen_bits(value: u16, count: i16) -> u16 {
     value.checked_shl(used_count).unwrap_or(0)
 }
 
+/// `value >> count` as the original computes it: a signed shift in a 16-bit register, on a
+/// processor that uses only the low five bits of the count, so counts of 15 to 31 leave only
+/// the sign.
+pub fn shift_right_in_sixteen_bits(value: i16, count: i16) -> i16 {
+    let used_count = count as u32 & SHIFT_COUNT_MASK;
+    (i32::from(value) >> used_count) as i16
+}
+
 fn smaller_of(first: i16, second: i16) -> i16 {
     first.min(second)
 }
