@@ -15868,6 +15868,59 @@ static int burn_missions_asked(void *name, int tribe, void *typed, int nation)
 
 static void run_tribe_burn_missions_cases(void) { run_popup_ask_cases(burn_missions_asked); }
 
+/* mission_burned
+ * Run as tribe_burn_missions's runner runs it, the text shown given as the case's text, or
+ * none by the runner without a text. The missions' case goes on with the treaty the
+ * burning tribe holds with the power and the one the power holds with it (one byte each).
+ * answer: before popup_ask's answer, the settlements' mission bytes and the two treaties
+ *         (one byte each). */
+extern void mission_burned(void *text, int tribe, int nation);
+
+struct mission_case {
+    unsigned char tribes_treaty;
+    unsigned char powers_treaty;
+} __attribute__((packed));
+
+static void burn_a_mission(void *text, int tribe, int nation)
+{
+    struct mission_case mission;
+    unsigned char treaty;
+
+    read_and_set_up_the_burn();
+    if (!read_exactly(&mission, sizeof mission))
+        exit(1);
+    set_treaty(tribe + 4, nation, mission.tribes_treaty);
+    set_treaty(nation, tribe + 4, mission.powers_treaty);
+    mission_burned(text, tribe, nation);
+    write_the_missions();
+    treaty = (unsigned char)get_treaty(tribe + 4, nation);
+    write_exactly(&treaty, 1);
+    treaty = (unsigned char)get_treaty(nation, tribe + 4);
+    write_exactly(&treaty, 1);
+}
+
+static int mission_burned_with_a_text(void *name, int tribe, void *typed, int nation)
+{
+    (void)typed;
+    burn_a_mission(name, tribe, nation);
+    return 0;
+}
+
+static int mission_burned_without_a_text(void *name, int tribe, void *typed, int nation)
+{
+    (void)name;
+    (void)typed;
+    burn_a_mission(0, tribe, nation);
+    return 0;
+}
+
+static void run_mission_burned_cases(void) { run_popup_ask_cases(mission_burned_with_a_text); }
+
+static void run_mission_burned_without_a_text_cases(void)
+{
+    run_popup_ask_cases(mission_burned_without_a_text);
+}
+
 /* piss_off
  * Run as tribe_burn_missions' runner runs it, the tribe given as the case's letters and the
  * European power, one of the four, as its flags. The burn's case goes on with the alarm's
@@ -18859,6 +18912,8 @@ const struct oracle_runner window_system_runners[] = {
     { "top_unit_in_square", run_top_unit_in_square_cases },
     { "say_where", run_say_where_cases },
     { "tribe_burn_missions", run_tribe_burn_missions_cases },
+    { "mission_burned", run_mission_burned_cases },
+    { "mission_burned_without_a_text", run_mission_burned_without_a_text_cases },
     { "piss_off", run_piss_off_cases },
     { "village_anger", run_village_anger_cases },
     { "set_field", run_set_field_cases },

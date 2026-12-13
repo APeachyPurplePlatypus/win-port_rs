@@ -176,7 +176,7 @@ use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
-use colonization_rules::mission_burning::tribe_burn_missions;
+use colonization_rules::mission_burning::{mission_burned, tribe_burn_missions};
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
@@ -29159,6 +29159,7 @@ struct AskCase {
     king_tax: Option<KingTaxCase>,
     welcome: Option<WelcomeCase>,
     cheat_test: Option<CheatTestCase>,
+    mission: Option<MissionCase>,
     edict: Option<EdictCase>,
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
@@ -30775,6 +30776,51 @@ impl WelcomeCase {
     }
 }
 
+/// The treaties between the tribe that burns the missions and the power whose missions
+/// burn, each way.
+#[derive(Clone)]
+struct MissionCase {
+    tribe: i16,
+    nation: i16,
+    tribes_treaty: u8,
+    powers_treaty: u8,
+}
+
+/// Left out: no nation, whose control byte the original reads before the powers' records.
+const POWERS_WHOSE_MISSIONS_BURN: [i16; 5] = [0, 1, 3, 4, 11];
+/// Treaties with and without peace, among other terms.
+const MISSION_TREATIES_GIVEN: [u8; 5] = [0x00, 0x40, 0x60, 0x20, 0xff];
+
+impl MissionCase {
+    fn tribe_nation(&self) -> i16 {
+        self.tribe + i16::from(EUROPEAN_NATION_COUNT)
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        let (tribe, nation) = (self.tribe_nation(), self.nation);
+        let treaties = [
+            (tribe, nation, self.tribes_treaty),
+            (nation, tribe, self.powers_treaty),
+        ];
+        for (holder, other, treaty) in treaties {
+            set_treaty(
+                &mut game.nations,
+                &mut game.tribes,
+                holder,
+                other,
+                i16::from(treaty),
+            );
+        }
+    }
+
+    fn written(&self, game: &Game) -> Vec<u8> {
+        let (tribe, nation) = (self.tribe_nation(), self.nation);
+        [(tribe, nation), (nation, tribe)]
+            .map(|(holder, other)| get_treaty(&game.nations, &game.tribes, holder, other) as u8)
+            .to_vec()
+    }
+}
+
 /// The game's flags and the counts the cheat menu's test entry shows.
 #[derive(Clone)]
 struct CheatTestCase {
@@ -32089,6 +32135,9 @@ impl AskCase {
         if let Some(welcome) = &self.welcome {
             bytes.extend(welcome.oracle_input());
         }
+        if let Some(mission) = &self.mission {
+            bytes.extend([mission.tribes_treaty, mission.powers_treaty]);
+        }
         if let Some(cheat_test) = &self.cheat_test {
             bytes.extend(numbers_bytes(&[
                 cheat_test.game_flags,
@@ -32210,6 +32259,9 @@ impl AskCase {
         if let Some(welcome) = &self.welcome {
             welcome.set_up(&mut game);
         }
+        if let Some(mission) = &self.mission {
+            mission.set_up(&mut game);
+        }
         if let Some(cheat_test) = &self.cheat_test {
             game.header.set_game_flags(cheat_test.game_flags);
             game.header.set_unit_count(cheat_test.unit_count);
@@ -32323,6 +32375,9 @@ impl AskCase {
         }
         if self.burn.is_some() {
             bytes.extend(BurnCase::written(&game));
+        }
+        if let Some(mission) = &self.mission {
+            bytes.extend(mission.written(&game));
         }
         if self.alarm.is_some() {
             bytes.extend(AlarmCase::written(&game, self.letter_limit, self.kind));
@@ -32537,6 +32592,9 @@ enum Asking {
     /// The cheat menu's test entry starts the war of independence over, as the game's flags
     /// and counts given lay out.
     TestingTheWar,
+    /// A tribe burns a power's missions, as the missions' case and the two nations' treaties
+    /// lay out.
+    BurningMission,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32656,7 +32714,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::MovingStack => dice.pick(&UNITS_MOVED),
         Asking::SortingStack => dice.pick(&UNITS_SORTED),
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
-        Asking::BurningMissions => dice.pick(&TRIBES_BURNING),
+        Asking::BurningMissions | Asking::BurningMission => dice.pick(&TRIBES_BURNING),
         Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
         Asking::ThreateningVillage => dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
         Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
@@ -32694,6 +32752,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::OnSquare => dice.pick(&SEARCHED_PLACES),
             Asking::SayingWhere => dice.pick(&PLACES_SAID),
             Asking::BurningMissions => dice.pick(&POWERS_BURNED),
+            Asking::BurningMission => dice.pick(&POWERS_WHOSE_MISSIONS_BURN),
             Asking::RaisingAlarm => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::ThreateningVillage => dice.roll(2) as i16,
             Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
@@ -32808,7 +32867,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let burn = match asking {
-        Asking::BurningMissions | Asking::RaisingAlarm => {
+        Asking::BurningMissions | Asking::RaisingAlarm | Asking::BurningMission => {
             Some(random_burn_case(dice, letter_limit, kind))
         }
         Asking::Trading | Asking::Learning => trade
@@ -32859,6 +32918,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let king_tax = match asking {
         Asking::AdjustingTax => Some(random_king_tax_case(dice)),
+        _ => None,
+    };
+    let mission = match asking {
+        Asking::BurningMission => Some(MissionCase {
+            tribe: letter_limit,
+            nation: kind,
+            tribes_treaty: dice.pick(&MISSION_TREATIES_GIVEN),
+            powers_treaty: dice.pick(&MISSION_TREATIES_GIVEN),
+        }),
         _ => None,
     };
     let cheat_test = match asking {
@@ -32970,6 +33038,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         king_tax,
         welcome,
         cheat_test,
+        mission,
         edict,
         routes,
         defence,
@@ -33911,6 +33980,44 @@ fn say_where_matches_the_original() {
         Asking::SayingWhere,
         400,
         0x5c50,
+    );
+}
+
+#[test]
+fn mission_burned_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "mission_burned",
+        |game, system, controls, report, text, nation, fonts| {
+            let (name, tribe) = (Some(text.name), text.chosen);
+            mission_burned(game, system, controls, report, name, tribe, nation, fonts);
+            0
+        },
+        Asking::BurningMission,
+        1000,
+        0x5c61,
+    );
+}
+
+#[test]
+fn mission_burned_without_a_text_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "mission_burned_without_a_text",
+        |game, system, controls, report, text, nation, fonts| {
+            mission_burned(
+                game,
+                system,
+                controls,
+                report,
+                None,
+                text.chosen,
+                nation,
+                fonts,
+            );
+            0
+        },
+        Asking::BurningMission,
+        400,
+        0x5c62,
     );
 }
 
