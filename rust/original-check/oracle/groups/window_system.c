@@ -238,6 +238,8 @@ extern long ticks_to_report;
 
 /* The main window, which shift_key hands on unread. */
 __attribute__((weak)) MainWin g_main_win;
+/* The colony screen's window record, whose window try_to_set_job hands on. */
+__attribute__((weak)) DialogWin g_colony_win_rec;
 /* The menus FreezeMenus greys commands of. */
 __attribute__((weak)) MenuClass g_menu_owner;
 
@@ -15168,6 +15170,22 @@ extern Font *g_popup_font_small;
     "DECLAREWAR\0The %STRING0 declare war on the %STRING1\n\0" \
     "CARGOUNLOAD\0Unload at %STRING0\n\0" \
     "CARGOLOAD\0Load at %STRING0\n\0" \
+    "KEEPSTOCKADE\0The stockade must keep three\n\0" \
+    "MORETHANTHREE\0No more than three at this work\n\0" \
+    "FULL\0%STRING0 is full\n\0" \
+    "ABANDON\0Leave %STRING0 empty?\n@OPTIONS\nStay\nLeave\n\0" \
+    "ABANDON2\0Leave %STRING0, the last colony?\n@OPTIONS\nStay\nLeave\n\0" \
+    "UNIV3\0The university is full\n\0" \
+    "COLLEGE2\0The college is full\n\0" \
+    "SCHOOL1\0The schoolhouse is full\n\0" \
+    "NOTEACHER\0Nothing to teach\n\0" \
+    "NEEDCOLLEGE\0A %STRING0 teaches in a college\n\0" \
+    "NEEDUNIVERSITY\0A %STRING0 teaches in a university\n\0" \
+    "NODOCKS\0No docks to fish from\n\0" \
+    "SIEGE\0The colony is under siege\n\0" \
+    "INDIANLAND\0The %STRING0 claim this land\n@OPTIONS\nTake it\nRespect the claim\nPay %NUMBER1 gold\n\0" \
+    "INDIANBRIBE\0The %STRING0 take the gold\n\0" \
+    "TUTORIAL7\0Build a stockade in %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18937,54 +18955,43 @@ struct job_case {
     i16 arguments[2];
 } __attribute__((packed));
 
-static int job_set(void *name, int chosen, void *typed, int kind)
+/* Reads a job's case after the created unit's and sets it up, as set_job's runner does. */
+static void set_up_the_job(struct create_case *created, struct job_case *given)
 {
-    struct create_case created;
-    struct job_case given;
     Colony *colony;
     int index;
-    int transfer;
-    int population;
-    int unit_count;
-    i16 answer;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
-    set_up_the_creation(&created);
-    if (!read_exactly(&given, sizeof given))
+    set_up_the_creation(created);
+    if (!read_exactly(given, sizeof *given))
         exit(1);
-    colony = &g_colonies[given.colony];
-    colony->pop = given.population;
-    colony->nation = given.nation;
-    colony->x = given.x;
-    colony->y = given.y;
-    __builtin_memcpy(colony->jobs, given.jobs, JOB_PEOPLE);
+    colony = &g_colonies[given->colony];
+    colony->pop = given->population;
+    colony->nation = given->nation;
+    colony->x = given->x;
+    colony->y = given->y;
+    __builtin_memcpy(colony->jobs, given->jobs, JOB_PEOPLE);
     for (index = 0; index < JOB_EQUIPMENT_COUNT; index++)
-        colony->stock[job_equipment[index]] = given.equipment_stocks[index];
-    set_colony(given.colony);
+        colony->stock[job_equipment[index]] = given->equipment_stocks[index];
+    set_colony(given->colony);
     for (index = 0; index < 24; index++) {
-        g_unit_type_class[index] = given.unit_kind_jobs[index];
-        g_unit_types[index].moves = given.moves[index];
+        g_unit_type_class[index] = given->unit_kind_jobs[index];
+        g_unit_types[index].moves = given->moves[index];
     }
-    __builtin_memcpy(g_job_unit_type, given.job_unit_kinds, sizeof given.job_unit_kinds);
-    g_tile_first_unit = given.first_unit;
+    __builtin_memcpy(g_job_unit_type, given->job_unit_kinds, sizeof given->job_unit_kinds);
+    g_tile_first_unit = given->first_unit;
     g_tile_colonists = JOB_SQUARE_COUNT_BEFORE;
     g_tile_units = JOB_SQUARE_COUNT_BEFORE;
     g_tile_noncarriers = JOB_SQUARE_COUNT_BEFORE;
-    g_tile_sel = given.picked;
-    g_game.selected_unit = given.selected;
+    g_tile_sel = given->picked;
+    g_game.selected_unit = given->selected;
     g_game_brains.phase = JOB_PHASE_BEFORE;
     g_abandon_flag = 0;
-    transfer = job_transfer_type(given.arguments[0], given.arguments[1]);
-    population = g_cur_colony_rec->pop;
-    unit_count = g_game.unit_count;
-    answer = (i16)set_job(given.arguments[0], given.arguments[1]);
-    if ((transfer == JOB_LEAVES_THE_COLONY && g_game.unit_count == unit_count)
-        || (transfer == JOB_JOINS_THE_COLONY && population >= JOB_MOST_PEOPLE))
-        answer = JOB_ANSWER_UNSET;
-    write_the_creation(&created, answer);
+}
+
+/* Writes what set_job's runner writes, `answer` standing for the routine's. */
+static void write_the_job(struct create_case *created, i16 answer)
+{
+    write_the_creation(created, answer);
     write_i16(g_tile_first_unit);
     write_i16(g_tile_colonists);
     write_i16(g_tile_units);
@@ -18993,10 +19000,210 @@ static int job_set(void *name, int chosen, void *typed, int kind)
     write_i16(g_game.selected_unit);
     write_i16(g_game_brains.phase);
     write_i16(g_abandon_flag);
+}
+
+/* Whether set_job leaves its answer unset (B114) for a move asked of it now. */
+struct unset_answer_check {
+    int transfer;
+    int population;
+    int unit_count;
+};
+
+static struct unset_answer_check note_before_the_move(int colonist, int job)
+{
+    struct unset_answer_check before;
+
+    before.transfer = job_transfer_type(colonist, job);
+    before.population = g_cur_colony_rec->pop;
+    before.unit_count = g_game.unit_count;
+    return before;
+}
+
+static int is_answer_left_unset(struct unset_answer_check before)
+{
+    return (before.transfer == JOB_LEAVES_THE_COLONY && g_game.unit_count == before.unit_count)
+           || (before.transfer == JOB_JOINS_THE_COLONY && before.population >= JOB_MOST_PEOPLE);
+}
+
+static int job_set(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct job_case given;
+    struct unset_answer_check before;
+    i16 answer;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_job(&created, &given);
+    before = note_before_the_move(given.arguments[0], given.arguments[1]);
+    answer = (i16)set_job(given.arguments[0], given.arguments[1]);
+    if (is_answer_left_unset(before))
+        answer = JOB_ANSWER_UNSET;
+    write_the_job(&created, answer);
     return 0;
 }
 
 static void run_set_job_cases(void) { run_popup_ask_cases(job_set); }
+
+/* try_to_set_job
+ * Run as set_job's runner runs it, on its cases, with the colony screen's record a window of
+ * its own, TRY_COLONY_SCREEN, the compass's and the fields' steps laid out, so that units
+ * around the colony may besiege it and its people work its fields, the events' music on and
+ * another disc in the drive, so that the amen is heard. Where set_job leaves its answer
+ * unset (B114), the colonist of the row and the one selected, and the person brought in
+ * where the routine notes one, are written as nought, as the port takes it. The job's case
+ * goes on with the try's:
+ * case:   each speciality's school (16-bit each); whether a square of the colony screen's map
+ *         is noted, its column and row (16-bit each); the claim on each square, by column
+ *         and then row (one byte each); every byte of TRY_TRIBES tribes; the settlements
+ *         counted (16-bit) and every byte of TRY_SETTLEMENTS settlements; each power's gold
+ *         (32-bit each) and colonies counted (one byte each); the year, the game's flags,
+ *         the hint flags, the nation on turn, the settlement current and the person brought
+ *         in (16-bit each); the level of difficulty and each unit kind's attack (one byte
+ *         each).
+ * answer: before popup_ask's answer, what set_job's runner writes, with the routine's answer
+ *         in place of set_job's; the claims; every byte of the tribes; each power's gold;
+ *         the hint flags, the person brought in, the colonist of the row and the one
+ *         selected, whether the colony screen runs, whether a square is noted, the
+ *         settlement and the tribe current, and whether the game's disc is in the drive
+ *         (16-bit each). */
+extern int try_to_set_job(int colonist, int job);
+
+#define TRY_SPECIALTIES 28
+#define TRY_MAP_SIDE 5
+#define TRY_TRIBES 8
+#define TRY_SETTLEMENTS 4
+#define TRY_POWERS 4
+#define TRY_UNIT_KINDS 24
+#define TRY_COLONY_SCREEN 0x7c01
+/* The tribe current, the colonist of the row and the one selected before the try, which
+ * the case does not choose. */
+#define TRY_TRIBE_BEFORE 3
+#define TRY_ROW_COLONIST_BEFORE 7
+#define TRY_SELECTED_COLONIST_BEFORE 9
+
+extern void set_tribe(int tribe);
+extern int get_job(int colonist);
+
+/* The first job held outside the colony, whose holder try_to_set_job notes as brought in. */
+#define TRY_FIRST_JOB_OUTSIDE 19
+
+struct job_try_case {
+    i16 schools[TRY_SPECIALTIES];
+    i16 pending[3];
+    signed char claims[TRY_MAP_SIDE][TRY_MAP_SIDE];
+    unsigned char tribes[TRY_TRIBES][sizeof g_tribes[0]];
+    i16 settlement_count;
+    unsigned char settlements[TRY_SETTLEMENTS][sizeof g_settlements[0]];
+    int32_t gold[TRY_POWERS];
+    unsigned char colony_counts[TRY_POWERS];
+    i16 year;
+    i16 game_flags;
+    i16 hint_flags;
+    i16 turn_nation;
+    i16 settlement;
+    i16 person_brought_in;
+    unsigned char difficulty;
+    unsigned char attacks[TRY_UNIT_KINDS];
+} __attribute__((packed));
+
+static void set_up_the_try(const struct job_try_case *tried)
+{
+    int index;
+
+    for (index = 0; index < TRY_SPECIALTIES; index++)
+        g_spec_recs[index].school = tried->schools[index];
+    g_pending_flag = tried->pending[0];
+    g_pending_col = tried->pending[1];
+    g_pending_row = tried->pending[2];
+    __builtin_memcpy(g_tile_tribe, tried->claims, sizeof tried->claims);
+    __builtin_memcpy(g_tribes, tried->tribes, sizeof tried->tribes);
+    g_game.settlement_count = tried->settlement_count;
+    __builtin_memcpy(g_settlements, tried->settlements, sizeof tried->settlements);
+    for (index = 0; index < TRY_UNIT_KINDS; index++)
+        g_unit_types[index].attack = tried->attacks[index];
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+    __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+    g_sound_event_music = 1;
+    g_cd_is_game_disc = 0;
+    for (index = 0; index < TRY_POWERS; index++) {
+        g_nations[index].gold = tried->gold[index];
+        g_nation_colony_count[index] = tried->colony_counts[index];
+    }
+    g_game.year = tried->year;
+    g_game.game_flags = tried->game_flags;
+    g_game.hint_flags = tried->hint_flags;
+    g_game.turn_nation = tried->turn_nation;
+    g_game.difficulty = tried->difficulty;
+    set_tribe(TRY_TRIBE_BEFORE);
+    g_row_colonist = TRY_ROW_COLONIST_BEFORE;
+    g_selected_colonist = TRY_SELECTED_COLONIST_BEFORE;
+    g_cur_settlement = tried->settlement;
+    g_colony_c24 = tried->person_brought_in;
+    g_open_flag = 1;
+    ((Screen *)&g_colony_win_rec)->win = (void *)TRY_COLONY_SCREEN;
+    ((Screen *)&g_colony_win_rec)->disabled = 0;
+}
+
+static void write_the_try(void)
+{
+    int index;
+
+    write_exactly(g_tile_tribe, sizeof g_tile_tribe);
+    write_exactly(g_tribes, TRY_TRIBES * sizeof g_tribes[0]);
+    for (index = 0; index < TRY_POWERS; index++)
+        write_exactly(&g_nations[index].gold, 4);
+    write_i16(g_game.hint_flags);
+    write_i16(g_colony_c24);
+    write_i16(g_row_colonist);
+    write_i16(g_selected_colonist);
+    write_i16(g_open_flag);
+    write_i16(g_pending_flag);
+    write_i16(g_cur_settlement);
+    write_i16(g_cur_tribe);
+    write_i16(g_cd_is_game_disc);
+}
+
+static int job_tried(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct job_case given;
+    struct job_try_case tried;
+    struct unset_answer_check before;
+    int colonist;
+    int job;
+    int old_job;
+    int answer;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_job(&created, &given);
+    if (!read_exactly(&tried, sizeof tried))
+        exit(1);
+    set_up_the_try(&tried);
+    colonist = given.arguments[0];
+    job = given.arguments[1];
+    before = note_before_the_move(colonist, job);
+    old_job = get_job(colonist);
+    answer = try_to_set_job(colonist, job);
+    if (answer == 0 && is_answer_left_unset(before)) {
+        g_row_colonist = JOB_ANSWER_UNSET;
+        g_selected_colonist = JOB_ANSWER_UNSET;
+        if (old_job >= TRY_FIRST_JOB_OUTSIDE)
+            g_colony_c24 = JOB_ANSWER_UNSET;
+    }
+    write_the_job(&created, (i16)answer);
+    write_the_try();
+    return 0;
+}
+
+static void run_try_to_set_job_cases(void) { run_popup_ask_cases(job_tried); }
 
 /* unit_from_docks
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
@@ -21198,6 +21405,7 @@ const struct oracle_runner window_system_runners[] = {
     { "explore_square", run_explore_square_cases },
     { "create_unit", run_create_unit_cases },
     { "set_job", run_set_job_cases },
+    { "try_to_set_job", run_try_to_set_job_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },

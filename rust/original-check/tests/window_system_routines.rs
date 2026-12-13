@@ -79,7 +79,7 @@ use colonization_rules::crown_purchases::royal_edicts;
 use colonization_rules::crown_seizures::{kill_offboard, purge_square};
 use colonization_rules::crown_taxes::king_adjust_tax;
 use colonization_rules::crown_welcome::king_welcome;
-use colonization_rules::current::{set_colony, set_village};
+use colonization_rules::current::{set_colony, set_tribe, set_village};
 use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop as popup_backdrop;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
@@ -144,6 +144,7 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::intervention::intervention;
+use colonization_rules::job_moves::try_to_set_job;
 use colonization_rules::job_objections::job_change_legal;
 use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
@@ -987,7 +988,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 165] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 181] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1206,6 +1207,22 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 165] = [
     (b"DECLAREWAR", b"The %STRING0 declare war on the %STRING1\n\0"),
     (b"CARGOUNLOAD", b"Unload at %STRING0\n\0"),
     (b"CARGOLOAD", b"Load at %STRING0\n\0"),
+    (b"KEEPSTOCKADE", b"The stockade must keep three\n\0"),
+    (b"MORETHANTHREE", b"No more than three at this work\n\0"),
+    (b"FULL", b"%STRING0 is full\n\0"),
+    (b"ABANDON", b"Leave %STRING0 empty?\n@OPTIONS\nStay\nLeave\n\0"),
+    (b"ABANDON2", b"Leave %STRING0, the last colony?\n@OPTIONS\nStay\nLeave\n\0"),
+    (b"UNIV3", b"The university is full\n\0"),
+    (b"COLLEGE2", b"The college is full\n\0"),
+    (b"SCHOOL1", b"The schoolhouse is full\n\0"),
+    (b"NOTEACHER", b"Nothing to teach\n\0"),
+    (b"NEEDCOLLEGE", b"A %STRING0 teaches in a college\n\0"),
+    (b"NEEDUNIVERSITY", b"A %STRING0 teaches in a university\n\0"),
+    (b"NODOCKS", b"No docks to fish from\n\0"),
+    (b"SIEGE", b"The colony is under siege\n\0"),
+    (b"INDIANLAND", b"The %STRING0 claim this land\n@OPTIONS\nTake it\nRespect the claim\nPay %NUMBER1 gold\n\0"),
+    (b"INDIANBRIBE", b"The %STRING0 take the gold\n\0"),
+    (b"TUTORIAL7", b"Build a stockade in %STRING0\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29255,6 +29272,7 @@ struct AskCase {
     exploration: Option<ExploreCase>,
     creation: Option<CreateCase>,
     job: Option<JobCase>,
+    job_try: Option<JobTryCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
     preassign: Option<PreassignCase>,
@@ -32886,6 +32904,264 @@ thread_local! {
     static JOB_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
 }
 
+/// The try's case of `try_to_set_job`, laid over set_job's: each speciality's school, the
+/// square of the colony screen's map noted for the move, the tribes' claims on that map,
+/// the tribes, the settlements, each power's gold and colonies counted, the year, the game's
+/// and the hints' flags, the nation on turn, the settlement current, the person brought in,
+/// the level of difficulty and each unit kind's attack, so that units around the colony may
+/// besiege it.
+#[derive(Clone)]
+struct JobTryCase {
+    schools: [i16; JOB_SPECIALTIES],
+    pending: [i16; 3],
+    claims: [[i8; TRY_MAP_SIDE]; TRY_MAP_SIDE],
+    tribes: [[u8; tribe::TRIBE_RECORD_BYTES]; TRIBE_COUNT],
+    settlement_count: i16,
+    settlements: [[u8; settlement::SETTLEMENT_RECORD_BYTES]; TRY_SETTLEMENTS],
+    gold: [i32; TRY_POWERS],
+    colony_counts: [u8; TRY_POWERS],
+    year: i16,
+    game_flags: i16,
+    hint_flags: i16,
+    turn_nation: i16,
+    settlement: i16,
+    person_brought_in: i16,
+    difficulty: u8,
+    attacks: [u8; UNIT_TYPE_COUNT],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const TRY_MAP_SIDE: usize = 5;
+const TRY_SETTLEMENTS: usize = 4;
+const TRY_POWERS: usize = 4;
+const TRY_COLONY_SCREEN: u32 = 0x7c01;
+/// The tribe current, the colonist of the row and the one selected before the try.
+const TRY_TRIBE_BEFORE: i16 = 3;
+const TRY_ROW_COLONIST_BEFORE: i16 = 7;
+const TRY_SELECTED_COLONIST_BEFORE: i16 = 9;
+/// The colony's name, short enough for any popup that names it.
+const TRY_COLONY_NAME: &[u8] = b"Roanoke\0";
+/// The colony's fields, each worked by one of its people or by nobody.
+const TRY_FIELDS: usize = 8;
+const TRY_NOBODY_WORKING: u8 = 0xff;
+/// Jobs asked for: the 25 the advisor counts. Left out: jobs past them, which
+/// `job_change_legal` would count past its list.
+const TRY_JOBS_COUNTED: u32 = 25;
+/// The plain colonist from the docks is looked up as an indentured servant, whose school
+/// is never the college's or the university's here: the original would name the colonist
+/// from the docks, past the table of specialities, for the school it needs.
+const TRY_INDENTURED_SERVANT: usize = 25;
+const TRY_SERVANT_SCHOOLS: [i16; 3] = [0, 1, 4];
+/// Claims: none, often, and each tribe's. Left out: claims by a power, for which the routine
+/// would make current a tribe numbered below the first.
+const TRY_CLAIMS: [i8; 10] = [-1, -1, 4, 5, 6, 7, 8, 9, 10, 11];
+const TRY_TREATIES: [u8; 5] = [0, 0x40, 0x20, 0x60, 0xff];
+/// A tribe's level and land sold, and its anger with each power, about each step of the
+/// price. Larger values are left out: the price would pass 16 bits, which the oracle's
+/// 32-bit arithmetic does not wrap.
+const TRY_TRIBE_LEVELS: u32 = 4;
+const TRY_LAND_SALES: u32 = 16;
+const TRY_ANGERS: [i16; 8] = [0, 24, 25, 49, 50, 74, 75, 100];
+const TRY_ANGER_OFFSET: usize = 70;
+const TRY_TREATIES_OFFSET: usize = 58;
+const TRY_GOLD: [i32; 6] = [0, 1, 99, 1000, 30000, -5];
+const TRY_YEARS: [i16; 4] = [1500, 1575, 1576, 1700];
+const TRY_GAME_FLAGS: [i16; 4] = [0, 0x80, 0x81, 0x7f];
+const TRY_HINT_FLAGS: [i16; 4] = [0, 0x400, 0x401, 0x3ff];
+const TRY_PEOPLE_BROUGHT_IN: [i16; 3] = [-1, 0, 3];
+const TRY_DIFFICULTIES: u32 = 5;
+/// Attacks: none, the weakest, and more.
+const TRY_ATTACKS: [u8; 4] = [0, 1, 2, 4];
+/// Jobs held, now and then, and jobs asked for, half the time: a few, teachers often, so
+/// that schools fill.
+const TRY_JOBS_HELD: [u8; 9] = [0, 8, 9, 10, 13, 13, 13, 18, 21];
+const TRY_JOBS_ASKED: [i16; 10] = [8, 9, 10, 13, 16, 18, 19, 20, 23, 24];
+/// Specialities: those `job_change_legal`'s cases hold, and the preacher's and the
+/// missionary's, whose own work is met with an amen.
+const TRY_SPECIALTIES_HELD: [u8; 8] = [0, 4, 13, 16, 18, 24, 25, 28];
+/// Colonies counted for each power: few, about the last colony's warning. The created
+/// unit's case holds them too, as the original's tallies do; the oracle keeps them apart.
+const TRY_MOST_COLONIES: u32 = 4;
+
+fn random_job_try_case(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    created: &mut CreateCase,
+    job: &mut JobCase,
+) -> JobTryCase {
+    let colony_counts = std::array::from_fn(|_| dice.roll(TRY_MOST_COLONIES) as u8);
+    created.tallies[1] = colony_counts;
+    for unit in &mut explored.units {
+        unit[SPECIALTY_OFFSET] = dice.pick(&TRY_SPECIALTIES_HELD);
+    }
+    let colony = &mut explored.colonies[job.colony as usize];
+    for specialty in &mut colony[SPECIALTIES_OFFSET..][..JOB_PEOPLE] {
+        *specialty = dice.pick(&TRY_SPECIALTIES_HELD);
+    }
+    for building in &mut colony[BUILDING_BITS_OFFSET..][..JOB_BUILDING_BYTES] {
+        *building = dice.pick(&JOB_BUILDING_BYTES_GIVEN);
+    }
+    colony[colony::NAME_OFFSET..][..TRY_COLONY_NAME.len()].copy_from_slice(TRY_COLONY_NAME);
+    let people = job.population.max(1) as u32;
+    for worker in &mut colony[colony::WORKPLACES_OFFSET..][..TRY_FIELDS] {
+        *worker = if dice.roll(3) == 0 {
+            TRY_NOBODY_WORKING
+        } else {
+            dice.roll(people) as u8
+        };
+    }
+    if dice.roll(2) == 0 {
+        job.jobs = std::array::from_fn(|_| dice.pick(&TRY_JOBS_HELD));
+    }
+    job.arguments[1] = if dice.roll(2) == 0 {
+        dice.pick(&TRY_JOBS_ASKED)
+    } else {
+        dice.roll(TRY_JOBS_COUNTED) as i16
+    };
+    let mut schools: [i16; JOB_SPECIALTIES] = std::array::from_fn(|_| dice.pick(&SCHOOLS_GIVEN));
+    schools[TRY_INDENTURED_SERVANT] = dice.pick(&TRY_SERVANT_SCHOOLS);
+    JobTryCase {
+        schools,
+        pending: [
+            dice.roll(3).min(1) as i16,
+            dice.roll(TRY_MAP_SIDE as u32) as i16,
+            dice.roll(TRY_MAP_SIDE as u32) as i16,
+        ],
+        claims: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&TRY_CLAIMS))),
+        tribes: std::array::from_fn(|_| random_try_tribe(dice)),
+        settlement_count: 1 + dice.roll(TRY_SETTLEMENTS as u32) as i16,
+        settlements: std::array::from_fn(|_| random_try_settlement(dice)),
+        gold: std::array::from_fn(|_| dice.pick(&TRY_GOLD)),
+        colony_counts,
+        year: dice.pick(&TRY_YEARS),
+        game_flags: dice.pick(&TRY_GAME_FLAGS),
+        hint_flags: dice.pick(&TRY_HINT_FLAGS),
+        turn_nation: dice.roll(TRY_POWERS as u32) as i16,
+        settlement: dice.roll(2) as i16,
+        person_brought_in: dice.pick(&TRY_PEOPLE_BROUGHT_IN),
+        difficulty: dice.roll(TRY_DIFFICULTIES) as u8,
+        attacks: std::array::from_fn(|_| dice.pick(&TRY_ATTACKS)),
+    }
+}
+
+fn random_try_tribe(dice: &mut Dice) -> [u8; tribe::TRIBE_RECORD_BYTES] {
+    let mut record: [u8; tribe::TRIBE_RECORD_BYTES] =
+        std::array::from_fn(|_| dice.roll(0x100) as u8);
+    record[tribe::LEVEL_OFFSET] = dice.roll(TRY_TRIBE_LEVELS) as u8;
+    record[tribe::LAND_SALES_OFFSET] = dice.roll(TRY_LAND_SALES) as u8;
+    for treaty in &mut record[TRY_TREATIES_OFFSET..][..TRY_POWERS] {
+        *treaty = dice.pick(&TRY_TREATIES);
+    }
+    for anger in record[TRY_ANGER_OFFSET..].chunks_mut(2) {
+        anger.copy_from_slice(&dice.pick(&TRY_ANGERS).to_le_bytes());
+    }
+    record
+}
+
+fn random_try_settlement(dice: &mut Dice) -> [u8; settlement::SETTLEMENT_RECORD_BYTES] {
+    let mut record: [u8; settlement::SETTLEMENT_RECORD_BYTES] =
+        std::array::from_fn(|_| dice.roll(0x100) as u8);
+    record[settlement::X_OFFSET] = dice.roll(EXPLORE_MAP_SIDE as u32) as u8;
+    record[settlement::Y_OFFSET] = dice.roll(EXPLORE_MAP_SIDE as u32) as u8;
+    record[settlement::OWNER_OFFSET] = 4 + dice.roll(TRIBE_COUNT as u32) as u8;
+    record
+}
+
+impl JobTryCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.schools);
+        bytes.extend(numbers_bytes(&self.pending));
+        bytes.extend(self.claims.iter().flatten().map(|&claim| claim as u8));
+        bytes.extend(self.tribes.concat());
+        bytes.extend(self.settlement_count.to_le_bytes());
+        bytes.extend(self.settlements.concat());
+        for gold in self.gold {
+            bytes.extend(gold.to_le_bytes());
+        }
+        bytes.extend(self.colony_counts);
+        bytes.extend(numbers_bytes(&[
+            self.year,
+            self.game_flags,
+            self.hint_flags,
+            self.turn_nation,
+            self.settlement,
+            self.person_brought_in,
+        ]));
+        bytes.push(self.difficulty);
+        bytes.extend(self.attacks);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, school) in game.specialties.iter_mut().zip(self.schools) {
+            record.0[SPECIALTY_SCHOOL_OFFSET..][..2].copy_from_slice(&school.to_le_bytes());
+        }
+        let [is_noted, column, row] = self.pending;
+        game.pending_land_use.is_noted = is_noted;
+        game.pending_land_use.column = column;
+        game.pending_land_use.row = row;
+        game.land_claims = self.claims;
+        for (record, bytes) in game.tribes.iter_mut().zip(&self.tribes) {
+            record.0 = *bytes;
+        }
+        game.header.set_settlement_count(self.settlement_count);
+        for (record, bytes) in game.settlements.iter_mut().zip(&self.settlements) {
+            record.0 = *bytes;
+        }
+        for (record, gold) in game.nations.iter_mut().zip(self.gold) {
+            record.0[nation::GOLD_OFFSET..][..4].copy_from_slice(&gold.to_le_bytes());
+        }
+        game.standings.colony_counts = self.colony_counts;
+        game.header.set_year(self.year);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_hint_flags(self.hint_flags);
+        game.header.set_turn_nation(self.turn_nation);
+        game.header.set_difficulty(self.difficulty);
+        for (kind, attack) in game.unit_types.iter_mut().zip(self.attacks) {
+            kind.0[ATTACK_OFFSET] = attack;
+        }
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        game.steps.field_column_steps = RING_COLUMN_STEPS;
+        game.steps.field_row_steps = RING_ROW_STEPS;
+        game.event_music_on = 1;
+        game.is_game_disc_in_drive = false;
+        set_tribe(game, TRY_TRIBE_BEFORE);
+        game.row_colonist = TRY_ROW_COLONIST_BEFORE;
+        game.selected_colonist = TRY_SELECTED_COLONIST_BEFORE;
+        game.current.settlement_requested = self.settlement;
+        game.person_brought_in = self.person_brought_in;
+        game.is_colony_window_running = true;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game
+            .land_claims
+            .iter()
+            .flatten()
+            .map(|&claim| claim as u8)
+            .collect();
+        for record in &game.tribes {
+            bytes.extend(record.0);
+        }
+        for record in game.nations.iter().take(TRY_POWERS) {
+            bytes.extend(&record.0[nation::GOLD_OFFSET..][..4]);
+        }
+        bytes.extend(numbers_bytes(&[
+            game.header.hint_flags(),
+            game.person_brought_in,
+            game.row_colonist,
+            game.selected_colonist,
+            i16::from(game.is_colony_window_running),
+            game.pending_land_use.is_noted,
+            game.current.settlement_requested,
+            game.current.tribe_requested,
+            i16::from(game.is_game_disc_in_drive),
+        ]));
+        bytes
+    }
+}
+
 /// A tribe's raid on one of a fight's colonies, the fight's case saying everything else:
 /// the tribe's nation, the colony, the settlement raiding and whether the raid is forced;
 /// every byte of the tribes, the powers, the settlements and the buildings; the job worked
@@ -35826,6 +36102,9 @@ impl AskCase {
         if let Some(job) = &self.job {
             bytes.extend(job.oracle_input());
         }
+        if let Some(job_try) = &self.job_try {
+            bytes.extend(job_try.oracle_input());
+        }
         if let Some(raid) = &self.raid {
             bytes.extend(raid.oracle_input());
         }
@@ -36026,6 +36305,9 @@ impl AskCase {
         if let Some(job) = &self.job {
             job.set_up(&mut game);
         }
+        if let Some(job_try) = &self.job_try {
+            job_try.set_up(&mut game);
+        }
         if let Some(raid) = &self.raid {
             raid.set_up(&mut game);
         }
@@ -36213,6 +36495,9 @@ impl AskCase {
         if self.job.is_some() {
             bytes.extend(JobCase::written(&game));
         }
+        if self.job_try.is_some() {
+            bytes.extend(JobTryCase::written(&game));
+        }
         if self.raid.is_some() {
             bytes.extend(RaidCase::written(&game));
         }
@@ -36311,6 +36596,8 @@ const ASK_LETTER_WIDTHS: [i16; 2] = [0, 7];
 /// The answers a popup may be given: none, an item, cancelled, and past every item.
 const ASK_ANSWERS: [i16; 4] = [0, 2, -1, 0x65];
 const CANCELLED: i16 = -1;
+/// Answers to the advisor's warnings and a tribe's claim: each item, and cancelled.
+const TRY_ANSWERS: [i16; 6] = [0, 1, 2, 3, -1, 0x65];
 
 /// What the routine a case is made for asks the popup to do.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36500,6 +36787,9 @@ enum Asking {
     /// One of the current colony's people is given a job, as the job's case lays out, which
     /// may run a popup for each square around the colony.
     ObjectingToJob,
+    /// One of the current colony's people is moved to a job on the colony screen, as the
+    /// job's case and the try's lay out.
+    TryingJob,
     /// A tribe meets a wagon train, as the trade's case and the meeting's lay out.
     MeetingWagons,
 }
@@ -36661,6 +36951,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Preassigning
         | Asking::Beaching
         | Asking::ObjectingToJob
+        | Asking::TryingJob
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::OrderingCargo
@@ -36749,6 +37040,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Fortifying
                 | Asking::Besieging
                 | Asking::ObjectingToJob
+                | Asking::TryingJob
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -36966,19 +37258,28 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Exploring
         | Asking::Creating
         | Asking::SettingJob
+        | Asking::TryingJob
         | Asking::MakingOnTheDocks
         | Asking::Purchasing => Some(random_explore_case(dice)),
         _ => None,
     };
     let mut creation = match asking {
-        Asking::Creating | Asking::SettingJob | Asking::MakingOnTheDocks | Asking::Purchasing => {
-            Some(random_create_case(dice))
+        Asking::Creating
+        | Asking::SettingJob
+        | Asking::TryingJob
+        | Asking::MakingOnTheDocks
+        | Asking::Purchasing => Some(random_create_case(dice)),
+        _ => None,
+    };
+    let mut job = match (asking, &mut exploration, &mut creation) {
+        (Asking::SettingJob | Asking::TryingJob, Some(explored), Some(created)) => {
+            Some(random_job_case(dice, explored, created))
         }
         _ => None,
     };
-    let job = match (asking, &mut exploration, &mut creation) {
-        (Asking::SettingJob, Some(explored), Some(created)) => {
-            Some(random_job_case(dice, explored, created))
+    let job_try = match (asking, &mut exploration, &mut creation, &mut job) {
+        (Asking::TryingJob, Some(explored), Some(created), Some(job)) => {
+            Some(random_job_try_case(dice, explored, created, job))
         }
         _ => None,
     };
@@ -37094,6 +37395,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
         Asking::OrderingCargo => &CARGO_ORDER_ANSWERS,
+        Asking::TryingJob => &TRY_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -37161,6 +37463,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         exploration,
         creation,
         job,
+        job_try,
         raid,
         docks,
         preassign,
@@ -39815,6 +40118,41 @@ fn set_job_matches_the_original() {
         Asking::SettingJob,
         4000,
         0x5c7a,
+    );
+}
+
+/// One of a colony's people moved on the colony screen, past the advisor's objections and a
+/// tribe's claim on the land noted for the move, on set_job's cases. Whether the payment is
+/// greyed is not seen: the claim's popup is the routine's own, and its answers are given
+/// whatever is greyed.
+#[test]
+fn try_to_set_job_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "try_to_set_job",
+        |game, system, controls, report, _, _, fonts| {
+            let [person, job] = JOB_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let mut colony_screen = Screen {
+                window: WindowRef(TRY_COLONY_SCREEN),
+                ..Screen::default()
+            };
+            let answer = try_to_set_job(
+                game,
+                system,
+                &mut clock,
+                controls,
+                report,
+                &mut colony_screen,
+                person,
+                job,
+                fonts,
+            );
+            CREATE_MADE.with(|made| made.set(answer));
+            0
+        },
+        Asking::TryingJob,
+        4000,
+        0x5c87,
     );
 }
 
