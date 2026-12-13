@@ -110,7 +110,9 @@ use colonization_rules::europe_keys::{
     europe_win_europe_key_parse, europe_win_mother_fuckin_ascii_parse, EuropeScreenParts,
 };
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
-use colonization_rules::europe_screen_redraw::{europe_change_mode, europe_win_draw_europe};
+use colonization_rules::europe_screen_redraw::{
+    draw_europe_screen, europe_change_mode, europe_win_draw_europe,
+};
 use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
 use colonization_rules::europe_voyages::{
@@ -23702,6 +23704,12 @@ fn europe_win_draw_europe_matches_the_original() {
     assert_europe_mode_drawn_as_the_original("EuropeWin_DrawEurope", draw_the_whole_europe_case);
 }
 
+/// As `EuropeWin_DrawEurope`'s cases, on the game's Europe screen.
+#[test]
+fn draw_europe_screen_matches_the_original() {
+    assert_europe_mode_drawn_as_the_original("draw_europe_screen", draw_the_game_europe_case);
+}
+
 type EuropeModeDrawing = fn(&EuropeModeCase, &mut Game, &mut NotingSystem) -> [i16; 2];
 
 fn assert_europe_mode_drawn_as_the_original(routine: &str, draw: EuropeModeDrawing) {
@@ -23787,7 +23795,40 @@ fn draw_europe_mode_case(
     [weighted_title as i16, 0]
 }
 
+/// A routine that draws the whole Europe screen, given what `EuropeWin_DrawEurope` is.
+type WholeEuropeDrawing = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    &ReportWindowParts,
+    TitledWindow,
+    &EuropeView,
+    &ScreenPicture,
+    &Screen,
+    PopupFonts,
+);
+
 fn draw_the_whole_europe_case(
+    case: &EuropeModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    draw_the_whole_europe_with(europe_win_draw_europe, case, game, system)
+}
+
+fn draw_the_game_europe_case(
+    case: &EuropeModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    draw_the_whole_europe_with(draw_europe_screen, case, game, system)
+}
+
+/// Draws the whole Europe screen of a case with `routine`, and answers the title weighted
+/// by place, and the ships counted in port in the low byte and the damaged ones among them
+/// in the high byte.
+fn draw_the_whole_europe_with(
+    routine: WholeEuropeDrawing,
     case: &EuropeModeCase,
     game: &mut Game,
     system: &mut NotingSystem,
@@ -23795,7 +23836,7 @@ fn draw_the_whole_europe_case(
     let mut events = EventWindow::NOT_RUNNING;
     let weighted_title =
         run_on_europe_mode_case(case, game, system, &mut events, |game, system, parts| {
-            europe_win_draw_europe(
+            routine(
                 game,
                 system,
                 &mut Controls::default(),

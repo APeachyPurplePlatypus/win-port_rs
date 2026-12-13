@@ -10294,6 +10294,20 @@ static void draw_EuropeWin_DrawEurope(void)
 }
 static void run_EuropeWin_DrawEurope_cases(void) { run_drawn_cases(draw_EuropeWin_DrawEurope); }
 
+/* draw_europe_screen: as EuropeWin_DrawEurope, the game's Europe screen being the one drawn. */
+extern void draw_europe_screen(void);
+
+static void draw_draw_europe_screen(void)
+{
+    struct europe_mode_case mode;
+    ColChild *child = put_europe_mode_case(&mode);
+
+    run_noting_a_stretch_on_europe(mode.first_call_noted, draw_europe_screen);
+    drawn_result = weighted_title(child);
+    second_drawn_result = (i16)((g_ships_in_port & 0xff) | (g_damaged_in_port << 8));
+}
+static void run_draw_europe_screen_cases(void) { run_drawn_cases(draw_draw_europe_screen); }
+
 /* EuropeWin_EuropeKeyParse and EuropeWin_MotherFuckinAsciiParse, the latter given the
  * key's low byte.
  * As europe_change_mode's case, the current power being the one the screen shows, as
@@ -23487,6 +23501,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
+    { "draw_europe_screen", run_draw_europe_screen_cases },
     { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
     { "EuropeWin_MotherFuckinAsciiParse", run_EuropeWin_MotherFuckinAsciiParse_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
