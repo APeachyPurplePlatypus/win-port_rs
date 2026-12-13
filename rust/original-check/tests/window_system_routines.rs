@@ -433,6 +433,7 @@ use colonization_rules::unit_type::{
     self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET, UNIT_TYPE_COUNT,
 };
 use colonization_rules::village_extortion::tribe_extortion;
+use colonization_rules::village_incitement::tribe_incite;
 use colonization_rules::village_missions::{tribe_heresy, tribe_mission};
 use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_teaching::tribe_live;
@@ -1034,7 +1035,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 229] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 235] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1360,6 +1361,18 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 229] = [
     (
         b"EXTORTSTUFF",
         b"%STRING0 %STRING1 give %NUMBER0 %STRING2 to %STRING3\n\0",
+    ),
+    (
+        b"INDIANWARPATH",
+        b"Against whom shall the %STRING0 fight?\n\0",
+    ),
+    (b"INDIANWARPATH2", b"War on the %STRING0 for %NUMBER0\n\0"),
+    (b"NOCONTACT", b"No contact with the %STRING0\n\0"),
+    (b"UNFORTUNATE", b"Not enough gold\n\0"),
+    (b"ALREADYSMITE", b"Already at war with the %STRING0\n\0"),
+    (
+        b"INDIANWARFARE",
+        b"%STRING0 and %STRING1 against %STRING2 of %STRING3\n\0",
     ),
 ];
 
@@ -31348,6 +31361,7 @@ struct AskCase {
     founding: Option<FoundingCase>,
     heresy: Option<HeresyCase>,
     extortion: Option<ExtortionCase>,
+    incitement: Option<IncitementCase>,
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     village_turn: Option<VillageTurnCase>,
@@ -39237,6 +39251,127 @@ impl ExtortionCase {
     }
 }
 
+/// An incitement, laid over the founding's case: the tribe's whole strength, its anger at
+/// each power and its treaties with them, each power's gold, each settlement's flags and
+/// mission, the missionary's speciality, the game's flags, the mother country and the
+/// player's nation. The anger stays small enough that the price's 16-bit sum fits, where
+/// the 32-bit oracle would not wrap.
+#[derive(Clone)]
+struct IncitementCase {
+    tribe_strength: u8,
+    angers: [i16; EUROPEAN_NATION_COUNT as usize],
+    treaties: [u8; EUROPEAN_NATION_COUNT as usize],
+    golds: [i32; EUROPEAN_NATION_COUNT as usize],
+    places: [[u8; 2]; BURNED_SETTLEMENTS],
+    specialty: i8,
+    game_flags: i16,
+    mother_country: i16,
+    player_nation: i16,
+}
+
+/// Angers on each side of war (75), below nought, and -75, which brings the price down to the
+/// least, so that some powers have exactly the price.
+const INCITE_ANGERS: [i16; 9] = [-75, -60, -1, 0, 20, 74, 75, 200, 1000];
+/// Treaties: met or not, with other bits beside.
+const INCITE_TREATIES: [u8; 5] = [0, 0x20, 0x21, 0x60, 0xdf];
+/// Gold: none, on each side of the least price, and plenty.
+const INCITE_GOLDS: [i32; 7] = [0, 499, 500, 2000, 20_000, 200_000, 2_000_000];
+/// Flags: none, the capital's, and others beside.
+const INCITE_FLAGS: [u8; 4] = [0, 0x04, 0x10, 0x15];
+/// Specialities: a missionary, a farmer, the cotton planter and none.
+const INCITE_SPECIALTIES: [i8; 4] = [24, 0, 3, -1];
+/// Game flags: independence declared or not, with other bits beside.
+const INCITE_GAME_FLAGS: [i16; 4] = [0, 1, 0x40, 0x41];
+/// The menu's answers: each power's item. A dismissed menu, which gives nought, makes the
+/// original read power -1's treaty and name (B121), where the port stops.
+const INCITE_MENU_ANSWERS: [i16; 4] = [2, 3, 4, 5];
+/// The other popups' answers: accepted, and the rest.
+const INCITE_ANSWERS: [i16; 5] = [1, 1, 0, 2, -1];
+
+fn random_incitement_case(dice: &mut Dice) -> IncitementCase {
+    let mut places = [[0; 2]; BURNED_SETTLEMENTS];
+    for place in &mut places {
+        *place = [dice.pick(&INCITE_FLAGS), dice.pick(&HERESY_MISSIONS) as u8];
+    }
+    IncitementCase {
+        tribe_strength: dice.roll(0x100) as u8,
+        angers: std::array::from_fn(|_| dice.pick(&INCITE_ANGERS)),
+        treaties: std::array::from_fn(|_| dice.pick(&INCITE_TREATIES)),
+        golds: std::array::from_fn(|_| dice.pick(&INCITE_GOLDS)),
+        places,
+        specialty: dice.pick(&INCITE_SPECIALTIES),
+        game_flags: dice.pick(&INCITE_GAME_FLAGS),
+        mother_country: dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+        player_nation: dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+    }
+}
+
+impl IncitementCase {
+    fn is_independence_declared(&self) -> bool {
+        self.game_flags & INDEPENDENCE_FLAG != 0
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.tribe_strength];
+        bytes.extend(numbers_bytes(&self.angers));
+        bytes.extend(self.treaties);
+        for gold in self.golds {
+            bytes.extend(gold.to_le_bytes());
+        }
+        bytes.extend(self.places.concat());
+        bytes.push(self.specialty as u8);
+        bytes.extend(numbers_bytes(&[
+            self.game_flags,
+            self.mother_country,
+            self.player_nation,
+        ]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit: i16) {
+        let tribe = game.current.tribe_requested;
+        let tribe_nation = tribe + i16::from(EUROPEAN_NATION_COUNT);
+        game.tribe_strengths[tribe as usize] = self.tribe_strength;
+        for (nation, anger) in (0..).zip(self.angers) {
+            let anger_at = TRIBE_ANGER_OFFSET + nation as usize * 2;
+            game.tribes[tribe as usize].0[anger_at..anger_at + 2]
+                .copy_from_slice(&anger.to_le_bytes());
+            set_treaty(
+                &mut game.nations,
+                &mut game.tribes,
+                tribe_nation,
+                nation,
+                i16::from(self.treaties[nation as usize]),
+            );
+            let gold_at = colonization_rules::nation::GOLD_OFFSET;
+            game.nations[nation as usize].0[gold_at..gold_at + 4]
+                .copy_from_slice(&self.golds[nation as usize].to_le_bytes());
+        }
+        for (settlement, place) in game.settlements.iter_mut().zip(&self.places) {
+            settlement.0[settlement::FLAGS_OFFSET] = place[0];
+            settlement.0[settlement::MISSION_OFFSET] = place[1];
+        }
+        game.units.records[unit as usize].0[MISSION_UNIT_SPECIALTY] = self.specialty as u8;
+        let header = &mut game.header.0;
+        header[HEADER_GAME_FLAGS_OFFSET..][..2].copy_from_slice(&self.game_flags.to_le_bytes());
+        header[HEADER_MOTHER_COUNTRY_OFFSET..][..2]
+            .copy_from_slice(&self.mother_country.to_le_bytes());
+        header[HEADER_PLAYER_NATION_OFFSET..][..2]
+            .copy_from_slice(&self.player_nation.to_le_bytes());
+        for (word, text) in game.misc_words.iter_mut().enumerate() {
+            *text = word as i16 % SEARCH_POOL_TEXT_COUNT;
+        }
+    }
+
+    fn written(game: &Game, tribe: i16) -> Vec<u8> {
+        let tribe_nation = tribe + i16::from(EUROPEAN_NATION_COUNT);
+        let treaties: Vec<i16> = (0..i16::from(EUROPEAN_NATION_COUNT))
+            .map(|nation| get_treaty(&game.nations, &game.tribes, tribe_nation, nation))
+            .collect();
+        numbers_bytes(&treaties)
+    }
+}
+
 /// A visit to learn, laid over the trade's case: whether only the skill is found, the
 /// game's seed, the unit's speciality, the village's flags and the tribe's drift in rum,
 /// which can turn the price it asks for rum above nought.
@@ -39876,6 +40011,9 @@ impl AskCase {
         if let Some(extortion) = &self.extortion {
             bytes.extend(extortion.oracle_input());
         }
+        if let Some(incitement) = &self.incitement {
+            bytes.extend(incitement.oracle_input());
+        }
         if let Some(meeting) = &self.meeting {
             bytes.extend(meeting.oracle_input());
         }
@@ -40132,6 +40270,9 @@ impl AskCase {
         }
         if let Some(extortion) = &self.extortion {
             extortion.set_up(&mut game, self.letter_limit);
+        }
+        if let Some(incitement) = &self.incitement {
+            incitement.set_up(&mut game, self.letter_limit);
         }
         if let Some(meeting) = &self.meeting {
             meeting.set_up(&mut game, self.letter_limit);
@@ -40391,6 +40532,9 @@ impl AskCase {
                 bytes.extend(colony.0);
             }
         }
+        if let (Some(_), Some(trade)) = (&self.incitement, &self.trade) {
+            bytes.extend(IncitementCase::written(&game, trade.tribe));
+        }
         if self.meeting.is_some() {
             bytes.extend(WagonMeeting::written(&game));
         }
@@ -40571,6 +40715,7 @@ enum Asking {
     Missioning,
     Denouncing,
     Extorting,
+    Inciting,
     /// The current colony's strength against an attack is counted over the stack's case and
     /// the strength's, which may run a popup for the colony's square.
     CountingStrength,
@@ -40890,7 +41035,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MeetingWagons
         | Asking::Missioning
         | Asking::Denouncing
-        | Asking::Extorting => dice.pick(&TRADE_UNITS),
+        | Asking::Extorting
+        | Asking::Inciting => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
@@ -40915,9 +41061,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::Defending | Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::Trading | Asking::MeetingWagons => dice.pick(&TRADE_POWERS),
-            Asking::Learning | Asking::Missioning | Asking::Denouncing | Asking::Extorting => {
-                dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16
-            }
+            Asking::Learning
+            | Asking::Missioning
+            | Asking::Denouncing
+            | Asking::Extorting
+            | Asking::Inciting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::Menacing => random_menaced_flags(dice),
             Asking::Sighting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::PuttingDown
@@ -40946,6 +41094,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Missioning
                 | Asking::Denouncing
                 | Asking::Extorting
+                | Asking::Inciting
                 | Asking::MeetingWagons
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
@@ -41087,7 +41236,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MeetingWagons
         | Asking::Missioning
         | Asking::Denouncing
-        | Asking::Extorting => Some(random_trade_case(dice)),
+        | Asking::Extorting
+        | Asking::Inciting => Some(random_trade_case(dice)),
         _ => None,
     };
     let learning = match asking {
@@ -41095,13 +41245,18 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let founding = match (asking, &trade) {
-        (Asking::Missioning | Asking::Denouncing | Asking::Extorting, Some(trade)) => {
-            Some(random_founding_case(dice, trade.tribe, letter_limit))
-        }
+        (
+            Asking::Missioning | Asking::Denouncing | Asking::Extorting | Asking::Inciting,
+            Some(trade),
+        ) => Some(random_founding_case(dice, trade.tribe, letter_limit)),
         _ => None,
     };
     let heresy = match (asking, &trade) {
         (Asking::Denouncing, Some(_)) => Some(random_heresy_case(dice)),
+        _ => None,
+    };
+    let incitement = match asking {
+        Asking::Inciting => Some(random_incitement_case(dice)),
         _ => None,
     };
     let extortion = match (asking, &founding) {
@@ -41123,7 +41278,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MeetingWagons
         | Asking::Missioning
         | Asking::Denouncing
-        | Asking::Extorting => trade
+        | Asking::Extorting
+        | Asking::Inciting => trade
             .as_ref()
             .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
@@ -41496,6 +41652,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::TryingJob => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
+        Asking::Inciting => &INCITE_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -41506,7 +41663,12 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         run: PopupRun {
             modal_tasks,
             answering_task: modal_tasks + 1 + dice.roll(3) as usize,
-            answer: dice.pick(answers),
+            answer: match &incitement {
+                Some(incitement) if !incitement.is_independence_declared() => {
+                    dice.pick(&INCITE_MENU_ANSWERS)
+                }
+                _ => dice.pick(answers),
+            },
             later_answers: [
                 dice.pick(answers),
                 match asking {
@@ -41601,6 +41763,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         founding,
         heresy,
         extortion,
+        incitement,
         meeting,
         threat,
         village_turn,
@@ -42579,6 +42742,32 @@ fn tribe_extortion_matches_the_original() {
         Asking::Extorting,
         3000,
         0x0e70,
+    );
+}
+
+/// An incitement at the village of the trade's case, by each power, by a person picking
+/// the target and agreeing the price or by the computer, before and after independence.
+#[test]
+fn tribe_incite_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_incite",
+        |game, system, controls, report, text, nation, fonts| {
+            let tribe_nation = game.current.tribe_requested + i16::from(EUROPEAN_NATION_COUNT);
+            tribe_incite(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                nation,
+                tribe_nation,
+                fonts,
+            );
+            0
+        },
+        Asking::Inciting,
+        3000,
+        0x1c17,
     );
 }
 
