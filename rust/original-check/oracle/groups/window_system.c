@@ -16426,6 +16426,170 @@ static void run_pick_up_invalid_colonists_cases(void)
     run_popup_ask_cases(invalid_colonists_picked_up);
 }
 
+/* preassign_colonist_to_field
+ * Run as set_field's runner runs it, the case's letters and flags unused. The field's case
+ * goes on with the colonist's own:
+ * case:   the current colony's whole record, put in place of the one the field's case
+ *         made; its nation's flags and tax rate and the last tribe's adjective's high byte
+ *         (one byte each); each building's greater building and upkeep, each job's
+ *         building and paired job (one byte each); the modulus the terrain's facts are
+ *         reduced by (16-bit); the fields reached at each state of the colony's map and
+ *         each place's mark, by column and then row (one byte each); each unit kind's
+ *         defence; each power's prices; each power's defence on every body of land and
+ *         its land units' defence; each tribe's strength on every body of land and its
+ *         strength (one byte each); each power's rank, the player's power, the turn,
+ *         whether the computer manages the colony, the colonist and the job wanted
+ *         (16-bit each). The terrain's facts hold their pattern, each byte reduced.
+ * answer: before popup_ask's answer, what set_field's runner writes; the current colony's
+ *         record; what is made, what is used, the deficits and the shortfalls, twenty
+ *         numbers each; the colony square's food, goods and amount, the catch, the rolls
+ *         counted and the bells the press adds (one byte each); the best amount and score,
+ *         whether colonists are only tried and whether the colony was left empty (16-bit
+ *         each). */
+extern int preassign_colonist_to_field(int colonist, int want);
+
+#define PREASSIGN_BUILDINGS 42
+#define PREASSIGN_JOBS 19
+#define PREASSIGN_VALUED_GOODS 16
+#define PREASSIGN_UNIT_KINDS 24
+#define PREASSIGN_MAP_STATES 4
+#define PREASSIGN_REGIONS 16
+#define PREASSIGN_LAST_TRIBE 7
+#define PREASSIGN_ADJECTIVE_HIGH_BYTE 3
+#define PREASSIGN_TERRAIN_FACTS_BYTES (29 * 16)
+#define PREASSIGN_TERRAIN_FACTS_SALT 293
+#define PREASSIGN_TALLIED_GOODS 20
+#define PREASSIGN_TALLY_BEFORE 400
+#define PREASSIGN_BYTE_BEFORE 0x77
+#define PREASSIGN_FIGURE_BEFORE 0x7777
+
+struct preassign_case {
+    Colony colony;
+    unsigned char nation_flags;
+    signed char tax;
+    unsigned char last_tribe_adjective_high_byte;
+    signed char greater_buildings[PREASSIGN_BUILDINGS];
+    signed char upkeeps[PREASSIGN_BUILDINGS];
+    signed char building_of_job[PREASSIGN_JOBS];
+    signed char paired_jobs[PREASSIGN_JOBS];
+    i16 yield_modulus;
+    unsigned char fields_reached[PREASSIGN_MAP_STATES];
+    signed char grid_marks[COLONY_MAP_SIDE][COLONY_MAP_SIDE];
+    unsigned char defences[PREASSIGN_UNIT_KINDS];
+    unsigned char goods_values[4][PREASSIGN_VALUED_GOODS];
+    unsigned char region_defences[4];
+    unsigned char defence_strengths[4];
+    unsigned char tribe_region_strengths[TRIBE_RECORDS];
+    unsigned char tribe_strengths[TRIBE_RECORDS];
+    u16 ranks[4];
+    i16 player_nation;
+    i16 turn;
+    i16 is_managed_by_computer;
+    i16 arguments[2];
+} __attribute__((packed));
+
+static void set_up_the_preassignment(const struct preassign_case *given)
+{
+    int index;
+    int nation = given->colony.nation;
+
+    *g_cur_colony_rec = given->colony;
+    g_nations[nation].flags = given->nation_flags;
+    g_nations[nation].tax = given->tax;
+    ((unsigned char *)&g_tribe[PREASSIGN_LAST_TRIBE])[PREASSIGN_ADJECTIVE_HIGH_BYTE] =
+        given->last_tribe_adjective_high_byte;
+    for (index = 0; index < PREASSIGN_BUILDINGS; index++) {
+        g_buildings[index].next_level = given->greater_buildings[index];
+        g_buildings[index].upkeep = given->upkeeps[index];
+    }
+    __builtin_memcpy(g_building_of_job, given->building_of_job, PREASSIGN_JOBS);
+    __builtin_memcpy(g_paired_job, given->paired_jobs, PREASSIGN_JOBS);
+    fill_with_pattern(g_terrain_rows, PREASSIGN_TERRAIN_FACTS_BYTES, PREASSIGN_TERRAIN_FACTS_SALT);
+    for (index = 0; index < PREASSIGN_TERRAIN_FACTS_BYTES; index++)
+        ((unsigned char *)g_terrain_rows)[index] %= given->yield_modulus;
+    __builtin_memcpy(g_ring_tile_count, given->fields_reached, PREASSIGN_MAP_STATES);
+    __builtin_memcpy(g_grid_marks, given->grid_marks, sizeof g_grid_marks);
+    for (index = 0; index < PREASSIGN_UNIT_KINDS; index++)
+        g_unit_types[index].defence = given->defences[index];
+    for (index = 0; index < 4; index++) {
+        __builtin_memcpy(g_goods_value[index], given->goods_values[index], PREASSIGN_VALUED_GOODS);
+        __builtin_memset(g_nation_region[index], given->region_defences[index], PREASSIGN_REGIONS);
+        g_nation_land_strength[index] = given->defence_strengths[index];
+        g_rank[index] = given->ranks[index];
+    }
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        __builtin_memset(g_tribe_region[index], given->tribe_region_strengths[index],
+                         PREASSIGN_REGIONS);
+        g_tribe_strength[index] = given->tribe_strengths[index];
+    }
+    g_game.player_nation = given->player_nation;
+    g_game.turn_counter = given->turn;
+    g_ai_managing_colony = given->is_managed_by_computer;
+    for (index = 0; index < PREASSIGN_TALLIED_GOODS; index++) {
+        g_prod[index] = PREASSIGN_TALLY_BEFORE + index;
+        g_consumption[index] = PREASSIGN_TALLY_BEFORE + index;
+        g_deficit[index] = PREASSIGN_TALLY_BEFORE + index;
+        g_shortfall[index] = PREASSIGN_TALLY_BEFORE + index;
+    }
+    g_center_food = PREASSIGN_BYTE_BEFORE;
+    g_center_kind = PREASSIGN_BYTE_BEFORE;
+    g_center_amount = PREASSIGN_BYTE_BEFORE;
+    g_fish_food = PREASSIGN_BYTE_BEFORE;
+    g_depletion_rolls = PREASSIGN_BYTE_BEFORE;
+    g_bells_extra = PREASSIGN_BYTE_BEFORE;
+    g_best_job_amount = PREASSIGN_FIGURE_BEFORE;
+    g_best_job_score = PREASSIGN_FIGURE_BEFORE;
+    g_abandon_flag = 0;
+}
+
+static void write_preassign_tally(const int *tally)
+{
+    int goods;
+
+    for (goods = 0; goods < PREASSIGN_TALLIED_GOODS; goods++)
+        write_i16(tally[goods]);
+}
+
+static int colonist_preassigned(void *name, int chosen, void *typed, int kind)
+{
+    struct field_case field;
+    struct preassign_case given;
+    int answer;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    read_the_field(&field);
+    set_up_the_field(&field);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    set_up_the_preassignment(&given);
+    answer = preassign_colonist_to_field(given.arguments[0], given.arguments[1]);
+    write_the_field();
+    write_exactly(g_cur_colony_rec, sizeof *g_cur_colony_rec);
+    write_preassign_tally(g_prod);
+    write_preassign_tally(g_consumption);
+    write_preassign_tally(g_deficit);
+    write_preassign_tally(g_shortfall);
+    write_exactly(&g_center_food, 1);
+    write_exactly(&g_center_kind, 1);
+    write_exactly(&g_center_amount, 1);
+    write_exactly(&g_fish_food, 1);
+    write_exactly(&g_depletion_rolls, 1);
+    write_exactly(&g_bells_extra, 1);
+    write_i16(g_best_job_amount);
+    write_i16(g_best_job_score);
+    write_i16(g_trial_placement);
+    write_i16(g_abandon_flag);
+    return answer;
+}
+
+static void run_preassign_colonist_to_field_cases(void)
+{
+    run_popup_ask_cases(colonist_preassigned);
+}
+
 /* europe_adjust_prices
  * Run as popup_ask's runner runs its routines, the one goods moved given as the case's
  * letters and whether prices are reset as its flags. The case goes on with the market's own
@@ -20798,6 +20962,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_field", run_set_field_cases },
     { "pick_up_colonist", run_pick_up_colonist_cases },
     { "pick_up_invalid_colonists", run_pick_up_invalid_colonists_cases },
+    { "preassign_colonist_to_field", run_preassign_colonist_to_field_cases },
     { "raise_taxes", run_raise_taxes_cases },
     { "king_adjust_tax", run_king_adjust_tax_cases },
     { "king_welcome", run_king_welcome_cases },
