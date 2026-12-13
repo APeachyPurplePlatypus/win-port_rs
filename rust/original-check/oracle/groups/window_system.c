@@ -20483,6 +20483,74 @@ static int unit_added_without_objection(void *name, int chosen, void *typed, int
 
 static void run_colony_add_unit_2_cases(void) { run_popup_ask_cases(unit_added_without_objection); }
 
+/* create_colony
+ * Run on a try's case, read first, as try_to_set_job's runner reads it; the case goes on with
+ * the founding's. Every place of the colony table past the exploration's colonies holds the
+ * founding's filler, and the ocean square found last is FOUNDED_OCEAN_BEFORE's column and
+ * row. The original keeps the powers' counts of colonies after their counts of
+ * units, where the created unit's case has them; the oracle keeps them apart, so once the
+ * routine has run they are copied back after the counts of units, for the created unit's
+ * answer to show them.
+ * case:   the try's case; the colonies counted (16-bit); the filler record; the power, the
+ *         column, the row and the founding unit (16-bit each).
+ * answer: what try_to_set_job's runner writes, with the colony founded for the routine's
+ *         answer; the feature plane; the record in the colonies' place after the last
+ *         counted, or the table's last; the colonies counted, and the ocean square found
+ *         last (16-bit each). */
+extern int create_colony(int nation, int x, int y, int unit);
+
+#define FOUNDED_COLONY_CAPACITY 48
+#define FOUNDED_OCEAN_BEFORE 0x77
+
+struct colony_founding_case {
+    i16 colony_count;
+    unsigned char filler[sizeof(Colony)];
+    i16 arguments[4];
+} __attribute__((packed));
+
+static int colony_founded(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct job_case given;
+    struct job_try_case tried;
+    struct colony_founding_case founding;
+    int index;
+    int place;
+    i16 made;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_job(&created, &given);
+    if (!read_exactly(&tried, sizeof tried))
+        exit(1);
+    set_up_the_try(&tried);
+    if (!read_exactly(&founding, sizeof founding))
+        exit(1);
+    g_game.colony_count = founding.colony_count;
+    g_ocean_x = FOUNDED_OCEAN_BEFORE;
+    g_ocean_y = FOUNDED_OCEAN_BEFORE;
+    for (index = EXPLORE_COLONIES; index < FOUNDED_COLONY_CAPACITY; index++)
+        __builtin_memcpy(&g_colonies[index], founding.filler, sizeof founding.filler);
+    made = (i16)create_colony(founding.arguments[0], founding.arguments[1],
+                              founding.arguments[2], founding.arguments[3]);
+    __builtin_memcpy(g_nation_unit_count + EXPLORE_POWERS, g_nation_colony_count, EXPLORE_POWERS);
+    write_the_job(&created, made);
+    write_the_try();
+    place = founding.colony_count < 0 ? 0 : founding.colony_count;
+    if (place > FOUNDED_COLONY_CAPACITY - 1)
+        place = FOUNDED_COLONY_CAPACITY - 1;
+    write_exactly(explore_planes[1], EXPLORE_MAP_BYTES);
+    write_exactly(&g_colonies[place], sizeof g_colonies[place]);
+    write_i16(g_game.colony_count);
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    return 0;
+}
+
+static void run_create_colony_cases(void) { run_popup_ask_cases(colony_founded); }
+
 /* check_tut
  * Run on an exploration's case, read first, as explore_map_square's runner reads it, the
  * routine's answer nought, with the compass's steps laid out and no settlements. The
@@ -24282,6 +24350,7 @@ const struct oracle_runner window_system_runners[] = {
     { "try_to_set_job", run_try_to_set_job_cases },
     { "colony_add_unit", run_colony_add_unit_cases },
     { "colony_add_unit_2", run_colony_add_unit_2_cases },
+    { "create_colony", run_create_colony_cases },
     { "check_tut", run_check_tut_cases },
     { "colony_field_status", run_colony_field_status_cases },
     { "colony_field_table", run_colony_field_table_cases },

@@ -52,6 +52,7 @@ use colonization_rules::colony_building_site::{
 use colonization_rules::colony_docks::colony_win_draw_colony_ships;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
+use colonization_rules::colony_founding::create_colony;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_joining::{colony_add_unit, colony_add_unit_2};
@@ -31340,6 +31341,7 @@ struct AskCase {
     creation: Option<CreateCase>,
     job: Option<JobCase>,
     job_try: Option<JobTryCase>,
+    colony_founding: Option<ColonyFoundingCase>,
     tutorial: Option<TutorialCase>,
     field_status: Option<FieldStatusCase>,
     field_table: Option<FieldTableCase>,
@@ -35937,6 +35939,197 @@ impl JobTryCase {
     }
 }
 
+/// A colony founded on a try's case: the colonies counted; the record every place of the
+/// colony table past the exploration's colonies holds; and the arguments: a power, a column,
+/// a row and the founding unit.
+#[derive(Clone)]
+struct ColonyFoundingCase {
+    colony_count: i16,
+    filler: [u8; COLONY_BYTES],
+    arguments: [i16; 4],
+}
+
+/// Colonies counted: none, those explored, and about the table's limit. A count that would
+/// found the colony in the job's colony's place founds it after the explored colonies.
+const FOUNDED_COLONY_COUNTS: [i16; 9] = [0, 1, 3, 4, 4, 0x2e, 0x2f, 0x30, 0x31];
+/// Squares off the map, past each of its sides.
+const FOUNDED_OFF_THE_MAP: [(i16, i16); 4] = [(-1, 3), (3, -1), (8, 4), (4, 8)];
+/// The filler stands off the map, so that the colonies it makes up are near no square.
+const FOUNDED_FILLER_SQUARE: u8 = 0x80;
+/// Jobs and specialities the people of a record the game no longer counts hold: jobs on the
+/// land and the carpenter's, and a few specialities with the free colonist's.
+const FOUNDED_FILLER_JOBS: [u8; 4] = [0, 5, 8, 13];
+const FOUNDED_FILLER_SPECIALTIES: [u8; 4] = [0, 4, 13, 28];
+const NO_FOUNDING_UNIT: i16 = -1;
+/// The first person on the founding square.
+const FOUNDED_FIRST_PERSON: u8 = 0;
+/// The ocean square found last before the founding, matching `oracle/groups/window_system.c`.
+const FOUNDED_OCEAN_BEFORE: i16 = 0x77;
+
+thread_local! {
+    static FOUNDING_ARGUMENTS: Cell<[i16; 4]> = const { Cell::new([0; 4]) };
+}
+
+/// A founding on the job's case: most often by the unit selected on its own square, where
+/// that is inside the map, else on a square inside the map; now and then off the map, by no
+/// unit or by another unit. The founding unit belongs to the founding power.
+fn random_colony_founding_case(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    created: &CreateCase,
+    job: &JobCase,
+) -> ColonyFoundingCase {
+    let mut filler: [u8; COLONY_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    filler[colony::X_OFFSET] = FOUNDED_FILLER_SQUARE;
+    filler[colony::Y_OFFSET] = FOUNDED_FILLER_SQUARE;
+    let selected_square = usize::try_from(job.selected)
+        .ok()
+        .and_then(|unit| explored.units.get(unit))
+        .map(|&record| (Unit(record).x(), Unit(record).y()))
+        .filter(|&square| is_colony_map_inside(square));
+    let inside = CLAIMED_AROUND..EXPLORE_MAP_SIDE as u8 - CLAIMED_AROUND;
+    let (x, y) = match (dice.roll(8), selected_square) {
+        (0, _) => dice.pick(&FOUNDED_OFF_THE_MAP),
+        (1 | 2, _) | (_, None) => (
+            i16::from(inside.start) + dice.roll(u32::from(inside.end - inside.start)) as i16,
+            i16::from(inside.start) + dice.roll(u32::from(inside.end - inside.start)) as i16,
+        ),
+        (_, Some((x, y))) => (i16::from(x), i16::from(y)),
+    };
+    let nation = dice.roll(TRY_POWERS as u32) as i16;
+    let unit = match dice.roll(6) {
+        0 => NO_FOUNDING_UNIT,
+        1 => dice.roll(EXPLORE_UNITS as u32) as i16,
+        _ => job.selected,
+    };
+    if let Some(record) = usize::try_from(unit)
+        .ok()
+        .and_then(|unit| explored.units.get_mut(unit))
+    {
+        let mut founder = Unit(*record);
+        founder.set_owner_nation(nation as u8);
+        *record = founder.0;
+    }
+    let mut colony_count = dice.pick(&FOUNDED_COLONY_COUNTS);
+    if colony_count == job.colony {
+        colony_count = EXPLORE_COLONIES as i16;
+    }
+    let has_square_a_colonist = has_square_a_colonist(explored, created, job, (x, y));
+    let place = match explored.colonies.get_mut(colony_count as usize) {
+        Some(explored_place) => explored_place,
+        None => &mut filler,
+    };
+    keep_as_a_left_colony(dice, place, has_square_a_colonist);
+    ColonyFoundingCase {
+        colony_count,
+        filler,
+        arguments: [nation, x, y, unit],
+    }
+}
+
+/// Where a square's holder is kept in its byte of the continent plane.
+const SQUARE_OWNER_SHIFT: u32 = 4;
+/// The holder of a square nobody holds, where the game finds no unit.
+const SQUARE_HELD_BY_NOBODY: u8 = 15;
+
+/// Whether the units the founding counts on the square, found as the game finds them,
+/// include a colonist.
+fn has_square_a_colonist(
+    explored: &ExploreCase,
+    created: &CreateCase,
+    job: &JobCase,
+    (x, y): (i16, i16),
+) -> bool {
+    let Some(square) = usize::try_from(y * EXPLORE_MAP_SIDE + x)
+        .ok()
+        .filter(|_| (0..EXPLORE_MAP_SIDE).contains(&x) && (0..EXPLORE_MAP_SIDE).contains(&y))
+    else {
+        return false;
+    };
+    let is_held = explored.planes[2][square] >> SQUARE_OWNER_SHIFT != SQUARE_HELD_BY_NOBODY;
+    if explored.planes[1][square] & UNIT_FEATURE == 0 || !is_held {
+        return false;
+    }
+    let unit_at = |index: i16| match usize::try_from(index) {
+        Ok(index) if index < EXPLORE_UNITS => Unit(explored.units[index]),
+        _ => Unit(created.filler),
+    };
+    let Some(mut unit) = (0..created.unit_count)
+        .find(|&index| (unit_at(index).x(), unit_at(index).y()) == (x as u8, y as u8))
+    else {
+        return false;
+    };
+    while unit_at(unit).unit_above() >= 0 {
+        unit = unit_at(unit).unit_above();
+    }
+    while unit >= 0 {
+        let kind = usize::from(unit_at(unit).kind().0);
+        if job.unit_kind_jobs.get(kind).is_some_and(|&job| job >= 0) {
+            return true;
+        }
+        unit = unit_at(unit).unit_below();
+    }
+    false
+}
+
+/// Gives a colony's record people at work inside it, as a record the game no longer counts
+/// keeps them. The routine works the record out once before it clears the workplaces, with
+/// nobody in it yet, so anyone working there is looked for among the units on the square.
+/// Where a colonist is among them, some workplaces name the first, as a record the game
+/// never used names it; elsewhere they are left empty.
+fn keep_as_a_left_colony(
+    dice: &mut Dice,
+    record: &mut [u8; COLONY_BYTES],
+    has_square_a_colonist: bool,
+) {
+    for job in &mut record[colony::JOBS_OFFSET..][..JOB_PEOPLE] {
+        *job = dice.pick(&FOUNDED_FILLER_JOBS);
+    }
+    for specialty in &mut record[SPECIALTIES_OFFSET..][..JOB_PEOPLE] {
+        *specialty = dice.pick(&FOUNDED_FILLER_SPECIALTIES);
+    }
+    for workplace in &mut record[colony::WORKPLACES_OFFSET..][..colony::WORKPLACE_COUNT] {
+        *workplace = if has_square_a_colonist && dice.roll(2) == 0 {
+            FOUNDED_FIRST_PERSON
+        } else {
+            TRY_NOBODY_WORKING
+        };
+    }
+}
+
+impl ColonyFoundingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.colony_count.to_le_bytes().to_vec();
+        bytes.extend(self.filler);
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_colony_count(self.colony_count);
+        game.ocean_x = FOUNDED_OCEAN_BEFORE;
+        game.ocean_y = FOUNDED_OCEAN_BEFORE;
+        for record in &mut game.colonies[EXPLORE_COLONIES..] {
+            record.0 = self.filler;
+        }
+        FOUNDING_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+
+    /// The feature plane; the record in the colonies' place after the last, or the table's
+    /// last; the colonies counted; and the ocean square found last.
+    fn written(&self, game: &Game) -> Vec<u8> {
+        let place = (self.colony_count.max(0) as usize).min(colony::COLONY_TABLE_CAPACITY - 1);
+        let mut bytes = game.map.features.clone();
+        bytes.extend(game.colonies[place].0);
+        bytes.extend(numbers_bytes(&[
+            game.header.colony_count(),
+            game.ocean_x,
+            game.ocean_y,
+        ]));
+        bytes
+    }
+}
+
 /// The tutorial's hints for the unit selected on an explored map: the turn, the hint flags,
 /// the tutorial flags and the unit selected; each power's colonies counted; the size of each
 /// body of land; each terrain's food; each power's treaty with each tribe; each terrain's
@@ -40000,6 +40193,9 @@ impl AskCase {
         if let Some(job_try) = &self.job_try {
             bytes.extend(job_try.oracle_input());
         }
+        if let Some(founding) = &self.colony_founding {
+            bytes.extend(founding.oracle_input());
+        }
         if let Some(tutorial) = &self.tutorial {
             bytes.extend(tutorial.oracle_input());
         }
@@ -40260,6 +40456,9 @@ impl AskCase {
         if let Some(job_try) = &self.job_try {
             job_try.set_up(&mut game);
         }
+        if let Some(founding) = &self.colony_founding {
+            founding.set_up(&mut game);
+        }
         if let Some(tutorial) = &self.tutorial {
             tutorial.set_up(&mut game);
         }
@@ -40503,6 +40702,9 @@ impl AskCase {
         }
         if self.job_try.is_some() {
             bytes.extend(JobTryCase::written(&game));
+        }
+        if let Some(founding) = &self.colony_founding {
+            bytes.extend(founding.written(&game));
         }
         if self.tutorial.is_some() {
             bytes.extend(TutorialCase::written(&game));
@@ -40895,6 +41097,8 @@ enum Asking {
     /// A unit on a colony's square joins its people, on the job's cases with the colony's
     /// workplaces kept to its people.
     JoiningColony,
+    /// A colony is founded on the try's cases, with the founding's own.
+    FoundingColony,
     /// The tutorial's hints are given for the selected unit, as the tutorial's case lays out.
     CheckingTutorial,
     /// A square of the current colony's map is marked, as the field status's case lays out.
@@ -41076,6 +41280,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ObjectingToJob
         | Asking::TryingJob
         | Asking::AddingToColony
+        | Asking::FoundingColony
         | Asking::CheckingTutorial
         | Asking::MarkingField
         | Asking::TablingFields
@@ -41197,6 +41402,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::ObjectingToJob
                 | Asking::TryingJob
                 | Asking::AddingToColony
+                | Asking::FoundingColony
                 | Asking::CheckingTutorial
                 | Asking::MarkingField
                 | Asking::TablingFields
@@ -41516,7 +41722,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let mut exploration = match asking {
-        Asking::JoiningColony | Asking::AddingToColony => {
+        Asking::JoiningColony | Asking::AddingToColony | Asking::FoundingColony => {
             Some(random_explore_case_with_a_unit_inside(dice))
         }
         Asking::Exploring
@@ -41538,6 +41744,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::JoiningColony
         | Asking::TryingJob
         | Asking::AddingToColony
+        | Asking::FoundingColony
         | Asking::MakingOnTheDocks
         | Asking::Purchasing
         | Asking::DeclaringWar => Some(random_create_case(dice)),
@@ -41547,19 +41754,33 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         (Asking::SettingJob | Asking::TryingJob, Some(explored), Some(created)) => {
             Some(random_job_case(dice, explored, created))
         }
-        (Asking::JoiningColony | Asking::AddingToColony, Some(explored), Some(created)) => {
-            Some(random_job_case_inside(dice, explored, created))
-        }
+        (
+            Asking::JoiningColony | Asking::AddingToColony | Asking::FoundingColony,
+            Some(explored),
+            Some(created),
+        ) => Some(random_job_case_inside(dice, explored, created)),
         _ => None,
     };
     let job_try = match (asking, &mut exploration, &mut creation, &mut job) {
-        (Asking::TryingJob | Asking::AddingToColony, Some(explored), Some(created), Some(job)) => {
-            Some(random_job_try_case(dice, explored, created, job))
+        (
+            Asking::TryingJob | Asking::AddingToColony | Asking::FoundingColony,
+            Some(explored),
+            Some(created),
+            Some(job),
+        ) => Some(random_job_try_case(dice, explored, created, job)),
+        _ => None,
+    };
+    let colony_founding = match (asking, &mut exploration, &creation, &job) {
+        (Asking::FoundingColony, Some(explored), Some(created), Some(job)) => {
+            Some(random_colony_founding_case(dice, explored, created, job))
         }
         _ => None,
     };
-    if let (Asking::JoiningColony | Asking::AddingToColony, Some(explored), Some(job)) =
-        (asking, &mut exploration, &job)
+    if let (
+        Asking::JoiningColony | Asking::AddingToColony | Asking::FoundingColony,
+        Some(explored),
+        Some(job),
+    ) = (asking, &mut exploration, &job)
     {
         keep_workplaces_to_the_people(dice, explored, job);
     }
@@ -41727,7 +41948,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Some(click) if click.is_on_the_colony() => &PORT_ANSWERS,
             _ => &CARGO_ORDER_ANSWERS,
         },
-        Asking::TryingJob | Asking::AddingToColony => &TRY_ANSWERS,
+        Asking::TryingJob | Asking::AddingToColony | Asking::FoundingColony => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
         Asking::Inciting => &INCITE_ANSWERS,
@@ -41810,6 +42031,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         creation,
         job,
         job_try,
+        colony_founding,
         tutorial,
         field_status,
         field_table,
@@ -45090,6 +45312,27 @@ fn colony_add_unit_2_matches_the_original() {
         Asking::JoiningColony,
         4000,
         0x5c89,
+    );
+}
+
+/// A colony founded on try_to_set_job's cases: off the map, past the table's limit, by no
+/// unit, by a unit elsewhere and by the unit selected on its own square.
+#[test]
+fn create_colony_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "create_colony",
+        |game, system, controls, report, _, _, fonts| {
+            let [nation, x, y, unit] = FOUNDING_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let colony = create_colony(
+                game, system, &mut clock, controls, report, nation, x, y, unit, fonts,
+            );
+            CREATE_MADE.with(|made| made.set(colony));
+            0
+        },
+        Asking::FoundingColony,
+        4000,
+        0x5c8a,
     );
 }
 

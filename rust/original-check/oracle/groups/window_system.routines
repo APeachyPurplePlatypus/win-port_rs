@@ -716,3 +716,4 @@ LabelKeyProc
 tribe_extortion
 colony_add_unit
 colony_add_unit_2
+create_colony

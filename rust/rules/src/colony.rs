@@ -67,12 +67,24 @@ impl Colony {
         self.0[X_OFFSET]
     }
 
+    pub fn set_x(&mut self, x: u8) {
+        self.0[X_OFFSET] = x;
+    }
+
     pub fn y(&self) -> u8 {
         self.0[Y_OFFSET]
     }
 
+    pub fn set_y(&mut self, y: u8) {
+        self.0[Y_OFFSET] = y;
+    }
+
     pub fn nation(&self) -> u8 {
         self.0[NATION_OFFSET]
+    }
+
+    pub fn set_nation(&mut self, nation: u8) {
+        self.0[NATION_OFFSET] = nation;
     }
 
     /// The colony's flags.
@@ -83,6 +95,11 @@ impl Colony {
     /// Whether ships can reach the colony.
     pub fn is_port(&self) -> bool {
         self.0[STATUS_OFFSET] & PORT_FLAG != 0
+    }
+
+    /// Notes that ships can reach the colony.
+    pub fn mark_as_port(&mut self) {
+        self.0[STATUS_OFFSET] |= PORT_FLAG;
     }
 
     /// How many colonists work inside the colony.
@@ -97,6 +114,10 @@ impl Colony {
     /// What the colony is building, as the byte the record keeps.
     pub fn construction_item(&self) -> u8 {
         self.0[CONSTRUCTION_ITEM_OFFSET]
+    }
+
+    pub fn set_construction_item(&mut self, item: u8) {
+        self.0[CONSTRUCTION_ITEM_OFFSET] = item;
     }
 
     pub fn warehouse_level(&self) -> u8 {
