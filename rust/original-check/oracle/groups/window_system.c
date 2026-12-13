@@ -15995,6 +15995,12 @@ extern Font *g_popup_font_small;
     "EXTORTNO\0%STRING0 %STRING1 refused by %STRING2\n\0" \
     "EXTORTPOOR\0%STRING0 %STRING1 too poor\n\0" \
     "EXTORTSTUFF\0%STRING0 %STRING1 give %NUMBER0 %STRING2 to %STRING3\n\0" \
+    "INDIANWARPATH\0Against whom shall the %STRING0 fight?\n\0" \
+    "INDIANWARPATH2\0War on the %STRING0 for %NUMBER0\n\0" \
+    "NOCONTACT\0No contact with the %STRING0\n\0" \
+    "UNFORTUNATE\0Not enough gold\n\0" \
+    "ALREADYSMITE\0Already at war with the %STRING0\n\0" \
+    "INDIANWARFARE\0%STRING0 and %STRING1 against %STRING2 of %STRING3\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22462,6 +22468,81 @@ static int extorted(void *name, int unit, void *typed, int nation)
 
 static void run_tribe_extortion_cases(void) { run_popup_ask_cases(extorted); }
 
+/* tribe_incite
+ * Run as tribe_mission's runner runs it, with the incitement's own case laid over the
+ * tribe, the settlements, the missionary, the powers and the game, and the same answer.
+ * case:   after tribe_mission's case, the tribe's whole strength (one byte); its anger at
+ *         each power (16-bit each); its treaty with each power (one byte each); each
+ *         power's gold (32-bit each); each settlement's flags and mission and the
+ *         missionary's speciality (one byte each); the game's flags, the mother country and
+ *         the player's nation (16-bit each). Misc word k names text
+ *         k % SEARCH_POOL_TEXT_COUNT, so that the sides' names and adjectives differ once
+ *         independence is declared.
+ * answer: tribe_mission's, then the tribe's treaty with each power (16-bit each). */
+extern void tribe_incite(int u, int nation, int tribe_nation);
+extern int set_treaty(int nation, int other, int flags);
+extern int get_treaty(int nation, int other);
+
+struct incite_case {
+    unsigned char tribe_strength;
+    i16 angers[TRADE_POWERS];
+    unsigned char treaties[TRADE_POWERS];
+    i32 golds[TRADE_POWERS];
+    unsigned char places[BURNED_SETTLEMENTS][2];
+    signed char specialty;
+    i16 game_flags;
+    i16 mother_country;
+    i16 player_nation;
+} __attribute__((packed));
+
+static void set_up_the_incitement(const struct incite_case *incite, int tribe, int tribe_nation,
+                                  int unit)
+{
+    int index;
+
+    g_tribe_strength[tribe] = incite->tribe_strength;
+    for (index = 0; index < TRADE_POWERS; index++) {
+        g_tribes[tribe].anger[index] = incite->angers[index];
+        set_treaty(tribe_nation, index, incite->treaties[index]);
+        g_nations[index].gold = incite->golds[index];
+    }
+    for (index = 0; index < BURNED_SETTLEMENTS; index++) {
+        g_settlements[index].flags = incite->places[index][0];
+        g_settlements[index].mission = (signed char)incite->places[index][1];
+    }
+    g_units[unit].spec = incite->specialty;
+    g_game.game_flags = incite->game_flags;
+    g_game.mother_country_idx = incite->mother_country;
+    g_game.player_nation = incite->player_nation;
+    for (index = 0; index < MISC_WORDS; index++)
+        g_misc_words[index] = index % SEARCH_POOL_TEXT_COUNT;
+}
+
+static int incited(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct founding_case mission;
+    struct incite_case incite;
+    int index;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&mission, sizeof mission)
+        || !read_exactly(&incite, sizeof incite))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_mission(&mission, unit);
+    set_up_the_incitement(&incite, trade.tribe, trade.tribe_nation, unit);
+    tribe_incite(unit, nation, trade.tribe_nation);
+    write_the_village_visit(&trade, unit);
+    for (index = 0; index < TRADE_POWERS; index++)
+        write_i16((i16)get_treaty(trade.tribe_nation, index));
+    return 0;
+}
+
+static void run_tribe_incite_cases(void) { run_popup_ask_cases(incited); }
+
 
 /* tribe_hostile
  * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
@@ -24165,6 +24246,7 @@ const struct oracle_runner window_system_runners[] = {
     { "tribe_mission", run_tribe_mission_cases },
     { "tribe_heresy", run_tribe_heresy_cases },
     { "tribe_extortion", run_tribe_extortion_cases },
+    { "tribe_incite", run_tribe_incite_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },
