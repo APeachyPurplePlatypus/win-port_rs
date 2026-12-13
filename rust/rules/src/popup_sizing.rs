@@ -28,6 +28,8 @@ const SHOWN_AS_A_LIST: i16 = 0x1000;
 const HAS_AN_ACCEPT_BUTTON: i16 = 0x40;
 /// Set in a popup's flags for one with a button that cancels.
 pub(crate) const HAS_A_CANCEL_BUTTON: i16 = 1;
+/// A flag the menus of a unit's orders set on their popups, which no popup routine reads.
+pub(crate) const UNIT_MENU_FLAG: i16 = 2;
 /// The commands of a popup's own buttons, which are also the numbers of their labels.
 const ACCEPT_COMMAND: i16 = 1;
 const CANCEL_COMMAND: i16 = 2;

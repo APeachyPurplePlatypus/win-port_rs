@@ -14,7 +14,7 @@ use crate::popup_closing::popup_dtor;
 use crate::popup_lists::{popup_item, popup_set_active, popup_sprite};
 use crate::popup_making::popup_ctor;
 use crate::popup_running::popup_run_thunk_1010_e4b1;
-use crate::popup_sizing::icon_sprite_pointer;
+use crate::popup_sizing::{icon_sprite_pointer, UNIT_MENU_FLAG};
 use crate::popup_text::PopupFonts;
 use crate::record::{field_position, table_i16};
 use crate::sound::sound_play;
@@ -37,8 +37,6 @@ const ROUTINE: &str = "ColonyWin_ColonyClickUnits";
 const ORDERS_POPUP_BYTES: u16 = 0x800;
 const ORDERS_TEXT: &[u8] = b"COLONYUNIT";
 const OPTIONS_TEXT: &[u8] = b"UNITOPTIONS";
-/// A flag the menus of a unit's orders set on their popups, which no popup routine reads.
-const UNIT_MENU_FLAG: i16 = 2;
 /// The name slots the popup's text reads: the unit's kind, then its specialty.
 const KIND_NAME_SLOT: i16 = 0;
 const SPECIALTY_NAME_SLOT: i16 = 1;

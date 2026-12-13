@@ -272,3 +272,4 @@ EuropeWin_DrawEurope
 draw_europe_screen
 colony_custom_house
 ColonyWin_ColonyClickUnits
+europe_click_unit

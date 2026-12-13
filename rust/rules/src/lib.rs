@@ -104,6 +104,7 @@ pub mod europe_screen_redraw;
 pub mod europe_setup;
 pub mod europe_ships;
 pub mod europe_trade;
+pub mod europe_unit_outfitting;
 pub mod europe_voyages;
 pub mod event_table;
 pub mod expansion;

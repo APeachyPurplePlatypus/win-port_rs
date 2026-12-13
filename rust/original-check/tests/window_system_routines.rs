@@ -124,6 +124,7 @@ use colonization_rules::europe_screen_redraw::{
 };
 use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
+use colonization_rules::europe_unit_outfitting::europe_click_unit;
 use colonization_rules::europe_voyages::{
     europe_win_draw_inbound, europe_win_draw_out_bound, europe_win_draw_transit,
 };
@@ -226,8 +227,8 @@ use colonization_rules::map_window::{
     MapWindowParts, MAP_WINDOW_OBJECT,
 };
 use colonization_rules::market::{
-    DRIFT_OFFSET, FALL_OFFSET, LEAST_PRICE_OFFSET, MOST_PRICE_OFFSET, RISE_OFFSET,
-    STARTING_PRICE_HIGH_OFFSET, STARTING_PRICE_LOW_OFFSET,
+    DRIFT_OFFSET, FALL_OFFSET, LEAST_PRICE_OFFSET, MOST_PRICE_OFFSET, PRICE_EFFECT_SHIFT_OFFSET,
+    RISE_OFFSET, STARTING_PRICE_HIGH_OFFSET, STARTING_PRICE_LOW_OFFSET,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
@@ -1031,7 +1032,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 217] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 219] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1328,6 +1329,10 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 217] = [
     (
         b"UNITOPTIONS",
         b"Move to front\nClear %STRING0's orders\nSentry\nFortify\nNo changes\n\0",
+    ),    (b"EUROPEARM", b"Muskets %NUMBER0, tools %NUMBER1, horses %NUMBER2\n\0"),
+    (
+        b"ARMOPTIONS",
+        b"Activate\nSentry\nTo front\nArm\nDisarm\nTools\nNo tools\nHorses\nNo horses\nMissionary\nColonist\nNo changes\n\0",
     ),
 ];
 
@@ -31322,6 +31327,7 @@ struct AskCase {
     stops: Option<StopsCase>,
     turns_at_sea: Option<[u8; SEARCHED_RECORDS]>,
     colony_click: Option<ColonyClickCase>,
+    outfit: Option<OutfitCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -31575,6 +31581,170 @@ const COLONY_CLICK_ANSWERS: [i16; 7] = [0, 1, 2, 3, 4, 5, -1];
 thread_local! {
     /// Whether the colony window took no input after the routine.
     static COLONY_WINDOW_LEFT_DISABLED: Cell<i8> = const { Cell::new(0) };
+}
+
+/// The Europe docks' menu for the unit picked there, on a stack put down in Europe as
+/// `move_to_top`'s cases put it, each kind shown by its own picture: the four powers' records,
+/// their gold now and then below a price, and their boycotts now and then lifted; each goods'
+/// spread and shift of its effect on prices; the difficulty and who controls each power; each
+/// unit's kind, orders and specialty; whether sound effects and event music are on and the
+/// game's disc is in the drive. A power's gold is now and then exactly what one of the
+/// equipment costs it. The heading shows the
+/// numbers of the texts as they were before, the routine setting them after it. Shifts past
+/// OUTFIT_SHIFTS are left out: a hundred tools shifted further leaves 16 bits.
+#[derive(Clone)]
+struct OutfitCase {
+    nations: [[u8; nation::NATION_RECORD_BYTES]; OUTFIT_POWERS],
+    spreads: [i8; OUTFIT_GOODS],
+    shifts: [u8; OUTFIT_GOODS],
+    difficulty: u8,
+    controls: [u8; OUTFIT_POWERS],
+    kinds: [u8; SEARCHED_RECORDS],
+    orders: [u8; SEARCHED_RECORDS],
+    specialties: [i8; SEARCHED_RECORDS],
+    effects: i16,
+    event_music: i16,
+    game_disc: i16,
+}
+
+const OUTFIT_POWERS: usize = EUROPEAN_NATION_COUNT as usize;
+const OUTFIT_GOODS: usize = 16;
+const OUTFIT_GOLD_OFFSET: usize = 42;
+const OUTFIT_PRICES_OFFSET: usize = 76;
+const OUTFIT_BOYCOTT_OFFSET: usize = 32;
+const OUTFIT_SPREAD_OFFSET: usize = 4;
+/// Matches `oracle/groups/window_system.c`: the third number of the texts before each case,
+/// which the heading shows, being read before the routine sets it.
+const OUTFIT_THIRD_NUMBER_BEFORE: i32 = 0x2468;
+/// Gold: none, below and above a unit's worth of each equipment, and in debt.
+const OUTFIT_GOLD: [i32; 6] = [0, 99, 1000, 10000, 70000, -5];
+/// Spreads: none, small, and the widest each way.
+const OUTFIT_SPREADS: [i8; 5] = [0, 1, 7, 127, -128];
+const OUTFIT_SHIFTS: u32 = 4;
+/// Controls: a person, the computer, and withdrawn.
+const OUTFIT_CONTROLS: [u8; 3] = [0, 1, 2];
+/// Kinds: each that the menu tells apart, a ship, the last ship, and a kind after them.
+const OUTFIT_KINDS: [u8; 9] = [0, 1, 2, 3, 4, 5, 13, 18, 19];
+/// Orders: none, sentry, fortify, and every bit.
+const OUTFIT_ORDERS: [u8; 4] = [0, 1, 5, 0xff];
+/// Specialties: farmer, colonist, missionary, convert, and the colonist from the docks.
+const OUTFIT_SPECIALTIES: [i8; 5] = [0, 19, 24, 27, 28];
+/// Answers: each line, none, and one past them; the lines that buy equipment again, as one
+/// greyed for its price shows only when it is taken.
+const OUTFIT_ANSWERS: [i16; 21] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, -1, 5, 7, 9, 5, 7, 9,
+];
+
+/// Equipment as the menu buys it: the goods and how many of them.
+const OUTFIT_EQUIPMENT: [(usize, i16); 3] = [(15, 50), (14, 100), (8, 50)];
+
+/// What the power with `record` is asked for a unit's worth of one equipment, the goods'
+/// spreads being `spreads`.
+fn outfit_asking_price(record: &[u8], spreads: &[i8; OUTFIT_GOODS], dice: &mut Dice) -> i32 {
+    let (goods, amount) = dice.pick(&OUTFIT_EQUIPMENT);
+    let price = i16::from(record[OUTFIT_PRICES_OFFSET + goods] as i8) + i16::from(spreads[goods]);
+    i32::from(price.max(0) * amount)
+}
+
+fn random_outfit_case(dice: &mut Dice) -> OutfitCase {
+    let spreads = std::array::from_fn(|_| dice.pick(&OUTFIT_SPREADS));
+    let nations = std::array::from_fn(|_| {
+        let mut record: [u8; nation::NATION_RECORD_BYTES] =
+            std::array::from_fn(|_| dice.roll(0x100) as u8);
+        let gold = match dice.roll(2) {
+            0 => outfit_asking_price(&record, &spreads, dice),
+            _ => dice.pick(&OUTFIT_GOLD),
+        };
+        record[OUTFIT_GOLD_OFFSET..][..4].copy_from_slice(&gold.to_le_bytes());
+        if dice.roll(2) == 0 {
+            record[OUTFIT_BOYCOTT_OFFSET..][..2].fill(0);
+        }
+        record
+    });
+    OutfitCase {
+        nations,
+        spreads,
+        shifts: std::array::from_fn(|_| dice.roll(OUTFIT_SHIFTS) as u8),
+        difficulty: dice.roll(5) as u8,
+        controls: std::array::from_fn(|_| dice.pick(&OUTFIT_CONTROLS)),
+        kinds: std::array::from_fn(|_| dice.pick(&OUTFIT_KINDS)),
+        orders: std::array::from_fn(|_| dice.pick(&OUTFIT_ORDERS)),
+        specialties: std::array::from_fn(|_| dice.pick(&OUTFIT_SPECIALTIES)),
+        effects: dice.roll(2) as i16,
+        event_music: dice.roll(2) as i16,
+        game_disc: dice.roll(2) as i16,
+    }
+}
+
+impl OutfitCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes: Vec<u8> = self.nations.concat();
+        bytes.extend(self.spreads.map(|spread| spread as u8));
+        bytes.extend(self.shifts);
+        bytes.push(self.difficulty);
+        bytes.extend(self.controls);
+        bytes.extend(self.kinds);
+        bytes.extend(self.orders);
+        bytes.extend(self.specialties.map(|specialty| specialty as u8));
+        bytes.extend(numbers_bytes(&[
+            self.effects,
+            self.event_music,
+            self.game_disc,
+        ]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, given) in game.nations.iter_mut().zip(&self.nations) {
+            record.0 = *given;
+        }
+        for (goods, trade) in game.goods_trade.iter_mut().enumerate() {
+            trade.0[OUTFIT_SPREAD_OFFSET] = self.spreads[goods] as u8;
+            trade.0[PRICE_EFFECT_SHIFT_OFFSET] = self.shifts[goods];
+        }
+        game.header.set_difficulty(self.difficulty);
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control as i8));
+        }
+        for (index, unit) in game.units.records[..SEARCHED_RECORDS]
+            .iter_mut()
+            .enumerate()
+        {
+            unit.set_kind(UnitKind(self.kinds[index]));
+            unit.0[ORDERS_OFFSET] = self.orders[index];
+            unit.set_specialty(Specialty(self.specialties[index]));
+        }
+        for (kind, record) in game
+            .unit_types
+            .iter_mut()
+            .enumerate()
+            .take(STACK_UNIT_TYPES)
+        {
+            record.0[unit_type::ICON_OFFSET] = kind as u8;
+        }
+        for (number, picture) in game.icon_sprites.iter_mut().enumerate() {
+            picture.bounds.left = number as i16;
+            picture.area.right = 6 + (number % 7) as i16;
+            picture.area.bottom = 10;
+        }
+        game.sound_effects_on = self.effects;
+        game.event_music_on = self.event_music;
+        game.is_game_disc_in_drive = self.game_disc != 0;
+        game.message_arguments.numbers[2] = OUTFIT_THIRD_NUMBER_BEFORE;
+    }
+
+    fn written(game: &Game, system: &NotingSystem) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game.nations[..OUTFIT_POWERS]
+            .iter()
+            .flat_map(|record| record.0)
+            .collect();
+        bytes.extend(numbers_bytes(&[
+            system.disc.player_calls,
+            i16::from(game.is_game_disc_in_drive),
+        ]));
+        bytes.extend(game.message_arguments.numbers[2].to_le_bytes());
+        bytes
+    }
 }
 
 fn random_colony_click_case(dice: &mut Dice) -> ColonyClickCase {
@@ -39254,6 +39424,9 @@ impl AskCase {
         if let Some(colony_click) = &self.colony_click {
             bytes.extend(colony_click.oracle_input());
         }
+        if let Some(outfit) = &self.outfit {
+            bytes.extend(outfit.oracle_input());
+        }
         bytes
     }
 
@@ -39502,6 +39675,9 @@ impl AskCase {
         if let Some(colony_click) = &self.colony_click {
             colony_click.set_up(&mut game);
         }
+        if let Some(outfit) = &self.outfit {
+            outfit.set_up(&mut game);
+        }
         if self.is_production_written {
             for building in &mut game.buildings {
                 building.0[GREATER_BUILDING_OFFSET] = NO_GREATER_BUILDING;
@@ -39737,6 +39913,9 @@ impl AskCase {
         if self.colony_click.is_some() {
             bytes.extend(ColonyClickCase::written(&game, &system));
         }
+        if self.outfit.is_some() {
+            bytes.extend(OutfitCase::written(&game, &system));
+        }
         bytes.extend(numbers_bytes(&[
             answer,
             game.popup_figure,
@@ -39819,6 +39998,7 @@ enum Asking {
     MovingStack,
     /// The same, with the orders of the unit picked on the colony's square asked for.
     ClickingColonyUnit,
+    OutfittingInEurope,
     /// The same, the unit given possibly none.
     SortingStack,
     /// A square given as the letters a box takes (its column) and the flags (its row) said
@@ -40139,7 +40319,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::IconOfStack => random_icon_request(dice),
         Asking::PuttingDown => dice.pick(&PUT_DOWN_UNITS),
         Asking::MakingUnit => dice.pick(&PICTURES_OR_KINDS_MADE),
-        Asking::MovingStack | Asking::ClickingColonyUnit => dice.pick(&UNITS_MOVED),
+        Asking::MovingStack | Asking::ClickingColonyUnit | Asking::OutfittingInEurope => {
+            dice.pick(&UNITS_MOVED)
+        }
         Asking::SortingStack => dice.pick(&UNITS_SORTED),
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
         Asking::BurningMissions | Asking::BurningMission => dice.pick(&TRIBES_BURNING),
@@ -40238,7 +40420,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             | Asking::MovingStack
             | Asking::ClickingColonyUnit
             | Asking::SortingStack => dice.roll(2) as i16,
-            Asking::Crossing => PUT_IN_EUROPE,
+            Asking::Crossing | Asking::OutfittingInEurope => PUT_IN_EUROPE,
             _ => 0,
         };
         if text == TEXT_OF_A_LIST || kind & HAS_LIST_FLAG == 0 {
@@ -40302,6 +40484,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::BringingTreasure
                 | Asking::LeavingGame
                 | Asking::ClickingColonyUnit
+                | Asking::OutfittingInEurope
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -40341,6 +40524,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MakingUnit
         | Asking::MovingStack
         | Asking::ClickingColonyUnit
+        | Asking::OutfittingInEurope
         | Asking::SortingStack
         | Asking::Crossing => {
             let is_on_the_colony_square = kind == PUT_ON_THE_COLONY_SQUARE;
@@ -40348,6 +40532,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 asking,
                 Asking::MovingStack
                     | Asking::ClickingColonyUnit
+                    | Asking::OutfittingInEurope
                     | Asking::SortingStack
                     | Asking::Crossing
             );
@@ -40356,6 +40541,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 let crossed_to = searched.1.nation.wrapping_add(letter_limit);
                 let is_crossing_to_it = asking == Asking::Crossing
                     && touches_where_units_off_the_map_stand((crossed_to, crossed_to));
+                let is_a_power_out_of_range = asking == Asking::OutfittingInEurope
+                    && !(0..i16::from(EUROPEAN_NATION_COUNT)).contains(&searched.1.nation);
+                if is_a_power_out_of_range {
+                    continue;
+                }
                 if !is_moving
                     || !touches_where_units_off_the_map_stand(searched.2) && !is_crossing_to_it
                 {
@@ -40742,6 +40932,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ClickingColonyUnit => Some(random_colony_click_case(dice)),
         _ => None,
     };
+    let outfit = match asking {
+        Asking::OutfittingInEurope => Some(random_outfit_case(dice)),
+        _ => None,
+    };
     let turns_at_sea = match asking {
         Asking::Crossing => Some(std::array::from_fn(|_| dice.pick(&TURNS_AT_SEA))),
         _ => None,
@@ -40759,6 +40953,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
         Asking::ClickingColonyUnit => &COLONY_CLICK_ANSWERS,
+        Asking::OutfittingInEurope => &OUTFIT_ANSWERS,
         Asking::OrderingCargo => &CARGO_ORDER_ANSWERS,
         Asking::ParsingRouteBox => match &route_box {
             Some(click) if click.is_on_the_colony() => &PORT_ANSWERS,
@@ -40878,6 +41073,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         stops,
         turns_at_sea,
         colony_click,
+        outfit,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
@@ -41751,6 +41947,22 @@ fn colony_win_colony_click_units_matches_the_original() {
         Asking::ClickingColonyUnit,
         1000,
         0x5c42,
+    );
+}
+
+/// The Europe docks' menu for the unit picked there, of a stack put down as `move_to_top`'s
+/// cases put it in Europe, each line answered, cancelled and answered past the lines.
+#[test]
+fn europe_click_unit_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "europe_click_unit",
+        |game, system, controls, report, _, _, fonts| {
+            europe_click_unit(game, system, controls, report, fonts);
+            0
+        },
+        Asking::OutfittingInEurope,
+        10000,
+        0x0e7f,
     );
 }
 
