@@ -20642,7 +20642,8 @@ struct colony_map_case {
 
 extern void ColonyWin_DrawColonyMap(void *window, int redraw);
 
-static void draw_ColonyWin_DrawColonyMap(void)
+/* Sets up the colony map's case and answers whether the map is shown at once. */
+static int put_colony_map_case(void)
 {
     struct preassign_case given;
     struct colony_map_case map;
@@ -20672,11 +20673,108 @@ static void draw_ColonyWin_DrawColonyMap(void)
     for (unit = 0; unit < VILLAGE_UNITS; unit++)
         g_units[unit].flags2 = map.conditions[unit];
     g_text_colour = SELECTION_TEXT_COLOUR;
-    ColonyWin_DrawColonyMap((void *)drawn_window, map.shown_at_once);
+    return map.shown_at_once;
+}
+
+static void draw_ColonyWin_DrawColonyMap(void)
+{
+    int shown_at_once = put_colony_map_case();
+
+    ColonyWin_DrawColonyMap((void *)drawn_window, shown_at_once);
     drawn_result = (i16)g_draw_labels;
     second_drawn_result = (i16)g_depletion_rolls;
 }
 static void run_ColonyWin_DrawColonyMap_cases(void) { run_drawn_cases(draw_ColonyWin_DrawColonyMap); }
+
+/* colony_change_mode
+ * As ColonyWin_DrawColonyMap's case, on the game's colony window, whose picture is on the
+ * drawn surface's picture, as for ColonyWin_DrawMiscellaneous; the building sites' grounds
+ * are the program's. Then come: the window's panel number, the panel's mode and toggle and
+ * the colonist on its row, as for ColonyWin_DrawColonists; what the colony's misc panel
+ * shows; the handles of its buttons that buy and change what the colony builds; the window
+ * port's height; the title bar's tile width and height, its title and its message timer;
+ * and the first call compared (16-bit each).
+ * The game is in its debug mode, so the title gives the colony's name and the date: the
+ * computer's planning, which it would give otherwise, reads bytes of the colony these cases
+ * do not set. The colony is named as the colony titles' cases name it, and the desktop is
+ * the first of the cases' desktops, as the port's system starts with it.
+ * answer: the title, weighted by place, and the colony the game was last asked for. */
+struct colony_mode_case {
+    i16 panel;
+    i16 panel_mode;
+    i16 panel_toggle;
+    i16 row_colonist;
+    i16 misc_mode;
+    i16 building_buttons[2];
+    i16 port_height;
+    i16 title_tile_w;
+    i16 title_tile_h;
+    i16 title_choice;
+    i16 message_timer;
+    i16 first_call_noted;
+} __attribute__((packed));
+
+extern void colony_change_mode(void);
+
+static void put_colony_mode_title(const struct colony_mode_case *mode)
+{
+    ColChild *child = (ColChild *)drawn_window;
+    int index;
+
+    ((GRPort *)drawn_window)->h = mode->port_height;
+    given.desktop[0] = 0;
+    given.desktop[1] = 0;
+    given.desktop[2] = 640;
+    given.desktop[3] = 480;
+    child->tile_w = mode->title_tile_w;
+    child->tile_h = mode->title_tile_h;
+    __builtin_memset(child->title, 0, sizeof child->title);
+    __builtin_strcpy(child->title, TITLE_BAR_TITLES[mode->title_choice]);
+    child->msg_timer = mode->message_timer;
+    g_season_word[0] = FIRST_SEASON_TEXT;
+    g_season_word[1] = FIRST_SEASON_TEXT + 1;
+    for (index = 0; index < COLONY_TITLES; index++)
+        g_ctitle_word[index] = FIRST_COLONY_TITLE_TEXT + index;
+    for (index = 0; index < GOODS_NAME_WORDS; index++)
+        g_goods_name_word[index] = FIRST_GOODS_NAME_TEXT + index;
+    g_misc_words[MISC_LOCATION] = LOCATION_TEXT;
+    g_debug_mode = 1;
+    __builtin_memset(g_cur_colony_rec->name, 0, sizeof g_cur_colony_rec->name);
+    __builtin_strcpy(g_cur_colony_rec->name, SLOT_NAMES[g_cur_colony_idx]);
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+}
+
+static void draw_colony_change_mode(void)
+{
+    struct colony_mode_case mode;
+    int number_place = colony_number_place();
+
+    if (building_button_places[1] == 0)
+        find_the_building_buttons(number_place);
+    put_colony_map_case();
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    if (!read_exactly(&mode, sizeof mode))
+        exit(1);
+    ((i16 *)drawn_window)[building_button_places[0]] = mode.building_buttons[0];
+    ((i16 *)drawn_window)[building_button_places[1]] = mode.building_buttons[1];
+    *(i16 *)(drawn_window + number_place - PANEL_BEFORE_COLONY) = mode.panel;
+    g_panel_mode = mode.panel_mode;
+    g_panel_toggle = mode.panel_toggle;
+    g_row_colonist = mode.row_colonist;
+    g_colony_mode = (unsigned char)mode.misc_mode;
+    __builtin_memcpy(g_site_ground, program_site_grounds, sizeof program_site_grounds);
+    put_colony_mode_title(&mode);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    noting_a_stretch = 1;
+    first_call_noted = mode.first_call_noted;
+    calls_passed_over = 0;
+    run_on_a_game_window(colony_screen_object, COLONY_SCREEN_BYTES, colony_change_mode);
+    noting_a_stretch = 0;
+    drawn_result = weighted_title((ColChild *)drawn_window);
+    second_drawn_result = g_cur_colony_idx;
+}
+static void run_colony_change_mode_cases(void) { run_drawn_cases(draw_colony_change_mode); }
 
 /* EuropeWin_DrawInbound and EuropeWin_DrawOutBound
  * The units are set up as for PieceDraw, unit 0 and unit 1, misc words are numbered as
@@ -23278,6 +23376,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawBuildings", run_ColonyWin_DrawBuildings_cases },
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
+    { "colony_change_mode", run_colony_change_mode_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },

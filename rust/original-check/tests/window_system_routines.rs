@@ -58,6 +58,7 @@ use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_rows::{
     colony_win_draw_fort, colony_win_draw_individual, SLOT_KINDS,
 };
+use colonization_rules::colony_screen_redraw::{colony_change_mode, ColonyScreenParts};
 use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
 use colonization_rules::colony_square_units::colony_win_draw_colony_units;
@@ -43862,13 +43863,13 @@ fn squares_held_by_no_unit_recorded(
     squares
 }
 
-fn draw_colony_map_case(
+/// Matches the oracle's `put_colony_map_case`; answers whether the map is shown at once.
+fn put_colony_map_case_into(
     case: &ColonyMapCase,
     game: &mut Game,
     system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
-    let drawn = &case.drawn;
-    put_piece_case_into(game, system, drawn);
+) -> bool {
+    put_piece_case_into(game, system, &case.drawn);
     game.units.records[..VILLAGE_UNITS].fill(Unit::BLANK);
     case.field.set_up(game);
     case.preassign.set_up(game);
@@ -43887,11 +43888,23 @@ fn draw_colony_map_case(
         record.0[UNIT_CONDITION_OFFSET] = condition;
     }
     game.text_color = SELECTION_TEXT_COLOUR;
+    shown_at_once != 0
+}
 
-    let terrain = Port {
+fn terrain_port() -> Port {
+    Port {
         window: WindowRef(TERRAIN_SURFACE),
         ..Port::default()
-    };
+    }
+}
+
+fn draw_colony_map_case(
+    case: &ColonyMapCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let drawn = &case.drawn;
+    let is_shown_at_once = put_colony_map_case_into(case, game, system);
     let window = ColonyWindow {
         colony: game.current.colony_requested,
         panel: 0,
@@ -43903,10 +43916,10 @@ fn draw_colony_map_case(
         &report_window_showing(-1),
         &drawn.port(),
         &drawn.frame().rect,
-        &terrain,
+        &terrain_port(),
         &drawn.screen(),
         &window,
-        shown_at_once != 0,
+        is_shown_at_once,
         START_FONTS[0],
     );
     (
@@ -43920,6 +43933,224 @@ fn colony_win_draw_colony_map_matches_the_original() {
     let cases = colony_map_cases();
     eprintln!("colony map cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("ColonyWin_DrawColonyMap", &cases, draw_colony_map_case);
+}
+
+/// The whole colony screen drawn again, as in the runner of `colony_change_mode`: the map's
+/// case, then the window's panel number, the panel's mode and toggle and the colonist on its
+/// row, what the misc panel shows, the handles of the buttons that buy and change what the
+/// colony builds, the window port's height, the title bar's tile width and height, its title
+/// and its message timer, and the first call compared.
+#[derive(Clone, Copy)]
+struct ColonyModeCase<'a> {
+    map: &'a ColonyMapCase,
+    panel: [i16; 4],
+    misc_mode: i16,
+    building_buttons: [i16; 2],
+    port_height: i16,
+    title: [i16; 4],
+    first_call_noted: i16,
+}
+
+impl DrawnCaseWithMore for ColonyModeCase<'_> {
+    fn drawn(&self) -> &DrawnCase {
+        &self.map.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.map.more_input();
+        bytes.extend(numbers_bytes(&self.panel));
+        bytes.extend(numbers_bytes(&[self.misc_mode]));
+        bytes.extend(numbers_bytes(&self.building_buttons));
+        bytes.extend(numbers_bytes(&[self.port_height]));
+        bytes.extend(numbers_bytes(&self.title));
+        bytes.extend(numbers_bytes(&[self.first_call_noted]));
+        bytes
+    }
+}
+
+/// The colony map's cases with no unit marked on the colony's square that is not recorded
+/// there, a third of them.
+fn colony_mode_maps() -> Vec<ColonyMapCase> {
+    let mut maps: Vec<ColonyMapCase> = colony_map_cases().into_iter().step_by(3).collect();
+    for map in &mut maps {
+        clear_unrecorded_units_from_the_colony_square(map);
+    }
+    maps
+}
+
+/// Each map with the panel showing the colony's people or not, in each of its modes, toggled
+/// or not, with each colonist or nobody on its row; every mode of the misc panel; buttons
+/// whose handles are and are not windows; a window port with no height, on which no title bar
+/// is drawn, and one with height; any title, and a title bar that shows a message and one
+/// that does not. Every call of each is compared in turn.
+fn colony_mode_cases(maps: &[ColonyMapCase]) -> Vec<ColonyModeCase<'_>> {
+    const MISC_MODES: [i16; 5] = [0, 1, 2, 3, 0xff];
+
+    let mut dice = Dice(0xc4a3);
+    let mut cases = Vec::new();
+    for map in maps {
+        let population = i16::from(map.preassign.colony[colony::POPULATION_OFFSET] as i8);
+        let case = ColonyModeCase {
+            map,
+            panel: [
+                dice.pick(&[0, 1]),
+                dice.pick(&[0, 1, 2]),
+                dice.pick(&[0, 1]),
+                dice.roll(population as u32 + 1) as i16 - 1,
+            ],
+            misc_mode: dice.pick(&MISC_MODES),
+            building_buttons: [dice.pick(&[0, 0x2a1]), dice.pick(&[0, 0x2a2])],
+            port_height: dice.pick(&[0, 200, 200]),
+            title: [
+                dice.pick(&[16, 32]),
+                16,
+                dice.roll(TITLE_BAR_TITLES.len() as u32) as i16,
+                dice.pick(&[-1, -1, 3]),
+            ],
+            first_call_noted: 0,
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_colony_mode_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(ColonyModeCase {
+                first_call_noted: first_call_noted as i16,
+                ..case
+            });
+        }
+    }
+    cases
+}
+
+#[test]
+fn colony_change_mode_matches_the_original() {
+    let maps = colony_mode_maps();
+    let cases = colony_mode_cases(&maps);
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original("colony_change_mode", &cases, |case, game, system| {
+        let numbers = draw_colony_mode_case(case, game, system);
+        let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        (numbers, Vec::new())
+    });
+}
+
+const IN_DEBUG_MODE: i8 = 1;
+const COLONY_NAME_BYTES: usize = 24;
+
+/// Takes away the map's mark of a unit on the colony's own square where no unit is recorded
+/// there, as in a game; the original stops to say so in a message box when it counts the
+/// units there.
+fn clear_unrecorded_units_from_the_colony_square(map: &mut ColonyMapCase) {
+    const ARMED_UNIT_MARK: i8 = -0x80;
+    const COLONY_SQUARE_ON_THE_MAP: usize = 2;
+
+    let mut only_the_colony_square = [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE];
+    only_the_colony_square[COLONY_SQUARE_ON_THE_MAP][COLONY_SQUARE_ON_THE_MAP] = ARMED_UNIT_MARK;
+    let colony_square = (
+        map.preassign.colony[colony::X_OFFSET],
+        map.preassign.colony[colony::Y_OFFSET],
+    );
+    let village = &mut map.field.village;
+    for square in squares_held_by_no_unit_recorded(village, colony_square, &only_the_colony_square)
+    {
+        village.planes[1][square] &= !UNIT_FEATURE;
+    }
+}
+
+/// Matches the oracle's `put_colony_mode_title`: the game is in its debug mode, so the
+/// title gives the colony's name and the date, not the computer's planning, which reads
+/// bytes of the colony these cases do not set. The colony is named as the colony titles'
+/// cases name it.
+fn put_colony_mode_title_into(
+    case: &ColonyModeCase,
+    game: &mut Game,
+) -> (ChildWindow, [u8; TITLE_BYTES_OF_A_CHILD]) {
+    let [tile_width, tile_height, title_choice, message_timer] = case.title;
+    let child = ChildWindow {
+        tile_width,
+        tile_height,
+        message_timer,
+        ..ChildWindow::default()
+    };
+    let mut title = [0; TITLE_BYTES_OF_A_CHILD];
+    let chosen = TITLE_BAR_TITLES[title_choice as usize];
+    title[..chosen.len()].copy_from_slice(chosen);
+    let words = &mut game.data_words;
+    words.seasons = std::array::from_fn(|season| FIRST_SEASON_TEXT + season as i16);
+    words.colony_titles = std::array::from_fn(|title| FIRST_COLONY_TITLE_TEXT + title as i16);
+    game.goods_name_words = std::array::from_fn(|goods| FIRST_GOODS_NAME_TEXT + goods as i16);
+    game.misc_words[MISC_LOCATION] = LOCATION_TEXT;
+    game.debug_mode = IN_DEBUG_MODE;
+    let name = &mut game.colonies[game.current.colony_record].0[colony::NAME_OFFSET..]
+        [..COLONY_NAME_BYTES];
+    let slot_name = SLOT_NAMES[game.current.colony_requested as usize];
+    name.fill(0);
+    name[..slot_name.len()].copy_from_slice(slot_name);
+    let mut background_tile = [Sprite::EMPTY];
+    number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
+    game.background_tile = background_tile[0];
+    (child, title)
+}
+
+fn draw_colony_mode_case(
+    case: &ColonyModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    let drawn = case.drawn();
+    put_colony_map_case_into(case.map, game, system);
+    let [panel, panel_mode, panel_toggle, row_colonist] = case.panel;
+    game.panel_mode = panel_mode;
+    game.panel_toggle = panel_toggle;
+    game.row_colonist = row_colonist;
+    game.colony_mode = case.misc_mode as u8;
+    let (child, mut title) = put_colony_mode_title_into(case, game);
+    let button = |system_window| Control {
+        system_window,
+        ..Control::default()
+    };
+    let [buy_button, change_button] = case.building_buttons.map(button);
+    let port = Port {
+        height: case.port_height,
+        ..drawn.port()
+    };
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let screen = drawn.screen();
+    let colony_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    let window = ColonyWindow {
+        colony: game.current.colony_requested,
+        panel,
+    };
+    let parts = ColonyScreenParts {
+        picture: &colony_screen,
+        terrain: &terrain_port(),
+        screen: &screen,
+        window: &window,
+        building_buttons: [&buy_button, &change_button],
+    };
+    let title_window = TitledWindow {
+        port: &port,
+        screen: &screen,
+        child: &child,
+        title: &mut title,
+    };
+    colony_change_mode(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        parts,
+        title_window,
+        START_FONTS[0],
+    );
+    [weighted_title(&title) as i16, game.current.colony_requested]
 }
 
 #[test]

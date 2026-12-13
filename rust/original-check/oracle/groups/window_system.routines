@@ -424,6 +424,7 @@ popup_get_first_edit_text
 GRPort_InitStruct
 DialogWin_RemoveControl
 colony_window_draw_status
+colony_change_mode
 MainWin_DefaultDesktop
 EventWin_Modal
 SuperWin_Execute
