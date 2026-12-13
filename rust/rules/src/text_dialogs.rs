@@ -289,6 +289,21 @@ starts! {
     pub fn show_text_dialog_1048_e35c => show_plain_step_1048_e8e4
 }
 
+/// The original's `win_draw_text_default`: starts the popup afresh from the text, with the
+/// item given chosen and the popup's own flags.
+pub fn win_draw_text_default(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
+    controls: &mut Controls,
+    popup: &mut Popup,
+    name: &[u8],
+    chosen: i16,
+    fonts: PopupFonts,
+) {
+    let kind = popup.flags;
+    text_dialog_plain_1048_e7f3(game, host, controls, popup, name, chosen, kind, fonts);
+}
+
 /// The original's `game_text_dialog`: runs the popup the text describes once, with the item
 /// chosen given and no flags. Gives its answer.
 pub fn game_text_dialog(

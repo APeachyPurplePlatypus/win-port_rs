@@ -15596,6 +15596,14 @@ STARTING_RUNNER(text_plain_step_1048_de5f, text_plain_step_1048_de5f(&popup, 0, 
 STARTING_RUNNER(show_plain_step_1010_e484, show_plain_step_1010_e484(&popup, 0, name))
 STARTING_RUNNER(show_plain_step_1048_e8e4, show_plain_step_1048_e8e4(&popup, 0, name))
 STARTING_RUNNER(show_text_dialog_1048_e35c, show_text_dialog_1048_e35c(&popup, name))
+
+/* win_draw_text_default starts the popup with its own flags, which its runner sets to the
+ * case's kind less the flag of a popup drawn, which would close a window the case does not
+ * have. It gives nothing, so its runner answers 0. */
+#define POPUP_DRAWN_FLAG 0x20
+STARTING_RUNNER(win_draw_text_default,
+                (popup.flags = starting->kind & ~POPUP_DRAWN_FLAG,
+                 win_draw_text_default(&popup, name, starting->chosen, 0), 0))
 /* Those that frame the popup are given the frame as the case's flags. */
 DIALOG_RUNNER(game_text_dialog, game_text_dialog((char *)name, chosen))
 DIALOG_RUNNER(text_dialog_sel_b0, text_dialog_sel_b0(name, kind))
@@ -17840,7 +17848,8 @@ static void run_tribe_live_cases(void) { run_popup_ask_cases(learned); }
  *         for each of SEARCHED_RECORDS units, its kind, the holds, job and size of that kind
  *         and its condition flags (one byte each) and the record under it (16-bit). The current
  *         colony is the first colony record, and the kinds are given their holds, jobs and
- *         sizes in order.
+ *         sizes in order. The game counts as many colonies as units, and the colonies
+ *         after the first stand where the units of the same number do.
  * answer: before popup_ask's answer, the colony square's colonists, units, units that
  *         cannot carry cargo, first unit and unit picked, and the land units in Europe and
  *         the one picked (16-bit each), the counts other than those picked starting at
@@ -17888,8 +17897,11 @@ static void set_up_the_stack(void)
     __builtin_memset(g_unit_types, 0, STACK_UNIT_TYPES * sizeof g_unit_types[0]);
     __builtin_memset(g_unit_type_class, 0, STACK_UNIT_TYPES);
     __builtin_memset(g_colonies, 0, SEARCHED_RECORDS * sizeof g_colonies[0]);
+    g_game.colony_count = search_given.record_count;
     g_game.unit_count = search_given.record_count;
     for (record = 0; record < SEARCHED_RECORDS; record++) {
+        g_colonies[record].x = search_given.records[record].x;
+        g_colonies[record].y = search_given.records[record].y;
         g_units[record].x = search_given.records[record].x;
         g_units[record].y = search_given.records[record].y;
         g_units[record].link = search_given.records[record].under;
@@ -17973,6 +17985,31 @@ STACK_RUNNER(nth_cargo_vessel, nth_cargo_vessel)
 STACK_RUNNER(nth_europe_vessel, nth_europe_vessel)
 STACK_RUNNER(nth_land_unit, nth_land_unit)
 STACK_RUNNER(num_cargo_vessels, count_cargo_vessels)
+
+/* stack_icon
+ * Run as the stack's runners run, the letters holding the unit in the low byte, then two
+ * bits of own and two of self. Each kind's icon is its number above ICON_BASE.
+ * answer: the stack's counts, then the icon times ICON_PLACE plus whether more units lie
+ *         below the top, which starts as ICON_MORE_BEFORE. */
+#define ICON_BASE 0x20
+#define ICON_PLACE 0x10
+#define ICON_MORE_BEFORE 7
+
+extern int stack_icon(int u, int own, int self, int *more);
+
+static int icon_of_the_stack(int letters)
+{
+    int kind;
+    int more = ICON_MORE_BEFORE;
+    int icon;
+
+    for (kind = 0; kind < STACK_UNIT_TYPES; kind++)
+        g_unit_types[kind].icon = (unsigned char)(kind + ICON_BASE);
+    icon = stack_icon(letters & 0xff, letters >> 8 & 3, letters >> 10 & 3, &more);
+    return icon * ICON_PLACE + more;
+}
+
+STACK_RUNNER(stack_icon, icon_of_the_stack)
 STACK_RUNNER(reset_colony_units, count_colony_units)
 STACK_RUNNER(reset_europe_units, count_europe_units)
 STACK_RUNNER(colony_cargo_units, count_colony_carriers)
@@ -19138,6 +19175,7 @@ const struct oracle_runner window_system_runners[] = {
     { "show_plain_step_1010_e484", run_show_plain_step_1010_e484_cases },
     { "show_plain_step_1048_e8e4", run_show_plain_step_1048_e8e4_cases },
     { "show_text_dialog_1048_e35c", run_show_text_dialog_1048_e35c_cases },
+    { "win_draw_text_default", run_win_draw_text_default_cases },
     { "game_text_dialog", run_game_text_dialog_cases },
     { "text_dialog_sel_b0", run_text_dialog_sel_b0_cases },
     { "text_dialog_dude", run_text_dialog_dude_cases },
@@ -19188,6 +19226,7 @@ const struct oracle_runner window_system_runners[] = {
     { "tribe_live", run_tribe_live_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
+    { "stack_icon", run_stack_icon_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },
     { "nth_land_unit", run_nth_land_unit_cases },
     { "num_cargo_vessels", run_num_cargo_vessels_cases },

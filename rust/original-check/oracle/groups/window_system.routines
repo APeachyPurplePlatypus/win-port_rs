@@ -664,3 +664,5 @@ pick_up_invalid_colonists
 mission_burned
 route_delete
 orders_port
+stack_icon
+win_draw_text_default
