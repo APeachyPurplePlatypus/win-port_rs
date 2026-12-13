@@ -152,6 +152,10 @@ impl Unit {
         self.0[OWNER_AND_FLAGS_OFFSET]
     }
 
+    pub fn set_owner_and_flags(&mut self, owner_and_flags: u8) {
+        self.0[OWNER_AND_FLAGS_OFFSET] = owner_and_flags;
+    }
+
     pub fn owner_nation(&self) -> u8 {
         self.owner_and_flags() & OWNER_NATION_MASK
     }
@@ -164,6 +168,10 @@ impl Unit {
     /// Bit 0x80 marks a damaged ship or weakened artillery; the other bits are not yet named.
     pub fn condition_flags(&self) -> u8 {
         self.0[CONDITION_FLAGS_OFFSET]
+    }
+
+    pub fn set_condition_flags(&mut self, condition_flags: u8) {
+        self.0[CONDITION_FLAGS_OFFSET] = condition_flags;
     }
 
     /// Whether the unit is a damaged ship or weakened artillery.

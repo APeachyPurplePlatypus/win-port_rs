@@ -15152,6 +15152,7 @@ extern Font *g_popup_font_small;
     "GRUDGEWAGONS\0%STRING0 trade, grudgingly\n\0" \
     "GREATLEADER2\0First of the leaders\nSecond\n\nFourth and last\n\0" \
     "TRADEWITH\0%NUMBER1 %STRING1 for %NUMBER0 %STRING0 or %NUMBER2 gold\n\nSwap\nSell\nLeave\n\0" \
+    "TOOMANYUNITS\0No room for another unit\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18487,6 +18488,76 @@ EXPLORE_RUNNER(explore_around_square,
 EXPLORE_RUNNER(explore_area, explore_area(arguments[5], arguments[3]))
 EXPLORE_RUNNER(explore_square, explore_square(arguments[5]))
 
+/* create_unit
+ * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
+ * place of the unit table past the exploration's units then holds the case's filler record.
+ * The original keeps the powers' counts of colonies and of free colonists in the eight bytes
+ * after their counts of units, where a tribe's unit is counted. The oracle keeps other data
+ * there, so those bytes are saved, hold the case's counts while the routine runs, and are
+ * put back.
+ * case:   the exploration's case; the filler record; the unit count and the turn (16-bit
+ *         each); each unit kind's holds (one byte each); the four powers' counts of units,
+ *         of colonies and of free colonists (four bytes each); the unit kind, the nation,
+ *         the column and the row asked for (16-bit each).
+ * answer: the exploration's answer; the record in the place after the units, or the
+ *         exploration's last or the table's last nearest it; the unit count; the twelve
+ *         counts; the unit made (16-bit).
+ */
+extern int create_unit(int type, int nation, int x, int y);
+
+#define CREATE_TALLY_BYTES 12
+#define UNIT_TABLE_CAPACITY 301
+
+struct create_case {
+    unsigned char filler[sizeof(Unit)];
+    i16 unit_count;
+    i16 turn;
+    unsigned char holds[24];
+    unsigned char tallies[CREATE_TALLY_BYTES];
+    i16 arguments[4];
+} __attribute__((packed));
+
+static int unit_created(void *name, int chosen, void *typed, int kind)
+{
+    struct explore_case explored;
+    struct create_case created;
+    unsigned char oracle_bytes[CREATE_TALLY_BYTES - EXPLORE_POWERS];
+    int index;
+    int new_place;
+    i16 made;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_exploration(&explored);
+    if (!read_exactly(&created, sizeof created))
+        exit(1);
+    for (index = EXPLORE_UNITS; index < UNIT_TABLE_CAPACITY; index++)
+        __builtin_memcpy(&g_units[index], created.filler, sizeof created.filler);
+    g_game.unit_count = created.unit_count;
+    g_game.turn_counter = created.turn;
+    for (index = 0; index < 24; index++)
+        g_unit_types[index].holds = created.holds[index];
+    __builtin_memcpy(oracle_bytes, g_nation_unit_count + EXPLORE_POWERS, sizeof oracle_bytes);
+    __builtin_memcpy(g_nation_unit_count, created.tallies, CREATE_TALLY_BYTES);
+    made = (i16)create_unit(created.arguments[0], created.arguments[1], created.arguments[2],
+                            created.arguments[3]);
+    __builtin_memcpy(created.tallies, g_nation_unit_count, CREATE_TALLY_BYTES);
+    __builtin_memcpy(g_nation_unit_count + EXPLORE_POWERS, oracle_bytes, sizeof oracle_bytes);
+    write_the_exploration();
+    new_place = created.unit_count < EXPLORE_UNITS ? EXPLORE_UNITS : created.unit_count;
+    if (new_place > UNIT_TABLE_CAPACITY - 1)
+        new_place = UNIT_TABLE_CAPACITY - 1;
+    write_exactly(&g_units[new_place], sizeof g_units[0]);
+    write_exactly(&g_game.unit_count, sizeof g_game.unit_count);
+    write_exactly(created.tallies, CREATE_TALLY_BYTES);
+    write_exactly(&made, sizeof made);
+    return 0;
+}
+
+static void run_create_unit_cases(void) { run_popup_ask_cases(unit_created); }
+
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
  * the unit given as the case's letters and the power, one of the four or none, as its flags.
@@ -20169,6 +20240,7 @@ const struct oracle_runner window_system_runners[] = {
     { "explore_around_square", run_explore_around_square_cases },
     { "explore_area", run_explore_area_cases },
     { "explore_square", run_explore_square_cases },
+    { "create_unit", run_create_unit_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },
