@@ -10271,8 +10271,10 @@ static void draw_europe_change_mode(void)
 }
 static void run_europe_change_mode_cases(void) { run_drawn_cases(draw_europe_change_mode); }
 
-/* EuropeWin_EuropeKeyParse
- * As europe_change_mode's case, the current power being the one the screen shows; then the
+/* EuropeWin_EuropeKeyParse and EuropeWin_MotherFuckinAsciiParse, the latter given the
+ * key's low byte.
+ * As europe_change_mode's case, the current power being the one the screen shows, as
+ * set_nation makes it; then the
  * key; whether the Europe screen's modal loop is active; the game's flags; whether the
  * screen's own loop runs; whether the screen is the window whose event is handled (16-bit
  * each); and the modal window (32-bit).
@@ -10288,11 +10290,13 @@ struct europe_key_case {
 } __attribute__((packed));
 
 extern void EuropeWin_EuropeKeyParse(int key);
+extern void EuropeWin_MotherFuckinAsciiParse(unsigned char key);
 
 static int key_parsed;
 static void parse_the_key(void) { EuropeWin_EuropeKeyParse(key_parsed); }
+static void parse_the_letter(void) { EuropeWin_MotherFuckinAsciiParse((unsigned char)key_parsed); }
 
-static void draw_EuropeWin_EuropeKeyParse(void)
+static void draw_a_europe_key(void (*parse)(void))
 {
     struct europe_mode_case mode;
     struct europe_key_case key;
@@ -10303,6 +10307,7 @@ static void draw_EuropeWin_EuropeKeyParse(void)
     if (!read_exactly(&key, sizeof key))
         exit(1);
     g_cur_nation = mode.title_numbers[5];
+    g_cur_nation_rec = &g_nations[g_cur_nation];
     key_parsed = key.key;
     g_modal_active = key.modal_active;
     g_game.game_flags = key.game_flags;
@@ -10311,15 +10316,21 @@ static void draw_EuropeWin_EuropeKeyParse(void)
                            ? (EventWin *)(europe_screen_object + PORT_DIALOG_BASE)
                            : 0;
     g_modal_win = (EventWin *)key.modal_window;
-    run_noting_a_stretch_on_europe(mode.first_call_noted, parse_the_key);
+    run_noting_a_stretch_on_europe(mode.first_call_noted, parse);
     modal_window_after = (far_ref)g_modal_win;
     write_exactly(&modal_window_after, sizeof modal_window_after);
     drawn_result = weighted_title(child);
     second_drawn_result = screen_events->running;
 }
+static void draw_EuropeWin_EuropeKeyParse(void) { draw_a_europe_key(parse_the_key); }
 static void run_EuropeWin_EuropeKeyParse_cases(void)
 {
     run_drawn_cases(draw_EuropeWin_EuropeKeyParse);
+}
+static void draw_EuropeWin_MotherFuckinAsciiParse(void) { draw_a_europe_key(parse_the_letter); }
+static void run_EuropeWin_MotherFuckinAsciiParse_cases(void)
+{
+    run_drawn_cases(draw_EuropeWin_MotherFuckinAsciiParse);
 }
 
 /* ColonyWin_DrawColonyUnits
@@ -23453,6 +23464,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
+    { "EuropeWin_MotherFuckinAsciiParse", run_EuropeWin_MotherFuckinAsciiParse_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
     { "EuropeWin_DrawInbound", run_EuropeWin_DrawInbound_cases },
     { "EuropeWin_DrawOutBound", run_EuropeWin_DrawOutBound_cases },
