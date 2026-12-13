@@ -17625,6 +17625,163 @@ static int unit_fortified(void *name, int chosen, void *typed, int kind)
 
 static void run_orders_fortify_cases(void) { run_popup_ask_cases(unit_fortified); }
 
+/* siege_check, siege_check_2
+ * Run as popup_ask's runner runs its routines, the case's text and flags unused; for
+ * siege_check_2 the item chosen is the power asked about.
+ * case:   the current colony's column, row and power (one byte each); the terrain plane,
+ *         the feature plane, then the continent plane, of an 8 by 8 map (64 bytes each); the
+ *         units counted (16-bit); for each of SIEGE_UNITS units its column, row, owner byte,
+ *         kind, condition, specialty and cargo count (one byte each) and the units above and
+ *         below it (16-bit each); the attack of each kind (one byte each); the treaties of
+ *         each power with each power (four bytes each); each power's second byte of fathers
+ *         (one byte each). The text pool holds SEARCH_POOL's texts; power p's adjective is
+ *         text p, every tribe's text ADJECTIVE_WORD; independence is not declared; both
+ *         sides of a fight start with SIEGE_COMBAT_BEFORE noted.
+ * answer: before popup_ask's answer, what the routine returns and what it puts in its
+ *         three counts, in order, then both sides' combat flags and base strengths (16-bit
+ *         each). */
+extern int siege_check(int *best_out, int *own_out, int *total_out);
+extern int siege_check_2(int *best_out, int *own_out, int *total_out, int nation);
+
+#define SIEGE_MAP_SIDE 8
+#define SIEGE_MAP_BYTES (SIEGE_MAP_SIDE * SIEGE_MAP_SIDE)
+#define SIEGE_UNITS 12
+#define SIEGE_UNIT_KINDS 24
+#define SIEGE_POWERS 4
+#define SIEGE_TRIBES 8
+#define SIEGE_COMBAT_BEFORE 0x77
+#define SIEGE_SECOND_FATHERS_BYTE 1
+
+struct siege_unit {
+    unsigned char x;
+    unsigned char y;
+    unsigned char owner;
+    unsigned char kind;
+    unsigned char condition;
+    unsigned char specialty;
+    unsigned char cargo_count;
+    i16 above;
+    i16 below;
+} __attribute__((packed));
+
+struct siege_case {
+    unsigned char colony_x;
+    unsigned char colony_y;
+    unsigned char colony_nation;
+    unsigned char terrain[SIEGE_MAP_BYTES];
+    unsigned char features[SIEGE_MAP_BYTES];
+    unsigned char continents[SIEGE_MAP_BYTES];
+    i16 unit_count;
+    struct siege_unit units[SIEGE_UNITS];
+    unsigned char attacks[SIEGE_UNIT_KINDS];
+    unsigned char treaties[SIEGE_POWERS][SIEGE_POWERS];
+    unsigned char second_fathers_bytes[SIEGE_POWERS];
+} __attribute__((packed));
+
+static unsigned char siege_planes[4][SIEGE_MAP_BYTES];
+
+static void set_up_the_siege(void)
+{
+    struct siege_case siege;
+    int index;
+
+    if (!read_exactly(&siege, sizeof siege))
+        exit(1);
+    __builtin_memset(siege_planes, 0, sizeof siege_planes);
+    __builtin_memcpy(siege_planes[0], siege.terrain, SIEGE_MAP_BYTES);
+    __builtin_memcpy(siege_planes[1], siege.features, SIEGE_MAP_BYTES);
+    __builtin_memcpy(siege_planes[2], siege.continents, SIEGE_MAP_BYTES);
+    g_plane0 = siege_planes[0];
+    g_plane1 = siege_planes[1];
+    g_plane2 = siege_planes[2];
+    g_plane3 = siege_planes[3];
+    g_map_size.w = SIEGE_MAP_SIDE;
+    g_map_size.h = SIEGE_MAP_SIDE;
+    serve_the_search_pool();
+    for (index = 0; index < SIEGE_TRIBES; index++)
+        g_tribe[index].adjective = ADJECTIVE_WORD;
+    for (index = 0; index < SIEGE_POWERS; index++)
+        g_nation_adjective[index] = (i16)index;
+    g_game.game_flags = 0;
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    g_cur_colony_rec = &g_colonies[0];
+    g_colonies[0].x = siege.colony_x;
+    g_colonies[0].y = siege.colony_y;
+    g_colonies[0].nation = siege.colony_nation;
+    g_game.unit_count = siege.unit_count;
+    for (index = 0; index < SIEGE_UNITS; index++) {
+        __builtin_memset(&g_units[index], 0, sizeof g_units[0]);
+        g_units[index].x = siege.units[index].x;
+        g_units[index].y = siege.units[index].y;
+        g_units[index].flags = siege.units[index].owner;
+        g_units[index].type = siege.units[index].kind;
+        g_units[index].flags2 = siege.units[index].condition;
+        g_units[index].spec = (char)siege.units[index].specialty;
+        g_units[index].cargo_count = siege.units[index].cargo_count;
+        g_units[index].link = siege.units[index].above;
+        g_units[index].link2 = siege.units[index].below;
+    }
+    for (index = 0; index < SIEGE_UNIT_KINDS; index++)
+        g_unit_types[index].attack = siege.attacks[index];
+    for (index = 0; index < SIEGE_POWERS; index++) {
+        __builtin_memcpy(g_nations[index].rel, siege.treaties[index], SIEGE_POWERS);
+        g_nations[index].father_bits[SIEGE_SECOND_FATHERS_BYTE] = siege.second_fathers_bytes[index];
+    }
+    for (index = 0; index < 2; index++) {
+        g_combat_flags[index] = SIEGE_COMBAT_BEFORE;
+        g_combat_str[index] = SIEGE_COMBAT_BEFORE;
+    }
+}
+
+static void write_the_siege(int returned, int best, int own, int total)
+{
+    write_i16(returned);
+    write_i16(best);
+    write_i16(own);
+    write_i16(total);
+    write_i16(g_combat_flags[0]);
+    write_i16(g_combat_flags[1]);
+    write_i16(g_combat_str[0]);
+    write_i16(g_combat_str[1]);
+}
+
+static int colony_besieged(void *name, int chosen, void *typed, int kind)
+{
+    int best;
+    int own;
+    int total;
+    int returned;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_siege();
+    returned = siege_check(&best, &own, &total);
+    write_the_siege(returned, best, own, total);
+    return 0;
+}
+
+static int power_beside_colony(void *name, int chosen, void *typed, int kind)
+{
+    int best;
+    int own;
+    int total;
+    int returned;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    set_up_the_siege();
+    returned = siege_check_2(&best, &own, &total, chosen);
+    write_the_siege(returned, best, own, total);
+    return 0;
+}
+
+static void run_siege_check_cases(void) { run_popup_ask_cases(colony_besieged); }
+static void run_siege_check_2_cases(void) { run_popup_ask_cases(power_beside_colony); }
+
 /* ask_port
  * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
  * the port chosen to begin with as its flags shifted left by two, above whether the unit's
@@ -19390,6 +19547,8 @@ const struct oracle_runner window_system_runners[] = {
     { "purge_square", run_purge_square_cases },
     { "try_to_improve", run_try_to_improve_cases },
     { "orders_fortify", run_orders_fortify_cases },
+    { "siege_check", run_siege_check_cases },
+    { "siege_check_2", run_siege_check_2_cases },
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },

@@ -297,6 +297,7 @@ use colonization_rules::screen_windows::{
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::settlement::{self, Settlement};
 use colonization_rules::sheet_pictures::init_sprites;
+use colonization_rules::sieges::{siege_check, siege_check_2};
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
 use colonization_rules::square_names::{say_where, Asker};
@@ -29187,6 +29188,7 @@ struct AskCase {
     purge: Option<PurgeCase>,
     promotion: Option<PromotionCase>,
     fortification: Option<FortifyCase>,
+    siege: Option<SiegeCase>,
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
     overboard: Option<OverboardCase>,
@@ -29943,6 +29945,7 @@ impl VillageCase {
 
 thread_local! {
     static STRENGTH_FOUND: Cell<i16> = const { Cell::new(STRENGTH_NOT_ASKED) };
+    static SIEGE_FOUND: Cell<[i16; 4]> = const { Cell::new([0; 4]) };
 }
 
 /// Maps whose squares all fit the planes given.
@@ -31878,6 +31881,210 @@ impl FortifyCase {
     }
 }
 
+/// The current colony on a small map with units on and around its square: the colony's
+/// square and power, the terrain, feature and continent planes, the units counted and each
+/// unit's square, owner byte, kind, condition, specialty, cargo count and the units above
+/// and below it, the attack of each kind, the treaties of each power with each power and
+/// each power's second byte of fathers.
+#[derive(Clone)]
+struct SiegeCase {
+    colony_x: u8,
+    colony_y: u8,
+    colony_nation: u8,
+    terrain: [u8; SIEGE_MAP_BYTES],
+    features: [u8; SIEGE_MAP_BYTES],
+    continents: [u8; SIEGE_MAP_BYTES],
+    unit_count: i16,
+    units: [SiegeUnit; SIEGE_UNITS],
+    attacks: [u8; SIEGE_UNIT_KINDS],
+    treaties: [[u8; 4]; 4],
+    second_fathers_bytes: [u8; 4],
+}
+
+#[derive(Clone, Copy)]
+struct SiegeUnit {
+    x: u8,
+    y: u8,
+    owner: u8,
+    kind: u8,
+    condition: u8,
+    specialty: u8,
+    cargo_count: u8,
+    above: i16,
+    below: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: the map, the units placed and the kinds whose
+/// attack is given.
+const SIEGE_MAP_SIZE: MapSize = MapSize {
+    width: 8,
+    height: 8,
+};
+const SIEGE_MAP_BYTES: usize = 64;
+const SIEGE_UNITS: usize = 12;
+const SIEGE_UNIT_KINDS: usize = 24;
+/// Colonies' powers. A colony a tribe holds is left out: the original would read the
+/// treaties in the tribe's record, which no colony has.
+const SIEGE_COLONY_NATIONS: [u8; 4] = [0, 1, 2, 3];
+/// Features: none, units, units among other bits, and every bit but units.
+const SIEGE_FEATURES: [u8; 5] = [0, SIEGE_UNIT_FEATURE, SIEGE_UNIT_FEATURE, 0xff, 0xfe];
+const SIEGE_UNIT_FEATURE: u8 = colonization_rules::map_planes::UNIT_FEATURE;
+/// Holders of a square: each power, the first and last tribes, and nobody. A holder past
+/// the tribes is left out: the report of a missing unit would read its adjective past the
+/// tribes' words.
+const SIEGE_HOLDERS: [u8; 7] = [0, 1, 2, 3, 4, 11, HOLDER_OF_NOBODY];
+/// Owners: each power, the first twice as often, and two tribes, under random high bits.
+const SIEGE_OWNERS: [u8; 7] = [0, 0, 1, 2, 3, 4, 11];
+/// Colonists, soldiers, dragoons, artillery, a wagon train, ships with a privateer twice as
+/// often, and kinds past them.
+const SIEGE_KINDS: [u8; 10] = [0, 1, 4, 11, 12, 13, 16, 16, 19, 23];
+/// Water in this many squares in ten, so that land units stand on water and ships on land.
+const SIEGE_WATER_IN_TEN: u32 = 4;
+/// Condition flags: none, weakened artillery, and every bit.
+const SIEGE_CONDITIONS: [u8; 3] = [0, 0x80, 0xff];
+/// Specialties: none, a veteran soldier twice as often, and a byte with the sign bit set.
+const SIEGE_SPECIALTIES: [u8; 4] = [0xff, 21, 21, 0x95];
+const SIEGE_CARGO_COUNTS: [u8; 4] = [0, 0, 1, 6];
+/// Powers asked about: each power, a tribe that owns units, and one that owns none.
+const SIEGE_POWERS_ASKED: [i16; 6] = [0, 1, 2, 3, 4, 7];
+const SIEGE_ATTACKS: [u8; 4] = [0, 1, 2, 5];
+const SIEGE_UNIT_COUNTS: [i16; 4] = [0, 3, SIEGE_UNITS as i16, SIEGE_UNITS as i16];
+/// Treaties: none, peace alone, all but peace, and every bit.
+const SIEGE_TREATIES: [u8; 4] = [0, 0x40, 0xbf, 0xff];
+/// One time in this many a unit stands anywhere on the map rather than beside the colony.
+const SIEGE_ANYWHERE: u32 = 6;
+
+/// A colony and units on its square and the eight around it, those on one square joined
+/// in the order they are listed.
+fn random_siege_case(dice: &mut Dice) -> SiegeCase {
+    let colony_x = dice.roll(SIEGE_MAP_SIZE.width as u32) as u8;
+    let colony_y = dice.roll(SIEGE_MAP_SIZE.height as u32) as u8;
+    let mut units: [SiegeUnit; SIEGE_UNITS] = std::array::from_fn(|_| {
+        let (x, y) = if dice.one_in(SIEGE_ANYWHERE) {
+            (dice.roll(8) as u8, dice.roll(8) as u8)
+        } else {
+            let direction = dice.roll(COMPASS_COLUMN_STEPS.len() as u32) as usize;
+            (
+                colony_x.wrapping_add(COMPASS_COLUMN_STEPS[direction] as u8),
+                colony_y.wrapping_add(COMPASS_ROW_STEPS[direction] as u8),
+            )
+        };
+        SiegeUnit {
+            x,
+            y,
+            owner: dice.pick(&SIEGE_OWNERS) | (dice.roll(0x10) as u8) << 4,
+            kind: dice.pick(&SIEGE_KINDS),
+            condition: dice.pick(&SIEGE_CONDITIONS),
+            specialty: dice.pick(&SIEGE_SPECIALTIES),
+            cargo_count: dice.pick(&SIEGE_CARGO_COUNTS),
+            above: NO_FRAME,
+            below: NO_FRAME,
+        }
+    });
+    for index in 0..SIEGE_UNITS {
+        let square = (units[index].x, units[index].y);
+        let next_on_square =
+            (index + 1..SIEGE_UNITS).find(|&next| (units[next].x, units[next].y) == square);
+        if let Some(next) = next_on_square {
+            units[index].below = next as i16;
+            units[next].above = index as i16;
+        }
+    }
+    SiegeCase {
+        colony_x,
+        colony_y,
+        colony_nation: dice.pick(&SIEGE_COLONY_NATIONS),
+        terrain: std::array::from_fn(|_| dice.terrain(SIEGE_WATER_IN_TEN)),
+        features: std::array::from_fn(|_| dice.pick(&SIEGE_FEATURES)),
+        continents: std::array::from_fn(|_| {
+            dice.pick(&SIEGE_HOLDERS) << HOLDER_SHIFT | dice.roll(0x10) as u8
+        }),
+        unit_count: dice.pick(&SIEGE_UNIT_COUNTS),
+        units,
+        attacks: std::array::from_fn(|_| dice.pick(&SIEGE_ATTACKS)),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&SIEGE_TREATIES))),
+        second_fathers_bytes: std::array::from_fn(|_| dice.roll(0x100) as u8),
+    }
+}
+
+impl SiegeCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.colony_x, self.colony_y, self.colony_nation];
+        bytes.extend(self.terrain);
+        bytes.extend(self.features);
+        bytes.extend(self.continents);
+        bytes.extend(self.unit_count.to_le_bytes());
+        for unit in &self.units {
+            bytes.extend([
+                unit.x,
+                unit.y,
+                unit.owner,
+                unit.kind,
+                unit.condition,
+                unit.specialty,
+                unit.cargo_count,
+            ]);
+            bytes.extend(numbers_bytes(&[unit.above, unit.below]));
+        }
+        bytes.extend(self.attacks);
+        bytes.extend(self.treaties.iter().flatten());
+        bytes.extend(self.second_fathers_bytes);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = SIEGE_MAP_SIZE;
+        game.map = MapPlanes {
+            terrain: self.terrain.to_vec(),
+            features: self.features.to_vec(),
+            continents: self.continents.to_vec(),
+            sites: vec![0; SIEGE_MAP_BYTES],
+        };
+        serve_the_search_pool(game);
+        for words in &mut game.tribe_words {
+            words.0[TRIBE_ADJECTIVE_OFFSET..][..2].copy_from_slice(&ADJECTIVE_WORD.to_le_bytes());
+        }
+        game.nation_adjectives = std::array::from_fn(|power| power as i16);
+        game.header.set_game_flags(0);
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        game.current.colony_record = 0;
+        let colony = game.colonies[0].as_mut();
+        colony[colony::X_OFFSET] = self.colony_x;
+        colony[colony::Y_OFFSET] = self.colony_y;
+        colony[colony::NATION_OFFSET] = self.colony_nation;
+        game.header.set_unit_count(self.unit_count);
+        for (record, given) in game.units.records.iter_mut().zip(&self.units) {
+            record.set_position(given.x, given.y);
+            record.0[OWNER_AND_FLAGS_OFFSET] = given.owner;
+            record.set_kind(UnitKind(given.kind));
+            record.0[CONDITION_FLAGS_OFFSET] = given.condition;
+            record.0[SPECIALTY_OFFSET] = given.specialty;
+            record.0[CARGO_COUNT_OFFSET] = given.cargo_count;
+            record.set_unit_above(given.above);
+            record.set_unit_below(given.below);
+        }
+        for (record, attack) in game.unit_types.iter_mut().zip(self.attacks) {
+            record.as_mut()[ATTACK_OFFSET] = attack;
+        }
+        for (record, treaties) in game.nations.iter_mut().zip(&self.treaties) {
+            record.0[colonization_rules::nation::TREATIES_OFFSET..][..4].copy_from_slice(treaties);
+        }
+        for (record, fathers) in game.nations.iter_mut().zip(self.second_fathers_bytes) {
+            record.0[NATION_FATHER_BITS_OFFSET + SECOND_FATHERS_BYTE] = fathers;
+        }
+        game.combat.flags = [COMBAT_NOTED_BEFORE; 2];
+        game.combat.base_strengths = [COMBAT_NOTED_BEFORE; 2];
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&SIEGE_FOUND.with(|found| found.get()));
+        bytes.extend(numbers_bytes(&game.combat.flags));
+        bytes.extend(numbers_bytes(&game.combat.base_strengths));
+        bytes
+    }
+}
+
 /// The units asked about: none, as for a trade route's stop, and the one placed.
 const PORT_ASKING_UNITS: [i16; 2] = [-1, PORT_UNIT as i16];
 /// Ports chosen to begin with: none, colonies on each page, and Europe.
@@ -32727,6 +32934,9 @@ impl AskCase {
         if let Some(fortification) = &self.fortification {
             bytes.extend(fortification.oracle_input());
         }
+        if let Some(siege) = &self.siege {
+            bytes.extend(siege.oracle_input());
+        }
         if let Some(ports) = &self.ports {
             bytes.extend(ports.oracle_input());
         }
@@ -32869,6 +33079,9 @@ impl AskCase {
         }
         if let Some(fortification) = &self.fortification {
             fortification.set_up(&mut game);
+        }
+        if let Some(siege) = &self.siege {
+            siege.set_up(&mut game);
         }
         if let Some(ports) = &self.ports {
             ports.set_up(&mut game);
@@ -33020,6 +33233,9 @@ impl AskCase {
         }
         if self.fortification.is_some() {
             bytes.extend(FortifyCase::written(&game, &system));
+        }
+        if self.siege.is_some() {
+            bytes.extend(SiegeCase::written(&game));
         }
         if self.ports.is_some() {
             bytes.extend(PortAsking::written(&game));
@@ -33226,6 +33442,8 @@ enum Asking {
     Promoting,
     /// The selected unit is fortified, as the fortification's case lays out.
     Fortifying,
+    /// The units around the current colony are counted, as the siege's case lays out.
+    Besieging,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -33360,6 +33578,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::KillingTribe => dice.pick(&TRIBES_KILLED),
         Asking::KillingOffboard => dice.pick(&OFFBOARD_NATIONS),
         Asking::PurgingSquare | Asking::Promoting | Asking::Fortifying => 0,
+        Asking::Besieging => dice.pick(&SIEGE_POWERS_ASKED),
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
@@ -33435,6 +33654,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::PurgingSquare
                 | Asking::Promoting
                 | Asking::Fortifying
+                | Asking::Besieging
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -33585,6 +33805,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             (Some(promotion), chances)
         }
         _ => (None, letter_limit),
+    };
+    let siege = match asking {
+        Asking::Besieging => Some(random_siege_case(dice)),
+        _ => None,
     };
     let fortification = match asking {
         Asking::Fortifying => Some(random_fortify_case(dice)),
@@ -33747,6 +33971,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         purge,
         promotion,
         fortification,
+        siege,
         defence,
         removal,
         ports,
@@ -36122,5 +36347,49 @@ fn orders_fortify_matches_the_original() {
         Asking::Fortifying,
         3000,
         0x5c6a,
+    );
+}
+
+#[test]
+fn siege_check_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "siege_check",
+        |game, system, controls, report, _, _, fonts| {
+            let siege = siege_check(game, system, controls, report, fonts);
+            SIEGE_FOUND.with(|found| {
+                found.set([
+                    siege.besiegers_ahead_by,
+                    siege.strongest_besieger,
+                    siege.defenders,
+                    siege.besiegers,
+                ])
+            });
+            0
+        },
+        Asking::Besieging,
+        3000,
+        0x5c6b,
+    );
+}
+
+#[test]
+fn siege_check_2_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "siege_check_2",
+        |game, system, controls, report, text, _, fonts| {
+            let counted = siege_check_2(game, system, controls, report, text.chosen, fonts);
+            SIEGE_FOUND.with(|found| {
+                found.set([
+                    counted.strength,
+                    counted.power_found,
+                    counted.on_the_colony,
+                    counted.beside,
+                ])
+            });
+            0
+        },
+        Asking::Besieging,
+        3000,
+        0x5c6c,
     );
 }
