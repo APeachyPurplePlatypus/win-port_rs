@@ -25,6 +25,7 @@ const LOST_A_UNIT_FLAG: u8 = 0x01;
 const TAUGHT_FLAG: u8 = 0x02;
 /// The flag of the settlement a tribe's chief lives in.
 pub const CAPITAL_FLAG: u8 = 0x04;
+const PAID_TRIBUTE_FLAG: u8 = 0x10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settlement(pub [u8; SETTLEMENT_RECORD_BYTES]);
@@ -72,6 +73,14 @@ impl Settlement {
 
     pub fn note_taught(&mut self) {
         self.0[FLAGS_OFFSET] |= TAUGHT_FLAG;
+    }
+
+    pub fn has_paid_tribute(&self) -> bool {
+        self.0[FLAGS_OFFSET] & PAID_TRIBUTE_FLAG != 0
+    }
+
+    pub fn note_tribute_paid(&mut self) {
+        self.0[FLAGS_OFFSET] |= PAID_TRIBUTE_FLAG;
     }
 
     /// Low four bits: the European power whose missionary lives there, if one does.
