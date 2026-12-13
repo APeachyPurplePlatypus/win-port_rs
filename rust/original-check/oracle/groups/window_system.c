@@ -16261,6 +16261,110 @@ static int menaced_asked(void *name, int square, void *typed, int flags)
 
 static void run_menaced_cases(void) { run_popup_ask_cases(menaced_asked); }
 
+/* indian_village
+ * Run as village_anger's runner runs it, the settlement given as the case's letters. The
+ * village's case goes on with the turn's own:
+ * case:   for each settlement its flags, size and growth (one byte each) and its anger at
+ *         each power (16-bit each); for each tribe its muskets (one byte), horses (16-bit),
+ *         calm towards each power (one byte each), alarm at each power (16-bit each) and
+ *         treaty bytes with each power (one byte each); the treaty bytes of each power with
+ *         every nation (TURN_TREATY_BYTES each); each power's fourth byte of founding
+ *         fathers; how many units the game counts, the game's flags and the turn (16-bit
+ *         each); the generator's state (32-bit).
+ * answer: before popup_ask's answer, the settlements' and the tribes' records; how many
+ *         units the game counts (16-bit) and the first TURN_UNITS units' records; the
+ *         feature and site planes; the settlement and the tribe current (16-bit each); the
+ *         generator's state (32-bit).
+ */
+extern void indian_village(int s);
+
+#define TURN_TREATY_BYTES 12
+#define TURN_TREATIES_AT 0x34
+#define TURN_UNITS 8
+
+struct turn_settlement {
+    unsigned char flags;
+    unsigned char size;
+    signed char growth;
+    i16 angers[4];
+} __attribute__((packed));
+
+struct turn_tribe {
+    signed char muskets;
+    i16 horses;
+    signed char calm[4];
+    i16 alarms[4];
+    unsigned char treaties[4];
+} __attribute__((packed));
+
+struct village_turn_case {
+    struct turn_settlement settlements[VILLAGE_SETTLEMENTS];
+    struct turn_tribe tribes[TRIBE_RECORDS];
+    unsigned char power_treaties[4][TURN_TREATY_BYTES];
+    unsigned char fourth_fathers_bytes[4];
+    i16 unit_count;
+    i16 game_flags;
+    i16 turn;
+    u32 generator_state;
+} __attribute__((packed));
+
+static int village_turned(void *name, int settlement, void *typed, int kind)
+{
+    struct village_turn_case turn;
+    int index;
+    int power;
+    u32 state;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    __builtin_memset(g_units, 0, TURN_UNITS * sizeof g_units[0]);
+    set_up_the_village();
+    if (!read_exactly(&turn, sizeof turn))
+        exit(1);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++) {
+        g_settlements[index].flags = turn.settlements[index].flags;
+        g_settlements[index].size = turn.settlements[index].size;
+        g_settlements[index].growth = turn.settlements[index].growth;
+        for (power = 0; power < 4; power++)
+            g_settlements[index].anger[power] = turn.settlements[index].angers[power];
+    }
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        g_tribes[index].muskets = turn.tribes[index].muskets;
+        g_tribes[index].horses = turn.tribes[index].horses;
+        for (power = 0; power < 4; power++) {
+            g_tribes[index].calm[power] = turn.tribes[index].calm[power];
+            g_tribes[index].anger[power] = turn.tribes[index].alarms[power];
+            g_tribes[index].b3a[power] = turn.tribes[index].treaties[power];
+        }
+    }
+    for (power = 0; power < 4; power++) {
+        __builtin_memcpy((unsigned char *)&g_nations[power] + TURN_TREATIES_AT,
+                         turn.power_treaties[power], TURN_TREATY_BYTES);
+        g_nations[power].father_bits[3] = turn.fourth_fathers_bytes[power];
+    }
+    g_game.unit_count = turn.unit_count;
+    g_game.game_flags = turn.game_flags;
+    g_game.turn_counter = turn.turn;
+    generator_state = turn.generator_state;
+    indian_village(settlement);
+    write_exactly(g_settlements, VILLAGE_SETTLEMENTS * sizeof g_settlements[0]);
+    write_exactly(g_tribes, TRIBE_RECORDS * sizeof g_tribes[0]);
+    write_i16(g_game.unit_count);
+    write_exactly(g_units, TURN_UNITS * sizeof g_units[0]);
+    write_exactly(village_planes[1], VILLAGE_MAP_BYTES);
+    write_exactly(village_planes[3], VILLAGE_MAP_BYTES);
+    write_i16((i16)g_cur_settlement);
+    write_i16((i16)g_cur_tribe);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    return 0;
+}
+
+static void run_indian_village_cases(void) { run_popup_ask_cases(village_turned); }
+
 /* coronado_colony
  * Run as village_anger's runner runs it, the colony given as the case's letters and the power
  * as its flags. The village's case goes on with the sight's own case:
@@ -22242,6 +22346,7 @@ const struct oracle_runner window_system_runners[] = {
     { "route_name", run_route_name_cases },
     { "route_order", run_route_order_cases },
     { "route_box_parse", run_route_box_parse_cases },
+    { "indian_village", run_indian_village_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
     { "europe_new_wars", run_europe_new_wars_cases },

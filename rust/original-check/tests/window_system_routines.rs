@@ -327,6 +327,7 @@ use colonization_rules::screen_windows::{
 };
 use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::settlement::{self, Settlement};
+use colonization_rules::settlement_turn::indian_village;
 use colonization_rules::sheet_pictures::init_sprites;
 use colonization_rules::sieges::{siege_check, siege_check_2};
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
@@ -29348,6 +29349,7 @@ struct AskCase {
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
+    village_turn: Option<VillageTurnCase>,
     sight: Option<SightCase>,
     beach: Option<BeachCase>,
     strength: Option<StrengthCase>,
@@ -30217,6 +30219,193 @@ fn random_village_case(dice: &mut Dice) -> VillageCase {
         controls: std::array::from_fn(|_| dice.pick(&CONTROLS_GIVEN)),
         third_fathers_bytes: std::array::from_fn(|_| dice.pick(&THIRD_FATHERS_BYTES)),
         difficulty: dice.roll(DIFFICULTY_LEVELS_GIVEN) as u8,
+    }
+}
+
+/// A settlement's turn on the village's case, with any third byte of founding fathers, which
+/// holds Sepulveda: each settlement's flags, size, growth and
+/// anger at each power; each tribe's muskets, horses, calm towards and alarm at each power
+/// and its treaty bytes with them; each power's treaty bytes with every nation; each power's
+/// fourth byte of founding fathers; the units counted, the game's flags, the turn and the
+/// generator's state.
+#[derive(Clone)]
+struct VillageTurnCase {
+    village: VillageCase,
+    settlements: [TurnSettlement; VILLAGE_SETTLEMENTS],
+    tribes: [TurnTribe; TRIBE_COUNT],
+    power_treaties: [[u8; TURN_TREATY_BYTES]; EUROPEAN_NATION_COUNT as usize],
+    fourth_fathers_bytes: [u8; EUROPEAN_NATION_COUNT as usize],
+    unit_count: i16,
+    game_flags: i16,
+    turn: i16,
+    generator_state: u32,
+}
+
+#[derive(Clone, Copy)]
+struct TurnSettlement {
+    flags: u8,
+    size: u8,
+    growth: i8,
+    angers: [i16; EUROPEAN_NATION_COUNT as usize],
+}
+
+#[derive(Clone, Copy)]
+struct TurnTribe {
+    muskets: i8,
+    horses: i16,
+    calm: [i8; EUROPEAN_NATION_COUNT as usize],
+    alarms: [i16; EUROPEAN_NATION_COUNT as usize],
+    treaties: [u8; EUROPEAN_NATION_COUNT as usize],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const TURN_TREATY_BYTES: usize = 12;
+const TURN_UNITS: usize = 8;
+const TURN_FOURTH_FATHERS_BYTE: usize = 3;
+const TURN_CASE_WRITER: &str = "the turn's case";
+/// Matches `rust/rules/src/settlement_turn.rs`: where a tribe keeps its calm.
+const TURN_CALM_OFFSET: usize = 0x36;
+const TURN_MUSKETS_OFFSET: usize = 7;
+const TURN_HORSES_OFFSET: usize = 10;
+/// Missions: none, each power's and an expert's. Left out: missions whose low four bits name
+/// no power, which no missionary founds, and whose calm and anger lie past the tribe's and
+/// the settlement's four.
+const TURN_MISSIONS: [i8; 8] = [-1, -128, 0, 1, 2, 3, 0x10, 0x13];
+/// Flags: none, a unit lost, the capital, both, and the high bit.
+const TURN_FLAGS: [u8; 5] = [0, 1, 4, 5, 0x80];
+const TURN_SIZES: [u8; 6] = [0, 1, 2, 3, 5, 8];
+/// Growth: none, some, each side of the mark, and enough to pass a signed byte's highest.
+const TURN_GROWTHS: [i8; 7] = [0, 5, 0x10, 0x13, 0x14, -3, 0x7f];
+const TURN_SETTLEMENT_ANGERS: [i16; 5] = [0, 5, 0x20, 0x7f, -3];
+const TURN_MUSKETS: [i8; 4] = [0, 1, 5, -1];
+const TURN_HORSES: [i16; 4] = [0, 0x31, 0x32, 0x64];
+/// Calm: none, each side of the eight that changes alarm either way, and the extremes.
+const TURN_CALM: [i8; 9] = [0, 3, 7, 8, 0x10, -7, -8, 0x7f, -0x80];
+/// Alarms: each side of each mood and of every step of five, and the highest.
+const TURN_ALARMS: [i16; 9] = [0, 0x18, 0x19, 0x31, 0x32, 0x4a, 0x4b, 0x63, 0x64];
+/// A tribe's treaty with a power never holds peace. Left out: peace, under which a tribe
+/// alarmed to the highest may burn the power's missions, which `piss_off`'s own check
+/// covers.
+const TURN_PEACE_TERM: u8 = 0x40;
+const TURN_GAME_FLAGS: [i16; 4] = [0, 1, 2, 3];
+const TURN_TURNS: u32 = 0x200;
+
+fn random_village_turn(dice: &mut Dice) -> VillageTurnCase {
+    let mut village = random_village_case(dice);
+    for settlement in &mut village.settlements {
+        settlement.mission = dice.pick(&TURN_MISSIONS);
+    }
+    village.third_fathers_bytes = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    VillageTurnCase {
+        village,
+        settlements: std::array::from_fn(|_| TurnSettlement {
+            flags: dice.pick(&TURN_FLAGS),
+            size: dice.pick(&TURN_SIZES),
+            growth: dice.pick(&TURN_GROWTHS),
+            angers: std::array::from_fn(|_| dice.pick(&TURN_SETTLEMENT_ANGERS)),
+        }),
+        tribes: std::array::from_fn(|_| TurnTribe {
+            muskets: dice.pick(&TURN_MUSKETS),
+            horses: dice.pick(&TURN_HORSES),
+            calm: std::array::from_fn(|_| dice.pick(&TURN_CALM)),
+            alarms: std::array::from_fn(|_| dice.pick(&TURN_ALARMS)),
+            treaties: std::array::from_fn(|_| dice.roll(0x100) as u8 & !TURN_PEACE_TERM),
+        }),
+        power_treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+        fourth_fathers_bytes: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        unit_count: dice.roll(VILLAGE_UNITS as u32 + 1) as i16,
+        game_flags: dice.pick(&TURN_GAME_FLAGS),
+        turn: dice.roll(TURN_TURNS) as i16,
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+impl VillageTurnCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        for settlement in &self.settlements {
+            bytes.extend([settlement.flags, settlement.size, settlement.growth as u8]);
+            bytes.extend(numbers_bytes(&settlement.angers));
+        }
+        for tribe in &self.tribes {
+            bytes.push(tribe.muskets as u8);
+            bytes.extend(tribe.horses.to_le_bytes());
+            bytes.extend(tribe.calm.map(|calm| calm as u8));
+            bytes.extend(numbers_bytes(&tribe.alarms));
+            bytes.extend(tribe.treaties);
+        }
+        bytes.extend(self.power_treaties.concat());
+        bytes.extend(self.fourth_fathers_bytes);
+        bytes.extend(numbers_bytes(&[
+            self.unit_count,
+            self.game_flags,
+            self.turn,
+        ]));
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.village.set_up(game);
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        for (record, given) in game.settlements.iter_mut().zip(&self.settlements) {
+            record.0[settlement::FLAGS_OFFSET] = given.flags;
+            record.0[settlement::SIZE_OFFSET] = given.size;
+            record.0[settlement::GROWTH_OFFSET] = given.growth as u8;
+            record.0[settlement::ANGER_OFFSET..][..2 * given.angers.len()]
+                .copy_from_slice(&numbers_bytes(&given.angers));
+        }
+        for (index, given) in self.tribes.iter().enumerate() {
+            let record = &mut game.tribes[index].0;
+            record[TURN_MUSKETS_OFFSET] = given.muskets as u8;
+            record[TURN_HORSES_OFFSET..][..2].copy_from_slice(&given.horses.to_le_bytes());
+            record[TURN_CALM_OFFSET..][..given.calm.len()]
+                .copy_from_slice(&given.calm.map(|calm| calm as u8));
+            record[tribe::TREATIES_OFFSET..][..given.treaties.len()]
+                .copy_from_slice(&given.treaties);
+            for (power, &alarm) in given.alarms.iter().enumerate() {
+                set_anger(
+                    &mut game.tribes,
+                    index as i16,
+                    power as i16,
+                    alarm,
+                    TURN_CASE_WRITER,
+                );
+            }
+        }
+        for (power, record) in game.nations.iter_mut().enumerate() {
+            record.0[nation::TREATIES_OFFSET..][..TURN_TREATY_BYTES]
+                .copy_from_slice(&self.power_treaties[power]);
+            record.0[NATION_FATHER_BITS_OFFSET + TURN_FOURTH_FATHERS_BYTE] =
+                self.fourth_fathers_bytes[power];
+        }
+        game.header.set_unit_count(self.unit_count);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_turn_counter(self.turn);
+        game.random.state = self.generator_state;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.settlements[..VILLAGE_SETTLEMENTS] {
+            bytes.extend(record.0);
+        }
+        for record in &game.tribes[..TRIBE_COUNT] {
+            bytes.extend(record.0);
+        }
+        bytes.extend(game.header.unit_count().to_le_bytes());
+        for record in &game.units.records[..TURN_UNITS] {
+            bytes.extend(record.0);
+        }
+        bytes.extend(&game.map.features[..VILLAGE_MAP_BYTES]);
+        bytes.extend(&game.map.sites[..VILLAGE_MAP_BYTES]);
+        bytes.extend(numbers_bytes(&[
+            game.current.settlement_requested,
+            game.current.tribe_requested,
+        ]));
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
     }
 }
 
@@ -36971,6 +37160,9 @@ impl AskCase {
         if let Some(threat) = &self.threat {
             bytes.extend(threat.oracle_input());
         }
+        if let Some(turn) = &self.village_turn {
+            bytes.extend(turn.oracle_input());
+        }
         if let Some(sight) = &self.sight {
             bytes.extend(sight.oracle_input());
         }
@@ -37209,6 +37401,9 @@ impl AskCase {
         }
         if let Some(threat) = &self.threat {
             threat.set_up(&mut game);
+        }
+        if let Some(turn) = &self.village_turn {
+            turn.set_up(&mut game);
         }
         if let Some(sight) = &self.sight {
             sight.set_up(&mut game);
@@ -37451,6 +37646,9 @@ impl AskCase {
         if self.threat.is_some() {
             bytes.extend(MenaceCase::written(&game));
         }
+        if self.village_turn.is_some() {
+            bytes.extend(VillageTurnCase::written(&game));
+        }
         if self.sight.is_some() {
             bytes.extend(SightCase::written(&game));
         }
@@ -37547,6 +37745,8 @@ enum Asking {
     /// A settlement given as the letters a box takes, the threat to which is found, its
     /// strength asked for when the flags are 1, which may run a popup for each square around.
     ThreateningVillage,
+    /// A native settlement takes its turn, as the village's case and the turn's lay out.
+    TurningVillage,
     /// A colonist put on a place of the colony screen's map given as the letters a box takes
     /// (its column) and the flags (its row), which may run a popup for each square around a
     /// settlement and one more.
@@ -37855,7 +38055,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
         Asking::BurningMissions | Asking::BurningMission => dice.pick(&TRIBES_BURNING),
         Asking::RaisingAlarm => dice.roll(TRIBE_COUNT as u32) as i16,
-        Asking::ThreateningVillage => dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
+        Asking::ThreateningVillage | Asking::TurningVillage => {
+            dice.roll(VILLAGE_SETTLEMENTS as u32) as i16
+        }
         Asking::SettingField => dice.pick(&COLONY_MAP_PLACES),
         Asking::PickingUpColonist => dice.pick(&COLONISTS_PICKED_UP),
         Asking::AdjustingPrices => dice.pick(&GOODS_MOVED),
@@ -38419,6 +38621,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Menacing => Some(random_menace_case(dice)),
         _ => None,
     };
+    let village_turn = match asking {
+        Asking::TurningVillage => Some(random_village_turn(dice)),
+        _ => None,
+    };
     let sight = match asking {
         Asking::Sighting => Some(random_sight_case(dice)),
         _ => None,
@@ -38562,6 +38768,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         learning,
         meeting,
         threat,
+        village_turn,
         sight,
         beach,
         strength,
@@ -39593,6 +39800,32 @@ fn village_anger_matches_the_original() {
         Asking::ThreateningVillage,
         4000,
         0x5c80,
+    );
+}
+
+/// A native settlement's turn on a village's small map: growing, training a brave, calming
+/// towards the powers in contact, its mission and the power that threatens it, and the calm
+/// spent as alarm.
+#[test]
+fn indian_village_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "indian_village",
+        |game, system, controls, report, text, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            indian_village(
+                game,
+                system,
+                &mut clock,
+                controls,
+                report,
+                text.chosen,
+                fonts,
+            );
+            0
+        },
+        Asking::TurningVillage,
+        4000,
+        0x5d05,
     );
 }
 

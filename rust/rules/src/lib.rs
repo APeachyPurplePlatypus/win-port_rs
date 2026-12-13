@@ -252,6 +252,7 @@ pub mod screen_windows;
 pub mod scroll_bar_setup;
 pub mod seam_block;
 pub mod settlement;
+pub mod settlement_turn;
 pub mod shared_host;
 pub mod sheet_pictures;
 pub mod shutdown;
