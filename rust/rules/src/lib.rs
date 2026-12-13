@@ -10,6 +10,7 @@ pub mod army;
 pub mod backdrop_window;
 pub mod battle_losses;
 pub mod bordered_window;
+pub mod boycott_lifting;
 pub mod building;
 pub mod building_arrival;
 pub mod building_sites;
