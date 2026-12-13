@@ -95,6 +95,7 @@ pub mod files;
 pub mod fixed_answers;
 pub mod fixed_tables;
 pub mod fortification;
+pub mod fortify_orders;
 pub mod game;
 pub mod game_brains;
 pub mod game_data;

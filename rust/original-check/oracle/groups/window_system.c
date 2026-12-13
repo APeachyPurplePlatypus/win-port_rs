@@ -15146,6 +15146,7 @@ extern Font *g_popup_font_small;
     "CONTINENTAL\0%STRING0 joins the line\n\0" \
     "VETERAN\0%STRING0 hardened\n\0" \
     "VALOR\0%STRING0: %STRING1 to %STRING2\n\0" \
+    "HAVETREATY\0%STRING0 near\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -17529,6 +17530,101 @@ static int unit_promoted(void *name, int chosen, void *typed, int kind)
 
 static void run_try_to_improve_cases(void) { run_popup_ask_cases(unit_promoted); }
 
+/* orders_fortify
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * case:   the feature plane, then the continent plane, of an 8 by 8 map (64 bytes each);
+ *         FORTIFIED_UNIT's column, row, owner byte, kind, orders, counter and moves used
+ *         (one byte each); the treaties of each power, then each tribe, with each power (four
+ *         bytes each); each power's first byte of fathers (one byte each); whether sound
+ *         effects are on and the turn's phase (16-bit each). FORTIFIED_UNIT is selected; kind
+ *         k moves k + 1; power p's adjective is text p; independence is not declared.
+ * answer: before popup_ask's answer, every byte of FORTIFIED_UNIT, the turn's phase and the
+ *         calls made to the sound player (16-bit each). */
+extern void orders_fortify(void);
+extern GameBrains g_game_brains;
+
+#define FORTIFY_MAP_SIDE 8
+#define FORTIFY_MAP_BYTES (FORTIFY_MAP_SIDE * FORTIFY_MAP_SIDE)
+#define FORTIFIED_UNIT 1
+#define FORTIFY_POWERS 4
+#define FORTIFY_TRIBES 8
+#define FORTIFY_UNIT_KINDS 24
+
+struct fortify_case {
+    unsigned char features[FORTIFY_MAP_BYTES];
+    unsigned char continents[FORTIFY_MAP_BYTES];
+    unsigned char x;
+    unsigned char y;
+    unsigned char owner;
+    unsigned char kind;
+    unsigned char orders;
+    unsigned char counter;
+    unsigned char moves_used;
+    unsigned char power_treaties[FORTIFY_POWERS][FORTIFY_POWERS];
+    unsigned char tribe_treaties[FORTIFY_TRIBES][FORTIFY_POWERS];
+    unsigned char first_fathers_bytes[FORTIFY_POWERS];
+    i16 effects;
+    i16 phase;
+} __attribute__((packed));
+
+static unsigned char fortify_planes[4][FORTIFY_MAP_BYTES];
+
+static int unit_fortified(void *name, int chosen, void *typed, int kind)
+{
+    struct fortify_case fortify;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&fortify, sizeof fortify))
+        exit(1);
+    __builtin_memset(fortify_planes, 0, sizeof fortify_planes);
+    __builtin_memcpy(fortify_planes[1], fortify.features, FORTIFY_MAP_BYTES);
+    __builtin_memcpy(fortify_planes[2], fortify.continents, FORTIFY_MAP_BYTES);
+    g_plane0 = fortify_planes[0];
+    g_plane1 = fortify_planes[1];
+    g_plane2 = fortify_planes[2];
+    g_plane3 = fortify_planes[3];
+    g_map_size.w = FORTIFY_MAP_SIDE;
+    g_map_size.h = FORTIFY_MAP_SIDE;
+    serve_the_search_pool();
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    g_game.game_flags = 0;
+    g_game.selected_unit = FORTIFIED_UNIT;
+    for (index = 0; index < FORTIFY_UNIT_KINDS; index++)
+        g_unit_types[index].moves = (unsigned char)(index + 1);
+    __builtin_memset(&g_units[FORTIFIED_UNIT], 0, sizeof g_units[0]);
+    g_units[FORTIFIED_UNIT].x = fortify.x;
+    g_units[FORTIFIED_UNIT].y = fortify.y;
+    g_units[FORTIFIED_UNIT].flags = fortify.owner;
+    g_units[FORTIFIED_UNIT].type = fortify.kind;
+    g_units[FORTIFIED_UNIT].orders = fortify.orders;
+    g_units[FORTIFIED_UNIT].counter = fortify.counter;
+    g_units[FORTIFIED_UNIT].moves_used = fortify.moves_used;
+    for (index = 0; index < FORTIFY_POWERS; index++) {
+        g_nation_adjective[index] = (i16)index;
+        __builtin_memcpy(g_nations[index].rel, fortify.power_treaties[index], FORTIFY_POWERS);
+        g_nations[index].father_bits[0] = fortify.first_fathers_bytes[index];
+    }
+    for (index = 0; index < FORTIFY_TRIBES; index++)
+        __builtin_memcpy(g_tribes[index].b3a, fortify.tribe_treaties[index], FORTIFY_POWERS);
+    g_sound_music = 0;
+    g_sound_event_music = 0;
+    g_sound_effects = fortify.effects;
+    player_calls_made = 0;
+    g_game_brains.phase = fortify.phase;
+    orders_fortify();
+    write_exactly(&g_units[FORTIFIED_UNIT], sizeof g_units[0]);
+    write_i16(g_game_brains.phase);
+    write_i16(player_calls_made);
+    return 0;
+}
+
+static void run_orders_fortify_cases(void) { run_popup_ask_cases(unit_fortified); }
+
 /* ask_port
  * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
  * the port chosen to begin with as its flags shifted left by two, above whether the unit's
@@ -19293,6 +19389,7 @@ const struct oracle_runner window_system_runners[] = {
     { "kill_offboard", run_kill_offboard_cases },
     { "purge_square", run_purge_square_cases },
     { "try_to_improve", run_try_to_improve_cases },
+    { "orders_fortify", run_orders_fortify_cases },
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },
