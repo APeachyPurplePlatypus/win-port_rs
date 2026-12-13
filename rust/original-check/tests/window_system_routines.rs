@@ -106,7 +106,9 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::edge_pictures::init_cloak_sprites;
-use colonization_rules::europe_keys::{europe_win_europe_key_parse, EuropeScreenParts};
+use colonization_rules::europe_keys::{
+    europe_win_europe_key_parse, europe_win_mother_fuckin_ascii_parse, EuropeScreenParts,
+};
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
 use colonization_rules::europe_screen_redraw::europe_change_mode;
 use colonization_rules::europe_setup::europe_init;
@@ -23835,17 +23837,32 @@ impl DrawnCaseWithMore for EuropeKeyCase {
 }
 
 /// The keys: leaving, the cheat's gold, its neighbours, and one with the leaving key's low
-/// byte. The flags: none, the cheat menu's, and all.
+/// byte.
 const EUROPE_KEYS: [i16; 6] = [0xd2, 0x134, 0x134, 0x133, 0x135, 0x1d2];
+/// The letters: the tax's down and up, each twice, their neighbours, and one with the down
+/// letter's low byte.
+const EUROPE_LETTERS: [i16; 7] = [0x5b, 0x5b, 0x5d, 0x5d, 0x5c, 0x5e, 0x15b];
+/// The flags: none, the cheat menu's, and all.
 const CHEAT_MENU_FLAGS_GIVEN: [i16; 4] = [0, 0x2000, 0x2000, -1];
 
-/// The Europe screen's cases, a third of them, each with each key, the screen's modal loop
-/// active by one and by another number and not, the cheat menu shown or not, the screen's
-/// loop running or not, the screen the window whose event is handled or not, and a modal
-/// window or none; every call of each compared in turn. The current power is the one the
-/// screen shows, and its gold, given by the title's case, may pass the most a power holds.
-#[test]
-fn europe_win_europe_key_parse_matches_the_original() {
+/// Parses a key on the Europe screen.
+type EuropeKeyRoutine = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    &ReportWindowParts,
+    EuropeScreenParts,
+    PopupFonts,
+    i16,
+);
+
+/// The Europe screen's cases, a third of them, each with each key given, the screen's modal
+/// loop active by one and by another number and not, the cheat menu shown or not, the
+/// screen's loop running or not, the screen the window whose event is handled or not, and a
+/// modal window or none; every call of each compared in turn. The current power is the one
+/// the screen shows; its gold, given by the title's case, may pass the most a power holds,
+/// and its tax may be at either end of a signed byte.
+fn europe_key_cases(keys: &[i16], parse: EuropeKeyRoutine) -> Vec<EuropeKeyCase> {
     let mut dice = Dice(0xe4e7);
     let mut cases = Vec::new();
     for ships in europe_ships_cases().into_iter().step_by(3) {
@@ -23867,7 +23884,7 @@ fn europe_win_europe_key_parse_matches_the_original() {
                 480,
                 1,
                 1,
-                byte_pair(dice.roll(2) as i16, dice.pick(&[0, 9, 70])),
+                byte_pair(dice.roll(2) as i16, dice.pick(&[0, 9, 70, 127, -128])),
                 dice.pick(&[1492, 1850]),
                 gold as i16,
                 (gold >> 16) as i16,
@@ -23880,7 +23897,7 @@ fn europe_win_europe_key_parse_matches_the_original() {
         let case = EuropeKeyCase {
             mode,
             key: [
-                dice.pick(&EUROPE_KEYS),
+                dice.pick(keys),
                 dice.pick(&[0, 1, 1, -1]),
                 dice.pick(&CHEAT_MENU_FLAGS_GIVEN),
                 dice.pick(&[0, 1]),
@@ -23890,7 +23907,7 @@ fn europe_win_europe_key_parse_matches_the_original() {
         };
         let mut game = case.drawn().game();
         let mut system = case.drawn().system();
-        draw_europe_key_case(&case, &mut game, &mut system);
+        draw_europe_key_case(parse, &case, &mut game, &mut system);
         for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
             let mut stretch = case;
             stretch.mode.first_call_noted = first_call_noted as i16;
@@ -23898,15 +23915,44 @@ fn europe_win_europe_key_parse_matches_the_original() {
         }
     }
     assert!(cases.len() > 100, "only {} cases", cases.len());
+    cases
+}
+
+fn assert_europe_keys_parsed_as_the_original(routine: &str, keys: &[i16], parse: EuropeKeyRoutine) {
     assert_drawn_with_more_as_the_original(
-        "EuropeWin_EuropeKeyParse",
-        &cases,
+        routine,
+        &europe_key_cases(keys, parse),
         |case, game, system| {
-            let answer = draw_europe_key_case(case, game, system);
+            let answer = draw_europe_key_case(parse, case, game, system);
             let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
             system.calls.drain(..first_call_noted);
             system.calls.truncate(NOTED_CALLS);
             answer
+        },
+    );
+}
+
+#[test]
+fn europe_win_europe_key_parse_matches_the_original() {
+    assert_europe_keys_parsed_as_the_original(
+        "EuropeWin_EuropeKeyParse",
+        &EUROPE_KEYS,
+        |game, system, controls, report, parts, fonts, key| {
+            europe_win_europe_key_parse(game, system, controls, report, parts, fonts, key);
+        },
+    );
+}
+
+/// As the keys' cases; the routine is given each key's low byte.
+#[test]
+fn europe_win_mother_fuckin_ascii_parse_matches_the_original() {
+    assert_europe_keys_parsed_as_the_original(
+        "EuropeWin_MotherFuckinAsciiParse",
+        &EUROPE_LETTERS,
+        |game, system, controls, report, parts, fonts, key| {
+            europe_win_mother_fuckin_ascii_parse(
+                game, system, controls, report, parts, fonts, key as u8,
+            );
         },
     );
 }
@@ -23916,6 +23962,7 @@ fn europe_win_europe_key_parse_matches_the_original() {
 const EUROPE_SCREEN_HANDLED: WindowRef = WindowRef(0x1048_0200);
 
 fn draw_europe_key_case(
+    parse: EuropeKeyRoutine,
     case: &EuropeKeyCase,
     game: &mut Game,
     system: &mut NotingSystem,
@@ -23940,7 +23987,7 @@ fn draw_europe_key_case(
                 WindowRef::NONE
             };
             game.modal_window = WindowRef(case.modal_window);
-            europe_win_europe_key_parse(
+            parse(
                 game,
                 system,
                 &mut Controls::default(),

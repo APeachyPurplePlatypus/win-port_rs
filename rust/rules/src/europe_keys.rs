@@ -5,9 +5,9 @@ use crate::europe_screen_redraw::europe_change_mode;
 use crate::europe_ships::EuropeView;
 use crate::game::Game;
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
-use crate::nation::{Nation, GOLD_OFFSET};
+use crate::nation::{Nation, GOLD_OFFSET, TAX_OFFSET};
 use crate::popup_text::PopupFonts;
-use crate::record::{field_position, write_table_i32};
+use crate::record::{field_position, table_byte_mut, write_table_i32};
 use crate::screen_titles::europe_win_draw_title;
 use crate::screen_windows::{europe_win_on_okclick, ScreenPicture};
 use crate::treasury::check_gold;
@@ -20,6 +20,9 @@ const LEAVE_KEY: i16 = 0xd2;
 /// The key that gives the current power gold while the cheat menu is shown.
 const CHEAT_GOLD_KEY: i16 = 0x134;
 const CHEAT_GOLD: i32 = 1000;
+/// The keys that lower and raise the current power's tax while the cheat menu is shown.
+const TAX_DOWN_KEY: u8 = b'[';
+const TAX_UP_KEY: u8 = b']';
 /// The number the OK button's routine is given, which it does not read.
 const OK_CLICK_NUMBER: i16 = 0;
 
@@ -51,28 +54,68 @@ pub fn europe_win_europe_key_parse(
         LEAVE_KEY => europe_win_on_okclick(game, host, parts.events, OK_CLICK_NUMBER),
         CHEAT_GOLD_KEY if game.header.is_cheat_menu_shown() => {
             give_cheat_gold(game);
-            let EuropeScreenParts {
-                view,
-                picture,
-                screen,
-                mut title,
-                ..
-            } = parts;
-            europe_change_mode(
-                game,
-                host,
-                controls,
-                report,
-                title.reborrow(),
-                view,
-                picture,
-                screen,
-                fonts,
-            );
-            europe_win_draw_title(game, host, title, view.window);
+            draw_the_screen_again(game, host, controls, report, parts, fonts);
         }
         _ => {}
     }
+}
+
+/// The original's `EuropeWin_MotherFuckinAsciiParse`: while the Europe screen's modal loop
+/// runs and the cheat menu is shown, its cheat keys lower or raise the current power's tax by
+/// one, with nothing to keep it within any limit, and draw the screen again.
+pub fn europe_win_mother_fuckin_ascii_parse(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    parts: EuropeScreenParts,
+    fonts: PopupFonts,
+    key: u8,
+) {
+    const ROUTINE: &str = "EuropeWin_MotherFuckinAsciiParse";
+
+    if !game.is_europe_modal || !game.header.is_cheat_menu_shown() {
+        return;
+    }
+    let tax_change: i8 = match key {
+        TAX_DOWN_KEY => -1,
+        TAX_UP_KEY => 1,
+        _ => return,
+    };
+    let position = field_position::<Nation>(game.current.nation, TAX_OFFSET);
+    let tax = table_byte_mut(&mut game.nations, position, ROUTINE);
+    *tax = (*tax as i8).wrapping_add(tax_change) as u8;
+    draw_the_screen_again(game, host, controls, report, parts, fonts);
+}
+
+/// Draws the Europe screen again, and then its title once more.
+fn draw_the_screen_again(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    parts: EuropeScreenParts,
+    fonts: PopupFonts,
+) {
+    let EuropeScreenParts {
+        view,
+        picture,
+        screen,
+        mut title,
+        ..
+    } = parts;
+    europe_change_mode(
+        game,
+        host,
+        controls,
+        report,
+        title.reborrow(),
+        view,
+        picture,
+        screen,
+        fonts,
+    );
+    europe_win_draw_title(game, host, title, view.window);
 }
 
 /// Adds the cheat's gold to the current power's, with nothing to keep it within the most a

@@ -88,6 +88,7 @@ ColonyWin_DrawColonyMap
 EuropeWin_DrawEuropeShips
 europe_change_mode
 EuropeWin_EuropeKeyParse
+EuropeWin_MotherFuckinAsciiParse
 ColonyWin_DrawColonyUnits
 EuropeWin_DrawInbound
 EuropeWin_DrawOutBound
