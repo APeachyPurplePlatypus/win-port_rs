@@ -142,6 +142,7 @@ use colonization_rules::intervention::intervention;
 use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
+use colonization_rules::landfall::land_ho;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -974,7 +975,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 158] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 160] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1186,6 +1187,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 158] = [
     (b"RAIDNOTHING", b"%STRING0 driven off from %STRING1\n\0"),
     (b"INDIANPEACE", b"The %STRING0 make peace with the %STRING1\n\0"),
     (b"INDIANCOME", b"%STRING0 people will come to trade\n\0"),
+    (b"LANDHO", b"Land ho! Name the new land\n@PROMPT\nName:\n\0"),
+    (b"TUTORIAL2", b"Now explore the land\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29234,6 +29237,7 @@ struct AskCase {
     job: Option<JobCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
+    landing: Option<LandingCase>,
     purchase: Option<PurchaseCase>,
     peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
@@ -32764,6 +32768,74 @@ thread_local! {
     static PURCHASE_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
 }
 
+/// A power naming its land: the power whose turn it is, the game's flags, each power's
+/// texts and the bytes of woodcuts seen. The discovery of the New World is always among
+/// them: showing a woodcut is `woodcut`'s, checked on its own, and the popups' harness does
+/// not show one.
+#[derive(Clone)]
+struct LandingCase {
+    turn_nation: i16,
+    game_flags: i16,
+    nation_texts: [[u8; nation::NATION_TEXT_RECORD_BYTES]; 4],
+    woodcuts_seen: [u8; LANDING_WOODCUT_BYTES],
+}
+
+const LANDING_WOODCUT_BYTES: usize = 4;
+const LANDING_COUNTRY_OFFSET: usize = 24;
+const NEW_WORLD_WOODCUT_BIT: u8 = 1;
+/// Countries offered: none, short ones, and the longest the field holds.
+const LANDING_COUNTRIES: [&[u8]; 4] = [b"", b"New Holland", b"Vinland", b"A name of twenty-three."];
+/// Flags: none, the tutorial's alone, all but the tutorial's, and all.
+const LANDING_GAME_FLAGS: [i16; 4] = [0, 0x80, !0x80, -1];
+
+fn random_landing_case(dice: &mut Dice) -> LandingCase {
+    let nation_texts = std::array::from_fn(|_| {
+        let mut record: [u8; nation::NATION_TEXT_RECORD_BYTES] =
+            std::array::from_fn(|_| dice.roll(0x100) as u8);
+        let country = dice.pick(&LANDING_COUNTRIES);
+        record[LANDING_COUNTRY_OFFSET..][..country.len()].copy_from_slice(country);
+        record[LANDING_COUNTRY_OFFSET + country.len()] = 0;
+        record
+    });
+    let mut woodcuts_seen: [u8; LANDING_WOODCUT_BYTES] =
+        std::array::from_fn(|_| dice.roll(0x100) as u8);
+    woodcuts_seen[0] |= NEW_WORLD_WOODCUT_BIT;
+    LandingCase {
+        turn_nation: dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+        game_flags: dice.pick(&LANDING_GAME_FLAGS),
+        nation_texts,
+        woodcuts_seen,
+    }
+}
+
+impl LandingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.turn_nation, self.game_flags]);
+        bytes.extend(self.nation_texts.concat());
+        bytes.extend(self.woodcuts_seen);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_turn_nation(self.turn_nation);
+        game.header.set_game_flags(self.game_flags);
+        for (record, bytes) in game.nation_texts.iter_mut().zip(&self.nation_texts) {
+            record.0 = *bytes;
+        }
+        game.header.0[WOODCUTS_SEEN_OFFSET..][..LANDING_WOODCUT_BYTES]
+            .copy_from_slice(&self.woodcuts_seen);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.nation_texts {
+            bytes.extend(record.0);
+        }
+        bytes.extend(&game.header.0[WOODCUTS_SEEN_OFFSET..][..LANDING_WOODCUT_BYTES]);
+        bytes
+    }
+}
+
 thread_local! {
     static DOCKS_CALLING: Cell<i16> = const { Cell::new(0) };
 }
@@ -34822,6 +34894,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             bytes.extend(docks.oracle_input());
         }
+        if let Some(landing) = &self.landing {
+            bytes.extend(landing.oracle_input());
+        }
         if let Some(purchase) = &self.purchase {
             bytes.extend(purchase.oracle_input());
         }
@@ -35001,6 +35076,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             docks.set_up(&mut game);
         }
+        if let Some(landing) = &self.landing {
+            landing.set_up(&mut game);
+        }
         if let Some(purchase) = &self.purchase {
             purchase.set_up(&mut game);
         }
@@ -35175,6 +35253,9 @@ impl AskCase {
         }
         if self.docks.is_some() {
             bytes.extend(DocksCase::written(&game));
+        }
+        if self.landing.is_some() {
+            bytes.extend(LandingCase::written(&game));
         }
         if self.purchase.is_some() {
             bytes.extend(PurchaseCase::written(&game));
@@ -35407,6 +35488,8 @@ enum Asking {
     Raiding,
     /// A unit is made on a power's docks, as the created unit's case and the docks' lay out.
     MakingOnTheDocks,
+    /// A power names its land, as the landing's case lays out.
+    Landing,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
     /// lay out.
     Purchasing,
@@ -35582,6 +35665,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::Raiding
         | Asking::MakingOnTheDocks
+        | Asking::Landing
         | Asking::Purchasing
         | Asking::MakingPeace
         | Asking::ChoosingCargo
@@ -35653,6 +35737,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::SettingJob
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
+                | Asking::Landing
                 | Asking::Purchasing
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
@@ -35838,6 +35923,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let docks = match asking {
         Asking::MakingOnTheDocks => Some(random_docks_case(dice)),
+        _ => None,
+    };
+    let landing = match asking {
+        Asking::Landing => Some(random_landing_case(dice)),
         _ => None,
     };
     let purchase = match asking {
@@ -36039,6 +36128,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         job,
         raid,
         docks,
+        landing,
         purchase,
         peace,
         offboard_kinds,
@@ -38735,6 +38825,21 @@ fn try_to_purchase_matches_the_original() {
         Asking::Purchasing,
         4000,
         0x5c7e,
+    );
+}
+
+#[test]
+fn land_ho_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "land_ho",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            land_ho(game, system, &mut clock, controls, report, fonts);
+            0
+        },
+        Asking::Landing,
+        4000,
+        0x5c7f,
     );
 }
 

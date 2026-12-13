@@ -126,6 +126,7 @@ pub mod job_choice;
 pub mod job_setting;
 pub mod king_room;
 pub mod land_taking;
+pub mod landfall;
 pub mod leader;
 pub mod line_reading;
 pub mod list_window;
