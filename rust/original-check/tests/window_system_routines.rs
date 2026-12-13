@@ -84,6 +84,7 @@ use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_P
 use colonization_rules::dialog_buttons::{CdControlWindow, ChoiceDialog};
 use colonization_rules::diplomacy::{get_treaty, set_treaty};
 use colonization_rules::directions::StepTables;
+use colonization_rules::dock_unit_making::unit_from_docks;
 use colonization_rules::dock_units::{europe_win_draw_land_unit, europe_win_draw_units};
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
@@ -29228,6 +29229,7 @@ struct AskCase {
     creation: Option<CreateCase>,
     job: Option<JobCase>,
     raid: Option<RaidCase>,
+    docks: Option<DocksCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -32511,6 +32513,52 @@ thread_local! {
     static RAID_ARGUMENTS: Cell<[i16; 4]> = const { Cell::new([0; 4]) };
 }
 
+/// A unit made on the current power's docks: the power, the level of difficulty, the
+/// calling and the generator's state.
+#[derive(Clone)]
+struct DocksCase {
+    nation: i16,
+    difficulty: i16,
+    calling: i16,
+    generator_state: u32,
+}
+
+/// Callings: each that names a kind, others, and one whose low byte names the pioneer's.
+const DOCKS_CALLINGS: [i16; 10] = [0x14, 0x15, 0x15, 0x15, 0x16, 0x18, 0x17, 0x1c, -1, 0x114];
+const DIFFICULTY_LEVELS_ON_THE_DOCKS: u32 = 5;
+
+fn random_docks_case(dice: &mut Dice) -> DocksCase {
+    DocksCase {
+        nation: dice.pick(&CREATE_NATIONS),
+        difficulty: dice.roll(DIFFICULTY_LEVELS_ON_THE_DOCKS) as i16,
+        calling: dice.pick(&DOCKS_CALLINGS),
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+impl DocksCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.nation, self.difficulty, self.calling]);
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.current.nation = self.nation;
+        game.header.set_difficulty(self.difficulty as u8);
+        game.random.state = self.generator_state;
+        DOCKS_CALLING.with(|calling| calling.set(self.calling));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        game.random.state.to_le_bytes().to_vec()
+    }
+}
+
+thread_local! {
+    static DOCKS_CALLING: Cell<i16> = const { Cell::new(0) };
+}
+
 /// A raid on a colony of the fight's case, with the fight's turn and game flags made the
 /// raid's; a colony asked for past those counted raids the first. Left out: independence
 /// declared, where a ship sunk with no winner (B111) is named by a nation the original never
@@ -34562,6 +34610,9 @@ impl AskCase {
         if let Some(raid) = &self.raid {
             bytes.extend(raid.oracle_input());
         }
+        if let Some(docks) = &self.docks {
+            bytes.extend(docks.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -34732,6 +34783,9 @@ impl AskCase {
         if let Some(raid) = &self.raid {
             raid.set_up(&mut game);
         }
+        if let Some(docks) = &self.docks {
+            docks.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -34897,6 +34951,9 @@ impl AskCase {
         }
         if self.raid.is_some() {
             bytes.extend(RaidCase::written(&game));
+        }
+        if self.docks.is_some() {
+            bytes.extend(DocksCase::written(&game));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -35121,6 +35178,8 @@ enum Asking {
     SettingJob,
     /// A tribe raids a colony, as the fight's case and the raid's lay out.
     Raiding,
+    /// A unit is made on a power's docks, as the created unit's case and the docks' lay out.
+    MakingOnTheDocks,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -35290,6 +35349,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Creating
         | Asking::SettingJob
         | Asking::Raiding
+        | Asking::MakingOnTheDocks
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -35358,6 +35418,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Creating
                 | Asking::SettingJob
                 | Asking::Raiding
+                | Asking::MakingOnTheDocks
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -35539,6 +35600,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::KillingStack => Some(random_kill_stack_case(dice)),
         _ => None,
     };
+    let docks = match asking {
+        Asking::MakingOnTheDocks => Some(random_docks_case(dice)),
+        _ => None,
+    };
     let raid = match (asking, &mut kill) {
         (Asking::Raiding, Some(fight)) => Some(random_raid_case(dice, fight)),
         _ => None,
@@ -35548,13 +35613,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let mut exploration = match asking {
-        Asking::Exploring | Asking::Creating | Asking::SettingJob => {
+        Asking::Exploring | Asking::Creating | Asking::SettingJob | Asking::MakingOnTheDocks => {
             Some(random_explore_case(dice))
         }
         _ => None,
     };
     let mut creation = match asking {
-        Asking::Creating | Asking::SettingJob => Some(random_create_case(dice)),
+        Asking::Creating | Asking::SettingJob | Asking::MakingOnTheDocks => {
+            Some(random_create_case(dice))
+        }
         _ => None,
     };
     let job = match (asking, &mut exploration, &mut creation) {
@@ -35725,6 +35792,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         creation,
         job,
         raid,
+        docks,
         offboard_kinds,
         purge,
         promotion,
@@ -38362,6 +38430,23 @@ fn resolve_raid_matches_the_original() {
         Asking::Raiding,
         4000,
         0x5c7b,
+    );
+}
+
+#[test]
+fn unit_from_docks_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "unit_from_docks",
+        |game, system, controls, report, _, _, fonts| {
+            let calling = DOCKS_CALLING.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let made = unit_from_docks(game, system, &mut clock, controls, report, calling, fonts);
+            CREATE_MADE.with(|created| created.set(made));
+            0
+        },
+        Asking::MakingOnTheDocks,
+        4000,
+        0x5c7c,
     );
 }
 
