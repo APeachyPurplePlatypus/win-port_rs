@@ -147,6 +147,7 @@ use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
 use colonization_rules::landfall::land_ho;
+use colonization_rules::landing_square::find_beach;
 use colonization_rules::leader::LeaderTraits;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
@@ -29259,6 +29260,7 @@ struct AskCase {
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     sight: Option<SightCase>,
+    beach: Option<BeachCase>,
     strength: Option<StrengthCase>,
     stops: Option<StopsCase>,
     turns_at_sea: Option<[u8; SEARCHED_RECORDS]>,
@@ -30259,6 +30261,105 @@ impl SightCase {
             bytes.extend(&record.0[colony::BUILDINGS_SEEN_OFFSET..][..SEEN_BYTES]);
         }
         bytes
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the terrains whose defence is given.
+const BEACH_TERRAINS: usize = 29;
+
+/// The beach's case of `find_beach`: the village's case on varied land and water, with the
+/// site plane, the powers' treaties with each other, each terrain's defence, what is counted
+/// on each body of land, and the arguments.
+#[derive(Clone)]
+struct BeachCase {
+    village: VillageCase,
+    sites: [u8; VILLAGE_MAP_BYTES],
+    treaties: [[u8; 4]; 4],
+    terrain_defences: [u8; BEACH_TERRAINS],
+    region_sizes: [i16; REGION_COUNT],
+    region_settlements: [u8; REGION_COUNT],
+    region_colonies: [[u8; REGION_COUNT]; 4],
+    arguments: [i16; 5],
+}
+
+thread_local! {
+    static BEACH_ARGUMENTS: Cell<[i16; 5]> = const { Cell::new([0; 5]) };
+}
+
+/// Treaties: none, at peace, the other terms, and every bit.
+const BEACH_TREATIES: [u8; 5] = [0, 0x40, 0x20, 0x60, 0xff];
+/// Bodies of land: empty, about a place for every twelve squares, and large.
+const BEACH_REGION_SIZES: [i16; 5] = [0, 11, 12, 36, 200];
+
+impl BeachCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        bytes.extend(self.sites);
+        bytes.extend(self.treaties.as_flattened());
+        bytes.extend(self.terrain_defences);
+        bytes.extend(numbers_bytes(&self.region_sizes));
+        bytes.extend(self.region_settlements);
+        bytes.extend(self.region_colonies.as_flattened());
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.village.set_up(game);
+        game.map.sites = self.sites.to_vec();
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        for (record, treaties) in game.nations.iter_mut().zip(self.treaties) {
+            record.0[nation::TREATIES_OFFSET..][..4].copy_from_slice(&treaties);
+        }
+        for (record, defence) in game.terrain_facts.iter_mut().zip(self.terrain_defences) {
+            record.0[TERRAIN_DEFENCE_OFFSET] = defence;
+        }
+        game.regions.sizes = self.region_sizes;
+        game.regions.settlement_counts = self.region_settlements;
+        game.regions.colony_counts = self.region_colonies;
+        BEACH_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+}
+
+/// A village's case on varied land, hills, mountains and water, its unit kinds artillery
+/// half the time, looked at from a square on, beside or one past the map, often a unit's.
+fn random_beach_case(dice: &mut Dice) -> BeachCase {
+    let mut village = random_village_case(dice);
+    for terrain in &mut village.planes[0] {
+        *terrain = dice.pick(&PREASSIGN_TERRAIN);
+    }
+    for unit in &mut village.units {
+        if dice.roll(2) == 0 {
+            unit.kind = UnitKind::ARTILLERY.0;
+        }
+    }
+    let (x, y) = if dice.roll(2) == 0 {
+        let unit = village.units[dice.roll(VILLAGE_UNITS as u32) as usize];
+        (i16::from(unit.x), i16::from(unit.y))
+    } else {
+        let width = village.map_size.width as u32;
+        let height = village.map_size.height as u32;
+        (
+            dice.roll(width + 2) as i16 - 1,
+            dice.roll(height + 2) as i16 - 1,
+        )
+    };
+    BeachCase {
+        village,
+        sites: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&BEACH_TREATIES))),
+        terrain_defences: std::array::from_fn(|_| dice.roll(4) as u8),
+        region_sizes: std::array::from_fn(|_| dice.pick(&BEACH_REGION_SIZES)),
+        region_settlements: std::array::from_fn(|_| dice.roll(3) as u8),
+        region_colonies: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(3) as u8)),
+        arguments: [
+            dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+            x,
+            y,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+        ],
     }
 }
 
@@ -35526,6 +35627,9 @@ impl AskCase {
         if let Some(sight) = &self.sight {
             bytes.extend(sight.oracle_input());
         }
+        if let Some(beach) = &self.beach {
+            bytes.extend(beach.oracle_input());
+        }
         if let Some(strength) = &self.strength {
             bytes.extend(strength.oracle_input());
         }
@@ -35716,6 +35820,9 @@ impl AskCase {
         }
         if let Some(sight) = &self.sight {
             sight.set_up(&mut game);
+        }
+        if let Some(beach) = &self.beach {
+            beach.set_up(&mut game);
         }
         if let Some(strength) = &self.strength {
             strength.set_up(&mut game);
@@ -36045,6 +36152,9 @@ enum Asking {
     /// The power given as the flags comes to see round the colony given as the letters a
     /// box takes, which may run a popup for each square with a colony.
     Sighting,
+    /// A computer player's unit looks around its square for the best one to land on or
+    /// hold, as the beach's case gives them, which may run a popup for each square.
+    Beaching,
     /// The unit given as the letters a box takes trades with a village for the power given
     /// as the flags, which may run a popup for each offer.
     Trading,
@@ -36299,6 +36409,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Raiding
         | Asking::MakingOnTheDocks
         | Asking::Preassigning
+        | Asking::Beaching
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::Landing
@@ -36693,6 +36804,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Sighting => Some(random_sight_case(dice)),
         _ => None,
     };
+    let beach = match asking {
+        Asking::Beaching => Some(random_beach_case(dice)),
+        _ => None,
+    };
     let strength = match asking {
         Asking::CountingStrength => Some(random_strength_case(dice)),
         _ => None,
@@ -36801,6 +36916,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         meeting,
         threat,
         sight,
+        beach,
         strength,
         stops,
         turns_at_sea,
@@ -38099,6 +38215,34 @@ fn menaced_matches_the_original() {
         Asking::Menacing,
         4000,
         0x5e20,
+    );
+}
+
+/// A unit of each power, artillery or not, counting the open land or not, looks around a
+/// square on, beside or past the map, often a unit's, over land, hills, mountains and water
+/// held by powers at peace or not.
+#[test]
+fn find_beach_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "find_beach",
+        |game, system, controls, report, _, _, fonts| {
+            let [nation, x, y, counts_open_land, is_artillery] = BEACH_ARGUMENTS.with(Cell::get);
+            find_beach(
+                game,
+                system,
+                controls,
+                report,
+                nation,
+                x,
+                y,
+                counts_open_land != 0,
+                is_artillery != 0,
+                fonts,
+            )
+        },
+        Asking::Beaching,
+        4000,
+        0x5c84,
     );
 }
 

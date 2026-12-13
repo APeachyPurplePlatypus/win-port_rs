@@ -16254,6 +16254,57 @@ static int colony_sighted(void *name, int colony, void *typed, int nation)
 
 static void run_coronado_colony_cases(void) { run_popup_ask_cases(colony_sighted); }
 
+/* find_beach
+ * Run as village_anger's runner runs it, the case's letters and flags unused. The village's
+ * case goes on with the beach's own:
+ * case:   the site plane (VILLAGE_MAP_BYTES); each power's treaty with each power and each
+ *         terrain's defence (one byte each); each body of land's size (16-bit each), its
+ *         settlements and each power's colonies on it (one byte each); the nation, the
+ *         column and row, whether open land counts and whether the unit is artillery (16-bit
+ *         each). The squares one step away are the compass's.
+ * answer: the direction found, as popup_ask's answer. */
+#define BEACH_TERRAINS 29
+#define BEACH_REGIONS 16
+
+struct beach_case {
+    unsigned char sites[VILLAGE_MAP_BYTES];
+    unsigned char treaties[4][4];
+    unsigned char terrain_defences[BEACH_TERRAINS];
+    i16 region_sizes[BEACH_REGIONS];
+    unsigned char region_settlements[BEACH_REGIONS];
+    unsigned char region_colonies[4][BEACH_REGIONS];
+    i16 arguments[5];
+} __attribute__((packed));
+
+static int beach_found(void *name, int chosen, void *typed, int kind)
+{
+    struct beach_case beach;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_village();
+    if (!read_exactly(&beach, sizeof beach))
+        exit(1);
+    __builtin_memcpy(village_planes[3], beach.sites, VILLAGE_MAP_BYTES);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    for (index = 0; index < 4; index++)
+        __builtin_memcpy(g_nations[index].rel, beach.treaties[index], 4);
+    for (index = 0; index < BEACH_TERRAINS; index++)
+        g_terrain_rows[index].defence = beach.terrain_defences[index];
+    __builtin_memcpy(g_region_size, beach.region_sizes, sizeof beach.region_sizes);
+    __builtin_memcpy(g_region_settlements, beach.region_settlements,
+                     sizeof beach.region_settlements);
+    __builtin_memcpy(g_region_colony_count, beach.region_colonies, sizeof beach.region_colonies);
+    return find_beach(beach.arguments[0], beach.arguments[1], beach.arguments[2],
+                      beach.arguments[3], beach.arguments[4]);
+}
+
+static void run_find_beach_cases(void) { run_popup_ask_cases(beach_found); }
+
 /* set_field
  * Run as village_anger's runner runs it, the place of the colony screen's map given as the
  * case's letters (its column) and flags (its row). The village's case goes on with the
@@ -21014,6 +21065,7 @@ const struct oracle_runner window_system_runners[] = {
     { "best_defender", run_best_defender_cases },
     { "menaced", run_menaced_cases },
     { "coronado_colony", run_coronado_colony_cases },
+    { "find_beach", run_find_beach_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
     { "kill_tribe", run_kill_tribe_cases },

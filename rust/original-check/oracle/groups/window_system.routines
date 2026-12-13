@@ -639,6 +639,7 @@ get_cargo_amount
 best_defender
 menaced
 coronado_colony
+find_beach
 GenerateUnitStack
 GenerateActiveUnit
 GenerateUnit
