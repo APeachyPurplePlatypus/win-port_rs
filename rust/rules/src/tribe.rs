@@ -119,12 +119,12 @@ pub fn set_anger(tribes: &mut TribeTable, tribe: i16, nation: i16, anger: i16, w
     write_table_i16(tribes, anger_position(tribe, nation), anger, writer);
 }
 
-fn anger_position(tribe: i16, nation: i16) -> i32 {
+pub fn anger_position(tribe: i16, nation: i16) -> i32 {
     let anger_entry = ANGER_OFFSET as i32 + i32::from(nation) * ANGER_ENTRY_BYTES as i32;
     field_position::<Tribe>(tribe, 0) + anger_entry
 }
 
-const CONTENT_BELOW: i16 = 25;
+pub const CONTENT_BELOW: i16 = 25;
 const RESTLESS_BELOW: i16 = 50;
 const ANGRY_BELOW: i16 = 75;
 
