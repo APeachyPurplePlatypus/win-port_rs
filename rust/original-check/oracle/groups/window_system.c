@@ -15137,6 +15137,10 @@ extern Font *g_popup_font_small;
     "PICKINDEPENDENCE\0@OPTIONS\nOne\nTwo\nThree\nFour\nFive\n\0" \
     "PICKMILITARY\0@OPTIONS\nOne\nTwo\nThree\nFour\n\0" \
     "PICKINDIAN\0@OPTIONS\nOne\nTwo\nThree\nFour\nFive\n\0" \
+    "CASHTREASURE\0%NUMBER0 in treasure cashed\n\0" \
+    "KINGGALLEON2\0The %STRING0 %STRING1 of %STRING2 carries it for %NUMBER0%%\n@OPTIONS\nNo\nYes\n\0" \
+    "KINGGALLEON3\0Cortes: %STRING1, %STRING2, %NUMBER0%%\n@OPTIONS\nNo\nYes\n\0" \
+    "LOOTCASH\0%NUMBER0 less %NUMBER1%% leaves %NUMBER2 at %STRING1 for the %STRING0\n\0" \
     "MEMORY\0Memory to spare\n\0" \
     "KINGRAISE\0Up %NUMBER0 to %NUMBER1%%\n\0" \
     "KINGLOWER\0Down %NUMBER0\nnow %NUMBER1%%\n\0" \
@@ -18871,6 +18875,54 @@ static int stack_killed(void *name, int chosen, void *typed, int kind)
 
 static void run_special_kill_stack_cases(void) { run_popup_ask_cases(stack_killed); }
 
+/* free_galleon2
+ * Run as special_kill's runner runs it, the treasure train being the fight's loser and the
+ * power given as the case's letters. The fight's case goes on with the treasure's own:
+ * case:   each power's founding fathers (four bytes each), gold, net take and war chest
+ *         (32-bit each). Power p's country is named, as its home port is, by text
+ *         (p + 1) % 2.
+ * answer: as special_kill's, the routine giving nothing, then each power's gold, net take
+ *         and war chest (32-bit each). */
+extern void free_galleon2(int u, int n);
+
+struct treasure_case {
+    unsigned char fathers[KILL_POWERS][4];
+    i32 gold[KILL_POWERS];
+    i32 net_take[KILL_POWERS];
+    i32 royal_gold[KILL_POWERS];
+} __attribute__((packed));
+
+static int treasure_brought(void *name, int nation, void *typed, int kind)
+{
+    struct kill_case fight;
+    struct treasure_case treasure;
+    int index;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&fight, sizeof fight) || !read_exactly(&treasure, sizeof treasure))
+        exit(1);
+    set_up_the_fight(&fight);
+    for (index = 0; index < KILL_POWERS; index++) {
+        g_nation_name[index] = (i16)((index + 1) % 2);
+        __builtin_memcpy(g_nations[index].father_bits, treasure.fathers[index], 4);
+        g_nations[index].gold = treasure.gold[index];
+        g_nations[index].net_take = treasure.net_take[index];
+        g_nations[index].royal_gold = treasure.royal_gold[index];
+    }
+    free_galleon2(fight.loser, nation);
+    write_the_fight(0);
+    for (index = 0; index < KILL_POWERS; index++) {
+        write_exactly(&g_nations[index].gold, 4);
+        write_exactly(&g_nations[index].net_take, 4);
+        write_exactly(&g_nations[index].royal_gold, 4);
+    }
+    return 0;
+}
+
+static void run_free_galleon2_cases(void) { run_popup_ask_cases(treasure_brought); }
+
 /* foreign_cargo
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
  * The trading unit is unit FOREIGN_UNIT and the colony, made current, colony FOREIGN_COLONY,
@@ -21893,6 +21945,7 @@ const struct oracle_runner window_system_runners[] = {
     { "capture_cargo", run_capture_cargo_cases },
     { "special_kill", run_special_kill_cases },
     { "special_kill_stack", run_special_kill_stack_cases },
+    { "free_galleon2", run_free_galleon2_cases },
     { "foreign_cargo", run_foreign_cargo_cases },
     { "explore_map_square", run_explore_map_square_cases },
     { "explore_around_square", run_explore_around_square_cases },

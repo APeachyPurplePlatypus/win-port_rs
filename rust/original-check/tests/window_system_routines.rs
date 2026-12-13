@@ -380,6 +380,7 @@ use colonization_rules::text_dialogs::{
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
+use colonization_rules::treasure_delivery::free_galleon2;
 use colonization_rules::tribe::{self, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
 use colonization_rules::tribe_ending::kill_tribe;
@@ -995,7 +996,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 203] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 207] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1184,6 +1185,19 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 203] = [
     ),
     (b"PICKMILITARY", b"@OPTIONS\nOne\nTwo\nThree\nFour\n\0"),
     (b"PICKINDIAN", b"@OPTIONS\nOne\nTwo\nThree\nFour\nFive\n\0"),
+    (b"CASHTREASURE", b"%NUMBER0 in treasure cashed\n\0"),
+    (
+        b"KINGGALLEON2",
+        b"The %STRING0 %STRING1 of %STRING2 carries it for %NUMBER0%%\n@OPTIONS\nNo\nYes\n\0",
+    ),
+    (
+        b"KINGGALLEON3",
+        b"Cortes: %STRING1, %STRING2, %NUMBER0%%\n@OPTIONS\nNo\nYes\n\0",
+    ),
+    (
+        b"LOOTCASH",
+        b"%NUMBER0 less %NUMBER1%% leaves %NUMBER2 at %STRING1 for the %STRING0\n\0",
+    ),
     (b"MEMORY", b"Memory to spare\n\0"),
     (b"KINGRAISE", b"Up %NUMBER0 to %NUMBER1%%\n\0"),
     (b"KINGLOWER", b"Down %NUMBER0\nnow %NUMBER1%%\n\0"),
@@ -29321,6 +29335,7 @@ struct AskCase {
     sound: Option<SoundCase>,
     music: Option<MusicCase>,
     europe_start: Option<EuropeStartCase>,
+    treasure: Option<TreasureCase>,
     peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
@@ -36849,6 +36864,9 @@ impl AskCase {
         if let Some(europe_start) = &self.europe_start {
             bytes.extend(europe_start.oracle_input());
         }
+        if let Some(treasure) = &self.treasure {
+            bytes.extend(treasure.oracle_input());
+        }
         if let Some(peace) = &self.peace {
             bytes.extend(peace.oracle_input());
         }
@@ -37073,6 +37091,9 @@ impl AskCase {
         if let Some(europe_start) = &self.europe_start {
             europe_start.set_up(&mut game);
         }
+        if let Some(treasure) = &self.treasure {
+            treasure.set_up(&mut game);
+        }
         if let Some(peace) = &self.peace {
             peace.set_up(&mut game);
         }
@@ -37284,6 +37305,9 @@ impl AskCase {
         if self.europe_start.is_some() {
             bytes.extend(EuropeStartCase::written(&game));
         }
+        if self.treasure.is_some() {
+            bytes.extend(TreasureCase::written(&game));
+        }
         if self.peace.is_some() {
             bytes.extend(PeaceCase::written(&game));
         }
@@ -37490,6 +37514,10 @@ enum Asking {
     /// The powers' records and Europe's market are started for a new game, as the start's
     /// case lays them out.
     StartingEurope,
+    /// A treasure train, the fight's loser, brought home for the power given as the letters
+    /// a box takes, as the fight's case and the treasure's lay out, which may run a popup and
+    /// one more.
+    BringingTreasure,
     /// The units at the current power's square in Europe, the power also on turn, count a
     /// turn of a crossing, as the put-down case and the turns at sea give them, to the place
     /// whose offset is given as the letters a box takes. The power on turn and the current
@@ -37750,6 +37778,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
         | Asking::StartingEurope => 0,
+        Asking::BringingTreasure => dice.roll(4) as i16,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning | Asking::MeetingWagons => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
@@ -37839,6 +37868,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::MarkingField
                 | Asking::PickingMusic
                 | Asking::StartingEurope
+                | Asking::BringingTreasure
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -38027,7 +38057,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let mut kill = match asking {
-        Asking::Killing | Asking::Raiding => Some(random_kill_case(dice)),
+        Asking::Killing | Asking::Raiding | Asking::BringingTreasure => {
+            Some(random_kill_case(dice))
+        }
         Asking::KillingStack => Some(random_kill_stack_case(dice)),
         _ => None,
     };
@@ -38071,6 +38103,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let europe_start = match asking {
         Asking::StartingEurope => Some(random_europe_start_case(dice)),
+        _ => None,
+    };
+    let treasure = match asking {
+        Asking::BringingTreasure => Some(random_treasure_case(dice)),
         _ => None,
     };
     let peace = match asking {
@@ -38232,7 +38268,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Capturing => &CAPTURE_ANSWERS,
-        Asking::Killing | Asking::KillingStack | Asking::Raiding => &KILL_ANSWERS,
+        Asking::Killing | Asking::KillingStack | Asking::Raiding | Asking::BringingTreasure => {
+            &KILL_ANSWERS
+        }
         Asking::TradingAbroad => &FOREIGN_ANSWERS,
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
@@ -38325,6 +38363,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         sound,
         music,
         europe_start,
+        treasure,
         peace,
         offboard_kinds,
         purge,
@@ -40117,6 +40156,91 @@ fn europe_init_matches_the_original() {
         Asking::StartingEurope,
         2000,
         0x5cfe,
+    );
+}
+
+/// The powers' founding fathers, gold, net take and war chest, as a treasure train is
+/// brought home. Each power's home port is named by the text that names its country.
+#[derive(Clone)]
+struct TreasureCase {
+    fathers: [[u8; 4]; 4],
+    gold: [i32; 4],
+    net_take: [i32; 4],
+    royal_gold: [i32; 4],
+}
+
+/// Fathers: none, Cortes alone, every father but Cortes, and all.
+const TREASURE_FATHERS: [[u8; 4]; 4] = [
+    [0, 0, 0, 0],
+    [0, 0x04, 0, 0],
+    [0xff, 0xfb, 0xff, 0xff],
+    [0xff; 4],
+];
+/// Sums: nought, small, below nought and near the ends, where the sums wrap.
+const TREASURE_SUMS: [i32; 6] = [0, 7, 1000, -500, i32::MAX - 100, i32::MIN];
+
+impl TreasureCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.fathers.concat();
+        for sums in [self.gold, self.net_take, self.royal_gold] {
+            for sum in sums {
+                bytes.extend(sum.to_le_bytes());
+            }
+        }
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.data_words.home_ports = std::array::from_fn(|power| (power as i16 + 1) % 2);
+        for (power, record) in game.nations.iter_mut().take(4).enumerate() {
+            record.0[nation::FATHER_BITS_OFFSET..][..4].copy_from_slice(&self.fathers[power]);
+            for (offset, sums) in [
+                (nation::GOLD_OFFSET, self.gold),
+                (nation::NET_TAKE_OFFSET, self.net_take),
+                (nation::ROYAL_GOLD_OFFSET, self.royal_gold),
+            ] {
+                record.0[offset..][..4].copy_from_slice(&sums[power].to_le_bytes());
+            }
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in game.nations.iter().take(4) {
+            for offset in [
+                nation::GOLD_OFFSET,
+                nation::NET_TAKE_OFFSET,
+                nation::ROYAL_GOLD_OFFSET,
+            ] {
+                bytes.extend(&record.0[offset..][..4]);
+            }
+        }
+        bytes
+    }
+}
+
+fn random_treasure_case(dice: &mut Dice) -> TreasureCase {
+    TreasureCase {
+        fathers: std::array::from_fn(|_| dice.pick(&TREASURE_FATHERS)),
+        gold: std::array::from_fn(|_| dice.pick(&TREASURE_SUMS)),
+        net_take: std::array::from_fn(|_| dice.pick(&TREASURE_SUMS)),
+        royal_gold: std::array::from_fn(|_| dice.pick(&TREASURE_SUMS)),
+    }
+}
+
+#[test]
+fn free_galleon2_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "free_galleon2",
+        |game, system, controls, report, text, _, fonts| {
+            let [train, ..] = KILL_FIGHT.with(|fight| fight.get());
+            free_galleon2(game, system, controls, report, train, text.chosen, fonts);
+            KILL_GIVEN.with(|kill| kill.set(0));
+            0
+        },
+        Asking::BringingTreasure,
+        6000,
+        0x5cff,
     );
 }
 
