@@ -15131,6 +15131,10 @@ extern Font *g_popup_font_small;
     "GAMEOPTIONS\0@CHECKBOX\nPlay with\n\nNatives\nForeigners\nSlides\nEnd\nSaves\nCombat\nWater\nLessons\n\0" \
     "DEBUGOPTIONS\0@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0" \
     "MEMORY\0Memory to spare\n\0" \
+    "KINGRAISE\0Up %NUMBER0 to %NUMBER1%%\n\0" \
+    "KINGLOWER\0Down %NUMBER0\nnow %NUMBER1%%\n\0" \
+    "KINGNOTHING\0The tax stands\n\0" \
+    "KINGWELCOME0\0At %STRING0, hail %STRING1\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16595,6 +16599,85 @@ static int intervention_declared(void *name, int chosen, void *typed, int flags)
 }
 
 static void run_intervention_cases(void) { run_popup_ask_cases(intervention_declared); }
+
+/* king_adjust_tax
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * The case goes on with raise_taxes's own case and then the crown's:
+ * case:   the turn counter (16-bit), the level of difficulty and the current power's tax
+ *         (one byte each), the tax laid over the tax case's.
+ * answer: before popup_ask's answer, what raise_taxes writes. */
+extern void king_adjust_tax(void);
+
+struct king_tax_case {
+    i16 turn_counter;
+    unsigned char difficulty;
+    signed char tax;
+} __attribute__((packed));
+
+static int tax_adjusted(void *name, int chosen, void *typed, int flags)
+{
+    struct tax_case tax;
+    struct king_tax_case king;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&tax, sizeof tax) || !read_exactly(&king, sizeof king))
+        exit(1);
+    set_up_the_tax_case(&tax);
+    g_game.turn_counter = king.turn_counter;
+    g_game.difficulty = king.difficulty;
+    g_cur_nation_rec->tax = king.tax;
+    king_adjust_tax();
+    write_the_tax_case();
+    return 0;
+}
+
+static void run_king_adjust_tax_cases(void) { run_popup_ask_cases(tax_adjusted); }
+
+/* king_welcome
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * case:   the level of difficulty (one byte) and the current power (16-bit). The text pool
+ *         holds SEARCH_POOL's texts; level L is named by text L % 3, the third beyond those
+ *         the pool counts. Each power's leader is WELCOMED_LEADERS's.
+ * answer: popup_ask's. */
+extern void king_welcome(void);
+
+static const char *const welcomed_leaders[4] = {
+    "Stuyvesant", "", "Ab", "Twenty-three letters ok",
+};
+
+struct welcome_case {
+    unsigned char difficulty;
+    i16 nation;
+} __attribute__((packed));
+
+static int king_welcomed(void *name, int chosen, void *typed, int flags)
+{
+    struct welcome_case welcome;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&welcome, sizeof welcome))
+        exit(1);
+    serve_the_search_pool();
+    for (index = 0; index < 5; index++)
+        g_difficulty_words[index] = (i16)(index % 3);
+    for (index = 0; index < 4; index++) {
+        __builtin_memset(&g_nation_text[index], 0, sizeof g_nation_text[index]);
+        __builtin_strcpy(g_nation_text[index].leader, welcomed_leaders[index]);
+    }
+    g_game.difficulty = welcome.difficulty;
+    g_cur_nation = welcome.nation;
+    king_welcome();
+    return 0;
+}
+
+static void run_king_welcome_cases(void) { run_popup_ask_cases(king_welcomed); }
 
 /* royal_edicts
  * Run as popup_ask's runner runs its routines, the power given as the case's letters, the
@@ -18688,6 +18771,8 @@ const struct oracle_runner window_system_runners[] = {
     { "set_field", run_set_field_cases },
     { "pick_up_colonist", run_pick_up_colonist_cases },
     { "raise_taxes", run_raise_taxes_cases },
+    { "king_adjust_tax", run_king_adjust_tax_cases },
+    { "king_welcome", run_king_welcome_cases },
     { "intervention", run_intervention_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },

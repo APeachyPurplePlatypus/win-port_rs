@@ -70,6 +70,8 @@ use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::crossings::transit_class;
 use colonization_rules::crown_purchases::royal_edicts;
+use colonization_rules::crown_taxes::king_adjust_tax;
+use colonization_rules::crown_welcome::king_welcome;
 use colonization_rules::current::{set_colony, set_village};
 use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop as popup_backdrop;
@@ -96,7 +98,8 @@ use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::files::DiskFile;
 use colonization_rules::game::{
-    Game, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT, WOODCUTS_SEEN_OFFSET,
+    Game, DIFFICULTY_LEVEL_COUNT, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT,
+    WOODCUTS_SEEN_OFFSET,
 };
 use colonization_rules::game_options::{game_menu_debug, game_menu_options};
 use colonization_rules::game_setup_dialogs::{
@@ -945,7 +948,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 128] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 132] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1124,6 +1127,10 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 128] = [
         b"@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0",
     ),
     (b"MEMORY", b"Memory to spare\n\0"),
+    (b"KINGRAISE", b"Up %NUMBER0 to %NUMBER1%%\n\0"),
+    (b"KINGLOWER", b"Down %NUMBER0\nnow %NUMBER1%%\n\0"),
+    (b"KINGNOTHING", b"The tax stands\n\0"),
+    (b"KINGWELCOME0", b"At %STRING0, hail %STRING1\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29145,6 +29152,8 @@ struct AskCase {
     market: Option<MarketCase>,
     tax: Option<TaxCase>,
     intervention: Option<InterventionCase>,
+    king_tax: Option<KingTaxCase>,
+    welcome: Option<WelcomeCase>,
     edict: Option<EdictCase>,
     routes: Option<RoutesListed>,
     defence: Option<DefenceCase>,
@@ -30669,6 +30678,95 @@ fn random_intervention_case(dice: &mut Dice) -> InterventionCase {
     }
 }
 
+/// The crown's own move on the tax: the turn, the level of difficulty and the tax, laid over
+/// the tax's case.
+#[derive(Clone)]
+struct KingTaxCase {
+    turn_counter: i16,
+    difficulty: u8,
+    tax: i8,
+}
+
+impl KingTaxCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.turn_counter.to_le_bytes().to_vec();
+        bytes.extend([self.difficulty, self.tax as u8]);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_turn_counter(self.turn_counter);
+        game.header.set_difficulty(self.difficulty);
+        game.nations[game.current.nation as usize].0[nation::TAX_OFFSET] = self.tax as u8;
+    }
+}
+
+/// Turns each side of where the crown's limit grows, the last turns a game counts, and
+/// turns below nought.
+const KING_TURNS_GIVEN: [i16; 12] = [
+    0, 1, 399, 400, 799, 800, 1599, 4000, 32767, -1, -400, -32768,
+];
+/// Taxes each side of the limit and of the limit with its margin at the first turns, and
+/// the byte's own ends.
+const KING_TAXES_GIVEN: [i8; 20] = [
+    -128, -1, 0, 1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 17, 18, 20, 40, 75, 127,
+];
+/// Turns at which the limit with its margin passes 127 while the limit does not, at the
+/// lowest levels and at the fourth and fifth, and the tax that equals the limit there.
+const TURNS_THE_MARGIN_WRAPS: [i16; 2] = [12000, 20800];
+const TAX_AT_THE_WRAPPING_LIMIT: i8 = 124;
+
+/// Left out: levels of difficulty above 7, at which the crown's limit outgrows 16 bits in
+/// a long game and the oracle's 32-bit arithmetic would part from the original's.
+fn random_king_tax_case(dice: &mut Dice) -> KingTaxCase {
+    let (turn_counter, tax) = if dice.roll(4) == 0 {
+        (
+            dice.pick(&TURNS_THE_MARGIN_WRAPS),
+            TAX_AT_THE_WRAPPING_LIMIT,
+        )
+    } else {
+        (dice.pick(&KING_TURNS_GIVEN), dice.pick(&KING_TAXES_GIVEN))
+    };
+    KingTaxCase {
+        turn_counter,
+        difficulty: dice.roll(8) as u8,
+        tax,
+    }
+}
+
+/// The king's welcome: the level of difficulty and the power welcomed.
+#[derive(Clone)]
+struct WelcomeCase {
+    difficulty: u8,
+    nation: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: each power's leader, the longest the record
+/// holds among them. Level L is named by stored text L % 3, the third of which is beyond
+/// the texts the pool counts.
+const WELCOMED_LEADERS: [&[u8]; 4] = [b"Stuyvesant", b"", b"Ab", b"Twenty-three letters ok"];
+const WELCOME_DIFFICULTY_WORDS: i16 = 3;
+
+impl WelcomeCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.difficulty];
+        bytes.extend(self.nation.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.difficulty_words =
+            std::array::from_fn(|level| level as i16 % WELCOME_DIFFICULTY_WORDS);
+        for (record, leader) in game.nation_texts.iter_mut().zip(WELCOMED_LEADERS) {
+            record.0.fill(0);
+            record.0[nation::LEADER_NAME_OFFSET..][..leader.len()].copy_from_slice(leader);
+        }
+        game.header.set_difficulty(self.difficulty);
+        game.current.nation = self.nation;
+    }
+}
+
 /// The crown's war chest and force: the game's flags, difficulty, year and mother country,
 /// the expeditionary force, and for each power its control, war chest, the count the
 /// crown's purchases add to and its free colonists.
@@ -31960,6 +32058,12 @@ impl AskCase {
         if let Some(intervention) = &self.intervention {
             bytes.extend(intervention.oracle_input());
         }
+        if let Some(king_tax) = &self.king_tax {
+            bytes.extend(king_tax.oracle_input());
+        }
+        if let Some(welcome) = &self.welcome {
+            bytes.extend(welcome.oracle_input());
+        }
         if let Some(edict) = &self.edict {
             bytes.extend(edict.oracle_input());
         }
@@ -32064,6 +32168,12 @@ impl AskCase {
         }
         if let Some(intervention) = &self.intervention {
             intervention.set_up(&mut game);
+        }
+        if let Some(king_tax) = &self.king_tax {
+            king_tax.set_up(&mut game);
+        }
+        if let Some(welcome) = &self.welcome {
+            welcome.set_up(&mut game);
         }
         if let Some(edict) = &self.edict {
             edict.set_up(&mut game);
@@ -32375,6 +32485,10 @@ enum Asking {
     Crossing,
     /// A routine shows a text of its own, which runs a popup once.
     ShowingOwnText,
+    /// The crown moves the tax, as the tax's case and the turn, level and tax given lay out.
+    AdjustingTax,
+    /// The king welcomes a power, at a level of difficulty.
+    Welcoming,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32509,7 +32623,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
-        Asking::Intervening | Asking::ChoosingCargo | Asking::ShowingOwnText => 0,
+        Asking::Intervening
+        | Asking::AdjustingTax
+        | Asking::Welcoming
+        | Asking::ChoosingCargo
+        | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
@@ -32560,6 +32678,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Learning
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
+                | Asking::AdjustingTax
+                | Asking::Welcoming
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -32666,11 +32786,24 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let tax = match asking {
-        Asking::ChangingTaxes | Asking::Intervening => Some(random_tax_case(dice)),
+        Asking::ChangingTaxes | Asking::Intervening | Asking::AdjustingTax => {
+            Some(random_tax_case(dice))
+        }
         _ => None,
     };
     let intervention = match asking {
         Asking::Intervening => Some(random_intervention_case(dice)),
+        _ => None,
+    };
+    let king_tax = match asking {
+        Asking::AdjustingTax => Some(random_king_tax_case(dice)),
+        _ => None,
+    };
+    let welcome = match asking {
+        Asking::Welcoming => Some(WelcomeCase {
+            difficulty: dice.roll(DIFFICULTY_LEVEL_COUNT as u32) as u8,
+            nation: dice.roll(WELCOMED_LEADERS.len() as u32) as i16,
+        }),
         _ => None,
     };
     let edict = match asking {
@@ -32763,6 +32896,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         market,
         tax,
         intervention,
+        king_tax,
+        welcome,
         edict,
         routes,
         defence,
@@ -33837,6 +33972,36 @@ fn raise_taxes_matches_the_original() {
         Asking::ChangingTaxes,
         4000,
         0x5cb0,
+    );
+}
+
+#[test]
+fn king_adjust_tax_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "king_adjust_tax",
+        |game, system, controls, report, _, _, fonts| {
+            king_adjust_tax(game, system, controls, report, fonts);
+            0
+        },
+        Asking::AdjustingTax,
+        4000,
+        0x5cb1,
+    );
+}
+
+/// Left out: levels of difficulty past the table of their names, which the original reads
+/// beyond.
+#[test]
+fn king_welcome_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "king_welcome",
+        |game, system, controls, report, _, _, fonts| {
+            king_welcome(game, system, controls, report, fonts);
+            0
+        },
+        Asking::Welcoming,
+        400,
+        0x5cb2,
     );
 }
 
