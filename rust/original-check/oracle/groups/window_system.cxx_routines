@@ -244,6 +244,8 @@ dest_get
 game_colony_options
 game_menu_options
 game_menu_debug
+game_menu_sound
+game_menu_music
 ask_port
 tribe_trade
 EuropeWin_DrawUnits
