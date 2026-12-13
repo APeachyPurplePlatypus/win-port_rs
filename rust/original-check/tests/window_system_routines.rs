@@ -35,6 +35,7 @@ use colonization_rules::child_window_making::{
 };
 use colonization_rules::choice_presses::*;
 use colonization_rules::colonist::NAME_OFFSET as SPECIALTY_NAME_OFFSET;
+use colonization_rules::colonist::SCHOOL_OFFSET as SPECIALTY_SCHOOL_OFFSET;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
 use colonization_rules::colony;
 use colonization_rules::colony::{
@@ -143,10 +144,12 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::intervention::intervention;
+use colonization_rules::job_objections::job_change_legal;
 use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
 use colonization_rules::landfall::land_ho;
+use colonization_rules::landing_square::find_beach;
 use colonization_rules::leader::LeaderTraits;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
@@ -295,7 +298,7 @@ use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::regions::REGION_COUNT;
 use colonization_rules::report_closing::*;
-use colonization_rules::route::{self, set_dest};
+use colonization_rules::route::{self, set_dest, set_route};
 use colonization_rules::route_deleting::route_delete;
 use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
@@ -331,6 +334,7 @@ use colonization_rules::stack_order::{
 use colonization_rules::stack_placing::{
     make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
 };
+use colonization_rules::stop_orders::route_order;
 use colonization_rules::stop_picking::dest_get;
 use colonization_rules::stop_setting::route_name;
 use colonization_rules::super_window::{
@@ -983,7 +987,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 163] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 165] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1200,6 +1204,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 163] = [
     (b"SIGNTREATY", b"The %STRING0 and the %STRING1 make peace\n\0"),
     (b"CANCELPEACE", b"The %STRING0 end their peace with the %STRING1\n\0"),
     (b"DECLAREWAR", b"The %STRING0 declare war on the %STRING1\n\0"),
+    (b"CARGOUNLOAD", b"Unload at %STRING0\n\0"),
+    (b"CARGOLOAD", b"Load at %STRING0\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29237,9 +29243,11 @@ struct AskCase {
     promotion: Option<PromotionCase>,
     fortification: Option<FortifyCase>,
     siege: Option<SiegeCase>,
+    job_legal: Option<JobLegalCase>,
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
     stop_naming: Option<StopNaming>,
+    cargo_order: Option<CargoOrderCase>,
     overboard: Option<OverboardCase>,
     capture: Option<CaptureCase>,
     kill: Option<KillCase>,
@@ -29259,6 +29267,7 @@ struct AskCase {
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     sight: Option<SightCase>,
+    beach: Option<BeachCase>,
     strength: Option<StrengthCase>,
     stops: Option<StopsCase>,
     turns_at_sea: Option<[u8; SEARCHED_RECORDS]>,
@@ -30259,6 +30268,105 @@ impl SightCase {
             bytes.extend(&record.0[colony::BUILDINGS_SEEN_OFFSET..][..SEEN_BYTES]);
         }
         bytes
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the terrains whose defence is given.
+const BEACH_TERRAINS: usize = 29;
+
+/// The beach's case of `find_beach`: the village's case on varied land and water, with the
+/// site plane, the powers' treaties with each other, each terrain's defence, what is counted
+/// on each body of land, and the arguments.
+#[derive(Clone)]
+struct BeachCase {
+    village: VillageCase,
+    sites: [u8; VILLAGE_MAP_BYTES],
+    treaties: [[u8; 4]; 4],
+    terrain_defences: [u8; BEACH_TERRAINS],
+    region_sizes: [i16; REGION_COUNT],
+    region_settlements: [u8; REGION_COUNT],
+    region_colonies: [[u8; REGION_COUNT]; 4],
+    arguments: [i16; 5],
+}
+
+thread_local! {
+    static BEACH_ARGUMENTS: Cell<[i16; 5]> = const { Cell::new([0; 5]) };
+}
+
+/// Treaties: none, at peace, the other terms, and every bit.
+const BEACH_TREATIES: [u8; 5] = [0, 0x40, 0x20, 0x60, 0xff];
+/// Bodies of land: empty, about a place for every twelve squares, and large.
+const BEACH_REGION_SIZES: [i16; 5] = [0, 11, 12, 36, 200];
+
+impl BeachCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        bytes.extend(self.sites);
+        bytes.extend(self.treaties.as_flattened());
+        bytes.extend(self.terrain_defences);
+        bytes.extend(numbers_bytes(&self.region_sizes));
+        bytes.extend(self.region_settlements);
+        bytes.extend(self.region_colonies.as_flattened());
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.village.set_up(game);
+        game.map.sites = self.sites.to_vec();
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        for (record, treaties) in game.nations.iter_mut().zip(self.treaties) {
+            record.0[nation::TREATIES_OFFSET..][..4].copy_from_slice(&treaties);
+        }
+        for (record, defence) in game.terrain_facts.iter_mut().zip(self.terrain_defences) {
+            record.0[TERRAIN_DEFENCE_OFFSET] = defence;
+        }
+        game.regions.sizes = self.region_sizes;
+        game.regions.settlement_counts = self.region_settlements;
+        game.regions.colony_counts = self.region_colonies;
+        BEACH_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+}
+
+/// A village's case on varied land, hills, mountains and water, its unit kinds artillery
+/// half the time, looked at from a square on, beside or one past the map, often a unit's.
+fn random_beach_case(dice: &mut Dice) -> BeachCase {
+    let mut village = random_village_case(dice);
+    for terrain in &mut village.planes[0] {
+        *terrain = dice.pick(&PREASSIGN_TERRAIN);
+    }
+    for unit in &mut village.units {
+        if dice.roll(2) == 0 {
+            unit.kind = UnitKind::ARTILLERY.0;
+        }
+    }
+    let (x, y) = if dice.roll(2) == 0 {
+        let unit = village.units[dice.roll(VILLAGE_UNITS as u32) as usize];
+        (i16::from(unit.x), i16::from(unit.y))
+    } else {
+        let width = village.map_size.width as u32;
+        let height = village.map_size.height as u32;
+        (
+            dice.roll(width + 2) as i16 - 1,
+            dice.roll(height + 2) as i16 - 1,
+        )
+    };
+    BeachCase {
+        village,
+        sites: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&BEACH_TREATIES))),
+        terrain_defences: std::array::from_fn(|_| dice.roll(4) as u8),
+        region_sizes: std::array::from_fn(|_| dice.pick(&BEACH_REGION_SIZES)),
+        region_settlements: std::array::from_fn(|_| dice.roll(3) as u8),
+        region_colonies: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(3) as u8)),
+        arguments: [
+            dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+            x,
+            y,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+        ],
     }
 }
 
@@ -33278,6 +33386,109 @@ impl StopNaming {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the goods whose icons a strip of orders lays
+/// out, the first of their icons, and the bytes of a name slot.
+const ORDERED_GOODS: usize = 16;
+const FIRST_GOODS_ICON: usize = 23;
+const ORDER_NAME_SLOT_BYTES: usize = 80;
+/// The byte of a stop's entry counting its orders, the unloading ones in its low half.
+const STOP_ORDER_COUNTS_BYTE: usize = 2;
+
+/// The order's case of `route_order`: the route and stop made current, every route's
+/// record, the width of each goods' icon, which strip is clicked and the column clicked.
+#[derive(Clone)]
+struct CargoOrderCase {
+    route: i16,
+    stop: i16,
+    routes: [[u8; route::ROUTE_RECORD_BYTES]; route::ROUTE_TABLE_CAPACITY],
+    icon_widths: [i16; ORDERED_GOODS],
+    is_loading: i16,
+    x: i16,
+}
+
+thread_local! {
+    static CARGO_ORDER_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
+/// Orders on each strip: none to the six a strip holds. Left out: counts past six, which
+/// the route editor does not make, and whose orders lie past the stop's entry.
+const ORDERS_ON_A_STRIP: u8 = 7;
+/// Icon widths: below nought, nought, odd and even ones, and the widest goods icon's.
+const ORDER_ICON_WIDTHS: [i16; 8] = [-3, 0, 1, 7, 8, 16, 23, 31];
+/// Colonies of stops: listed ones, one past the list and Europe. Left out: the extra item,
+/// which `route_name` never leaves on a stop, and whose name the original would read from
+/// past the colony table.
+const ORDER_STOP_COLONIES: [i16; 5] = [0, 1, 2, 7, 0x3e7];
+/// Popup answers: those `choose_cargo` turns into goods below nought, cancelled at nought
+/// less one, the first and last goods and goods past them.
+const CARGO_ORDER_ANSWERS: [i16; 7] = [0, 1, 2, 9, 17, -1, 0x65];
+/// Columns clicked: from left of the unloading strip to past the end of a full loading one.
+const FIRST_COLUMN_CLICKED: i16 = 190;
+const COLUMNS_CLICKED: u32 = 520;
+
+impl CargoOrderCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.route, self.stop]);
+        bytes.extend(self.routes.concat());
+        bytes.extend(numbers_bytes(&self.icon_widths));
+        bytes.extend(numbers_bytes(&[self.is_loading, self.x]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, bytes) in game.routes.iter_mut().zip(&self.routes) {
+            record.0 = *bytes;
+        }
+        set_dest(game, self.route);
+        set_route(game, self.stop);
+        for (icon, width) in game.icon_sprites[FIRST_GOODS_ICON..]
+            .iter_mut()
+            .zip(self.icon_widths)
+        {
+            *icon = Sprite::default();
+            icon.area.right = width;
+        }
+        game.message_arguments.names[..ORDER_NAME_SLOT_BYTES].fill(0);
+        CARGO_ORDER_ARGUMENTS.with(|arguments| arguments.set([self.is_loading, self.x]));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.routes {
+            bytes.extend(record.0);
+        }
+        bytes.extend(&game.message_arguments.names[..ORDER_NAME_SLOT_BYTES]);
+        bytes
+    }
+}
+
+/// A stop of a route of stops as the route editor makes them, each strip holding up to six
+/// orders, clicked on either strip anywhere along it.
+fn random_cargo_order(dice: &mut Dice) -> CargoOrderCase {
+    let routes = std::array::from_fn(|_| {
+        let mut record: [u8; route::ROUTE_RECORD_BYTES] =
+            std::array::from_fn(|_| dice.roll(0x100) as u8);
+        record[route::STOP_COUNT_OFFSET as usize] = dice.pick(&NAMING_STOP_COUNTS);
+        for stop in 0..ROUTE_STOPS {
+            let entry = &mut record[route::STOPS_OFFSET + stop * route::STOP_BYTES..];
+            let colony = dice.pick(&ORDER_STOP_COLONIES);
+            entry[..2].copy_from_slice(&colony.to_le_bytes());
+            let unloading = dice.roll(u32::from(ORDERS_ON_A_STRIP)) as u8;
+            let loading = dice.roll(u32::from(ORDERS_ON_A_STRIP)) as u8;
+            entry[STOP_ORDER_COUNTS_BYTE] = unloading | loading << 4;
+        }
+        record
+    });
+    CargoOrderCase {
+        route: dice.roll(NAMING_ROUTES) as i16,
+        stop: dice.pick(&NAMING_STOPS),
+        routes,
+        icon_widths: std::array::from_fn(|_| dice.pick(&ORDER_ICON_WIDTHS)),
+        is_loading: dice.roll(2) as i16,
+        x: FIRST_COLUMN_CLICKED + dice.roll(COLUMNS_CLICKED) as i16,
+    }
+}
+
 /// Two powers negotiating on the fortification's small map: the two powers, the game's
 /// flags, the count of turns, the player's power and the strongest; each power's colonists
 /// in colonies and colonists, military power, leader's bytes, flags and treaties with the
@@ -34491,6 +34702,125 @@ impl SiegeCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: a colony's bytes of buildings and the
+/// specialities whose school is given.
+const JOB_BUILDING_BYTES: usize = 6;
+const JOB_SPECIALTIES: usize = 28;
+
+/// The job's case of `job_change_legal`: the siege's case, with the current colony's people
+/// and buildings, the first unit on its square, each unit kind's job, each speciality's
+/// school, and the person given the job.
+#[derive(Clone)]
+struct JobLegalCase {
+    siege: SiegeCase,
+    population: i8,
+    jobs: [u8; JOB_PEOPLE],
+    specialties: [u8; JOB_PEOPLE],
+    buildings: [u8; JOB_BUILDING_BYTES],
+    first_unit: i16,
+    unit_kind_jobs: [i8; SIEGE_UNIT_KINDS],
+    schools: [i16; JOB_SPECIALTIES],
+    arguments: [i16; 2],
+}
+
+thread_local! {
+    static JOB_LEGAL_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
+/// Populations: one, the three a stockade keeps, four, and a colony full or nearly.
+const JOB_LEGAL_POPULATIONS: [i8; 6] = [1, 2, 3, 4, 31, 32];
+/// Jobs held: farmers and fishermen, the last unlimited job and one above it, a teacher,
+/// the plain colonist's, a soldier's and the last counted, so that some are held three
+/// times.
+const JOBS_HELD: [u8; 9] = [0, 8, 9, 10, 13, 18, 18, 21, 24];
+/// Jobs given: those held, the jobs just inside the limits and a dragoon's. Left out: jobs
+/// past the 25 the original counts, which it would count past its list.
+const JOBS_GIVEN: [i16; 11] = [0, 8, 9, 10, 13, 18, 19, 20, 21, 23, 24];
+/// Specialities: a few kinds, the indentured servant and the plain colonist from the docks
+/// looked up as one.
+const JOB_SPECIALTIES_HELD: [u8; 6] = [0, 4, 13, 18, 25, 28];
+/// Building bytes: none, every bit, the stockade and docks, the schoolhouse alone, the
+/// college alone and the two together.
+const JOB_BUILDING_BYTES_GIVEN: [u8; 6] = [0x00, 0xff, 0x41, 0x10, 0x20, 0x30];
+/// Schools: anywhere, the college's, the university's and none.
+const SCHOOLS_GIVEN: [i16; 5] = [0, 1, 2, 3, 4];
+/// Unit kinds' jobs: a job, and none for a unit that is not a colonist.
+const UNIT_KIND_JOBS: [i8; 3] = [0, 19, -1];
+
+impl JobLegalCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.siege.oracle_input();
+        bytes.push(self.population as u8);
+        bytes.extend(self.jobs);
+        bytes.extend(self.specialties);
+        bytes.extend(self.buildings);
+        bytes.extend(self.first_unit.to_le_bytes());
+        bytes.extend(self.unit_kind_jobs.map(|job| job as u8));
+        bytes.extend(numbers_bytes(&self.schools));
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.siege.set_up(game);
+        let colony = game.colonies[0].as_mut();
+        colony[colony::POPULATION_OFFSET] = self.population as u8;
+        colony[JOBS_OFFSET..][..JOB_PEOPLE].copy_from_slice(&self.jobs);
+        colony[SPECIALTIES_OFFSET..][..JOB_PEOPLE].copy_from_slice(&self.specialties);
+        colony[BUILDING_BITS_OFFSET..][..JOB_BUILDING_BYTES].copy_from_slice(&self.buildings);
+        game.colony_square_first_unit = self.first_unit;
+        for (record, job) in game.unit_type_jobs.iter_mut().zip(self.unit_kind_jobs) {
+            record.0[0] = job as u8;
+        }
+        for (record, school) in game.specialties.iter_mut().zip(self.schools) {
+            record.0[SPECIALTY_SCHOOL_OFFSET..][..2].copy_from_slice(&school.to_le_bytes());
+        }
+        JOB_LEGAL_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+}
+
+/// A colony of the siege's case with people inside it and colonists on its square, one of
+/// whom is given a job. A person past those on the square is left out: the original would
+/// read the record before the unit table for it, and so is a unit's speciality outside the
+/// table, which the original reads before or past it for a teacher.
+fn random_job_legal_case(dice: &mut Dice) -> JobLegalCase {
+    let mut siege = random_siege_case(dice);
+    for unit in &mut siege.units {
+        unit.specialty = dice.pick(&JOB_SPECIALTIES_HELD);
+    }
+    let unit_kind_jobs: [i8; SIEGE_UNIT_KINDS] =
+        std::array::from_fn(|_| dice.pick(&UNIT_KIND_JOBS));
+    let colony_square = (siege.colony_x, siege.colony_y);
+    let first_unit = (0..siege.unit_count.min(SIEGE_UNITS as i16))
+        .find(|&unit| {
+            let unit = &siege.units[unit as usize];
+            (unit.x, unit.y) == colony_square && unit.above == NO_FRAME
+        })
+        .unwrap_or(NO_FRAME);
+    let mut colonists_on_square = 0;
+    let mut unit = first_unit;
+    while unit >= 0 {
+        let given = &siege.units[unit as usize];
+        if unit_kind_jobs[usize::from(given.kind)] >= 0 {
+            colonists_on_square += 1;
+        }
+        unit = given.below;
+    }
+    let population = dice.pick(&JOB_LEGAL_POPULATIONS);
+    let people = i16::from(population) + colonists_on_square;
+    JobLegalCase {
+        siege,
+        population,
+        jobs: std::array::from_fn(|_| dice.pick(&JOBS_HELD)),
+        specialties: std::array::from_fn(|_| dice.pick(&JOB_SPECIALTIES_HELD)),
+        buildings: std::array::from_fn(|_| dice.pick(&JOB_BUILDING_BYTES_GIVEN)),
+        first_unit,
+        unit_kind_jobs,
+        schools: std::array::from_fn(|_| dice.pick(&SCHOOLS_GIVEN)),
+        arguments: [dice.roll(people as u32) as i16, dice.pick(&JOBS_GIVEN)],
+    }
+}
+
 /// A tribe meeting a wagon train, laid over the trade's case: the tribe's anger with each
 /// power, after the word the original reads as its anger with no power, the wagon train's owner byte, home and the units above and below it, the records
 /// after it, the units counted past it, the unit selected, each power's count of units and
@@ -35460,6 +35790,9 @@ impl AskCase {
         if let Some(siege) = &self.siege {
             bytes.extend(siege.oracle_input());
         }
+        if let Some(job_legal) = &self.job_legal {
+            bytes.extend(job_legal.oracle_input());
+        }
         if let Some(ports) = &self.ports {
             bytes.extend(ports.oracle_input());
         }
@@ -35468,6 +35801,9 @@ impl AskCase {
         }
         if let Some(naming) = &self.stop_naming {
             bytes.extend(naming.oracle_input());
+        }
+        if let Some(order) = &self.cargo_order {
+            bytes.extend(order.oracle_input());
         }
         if let Some(overboard) = &self.overboard {
             bytes.extend(overboard.oracle_input());
@@ -35525,6 +35861,9 @@ impl AskCase {
         }
         if let Some(sight) = &self.sight {
             bytes.extend(sight.oracle_input());
+        }
+        if let Some(beach) = &self.beach {
+            bytes.extend(beach.oracle_input());
         }
         if let Some(strength) = &self.strength {
             bytes.extend(strength.oracle_input());
@@ -35651,6 +35990,9 @@ impl AskCase {
         if let Some(siege) = &self.siege {
             siege.set_up(&mut game);
         }
+        if let Some(job_legal) = &self.job_legal {
+            job_legal.set_up(&mut game);
+        }
         if let Some(ports) = &self.ports {
             ports.set_up(&mut game);
         }
@@ -35659,6 +36001,9 @@ impl AskCase {
         }
         if let Some(naming) = &self.stop_naming {
             naming.set_up(&mut game);
+        }
+        if let Some(order) = &self.cargo_order {
+            order.set_up(&mut game);
         }
         if let Some(overboard) = &self.overboard {
             overboard.set_up(&mut game);
@@ -35716,6 +36061,9 @@ impl AskCase {
         }
         if let Some(sight) = &self.sight {
             sight.set_up(&mut game);
+        }
+        if let Some(beach) = &self.beach {
+            beach.set_up(&mut game);
         }
         if let Some(strength) = &self.strength {
             strength.set_up(&mut game);
@@ -35901,6 +36249,9 @@ impl AskCase {
         if self.stop_naming.is_some() {
             bytes.extend(StopNaming::written(&game));
         }
+        if self.cargo_order.is_some() {
+            bytes.extend(CargoOrderCase::written(&game));
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.written(&game, self.letter_limit));
         }
@@ -36045,6 +36396,9 @@ enum Asking {
     /// The power given as the flags comes to see round the colony given as the letters a
     /// box takes, which may run a popup for each square with a colony.
     Sighting,
+    /// A computer player's unit looks around its square for the best one to land on or
+    /// hold, as the beach's case gives them, which may run a popup for each square.
+    Beaching,
     /// The unit given as the letters a box takes trades with a village for the power given
     /// as the flags, which may run a popup for each offer.
     Trading,
@@ -36121,6 +36475,9 @@ enum Asking {
     Negotiating,
     /// A stop of a trade route is set, as the ports' case and the stop's lay out.
     NamingStop,
+    /// An order of a stop of the current trade route is taken away or one is added, as the
+    /// ports' case and the order's lay out, which may run a popup once.
+    OrderingCargo,
     /// A power names its land, as the landing's case lays out.
     Landing,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
@@ -36140,6 +36497,9 @@ enum Asking {
     Fortifying,
     /// The units around the current colony are counted, as the siege's case lays out.
     Besieging,
+    /// One of the current colony's people is given a job, as the job's case lays out, which
+    /// may run a popup for each square around the colony.
+    ObjectingToJob,
     /// A tribe meets a wagon train, as the trade's case and the meeting's lay out.
     MeetingWagons,
 }
@@ -36299,8 +36659,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Raiding
         | Asking::MakingOnTheDocks
         | Asking::Preassigning
+        | Asking::Beaching
+        | Asking::ObjectingToJob
         | Asking::Negotiating
         | Asking::NamingStop
+        | Asking::OrderingCargo
         | Asking::Landing
         | Asking::Purchasing
         | Asking::MakingPeace
@@ -36376,6 +36739,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Preassigning
                 | Asking::Negotiating
                 | Asking::NamingStop
+                | Asking::OrderingCargo
                 | Asking::Landing
                 | Asking::Purchasing
                 | Asking::MakingPeace
@@ -36384,6 +36748,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Promoting
                 | Asking::Fortifying
                 | Asking::Besieging
+                | Asking::ObjectingToJob
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -36544,6 +36909,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Besieging => Some(random_siege_case(dice)),
         _ => None,
     };
+    let job_legal = match asking {
+        Asking::ObjectingToJob => Some(random_job_legal_case(dice)),
+        _ => None,
+    };
     let fortification = match asking {
         Asking::Fortifying => Some(random_fortify_case(dice)),
         _ => None,
@@ -36617,6 +36986,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::NamingStop => Some(random_stop_naming(dice)),
         _ => None,
     };
+    let cargo_order = match asking {
+        Asking::OrderingCargo => Some(random_cargo_order(dice)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -36680,9 +37053,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => (None, letter_limit),
     };
     let ports = match asking {
-        Asking::PickingPort | Asking::OrderingToPort | Asking::NamingStop => {
-            Some(random_port_asking(dice))
-        }
+        Asking::PickingPort
+        | Asking::OrderingToPort
+        | Asking::NamingStop
+        | Asking::OrderingCargo => Some(random_port_asking(dice)),
         _ => None,
     };
     let threat = match asking {
@@ -36691,6 +37065,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let sight = match asking {
         Asking::Sighting => Some(random_sight_case(dice)),
+        _ => None,
+    };
+    let beach = match asking {
+        Asking::Beaching => Some(random_beach_case(dice)),
         _ => None,
     };
     let strength = match asking {
@@ -36715,6 +37093,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
+        Asking::OrderingCargo => &CARGO_ORDER_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -36774,6 +37153,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         route_deletion,
         port_order,
         stop_naming,
+        cargo_order,
         overboard,
         capture,
         kill,
@@ -36793,6 +37173,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         promotion,
         fortification,
         siege,
+        job_legal,
         defence,
         removal,
         ports,
@@ -36801,6 +37182,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         meeting,
         threat,
         sight,
+        beach,
         strength,
         stops,
         turns_at_sea,
@@ -38099,6 +38481,34 @@ fn menaced_matches_the_original() {
         Asking::Menacing,
         4000,
         0x5e20,
+    );
+}
+
+/// A unit of each power, artillery or not, counting the open land or not, looks around a
+/// square on, beside or past the map, often a unit's, over land, hills, mountains and water
+/// held by powers at peace or not.
+#[test]
+fn find_beach_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "find_beach",
+        |game, system, controls, report, _, _, fonts| {
+            let [nation, x, y, counts_open_land, is_artillery] = BEACH_ARGUMENTS.with(Cell::get);
+            find_beach(
+                game,
+                system,
+                controls,
+                report,
+                nation,
+                x,
+                y,
+                counts_open_land != 0,
+                is_artillery != 0,
+                fonts,
+            )
+        },
+        Asking::Beaching,
+        4000,
+        0x5c84,
     );
 }
 
@@ -39551,6 +39961,24 @@ fn route_name_matches_the_original() {
     );
 }
 
+/// A click on either strip of orders of a stop, anywhere along it, taking an order away or
+/// adding the goods picked, of a route of up to four stops each with up to six orders a strip.
+#[test]
+fn route_order_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "route_order",
+        |game, system, controls, report, _, _, fonts| {
+            game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+            let [is_loading, x] = CARGO_ORDER_ARGUMENTS.with(Cell::get);
+            route_order(game, system, controls, report, is_loading != 0, x, fonts);
+            0
+        },
+        Asking::OrderingCargo,
+        4000,
+        0x5c86,
+    );
+}
+
 #[test]
 fn negotiate_ai_matches_the_original() {
     assert_popups_asked_as_the_original(
@@ -39702,6 +40130,22 @@ fn orders_fortify_matches_the_original() {
         Asking::Fortifying,
         3000,
         0x5c6a,
+    );
+}
+
+/// A person inside the colony or on its square given each job, by colonies of each size
+/// with and without a stockade, docks and schools, under siege or not.
+#[test]
+fn job_change_legal_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "job_change_legal",
+        |game, system, controls, report, _, _, fonts| {
+            let [colonist, job] = JOB_LEGAL_ARGUMENTS.with(Cell::get);
+            job_change_legal(game, system, controls, report, colonist, job, fonts)
+        },
+        Asking::ObjectingToJob,
+        4000,
+        0x5c85,
     );
 }
 

@@ -639,6 +639,7 @@ get_cargo_amount
 best_defender
 menaced
 coronado_colony
+find_beach
 GenerateUnitStack
 GenerateActiveUnit
 GenerateUnit
@@ -670,6 +671,7 @@ stack_icon
 win_draw_text_default
 siege_check
 siege_check_2
+job_change_legal
 special_kill_stack
 explore_map_square
 explore_around_square
@@ -680,3 +682,5 @@ set_job
 unit_from_docks
 try_to_purchase
 route_name
+route_order
+set_route

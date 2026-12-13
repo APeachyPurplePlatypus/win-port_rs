@@ -15166,6 +15166,8 @@ extern Font *g_popup_font_small;
     "SIGNTREATY\0The %STRING0 and the %STRING1 make peace\n\0" \
     "CANCELPEACE\0The %STRING0 end their peace with the %STRING1\n\0" \
     "DECLAREWAR\0The %STRING0 declare war on the %STRING1\n\0" \
+    "CARGOUNLOAD\0Unload at %STRING0\n\0" \
+    "CARGOLOAD\0Load at %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -16253,6 +16255,57 @@ static int colony_sighted(void *name, int colony, void *typed, int nation)
 }
 
 static void run_coronado_colony_cases(void) { run_popup_ask_cases(colony_sighted); }
+
+/* find_beach
+ * Run as village_anger's runner runs it, the case's letters and flags unused. The village's
+ * case goes on with the beach's own:
+ * case:   the site plane (VILLAGE_MAP_BYTES); each power's treaty with each power and each
+ *         terrain's defence (one byte each); each body of land's size (16-bit each), its
+ *         settlements and each power's colonies on it (one byte each); the nation, the
+ *         column and row, whether open land counts and whether the unit is artillery (16-bit
+ *         each). The squares one step away are the compass's.
+ * answer: the direction found, as popup_ask's answer. */
+#define BEACH_TERRAINS 29
+#define BEACH_REGIONS 16
+
+struct beach_case {
+    unsigned char sites[VILLAGE_MAP_BYTES];
+    unsigned char treaties[4][4];
+    unsigned char terrain_defences[BEACH_TERRAINS];
+    i16 region_sizes[BEACH_REGIONS];
+    unsigned char region_settlements[BEACH_REGIONS];
+    unsigned char region_colonies[4][BEACH_REGIONS];
+    i16 arguments[5];
+} __attribute__((packed));
+
+static int beach_found(void *name, int chosen, void *typed, int kind)
+{
+    struct beach_case beach;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_village();
+    if (!read_exactly(&beach, sizeof beach))
+        exit(1);
+    __builtin_memcpy(village_planes[3], beach.sites, VILLAGE_MAP_BYTES);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    for (index = 0; index < 4; index++)
+        __builtin_memcpy(g_nations[index].rel, beach.treaties[index], 4);
+    for (index = 0; index < BEACH_TERRAINS; index++)
+        g_terrain_rows[index].defence = beach.terrain_defences[index];
+    __builtin_memcpy(g_region_size, beach.region_sizes, sizeof beach.region_sizes);
+    __builtin_memcpy(g_region_settlements, beach.region_settlements,
+                     sizeof beach.region_settlements);
+    __builtin_memcpy(g_region_colony_count, beach.region_colonies, sizeof beach.region_colonies);
+    return find_beach(beach.arguments[0], beach.arguments[1], beach.arguments[2],
+                      beach.arguments[3], beach.arguments[4]);
+}
+
+static void run_find_beach_cases(void) { run_popup_ask_cases(beach_found); }
 
 /* set_field
  * Run as village_anger's runner runs it, the place of the colony screen's map given as the
@@ -17999,6 +18052,55 @@ static int power_beside_colony(void *name, int chosen, void *typed, int kind)
 static void run_siege_check_cases(void) { run_popup_ask_cases(colony_besieged); }
 static void run_siege_check_2_cases(void) { run_popup_ask_cases(power_beside_colony); }
 
+/* job_change_legal
+ * Run as siege_check's runner runs it, the case's letters and flags unused. The siege's case
+ * goes on with the job's own:
+ * case:   the current colony's population, each of its people's jobs and specialities and its
+ *         building bits (one byte each); the first unit on its square (16-bit); each unit
+ *         kind's job (one byte each); each speciality's school (16-bit each); the person and
+ *         the job (16-bit each).
+ * answer: the objection, as popup_ask's answer. */
+#define JOB_PEOPLE 32
+#define JOB_BUILDING_BYTES 6
+#define JOB_SPECIALTIES 28
+
+struct job_legal_case {
+    signed char population;
+    unsigned char jobs[JOB_PEOPLE];
+    unsigned char specialties[JOB_PEOPLE];
+    unsigned char buildings[JOB_BUILDING_BYTES];
+    i16 first_unit;
+    signed char unit_kind_jobs[SIEGE_UNIT_KINDS];
+    i16 schools[JOB_SPECIALTIES];
+    i16 arguments[2];
+} __attribute__((packed));
+
+static int job_objected(void *name, int chosen, void *typed, int kind)
+{
+    struct job_legal_case given;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_siege();
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_colonies[0].pop = given.population;
+    __builtin_memcpy(g_colonies[0].jobs, given.jobs, JOB_PEOPLE);
+    __builtin_memcpy(g_colonies[0].spec, given.specialties, JOB_PEOPLE);
+    __builtin_memcpy(g_colonies[0].flags, given.buildings, JOB_BUILDING_BYTES);
+    g_tile_first_unit = given.first_unit;
+    for (index = 0; index < SIEGE_UNIT_KINDS; index++)
+        g_unit_type_class[index] = given.unit_kind_jobs[index];
+    for (index = 0; index < JOB_SPECIALTIES; index++)
+        g_spec_recs[index].school = given.schools[index];
+    return job_change_legal(given.arguments[0], given.arguments[1]);
+}
+
+static void run_job_change_legal_cases(void) { run_popup_ask_cases(job_objected); }
+
 /* ask_port
  * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
  * the port chosen to begin with as its flags shifted left by two, above whether the unit's
@@ -19105,6 +19207,64 @@ static int stop_named(void *name, int chosen, void *typed, int kind)
 }
 
 static void run_route_name_cases(void) { run_popup_ask_cases(stop_named); }
+
+/* route_order
+ * Run as route_name's runner runs it, the case's letters and flags unused, and the goods
+ * named as for choose_cargo. The ports' case goes on with the order's own:
+ * case:   the route made current and the stop made current (16-bit each); every route's
+ *         record; the width of each goods' icon, whether the loading strip is clicked and
+ *         the column clicked (16-bit each).
+ * answer: before popup_ask's answer, what ask_port's runner writes; every route's record;
+ *         the first name slot. */
+extern void route_order(int side, int x, int y);
+extern void set_route(int stop);
+
+#define ORDERED_GOODS 16
+#define FIRST_GOODS_ICON 23
+#define ORDER_NAME_SLOT_BYTES 80
+
+struct cargo_order_case {
+    i16 route;
+    i16 stop;
+    unsigned char routes[NAMING_ROUTE_RECORDS][sizeof g_routes[0]];
+    i16 icon_widths[ORDERED_GOODS];
+    i16 is_loading;
+    i16 x;
+} __attribute__((packed));
+
+static int cargo_ordered(void *name, int chosen, void *typed, int kind)
+{
+    struct port_asking_case ports;
+    struct cargo_order_case order;
+    int goods;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&ports, sizeof ports) || !read_exactly(&order, sizeof order))
+        exit(1);
+    set_up_the_ports(&ports);
+    for (goods = 0; goods < CARGO_GOODS; goods++)
+        g_goods_name_word[goods] = (i16)(goods % CARGO_NAME_TEXTS);
+    __builtin_memcpy(g_routes, order.routes, sizeof order.routes);
+    set_dest(order.route);
+    set_route(order.stop);
+    for (goods = 0; goods < ORDERED_GOODS; goods++) {
+        __builtin_memset(&g_icon_sprites[FIRST_GOODS_ICON + goods], 0, sizeof g_icon_sprites[0]);
+        g_icon_sprites[FIRST_GOODS_ICON + goods].area.right = order.icon_widths[goods];
+    }
+    __builtin_memset(g_name_slots[0], 0, ORDER_NAME_SLOT_BYTES);
+    route_order(order.is_loading, order.x, 0);
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    write_exactly(g_routes, sizeof order.routes);
+    write_exactly(g_name_slots[0], ORDER_NAME_SLOT_BYTES);
+    return 0;
+}
+
+static void run_route_order_cases(void) { run_popup_ask_cases(cargo_ordered); }
 
 /* land_ho
  * Run as popup_ask's runner runs it, the routine's answer nought.
@@ -21014,6 +21174,7 @@ const struct oracle_runner window_system_runners[] = {
     { "best_defender", run_best_defender_cases },
     { "menaced", run_menaced_cases },
     { "coronado_colony", run_coronado_colony_cases },
+    { "find_beach", run_find_beach_cases },
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
     { "kill_tribe", run_kill_tribe_cases },
@@ -21023,6 +21184,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_fortify", run_orders_fortify_cases },
     { "siege_check", run_siege_check_cases },
     { "siege_check_2", run_siege_check_2_cases },
+    { "job_change_legal", run_job_change_legal_cases },
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },
@@ -21040,6 +21202,7 @@ const struct oracle_runner window_system_runners[] = {
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },
     { "route_name", run_route_name_cases },
+    { "route_order", run_route_order_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
     { "indian_make_peace", run_indian_make_peace_cases },
