@@ -18,6 +18,7 @@ use colonization_rules::building::{
     GREATER_BUILDING_OFFSET, LESSER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET,
 };
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
+use colonization_rules::cargo_capture::capture_cargo;
 use colonization_rules::cargo_choosing::choose_cargo;
 use colonization_rules::cargo_dumping::orders_overboard;
 use colonization_rules::carried_goods_row::info_cargo;
@@ -29196,6 +29197,7 @@ struct AskCase {
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
     overboard: Option<OverboardCase>,
+    capture: Option<CaptureCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -29951,6 +29953,7 @@ impl VillageCase {
 thread_local! {
     static STRENGTH_FOUND: Cell<i16> = const { Cell::new(STRENGTH_NOT_ASKED) };
     static SIEGE_FOUND: Cell<[i16; 4]> = const { Cell::new([0; 4]) };
+    static CAPTURED_SLOT: Cell<i16> = const { Cell::new(0) };
 }
 
 /// Maps whose squares all fit the planes given.
@@ -31523,6 +31526,135 @@ impl OverboardCase {
     }
 }
 
+/// A beaten unit whose cargo is captured, every byte of its record, the units on the winning
+/// unit's square from the top and which of them wins, the kinds' holds and sizes, each
+/// power's control byte and worth of each kind of goods, and the search pool's text that
+/// names taking nothing.
+#[derive(Clone)]
+struct CaptureCase {
+    loser: [u8; UNIT_BYTES],
+    stack_size: i16,
+    winner: i16,
+    kinds: [u8; CAPTURE_STACK],
+    loads: [u8; CAPTURE_STACK],
+    winner_owner: u8,
+    holds: [u8; CAPTURE_KINDS],
+    sizes: [u8; CAPTURE_KINDS],
+    controls: [i8; 4],
+    goods_values: [[u8; 16]; 4],
+    nothing_word: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CAPTURE_TOP: usize = 0;
+const CAPTURE_STACK: usize = 4;
+const CAPTURE_LOSER: usize = 5;
+const CAPTURE_KINDS: usize = 24;
+const CAPTURE_SQUARE: u8 = 3;
+const CAPTURE_NOT_NOTED: i16 = 0x7a7a;
+/// Slots the beaten unit uses: none, and each count up to six, more often than none. More
+/// than six are left out: the original scores them in lists of six and would write past.
+const CAPTURE_SLOT_COUNTS: [u8; 10] = [0, 1, 2, 2, 3, 3, 4, 5, 6, 6];
+/// Kinds on the winner's square: two that go by land, a wagon, ships and one past them.
+const CAPTURE_KINDS_ON_SQUARE: [u8; 8] = [0, 1, 12, 13, 14, 16, 18, 19];
+/// The winner is a ship, now and then one that goes by land.
+const CAPTURE_WINNER_KINDS: [u8; 6] = [13, 14, 15, 16, 18, 0];
+const CAPTURE_HOLDS: [u8; 7] = [0, 1, 2, 3, 4, 6, 8];
+const CAPTURE_SIZES: [u8; 7] = [0, 1, 1, 2, 4, 0x63, 0xff];
+const CAPTURE_CONTROLS: [i8; 4] = [0, 0, 1, 2];
+/// Goods are worth less than 0x80 to each power, so that a value by an amount of a byte fits
+/// 16 bits, where the oracle's 32-bit arithmetic agrees with the original's.
+const CAPTURE_GOODS_WORTH: u32 = 0x80;
+/// The answers: dismissed, each slot and one past, the nothing item's id, its answer, one
+/// past that, and cancelled.
+const CAPTURE_ANSWERS: [i16; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 0x63, 0x64, 0x65, -1];
+
+/// A capture whose winner is unit `winner` down from the top of its square.
+fn random_capture_case(dice: &mut Dice, winner: i16) -> CaptureCase {
+    let mut loser: [u8; UNIT_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    loser[CARGO_COUNT_OFFSET] = dice.pick(&CAPTURE_SLOT_COUNTS);
+    let stack_size = winner + 1 + dice.roll(CAPTURE_STACK as u32 - winner as u32) as i16;
+    let mut kinds: [u8; CAPTURE_STACK] =
+        std::array::from_fn(|_| dice.pick(&CAPTURE_KINDS_ON_SQUARE));
+    kinds[winner as usize] = dice.pick(&CAPTURE_WINNER_KINDS);
+    CaptureCase {
+        loser,
+        stack_size,
+        winner,
+        kinds,
+        loads: std::array::from_fn(|_| dice.roll(7) as u8),
+        winner_owner: dice.roll(4) as u8 | (dice.roll(0x10) as u8) << 4,
+        holds: std::array::from_fn(|_| dice.pick(&CAPTURE_HOLDS)),
+        sizes: std::array::from_fn(|_| dice.pick(&CAPTURE_SIZES)),
+        controls: std::array::from_fn(|_| dice.pick(&CAPTURE_CONTROLS)),
+        goods_values: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.roll(CAPTURE_GOODS_WORTH) as u8)
+        }),
+        nothing_word: dice.roll(CARGO_NAME_TEXTS as u32) as i16,
+    }
+}
+
+impl CaptureCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.loser.to_vec();
+        bytes.extend(numbers_bytes(&[self.stack_size, self.winner]));
+        bytes.extend(self.kinds);
+        bytes.extend(self.loads);
+        bytes.push(self.winner_owner);
+        bytes.extend(self.holds);
+        bytes.extend(self.sizes);
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.goods_values.concat());
+        bytes.extend(self.nothing_word.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+        game.misc_words[MISC_NOTHING_WORD] = self.nothing_word;
+        for (kind, record) in game.unit_types.iter_mut().enumerate().take(CAPTURE_KINDS) {
+            record.0[HOLDS_OFFSET] = self.holds[kind];
+            record.0[SIZE_OFFSET] = self.sizes[kind];
+        }
+        for (power, record) in game.nation_texts.iter_mut().enumerate().take(4) {
+            record.set_control(NationControl(self.controls[power]));
+        }
+        game.goods_values = self.goods_values;
+        for index in 0..CAPTURE_STACK {
+            let unit = &mut game.units.records[CAPTURE_TOP + index];
+            *unit = Unit([0; UNIT_BYTES]);
+            unit.set_position(CAPTURE_SQUARE, CAPTURE_SQUARE);
+            unit.set_kind(UnitKind(self.kinds[index]));
+            unit.set_cargo_count(self.loads[index]);
+            let above = if index == 0 {
+                -1
+            } else {
+                (CAPTURE_TOP + index - 1) as i16
+            };
+            let below = if (index as i16) + 1 < self.stack_size {
+                (CAPTURE_TOP + index + 1) as i16
+            } else {
+                -1
+            };
+            unit.set_unit_above(above);
+            unit.set_unit_below(below);
+        }
+        game.units.records[CAPTURE_TOP + self.winner as usize].0[OWNER_AND_FLAGS_OFFSET] =
+            self.winner_owner;
+        game.units.records[CAPTURE_LOSER].0 = self.loser;
+        game.cargo_captured = CAPTURE_NOT_NOTED;
+    }
+
+    fn written(game: &Game, slot: i16) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[slot, game.cargo_captured]);
+        for record in &game.units.records[CAPTURE_TOP..CAPTURE_TOP + CAPTURE_STACK] {
+            bytes.extend(record.0);
+        }
+        bytes
+    }
+}
+
 /// Matches `oracle/groups/window_system.c`: the kinds of ship, each named by the search
 /// pool's text of its kind modulo this.
 const OFFBOARD_SHIP_NAMES: u8 = 3;
@@ -33068,6 +33200,9 @@ impl AskCase {
         if let Some(overboard) = &self.overboard {
             bytes.extend(overboard.oracle_input());
         }
+        if let Some(capture) = &self.capture {
+            bytes.extend(capture.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -33217,6 +33352,9 @@ impl AskCase {
         if let Some(overboard) = &self.overboard {
             overboard.set_up(&mut game);
         }
+        if let Some(capture) = &self.capture {
+            capture.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -33355,6 +33493,12 @@ impl AskCase {
         }
         if self.overboard.is_some() {
             bytes.extend(OverboardCase::written(&game));
+        }
+        if self.capture.is_some() {
+            bytes.extend(CaptureCase::written(
+                &game,
+                CAPTURED_SLOT.with(|captured| captured.get()),
+            ));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -33563,6 +33707,8 @@ enum Asking {
     OrderingToPort,
     /// The selected unit's cargo is thrown overboard, as the unit given lays out.
     Overboarding,
+    /// A beaten unit's cargo is captured, as the case lays out.
+    Capturing,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -33712,6 +33858,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::KillingOffboard => dice.pick(&OFFBOARD_NATIONS),
         Asking::PurgingSquare | Asking::Promoting | Asking::Fortifying => 0,
         Asking::Besieging => dice.pick(&SIEGE_POWERS_ASKED),
+        Asking::Capturing => dice.roll(CAPTURE_STACK as u32) as i16,
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
@@ -33784,6 +33931,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::DeletingRoute
                 | Asking::OrderingToPort
                 | Asking::Overboarding
+                | Asking::Capturing
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -33956,6 +34104,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Overboarding => Some(random_overboard_case(dice)),
         _ => None,
     };
+    let capture = match asking {
+        Asking::Capturing => Some(random_capture_case(dice, letter_limit)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -34046,6 +34198,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Overboarding => &OVERBOARD_ANSWERS,
+        Asking::Capturing => &CAPTURE_ANSWERS,
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
@@ -34105,6 +34258,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         route_deletion,
         port_order,
         overboard,
+        capture,
         offboard_kinds,
         purge,
         promotion,
@@ -36347,6 +36501,25 @@ fn orders_overboard_matches_the_original() {
         Asking::Overboarding,
         3000,
         0x5c65,
+    );
+}
+
+/// The popup's answers are scripted, so the items' ids are not seen here; the answers given
+/// cover each slot, the nothing item's id and its answer (B110).
+#[test]
+fn capture_cargo_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "capture_cargo",
+        |game, system, controls, report, text, _, fonts| {
+            let loser = CAPTURE_LOSER as i16;
+            let winner = CAPTURE_TOP as i16 + text.chosen;
+            let slot = capture_cargo(game, system, controls, report, loser, winner, fonts);
+            CAPTURED_SLOT.with(|captured| captured.set(slot));
+            0
+        },
+        Asking::Capturing,
+        4000,
+        0x5c6e,
     );
 }
 
