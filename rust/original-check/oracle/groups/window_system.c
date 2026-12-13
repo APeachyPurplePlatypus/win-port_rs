@@ -10024,6 +10024,82 @@ static void run_EuropeWin_DrawEuropeShips_cases(void)
     run_drawn_cases(draw_EuropeWin_DrawEuropeShips);
 }
 
+/* ColonyWin_DrawColonyUnits
+ * Units 0 and 1 are set up as for PieceDraw, misc words are numbered as
+ * number_the_misc_words does, and each kind of unit is named by the stored text of its
+ * number. Then come: the colony the screen shows; the column | row<<8 of its square; the
+ * units there are; which of the units that carry no cargo is picked; whether a scout is
+ * visiting; how many more units stand below units 0 and 1, each a copy of one of them and
+ * with all of them stacked one below the other (none leaves the two as PieceDraw stacks
+ * them); the item the colony builds and the stored text that names it; the stored text of
+ * the line written while no scout visits (16-bit each); and the holds of each kind of unit.
+ * answer's numbers: the colony the game was last asked for, and the record that is current. */
+struct colony_units_case {
+    i16 colony;
+    i16 square;
+    i16 unit_count;
+    i16 picked;
+    i16 scout_visit;
+    i16 fleet;
+    i16 item;
+    i16 item_name;
+    i16 square_label;
+    unsigned char kind_holds[UNIT_KINDS];
+} __attribute__((packed));
+
+#define COLONY_MISC_SQUARE_LABEL 1
+
+extern void ColonyWin_DrawColonyUnits(void *window);
+
+static void name_the_item(int item, i16 name)
+{
+    if (item >= 0 && item < BUILDING_KINDS)
+        g_buildings[item].name = name;
+    else if (item >= BUILDING_KINDS && item < BUILDING_KINDS + BUILDABLE_UNIT_KINDS)
+        g_unit_types[item - BUILDING_KINDS + FIRST_BUILDABLE_UNIT_KIND].name = name;
+    else
+        g_misc_words[MISC_NOTHING] = name;
+}
+
+static void draw_ColonyWin_DrawColonyUnits(void)
+{
+    struct colony_units_case units;
+    int number_place = colony_number_place();
+    int kind;
+
+    read_exactly(&units, sizeof units);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_piece_case();
+    *(i16 *)(drawn_window + number_place) = units.colony;
+    g_map_size.w = 0;
+    g_map_size.h = 0;
+    number_the_misc_words();
+    for (kind = 0; kind < UNIT_KINDS; kind++) {
+        g_unit_types[kind].name = (i16)kind;
+        g_unit_types[kind].holds = units.kind_holds[kind];
+    }
+    if (units.fleet != 0)
+        stack_a_column_of_copies(2 + units.fleet);
+    g_game.colony_count = units.colony + 1;
+    __builtin_memset(&g_colonies[units.colony], 0, sizeof g_colonies[0]);
+    g_colonies[units.colony].x = (unsigned char)low_byte(units.square);
+    g_colonies[units.colony].y = (unsigned char)high_byte(units.square);
+    g_colonies[units.colony].item = (signed char)units.item;
+    name_the_item((signed char)units.item, units.item_name);
+    g_cmisc_word[COLONY_MISC_SQUARE_LABEL] = units.square_label;
+    g_game.unit_count = units.unit_count;
+    g_tile_sel = units.picked;
+    g_scout_visit = units.scout_visit;
+    ColonyWin_DrawColonyUnits((void *)drawn_window);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawColonyUnits_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DrawColonyUnits);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -20274,6 +20350,57 @@ static void draw_ColonyWin_DrawColonyMap(void)
 }
 static void run_ColonyWin_DrawColonyMap_cases(void) { run_drawn_cases(draw_ColonyWin_DrawColonyMap); }
 
+/* EuropeWin_DrawInbound and EuropeWin_DrawOutBound
+ * The units are set up as for PieceDraw, unit 0 and unit 1, misc words are numbered as
+ * number_the_misc_words does, and each power's country is as for the crown's demands. Then
+ * come: the power whose Europe the screen shows; the units there are; the column | row<<8
+ * of unit 0 and of unit 1; whether the panel is shown at once; and how many more units
+ * stand below units 0 and 1, each a copy of one of them and with all of them stacked one
+ * below the other (none leaves the two as PieceDraw stacks them) (16-bit each). */
+struct voyage_case {
+    i16 nation;
+    i16 unit_count;
+    i16 first_place;
+    i16 second_place;
+    i16 shown_at_once;
+    i16 fleet;
+} __attribute__((packed));
+
+extern void EuropeWin_DrawInbound(void *window, int refresh);
+extern void EuropeWin_DrawOutBound(void *window, int refresh);
+
+static void draw_a_voyage_panel(void (*draw_panel)(void *window, int refresh))
+{
+    struct voyage_case voyage;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    int index;
+
+    read_exactly(&voyage, sizeof voyage);
+    EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_piece_case();
+    number_the_misc_words();
+    for (index = 0; index < 4; index++) {
+        __builtin_memset(g_nation_text[index].country, 0, sizeof g_nation_text[index].country);
+        __builtin_strcpy(g_nation_text[index].country, demanding_countries[index]);
+    }
+    g_units[0].x = (unsigned char)low_byte(voyage.first_place);
+    g_units[0].y = (unsigned char)high_byte(voyage.first_place);
+    g_units[1].x = (unsigned char)low_byte(voyage.second_place);
+    g_units[1].y = (unsigned char)high_byte(voyage.second_place);
+    if (voyage.fleet != 0)
+        stack_a_column_of_copies(2 + voyage.fleet);
+    *shown_nation = voyage.nation;
+    g_game.unit_count = voyage.unit_count;
+    draw_panel((void *)drawn_window, voyage.shown_at_once);
+}
+static void draw_EuropeWin_DrawInbound(void) { draw_a_voyage_panel(EuropeWin_DrawInbound); }
+static void run_EuropeWin_DrawInbound_cases(void) { run_drawn_cases(draw_EuropeWin_DrawInbound); }
+static void draw_EuropeWin_DrawOutBound(void) { draw_a_voyage_panel(EuropeWin_DrawOutBound); }
+static void run_EuropeWin_DrawOutBound_cases(void) { run_drawn_cases(draw_EuropeWin_DrawOutBound); }
+
 /* unit_from_docks
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
  * answer standing for the unit made; the kind, power and square it asks for are its own.
@@ -22822,6 +22949,9 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
+    { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
+    { "EuropeWin_DrawInbound", run_EuropeWin_DrawInbound_cases },
+    { "EuropeWin_DrawOutBound", run_EuropeWin_DrawOutBound_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
