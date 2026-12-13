@@ -669,3 +669,7 @@ win_draw_text_default
 siege_check
 siege_check_2
 special_kill_stack
+explore_map_square
+explore_around_square
+explore_area
+explore_square

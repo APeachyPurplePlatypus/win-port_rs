@@ -95,6 +95,9 @@ use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
     EventTable, Handler, EVENT_COUNT,
 };
+use colonization_rules::exploration::{
+    explore_area, explore_around_square, explore_map_square, explore_square,
+};
 use colonization_rules::fancy_text::{
     draw_text_resource, draw_wrapped_text, parse_fancy_text_and_show,
 };
@@ -156,7 +159,7 @@ use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
-use colonization_rules::map_planes::{MapPlanes, OCEAN, SEA_LANE};
+use colonization_rules::map_planes::{MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -400,6 +403,7 @@ use colonization_rules::window_ref::{
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
+use colonization_rules::woodcut::woodcut_get;
 use colonization_rules::woodcut_showing::{woodcut, woodcut_show};
 use colonization_rules::work_buffer::{show_work_buffer_dialog, WORK_BUFFER_DISMISS_HANDLER};
 use original_check::controls::{
@@ -29207,6 +29211,7 @@ struct AskCase {
     capture: Option<CaptureCase>,
     kill: Option<KillCase>,
     foreign: Option<ForeignCase>,
+    exploration: Option<ExploreCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -31909,6 +31914,188 @@ impl ForeignCase {
     }
 }
 
+/// A power exploring a small map: the terrain, feature, continent and site planes, the
+/// scenery seed, every byte of the units and the colonies, each power's control byte and
+/// founding fathers, each building's greater building, and the arguments: a square, a
+/// nation, the flag or the radius, whether by ship, and a unit.
+#[derive(Clone)]
+struct ExploreCase {
+    planes: [[u8; EXPLORE_MAP_BYTES]; 4],
+    scenery_seed: i16,
+    units: [[u8; UNIT_BYTES]; EXPLORE_UNITS],
+    colony_count: i16,
+    colonies: [[u8; COLONY_BYTES]; EXPLORE_COLONIES],
+    controls: [i8; 4],
+    fathers: [[u8; EXPLORE_FATHER_BYTES]; 4],
+    greater_buildings: [i8; EXPLORE_BUILDINGS],
+    arguments: [i16; 6],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const EXPLORE_MAP_SIDE: i16 = 8;
+const EXPLORE_MAP_BYTES: usize = 64;
+const EXPLORE_UNITS: usize = 8;
+const EXPLORE_COLONIES: usize = 4;
+const EXPLORE_FATHER_BYTES: usize = 4;
+const EXPLORE_BUILDINGS: usize = 42;
+/// How far up the list a building's greater building may be. Each greater building stands
+/// later in the list than the building, as in the game's own, so that every line of
+/// buildings ends.
+const EXPLORE_GREATER_BUILDING_STEPS: u32 = 3;
+/// Owners of units: each power, tribes, and the nibble's last.
+const EXPLORE_OWNERS: [u8; 7] = [0, 1, 2, 3, 4, 9, 15];
+const EXPLORE_COLONY_COUNTS: [i16; 4] = [0, 1, 2, 4];
+const EXPLORE_SETTLEMENT_FEATURE: u8 = 0x02;
+/// The map shows units or a settlement where there are none on one square in this many,
+/// so that their being missing is reported now and then.
+const EXPLORE_STRAY_FEATURE_ODDS: u32 = 24;
+/// Owners of squares: each nation, and nobody. Owners 12 to 14 are left out: the report of
+/// a unit missing from its square would name them from past the tribes' words.
+const EXPLORE_SQUARE_OWNERS: [u8; 13] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15];
+/// Squares asked for: anywhere on the map, its border included. Squares off it are left out:
+/// explore_map_square, given one only by a caller that leaves them out, would mark a byte
+/// past the map's planes.
+const EXPLORE_COLUMNS: [i16; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+/// Nations exploring: each power, and two past them, which explore nothing around a square.
+const EXPLORE_NATIONS: [i16; 6] = [0, 1, 2, 3, 4, 5];
+const EXPLORE_RADII: [i16; 4] = [0, 1, 2, 3];
+
+thread_local! {
+    static EXPLORE_ARGUMENTS: Cell<[i16; 6]> = const { Cell::new([0; 6]) };
+}
+
+fn random_explore_case(dice: &mut Dice) -> ExploreCase {
+    let mut planes: [[u8; EXPLORE_MAP_BYTES]; 4] =
+        std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8));
+    planes[0] = std::array::from_fn(|_| dice.pick(&KILL_TERRAINS));
+    planes[2] =
+        std::array::from_fn(|_| dice.pick(&EXPLORE_SQUARE_OWNERS) << 4 | dice.roll(0x10) as u8);
+    let mut units: [Unit; EXPLORE_UNITS] =
+        std::array::from_fn(|_| Unit(std::array::from_fn(|_| dice.roll(0x100) as u8)));
+    for unit in &mut units {
+        unit.set_position(dice.roll(8) as u8, dice.roll(8) as u8);
+        unit.0[OWNER_AND_FLAGS_OFFSET] = dice.pick(&EXPLORE_OWNERS) | (dice.roll(0x10) as u8) << 4;
+        unit.set_kind(UnitKind(dice.roll(23) as u8));
+    }
+    for index in 0..EXPLORE_UNITS {
+        let square = (units[index].x(), units[index].y());
+        let on_square = |other: &Unit| (other.x(), other.y()) == square;
+        let above = (0..index).rev().find(|other| on_square(&units[*other]));
+        let below = (index + 1..EXPLORE_UNITS).find(|other| on_square(&units[*other]));
+        units[index].set_unit_above(above.map_or(-1, |other| other as i16));
+        units[index].set_unit_below(below.map_or(-1, |other| other as i16));
+    }
+    let colonies: [[u8; COLONY_BYTES]; EXPLORE_COLONIES] = std::array::from_fn(|_| {
+        let mut record: [u8; COLONY_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+        record[colony::X_OFFSET] = dice.roll(8) as u8;
+        record[colony::Y_OFFSET] = dice.roll(8) as u8;
+        record
+    });
+    let colony_count = dice.pick(&EXPLORE_COLONY_COUNTS);
+    let square_index = |x: u8, y: u8| usize::from(y) * EXPLORE_MAP_SIDE as usize + usize::from(x);
+    for feature in &mut planes[1] {
+        *feature &= !(UNIT_FEATURE | EXPLORE_SETTLEMENT_FEATURE);
+        if dice.roll(EXPLORE_STRAY_FEATURE_ODDS) == 0 {
+            *feature |= dice.pick(&[UNIT_FEATURE, EXPLORE_SETTLEMENT_FEATURE]);
+        }
+    }
+    for unit in &units {
+        planes[1][square_index(unit.x(), unit.y())] |= UNIT_FEATURE;
+    }
+    for record in &colonies[..colony_count as usize] {
+        let square = square_index(record[colony::X_OFFSET], record[colony::Y_OFFSET]);
+        planes[1][square] |= EXPLORE_SETTLEMENT_FEATURE;
+    }
+    let some_seed = dice.roll(0x10000) as u16 as i16;
+    let scenery_seed = dice.pick(&[0, some_seed]);
+    ExploreCase {
+        planes,
+        scenery_seed,
+        units: units.map(|unit| unit.0),
+        colony_count,
+        colonies,
+        controls: std::array::from_fn(|_| dice.pick(&PROMOTION_CONTROLS)),
+        fathers: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+        greater_buildings: std::array::from_fn(|building| {
+            let greater = building + 1 + dice.roll(EXPLORE_GREATER_BUILDING_STEPS) as usize;
+            if greater < EXPLORE_BUILDINGS && dice.roll(2) == 0 {
+                greater as i8
+            } else {
+                -1
+            }
+        }),
+        arguments: [
+            dice.pick(&EXPLORE_COLUMNS),
+            dice.pick(&EXPLORE_COLUMNS),
+            dice.pick(&EXPLORE_NATIONS),
+            dice.pick(&EXPLORE_RADII),
+            dice.roll(2) as i16,
+            dice.roll(EXPLORE_UNITS as u32) as i16,
+        ],
+    }
+}
+
+impl ExploreCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.planes.concat();
+        bytes.extend(self.scenery_seed.to_le_bytes());
+        bytes.extend(self.units.concat());
+        bytes.extend(self.colony_count.to_le_bytes());
+        bytes.extend(self.colonies.concat());
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.fathers.concat());
+        bytes.extend(self.greater_buildings.map(|building| building as u8));
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = MapSize {
+            width: EXPLORE_MAP_SIDE,
+            height: EXPLORE_MAP_SIDE,
+        };
+        let [terrain, features, continents, sites] = self.planes.map(|plane| plane.to_vec());
+        game.map = MapPlanes {
+            terrain,
+            features,
+            continents,
+            sites,
+        };
+        game.scenery_seed = self.scenery_seed;
+        serve_the_search_pool(game);
+        game.header.set_unit_count(EXPLORE_UNITS as i16);
+        for (record, bytes) in game.units.records.iter_mut().zip(&self.units) {
+            record.0 = *bytes;
+        }
+        game.header.set_colony_count(self.colony_count);
+        for (record, bytes) in game.colonies.iter_mut().zip(&self.colonies) {
+            record.0 = *bytes;
+        }
+        for power in 0..4 {
+            game.nation_texts[power].set_control(NationControl(self.controls[power]));
+            game.nations[power].0[nation::FATHER_BITS_OFFSET..][..EXPLORE_FATHER_BYTES]
+                .copy_from_slice(&self.fathers[power]);
+        }
+        for (record, greater) in game.buildings.iter_mut().zip(self.greater_buildings) {
+            record.0[GREATER_BUILDING_OFFSET] = greater as u8;
+        }
+        game.is_pacific_woodcut_called = true;
+        EXPLORE_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.map.continents.clone();
+        bytes.extend(&game.map.sites);
+        for record in &game.units.records[..EXPLORE_UNITS] {
+            bytes.extend(record.0);
+        }
+        for record in &game.colonies[..EXPLORE_COLONIES] {
+            bytes.extend(record.0);
+        }
+        bytes
+    }
+}
+
 fn random_kill_units(
     dice: &mut Dice,
     kinds: &[[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]],
@@ -33826,6 +34013,9 @@ impl AskCase {
         if let Some(foreign) = &self.foreign {
             bytes.extend(foreign.oracle_input());
         }
+        if let Some(exploration) = &self.exploration {
+            bytes.extend(exploration.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -33984,6 +34174,9 @@ impl AskCase {
         if let Some(foreign) = &self.foreign {
             foreign.set_up(&mut game);
         }
+        if let Some(exploration) = &self.exploration {
+            exploration.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -34137,6 +34330,9 @@ impl AskCase {
         }
         if self.foreign.is_some() {
             bytes.extend(ForeignCase::written(&game));
+        }
+        if self.exploration.is_some() {
+            bytes.extend(ExploreCase::written(&game));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -34353,6 +34549,8 @@ enum Asking {
     KillingStack,
     /// A unit trades its cargo at another power's colony, as the case lays out.
     TradingAbroad,
+    /// A power explores the map, as the case lays out.
+    Exploring,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -34518,6 +34716,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Killing
         | Asking::KillingStack
         | Asking::TradingAbroad
+        | Asking::Exploring
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -34582,6 +34781,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Killing
                 | Asking::KillingStack
                 | Asking::TradingAbroad
+                | Asking::Exploring
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -34767,6 +34967,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::TradingAbroad => Some(random_foreign_case(dice)),
         _ => None,
     };
+    let exploration = match asking {
+        Asking::Exploring => Some(random_explore_case(dice)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -34922,6 +35126,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         capture,
         kill,
         foreign,
+        exploration,
         offboard_kinds,
         purge,
         promotion,
@@ -37358,6 +37563,149 @@ fn special_kill_stack_matches_the_original() {
         4000,
         0x5c73,
     );
+}
+
+#[test]
+fn explore_map_square_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "explore_map_square",
+        |game, system, controls, report, _, _, fonts| {
+            let [x, y, nation, flag, ..] = EXPLORE_ARGUMENTS.with(Cell::get);
+            explore_map_square(
+                game,
+                system,
+                controls,
+                report,
+                x,
+                y,
+                nation,
+                flag != 0,
+                fonts,
+            );
+            0
+        },
+        Asking::Exploring,
+        4000,
+        0x5c74,
+    );
+}
+
+#[test]
+fn explore_around_square_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "explore_around_square",
+        |game, system, controls, report, _, _, fonts| {
+            let [x, y, nation, radius, is_by_ship, _] = EXPLORE_ARGUMENTS.with(Cell::get);
+            explore_around_square(
+                game,
+                system,
+                &mut ClockReporting { ticks: 0 },
+                controls,
+                report,
+                x,
+                y,
+                nation,
+                radius,
+                is_by_ship != 0,
+                fonts,
+            );
+            0
+        },
+        Asking::Exploring,
+        4000,
+        0x5c75,
+    );
+}
+
+#[test]
+fn explore_area_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "explore_area",
+        |game, system, controls, report, _, _, fonts| {
+            let [_, _, _, radius, _, unit] = EXPLORE_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            explore_area(
+                game, system, &mut clock, controls, report, unit, radius, fonts,
+            );
+            0
+        },
+        Asking::Exploring,
+        4000,
+        0x5c76,
+    );
+}
+
+#[test]
+fn explore_square_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "explore_square",
+        |game, system, controls, report, _, _, fonts| {
+            let [.., unit] = EXPLORE_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            explore_square(game, system, &mut clock, controls, report, unit, fonts);
+            0
+        },
+        Asking::Exploring,
+        4000,
+        0x5c77,
+    );
+}
+
+/// The oracle's cases begin with the Pacific's woodcut already called for, since its runner
+/// cannot show a woodcut. Here, on a map with one square marked as the Pacific's, beside a
+/// person's square, that square calls for it if it is ocean; a land square so marked, a computer's power and a woodcut
+/// already called for do not.
+#[test]
+fn exploring_beside_the_pacific_calls_for_its_woodcut_once() {
+    const NATION: i16 = 0;
+    const SQUARE: (i16, i16) = (3, 3);
+    const NEIGHBOUR: usize = 3 * EXPLORE_MAP_SIDE as usize + 4;
+    const OCEAN: u8 = 0x19;
+    const LAND: u8 = 3;
+    const PACIFIC_FEATURE: u8 = 0x20;
+    const DISCOVERY_OF_THE_PACIFIC_OCEAN: i16 = 6;
+
+    let case = random_ask_case(&mut Dice(0x5c78), Asking::Exploring);
+    for (terrain, control, was_called, is_shown) in [
+        (OCEAN, NationControl::HUMAN, false, true),
+        (LAND, NationControl::HUMAN, false, false),
+        (OCEAN, NationControl::COMPUTER, false, false),
+        (OCEAN, NationControl::HUMAN, true, false),
+    ] {
+        let mut game = case.game();
+        let mut system = case.system();
+        for feature in &mut game.map.features {
+            *feature &= !PACIFIC_FEATURE;
+        }
+        game.map.terrain[NEIGHBOUR] = terrain;
+        game.map.features[NEIGHBOUR] |= PACIFIC_FEATURE;
+        game.nation_texts[NATION as usize].set_control(control);
+        game.is_pacific_woodcut_called = was_called;
+        explore_around_square(
+            &mut game,
+            &mut system,
+            &mut ClockReporting { ticks: 0 },
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            SQUARE.0,
+            SQUARE.1,
+            NATION,
+            1,
+            false,
+            case.fonts,
+        );
+        let case_named = format!("terrain {terrain}, {control:?}, called before {was_called}");
+        assert_eq!(
+            game.is_pacific_woodcut_called,
+            was_called || is_shown,
+            "{case_named}"
+        );
+        assert_eq!(
+            woodcut_get(&game, DISCOVERY_OF_THE_PACIFIC_OCEAN) != 0,
+            is_shown,
+            "{case_named}"
+        );
+    }
 }
 
 #[test]

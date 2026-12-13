@@ -555,6 +555,8 @@ pub struct Game {
     pub is_map_left_press_handled: bool,
     /// Whether the left button was last pressed on the selected unit's square.
     pub is_press_on_selected_unit: bool,
+    /// Whether exploring has called for the woodcut of the Pacific's discovery.
+    pub is_pacific_woodcut_called: bool,
     /// Whether the selected unit blinks on the map, so that it is drawn only on the blink's
     /// frame.
     pub is_unit_blinking: bool,
@@ -925,6 +927,7 @@ impl Game {
             is_map_right_click_handled: false,
             is_map_left_press_handled: false,
             is_press_on_selected_unit: false,
+            is_pacific_woodcut_called: false,
             is_unit_blinking: false,
             is_second_blink_half: false,
             map_pointer_state: 0,
