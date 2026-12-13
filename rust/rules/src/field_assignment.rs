@@ -2,7 +2,9 @@
 //! ring and the outdoor job to do there.
 
 use crate::arithmetic::{max_int_1018_b34f, max_ptr_1018_b55a, min_int_1018_b329};
-use crate::colony::{Colony, STOCK_OFFSET, WORKPLACES_OFFSET};
+use crate::colony::{
+    Colony, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET, WORKPLACES_OFFSET, WORKPLACE_COUNT,
+};
 use crate::colony_facts::{building_level, get_warehouse, job_is_useful};
 use crate::colony_fields::reached_field_count;
 use crate::colony_people::{get_job, job_count};
@@ -58,6 +60,11 @@ const UNCLAIMED_BELOW: i8 = 0;
 const FIGURES_ONLY: i16 = -2;
 const ANSWER_GIVEN_WORK: i16 = 0;
 const ANSWER_NO_WORK: i16 = 1;
+
+/// A `want` that takes whichever job pays best.
+const ANY_JOB: i16 = -1;
+/// The people a colony's record holds: one job byte each.
+const PEOPLE_IN_A_COLONY: usize = SPECIALTIES_OFFSET - JOBS_OFFSET;
 
 const PEOPLE_FOR_A_CARPENTER: i8 = 3;
 const DEFENDED_ABOVE: u8 = 1;
@@ -481,4 +488,62 @@ fn stock(game: &Game, goods: i16) -> i16 {
 
 fn current_colony(game: &Game) -> Colony {
     game.colonies[game.current.colony_record]
+}
+
+/// The original's `preassign_colonists_to_fields`: each of the current colony's people who
+/// works no field and holds an outdoor job is put to work on the colony's land, as
+/// [`preassign_colonist_to_field`] picks; one it finds no work for becomes a carpenter.
+pub fn preassign_colonists_to_fields(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    let is_on_a_field = people_on_fields(&current_colony(game));
+    let population = i16::from(current_colony(game).population());
+    for colonist in 0..population {
+        if is_on_a_field[colonist as usize] || get_job(game, colonist) >= OUTDOOR_JOB_COUNT {
+            continue;
+        }
+        let answer = preassign_colonist_to_field(
+            game, host, clock, controls, report, colonist, ANY_JOB, fonts,
+        );
+        if answer != ANSWER_GIVEN_WORK {
+            set_job(
+                game, host, clock, controls, report, colonist, CARPENTER, fonts,
+            );
+        }
+    }
+}
+
+/// Which of the colony's people work one of its fields. The original marks them in a list
+/// of one place per person the record holds, so a colony with more people, or a field
+/// worked by a person past them, would mark or read past it.
+fn people_on_fields(colony: &Colony) -> [bool; PEOPLE_IN_A_COLONY] {
+    let population = colony.population();
+    assert!(
+        population as usize <= PEOPLE_IN_A_COLONY || population < 0,
+        "preassign_colonists_to_fields counts {population} people, more than a colony holds"
+    );
+    let mut is_on_a_field = [false; PEOPLE_IN_A_COLONY];
+    for &worker in &colony.0[WORKPLACES_OFFSET..][..WORKPLACE_COUNT] {
+        let worker = worker as i8;
+        if worker < 0 {
+            continue;
+        }
+        assert!(
+            (worker as usize) < PEOPLE_IN_A_COLONY,
+            "preassign_colonists_to_fields finds person {worker} on a field, past the last"
+        );
+        is_on_a_field[worker as usize] = true;
+    }
+    is_on_a_field
 }

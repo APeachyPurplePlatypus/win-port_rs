@@ -16550,22 +16550,19 @@ static void write_preassign_tally(const int *tally)
         write_i16(tally[goods]);
 }
 
-static int colonist_preassigned(void *name, int chosen, void *typed, int kind)
+static void read_the_preassignment(struct preassign_case *given)
 {
     struct field_case field;
-    struct preassign_case given;
-    int answer;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
     read_the_field(&field);
     set_up_the_field(&field);
-    if (!read_exactly(&given, sizeof given))
+    if (!read_exactly(given, sizeof *given))
         exit(1);
-    set_up_the_preassignment(&given);
-    answer = preassign_colonist_to_field(given.arguments[0], given.arguments[1]);
+    set_up_the_preassignment(given);
+}
+
+static void write_the_preassignment(void)
+{
     write_the_field();
     write_exactly(g_cur_colony_rec, sizeof *g_cur_colony_rec);
     write_preassign_tally(g_prod);
@@ -16582,12 +16579,49 @@ static int colonist_preassigned(void *name, int chosen, void *typed, int kind)
     write_i16(g_best_job_score);
     write_i16(g_trial_placement);
     write_i16(g_abandon_flag);
+}
+
+static int colonist_preassigned(void *name, int chosen, void *typed, int kind)
+{
+    struct preassign_case given;
+    int answer;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    read_the_preassignment(&given);
+    answer = preassign_colonist_to_field(given.arguments[0], given.arguments[1]);
+    write_the_preassignment();
     return answer;
 }
 
 static void run_preassign_colonist_to_field_cases(void)
 {
     run_popup_ask_cases(colonist_preassigned);
+}
+
+/* preassign_colonists_to_fields
+ * Run as preassign_colonist_to_field's runner runs it, on the same case, whose colonist and
+ * job wanted go unused.
+ * answer: before popup_ask's answer, what preassign_colonist_to_field's runner writes. */
+static int colonists_preassigned(void *name, int chosen, void *typed, int kind)
+{
+    struct preassign_case given;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    read_the_preassignment(&given);
+    preassign_colonists_to_fields();
+    write_the_preassignment();
+    return 0;
+}
+
+static void run_preassign_colonists_to_fields_cases(void)
+{
+    run_popup_ask_cases(colonists_preassigned);
 }
 
 /* europe_adjust_prices
@@ -20963,6 +20997,7 @@ const struct oracle_runner window_system_runners[] = {
     { "pick_up_colonist", run_pick_up_colonist_cases },
     { "pick_up_invalid_colonists", run_pick_up_invalid_colonists_cases },
     { "preassign_colonist_to_field", run_preassign_colonist_to_field_cases },
+    { "preassign_colonists_to_fields", run_preassign_colonists_to_fields_cases },
     { "raise_taxes", run_raise_taxes_cases },
     { "king_adjust_tax", run_king_adjust_tax_cases },
     { "king_welcome", run_king_welcome_cases },

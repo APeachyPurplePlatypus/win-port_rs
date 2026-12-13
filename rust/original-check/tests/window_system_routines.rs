@@ -106,7 +106,9 @@ use colonization_rules::fancy_text::{
 };
 use colonization_rules::far_pointer::FarPointer;
 use colonization_rules::fathers::{self, FATHER_COUNT};
-use colonization_rules::field_assignment::preassign_colonist_to_field;
+use colonization_rules::field_assignment::{
+    preassign_colonist_to_field, preassign_colonists_to_fields,
+};
 use colonization_rules::files::DiskFile;
 use colonization_rules::foreign_trade::foreign_cargo;
 use colonization_rules::fortify_orders::orders_fortify;
@@ -39423,6 +39425,23 @@ fn preassign_colonist_to_field_matches_the_original() {
         Asking::Preassigning,
         4000,
         0x5c82,
+    );
+}
+
+/// Every person of a colony on a village's map who works no field put to work on its land,
+/// in the same cases as `preassign_colonist_to_field`.
+#[test]
+fn preassign_colonists_to_fields_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "preassign_colonists_to_fields",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            preassign_colonists_to_fields(game, system, &mut clock, controls, report, fonts);
+            0
+        },
+        Asking::Preassigning,
+        4000,
+        0x5c83,
     );
 }
 

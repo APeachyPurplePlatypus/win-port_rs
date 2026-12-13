@@ -662,6 +662,7 @@ kill_tribe
 test_routine
 pick_up_invalid_colonists
 preassign_colonist_to_field
+preassign_colonists_to_fields
 mission_burned
 route_delete
 orders_port
