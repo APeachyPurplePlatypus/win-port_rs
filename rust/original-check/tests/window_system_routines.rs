@@ -294,7 +294,9 @@ use colonization_rules::stack_counts::{
     reset_europe_units,
 };
 use colonization_rules::stack_defence::best_defender;
-use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_stack_by_class};
+use colonization_rules::stack_order::{
+    master_unit_in_stack, move_to_top, relocate_stacked_units, sort_stack_by_class,
+};
 use colonization_rules::stack_placing::{
     make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
 };
@@ -33602,6 +33604,15 @@ fn stacks_moved_match_the_original() {
         Asking::SortingStack,
         400,
         0x5c42,
+    );
+    assert_popups_asked_as_the_original(
+        "master_unit_in_stack",
+        |game, system, controls, report, text, _, fonts| {
+            master_unit_in_stack(game, system, controls, report, text.chosen, fonts)
+        },
+        Asking::SortingStack,
+        400,
+        0x5c43,
     );
 }
 

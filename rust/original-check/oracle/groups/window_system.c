@@ -17647,7 +17647,7 @@ static int colony_refreshed(void *name, int number, void *typed, int kind)
 static void run_compute_colony_dynamic_cases(void) { run_popup_ask_cases(colony_refreshed); }
 
 /* put_down_unit, relocate_unit, make_fake_unit, make_fake_unit_2, relocate_stacked_units,
- * move_to_top and sort_stack_by_class
+ * move_to_top, sort_stack_by_class and master_unit_in_stack
  * Run as the stack's runners run, the unit put down given as the case's letters and the
  * square it is put down on as its flags: the current colony's square for 0, the current
  * power's in Europe otherwise. The owner byte is the unit's, where there is one. make_fake_unit is given the
@@ -17757,6 +17757,7 @@ PUT_DOWN_RUNNER(make_fake_unit_2, 1, make_fake_unit_2(number, x, y, put.owner))
 PUT_DOWN_RUNNER(relocate_stacked_units, 0, (relocate_stacked_units(number, x, y), 0))
 PUT_DOWN_RUNNER(move_to_top, 0, (move_to_top(number), 0))
 PUT_DOWN_RUNNER(sort_stack_by_class, 0, (sort_stack_by_class(number), 0))
+PUT_DOWN_RUNNER(master_unit_in_stack, 0, master_unit_in_stack(number))
 
 /* The objects that hold something the system made: fonts, pointers and menus.
  * case:   the object's first OBJECT_BYTES bytes; the kind and the height of a font asked
@@ -18687,6 +18688,7 @@ const struct oracle_runner window_system_runners[] = {
     { "relocate_stacked_units", run_relocate_stacked_units_cases },
     { "move_to_top", run_move_to_top_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
+    { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "popup_setup_plain_1008_ce18", run_popup_setup_plain_1008_ce18_cases },
     { "popup_setup_plain_1048_e387", run_popup_setup_plain_1048_e387_cases },
     { "text_dialog_plain_1008_db4e", run_text_dialog_plain_1008_db4e_cases },
