@@ -445,6 +445,7 @@ use colonization_rules::window_system::*;
 use colonization_rules::woodcut::woodcut_get;
 use colonization_rules::woodcut_showing::{woodcut, woodcut_show};
 use colonization_rules::work_buffer::{show_work_buffer_dialog, WORK_BUFFER_DISMISS_HANDLER};
+use colonization_rules::work_squares::colony_win_draw_colony_map;
 use original_check::controls::{
     button_bytes, control_bytes, filled_button, filled_control, filled_image_button,
     filled_scroll_bar, image_button_bytes, scroll_bar_bytes,
@@ -42483,6 +42484,209 @@ fn compute_colony_parameters_matches_the_original() {
         4000,
         0x5d03,
     );
+}
+
+/// The colony screen's map drawn by `ColonyWin_DrawColonyMap`, as in its runner: units 0 and 1
+/// set up as for `PieceDraw`, then a colony and its surroundings as for
+/// `preassign_colonist_to_field`; whether counts are written over stacks, the colonist chosen,
+/// whether a scout is visiting and whether the map is shown at once; the food of the colony's
+/// own square, its goods and their amount; the marks of the map's squares; and the condition
+/// of each of the village's units.
+struct ColonyMapCase {
+    drawn: DrawnCase,
+    field: FieldCase,
+    preassign: PreassignCase,
+    choices: [i16; 4],
+    center: [u8; 3],
+    grid_marks: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+    conditions: [u8; VILLAGE_UNITS],
+}
+
+impl DrawnCaseWithMore for ColonyMapCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.field.oracle_input();
+        bytes.extend(self.preassign.oracle_input());
+        bytes.extend(numbers_bytes(&self.choices));
+        bytes.extend(self.center);
+        bytes.extend(
+            self.grid_marks
+                .as_flattened()
+                .iter()
+                .map(|&mark| mark as u8),
+        );
+        bytes.extend(self.conditions);
+        bytes
+    }
+}
+
+/// Matches `TERRAIN_SURFACE` in the oracle's runner.
+const TERRAIN_SURFACE: u32 = 0x7e77_0000;
+/// Marks of the map's squares: none, each the map draws by, some together, and every bit.
+const MAP_MARKS_GIVEN: [i8; 9] = [0, 0, 0, 0x40, -0x80, 0x08, -0x38, -1, 1];
+const SHOWN_ICON_COUNTS: [i16; 4] = [0, 1, 2, 0xff];
+const CENTER_FOOD_GIVEN: [u8; 4] = [0, 2, 5, 12];
+const CENTER_GOODS_GIVEN: [i8; 5] = [-1, 0, 3, 11, 15];
+const CENTER_AMOUNTS_GIVEN: [i8; 4] = [0, 1, 4, 9];
+/// Units' conditions: sound, and damaged.
+const CONDITIONS_GIVEN: [u8; 4] = [0, 0, 0x80, 0xff];
+
+/// Maps of colonies with their fields worked and not, by experts and others, on land and
+/// water of every kind the colonist cases have, claimed and not; squares outlined, with armed
+/// units and others standing on them, and the colony's own square with no goods besides food,
+/// none of either and some of both; counts written over stacks and not; each colonist chosen,
+/// and nobody; a scout visiting and not; units sound and damaged; shown at once or not. As in
+/// a game, the map holds a
+/// square marked for an armed unit by a unit only where one is recorded.
+///
+/// Left out: an armed unit sought on a square the map holds by a unit with none recorded
+/// there, where the original stops to say so in a message box; and maps drawn in more calls
+/// than are compared.
+fn colony_map_cases() -> Vec<ColonyMapCase> {
+    let mut dice = Dice(0xc0a1);
+    piece_cases()
+        .into_iter()
+        .step_by(2)
+        .map(|drawn| {
+            let mut field = random_field_case(&mut dice);
+            let preassign = random_preassign_case(&mut dice, &mut field);
+            let population = i16::from(preassign.colony[colony::POPULATION_OFFSET] as i8);
+            let grid_marks =
+                std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&MAP_MARKS_GIVEN)));
+            let colony_square = (
+                preassign.colony[colony::X_OFFSET],
+                preassign.colony[colony::Y_OFFSET],
+            );
+            for square in
+                squares_held_by_no_unit_recorded(&field.village, colony_square, &grid_marks)
+            {
+                field.village.planes[1][square] &= !UNIT_FEATURE;
+            }
+            ColonyMapCase {
+                drawn,
+                field,
+                preassign,
+                choices: [
+                    dice.pick(&SHOWN_ICON_COUNTS),
+                    dice.roll(population as u32 + 1) as i16 - 1,
+                    dice.pick(&[0, 0, 1]),
+                    dice.pick(&[0, 1]),
+                ],
+                center: [
+                    dice.pick(&CENTER_FOOD_GIVEN),
+                    dice.pick(&CENTER_GOODS_GIVEN) as u8,
+                    dice.pick(&CENTER_AMOUNTS_GIVEN) as u8,
+                ],
+                grid_marks,
+                conditions: std::array::from_fn(|_| dice.pick(&CONDITIONS_GIVEN)),
+            }
+        })
+        .filter(is_drawn_in_calls_compared)
+        .collect()
+}
+
+/// The squares of the village's planes, among those of the colony's map marked for an armed
+/// unit, that the map holds by a unit with none recorded there.
+fn squares_held_by_no_unit_recorded(
+    village: &VillageCase,
+    (colony_x, colony_y): (u8, u8),
+    grid_marks: &[[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+) -> Vec<usize> {
+    const ARMED_UNIT_MARK: u8 = 0x80;
+    const DRAWN_SQUARES: [usize; 3] = [1, 2, 3];
+
+    let units_recorded = village.unit_count.clamp(0, VILLAGE_UNITS as i16) as usize;
+    let has_a_unit = |x: i16, y: i16| {
+        village.units[..units_recorded]
+            .iter()
+            .any(|unit| i16::from(unit.x) == x && i16::from(unit.y) == y)
+    };
+    let mut squares = Vec::new();
+    for column in DRAWN_SQUARES {
+        for row in DRAWN_SQUARES {
+            if grid_marks[column][row] as u8 & ARMED_UNIT_MARK == 0 {
+                continue;
+            }
+            let x = i16::from(colony_x) + column as i16 - 2;
+            let y = i16::from(colony_y) + row as i16 - 2;
+            let square = (y * village.map_size.width + x) as usize;
+            let is_held = village.planes[1][square] & UNIT_FEATURE != 0;
+            if on_map(village.map_size, x, y) && is_held && !has_a_unit(x, y) {
+                squares.push(square);
+            }
+        }
+    }
+    squares
+}
+
+fn is_drawn_in_calls_compared(case: &ColonyMapCase) -> bool {
+    let mut game = case.drawn.game();
+    let mut system = case.drawn.system();
+    draw_colony_map_case(case, &mut game, &mut system);
+    system.calls.len() <= NOTED_CALLS
+}
+
+fn draw_colony_map_case(
+    case: &ColonyMapCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let drawn = &case.drawn;
+    put_piece_case_into(game, system, drawn);
+    game.units.records[..VILLAGE_UNITS].fill(Unit::BLANK);
+    case.field.set_up(game);
+    case.preassign.set_up(game);
+    game.steps.column_steps = COMPASS_COLUMN_STEPS;
+    game.steps.row_steps = COMPASS_ROW_STEPS;
+    let [shown_icon_counts, chosen, scout_visit, shown_at_once] = case.choices;
+    game.show_icon_counts = shown_icon_counts as u8;
+    game.selected_colonist = chosen;
+    game.scout_visit = scout_visit;
+    let [food, goods, amount] = case.center;
+    game.center_food = food;
+    game.center_goods = goods as i8;
+    game.center_amount = amount as i8;
+    game.grid_marks = case.grid_marks;
+    for (record, condition) in game.units.records.iter_mut().zip(case.conditions) {
+        record.0[UNIT_CONDITION_OFFSET] = condition;
+    }
+    game.text_color = SELECTION_TEXT_COLOUR;
+
+    let terrain = Port {
+        window: WindowRef(TERRAIN_SURFACE),
+        ..Port::default()
+    };
+    let window = ColonyWindow {
+        colony: game.current.colony_requested,
+        panel: 0,
+    };
+    colony_win_draw_colony_map(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &drawn.port(),
+        &drawn.frame().rect,
+        &terrain,
+        &drawn.screen(),
+        &window,
+        shown_at_once != 0,
+        START_FONTS[0],
+    );
+    (
+        [game.draw_labels, i16::from(game.depletion_rolls)],
+        Vec::new(),
+    )
+}
+
+#[test]
+fn colony_win_draw_colony_map_matches_the_original() {
+    let cases = colony_map_cases();
+    eprintln!("colony map cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("ColonyWin_DrawColonyMap", &cases, draw_colony_map_case);
 }
 
 #[test]
