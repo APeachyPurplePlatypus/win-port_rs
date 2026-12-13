@@ -15143,6 +15143,9 @@ extern Font *g_popup_font_small;
     "SEIZURE\0%STRING0 seized\n\0" \
     "SEIZURESEA\0%STRING0 taken at sea\n\0" \
     "SEIZURELAND\0%STRING0 taken ashore\n\0" \
+    "CONTINENTAL\0%STRING0 joins the line\n\0" \
+    "VETERAN\0%STRING0 hardened\n\0" \
+    "VALOR\0%STRING0: %STRING1 to %STRING2\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -17456,6 +17459,76 @@ static int square_purged(void *name, int square, void *typed, int kind)
 
 static void run_purge_square_cases(void) { run_popup_ask_cases(square_purged); }
 
+/* try_to_improve
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * case:   PROMOTED_UNIT's kind, specialty and owner byte (one byte each); the base and bonus
+ *         chances (16-bit each); the level of difficulty (one byte); the game's flags and
+ *         the player's power (16-bit each); the player's power's flags and which powers have
+ *         George Washington, power p at bit p (one byte each); each power's control byte
+ *         (one byte each); the generator's state (32-bit). The text pool holds SEARCH_POOL's
+ *         texts; unit kind k and specialty s are named by texts k % 3 and s % 3.
+ * answer: before popup_ask's answer, every byte of PROMOTED_UNIT and the generator's state. */
+extern void try_to_improve(int unit, int base, int bonus);
+
+#define PROMOTED_UNIT 1
+#define PROMOTION_NAMES 3
+#define PROMOTION_UNIT_KINDS 24
+#define WASHINGTON_BYTE 1
+#define WASHINGTON_BIT 0x08
+
+struct promotion_case {
+    unsigned char kind;
+    signed char specialty;
+    unsigned char owner;
+    i16 base;
+    i16 bonus;
+    unsigned char difficulty;
+    i16 game_flags;
+    i16 player_nation;
+    unsigned char player_flags;
+    unsigned char washingtons;
+    signed char controls[4];
+    u32 generator_state;
+} __attribute__((packed));
+
+static int unit_promoted(void *name, int chosen, void *typed, int kind)
+{
+    struct promotion_case promotion;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&promotion, sizeof promotion))
+        exit(1);
+    serve_the_search_pool();
+    for (index = 0; index < PROMOTION_UNIT_KINDS; index++)
+        g_unit_types[index].name = (i16)(index % PROMOTION_NAMES);
+    for (index = 0; index < SPECIALTIES; index++)
+        g_spec_recs[index].expert = (i16)(index % PROMOTION_NAMES);
+    __builtin_memset(&g_units[PROMOTED_UNIT], 0, sizeof g_units[0]);
+    g_units[PROMOTED_UNIT].type = promotion.kind;
+    g_units[PROMOTED_UNIT].spec = promotion.specialty;
+    g_units[PROMOTED_UNIT].flags = promotion.owner;
+    g_game.difficulty = promotion.difficulty;
+    g_game.game_flags = promotion.game_flags;
+    g_game.player_nation = promotion.player_nation;
+    for (index = 0; index < 4; index++) {
+        g_nations[index].father_bits[WASHINGTON_BYTE] =
+            (promotion.washingtons >> index & 1) ? WASHINGTON_BIT : 0;
+        g_nation_text[index].control = promotion.controls[index];
+    }
+    g_nations[promotion.player_nation].flags = promotion.player_flags;
+    generator_state = promotion.generator_state;
+    try_to_improve(PROMOTED_UNIT, promotion.base, promotion.bonus);
+    write_exactly(&g_units[PROMOTED_UNIT], sizeof g_units[0]);
+    write_generator_state();
+    return 0;
+}
+
+static void run_try_to_improve_cases(void) { run_popup_ask_cases(unit_promoted); }
+
 /* ask_port
  * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
  * the port chosen to begin with as its flags shifted left by two, above whether the unit's
@@ -19219,6 +19292,7 @@ const struct oracle_runner window_system_runners[] = {
     { "kill_tribe", run_kill_tribe_cases },
     { "kill_offboard", run_kill_offboard_cases },
     { "purge_square", run_purge_square_cases },
+    { "try_to_improve", run_try_to_improve_cases },
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },

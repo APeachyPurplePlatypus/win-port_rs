@@ -205,6 +205,7 @@ pub mod prefs_file;
 pub mod price_drift;
 pub mod production_panel;
 pub mod production_row;
+pub mod promotions;
 pub mod purchase;
 pub mod random;
 pub mod ranking;
