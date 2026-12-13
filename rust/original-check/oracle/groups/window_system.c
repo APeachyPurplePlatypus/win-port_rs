@@ -20137,6 +20137,68 @@ static void run_compute_colony_parameters_cases(void)
     run_popup_ask_cases(parameters_computed);
 }
 
+/* ColonyWin_DrawColonyMap
+ * The units are set up as for PieceDraw; then the colony and its surroundings as for
+ * preassign_colonist_to_field, whose case is read next, with the compass's steps; the colony
+ * screen shows the colony made current. The map's terrain is the port after the colony
+ * screen's picture, on TERRAIN_SURFACE. Then come: whether counts are written over stacks,
+ * the colonist chosen, whether a scout is visiting and whether the map is shown at once
+ * (16-bit each); the food of the colony's own square, its goods and their amount; the
+ * marks of the map's squares by column and then row; and the condition of each of the
+ * village's units (one byte each).
+ * answer: whether counts are written afterwards and the rolls counted */
+#define TERRAIN_SURFACE 0x7e770000u
+
+struct colony_map_case {
+    i16 show_icon_counts;
+    i16 picked_colonist;
+    i16 scout_visit;
+    i16 shown_at_once;
+    unsigned char center_food;
+    signed char center_goods;
+    signed char center_amount;
+    signed char grid_marks[COLONY_MAP_SIDE][COLONY_MAP_SIDE];
+    unsigned char conditions[VILLAGE_UNITS];
+} __attribute__((packed));
+
+extern void ColonyWin_DrawColonyMap(void *window, int redraw);
+
+static void draw_ColonyWin_DrawColonyMap(void)
+{
+    struct preassign_case given;
+    struct colony_map_case map;
+    int number_place = colony_number_place();
+    GRPort *terrain;
+    int unit;
+
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    terrain = last_copied_from + 1;
+    terrain->win = (void *)TERRAIN_SURFACE;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_piece_case();
+    read_the_preassignment(&given);
+    if (!read_exactly(&map, sizeof map))
+        exit(1);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    *(i16 *)(drawn_window + number_place) = (i16)g_cur_colony_idx;
+    g_show_icon_counts = (unsigned char)map.show_icon_counts;
+    g_selected_colonist = map.picked_colonist;
+    g_scout_visit = map.scout_visit;
+    g_center_food = map.center_food;
+    g_center_kind = map.center_goods;
+    g_center_amount = map.center_amount;
+    __builtin_memcpy(g_grid_marks, map.grid_marks, sizeof g_grid_marks);
+    for (unit = 0; unit < VILLAGE_UNITS; unit++)
+        g_units[unit].flags2 = map.conditions[unit];
+    g_text_colour = SELECTION_TEXT_COLOUR;
+    ColonyWin_DrawColonyMap((void *)drawn_window, map.shown_at_once);
+    drawn_result = (i16)g_draw_labels;
+    second_drawn_result = (i16)g_depletion_rolls;
+}
+static void run_ColonyWin_DrawColonyMap_cases(void) { run_drawn_cases(draw_ColonyWin_DrawColonyMap); }
+
 /* unit_from_docks
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
  * answer standing for the unit made; the kind, power and square it asks for are its own.
@@ -22683,6 +22745,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawFort", run_ColonyWin_DrawFort_cases },
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
+    { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
