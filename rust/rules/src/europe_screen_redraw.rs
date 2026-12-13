@@ -141,3 +141,29 @@ pub fn europe_win_draw_europe(
     );
     copy_all_to_screen_1048_dd24(host, view.port, screen);
 }
+
+/// The original's `draw_europe_screen`: `EuropeWin_DrawEurope` on the game's Europe screen.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_europe_screen(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    title: TitledWindow,
+    view: &EuropeView,
+    europe_screen: &ScreenPicture,
+    screen: &Screen,
+    fonts: PopupFonts,
+) {
+    europe_win_draw_europe(
+        game,
+        host,
+        controls,
+        report,
+        title,
+        view,
+        europe_screen,
+        screen,
+        fonts,
+    );
+}
