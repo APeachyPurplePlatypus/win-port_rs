@@ -357,6 +357,26 @@ impl GameHeader {
         )
     }
 
+    /// Before independence is declared: how many times the king has married, a signed byte.
+    /// The declaration writes the hundreds of its year over it.
+    pub fn kings_marriages(&self) -> i8 {
+        self.0[DECLARATION_HUNDREDS_OFFSET] as i8
+    }
+
+    pub fn set_kings_marriages(&mut self, marriages: i8) {
+        self.0[DECLARATION_HUNDREDS_OFFSET] = marriages as u8;
+    }
+
+    /// Before independence is declared: the country the king last went to war with,
+    /// counted from 1, a signed byte. The declaration writes the rest of its year over it.
+    pub fn kings_enemy(&self) -> i8 {
+        self.0[DECLARATION_REST_OFFSET] as i8
+    }
+
+    pub fn set_kings_enemy(&mut self, country: i8) {
+        self.0[DECLARATION_REST_OFFSET] = country as u8;
+    }
+
     /// The share of the player's colonists, in percent, who back independence.
     pub fn rebel_sentiment(&self) -> i16 {
         read_i16(&self.0, REBEL_SENTIMENT_OFFSET)

@@ -23,6 +23,8 @@ pub const FATHER_BITS_OFFSET: usize = 7;
 pub const BELLS_OFFSET: usize = 12;
 /// A 16-bit count the crown's purchases for its expeditionary force add to.
 pub const BELLS_TOTAL_OFFSET: usize = 14;
+/// The change the crown last made to the nation's tax, 16-bit.
+pub const LAST_TAX_CHANGE_OFFSET: usize = 16;
 /// The founding father the nation's bells go toward, negative for none.
 pub const NEXT_FATHER_OFFSET: usize = 18;
 /// How many founding fathers the nation has.

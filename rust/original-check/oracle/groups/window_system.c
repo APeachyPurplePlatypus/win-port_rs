@@ -15195,6 +15195,13 @@ extern Font *g_popup_font_small;
     "TUTORIAL8\0The natives teach a %STRING0\n\0" \
     "TUTORIAL9\0Build a road here\n\0" \
     "TUTORIAL10\0Plough or clear this land\n\0" \
+    "COUNTRIES\0Land one\nLand two\nLand three\nLand four\nLand five\nLand six\nLand seven\nLand eight\n\0" \
+    "ORDINAL\0" "1st\n2nd\n3rd\n4th\n5th\n6th\n7th\n8th\n9th\n10th\n11th\n12th\n13th\n14th\n15th\n16th\n17th\n18th\n19th\n20th\n21st\n22nd\n23rd\n24th\n25th\n26th\n27th\n28th\n29th\n30th\n\0" \
+    "KINGVICTORY\0%STRING1 beat %STRING2\nDown %NUMBER0 to %NUMBER1%%\n\0" \
+    "KINGWIFE\0%STRING1 weds a %STRING2 time\nUp %NUMBER0 to %NUMBER1%%\n\0" \
+    "KINGWAR\0War with %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0" \
+    "KINGNAVACT\0A naval act, %STRING0\nUp %NUMBER0\n\0" \
+    "KINGSTAMPACT\0Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -17067,6 +17074,84 @@ static int tax_adjusted(void *name, int chosen, void *typed, int flags)
 }
 
 static void run_king_adjust_tax_cases(void) { run_popup_ask_cases(tax_adjusted); }
+
+/* europe_new_taxes
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * The case goes on with raise_taxes's own case and then the demand's:
+ * case:   the turn counter, the year and the rebels' share (16-bit each); the level of
+ *         difficulty, the king's weddings, his last enemy and the current power's tax (one
+ *         byte each, the tax laid over the tax case's); the power's gold (32-bit); each
+ *         power's colony count and colonists (one byte each). The text pool holds
+ *         SEARCH_POOL's texts; level L is named by text L % 2. Each power's leader and
+ *         country are DEMANDING_LEADERS's and DEMANDING_COUNTRIES's.
+ * answer: before popup_ask's answer, what raise_taxes writes, then the power's last change
+ *         of tax (16-bit), the king's weddings and his last enemy (one byte each) and the
+ *         routine's result (16-bit). */
+extern int europe_new_taxes(void);
+
+static const char *const demanding_leaders[4] = {
+    "Stuyvesant", "", "Ab", "Twenty-three letters ok",
+};
+static const char *const demanding_countries[4] = {
+    "New Holland", "Twenty-three letters ok", "", "Vinland",
+};
+
+struct demand_case {
+    i16 turn_counter;
+    i16 year;
+    i16 rebel_sentiment;
+    unsigned char difficulty;
+    signed char marriages;
+    signed char enemy;
+    signed char tax;
+    i32 gold;
+    unsigned char colony_counts[4];
+    unsigned char populations[4];
+} __attribute__((packed));
+
+static int taxes_demanded(void *name, int chosen, void *typed, int flags)
+{
+    struct tax_case tax;
+    struct demand_case demand;
+    int index;
+    i16 result;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&tax, sizeof tax) || !read_exactly(&demand, sizeof demand))
+        exit(1);
+    set_up_the_tax_case(&tax);
+    for (index = 0; index < 5; index++)
+        g_difficulty_words[index] = (i16)(index % 2);
+    for (index = 0; index < 4; index++) {
+        __builtin_memset(g_nation_text[index].leader, 0, sizeof g_nation_text[index].leader);
+        __builtin_memset(g_nation_text[index].country, 0, sizeof g_nation_text[index].country);
+        __builtin_strcpy(g_nation_text[index].leader, demanding_leaders[index]);
+        __builtin_strcpy(g_nation_text[index].country, demanding_countries[index]);
+    }
+    __builtin_memcpy(g_nation_colony_count, demand.colony_counts, 4);
+    __builtin_memcpy(g_nation_population, demand.populations, 4);
+    g_game.turn_counter = demand.turn_counter;
+    g_game.year = demand.year;
+    g_game.rebel_sentiment = demand.rebel_sentiment;
+    g_game.difficulty = demand.difficulty;
+    g_game.year_hi = demand.marriages;
+    g_game.year_lo = demand.enemy;
+    g_cur_nation_rec->tax = demand.tax;
+    g_cur_nation_rec->gold = demand.gold;
+    g_cur_nation_rec->last_tax_delta = 0x5a5a;
+    result = (i16)europe_new_taxes();
+    write_the_tax_case();
+    write_i16(g_cur_nation_rec->last_tax_delta);
+    write_exactly(&g_game.year_hi, 1);
+    write_exactly(&g_game.year_lo, 1);
+    write_i16(result);
+    return 0;
+}
+
+static void run_europe_new_taxes_cases(void) { run_popup_ask_cases(taxes_demanded); }
 
 /* king_welcome
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
@@ -21535,6 +21620,7 @@ const struct oracle_runner window_system_runners[] = {
     { "preassign_colonists_to_fields", run_preassign_colonists_to_fields_cases },
     { "raise_taxes", run_raise_taxes_cases },
     { "king_adjust_tax", run_king_adjust_tax_cases },
+    { "europe_new_taxes", run_europe_new_taxes_cases },
     { "king_welcome", run_king_welcome_cases },
     { "intervention", run_intervention_cases },
     { "royal_edicts", run_royal_edicts_cases },
