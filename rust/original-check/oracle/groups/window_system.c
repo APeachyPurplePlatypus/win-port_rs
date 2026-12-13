@@ -15596,6 +15596,14 @@ STARTING_RUNNER(text_plain_step_1048_de5f, text_plain_step_1048_de5f(&popup, 0, 
 STARTING_RUNNER(show_plain_step_1010_e484, show_plain_step_1010_e484(&popup, 0, name))
 STARTING_RUNNER(show_plain_step_1048_e8e4, show_plain_step_1048_e8e4(&popup, 0, name))
 STARTING_RUNNER(show_text_dialog_1048_e35c, show_text_dialog_1048_e35c(&popup, name))
+
+/* win_draw_text_default starts the popup with its own flags, which its runner sets to the
+ * case's kind less the flag of a popup drawn, which would close a window the case does not
+ * have. It gives nothing, so its runner answers 0. */
+#define POPUP_DRAWN_FLAG 0x20
+STARTING_RUNNER(win_draw_text_default,
+                (popup.flags = starting->kind & ~POPUP_DRAWN_FLAG,
+                 win_draw_text_default(&popup, name, starting->chosen, 0), 0))
 /* Those that frame the popup are given the frame as the case's flags. */
 DIALOG_RUNNER(game_text_dialog, game_text_dialog((char *)name, chosen))
 DIALOG_RUNNER(text_dialog_sel_b0, text_dialog_sel_b0(name, kind))
@@ -19167,6 +19175,7 @@ const struct oracle_runner window_system_runners[] = {
     { "show_plain_step_1010_e484", run_show_plain_step_1010_e484_cases },
     { "show_plain_step_1048_e8e4", run_show_plain_step_1048_e8e4_cases },
     { "show_text_dialog_1048_e35c", run_show_text_dialog_1048_e35c_cases },
+    { "win_draw_text_default", run_win_draw_text_default_cases },
     { "game_text_dialog", run_game_text_dialog_cases },
     { "text_dialog_sel_b0", run_text_dialog_sel_b0_cases },
     { "text_dialog_dude", run_text_dialog_dude_cases },

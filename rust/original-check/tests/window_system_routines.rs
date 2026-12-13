@@ -343,7 +343,7 @@ use colonization_rules::text_dialogs::{
     text_dialog_1030_f158, text_dialog_1030_f2a8, text_dialog_1038_8940, text_dialog_1038_8b3c,
     text_dialog_1038_8c3c, text_dialog_1048_e6ed, text_dialog_1048_e911, text_dialog_1048_ecef,
     text_dialog_1050_8e85, text_dialog_dude, text_dialog_nation, text_dialog_sel_b0,
-    text_dialog_tribe, text_plain_step_1010_ed15, text_plain_step_1048_de5f,
+    text_dialog_tribe, text_plain_step_1010_ed15, text_plain_step_1048_de5f, win_draw_text_default,
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::trade_route_background::report_win_trade_route2;
@@ -35084,7 +35084,7 @@ fn units_made_for_the_moment_match_the_original() {
 
 #[test]
 fn text_dialogs_started_match_the_original() {
-    let starts: [(&str, PlainPopupStart); 12] = [
+    let starts: [(&str, PlainPopupStart); 13] = [
         (
             "show_plain_dialog_1008_cd53",
             |game, system, controls, popup, name, _, kind, fonts| {
@@ -35155,6 +35155,14 @@ fn text_dialogs_started_match_the_original() {
             "show_text_dialog_1048_e35c",
             |game, system, controls, popup, name, _, _, fonts| {
                 show_text_dialog_1048_e35c(game, system, controls, popup, name, fonts)
+            },
+        ),
+        (
+            "win_draw_text_default",
+            |game, system, controls, popup, name, chosen, kind, fonts| {
+                popup.flags = kind & !DRAWN_FLAG;
+                win_draw_text_default(game, system, controls, popup, name, chosen, fonts);
+                0
             },
         ),
     ];
