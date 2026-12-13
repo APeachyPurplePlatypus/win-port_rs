@@ -53,6 +53,7 @@ pub mod colony_sight;
 pub mod colony_site_scores;
 pub mod colony_square_units;
 pub mod colony_strength;
+pub mod colony_unit_orders;
 pub mod colony_yield;
 pub mod color_tables;
 pub mod combat_strength;

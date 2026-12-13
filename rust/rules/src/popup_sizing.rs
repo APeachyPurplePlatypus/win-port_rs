@@ -556,6 +556,15 @@ pub fn sprite_of<'game>(game: &'game Game, popup: &Popup, picture: usize) -> &'g
     )
 }
 
+/// Where the game keeps its picture of a unit or goods with the given number.
+pub fn icon_sprite_pointer(picture: i16) -> FarPointer {
+    FarPointer(
+        ICON_SPRITES_AT
+            .0
+            .wrapping_add(picture as u32 * SPRITE_BYTES),
+    )
+}
+
 /// The game's picture of a unit or goods at `pointer`; any other place stops, naming it.
 pub fn icon_sprite_at(game: &Game, pointer: FarPointer) -> &Sprite {
     let place = pointer.0.wrapping_sub(ICON_SPRITES_AT.0);
