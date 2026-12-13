@@ -32,6 +32,7 @@ pub mod colonists_panel;
 pub mod colony;
 pub mod colony_backdrop;
 pub mod colony_base;
+pub mod colony_docks;
 pub mod colony_facts;
 pub mod colony_fields;
 pub mod colony_ground;

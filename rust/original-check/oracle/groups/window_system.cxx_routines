@@ -80,6 +80,7 @@ Opening_OpeningMouse
 ColonyWin_DrawProduction
 ColonyWin_DrawColonists
 ColonyWin_DrawFort
+ColonyWin_DrawColonyShips
 ColChild_DrawTitleBar
 ColChild_DrawNonClient
 FortDraw
