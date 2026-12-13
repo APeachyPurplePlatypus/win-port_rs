@@ -10193,7 +10193,7 @@ static void run_EuropeWin_DrawEuropeShips_cases(void)
  * EuropeWin_DrawTitle, from the title's numbers and more numbers given in place of the
  * case's; then the market as for EuropeWin_DrawMarket, from the four numbers given for it;
  * and the unit picked on the docks. The power shown is the title's. Calls are noted from
- * the one the case names on, as many as are noted.
+ * the one the case names on, as many as are noted. The port's bounds are the screen's.
  * answer's numbers: the title's bytes weighted by their places. */
 struct europe_mode_case {
     struct europe_ships_case ships;
@@ -10236,6 +10236,7 @@ static ColChild *put_europe_mode_case(struct europe_mode_case *mode_given)
     nation = mode.title_numbers[5];
     EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
     last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    SetRect(&((GRPort *)drawn_window)->bounds, 0, 0, 640, 480);
     child = set_up_the_title_given(&mode);
     put_europe_ships_case(&mode.ships);
     *shown_nation = (i16)nation;
@@ -10270,6 +10271,28 @@ static void draw_europe_change_mode(void)
     drawn_result = weighted_title(child);
 }
 static void run_europe_change_mode_cases(void) { run_drawn_cases(draw_europe_change_mode); }
+
+/* EuropeWin_DrawEurope
+ * As europe_change_mode's case, the routine given the Europe screen's own window.
+ * answer's numbers: the title's bytes weighted by their places, then the ships in port
+ * counted in the low byte and the damaged ones among them in the high byte. */
+extern void EuropeWin_DrawEurope(void *w);
+
+static void draw_the_europe_screen_window(void)
+{
+    EuropeWin_DrawEurope(europe_screen_object);
+}
+
+static void draw_EuropeWin_DrawEurope(void)
+{
+    struct europe_mode_case mode;
+    ColChild *child = put_europe_mode_case(&mode);
+
+    run_noting_a_stretch_on_europe(mode.first_call_noted, draw_the_europe_screen_window);
+    drawn_result = weighted_title(child);
+    second_drawn_result = (i16)((g_ships_in_port & 0xff) | (g_damaged_in_port << 8));
+}
+static void run_EuropeWin_DrawEurope_cases(void) { run_drawn_cases(draw_EuropeWin_DrawEurope); }
 
 /* EuropeWin_EuropeKeyParse and EuropeWin_MotherFuckinAsciiParse, the latter given the
  * key's low byte.
@@ -23463,6 +23486,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_change_mode", run_colony_change_mode_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
+    { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
     { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
     { "EuropeWin_MotherFuckinAsciiParse", run_EuropeWin_MotherFuckinAsciiParse_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },

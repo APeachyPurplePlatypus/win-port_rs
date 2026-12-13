@@ -110,7 +110,7 @@ use colonization_rules::europe_keys::{
     europe_win_europe_key_parse, europe_win_mother_fuckin_ascii_parse, EuropeScreenParts,
 };
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
-use colonization_rules::europe_screen_redraw::europe_change_mode;
+use colonization_rules::europe_screen_redraw::{europe_change_mode, europe_win_draw_europe};
 use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
 use colonization_rules::europe_voyages::{
@@ -23174,7 +23174,15 @@ fn draw_dock_units_case(
     game.europe_land_picked = picked;
     game.europe_drag_mode = drag_mode;
 
-    let port = drawn.port();
+    let port = Port {
+        bounds: Rect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 480,
+        },
+        ..drawn.port()
+    };
     let picture = picture_port_of(drawn);
     let frame = drawn.frame();
     let window = EuropeWindow { nation };
@@ -23685,6 +23693,32 @@ impl DrawnCaseWithMore for EuropeModeCase {
 /// in turn.
 #[test]
 fn europe_change_mode_matches_the_original() {
+    assert_europe_mode_drawn_as_the_original("europe_change_mode", draw_europe_mode_case);
+}
+
+/// As `europe_change_mode`'s cases, the whole screen drawn from its picture.
+#[test]
+fn europe_win_draw_europe_matches_the_original() {
+    assert_europe_mode_drawn_as_the_original("EuropeWin_DrawEurope", draw_the_whole_europe_case);
+}
+
+type EuropeModeDrawing = fn(&EuropeModeCase, &mut Game, &mut NotingSystem) -> [i16; 2];
+
+fn assert_europe_mode_drawn_as_the_original(routine: &str, draw: EuropeModeDrawing) {
+    let cases = europe_mode_cases(draw);
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+        let numbers = draw(case, game, system);
+        let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        (numbers, Vec::new())
+    });
+}
+
+/// The cases of a routine that draws the Europe screen, each repeated for every stretch of
+/// the calls `draw` makes for it.
+fn europe_mode_cases(draw: EuropeModeDrawing) -> Vec<EuropeModeCase> {
     const MARKETS: [[i16; 4]; 3] = [[1, 1, 0, 0], [-3, 1, -2, 0x8421u16 as i16], [100, 7, 1, -1]];
     let mut dice = Dice(0xe40d);
     let mut cases = Vec::new();
@@ -23719,7 +23753,7 @@ fn europe_change_mode_matches_the_original() {
         };
         let mut game = case.drawn().game();
         let mut system = case.drawn().system();
-        draw_europe_mode_case(&case, &mut game, &mut system);
+        draw(&case, &mut game, &mut system);
         for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
             cases.push(EuropeModeCase {
                 first_call_noted: first_call_noted as i16,
@@ -23727,14 +23761,7 @@ fn europe_change_mode_matches_the_original() {
             });
         }
     }
-    assert!(cases.len() > 100, "only {} cases", cases.len());
-    assert_drawn_with_more_as_the_original("europe_change_mode", &cases, |case, game, system| {
-        let numbers = draw_europe_mode_case(case, game, system);
-        let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
-        system.calls.drain(..first_call_noted);
-        system.calls.truncate(NOTED_CALLS);
-        (numbers, Vec::new())
-    });
+    cases
 }
 
 fn draw_europe_mode_case(
@@ -23760,6 +23787,30 @@ fn draw_europe_mode_case(
     [weighted_title as i16, 0]
 }
 
+fn draw_the_whole_europe_case(
+    case: &EuropeModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    let mut events = EventWindow::NOT_RUNNING;
+    let weighted_title =
+        run_on_europe_mode_case(case, game, system, &mut events, |game, system, parts| {
+            europe_win_draw_europe(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts.title,
+                parts.view,
+                parts.picture,
+                parts.screen,
+                START_FONTS[0],
+            );
+        });
+    let ships_counted = (game.ships_in_port & 0xff) | (game.damaged_ships_in_port << 8);
+    [weighted_title as i16, ships_counted]
+}
+
 /// Sets up `europe_change_mode`'s case, as the oracle's `put_europe_mode_case` does, runs a
 /// routine on the Europe screen it gives, and answers the screen's title, weighted by place.
 fn run_on_europe_mode_case(
@@ -23781,7 +23832,15 @@ fn run_on_europe_mode_case(
     put_market_case_into(game, nation, case.market);
     game.europe_land_picked = case.docks_picked;
 
-    let port = drawn.port();
+    let port = Port {
+        bounds: Rect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 480,
+        },
+        ..drawn.port()
+    };
     let picture = picture_port_of(drawn);
     let frame = drawn.frame();
     let window = EuropeWindow { nation };
@@ -24283,7 +24342,15 @@ fn draw_voyage_case(
     }
     game.header.set_unit_count(unit_count);
 
-    let port = drawn.port();
+    let port = Port {
+        bounds: Rect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 480,
+        },
+        ..drawn.port()
+    };
     let picture = picture_port_of(drawn);
     let frame = drawn.frame();
     let window = EuropeWindow { nation };
