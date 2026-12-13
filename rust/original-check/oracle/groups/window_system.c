@@ -15186,6 +15186,15 @@ extern Font *g_popup_font_small;
     "INDIANLAND\0The %STRING0 claim this land\n@OPTIONS\nTake it\nRespect the claim\nPay %NUMBER1 gold\n\0" \
     "INDIANBRIBE\0The %STRING0 take the gold\n\0" \
     "TUTORIAL7\0Build a stockade in %STRING0\n\0" \
+    "TUTORIAL1\0The %STRING0 carries the first colonists\n\0" \
+    "TUTORIAL11\0Explore with the %STRING0 of the %STRING1\n\0" \
+    "TUTORIAL13\0Find a site for a colony\n\0" \
+    "TUTORIAL14\0Soldiers guard the colonies\n\0" \
+    "TUTORIAL15\0Put the people of %STRING0 to work\n\0" \
+    "TUTORIAL3\0A good site, with %STRING0 near\n\0" \
+    "TUTORIAL8\0The natives teach a %STRING0\n\0" \
+    "TUTORIAL9\0Build a road here\n\0" \
+    "TUTORIAL10\0Plough or clear this land\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -19205,6 +19214,114 @@ static int job_tried(void *name, int chosen, void *typed, int kind)
 
 static void run_try_to_set_job_cases(void) { run_popup_ask_cases(job_tried); }
 
+/* check_tut
+ * Run on an exploration's case, read first, as explore_map_square's runner reads it, the
+ * routine's answer nought, with the compass's steps laid out and no settlements. The
+ * distance last found, the square of water last found and the colony current start as
+ * TUTORIAL_DISTANCE_BEFORE, TUTORIAL_OCEAN_BEFORE and TUTORIAL_COLONY_BEFORE.
+ * case:   the turn, the hint flags, the tutorial flags and the unit selected (16-bit each);
+ *         each power's colonies counted (one byte each); the size of each body of land
+ *         (16-bit each); each terrain's food (one byte each); each power's treaty with each
+ *         tribe (one byte each); each terrain's resource, and the word of each goods, power,
+ *         unit kind and speciality (16-bit each).
+ * answer: before popup_ask's answer, the exploration's answer; the hint flags, the tutorial
+ *         flags, the distance last found, the colony current, and the column and row of the
+ *         water last found (16-bit each).
+ */
+extern void check_tut(void);
+extern void set_colony(int colony);
+
+#define TUTORIAL_POWERS 4
+#define TUTORIAL_TRIBES 8
+#define TUTORIAL_REGIONS 16
+#define TUTORIAL_TERRAINS 29
+#define TUTORIAL_GOODS 8
+#define TUTORIAL_UNIT_KINDS 24
+#define TUTORIAL_SPECIALTIES 28
+/* Where a power's treaty with each tribe lies in its record, after its treaties with the
+ * powers. */
+#define TUTORIAL_TREATIES_WITH_TRIBES_OFFSET 0x38
+#define TUTORIAL_DISTANCE_BEFORE 0x63
+#define TUTORIAL_OCEAN_BEFORE 0x47
+#define TUTORIAL_COLONY_BEFORE 0
+
+struct tutorial_case {
+    i16 turn;
+    i16 hint_flags;
+    i16 tutorial_flags;
+    i16 selected;
+    unsigned char colony_counts[TUTORIAL_POWERS];
+    i16 region_sizes[TUTORIAL_REGIONS];
+    unsigned char food[TUTORIAL_TERRAINS];
+    unsigned char treaties[TUTORIAL_POWERS][TUTORIAL_TRIBES];
+    i16 terrain_resources[TUTORIAL_TERRAINS];
+    i16 goods_words[TUTORIAL_GOODS];
+    i16 nation_words[TUTORIAL_POWERS];
+    i16 unit_kind_words[TUTORIAL_UNIT_KINDS];
+    i16 specialty_words[TUTORIAL_SPECIALTIES];
+} __attribute__((packed));
+
+static void set_up_the_tutorial(const struct tutorial_case *taught)
+{
+    int index;
+
+    g_game.turn_counter = taught->turn;
+    g_game.hint_flags = taught->hint_flags;
+    g_game.tutorial_flags = taught->tutorial_flags;
+    g_game.selected_unit = taught->selected;
+    g_game.settlement_count = 0;
+    for (index = 0; index < TUTORIAL_POWERS; index++) {
+        g_nation_colony_count[index] = taught->colony_counts[index];
+        g_nation_name_word[index] = taught->nation_words[index];
+        __builtin_memcpy((unsigned char *)&g_nations[index] + TUTORIAL_TREATIES_WITH_TRIBES_OFFSET,
+                         taught->treaties[index], TUTORIAL_TRIBES);
+    }
+    for (index = 0; index < TUTORIAL_REGIONS; index++)
+        g_region_size[index] = taught->region_sizes[index];
+    for (index = 0; index < TUTORIAL_TERRAINS; index++) {
+        g_terrain_rows[index].yield[0] = taught->food[index];
+        g_terrain_bonus[index] = taught->terrain_resources[index];
+    }
+    for (index = 0; index < TUTORIAL_GOODS; index++)
+        g_goods_name_word[index] = taught->goods_words[index];
+    for (index = 0; index < TUTORIAL_UNIT_KINDS; index++)
+        g_unit_types[index].name = taught->unit_kind_words[index];
+    for (index = 0; index < TUTORIAL_SPECIALTIES; index++)
+        g_spec_recs[index].name = taught->specialty_words[index];
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    g_nearest_dist = TUTORIAL_DISTANCE_BEFORE;
+    g_ocean_x = TUTORIAL_OCEAN_BEFORE;
+    g_ocean_y = TUTORIAL_OCEAN_BEFORE;
+    set_colony(TUTORIAL_COLONY_BEFORE);
+}
+
+static int tutorial_checked(void *name, int chosen, void *typed, int kind)
+{
+    struct explore_case explored;
+    struct tutorial_case taught;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_exploration(&explored);
+    if (!read_exactly(&taught, sizeof taught))
+        exit(1);
+    set_up_the_tutorial(&taught);
+    check_tut();
+    write_the_exploration();
+    write_i16(g_game.hint_flags);
+    write_i16(g_game.tutorial_flags);
+    write_i16((i16)g_nearest_dist);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    return 0;
+}
+
+static void run_check_tut_cases(void) { run_popup_ask_cases(tutorial_checked); }
+
 /* unit_from_docks
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
  * answer standing for the unit made; the kind, power and square it asks for are its own.
@@ -21406,6 +21523,7 @@ const struct oracle_runner window_system_runners[] = {
     { "create_unit", run_create_unit_cases },
     { "set_job", run_set_job_cases },
     { "try_to_set_job", run_try_to_set_job_cases },
+    { "check_tut", run_check_tut_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },
