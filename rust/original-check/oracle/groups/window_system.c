@@ -15132,6 +15132,11 @@ extern Font *g_popup_font_small;
     "COLONYOPTIONS\0@CHECKBOX\nReport on\n\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\n\0" \
     "GAMEOPTIONS\0@CHECKBOX\nPlay with\n\nNatives\nForeigners\nSlides\nEnd\nSaves\nCombat\nWater\nLessons\n\0" \
     "DEBUGOPTIONS\0@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0" \
+    "SOUNDOPTIONS\0@CHECKBOX\nSound\n\nTunes\nEvents\nEffects\n\0" \
+    "PICKMUSIC\0Play which?\n@OPTIONS\nA\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM\nN\n\0" \
+    "PICKINDEPENDENCE\0@OPTIONS\nOne\nTwo\nThree\nFour\nFive\n\0" \
+    "PICKMILITARY\0@OPTIONS\nOne\nTwo\nThree\nFour\n\0" \
+    "PICKINDIAN\0@OPTIONS\nOne\nTwo\nThree\nFour\nFive\n\0" \
     "MEMORY\0Memory to spare\n\0" \
     "KINGRAISE\0Up %NUMBER0 to %NUMBER1%%\n\0" \
     "KINGLOWER\0Down %NUMBER0\nnow %NUMBER1%%\n\0" \
@@ -17496,6 +17501,90 @@ static int debug_displays_set(void *name, int flags, void *typed, int kind)
 
 static void run_game_menu_options_cases(void) { run_popup_ask_cases(game_options_set); }
 static void run_game_menu_debug_cases(void) { run_popup_ask_cases(debug_displays_set); }
+
+/* game_menu_sound
+ * Run as game_menu_options' runner runs it, the hint flags before given as the case's
+ * letters. The case goes on with the sound's own case:
+ * case:   whether tunes, the music of events and sounds are played, and whether the game's
+ *         disc is noted in the drive (16-bit each).
+ * answer: before popup_ask's answer, the three settings, whether the game's disc is noted
+ *         in the drive and the calls made on the disc player (16-bit each); popup_ask's
+ *         answer is the hint flags after. */
+extern void game_menu_sound(void);
+
+struct sound_case {
+    i16 music;
+    i16 event_music;
+    i16 effects;
+    i16 game_disc;
+} __attribute__((packed));
+
+static int sound_options_set(void *name, int flags, void *typed, int kind)
+{
+    struct sound_case sound;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&sound, sizeof sound))
+        exit(1);
+    g_game.hint_flags = (i16)flags;
+    g_sound_music = sound.music;
+    g_sound_event_music = sound.event_music;
+    g_sound_effects = sound.effects;
+    g_cd_is_game_disc = sound.game_disc;
+    player_calls_made = 0;
+    game_menu_sound();
+    write_i16(g_sound_music);
+    write_i16(g_sound_event_music);
+    write_i16(g_sound_effects);
+    write_i16(g_cd_is_game_disc);
+    write_i16(player_calls_made);
+    return g_game.hint_flags;
+}
+
+static void run_game_menu_sound_cases(void) { run_popup_ask_cases(sound_options_set); }
+
+/* game_menu_music
+ * Run as game_menu_sound's runner runs it, the tune playing before given as the case's
+ * letters. The case goes on with the music's own case:
+ * case:   whether tunes are played and whether the game's disc is noted in the drive
+ *         (16-bit each).
+ * answer: before popup_ask's answer, the tracks played, the last of them, whether the
+ *         game's disc is noted in the drive and the calls made on the disc player (16-bit
+ *         each); popup_ask's answer is the tune playing after. */
+extern void game_menu_music(void);
+
+struct music_case {
+    i16 music;
+    i16 game_disc;
+} __attribute__((packed));
+
+static int music_picked(void *name, int flags, void *typed, int kind)
+{
+    struct music_case music;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&music, sizeof music))
+        exit(1);
+    g_cur_track = (i16)flags;
+    g_sound_music = music.music;
+    g_cd_is_game_disc = music.game_disc;
+    g_cd_wrong_disc = 0;
+    tracks_played = 0;
+    last_track_played = 0;
+    player_calls_made = 0;
+    game_menu_music();
+    write_i16(tracks_played);
+    write_i16(last_track_played);
+    write_i16(g_cd_is_game_disc);
+    write_i16(player_calls_made);
+    return g_cur_track;
+}
+
+static void run_game_menu_music_cases(void) { run_popup_ask_cases(music_picked); }
 
 /* get_defense
  * Run as village_anger's runner runs it, the defender given as the case's letters and the
@@ -21730,6 +21819,8 @@ const struct oracle_runner window_system_runners[] = {
     { "dest_get", run_dest_get_cases },
     { "game_colony_options", run_game_colony_options_cases },
     { "game_menu_options", run_game_menu_options_cases },
+    { "game_menu_sound", run_game_menu_sound_cases },
+    { "game_menu_music", run_game_menu_music_cases },
     { "game_menu_debug", run_game_menu_debug_cases },
     { "get_defense", run_get_defense_cases },
     { "best_defender", run_best_defender_cases },

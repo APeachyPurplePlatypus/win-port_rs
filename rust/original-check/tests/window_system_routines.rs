@@ -120,7 +120,7 @@ use colonization_rules::game::{
     Game, DIFFICULTY_LEVEL_COUNT, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT,
     WOODCUTS_SEEN_OFFSET,
 };
-use colonization_rules::game_options::{game_menu_debug, game_menu_options};
+use colonization_rules::game_options::{game_menu_debug, game_menu_options, game_menu_sound};
 use colonization_rules::game_setup_dialogs::{
     customize, customize_init, set_difficulty, set_difficulty_init, set_nation, set_nations_init,
     ChoiceOfOneDialog, ChoiceWindow, CustomizeDialog, DialogPlaces, CUSTOMIZE_LEFT_MOUSE_CLICK,
@@ -203,6 +203,7 @@ use colonization_rules::mini_window::{
 };
 use colonization_rules::mission_burning::{mission_burned, tribe_burn_missions};
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
+use colonization_rules::music_menu::game_menu_music;
 use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
     self, Nation, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
@@ -992,7 +993,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 198] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 203] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1170,6 +1171,17 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 198] = [
         b"DEBUGOPTIONS",
         b"@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0",
     ),
+    (b"SOUNDOPTIONS", b"@CHECKBOX\nSound\n\nTunes\nEvents\nEffects\n\0"),
+    (
+        b"PICKMUSIC",
+        b"Play which?\n@OPTIONS\nA\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM\nN\n\0",
+    ),
+    (
+        b"PICKINDEPENDENCE",
+        b"@OPTIONS\nOne\nTwo\nThree\nFour\nFive\n\0",
+    ),
+    (b"PICKMILITARY", b"@OPTIONS\nOne\nTwo\nThree\nFour\n\0"),
+    (b"PICKINDIAN", b"@OPTIONS\nOne\nTwo\nThree\nFour\nFive\n\0"),
     (b"MEMORY", b"Memory to spare\n\0"),
     (b"KINGRAISE", b"Up %NUMBER0 to %NUMBER1%%\n\0"),
     (b"KINGLOWER", b"Down %NUMBER0\nnow %NUMBER1%%\n\0"),
@@ -29304,6 +29316,8 @@ struct AskCase {
     landing: Option<LandingCase>,
     purchase: Option<PurchaseCase>,
     war: Option<WarCase>,
+    sound: Option<SoundCase>,
+    music: Option<MusicCase>,
     peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
@@ -36823,6 +36837,12 @@ impl AskCase {
         if let Some(war) = &self.war {
             bytes.extend(war.oracle_input());
         }
+        if let Some(sound) = &self.sound {
+            bytes.extend(sound.oracle_input());
+        }
+        if let Some(music) = &self.music {
+            bytes.extend(music.oracle_input());
+        }
         if let Some(peace) = &self.peace {
             bytes.extend(peace.oracle_input());
         }
@@ -37038,6 +37058,12 @@ impl AskCase {
         if let Some(war) = &self.war {
             war.set_up(&mut game);
         }
+        if let Some(sound) = &self.sound {
+            sound.set_up(&mut game);
+        }
+        if let Some(music) = &self.music {
+            music.set_up(&mut game);
+        }
         if let Some(peace) = &self.peace {
             peace.set_up(&mut game);
         }
@@ -37240,6 +37266,12 @@ impl AskCase {
         if let (Some(_), Some(created)) = (&self.war, &self.creation) {
             bytes.extend(WarCase::written(&game, created));
         }
+        if self.sound.is_some() {
+            bytes.extend(SoundCase::written(&game, &system));
+        }
+        if self.music.is_some() {
+            bytes.extend(MusicCase::written(&game, &system, tracks_played));
+        }
         if self.peace.is_some() {
             bytes.extend(PeaceCase::written(&game));
         }
@@ -37437,6 +37469,12 @@ enum Asking {
     SettingGameOptions,
     /// As `SettingColonyOptions`, for the debugging displays.
     SettingDebugDisplays,
+    /// The sound settings are shown as check boxes, as the hint flags given and the sound's
+    /// case lay out.
+    SettingSound,
+    /// The tunes are listed with the one playing given marked, and the one picked played,
+    /// which runs a popup once and may run a second.
+    PickingMusic,
     /// The units at the current power's square in Europe, the power also on turn, count a
     /// turn of a crossing, as the put-down case and the turns at sea give them, to the place
     /// whose offset is given as the letters a box takes. The power on turn and the current
@@ -37702,6 +37740,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
         Asking::SettingDebugDisplays => dice.pick(&DEBUG_FLAGS_SHOWN),
+        Asking::SettingSound => dice.pick(&HINT_FLAGS_SHOWN),
+        Asking::PickingMusic => dice.pick(&TUNES_PLAYING_BEFORE_THE_MENU),
         Asking::Crossing => dice.pick(&CROSSING_DESTINATIONS),
     };
     let kind = loop {
@@ -37781,11 +37821,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::TryingJob
                 | Asking::CheckingTutorial
                 | Asking::MarkingField
+                | Asking::PickingMusic
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
         (Asking::SettingGameOptions, _) => dice.roll(GAME_OPTION_FLIPS) as u16,
         (Asking::SettingDebugDisplays, _) => dice.roll(DEBUG_DISPLAY_FLIPS) as u16,
+        (Asking::SettingSound, _) => dice.roll(SOUND_BOX_FLIPS) as u16,
         (_, true) => dice.roll(0x10) as u16,
         _ => 0,
     };
@@ -37996,6 +38038,20 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::DeclaringWar => Some(random_war_case(dice)),
         _ => None,
     };
+    let sound = match asking {
+        Asking::SettingSound => Some(SoundCase {
+            settings: std::array::from_fn(|_| dice.pick(&SOUND_SETTINGS_GIVEN)),
+            game_disc: dice.roll(2) as i16,
+        }),
+        _ => None,
+    };
+    let music = match asking {
+        Asking::PickingMusic => Some(MusicCase {
+            music: dice.pick(&SOUND_SETTINGS_GIVEN),
+            game_disc: dice.roll(2) as i16,
+        }),
+        _ => None,
+    };
     let peace = match asking {
         Asking::MakingPeace => Some(random_peace_case(dice)),
         _ => None,
@@ -38162,6 +38218,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Fortifying => &FORTIFY_ANSWERS,
         Asking::OrderingCargo => &CARGO_ORDER_ANSWERS,
         Asking::TryingJob => &TRY_ANSWERS,
+        Asking::PickingMusic => &MUSIC_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -38244,6 +38301,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         landing,
         purchase,
         war,
+        sound,
+        music,
         peace,
         offboard_kinds,
         purge,
@@ -39827,6 +39886,124 @@ fn game_menu_options_matches_the_original() {
         Asking::SettingGameOptions,
         3000,
         0x5cc4,
+    );
+}
+
+/// The sound settings shown: whether tunes, the music of events and sounds are played, and
+/// whether the game's disc is noted in the drive.
+#[derive(Clone)]
+struct SoundCase {
+    settings: [i16; 3],
+    game_disc: i16,
+}
+
+impl SoundCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.settings);
+        bytes.extend(self.game_disc.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        [
+            game.background_music_on,
+            game.event_music_on,
+            game.sound_effects_on,
+        ] = self.settings;
+        game.is_game_disc_in_drive = self.game_disc != 0;
+    }
+
+    fn written(game: &Game, system: &NotingSystem) -> Vec<u8> {
+        numbers_bytes(&[
+            game.background_music_on,
+            game.event_music_on,
+            game.sound_effects_on,
+            i16::from(game.is_game_disc_in_drive),
+            system.disc.player_calls,
+        ])
+    }
+}
+
+/// Settings given: off, on, and on as other numbers.
+const SOUND_SETTINGS_GIVEN: [i16; 4] = [0, 1, 2, -1];
+/// Hint flags given: none, the three settings' alone, each setting's, the others, and all.
+const HINT_FLAGS_SHOWN: [i16; 7] = [0, 0xe, 0x2, 0x4, 0x8, !0xe, -1];
+/// Every way the three check boxes may be flipped.
+const SOUND_BOX_FLIPS: u32 = 0x8;
+
+/// The case sees the settings only before and after the popup, so a box shown and read back
+/// inverted alike is not told apart.
+#[test]
+fn game_menu_sound_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "game_menu_sound",
+        |game, system, controls, report, text, _, fonts| {
+            game.header.set_hint_flags(text.chosen);
+            game_menu_sound(game, system, controls, report, fonts);
+            game.header.hint_flags()
+        },
+        Asking::SettingSound,
+        2000,
+        0x5cfc,
+    );
+}
+
+/// Whether tunes are played and whether the game's disc is noted in the drive, before the
+/// tune is picked. Another disc is never noted in the drive: the tracks it plays are picked
+/// at random, and `sound_play` is checked with it on its own.
+#[derive(Clone)]
+struct MusicCase {
+    music: i16,
+    game_disc: i16,
+}
+
+impl MusicCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        numbers_bytes(&[self.music, self.game_disc])
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.background_music_on = self.music;
+        game.is_game_disc_in_drive = self.game_disc != 0;
+        game.is_other_disc_in_drive = false;
+    }
+
+    fn written(game: &Game, system: &NotingSystem, (played, last): (i16, i16)) -> Vec<u8> {
+        numbers_bytes(&[
+            played,
+            last,
+            i16::from(game.is_game_disc_in_drive),
+            system.disc.player_calls,
+        ])
+    }
+}
+
+/// Tunes playing before: none, each the menu tells apart and those it does not, below the
+/// first, between the groups and past the last.
+const TUNES_PLAYING_BEFORE_THE_MENU: [i16; 33] = [
+    0, -1, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c,
+    0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c,
+    0x7fff,
+];
+/// Answers of the menu and of a group's: cancelled, none, each item and past the last.
+const MUSIC_ANSWERS: [i16; 19] = [
+    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 12, 0x65,
+];
+
+/// The popup's answers are scripted, and the calls noted draw the item marked as playing as
+/// they draw the others, so which item the tune playing marks is not seen here.
+#[test]
+fn game_menu_music_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "game_menu_music",
+        |game, system, controls, report, text, _, fonts| {
+            game.current_tune = text.chosen;
+            game_menu_music(game, system, controls, report, fonts);
+            game.current_tune
+        },
+        Asking::PickingMusic,
+        3000,
+        0x5cfd,
     );
 }
 
