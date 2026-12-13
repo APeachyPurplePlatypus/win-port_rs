@@ -432,6 +432,7 @@ use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{
     self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET, UNIT_TYPE_COUNT,
 };
+use colonization_rules::village_extortion::tribe_extortion;
 use colonization_rules::village_missions::{tribe_heresy, tribe_mission};
 use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_teaching::tribe_live;
@@ -1033,7 +1034,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 225] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 229] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1352,6 +1353,13 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 225] = [
     (
         b"HERESY1",
         b"%STRING0 heresy rejected for %STRING1 by the %STRING2\n\0",
+    ),
+    (b"EXTORTLAUGH", b"The %STRING0 laugh\n\0"),
+    (b"EXTORTNO", b"%STRING0 %STRING1 refused by %STRING2\n\0"),
+    (b"EXTORTPOOR", b"%STRING0 %STRING1 too poor\n\0"),
+    (
+        b"EXTORTSTUFF",
+        b"%STRING0 %STRING1 give %NUMBER0 %STRING2 to %STRING3\n\0",
     ),
 ];
 
@@ -31339,6 +31347,7 @@ struct AskCase {
     learning: Option<LearningCase>,
     founding: Option<FoundingCase>,
     heresy: Option<HeresyCase>,
+    extortion: Option<ExtortionCase>,
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     village_turn: Option<VillageTurnCase>,
@@ -39086,6 +39095,148 @@ impl HeresyCase {
     }
 }
 
+/// A demand for tribute, laid over the founding's case: the unit's square inside the trade's
+/// map's border and land laid on it, as a unit demands tribute from land; the village's flags; the tribe's anger, the powers' and the tribe's strengths, the
+/// map's continents, and the colonies' warehouses, stocks and powers, each colony on land and
+/// half of them on the unit's body of land, so that the tribute can be paid. The powers'
+/// whole strengths,
+/// the stocks and the anger stay small enough that every sum the routine makes fits 16 bits,
+/// where the 32-bit oracle would not wrap.
+#[derive(Clone)]
+struct ExtortionCase {
+    x: u8,
+    y: u8,
+    unit_terrain: u8,
+    village_flags: u8,
+    angers: [i16; EUROPEAN_NATION_COUNT as usize],
+    military_powers: [u16; EUROPEAN_NATION_COUNT as usize],
+    power_regions: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    tribe_regions: [u8; REGION_COUNT],
+    tribe_strength: u8,
+    continents: [u8; TRADE_MAP_BYTES],
+    colonies: [ExtortedColony; MISSION_COLONIES],
+}
+
+#[derive(Clone, Copy)]
+struct ExtortedColony {
+    warehouses: u8,
+    stock: [i16; GOODS_KIND_COUNT],
+    nation: u8,
+    terrain: u8,
+}
+
+const GOODS_KIND_COUNT: usize = 16;
+/// Flags: none, paid before, the capital's, and both.
+const EXTORTION_VILLAGE_FLAGS: [u8; 4] = [0, 0x10, 0x04, 0x14];
+/// Angers on each side of the bounds of refusal (50) and scorn (75), and below nought.
+const EXTORTION_ANGERS: [i16; 10] = [-60, -1, 0, 10, 49, 50, 74, 75, 200, 1000];
+/// Land: plain kinds, hills and mountains.
+const EXTORTION_LAND: [u8; 8] = [1, 4, 7, 11, 14, 22, 0x20, 0xa0];
+const EXTORTION_MILITARY_POWERS: [u16; 6] = [0, 1, 10, 100, 1000, 5000];
+/// Stocks: none, some, near and past the warehouse's room, and below nought.
+const EXTORTION_STOCKS: [i16; 7] = [0, 5, 90, 100, 195, 300, -20];
+
+fn random_extortion_case(
+    dice: &mut Dice,
+    nation: i16,
+    colony_records: &[[u8; colony::COLONY_RECORD_BYTES]; MISSION_COLONIES],
+) -> ExtortionCase {
+    let mut case = ExtortionCase {
+        x: 1 + dice.roll(TRADE_MAP_SIZE.width as u32 - 2) as u8,
+        y: 1 + dice.roll(TRADE_MAP_SIZE.height as u32 - 2) as u8,
+        unit_terrain: dice.pick(&EXTORTION_LAND),
+        village_flags: dice.pick(&EXTORTION_VILLAGE_FLAGS),
+        angers: std::array::from_fn(|_| dice.pick(&EXTORTION_ANGERS)),
+        military_powers: std::array::from_fn(|_| dice.pick(&EXTORTION_MILITARY_POWERS)),
+        power_regions: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+        tribe_regions: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        tribe_strength: dice.roll(0x100) as u8,
+        continents: std::array::from_fn(|_| {
+            let owner = match dice.roll(13) {
+                12 => HERESY_NOBODY,
+                nation => nation as u8,
+            };
+            owner << HERESY_OWNER_SHIFT | dice.roll(0x10) as u8
+        }),
+        colonies: std::array::from_fn(|_| ExtortedColony {
+            warehouses: dice.roll(3) as u8,
+            stock: std::array::from_fn(|_| dice.pick(&EXTORTION_STOCKS)),
+            nation: match dice.roll(4) {
+                0 => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8,
+                _ => nation as u8,
+            },
+            terrain: dice.pick(&EXTORTION_LAND),
+        }),
+    };
+    let unit_square = map_square(case.x, case.y);
+    for record in colony_records {
+        if dice.roll(2) == 0 {
+            continue;
+        }
+        let colony_square = map_square(record[colony::X_OFFSET], record[colony::Y_OFFSET]);
+        let land = case.continents[unit_square] & REGION_BITS;
+        case.continents[colony_square] = case.continents[colony_square] & !REGION_BITS | land;
+    }
+    case
+}
+
+/// The body of land in a continent byte's low four bits.
+const REGION_BITS: u8 = 0x0f;
+
+fn map_square(x: u8, y: u8) -> usize {
+    usize::from(y) * TRADE_MAP_SIZE.width as usize + usize::from(x)
+}
+
+impl ExtortionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.x, self.y, self.unit_terrain, self.village_flags];
+        bytes.extend(numbers_bytes(&self.angers));
+        bytes.extend(numbers_bytes(
+            &self.military_powers.map(|power| power as i16),
+        ));
+        bytes.extend(self.power_regions.concat());
+        bytes.extend(self.tribe_regions);
+        bytes.push(self.tribe_strength);
+        bytes.extend(self.continents);
+        for colony in &self.colonies {
+            bytes.push(colony.warehouses);
+            bytes.extend(numbers_bytes(&colony.stock));
+            bytes.extend([colony.nation, colony.terrain]);
+        }
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit: i16) {
+        let record = &mut game.units.records[unit as usize].0;
+        record[0] = self.x;
+        record[1] = self.y;
+        game.map.terrain[map_square(self.x, self.y)] = self.unit_terrain;
+        game.settlements[TRADE_VILLAGE].0[settlement::FLAGS_OFFSET] = self.village_flags;
+        let tribe = game.current.tribe_requested as usize;
+        for (nation, anger) in self.angers.iter().enumerate() {
+            let anger_at = TRIBE_ANGER_OFFSET + nation * 2;
+            game.tribes[tribe].0[anger_at..anger_at + 2].copy_from_slice(&anger.to_le_bytes());
+        }
+        game.standings.military_powers[..self.military_powers.len()]
+            .copy_from_slice(&self.military_powers);
+        game.regions.field_attacks = self.power_regions;
+        game.tribe_region_strengths[tribe] = self.tribe_regions;
+        game.tribe_strengths[tribe] = self.tribe_strength;
+        game.map.continents.copy_from_slice(&self.continents);
+        for (colony, given) in game.colonies.iter_mut().zip(&self.colonies) {
+            colony.0[colony::WAREHOUSE_LEVEL_OFFSET] = given.warehouses;
+            for (goods, amount) in given.stock.iter().enumerate() {
+                let at = colony::STOCK_OFFSET + goods * 2;
+                colony.0[at..at + 2].copy_from_slice(&amount.to_le_bytes());
+            }
+            colony.0[colony::NATION_OFFSET] = given.nation;
+            let square = map_square(colony.0[colony::X_OFFSET], colony.0[colony::Y_OFFSET]);
+            game.map.terrain[square] = given.terrain;
+        }
+        game.difficulty_words = std::array::from_fn(|word| word as i16 % 2);
+    }
+}
+
 /// A visit to learn, laid over the trade's case: whether only the skill is found, the
 /// game's seed, the unit's speciality, the village's flags and the tribe's drift in rum,
 /// which can turn the price it asks for rum above nought.
@@ -39722,6 +39873,9 @@ impl AskCase {
         if let Some(heresy) = &self.heresy {
             bytes.extend(heresy.oracle_input());
         }
+        if let Some(extortion) = &self.extortion {
+            bytes.extend(extortion.oracle_input());
+        }
         if let Some(meeting) = &self.meeting {
             bytes.extend(meeting.oracle_input());
         }
@@ -39976,6 +40130,9 @@ impl AskCase {
         if let Some(heresy) = &self.heresy {
             heresy.set_up(&mut game, self.letter_limit);
         }
+        if let Some(extortion) = &self.extortion {
+            extortion.set_up(&mut game, self.letter_limit);
+        }
         if let Some(meeting) = &self.meeting {
             meeting.set_up(&mut game, self.letter_limit);
         }
@@ -40229,6 +40386,11 @@ impl AskCase {
         if self.founding.is_some() {
             bytes.extend(FoundingCase::written(&game, &system));
         }
+        if self.extortion.is_some() {
+            for colony in &game.colonies[..MISSION_COLONIES] {
+                bytes.extend(colony.0);
+            }
+        }
         if self.meeting.is_some() {
             bytes.extend(WagonMeeting::written(&game));
         }
@@ -40408,6 +40570,7 @@ enum Asking {
     Learning,
     Missioning,
     Denouncing,
+    Extorting,
     /// The current colony's strength against an attack is counted over the stack's case and
     /// the strength's, which may run a popup for the colony's square.
     CountingStrength,
@@ -40723,9 +40886,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::LeavingGame => 0,
         Asking::BringingTreasure => dice.roll(4) as i16,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
-        Asking::Learning | Asking::MeetingWagons | Asking::Missioning | Asking::Denouncing => {
-            dice.pick(&TRADE_UNITS)
-        }
+        Asking::Learning
+        | Asking::MeetingWagons
+        | Asking::Missioning
+        | Asking::Denouncing
+        | Asking::Extorting => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
@@ -40750,7 +40915,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::Defending | Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
             Asking::Trading | Asking::MeetingWagons => dice.pick(&TRADE_POWERS),
-            Asking::Learning | Asking::Missioning | Asking::Denouncing => {
+            Asking::Learning | Asking::Missioning | Asking::Denouncing | Asking::Extorting => {
                 dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16
             }
             Asking::Menacing => random_menaced_flags(dice),
@@ -40780,6 +40945,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Learning
                 | Asking::Missioning
                 | Asking::Denouncing
+                | Asking::Extorting
                 | Asking::MeetingWagons
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
@@ -40920,7 +41086,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Learning
         | Asking::MeetingWagons
         | Asking::Missioning
-        | Asking::Denouncing => Some(random_trade_case(dice)),
+        | Asking::Denouncing
+        | Asking::Extorting => Some(random_trade_case(dice)),
         _ => None,
     };
     let learning = match asking {
@@ -40928,13 +41095,19 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let founding = match (asking, &trade) {
-        (Asking::Missioning | Asking::Denouncing, Some(trade)) => {
+        (Asking::Missioning | Asking::Denouncing | Asking::Extorting, Some(trade)) => {
             Some(random_founding_case(dice, trade.tribe, letter_limit))
         }
         _ => None,
     };
     let heresy = match (asking, &trade) {
         (Asking::Denouncing, Some(_)) => Some(random_heresy_case(dice)),
+        _ => None,
+    };
+    let extortion = match (asking, &founding) {
+        (Asking::Extorting, Some(founding)) => {
+            Some(random_extortion_case(dice, kind, &founding.colonies))
+        }
         _ => None,
     };
     let meeting = match asking {
@@ -40949,7 +41122,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Learning
         | Asking::MeetingWagons
         | Asking::Missioning
-        | Asking::Denouncing => trade
+        | Asking::Denouncing
+        | Asking::Extorting => trade
             .as_ref()
             .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
@@ -41426,6 +41600,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         learning,
         founding,
         heresy,
+        extortion,
         meeting,
         threat,
         village_turn,
@@ -42378,6 +42553,32 @@ fn tribe_heresy_matches_the_original() {
         Asking::Denouncing,
         3000,
         0x4e25,
+    );
+}
+
+/// A demand for tribute at the village of the trade's case, by each power, with its
+/// strengths, the tribe's and its anger varied, and colonies near or none.
+#[test]
+fn tribe_extortion_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_extortion",
+        |game, system, controls, report, text, nation, fonts| {
+            let tribe_nation = game.current.tribe_requested + i16::from(EUROPEAN_NATION_COUNT);
+            tribe_extortion(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                nation,
+                tribe_nation,
+                fonts,
+            );
+            0
+        },
+        Asking::Extorting,
+        3000,
+        0x0e70,
     );
 }
 

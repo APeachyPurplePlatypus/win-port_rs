@@ -324,6 +324,7 @@ pub mod unit_table;
 pub mod unit_turn;
 pub mod unit_type;
 pub mod village;
+pub mod village_extortion;
 pub mod village_missions;
 pub mod village_removal;
 pub mod village_teaching;

@@ -15991,6 +15991,10 @@ extern Font *g_popup_font_small;
     "MISSION3\0%STRING0 of %STRING1 feared\n\0" \
     "HERESY0\0%STRING0 heresy upheld against %STRING1 by the %STRING2\n\0" \
     "HERESY1\0%STRING0 heresy rejected for %STRING1 by the %STRING2\n\0" \
+    "EXTORTLAUGH\0The %STRING0 laugh\n\0" \
+    "EXTORTNO\0%STRING0 %STRING1 refused by %STRING2\n\0" \
+    "EXTORTPOOR\0%STRING0 %STRING1 too poor\n\0" \
+    "EXTORTSTUFF\0%STRING0 %STRING1 give %NUMBER0 %STRING2 to %STRING3\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22372,6 +22376,92 @@ static int denounced(void *name, int unit, void *typed, int nation)
 
 static void run_tribe_heresy_cases(void) { run_popup_ask_cases(denounced); }
 
+/* tribe_extortion
+ * Run as tribe_mission's runner runs it, with the demand's own case laid over the unit, the
+ * powers' and the tribe's strengths, the map and the colonies, and the same answer followed
+ * by the first MISSION_COLONIES colonies' records. Difficulty word D is the first of
+ * SEARCH_POOL's texts for an even D and the second for an odd one.
+ * case:   after tribe_mission's case, the unit's column and row, the terrain laid on its
+ *         square and the village's flags (one byte each); the tribe's anger at each power (16-bit each); each power's whole
+ *         strength (16-bit each) and strength on each body of land (one byte each); the
+ *         tribe's strength on each body of land and its whole strength (one byte each); the
+ *         map's continents; for each of the first MISSION_COLONIES colonies its warehouse
+ *         level (one byte), its stock of each goods (16-bit each), its power and the
+ *         terrain laid on its square (one byte each). */
+#define EXTORTION_REGIONS 16
+#define EXTORTION_DIFFICULTIES 5
+
+extern void tribe_extortion(int u, int nat, int named);
+
+struct extortion_case {
+    unsigned char x, y, unit_terrain, village_flags;
+    i16 angers[TRADE_POWERS];
+    u16 military_powers[TRADE_POWERS];
+    unsigned char power_regions[TRADE_POWERS][EXTORTION_REGIONS];
+    unsigned char tribe_regions[EXTORTION_REGIONS];
+    unsigned char tribe_strength;
+    unsigned char continents[TRADE_MAP_BYTES];
+    struct {
+        unsigned char warehouses;
+        i16 stock[TRADE_GOODS];
+        unsigned char nation, terrain;
+    } __attribute__((packed)) colonies[MISSION_COLONIES];
+} __attribute__((packed));
+
+static unsigned char extortion_continents[TRADE_MAP_BYTES];
+
+static void set_up_the_extortion(const struct extortion_case *demand, int tribe, int unit)
+{
+    int index;
+
+    g_units[unit].x = demand->x;
+    g_units[unit].y = demand->y;
+    trade_terrain[demand->y * TRADE_MAP_COLUMNS + demand->x] = demand->unit_terrain;
+    g_settlements[TRADE_VILLAGE].flags = demand->village_flags;
+    for (index = 0; index < TRADE_POWERS; index++) {
+        g_tribes[tribe].anger[index] = demand->angers[index];
+        g_military_power[index] = demand->military_powers[index];
+    }
+    __builtin_memcpy(g_nation_region_strength, demand->power_regions, sizeof demand->power_regions);
+    __builtin_memcpy(g_tribe_region[tribe], demand->tribe_regions, EXTORTION_REGIONS);
+    g_tribe_strength[tribe] = demand->tribe_strength;
+    __builtin_memcpy(extortion_continents, demand->continents, TRADE_MAP_BYTES);
+    g_plane2 = extortion_continents;
+    for (index = 0; index < MISSION_COLONIES; index++) {
+        g_colonies[index].warehouses = demand->colonies[index].warehouses;
+        __builtin_memcpy(g_colonies[index].stock, demand->colonies[index].stock,
+                         sizeof g_colonies[index].stock);
+        g_colonies[index].nation = demand->colonies[index].nation;
+        trade_terrain[g_colonies[index].y * TRADE_MAP_COLUMNS + g_colonies[index].x] =
+            demand->colonies[index].terrain;
+    }
+    for (index = 0; index < EXTORTION_DIFFICULTIES; index++)
+        g_difficulty_words[index] = (i16)(index % 2);
+}
+
+static int extorted(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct founding_case mission;
+    struct extortion_case demand;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&mission, sizeof mission)
+        || !read_exactly(&demand, sizeof demand))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_mission(&mission, unit);
+    set_up_the_extortion(&demand, trade.tribe, unit);
+    tribe_extortion(unit, nation, trade.tribe_nation);
+    write_the_village_visit(&trade, unit);
+    write_exactly(g_colonies, MISSION_COLONIES * sizeof g_colonies[0]);
+    return 0;
+}
+
+static void run_tribe_extortion_cases(void) { run_popup_ask_cases(extorted); }
+
 
 /* tribe_hostile
  * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
@@ -24074,6 +24164,7 @@ const struct oracle_runner window_system_runners[] = {
     { "europe_click_unit", run_europe_click_unit_cases },
     { "tribe_mission", run_tribe_mission_cases },
     { "tribe_heresy", run_tribe_heresy_cases },
+    { "tribe_extortion", run_tribe_extortion_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },
