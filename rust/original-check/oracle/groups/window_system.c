@@ -10140,18 +10140,13 @@ struct europe_ships_case {
 
 extern void EuropeWin_DrawEuropeShips(void *window, int redraw);
 
-static void draw_EuropeWin_DrawEuropeShips(void)
+static void put_europe_ships_case(const struct europe_ships_case *given)
 {
-    struct europe_ships_case ships;
+    struct europe_ships_case ships = *given;
     i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
     int kind;
     int unit;
 
-    read_exactly(&ships, sizeof ships);
-    EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
-    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
-    __builtin_memset(noted, 0, sizeof noted);
-    calls_made = 0;
     put_piece_case();
     number_the_misc_words();
     for (kind = 0; kind < UNIT_KINDS; kind++) {
@@ -10173,12 +10168,91 @@ static void draw_EuropeWin_DrawEuropeShips(void)
     g_europe_selected_ship = ships.chosen;
     g_europe_ship_highlight = ships.highlighted;
     g_drag_mode = ships.drag_mode;
+}
+
+static void draw_EuropeWin_DrawEuropeShips(void)
+{
+    struct europe_ships_case ships;
+
+    read_exactly(&ships, sizeof ships);
+    EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_europe_ships_case(&ships);
     EuropeWin_DrawEuropeShips((void *)drawn_window, ships.shown_at_once);
 }
 static void run_EuropeWin_DrawEuropeShips_cases(void)
 {
     run_drawn_cases(draw_EuropeWin_DrawEuropeShips);
 }
+
+/* europe_change_mode
+ * On the game's Europe screen, which holds the drawn window's bytes while the routine runs.
+ * The ships and units are set up as for EuropeWin_DrawEuropeShips; then the title as for
+ * EuropeWin_DrawTitle, from the title's numbers and more numbers given in place of the
+ * case's; then the market as for EuropeWin_DrawMarket, from the four numbers given for it;
+ * and the unit picked on the docks. The power shown is the title's. Calls are noted from
+ * the one the case names on, as many as are noted.
+ * answer's numbers: the title's bytes weighted by their places. */
+struct europe_mode_case {
+    struct europe_ships_case ships;
+    i16 title_numbers[6];
+    i16 title_more[10];
+    i16 market[4];
+    i16 docks_picked;
+    i16 first_call_noted;
+} __attribute__((packed));
+
+extern void europe_change_mode(void);
+
+static ColChild *set_up_the_title_given(const struct europe_mode_case *mode)
+{
+    i16 case_numbers[6];
+    i16 case_more[10];
+    ColChild *child;
+
+    __builtin_memcpy(case_numbers, drawn.numbers, sizeof case_numbers);
+    __builtin_memcpy(case_more, drawn.more, sizeof case_more);
+    __builtin_memcpy(drawn.numbers, mode->title_numbers, sizeof case_numbers);
+    __builtin_memcpy(drawn.more, mode->title_more, sizeof case_more);
+    child = set_up_europe_title();
+    __builtin_memcpy(drawn.numbers, case_numbers, sizeof case_numbers);
+    __builtin_memcpy(drawn.more, case_more, sizeof case_more);
+    return child;
+}
+
+static void draw_europe_change_mode(void)
+{
+    struct europe_mode_case mode;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    int nation;
+    ColChild *child;
+    int goods;
+
+    read_exactly(&mode, sizeof mode);
+    nation = mode.title_numbers[5];
+    EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    child = set_up_the_title_given(&mode);
+    put_europe_ships_case(&mode.ships);
+    *shown_nation = (i16)nation;
+    for (goods = 0; goods < GOODS_KINDS; goods++) {
+        g_nations[nation].price[goods] = (signed char)(mode.market[0] + goods * mode.market[1]);
+        g_goods[goods].spread = (signed char)(mode.market[2] + goods);
+    }
+    g_nations[nation].boycott = mode.market[3];
+    g_land_unit_index = mode.docks_picked;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    noting_a_stretch = 1;
+    first_call_noted = mode.first_call_noted;
+    calls_passed_over = 0;
+    run_on_a_game_window(europe_screen_object, sizeof europe_screen_object, europe_change_mode);
+    noting_a_stretch = 0;
+    drawn_result = weighted_title(child);
+}
+static void run_europe_change_mode_cases(void) { run_drawn_cases(draw_europe_change_mode); }
 
 /* ColonyWin_DrawColonyUnits
  * Units 0 and 1 are set up as for PieceDraw, misc words are numbered as
@@ -23205,6 +23279,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
+    { "europe_change_mode", run_europe_change_mode_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
     { "EuropeWin_DrawInbound", run_EuropeWin_DrawInbound_cases },
     { "EuropeWin_DrawOutBound", run_EuropeWin_DrawOutBound_cases },

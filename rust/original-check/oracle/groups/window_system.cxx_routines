@@ -86,6 +86,7 @@ ColonyWin_DrawBuildings
 ColonyWin_DrawColonyShips
 ColonyWin_DrawColonyMap
 EuropeWin_DrawEuropeShips
+europe_change_mode
 ColonyWin_DrawColonyUnits
 EuropeWin_DrawInbound
 EuropeWin_DrawOutBound
