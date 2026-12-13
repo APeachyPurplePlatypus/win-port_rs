@@ -435,6 +435,7 @@ use colonization_rules::unit_type::{
     self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET, UNIT_TYPE_COUNT,
 };
 use colonization_rules::village_extortion::tribe_extortion;
+use colonization_rules::village_icon::teepee_draw;
 use colonization_rules::village_incitement::tribe_incite;
 use colonization_rules::village_missions::{tribe_heresy, tribe_mission};
 use colonization_rules::village_removal::delete_village;
@@ -43248,6 +43249,164 @@ fn village_anger_matches_the_original() {
         4000,
         0x5c80,
     );
+}
+
+/// Matches `struct teepee_case` in `oracle/groups/window_system.c`: a settlement drawn on
+/// the village's case.
+struct TeepeeCase {
+    drawn: DrawnCase,
+    village: VillageCase,
+    flags: u8,
+    angers: [i16; EUROPEAN_NATION_COUNT as usize],
+    tribe_alarms: [[i16; EUROPEAN_NATION_COUNT as usize]; TRIBE_COUNT],
+    tribe_colours: [u8; TRIBE_COUNT],
+    nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
+}
+
+impl DrawnCaseWithMore for TeepeeCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        bytes.push(self.flags);
+        bytes.extend(numbers_bytes(&self.angers));
+        bytes.extend(numbers_bytes(&self.tribe_alarms.concat()));
+        bytes.extend(self.tribe_colours);
+        bytes.extend(self.nation_colours);
+        bytes
+    }
+}
+
+const TEEPEE_CASE_WRITER: &str = "the teepee's case";
+/// Missions: none, each power's, an expert's and higher bits. Those whose low four bits
+/// name no power are left out: the original reads past its four colours for them.
+const TEEPEE_MISSIONS: [i8; 8] = [-1, -128, 0, 1, 2, 3, 0x10, 0x53];
+/// Each side of the moods and of nought, and the most a word holds.
+const TEEPEE_ANGERS: [i16; 11] = [-5, 0, 1, 31, 32, 64, 95, 96, 200, -32768, 32767];
+/// Each side of war.
+const TEEPEE_TRIBE_ALARMS: [i16; 6] = [-1, 0, 74, 75, 76, 200];
+/// Power colours that keep the alarm's colour entry inside its twelve; the game's own are
+/// 10 to 14.
+const TEEPEE_NATION_COLOURS: [u8; 7] = [6, 10, 11, 12, 13, 14, 17];
+const TEEPEE_ZOOMS: [i16; 8] = [-1, 0, 4, 8, 12, 99, 100, 101];
+const TEEPEE_FLAGS: [u8; 4] = [0, CAPITAL_FLAG_GIVEN, 0xff, !CAPITAL_FLAG_GIVEN];
+const CAPITAL_FLAG_GIVEN: u8 = 0x04;
+
+/// The village's case with a unit flagged on a square only where a unit the game counts
+/// stands, so that no search for the units on a square reports one missing; such a report
+/// shows a popup, which the drawing's runner cannot answer, and `village_anger`'s own check
+/// covers it.
+fn village_without_missing_units(dice: &mut Dice) -> VillageCase {
+    let mut village = random_village_case(dice);
+    for settlement in &mut village.settlements {
+        settlement.mission = dice.pick(&TEEPEE_MISSIONS);
+    }
+    for feature in &mut village.planes[1] {
+        *feature &= !UNIT_FEATURE;
+    }
+    let width = usize::from(village.map_size.width as u16);
+    let height = usize::from(village.map_size.height as u16);
+    let counted = usize::try_from(village.unit_count).unwrap_or(0);
+    for unit in village.units.iter().take(counted) {
+        let (x, y) = (usize::from(unit.x), usize::from(unit.y));
+        if x < width && y < height {
+            village.planes[1][y * width + x] |= UNIT_FEATURE;
+        }
+    }
+    village
+}
+
+fn random_teepee_case(dice: &mut Dice, window: &DrawnCase) -> TeepeeCase {
+    let numbers = [
+        dice.pick(&TEEPEE_ZOOMS),
+        dice.roll(VILLAGE_SETTLEMENTS as u32) as i16,
+        dice.pick(&[-1, 0, 1, 2, 3]),
+        dice.pick(&[0, 1, 0xff, 0x100]),
+        dice.pick(&[-1, 0, 1, 2, 3, 16, 33]),
+        dice.roll(0x100) as i16,
+    ];
+    TeepeeCase {
+        drawn: DrawnCase { numbers, ..*window },
+        village: village_without_missing_units(dice),
+        flags: dice.pick(&TEEPEE_FLAGS),
+        angers: std::array::from_fn(|_| dice.pick(&TEEPEE_ANGERS)),
+        tribe_alarms: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&TEEPEE_TRIBE_ALARMS))
+        }),
+        tribe_colours: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        nation_colours: std::array::from_fn(|_| dice.pick(&TEEPEE_NATION_COLOURS)),
+    }
+}
+
+fn draw_teepee_case(
+    case: &TeepeeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let numbers = case.drawn.numbers;
+    let settlement = numbers[1];
+    case.village.set_up(game);
+    let record = &mut game.settlements[settlement as usize].0;
+    record[settlement::FLAGS_OFFSET] = case.flags;
+    record[settlement::ANGER_OFFSET..][..2 * case.angers.len()]
+        .copy_from_slice(&numbers_bytes(&case.angers));
+    for (tribe, alarms) in case.tribe_alarms.iter().enumerate() {
+        for (power, alarm) in alarms.iter().enumerate() {
+            set_anger(
+                &mut game.tribes,
+                tribe as i16,
+                power as i16,
+                *alarm,
+                TEEPEE_CASE_WRITER,
+            );
+        }
+    }
+    game.data_tables.tribe_colours = case.tribe_colours;
+    game.nation_colours = case.nation_colours;
+    game.header.0[HEADER_VIEW_NATION_OFFSET..][..2].copy_from_slice(&numbers[2].to_le_bytes());
+    game.debug_flags = numbers[3];
+    game.map_zoom = numbers[4];
+    game.text_color = numbers[5] as u8;
+
+    let mut controls = Controls::default();
+    teepee_draw(
+        game,
+        system,
+        &mut controls,
+        &report_window_showing(-1),
+        &case.drawn.port(),
+        settlement,
+        case.drawn.inside[0],
+        case.drawn.inside[1],
+        numbers[0],
+        START_FONTS[0],
+    );
+    let angers = &game.settlements[settlement as usize].0[settlement::ANGER_OFFSET..];
+    ([0, 0], angers[..2 * case.angers.len()].to_vec())
+}
+
+/// Each level of tribe, capitals and not, the alarm of the viewer and of other powers at
+/// each mood and count, missions of each power, and the debug option.
+///
+/// Left out: missions whose low four bits name no power and power colours that take the
+/// alarm's colour entry past its twelve, where the original reads past its tables; units
+/// a square's flag counts but the game does not, which show a popup.
+#[test]
+fn teepee_draw_matches_the_original() {
+    const CASES_EACH: usize = 2000;
+
+    let mut dice = Dice(0x5c90);
+    let cases: Vec<TeepeeCase> = drawn_windows()
+        .iter()
+        .flat_map(|window| {
+            (0..CASES_EACH)
+                .map(|_| random_teepee_case(&mut dice, window))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("TeepeeDraw", &cases, draw_teepee_case);
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the

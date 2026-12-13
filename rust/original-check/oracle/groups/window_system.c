@@ -17004,6 +17004,56 @@ static int village_threatened(void *name, int settlement, void *typed, int is_st
 
 static void run_village_anger_cases(void) { run_popup_ask_cases(village_threatened); }
 
+/* TeepeeDraw
+ * Draws a settlement of the village's case, read after the drawn case, at the case's inside.
+ * The village's case goes on with the teepee's own case:
+ * case:    the settlement's flags (one byte) and its anger at each power (16-bit each); each
+ *          tribe's alarm at each power (16-bit each); each tribe's colour and each power's
+ *          (one byte each).
+ * numbers: the zoom; the settlement drawn; the view nation; the debug flags; the map's zoom;
+ *          the text colour
+ * answer:  before the drawn case's answer, the settlement's anger at each power (16-bit
+ *          each). */
+struct teepee_case {
+    unsigned char flags;
+    i16 angers[4];
+    i16 tribe_alarms[TRIBE_RECORDS][4];
+    unsigned char tribe_colours[TRIBE_RECORDS];
+    unsigned char nation_colours[4];
+} __attribute__((packed));
+
+extern void TeepeeDraw(GRPort *port, int s, int x, int y, int zoom);
+
+static void draw_TeepeeDraw(void)
+{
+    struct teepee_case teepee;
+    int settlement = drawn.numbers[1];
+    int index;
+    int power;
+
+    set_up_the_village();
+    if (!read_exactly(&teepee, sizeof teepee))
+        exit(1);
+    g_settlements[settlement].flags = teepee.flags;
+    for (power = 0; power < 4; power++) {
+        g_settlements[settlement].anger[power] = teepee.angers[power];
+        g_nation_colour[power] = teepee.nation_colours[power];
+    }
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        for (power = 0; power < 4; power++)
+            g_tribes[index].anger[power] = teepee.tribe_alarms[index][power];
+        g_tribe_colour[index] = teepee.tribe_colours[index];
+    }
+    g_game.view_nation = drawn.numbers[2];
+    g_debug_flags = drawn.numbers[3];
+    g_zoom = drawn.numbers[4];
+    g_text_colour = (unsigned char)drawn.numbers[5];
+    TeepeeDraw((GRPort *)drawn_window, settlement, drawn.inside[0], drawn.inside[1],
+               drawn.numbers[0]);
+    write_exactly(g_settlements[settlement].anger, sizeof g_settlements[settlement].anger);
+}
+static void run_TeepeeDraw_cases(void) { run_drawn_cases(draw_TeepeeDraw); }
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -24576,6 +24626,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_DrawTitleBar", run_ColChild_DrawTitleBar_cases },
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },
+    { "TeepeeDraw", run_TeepeeDraw_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },
