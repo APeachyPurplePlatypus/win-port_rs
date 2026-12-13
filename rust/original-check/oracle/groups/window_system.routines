@@ -666,3 +666,5 @@ route_delete
 orders_port
 stack_icon
 win_draw_text_default
+siege_check
+siege_check_2

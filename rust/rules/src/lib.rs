@@ -234,6 +234,7 @@ pub mod settlement;
 pub mod shared_host;
 pub mod sheet_pictures;
 pub mod shutdown;
+pub mod sieges;
 pub mod sighting;
 pub mod sound;
 pub mod sprite_drag;
