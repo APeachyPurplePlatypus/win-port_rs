@@ -702,6 +702,8 @@ pub struct Game {
     pub resource_names: [i16; RESOURCE_NAME_COUNT],
     /// The top unit on the current colony's square.
     pub colony_square_first_unit: i16,
+    /// Whether moving a colonist has left the current colony with no people.
+    pub is_colony_left_empty: bool,
     /// How much the cargo slot last found by `find_cargo` holds.
     pub found_cargo_amount: i16,
     /// Not nought while the cargo `capture_cargo` gave is to be announced as captured.
@@ -1008,6 +1010,7 @@ impl Game {
             forest_pattern: [0; FOREST_PATTERN_SQUARES],
             resource_names: [0; RESOURCE_NAME_COUNT],
             colony_square_first_unit: 0,
+            is_colony_left_empty: false,
             found_cargo_amount: 0,
             cargo_captured: 0,
             job_popup_active: 0,
