@@ -220,6 +220,10 @@ impl Unit {
         self.0[COUNTER_OFFSET]
     }
 
+    pub fn set_counter(&mut self, counter: u8) {
+        self.0[COUNTER_OFFSET] = counter;
+    }
+
     pub fn specialty(&self) -> Specialty {
         Specialty(self.0[SPECIALTY_OFFSET] as i8)
     }
