@@ -698,6 +698,7 @@ colony_field_table
 colony_indian_table
 compute_colony_base_parameters
 compute_colony_parameters
+colony_panels_reset
 sort_colonists_by_profession
 sort_pairs_by_key
 get_progress

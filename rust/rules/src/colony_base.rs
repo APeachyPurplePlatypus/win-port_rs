@@ -10,6 +10,10 @@ use crate::host::{
     CdPlayer, Drawing, Resources, SoundPlayer, SystemControls, TickClock, WindowSystem,
 };
 use crate::land_taking::pick_up_invalid_colonists;
+use crate::placeholders::{
+    draw_colonists, draw_colony_map, draw_colony_ships, draw_market, draw_miscellaneous,
+    empty_1010_bddc, empty_1010_bdf8, empty_1010_be3e, empty_1010_bf37,
+};
 use crate::popup_text::PopupFonts;
 use crate::stack_counts::colony_cargo_units;
 use crate::window_classes::ReportWindowParts;
@@ -62,4 +66,34 @@ pub fn compute_colony_parameters(
 ) {
     compute_colony_base_parameters(game, host, clock, controls, report, fonts);
     compute_colony_dynamic(game, host, controls, report, fonts);
+}
+
+/// The original's `colony_panels_reset`: works out the current colony as
+/// [`compute_colony_parameters`] does, then resets each of the colony screen's panels, none
+/// of which does anything.
+pub fn colony_panels_reset(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    const UNREAD: i16 = 0;
+    compute_colony_parameters(game, host, clock, controls, report, fonts);
+    empty_1010_bddc();
+    empty_1010_bdf8(UNREAD);
+    draw_colony_map(UNREAD);
+    draw_colonists(UNREAD);
+    draw_market(UNREAD);
+    empty_1010_bf37(UNREAD, UNREAD);
+    draw_colony_ships(UNREAD);
+    draw_miscellaneous(UNREAD);
+    empty_1010_be3e(UNREAD);
 }
