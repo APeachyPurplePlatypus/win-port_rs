@@ -15955,6 +15955,9 @@ extern Font *g_popup_font_small;
     "TUTORIAL16\0Grow more food\n\0" \
     "KISSUP\0%STRING1 boycotts %STRING0\nPay %NUMBER0?\n@OPTIONS\nNo\nNot now\nPay\n\0" \
     "KISSSORRY\0Only %NUMBER0 in the treasury\n\0" \
+    "KINGNO\0No more gold for you\n\0" \
+    "KINGFUND\0The crown offers %NUMBER0\n@OPTIONS\nNo\nYes\n\0" \
+    "KINGTAX\0Tax up %NUMBER0 to %NUMBER1%%\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -21067,6 +21070,61 @@ static void draw_free_boycott(void)
 }
 static void run_free_boycott_cases(void) { run_drawn_cases(draw_free_boycott); }
 
+/* king_grant_funds
+ * As europe_change_mode's case, the current power being the one the screen shows, as
+ * set_europe makes it; then who plays the power, the game's difficulty, the power's tax and
+ * the grants it has taken, the task at which each popup's first loop is ended, each being
+ * answered at the next, how far the clock moves each time it is read from nought, and the
+ * answers to the first, the second and every later popup (16-bit each); the power's gold
+ * (32-bit).
+ * answer's numbers: the title's bytes weighted by their places, and the power's tax;
+ * more answer: the power's gold and the first number for the next message (32-bit each),
+ * and the grants it has taken (one byte). */
+struct grant_case {
+    i16 control;
+    i16 difficulty;
+    i16 tax;
+    i16 grants_taken;
+    i16 popup_task;
+    i16 tick_step;
+    i16 answers[ASKING_ROUNDS_TOLD_APART];
+    i32 gold;
+} __attribute__((packed));
+
+extern void king_grant_funds(void);
+
+static void draw_king_grant_funds(void)
+{
+    struct europe_mode_case mode;
+    struct grant_case grant;
+    ColChild *child = put_europe_mode_case(&mode);
+    int nation = mode.title_numbers[5];
+    i32 sums[2];
+
+    if (!read_exactly(&grant, sizeof grant))
+        exit(1);
+    set_europe(nation);
+    g_nation_text[nation].control = (signed char)grant.control;
+    g_game.difficulty = (unsigned char)grant.difficulty;
+    g_nations[nation].tax = (signed char)grant.tax;
+    g_nations[nation].grants_taken = (unsigned char)grant.grants_taken;
+    g_nations[nation].gold = grant.gold;
+    g_text_args[0] = 0;
+    answer_the_lesson_at(grant.popup_task);
+    __builtin_memcpy(ask_given.answers, grant.answers, sizeof ask_given.answers);
+    ticks_to_report = 0;
+    ticks_step = grant.tick_step;
+    run_noting_a_stretch_on_europe(mode.first_call_noted, king_grant_funds);
+    stop_answering_the_lesson();
+    drawn_result = weighted_title(child);
+    second_drawn_result = g_nations[nation].tax;
+    sums[0] = (i32)g_nations[nation].gold;
+    sums[1] = (i32)g_text_args[0];
+    write_exactly(sums, sizeof sums);
+    write_exactly(&g_nations[nation].grants_taken, 1);
+}
+static void run_king_grant_funds_cases(void) { run_drawn_cases(draw_king_grant_funds); }
+
 /* EuropeWin_DrawInbound and EuropeWin_DrawOutBound
  * The units are set up as for PieceDraw, unit 0 and unit 1, misc words are numbered as
  * number_the_misc_words does, and each power's country is as for the crown's demands. Then
@@ -23679,6 +23737,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
     { "draw_europe_screen", run_draw_europe_screen_cases },
     { "free_boycott", run_free_boycott_cases },
+    { "king_grant_funds", run_king_grant_funds_cases },
     { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
     { "EuropeWin_MotherFuckinAsciiParse", run_EuropeWin_MotherFuckinAsciiParse_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
