@@ -186,6 +186,10 @@ impl GameHeader {
         read_i16(&self.0, TURN_COUNTER_OFFSET)
     }
 
+    pub fn set_turn_counter(&mut self, turns: i16) {
+        write_i16(&mut self.0, TURN_COUNTER_OFFSET, turns);
+    }
+
     /// What Europe's market counts as sold of a kind of goods besides the powers' own sales.
     pub fn base_sales(&self, goods: usize) -> i16 {
         read_i16(&self.0, BASE_SALES_OFFSET + 2 * goods)
