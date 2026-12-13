@@ -4,3 +4,5 @@ raise_taxes popm original_popm
 delete_village popm original_popm
 intervention popm original_popm
 royal_edicts popm original_popm
+kill_offboard popm original_popm
+purge_square popm original_popm
