@@ -643,8 +643,6 @@ pub struct Game {
     pub tribe_strengths: [u8; TRIBE_COUNT],
     /// How many people live in each tribe's settlements.
     pub tribe_populations: [u8; TRIBE_COUNT],
-    /// How many colonists each European power has.
-    pub nation_populations: [u8; EUROPEAN_NATION_COUNT as usize],
     /// The attack strength of each tribe's units on each body of land, 255 at most.
     pub tribe_region_strengths: [[u8; REGION_COUNT]; TRIBE_COUNT],
     /// The number of the stored text that names each kind of goods.
@@ -1008,7 +1006,6 @@ impl Game {
             tribe_settlement_counts: [0; TRIBE_COUNT],
             tribe_strengths: [0; TRIBE_COUNT],
             tribe_populations: [0; TRIBE_COUNT],
-            nation_populations: [0; EUROPEAN_NATION_COUNT as usize],
             tribe_region_strengths: [[0; REGION_COUNT]; TRIBE_COUNT],
             goods_name_words: [0; GOODS_NAME_WORD_COUNT],
             pedia_count: 0,

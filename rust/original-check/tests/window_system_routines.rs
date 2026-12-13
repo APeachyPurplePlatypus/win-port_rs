@@ -21123,7 +21123,7 @@ fn report_win_reports_continental_matches_the_original() {
             write_i16(record, NEXT_FATHER_OFFSET, next_father);
             record[FATHER_BITS_OFFSET..][..4].copy_from_slice(&case.father_bits);
             record[FATHER_COUNT_OFFSET] = case.father_count as u8;
-            game.nation_populations[nation as usize] = population as u8;
+            game.standings.populations[nation as usize] = population as u8;
 
             let mut window = ReportWindowParts {
                 child: child_window_of_all_bytes(0).0,

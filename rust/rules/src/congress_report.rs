@@ -510,7 +510,7 @@ fn unit_icon(game: &Game, unit: UnitKind) -> i16 {
 fn nation_population(game: &Game, nation: i16) -> i16 {
     match usize::try_from(nation)
         .ok()
-        .and_then(|nation| game.nation_populations.get(nation))
+        .and_then(|nation| game.standings.populations.get(nation))
     {
         Some(&population) => i16::from(population),
         None => panic!("{ROUTINE} reads the population of power {nation}"),
