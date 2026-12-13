@@ -684,3 +684,4 @@ try_to_purchase
 route_name
 route_order
 set_route
+colony_field_status
