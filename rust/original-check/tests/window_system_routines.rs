@@ -75,6 +75,7 @@ use colonization_rules::control_making::sedit_box_ctor_1050_89e7;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::crossings::transit_class;
+use colonization_rules::crown_demands::europe_new_taxes;
 use colonization_rules::crown_purchases::royal_edicts;
 use colonization_rules::crown_seizures::{kill_offboard, purge_square};
 use colonization_rules::crown_taxes::king_adjust_tax;
@@ -294,7 +295,7 @@ use colonization_rules::price_drift::europe_adjust_prices;
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::promotions::try_to_improve;
 use colonization_rules::purchase;
-use colonization_rules::random::RandomGenerator;
+use colonization_rules::random::{rand_range, RandomGenerator};
 use colonization_rules::record::write_i16;
 use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
@@ -990,7 +991,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 190] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 197] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1234,6 +1235,13 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 190] = [
     (b"TUTORIAL8", b"The natives teach a %STRING0\n\0"),
     (b"TUTORIAL9", b"Build a road here\n\0"),
     (b"TUTORIAL10", b"Plough or clear this land\n\0"),
+    (b"COUNTRIES", b"Land one\nLand two\nLand three\nLand four\nLand five\nLand six\nLand seven\nLand eight\n\0"),
+    (b"ORDINAL", b"1st\n2nd\n3rd\n4th\n5th\n6th\n7th\n8th\n9th\n10th\n11th\n12th\n13th\n14th\n15th\n16th\n17th\n18th\n19th\n20th\n21st\n22nd\n23rd\n24th\n25th\n26th\n27th\n28th\n29th\n30th\n\0"),
+    (b"KINGVICTORY", b"%STRING1 beat %STRING2\nDown %NUMBER0 to %NUMBER1%%\n\0"),
+    (b"KINGWIFE", b"%STRING1 weds a %STRING2 time\nUp %NUMBER0 to %NUMBER1%%\n\0"),
+    (b"KINGWAR", b"War with %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0"),
+    (b"KINGNAVACT", b"A naval act, %STRING0\nUp %NUMBER0\n\0"),
+    (b"KINGSTAMPACT", b"Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29258,6 +29266,7 @@ struct AskCase {
     tax: Option<TaxCase>,
     intervention: Option<InterventionCase>,
     king_tax: Option<KingTaxCase>,
+    demand: Option<DemandCase>,
     welcome: Option<WelcomeCase>,
     cheat_test: Option<CheatTestCase>,
     mission: Option<MissionCase>,
@@ -31319,6 +31328,186 @@ fn random_king_tax_case(dice: &mut Dice) -> KingTaxCase {
         difficulty: dice.roll(8) as u8,
         tax,
     }
+}
+
+/// The crown's demand: the turn, the year, the rebels, the level of difficulty, the king's
+/// weddings and last enemy, and the current power's tax, gold, colonies and colonists, laid
+/// over the tax's case.
+#[derive(Clone)]
+struct DemandCase {
+    turn_counter: i16,
+    year: i16,
+    rebel_sentiment: i16,
+    difficulty: u8,
+    marriages: i8,
+    enemy: i8,
+    tax: i8,
+    gold: i32,
+    colony_counts: [u8; 4],
+    populations: [u8; 4],
+}
+
+/// Matches `oracle/groups/window_system.c`: each power's leader and country, the longest
+/// the record holds among them.
+const DEMANDING_LEADERS: [&[u8]; 4] = [b"Stuyvesant", b"", b"Ab", b"Twenty-three letters ok"];
+const DEMANDING_COUNTRIES: [&[u8]; 4] =
+    [b"New Holland", b"Twenty-three letters ok", b"", b"Vinland"];
+const DEMAND_DIFFICULTY_WORDS: i16 = 2;
+const HEADER_REBEL_SENTIMENT_OFFSET: usize = 80;
+const DEMAND_TAX_CHANGE_BEFORE: i16 = 0x5a5a;
+
+thread_local! {
+    static DEMAND_RESULT: Cell<i16> = const { Cell::new(0) };
+}
+
+impl DemandCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.turn_counter, self.year, self.rebel_sentiment]);
+        bytes.extend([
+            self.difficulty,
+            self.marriages as u8,
+            self.enemy as u8,
+            self.tax as u8,
+        ]);
+        bytes.extend(self.gold.to_le_bytes());
+        bytes.extend(self.colony_counts);
+        bytes.extend(self.populations);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.difficulty_words = std::array::from_fn(|level| level as i16 % DEMAND_DIFFICULTY_WORDS);
+        let names = DEMANDING_LEADERS.iter().zip(DEMANDING_COUNTRIES);
+        for (record, (leader, country)) in game.nation_texts.iter_mut().zip(names) {
+            record.0[..2 * 24].fill(0);
+            record.0[nation::LEADER_NAME_OFFSET..][..leader.len()].copy_from_slice(leader);
+            record.0[nation::COUNTRY_OFFSET..][..country.len()].copy_from_slice(country);
+        }
+        game.standings.colony_counts = self.colony_counts;
+        game.standings.populations = self.populations;
+        game.header.set_turn_counter(self.turn_counter);
+        game.header.set_year(self.year);
+        game.header.0[HEADER_REBEL_SENTIMENT_OFFSET..][..2]
+            .copy_from_slice(&self.rebel_sentiment.to_le_bytes());
+        game.header.set_difficulty(self.difficulty);
+        game.header.set_kings_marriages(self.marriages);
+        game.header.set_kings_enemy(self.enemy);
+        let current = &mut game.nations[game.current.nation as usize].0;
+        current[nation::TAX_OFFSET] = self.tax as u8;
+        current[nation::GOLD_OFFSET..][..4].copy_from_slice(&self.gold.to_le_bytes());
+        current[nation::LAST_TAX_CHANGE_OFFSET..][..2]
+            .copy_from_slice(&DEMAND_TAX_CHANGE_BEFORE.to_le_bytes());
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let current = &game.nations[game.current.nation as usize].0;
+        let mut bytes = current[nation::LAST_TAX_CHANGE_OFFSET..][..2].to_vec();
+        bytes.extend([
+            game.header.kings_marriages() as u8,
+            game.header.kings_enemy() as u8,
+        ]);
+        bytes.extend(DEMAND_RESULT.with(Cell::get).to_le_bytes());
+        bytes
+    }
+}
+
+const DEMAND_YEARS: [i16; 13] = [
+    1492, 1599, 1600, 1601, 1699, 1700, 1701, 1749, 1750, 1751, 1850, -1, 32767,
+];
+/// Turns each side of the first turn of demands, and the ends of sixteen bits.
+const DEMAND_TURNS_GIVEN: [i16; 8] = [-32768, -30, 0, 29, 30, 31, 32766, 32767];
+const DEMAND_REBELS: [i16; 5] = [0, 1, 50, 100, -100];
+/// Weddings below the first, each side of the last, and the byte's own ends.
+const DEMAND_MARRIAGES: [i8; 10] = [-128, -1, 0, 1, 5, 28, 29, 30, 31, 127];
+/// Enemies below the first, among which none is named, and each country named.
+const DEMAND_ENEMIES: [i8; 11] = [-128, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+/// Taxes each side of the largest cut and of the highest tax raised, and the byte's ends.
+const DEMAND_TAXES: [i8; 15] = [-128, -5, 0, 1, 2, 3, 4, 5, 20, 50, 84, 85, 86, 100, 127];
+const DEMAND_GOLD: [i32; 12] = [
+    0, 0, 99, 100, 199, 5000, 65_000, 999_999, 2_500_000, -100, -1, -2_500_000,
+];
+const DEMAND_COLONY_COUNTS: [u8; 4] = [0, 1, 1, 3];
+const DEMAND_POPULATIONS: [u8; 4] = [0, 1, 10, 255];
+const LONGEST_DEMAND_PERIOD: i16 = 18;
+
+/// Left out: levels of difficulty past the table of their names, which the original reads
+/// beyond; enemies past the eighth, whose line lies past the countries served; and gold
+/// whose hundredths outgrow sixteen bits, which the original cuts and the oracle does not.
+/// Most turns given are multiples of the period of demands for the case, so that demands
+/// are made.
+fn random_demand_case(dice: &mut Dice, tax: &TaxCase) -> DemandCase {
+    let year = dice.pick(&DEMAND_YEARS);
+    let difficulty = dice.roll(DIFFICULTY_LEVEL_COUNT as u32) as u8;
+    let turn_counter = if dice.roll(5) == 0 {
+        dice.pick(&DEMAND_TURNS_GIVEN)
+    } else {
+        let period = demand_period(year, difficulty, tax.control == 0);
+        let multiples = (i16::MAX / period.abs()) as u32;
+        period.wrapping_mul(dice.roll(multiples) as i16 + 1)
+    };
+    DemandCase {
+        turn_counter,
+        year,
+        rebel_sentiment: dice.pick(&DEMAND_REBELS),
+        difficulty,
+        marriages: dice.pick(&DEMAND_MARRIAGES),
+        enemy: dice.pick(&DEMAND_ENEMIES),
+        tax: dice.pick(&DEMAND_TAXES),
+        gold: dice.pick(&DEMAND_GOLD),
+        colony_counts: std::array::from_fn(|_| dice.pick(&DEMAND_COLONY_COUNTS)),
+        populations: std::array::from_fn(|_| dice.pick(&DEMAND_POPULATIONS)),
+    }
+}
+
+/// Scores each side of where one reason for a demand gives way to the next.
+const DEMAND_SCORES_AIMED_AT: [i16; 8] = [99, 100, 649, 650, 949, 950, 1099, 1100];
+const DEMAND_ROLLS: (i16, i16) = (1, 1000);
+const GENERATOR_STATES_TRIED: usize = 100_000;
+const DEMAND_SCORE_PER_POINT_OF_TAX: i16 = 5;
+const DEMAND_GOLD_PER_POINT: i32 = 100;
+const DEMAND_TURNS_PER_POINT: i16 = 30;
+const DEMAND_POINTS_PER_REBEL: i16 = 10;
+
+/// Gives the tax case a generator whose first roll brings the demand's score to one of
+/// the scores aimed at, where such a roll can be made.
+fn aim_the_roll(dice: &mut Dice, demand: &DemandCase, tax: &mut TaxCase) {
+    let nation = tax.nation as usize;
+    let rest_of_the_score = i16::from(demand.tax)
+        .wrapping_mul(-DEMAND_SCORE_PER_POINT_OF_TAX)
+        .wrapping_add(i16::from(demand.populations[nation]))
+        .wrapping_add((demand.gold / DEMAND_GOLD_PER_POINT) as i16)
+        .wrapping_add(demand.turn_counter / DEMAND_TURNS_PER_POINT)
+        .wrapping_add(demand.rebel_sentiment.wrapping_mul(DEMAND_POINTS_PER_REBEL));
+    let wanted_roll = dice
+        .pick(&DEMAND_SCORES_AIMED_AT)
+        .wrapping_sub(rest_of_the_score);
+    let (lowest, highest) = DEMAND_ROLLS;
+    if !(lowest..=highest).contains(&wanted_roll) {
+        return;
+    }
+    for _ in 0..GENERATOR_STATES_TRIED {
+        let state = dice.roll(0x10000) << 16 | dice.roll(0x10000);
+        let mut generator = RandomGenerator { state };
+        if rand_range(&mut generator, lowest, highest) == wanted_roll {
+            tax.generator_state = state;
+            return;
+        }
+    }
+}
+
+/// The turns between the crown's demands, as the routine counts them, for choosing turns
+/// on which a demand falls due.
+fn demand_period(year: i16, difficulty: u8, is_a_person: bool) -> i16 {
+    let shortenings = [1600, 1700, 1750]
+        .iter()
+        .filter(|&&after| year > after)
+        .count() as i16;
+    let levels = if is_a_person {
+        i16::from(difficulty) - 2
+    } else {
+        0
+    };
+    LONGEST_DEMAND_PERIOD - 3 * shortenings - 2 * levels
 }
 
 /// The king's welcome: the level of difficulty and the power welcomed.
@@ -36352,6 +36541,9 @@ impl AskCase {
         if let Some(king_tax) = &self.king_tax {
             bytes.extend(king_tax.oracle_input());
         }
+        if let Some(demand) = &self.demand {
+            bytes.extend(demand.oracle_input());
+        }
         if let Some(welcome) = &self.welcome {
             bytes.extend(welcome.oracle_input());
         }
@@ -36562,6 +36754,9 @@ impl AskCase {
         }
         if let Some(king_tax) = &self.king_tax {
             king_tax.set_up(&mut game);
+        }
+        if let Some(demand) = &self.demand {
+            demand.set_up(&mut game);
         }
         if let Some(welcome) = &self.welcome {
             welcome.set_up(&mut game);
@@ -36790,6 +36985,9 @@ impl AskCase {
         }
         if self.tax.is_some() {
             bytes.extend(TaxCase::written(&game, &system, tracks_played));
+        }
+        if self.demand.is_some() {
+            bytes.extend(DemandCase::written(&game));
         }
         if self.intervention.is_some() || self.cheat_test.is_some() {
             bytes.extend(game.header.game_flags().to_le_bytes());
@@ -37069,6 +37267,8 @@ enum Asking {
     ShowingOwnText,
     /// The crown moves the tax, as the tax's case and the turn, level and tax given lay out.
     AdjustingTax,
+    /// The crown demands a change of tax, as the tax's case and the demand's lay out.
+    DemandingTaxes,
     /// The king welcomes a power, at a level of difficulty.
     Welcoming,
     /// The cheat menu's test entry starts the war of independence over, as the game's flags
@@ -37285,6 +37485,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
         Asking::Intervening
         | Asking::AdjustingTax
+        | Asking::DemandingTaxes
         | Asking::Welcoming
         | Asking::TestingTheWar
         | Asking::PickingUpInvalid
@@ -37366,6 +37567,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
                 | Asking::AdjustingTax
+                | Asking::DemandingTaxes
                 | Asking::Welcoming
                 | Asking::TestingTheWar
                 | Asking::DeletingRoute
@@ -37525,10 +37727,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::AdjustingPrices => Some(random_market_case(dice)),
         _ => None,
     };
-    let tax = match asking {
-        Asking::ChangingTaxes | Asking::Intervening | Asking::AdjustingTax => {
-            Some(random_tax_case(dice))
-        }
+    let mut tax = match asking {
+        Asking::ChangingTaxes
+        | Asking::Intervening
+        | Asking::AdjustingTax
+        | Asking::DemandingTaxes => Some(random_tax_case(dice)),
         _ => None,
     };
     let intervention = match asking {
@@ -37539,6 +37742,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::AdjustingTax => Some(random_king_tax_case(dice)),
         _ => None,
     };
+    let demand = match (asking, &tax) {
+        (Asking::DemandingTaxes, Some(tax)) => Some(random_demand_case(dice, tax)),
+        _ => None,
+    };
+    if let (Some(demand), Some(tax)) = (&demand, &mut tax) {
+        if dice.roll(3) == 0 {
+            aim_the_roll(dice, demand, tax);
+        }
+    }
     let offboard_kinds = match asking {
         Asking::KillingOffboard | Asking::PurgingSquare => {
             Some(std::array::from_fn(|_| dice.pick(&OFFBOARD_KINDS)))
@@ -37812,6 +38024,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         tax,
         intervention,
         king_tax,
+        demand,
         welcome,
         cheat_test,
         mission,
@@ -38984,6 +39197,24 @@ fn king_adjust_tax_matches_the_original() {
         Asking::AdjustingTax,
         4000,
         0x5cb1,
+    );
+}
+
+/// The crown's demands for each reason and level, with and without colonies, before the
+/// thirtieth turn and on turns between demands, and with taxes each side of the highest
+/// raised.
+#[test]
+fn europe_new_taxes_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "europe_new_taxes",
+        |game, system, controls, report, _, _, fonts| {
+            let result = europe_new_taxes(game, system, controls, report, fonts);
+            DEMAND_RESULT.with(|demanded| demanded.set(result));
+            0
+        },
+        Asking::DemandingTaxes,
+        8000,
+        0x5cf9,
     );
 }
 
