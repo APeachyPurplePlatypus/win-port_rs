@@ -40,6 +40,7 @@ MapWin_UpdateTerrain_all
 ColonyWin_DrawMarket
 ColonyWin_DrawIndividual
 ColonyWin_DrawMakeList
+ColonyWin_DrawMiscellaneous
 ColChild_Center
 Customize_DrawIt
 SetDifficulty_DrawIt

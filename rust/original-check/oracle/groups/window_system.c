@@ -10313,6 +10313,104 @@ static void draw_ColonyWin_DrawMakeList(void)
 }
 static void run_ColonyWin_DrawMakeList_cases(void) { run_drawn_cases(draw_ColonyWin_DrawMakeList); }
 
+/* ColonyWin_DrawMiscellaneous
+ * The colony screen names its colony as for ColonyWin_DrawColonists, and shows its picture
+ * as there. Where it keeps the handles of its buttons to buy and to change what is built is
+ * found once: the second's by ColonyWin_TimerProc hiding it in a screen whose every 16-bit
+ * place holds its own number, the first's by the panel hiding it with the BUTTON_SEARCH
+ * places before the second's so numbered; the oracle stops if it is not among them. Every
+ * kind of goods the colony tallies is made, in steps; it builds the case's item with the
+ * case's hammers put in, and has no units on its square.
+ * numbers: the colony; the colony mode; whether the panel is shown at once; the handles of
+ *          the buttons to buy and to change what is built; how many colonies there are
+ * more: how much of the first kind of goods is made and how much more of each next kind;
+ *       what the colony builds and the hammers put in
+ * answer's numbers: the colony the game was last asked for, and the record that is
+ * current. */
+#define BUTTON_SEARCH 64
+#define SHOWS_WHAT_IS_MADE 0
+
+__attribute__((weak)) unsigned char g_colony_mode;
+
+extern void ColonyWin_DrawMiscellaneous(void *window, int redraw);
+
+static int building_button_places[2];
+
+static void find_the_building_buttons(int number_place)
+{
+    static i16 screen_places[SCREEN_OBJECT_BYTES / 2];
+    static char window_before[SCREEN_OBJECT_BYTES];
+    i16 *window_places = (i16 *)drawn_window;
+    int place;
+    int call;
+
+    for (place = 0; place < SCREEN_OBJECT_BYTES / 2; place++)
+        screen_places[place] = place;
+    g_colony_window_ptr = screen_places;
+    g_colony_ctl_visible = 1;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    ColonyWin_TimerProc();
+    building_button_places[1] = noted[0].numbers[0];
+
+    __builtin_memcpy(window_before, drawn_window, sizeof drawn_window);
+    *(i16 *)(drawn_window + number_place) = 0;
+    for (place = building_button_places[1] - BUTTON_SEARCH; place < building_button_places[1];
+         place++)
+        window_places[place] = place;
+    g_colony_mode = SHOWS_WHAT_IS_MADE;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    ColonyWin_DrawMiscellaneous((void *)drawn_window, 0);
+    __builtin_memcpy(drawn_window, window_before, sizeof drawn_window);
+    for (call = 0; call < calls_made && noted[call].call != HIDE_CONTROL; call++)
+        ;
+    building_button_places[0] = noted[call].numbers[0];
+    if (call == calls_made
+        || building_button_places[0] < building_button_places[1] - BUTTON_SEARCH
+        || building_button_places[0] >= building_button_places[1])
+        exit(1);
+}
+
+static void draw_ColonyWin_DrawMiscellaneous(void)
+{
+    Colony *colony = &g_colonies[drawn.numbers[0]];
+    int number_place = colony_number_place();
+    int goods;
+
+    if (building_button_places[1] == 0)
+        find_the_building_buttons(number_place);
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    *(i16 *)(drawn_window + number_place) = drawn.numbers[0];
+    ((i16 *)drawn_window)[building_button_places[0]] = drawn.numbers[3];
+    ((i16 *)drawn_window)[building_button_places[1]] = drawn.numbers[4];
+
+    g_game.colony_count = drawn.numbers[5];
+    g_game.unit_count = 0;
+    __builtin_memset(&g_colonies[0], 0, sizeof g_colonies[0]);
+    __builtin_memset(colony, 0, sizeof *colony);
+    colony->item = (signed char)drawn.more[2];
+    colony->hammers = drawn.more[3];
+    for (goods = 0; goods < TALLIED_GOODS; goods++) {
+        g_prod[goods] = (i16)(drawn.more[0] + goods * drawn.more[1]);
+        g_deficit[goods] = 0;
+        g_shortfall[goods] = 0;
+        g_goods_input[goods] = 0;
+        g_consumption[goods] = 0;
+    }
+    g_colony_mode = (unsigned char)drawn.numbers[1];
+    ColonyWin_DrawMiscellaneous((void *)drawn_window, drawn.numbers[2]);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawMiscellaneous_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DrawMiscellaneous);
+}
+
 
 /* Noted for the port's surface, with the area outlined. */
 __attribute__((weak)) void GRPort_DrawRect(GRPort *port, RECT *area)
@@ -23140,6 +23238,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_DrawLandUnit", run_EuropeWin_DrawLandUnit_cases },
     { "EuropeWin_DrawUnits", run_EuropeWin_DrawUnits_cases },
     { "ColonyWin_DrawMakeList", run_ColonyWin_DrawMakeList_cases },
+    { "ColonyWin_DrawMiscellaneous", run_ColonyWin_DrawMiscellaneous_cases },
     { "Customize_DrawIt", run_Customize_DrawIt_cases },
     { "ColChild_Center", run_ColChild_Center_cases },
     { "SetDifficulty_DrawIt", run_SetDifficulty_DrawIt_cases },
