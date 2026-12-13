@@ -15982,6 +15982,9 @@ extern Font *g_popup_font_small;
     "CUSTOM\0@CHECKBOX\nWhat does the custom house sell?\n\0" \
     "COLONYUNIT\0%STRING0%STRING1\n\0" \
     "UNITOPTIONS\0Move to front\nClear %STRING0's orders\nSentry\nFortify\nNo changes\n\0" \
+    "EUROPEARM\0Muskets %NUMBER0, tools %NUMBER1, horses %NUMBER2\n\0" \
+    "ARMOPTIONS\0Activate\nSentry\nTo front\nArm\nDisarm\nTools\nNo tools\nHorses\n" \
+    "No horses\nMissionary\nColonist\nNo changes\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22737,6 +22740,89 @@ static int colony_unit_clicked(void *name, int number, void *typed, int kind)
 }
 static void run_ColonyWin_ColonyClickUnits_cases(void) { run_popup_ask_cases(colony_unit_clicked); }
 
+/* europe_click_unit
+ * Run as move_to_top's runner runs it, on the current power's square in Europe, the power
+ * being one of the four; the unit put down is the one whose owner byte is given, and the
+ * routine finds its own among the land units. Kind k is shown by picture k, the pictures
+ * numbered as the rows of pictures number them. The put-down case goes on with:
+ * case:   the four powers' records (OUTFIT_NATION_BYTES each); each goods' spread and the
+ *         shift of its effect on prices (one byte each, for every goods); the difficulty and
+ *         who controls each power (one byte each); each of SEARCHED_RECORDS units' kind,
+ *         orders and specialty (one byte each); whether sound effects and event music are on
+ *         and whether the game's disc is in the drive (16-bit each). The
+ *         third number of the texts is OUTFIT_THIRD_NUMBER_BEFORE, as the heading shows the
+ *         numbers set before the routine sets its own.
+ * answer: after what put_down_unit's runner writes, the four powers' records; the calls
+ *         made to the sound player and whether the game's disc is in the drive (16-bit each);
+ *         and the third number of the texts (32-bit). */
+#define OUTFIT_NATION_BYTES 316
+#define OUTFIT_POWERS 4
+#define OUTFIT_GOODS 16
+#define OUTFIT_THIRD_NUMBER_BEFORE 0x2468L
+_Static_assert(sizeof g_nations[0] == OUTFIT_NATION_BYTES, "a power's record is the game's size");
+
+struct outfit_case {
+    unsigned char nations[OUTFIT_POWERS][OUTFIT_NATION_BYTES];
+    signed char spreads[OUTFIT_GOODS];
+    unsigned char shifts[OUTFIT_GOODS];
+    unsigned char difficulty;
+    unsigned char controls[OUTFIT_POWERS];
+    unsigned char kinds[SEARCHED_RECORDS];
+    unsigned char orders[SEARCHED_RECORDS];
+    signed char specialties[SEARCHED_RECORDS];
+    i16 effects;
+    i16 event_music;
+    i16 game_disc;
+} __attribute__((packed));
+
+extern void europe_click_unit(void);
+
+static int unit_outfitted(void *name, int number, void *typed, int kind)
+{
+    struct put_down_case put;
+    struct outfit_case outfit;
+    int x;
+    int y;
+    int index;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_put_down(&put, 0, number, kind, &x, &y);
+    if (!read_exactly(&outfit, sizeof outfit))
+        exit(1);
+    __builtin_memcpy(g_nations, outfit.nations, sizeof outfit.nations);
+    g_cur_nation_rec = &g_nations[g_cur_nation];
+    for (index = 0; index < OUTFIT_GOODS; index++) {
+        g_goods[index].spread = outfit.spreads[index];
+        g_goods[index].shift = outfit.shifts[index];
+    }
+    g_game.difficulty = outfit.difficulty;
+    for (index = 0; index < OUTFIT_POWERS; index++)
+        g_nation_text[index].control = (signed char)outfit.controls[index];
+    for (index = 0; index < SEARCHED_RECORDS; index++) {
+        g_units[index].type = outfit.kinds[index];
+        g_units[index].orders = outfit.orders[index];
+        g_units[index].spec = outfit.specialties[index];
+    }
+    for (index = 0; index < STACK_UNIT_TYPES; index++)
+        g_unit_types[index].icon = (unsigned char)index;
+    number_the_row_pictures();
+    g_sound_music = 0;
+    g_sound_event_music = outfit.event_music;
+    g_sound_effects = outfit.effects;
+    g_cd_is_game_disc = outfit.game_disc;
+    player_calls_made = 0;
+    g_text_args[2] = OUTFIT_THIRD_NUMBER_BEFORE;
+    europe_click_unit();
+    write_what_was_put_down();
+    write_exactly(g_nations, sizeof outfit.nations);
+    write_i16(player_calls_made);
+    write_i16(g_cd_is_game_disc);
+    write_exactly(&g_text_args[2], 4);
+    return 0;
+}
+static void run_europe_click_unit_cases(void) { run_popup_ask_cases(unit_outfitted); }
+
 /* transit_class
  * Run as put_down_unit's runner runs it on the current power's square in Europe, which is
  * the place crossed from; the power is also the one on turn, and the offset of the place
@@ -23755,6 +23841,7 @@ const struct oracle_runner window_system_runners[] = {
     { "relocate_stacked_units", run_relocate_stacked_units_cases },
     { "move_to_top", run_move_to_top_cases },
     { "ColonyWin_ColonyClickUnits", run_ColonyWin_ColonyClickUnits_cases },
+    { "europe_click_unit", run_europe_click_unit_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },
