@@ -110,7 +110,9 @@ use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
 use colonization_rules::europe_screen_redraw::europe_change_mode;
 use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
-use colonization_rules::europe_voyages::{europe_win_draw_inbound, europe_win_draw_out_bound};
+use colonization_rules::europe_voyages::{
+    europe_win_draw_inbound, europe_win_draw_out_bound, europe_win_draw_transit,
+};
 use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
     EventTable, Handler, EVENT_COUNT,
@@ -24099,6 +24101,21 @@ fn europe_win_draw_inbound_and_out_bound_match_the_original() {
             draw_voyage_case(draw_panel, case, game, system)
         });
     }
+}
+
+/// The voyage cases.
+///
+/// Left out: those whose two panels together are drawn in more calls than are compared.
+#[test]
+fn europe_win_draw_transit_matches_the_original() {
+    let draw_transit_case = |case: &VoyageCase, game: &mut Game, system: &mut NotingSystem| {
+        draw_voyage_case(europe_win_draw_transit, case, game, system)
+    };
+    let cases: Vec<VoyageCase> = voyage_cases()
+        .into_iter()
+        .filter(|case| is_drawn_in_calls_compared(case, draw_transit_case))
+        .collect();
+    assert_drawn_with_more_as_the_original("EuropeWin_DrawTransit", &cases, draw_transit_case);
 }
 
 /// A unit of a row of ships: the drawn case sets the unit up as for `PieceDraw`, and the

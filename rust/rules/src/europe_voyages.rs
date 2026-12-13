@@ -223,3 +223,41 @@ fn copy_panel_to_screen(
     };
     copy_rect_to_screen(drawing, view.port, screen, Some(&area));
 }
+
+/// The original's `EuropeWin_DrawTransit`: draws both panels of ships at sea, those sailing
+/// from Europe first. With `is_shown_at_once`, each is copied to the screen.
+#[allow(clippy::too_many_arguments)]
+pub fn europe_win_draw_transit(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    view: &EuropeView,
+    europe_screen: &ScreenPicture,
+    screen: &Screen,
+    is_shown_at_once: bool,
+    fonts: PopupFonts,
+) {
+    europe_win_draw_inbound(
+        game,
+        host,
+        controls,
+        report,
+        view,
+        europe_screen,
+        screen,
+        is_shown_at_once,
+        fonts,
+    );
+    europe_win_draw_out_bound(
+        game,
+        host,
+        controls,
+        report,
+        view,
+        europe_screen,
+        screen,
+        is_shown_at_once,
+        fonts,
+    );
+}

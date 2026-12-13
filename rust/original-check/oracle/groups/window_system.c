@@ -20827,6 +20827,11 @@ static void run_EuropeWin_DrawInbound_cases(void) { run_drawn_cases(draw_EuropeW
 static void draw_EuropeWin_DrawOutBound(void) { draw_a_voyage_panel(EuropeWin_DrawOutBound); }
 static void run_EuropeWin_DrawOutBound_cases(void) { run_drawn_cases(draw_EuropeWin_DrawOutBound); }
 
+/* EuropeWin_DrawTransit: as the two panels it draws. */
+extern void EuropeWin_DrawTransit(void *window, int refresh);
+static void draw_EuropeWin_DrawTransit(void) { draw_a_voyage_panel(EuropeWin_DrawTransit); }
+static void run_EuropeWin_DrawTransit_cases(void) { run_drawn_cases(draw_EuropeWin_DrawTransit); }
+
 /* unit_from_docks
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
  * answer standing for the unit made; the kind, power and square it asks for are its own.
@@ -23382,6 +23387,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
     { "EuropeWin_DrawInbound", run_EuropeWin_DrawInbound_cases },
     { "EuropeWin_DrawOutBound", run_EuropeWin_DrawOutBound_cases },
+    { "EuropeWin_DrawTransit", run_EuropeWin_DrawTransit_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },

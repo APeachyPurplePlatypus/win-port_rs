@@ -90,6 +90,7 @@ europe_change_mode
 ColonyWin_DrawColonyUnits
 EuropeWin_DrawInbound
 EuropeWin_DrawOutBound
+EuropeWin_DrawTransit
 ColChild_DrawTitleBar
 ColChild_DrawNonClient
 FortDraw
