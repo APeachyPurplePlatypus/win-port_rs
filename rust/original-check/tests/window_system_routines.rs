@@ -106,6 +106,7 @@ use colonization_rules::drawn_icons::*;
 use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::edge_pictures::init_cloak_sprites;
+use colonization_rules::europe_keys::{europe_win_europe_key_parse, EuropeScreenParts};
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
 use colonization_rules::europe_screen_redraw::europe_change_mode;
 use colonization_rules::europe_setup::europe_init;
@@ -23739,6 +23740,33 @@ fn draw_europe_mode_case(
     game: &mut Game,
     system: &mut NotingSystem,
 ) -> [i16; 2] {
+    let mut events = EventWindow::NOT_RUNNING;
+    let weighted_title =
+        run_on_europe_mode_case(case, game, system, &mut events, |game, system, parts| {
+            europe_change_mode(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts.title,
+                parts.view,
+                parts.picture,
+                parts.screen,
+                START_FONTS[0],
+            );
+        });
+    [weighted_title as i16, 0]
+}
+
+/// Sets up `europe_change_mode`'s case, as the oracle's `put_europe_mode_case` does, runs a
+/// routine on the Europe screen it gives, and answers the screen's title, weighted by place.
+fn run_on_europe_mode_case(
+    case: &EuropeModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    events: &mut EventWindow,
+    routine: impl FnOnce(&mut Game, &mut NotingSystem, EuropeScreenParts),
+) -> u16 {
     let drawn = &case.ships.drawn;
     let title_case = DrawnCase {
         numbers: case.title_numbers,
@@ -23766,24 +23794,167 @@ fn draw_europe_mode_case(
         shown_at: &frame.rect,
     };
     let screen = drawn.screen();
-    let title_window = TitledWindow {
-        port: &title_port,
+    let parts = EuropeScreenParts {
+        view: &view,
+        picture: &europe_screen,
         screen: &screen,
-        child: &child,
-        title: &mut title,
+        title: TitledWindow {
+            port: &title_port,
+            screen: &screen,
+            child: &child,
+            title: &mut title,
+        },
+        events,
     };
-    europe_change_mode(
+    routine(game, system, parts);
+    weighted_title(&title)
+}
+
+/// The Europe screen's own cases, each given a key: the leaving key, the cheat key, and one
+/// the screen does not act on; then whether the screen's modal loop is active, the game's
+/// flags, whether the screen's own loop runs, whether it is the window whose event is
+/// handled, and the modal window.
+#[derive(Clone, Copy)]
+struct EuropeKeyCase {
+    mode: EuropeModeCase,
+    key: [i16; 5],
+    modal_window: u32,
+}
+
+impl DrawnCaseWithMore for EuropeKeyCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&self.key));
+        bytes.extend(self.modal_window.to_le_bytes());
+        bytes
+    }
+}
+
+/// The keys: leaving, the cheat's gold, its neighbours, and one with the leaving key's low
+/// byte. The flags: none, the cheat menu's, and all.
+const EUROPE_KEYS: [i16; 6] = [0xd2, 0x134, 0x134, 0x133, 0x135, 0x1d2];
+const CHEAT_MENU_FLAGS_GIVEN: [i16; 4] = [0, 0x2000, 0x2000, -1];
+
+/// The Europe screen's cases, a third of them, each with each key, the screen's modal loop
+/// active by one and by another number and not, the cheat menu shown or not, the screen's
+/// loop running or not, the screen the window whose event is handled or not, and a modal
+/// window or none; every call of each compared in turn. The current power is the one the
+/// screen shows, and its gold, given by the title's case, may pass the most a power holds.
+#[test]
+fn europe_win_europe_key_parse_matches_the_original() {
+    let mut dice = Dice(0xe4e7);
+    let mut cases = Vec::new();
+    for ships in europe_ships_cases().into_iter().step_by(3) {
+        let nation = ships.ships[0];
+        let gold = dice.pick(&[0, 1000, 999_999, -1]);
+        let mode = EuropeModeCase {
+            title_numbers: [
+                dice.pick(&[0, 200]),
+                dice.pick(&[16, 32]),
+                16,
+                dice.roll(TITLE_BAR_TITLES.len() as u32) as i16,
+                dice.pick(&[-1, -1, 3]),
+                nation,
+            ],
+            title_more: [
+                0,
+                0,
+                640,
+                480,
+                1,
+                1,
+                byte_pair(dice.roll(2) as i16, dice.pick(&[0, 9, 70])),
+                dice.pick(&[1492, 1850]),
+                gold as i16,
+                (gold >> 16) as i16,
+            ],
+            market: dice.pick(&[[1, 1, 0, 0], [100, 7, 1, -1]]),
+            docks_picked: dice.pick(&[-1, 0, 1]),
+            first_call_noted: 0,
+            ships,
+        };
+        let case = EuropeKeyCase {
+            mode,
+            key: [
+                dice.pick(&EUROPE_KEYS),
+                dice.pick(&[0, 1, 1, -1]),
+                dice.pick(&CHEAT_MENU_FLAGS_GIVEN),
+                dice.pick(&[0, 1]),
+                dice.pick(&[0, 1]),
+            ],
+            modal_window: dice.pick(&[0, 0x1048_0300]),
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_europe_key_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            let mut stretch = case;
+            stretch.mode.first_call_noted = first_call_noted as i16;
+            cases.push(stretch);
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "EuropeWin_EuropeKeyParse",
+        &cases,
+        |case, game, system| {
+            let answer = draw_europe_key_case(case, game, system);
+            let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            answer
+        },
+    );
+}
+
+/// Matches the oracle's handle of the Europe screen while it is the window whose event is
+/// handled.
+const EUROPE_SCREEN_HANDLED: WindowRef = WindowRef(0x1048_0200);
+
+fn draw_europe_key_case(
+    case: &EuropeKeyCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let [key, modal_active, game_flags, running, is_event_handled] = case.key;
+    let mut events = EventWindow {
+        running,
+        ..EventWindow::NOT_RUNNING
+    };
+    let weighted_title = run_on_europe_mode_case(
+        &case.mode,
         game,
         system,
-        &mut Controls::default(),
-        &report_window_showing(-1),
-        title_window,
-        &view,
-        &europe_screen,
-        &screen,
-        START_FONTS[0],
+        &mut events,
+        |game, system, parts| {
+            game.current.nation = case.mode.title_numbers[5];
+            game.is_europe_modal = modal_active != 0;
+            game.header.set_game_flags(game_flags);
+            game.event_window = if is_event_handled != 0 {
+                EUROPE_SCREEN_HANDLED
+            } else {
+                WindowRef::NONE
+            };
+            game.modal_window = WindowRef(case.modal_window);
+            europe_win_europe_key_parse(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts,
+                START_FONTS[0],
+                key,
+            );
+        },
     );
-    [weighted_title(&title) as i16, 0]
+    (
+        [weighted_title as i16, events.running],
+        game.modal_window.0.to_le_bytes().to_vec(),
+    )
 }
 
 /// The colony screen's strip of units drawn by `ColonyWin_DrawColonyUnits`, as in its

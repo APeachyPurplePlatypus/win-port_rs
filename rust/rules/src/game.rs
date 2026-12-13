@@ -626,6 +626,9 @@ pub struct Game {
     pub map_pointer_state: i16,
     /// The game's own mouse pointers, loaded when it starts.
     pub cursors: [Cursor; CURSOR_COUNT],
+    /// Whether the Europe screen's modal loop runs, so that the screen acts on keys; cleared
+    /// before the loop starts and when the last ship that can sail leaves.
+    pub is_europe_modal: bool,
     pub modal_window: WindowRef,
     pub popup_parent: WindowRef,
     /// Whether a popup is the one its controls' routines act on, which the original keeps
@@ -1014,6 +1017,7 @@ impl Game {
             is_second_blink_half: false,
             map_pointer_state: 0,
             cursors: [Cursor::default(); CURSOR_COUNT],
+            is_europe_modal: false,
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
             popup_is_current: false,

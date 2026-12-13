@@ -10222,7 +10222,8 @@ static ColChild *set_up_the_title_given(const struct europe_mode_case *mode)
     return child;
 }
 
-static void draw_europe_change_mode(void)
+/* Reads and sets up europe_change_mode's case, and answers the title bar's child. */
+static ColChild *put_europe_mode_case(struct europe_mode_case *mode_given)
 {
     struct europe_mode_case mode;
     i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
@@ -10231,6 +10232,7 @@ static void draw_europe_change_mode(void)
     int goods;
 
     read_exactly(&mode, sizeof mode);
+    *mode_given = mode;
     nation = mode.title_numbers[5];
     EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
     last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
@@ -10243,16 +10245,82 @@ static void draw_europe_change_mode(void)
     }
     g_nations[nation].boycott = mode.market[3];
     g_land_unit_index = mode.docks_picked;
+    return child;
+}
+
+/* Notes the calls from the case's first call compared on, while the routine runs on the
+ * game's Europe window. */
+static void run_noting_a_stretch_on_europe(int first_call, void (*routine)(void))
+{
     __builtin_memset(noted, 0, sizeof noted);
     calls_made = 0;
     noting_a_stretch = 1;
-    first_call_noted = mode.first_call_noted;
+    first_call_noted = first_call;
     calls_passed_over = 0;
-    run_on_a_game_window(europe_screen_object, sizeof europe_screen_object, europe_change_mode);
+    run_on_a_game_window(europe_screen_object, sizeof europe_screen_object, routine);
     noting_a_stretch = 0;
+}
+
+static void draw_europe_change_mode(void)
+{
+    struct europe_mode_case mode;
+    ColChild *child = put_europe_mode_case(&mode);
+
+    run_noting_a_stretch_on_europe(mode.first_call_noted, europe_change_mode);
     drawn_result = weighted_title(child);
 }
 static void run_europe_change_mode_cases(void) { run_drawn_cases(draw_europe_change_mode); }
+
+/* EuropeWin_EuropeKeyParse
+ * As europe_change_mode's case, the current power being the one the screen shows; then the
+ * key; whether the Europe screen's modal loop is active; the game's flags; whether the
+ * screen's own loop runs; whether the screen is the window whose event is handled (16-bit
+ * each); and the modal window (32-bit).
+ * answer: the modal window afterwards (32-bit); then the title, weighted by place, and
+ * whether the screen's loop runs. */
+struct europe_key_case {
+    i16 key;
+    i16 modal_active;
+    i16 game_flags;
+    i16 running;
+    i16 is_event_handled;
+    far_ref modal_window;
+} __attribute__((packed));
+
+extern void EuropeWin_EuropeKeyParse(int key);
+
+static int key_parsed;
+static void parse_the_key(void) { EuropeWin_EuropeKeyParse(key_parsed); }
+
+static void draw_EuropeWin_EuropeKeyParse(void)
+{
+    struct europe_mode_case mode;
+    struct europe_key_case key;
+    ColChild *child = put_europe_mode_case(&mode);
+    EventWin *screen_events = (EventWin *)(drawn_window + PORT_DIALOG_BASE);
+    far_ref modal_window_after;
+
+    if (!read_exactly(&key, sizeof key))
+        exit(1);
+    g_cur_nation = mode.title_numbers[5];
+    key_parsed = key.key;
+    g_modal_active = key.modal_active;
+    g_game.game_flags = key.game_flags;
+    screen_events->running = key.running;
+    g_current_window = key.is_event_handled
+                           ? (EventWin *)(europe_screen_object + PORT_DIALOG_BASE)
+                           : 0;
+    g_modal_win = (EventWin *)key.modal_window;
+    run_noting_a_stretch_on_europe(mode.first_call_noted, parse_the_key);
+    modal_window_after = (far_ref)g_modal_win;
+    write_exactly(&modal_window_after, sizeof modal_window_after);
+    drawn_result = weighted_title(child);
+    second_drawn_result = screen_events->running;
+}
+static void run_EuropeWin_EuropeKeyParse_cases(void)
+{
+    run_drawn_cases(draw_EuropeWin_EuropeKeyParse);
+}
 
 /* ColonyWin_DrawColonyUnits
  * Units 0 and 1 are set up as for PieceDraw, misc words are numbered as
@@ -23384,6 +23452,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_change_mode", run_colony_change_mode_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
+    { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
     { "EuropeWin_DrawInbound", run_EuropeWin_DrawInbound_cases },
     { "EuropeWin_DrawOutBound", run_EuropeWin_DrawOutBound_cases },
