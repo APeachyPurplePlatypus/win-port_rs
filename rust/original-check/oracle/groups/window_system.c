@@ -15140,6 +15140,9 @@ extern Font *g_popup_font_small;
     "SUREDELETE\0Delete %STRING0?\n\nNo\nYes\n\0" \
     "EUROPENOTLEAVE\0No sailing home\n\0" \
     "OVERBOARD\0Throw what?\n\0" \
+    "SEIZURE\0%STRING0 seized\n\0" \
+    "SEIZURESEA\0%STRING0 taken at sea\n\0" \
+    "SEIZURELAND\0%STRING0 taken ashore\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -17367,6 +17370,84 @@ static int tribe_killed(void *name, int tribe, void *typed, int kind)
 
 static void run_kill_tribe_cases(void) { run_popup_ask_cases(tribe_killed); }
 
+/* kill_offboard
+ * Run as popup_ask's runner runs its routines, the nation given as the case's letters.
+ * Each kind of ship is named by the search pool's text of its kind % OFFBOARD_SHIP_NAMES.
+ * case:   delete_village's, then the kind of each of its units (one byte each).
+ * answer: delete_village's. */
+extern void kill_offboard(int nation);
+
+#define OFFBOARD_SHIP_NAMES 3
+#define OFFBOARD_FIRST_SHIP 13
+#define OFFBOARD_LAST_SHIP 18
+
+static int offboard_killed(void *name, int nation, void *typed, int kind)
+{
+    unsigned char kinds[REMOVAL_UNITS];
+    int index;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    set_up_the_removal();
+    if (!read_exactly(kinds, sizeof kinds))
+        exit(1);
+    for (index = OFFBOARD_FIRST_SHIP; index <= OFFBOARD_LAST_SHIP; index++)
+        g_unit_types[index].name = (i16)(index % OFFBOARD_SHIP_NAMES);
+    for (index = 0; index < REMOVAL_UNITS; index++)
+        g_units[index].type = kinds[index];
+    g_cur_settlement = 0;
+    g_cur_tribe = 0;
+    kill_offboard(nation);
+    write_the_removal();
+    return 0;
+}
+
+static void run_kill_offboard_cases(void) { run_popup_ask_cases(offboard_killed); }
+
+/* purge_square
+ * Run as kill_offboard's runner runs, the square given as the case's letters, its column in
+ * the low byte.
+ * case:   kill_offboard's, then the terrain plane (REMOVAL_MAP_BYTES), each power's control
+ *         byte (one byte each) and the mother country (16-bit).
+ * answer: delete_village's. */
+extern void purge_square(unsigned char x, unsigned char y);
+
+struct purge_case {
+    unsigned char terrain[REMOVAL_MAP_BYTES];
+    signed char controls[4];
+    i16 mother_country;
+} __attribute__((packed));
+
+static int square_purged(void *name, int square, void *typed, int kind)
+{
+    unsigned char kinds[REMOVAL_UNITS];
+    struct purge_case purge;
+    int index;
+
+    (void)name;
+    (void)typed;
+    (void)kind;
+    set_up_the_removal();
+    if (!read_exactly(kinds, sizeof kinds) || !read_exactly(&purge, sizeof purge))
+        exit(1);
+    for (index = OFFBOARD_FIRST_SHIP; index <= OFFBOARD_LAST_SHIP; index++)
+        g_unit_types[index].name = (i16)(index % OFFBOARD_SHIP_NAMES);
+    for (index = 0; index < REMOVAL_UNITS; index++)
+        g_units[index].type = kinds[index];
+    __builtin_memcpy(removal_planes[0], purge.terrain, REMOVAL_MAP_BYTES);
+    for (index = 0; index < 4; index++)
+        g_nation_text[index].control = purge.controls[index];
+    g_game.mother_country_idx = purge.mother_country;
+    g_cur_settlement = 0;
+    g_cur_tribe = 0;
+    purge_square((unsigned char)square, (unsigned char)(square >> 8));
+    write_the_removal();
+    return 0;
+}
+
+static void run_purge_square_cases(void) { run_popup_ask_cases(square_purged); }
+
 /* ask_port
  * Run as popup_ask's runner runs its routines, the unit given as the case's letters and
  * the port chosen to begin with as its flags shifted left by two, above whether the unit's
@@ -19098,6 +19179,8 @@ const struct oracle_runner window_system_runners[] = {
     { "compute_colony_dynamic", run_compute_colony_dynamic_cases },
     { "delete_village", run_delete_village_cases },
     { "kill_tribe", run_kill_tribe_cases },
+    { "kill_offboard", run_kill_offboard_cases },
+    { "purge_square", run_purge_square_cases },
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },

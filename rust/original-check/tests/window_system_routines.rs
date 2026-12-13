@@ -71,6 +71,7 @@ use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
 use colonization_rules::crossings::transit_class;
 use colonization_rules::crown_purchases::royal_edicts;
+use colonization_rules::crown_seizures::{kill_offboard, purge_square};
 use colonization_rules::crown_taxes::king_adjust_tax;
 use colonization_rules::crown_welcome::king_welcome;
 use colonization_rules::current::{set_colony, set_village};
@@ -952,7 +953,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 137] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 140] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1140,6 +1141,9 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 137] = [
     (b"SUREDELETE", b"Delete %STRING0?\n\nNo\nYes\n\0"),
     (b"EUROPENOTLEAVE", b"No sailing home\n\0"),
     (b"OVERBOARD", b"Throw what?\n\0"),
+    (b"SEIZURE", b"%STRING0 seized\n\0"),
+    (b"SEIZURESEA", b"%STRING0 taken at sea\n\0"),
+    (b"SEIZURELAND", b"%STRING0 taken ashore\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29172,6 +29176,8 @@ struct AskCase {
     route_deletion: Option<RouteDeletion>,
     defence: Option<DefenceCase>,
     removal: Option<VillageRemoval>,
+    offboard_kinds: Option<[u8; REMOVAL_UNITS]>,
+    purge: Option<PurgeCase>,
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
     overboard: Option<OverboardCase>,
@@ -31500,6 +31506,97 @@ impl OverboardCase {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the kinds of ship, each named by the search
+/// pool's text of its kind modulo this.
+const OFFBOARD_SHIP_NAMES: u8 = 3;
+/// Unit kinds: two that go by land, the first, a middle and the last ship, and one past.
+const OFFBOARD_KINDS: [u8; 6] = [0, 12, 13, 16, 18, 19];
+/// Nations: those the units given belong to, the first twice as often, one whose low byte
+/// is the first's, and two no unit belongs to.
+const OFFBOARD_NATIONS: [i16; 9] = [1, 1, 4, 5, 7, 11, 0x101, 0, -1];
+
+/// Homes: none and each settlement. Left out: a home past the table of settlements, which
+/// the original would note a loss in for a tribe's unit taken away.
+const OFFBOARD_HOMES: [i8; 7] = [-1, 0, 1, 2, 3, 4, 5];
+
+fn random_offboard_removal(dice: &mut Dice) -> VillageRemoval {
+    let mut removal = random_village_removal(dice);
+    for unit in &mut removal.units {
+        unit.home = dice.pick(&OFFBOARD_HOMES);
+    }
+    removal
+}
+
+fn name_the_ships(game: &mut Game) {
+    for kind in UnitKind::FIRST_SHIP.0..=UnitKind::LAST_SHIP.0 {
+        let name = i16::from(kind % OFFBOARD_SHIP_NAMES);
+        game.unit_types[usize::from(kind)].0[unit_type::NAME_OFFSET..][..2]
+            .copy_from_slice(&name.to_le_bytes());
+    }
+}
+
+fn set_up_the_offboard_kinds(game: &mut Game, kinds: &[u8; REMOVAL_UNITS]) {
+    name_the_ships(game);
+    for (record, kind) in game.units.records.iter_mut().zip(kinds) {
+        record.set_kind(UnitKind(*kind));
+    }
+}
+
+/// What decides who is told of a purge: the terrain under the village's case, each
+/// power's control byte and the mother country.
+#[derive(Clone)]
+struct PurgeCase {
+    terrain: [u8; REMOVAL_MAP_BYTES],
+    controls: [i8; 4],
+    mother_country: i16,
+}
+
+/// Terrain: two kinds of land, ocean, sea lane, and the two waters under higher bits.
+const PURGE_TERRAIN: [u8; 6] = [0, 3, OCEAN, SEA_LANE, OCEAN | 0x20, SEA_LANE | 0xc0];
+/// Control bytes: a person twice as often, the computer, and defeated.
+const PURGE_CONTROLS: [i8; 4] = [0, 0, 1, 2];
+/// Mother countries: powers and tribes the units given belong to, one whose low byte is
+/// the first power's, and one no unit belongs to.
+const PURGE_MOTHER_COUNTRIES: [i16; 6] = [1, 4, 5, 0x101, 0, -1];
+/// One time in this many the square purged is any place rather than a unit's.
+const PURGE_ANY_SQUARE: u32 = 4;
+
+/// A purge's case and the square purged, its column in the low byte.
+fn random_purge_case(dice: &mut Dice, removal: &VillageRemoval) -> (PurgeCase, i16) {
+    let (x, y) = if dice.roll(PURGE_ANY_SQUARE) == 0 {
+        (
+            dice.roll(REMOVAL_PLACES) as u8,
+            dice.roll(REMOVAL_PLACES) as u8,
+        )
+    } else {
+        let unit = &removal.units[dice.roll(REMOVAL_UNITS as u32) as usize];
+        (unit.x, unit.y)
+    };
+    let purge = PurgeCase {
+        terrain: std::array::from_fn(|_| dice.pick(&PURGE_TERRAIN)),
+        controls: std::array::from_fn(|_| dice.pick(&PURGE_CONTROLS)),
+        mother_country: dice.pick(&PURGE_MOTHER_COUNTRIES),
+    };
+    (purge, i16::from_le_bytes([x, y]))
+}
+
+impl PurgeCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.terrain.to_vec();
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.mother_country.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map.terrain = self.terrain.to_vec();
+        for (texts, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            texts.set_control(NationControl(control));
+        }
+        game.header.set_mother_country(self.mother_country);
+    }
+}
+
 /// The units asked about: none, as for a trade route's stop, and the one placed.
 const PORT_ASKING_UNITS: [i16; 2] = [-1, PORT_UNIT as i16];
 /// Ports chosen to begin with: none, colonies on each page, and Europe.
@@ -32337,6 +32434,12 @@ impl AskCase {
         if let Some(removal) = &self.removal {
             bytes.extend(removal.oracle_input());
         }
+        if let Some(kinds) = &self.offboard_kinds {
+            bytes.extend(kinds);
+        }
+        if let Some(purge) = &self.purge {
+            bytes.extend(purge.oracle_input());
+        }
         if let Some(ports) = &self.ports {
             bytes.extend(ports.oracle_input());
         }
@@ -32467,6 +32570,12 @@ impl AskCase {
         }
         if let Some(removal) = &self.removal {
             removal.set_up(&mut game);
+        }
+        if let Some(kinds) = &self.offboard_kinds {
+            set_up_the_offboard_kinds(&mut game, kinds);
+        }
+        if let Some(purge) = &self.purge {
+            purge.set_up(&mut game);
         }
         if let Some(ports) = &self.ports {
             ports.set_up(&mut game);
@@ -32806,6 +32915,12 @@ enum Asking {
     OrderingToPort,
     /// The selected unit's cargo is thrown overboard, as the unit given lays out.
     Overboarding,
+    /// A power's units off the map are taken away, as the village's case and the units'
+    /// kinds lay out.
+    KillingOffboard,
+    /// The units on a square are taken away, as the village's case, the units' kinds and
+    /// the purge's case lay out.
+    PurgingSquare,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32937,6 +33052,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32 + 1) as i16 - 1,
         Asking::RemovingVillage => dice.roll(REMOVAL_SETTLEMENTS as u32) as i16,
         Asking::KillingTribe => dice.pick(&TRIBES_KILLED),
+        Asking::KillingOffboard => dice.pick(&OFFBOARD_NATIONS),
+        Asking::PurgingSquare => 0,
         Asking::PickingPort => dice.pick(&PORT_ASKING_UNITS),
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
@@ -33008,6 +33125,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::DeletingRoute
                 | Asking::OrderingToPort
                 | Asking::Overboarding
+                | Asking::KillingOffboard
+                | Asking::PurgingSquare
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -33137,6 +33256,12 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::AdjustingTax => Some(random_king_tax_case(dice)),
         _ => None,
     };
+    let offboard_kinds = match asking {
+        Asking::KillingOffboard | Asking::PurgingSquare => {
+            Some(std::array::from_fn(|_| dice.pick(&OFFBOARD_KINDS)))
+        }
+        _ => None,
+    };
     let overboard = match asking {
         Asking::Overboarding => Some(random_overboard_case(dice)),
         _ => None,
@@ -33193,7 +33318,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let removal = match asking {
         Asking::RemovingVillage | Asking::KillingTribe => Some(random_village_removal(dice)),
+        Asking::KillingOffboard | Asking::PurgingSquare => Some(random_offboard_removal(dice)),
         _ => None,
+    };
+    let (purge, letter_limit) = match (asking, &removal) {
+        (Asking::PurgingSquare, Some(removal)) => {
+            let (purge, square) = random_purge_case(dice, removal);
+            (Some(purge), square)
+        }
+        _ => (None, letter_limit),
     };
     let ports = match asking {
         Asking::PickingPort | Asking::OrderingToPort => Some(random_port_asking(dice)),
@@ -33281,6 +33414,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         route_deletion,
         port_order,
         overboard,
+        offboard_kinds,
+        purge,
         defence,
         removal,
         ports,
@@ -35509,5 +35644,34 @@ fn orders_overboard_matches_the_original() {
         Asking::Overboarding,
         3000,
         0x5c65,
+    );
+}
+
+#[test]
+fn kill_offboard_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "kill_offboard",
+        |game, system, controls, report, text, _, fonts| {
+            kill_offboard(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        Asking::KillingOffboard,
+        4000,
+        0x5c66,
+    );
+}
+
+#[test]
+fn purge_square_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "purge_square",
+        |game, system, controls, report, text, _, fonts| {
+            let [x, y] = text.chosen.to_le_bytes();
+            purge_square(game, system, controls, report, x, y, fonts);
+            0
+        },
+        Asking::PurgingSquare,
+        4000,
+        0x5c67,
     );
 }

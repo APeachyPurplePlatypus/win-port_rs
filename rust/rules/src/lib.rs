@@ -60,6 +60,7 @@ pub mod control_release;
 pub mod control_setups;
 pub mod crossings;
 pub mod crown_purchases;
+pub mod crown_seizures;
 pub mod crown_taxes;
 pub mod crown_welcome;
 pub mod current;
