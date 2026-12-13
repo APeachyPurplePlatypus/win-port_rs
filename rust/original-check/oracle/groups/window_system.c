@@ -19769,6 +19769,59 @@ static int claims_tabled(void *name, int chosen, void *typed, int kind)
 
 static void run_colony_indian_table_cases(void) { run_popup_ask_cases(claims_tabled); }
 
+/* compute_colony_base_parameters
+ * Run on preassign_colonist_to_field's case, read first, whose colonist and job wanted go
+ * unused.
+ * case:   whether the marks are noted as done after the colony is made current (one byte),
+ *         the colonist picked (16-bit) and the carriers counted, picked and lit before
+ *         (16-bit each).
+ * answer: what preassign_colonist_to_field's runner writes, then the marks by column and then
+ *         row and whether they are noted as done (one byte each), and the colonist picked and
+ *         the carriers counted, picked and lit (16-bit each).
+ */
+extern void compute_colony_base_parameters(void);
+
+struct base_case {
+    unsigned char done;
+    i16 picked_colonist;
+    i16 carriers[3];
+} __attribute__((packed));
+
+static int base_computed(void *name, int chosen, void *typed, int kind)
+{
+    struct preassign_case given;
+    struct base_case base;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    read_the_preassignment(&given);
+    if (!read_exactly(&base, sizeof base))
+        exit(1);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    g_grid_marks_done = (char)base.done;
+    g_selected_colonist = base.picked_colonist;
+    g_carrier_count = base.carriers[0];
+    g_selected_carrier = base.carriers[1];
+    g_carrier_highlight = base.carriers[2];
+    compute_colony_base_parameters();
+    write_the_preassignment();
+    write_exactly(g_grid_marks, sizeof g_grid_marks);
+    write_exactly(&g_grid_marks_done, 1);
+    write_i16((i16)g_selected_colonist);
+    write_i16((i16)g_carrier_count);
+    write_i16((i16)g_selected_carrier);
+    write_i16((i16)g_carrier_highlight);
+    return 0;
+}
+
+static void run_compute_colony_base_parameters_cases(void)
+{
+    run_popup_ask_cases(base_computed);
+}
+
 /* unit_from_docks
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
  * answer standing for the unit made; the kind, power and square it asks for are its own.
@@ -22077,6 +22130,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_field_status", run_colony_field_status_cases },
     { "colony_field_table", run_colony_field_table_cases },
     { "colony_indian_table", run_colony_indian_table_cases },
+    { "compute_colony_base_parameters", run_compute_colony_base_parameters_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },
