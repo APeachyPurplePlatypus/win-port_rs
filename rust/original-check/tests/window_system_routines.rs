@@ -33328,7 +33328,7 @@ fn cover_the_ground_around(
     colony_y: u8,
     unit_square: usize,
 ) {
-    let side = EXPLORE_MAP_SIDE as i16;
+    let side = EXPLORE_MAP_SIDE;
     for (column_step, row_step) in COMPASS_COLUMN_STEPS.iter().zip(COMPASS_ROW_STEPS).take(8) {
         let x = i16::from(colony_x) + i16::from(*column_step);
         let y = i16::from(colony_y) + i16::from(row_step);
