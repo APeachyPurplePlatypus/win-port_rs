@@ -210,6 +210,7 @@ pub mod port_orders;
 pub mod port_setup;
 pub mod portrait_row;
 pub mod poured_text;
+pub mod power_negotiation;
 pub mod prefs_file;
 pub mod price_drift;
 pub mod production_panel;
