@@ -676,3 +676,4 @@ explore_square
 create_unit
 set_job
 unit_from_docks
+try_to_purchase

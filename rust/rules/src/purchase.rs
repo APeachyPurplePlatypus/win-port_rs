@@ -6,10 +6,10 @@ pub const PURCHASE_RECORD_BYTES: usize = 6;
 pub const PURCHASE_COUNT: usize = 6;
 
 const FIRST_BYTE_OFFSET: usize = 0;
-const UNIT_KIND_OFFSET: usize = 1;
+pub const UNIT_KIND_OFFSET: usize = 1;
 const TAX_CUT_OFFSET: usize = 2;
 const FOURTH_BYTE_OFFSET: usize = 3;
-const PRICE_OFFSET: usize = 4;
+pub const PRICE_OFFSET: usize = 4;
 
 /// A kind of unit, its price and what buying it does to the tax rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

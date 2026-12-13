@@ -84,7 +84,7 @@ use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_P
 use colonization_rules::dialog_buttons::{CdControlWindow, ChoiceDialog};
 use colonization_rules::diplomacy::{get_treaty, set_treaty};
 use colonization_rules::directions::StepTables;
-use colonization_rules::dock_unit_making::unit_from_docks;
+use colonization_rules::dock_unit_making::{try_to_purchase, unit_from_docks};
 use colonization_rules::dock_units::{europe_win_draw_land_unit, europe_win_draw_units};
 use colonization_rules::drawing::{Font, Fonts, Port, Sprite};
 use colonization_rules::drawn_goods::*;
@@ -281,6 +281,7 @@ use colonization_rules::prefs_file::{
 use colonization_rules::price_drift::europe_adjust_prices;
 use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::promotions::try_to_improve;
+use colonization_rules::purchase;
 use colonization_rules::random::RandomGenerator;
 use colonization_rules::record::write_i16;
 use colonization_rules::record::{field_position, table_i16, write_table_i16};
@@ -29233,6 +29234,7 @@ struct AskCase {
     job: Option<JobCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
+    purchase: Option<PurchaseCase>,
     peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
@@ -32682,6 +32684,86 @@ thread_local! {
     static PEACE_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
 }
 
+/// A unit bought on the docks: the current power, the power whose turn it is, the entry
+/// bought and the price the original never reads, the purchase table, and the current
+/// power's gold and start.
+#[derive(Clone)]
+struct PurchaseCase {
+    buyer: i16,
+    turn_nation: i16,
+    entry: i16,
+    unread_price: i16,
+    purchases: [[u8; purchase::PURCHASE_RECORD_BYTES]; purchase::PURCHASE_COUNT],
+    gold: i32,
+    start: [u8; 2],
+}
+
+/// Gold against the entry's price: short by one, just enough, more, none and in debt.
+const PURCHASE_GOLD_DIFFERENCES: [i32; 5] = [-1, 0, 1, 0x7fff, -0x10000];
+const PURCHASE_PRICES: [i16; 5] = [0, 1, 1000, i16::MAX, -1];
+
+fn random_purchase_case(dice: &mut Dice) -> PurchaseCase {
+    let mut purchases = [[0; purchase::PURCHASE_RECORD_BYTES]; purchase::PURCHASE_COUNT];
+    for entry in &mut purchases {
+        *entry = std::array::from_fn(|_| dice.roll(0x100) as u8);
+        entry[PURCHASED_KIND_OFFSET] = dice.roll(UNIT_TYPE_COUNT as u32) as u8;
+        if dice.roll(2) == 0 {
+            entry[PURCHASE_PRICE_OFFSET..]
+                .copy_from_slice(&dice.pick(&PURCHASE_PRICES).to_le_bytes());
+        }
+    }
+    let entry = dice.roll(purchase::PURCHASE_COUNT as u32) as i16;
+    let price = i16::from_le_bytes([
+        purchases[entry as usize][PURCHASE_PRICE_OFFSET],
+        purchases[entry as usize][PURCHASE_PRICE_OFFSET + 1],
+    ]);
+    PurchaseCase {
+        buyer: dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+        turn_nation: dice.pick(&CREATE_NATIONS),
+        entry,
+        unread_price: dice.roll(0x10000) as u16 as i16,
+        purchases,
+        gold: i32::from(price) + dice.pick(&PURCHASE_GOLD_DIFFERENCES),
+        start: [dice.roll(0x100) as u8, dice.roll(0x100) as u8],
+    }
+}
+
+const PURCHASED_KIND_OFFSET: usize = 1;
+const PURCHASE_PRICE_OFFSET: usize = 4;
+const BUYER_START_OFFSET: usize = 50;
+
+impl PurchaseCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes =
+            numbers_bytes(&[self.buyer, self.turn_nation, self.entry, self.unread_price]);
+        bytes.extend(self.purchases.concat());
+        bytes.extend(self.gold.to_le_bytes());
+        bytes.extend(self.start);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.current.nation = self.buyer;
+        game.header.set_turn_nation(self.turn_nation);
+        for (record, bytes) in game.purchases.iter_mut().zip(&self.purchases) {
+            record.0 = *bytes;
+        }
+        let buyer = &mut game.nations[self.buyer as usize].0;
+        buyer[nation::GOLD_OFFSET..][..4].copy_from_slice(&self.gold.to_le_bytes());
+        buyer[BUYER_START_OFFSET..][..2].copy_from_slice(&self.start);
+        PURCHASE_ARGUMENTS.with(|arguments| arguments.set([self.entry, self.unread_price]));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let buyer = &game.nations[game.current.nation as usize].0;
+        buyer[nation::GOLD_OFFSET..][..4].to_vec()
+    }
+}
+
+thread_local! {
+    static PURCHASE_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
 thread_local! {
     static DOCKS_CALLING: Cell<i16> = const { Cell::new(0) };
 }
@@ -34740,6 +34822,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             bytes.extend(docks.oracle_input());
         }
+        if let Some(purchase) = &self.purchase {
+            bytes.extend(purchase.oracle_input());
+        }
         if let Some(peace) = &self.peace {
             bytes.extend(peace.oracle_input());
         }
@@ -34916,6 +35001,9 @@ impl AskCase {
         if let Some(docks) = &self.docks {
             docks.set_up(&mut game);
         }
+        if let Some(purchase) = &self.purchase {
+            purchase.set_up(&mut game);
+        }
         if let Some(peace) = &self.peace {
             peace.set_up(&mut game);
         }
@@ -35087,6 +35175,9 @@ impl AskCase {
         }
         if self.docks.is_some() {
             bytes.extend(DocksCase::written(&game));
+        }
+        if self.purchase.is_some() {
+            bytes.extend(PurchaseCase::written(&game));
         }
         if self.peace.is_some() {
             bytes.extend(PeaceCase::written(&game));
@@ -35316,6 +35407,9 @@ enum Asking {
     Raiding,
     /// A unit is made on a power's docks, as the created unit's case and the docks' lay out.
     MakingOnTheDocks,
+    /// A unit is bought on a power's docks, as the created unit's case and the purchase's
+    /// lay out.
+    Purchasing,
     /// A tribe makes peace with a power, as the peace's case lays out.
     MakingPeace,
     /// A power's units off the map are taken away, as the village's case and the units'
@@ -35488,6 +35582,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::Raiding
         | Asking::MakingOnTheDocks
+        | Asking::Purchasing
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
@@ -35558,6 +35653,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::SettingJob
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
+                | Asking::Purchasing
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -35744,6 +35840,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::MakingOnTheDocks => Some(random_docks_case(dice)),
         _ => None,
     };
+    let purchase = match asking {
+        Asking::Purchasing => Some(random_purchase_case(dice)),
+        _ => None,
+    };
     let peace = match asking {
         Asking::MakingPeace => Some(random_peace_case(dice)),
         _ => None,
@@ -35757,13 +35857,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let mut exploration = match asking {
-        Asking::Exploring | Asking::Creating | Asking::SettingJob | Asking::MakingOnTheDocks => {
-            Some(random_explore_case(dice))
-        }
+        Asking::Exploring
+        | Asking::Creating
+        | Asking::SettingJob
+        | Asking::MakingOnTheDocks
+        | Asking::Purchasing => Some(random_explore_case(dice)),
         _ => None,
     };
     let mut creation = match asking {
-        Asking::Creating | Asking::SettingJob | Asking::MakingOnTheDocks => {
+        Asking::Creating | Asking::SettingJob | Asking::MakingOnTheDocks | Asking::Purchasing => {
             Some(random_create_case(dice))
         }
         _ => None,
@@ -35937,6 +36039,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         job,
         raid,
         docks,
+        purchase,
         peace,
         offboard_kinds,
         purge,
@@ -38606,6 +38709,32 @@ fn indian_make_peace_matches_the_original() {
         Asking::MakingPeace,
         4000,
         0x5c7d,
+    );
+}
+
+#[test]
+fn try_to_purchase_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "try_to_purchase",
+        |game, system, controls, report, _, _, fonts| {
+            let [entry, unread_price] = PURCHASE_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let bought = try_to_purchase(
+                game,
+                system,
+                &mut clock,
+                controls,
+                report,
+                entry,
+                unread_price,
+                fonts,
+            );
+            CREATE_MADE.with(|made| made.set(i16::from(bought)));
+            0
+        },
+        Asking::Purchasing,
+        4000,
+        0x5c7e,
     );
 }
 

@@ -18733,6 +18733,57 @@ static int unit_made_on_the_docks(void *name, int chosen, void *typed, int kind)
 
 static void run_unit_from_docks_cases(void) { run_popup_ask_cases(unit_made_on_the_docks); }
 
+/* try_to_purchase
+ * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
+ * answer standing for the unit made; the kind, power and square it asks for are its own.
+ * case:   the created unit's case; the current power, the power whose turn it is, the entry
+ *         bought and the price never read (16-bit each); the purchase table; the current
+ *         power's gold (32-bit); its start column and row (one byte each).
+ * answer: the created unit's answer; the current power's gold.
+ */
+extern int try_to_purchase(int kind, int unused1);
+
+#define PURCHASE_ENTRIES 6
+
+struct purchase_case {
+    i16 buyer;
+    i16 turn_nation;
+    i16 entry;
+    i16 unread_price;
+    unsigned char purchases[PURCHASE_ENTRIES][sizeof(Recruit)];
+    i32 gold;
+    unsigned char start_x;
+    unsigned char start_y;
+} __attribute__((packed));
+
+static int unit_bought(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct purchase_case purchase;
+    i16 bought;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_creation(&created);
+    if (!read_exactly(&purchase, sizeof purchase))
+        exit(1);
+    g_cur_nation = purchase.buyer;
+    g_cur_nation_rec = &g_nations[purchase.buyer];
+    g_game.turn_nation = purchase.turn_nation;
+    __builtin_memcpy(g_recruit, purchase.purchases, sizeof purchase.purchases);
+    g_nations[purchase.buyer].gold = purchase.gold;
+    g_nations[purchase.buyer].start_x = purchase.start_x;
+    g_nations[purchase.buyer].start_y = purchase.start_y;
+    bought = (i16)try_to_purchase(purchase.entry, purchase.unread_price);
+    write_the_creation(&created, bought);
+    write_exactly(&g_nations[purchase.buyer].gold, 4);
+    return 0;
+}
+
+static void run_try_to_purchase_cases(void) { run_popup_ask_cases(unit_bought); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -20573,6 +20624,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_job", run_set_job_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
+    { "try_to_purchase", run_try_to_purchase_cases },
     { "indian_make_peace", run_indian_make_peace_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
