@@ -42,6 +42,7 @@ use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
 };
 use colonization_rules::colony_backdrop::colony_win_load_colony;
+use colonization_rules::colony_base::compute_colony_base_parameters;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
 use colonization_rules::colony_ground::colony_win_draw_atree;
@@ -29331,6 +29332,7 @@ struct AskCase {
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
     preassign: Option<PreassignCase>,
+    base: Option<BaseCase>,
     negotiation: Option<NegotiationCase>,
     landing: Option<LandingCase>,
     purchase: Option<PurchaseCase>,
@@ -36852,6 +36854,9 @@ impl AskCase {
         if let Some(preassign) = &self.preassign {
             bytes.extend(preassign.oracle_input());
         }
+        if let Some(base) = &self.base {
+            bytes.extend(base.oracle_input());
+        }
         if let Some(negotiation) = &self.negotiation {
             bytes.extend(negotiation.oracle_input());
         }
@@ -37085,6 +37090,9 @@ impl AskCase {
         if let Some(preassign) = &self.preassign {
             preassign.set_up(&mut game);
         }
+        if let Some(base) = &self.base {
+            base.set_up(&mut game);
+        }
         if let Some(negotiation) = &self.negotiation {
             negotiation.set_up(&mut game);
         }
@@ -37304,6 +37312,9 @@ impl AskCase {
         }
         if self.preassign.is_some() {
             bytes.extend(PreassignCase::written(&game));
+        }
+        if self.base.is_some() {
+            bytes.extend(BaseCase::written(&game));
         }
         if self.negotiation.is_some() {
             bytes.extend(NegotiationCase::written(&game));
@@ -37586,6 +37597,9 @@ enum Asking {
     /// A colonist is put to work on the colony's land, as the field's case and the
     /// colonist's lay out.
     Preassigning,
+    /// The current colony is worked out before the colony screen shows it, as the field's
+    /// case, the colonist's and the base's lay out.
+    ComputingBase,
     /// Two powers negotiate, as the negotiation's case lays out.
     Negotiating,
     /// A stop of a trade route is set, as the ports' case and the stop's lay out.
@@ -37790,6 +37804,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Raiding
         | Asking::MakingOnTheDocks
         | Asking::Preassigning
+        | Asking::ComputingBase
         | Asking::Beaching
         | Asking::ObjectingToJob
         | Asking::TryingJob
@@ -37879,6 +37894,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Raiding
                 | Asking::MakingOnTheDocks
                 | Asking::Preassigning
+                | Asking::ComputingBase
                 | Asking::Negotiating
                 | Asking::NamingStop
                 | Asking::OrderingCargo
@@ -38010,7 +38026,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SettingField
         | Asking::PickingUpColonist
         | Asking::PickingUpInvalid
-        | Asking::Preassigning => Some(random_field_case(dice)),
+        | Asking::Preassigning
+        | Asking::ComputingBase => Some(random_field_case(dice)),
         _ => None,
     };
     let grid_marks = match asking {
@@ -38099,7 +38116,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let preassign = match (asking, &mut field) {
-        (Asking::Preassigning, Some(field)) => Some(random_preassign_case(dice, field)),
+        (Asking::Preassigning | Asking::ComputingBase, Some(field)) => {
+            Some(random_preassign_case(dice, field))
+        }
+        _ => None,
+    };
+    let base = match (asking, &preassign) {
+        (Asking::ComputingBase, Some(preassign)) => Some(random_base_case(dice, preassign)),
         _ => None,
     };
     let negotiation = match asking {
@@ -38410,6 +38433,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         raid,
         docks,
         preassign,
+        base,
         negotiation,
         landing,
         purchase,
@@ -41654,6 +41678,83 @@ fn preassign_colonists_to_fields_matches_the_original() {
         Asking::Preassigning,
         4000,
         0x5c83,
+    );
+}
+
+/// Whether the marks are noted as done once the colony is made current, the colonist picked,
+/// and the carriers counted, picked and lit before.
+#[derive(Clone)]
+struct BaseCase {
+    done: u8,
+    picked_colonist: i16,
+    carriers: [i16; 3],
+}
+
+/// Carriers counted, picked and lit before: none, and a few.
+const BASE_CARRIERS_BEFORE: [i16; 3] = [0, 1, 3];
+
+/// A base case on a colonist's: the colonist picked is one of the colony's, as the sort
+/// carries the pick along.
+fn random_base_case(dice: &mut Dice, preassign: &PreassignCase) -> BaseCase {
+    let population = preassign.colony[colony::POPULATION_OFFSET] as i8;
+    BaseCase {
+        done: dice.pick(&FIELD_TABLE_NOTES),
+        picked_colonist: dice.roll(population.max(1) as u32) as i16,
+        carriers: std::array::from_fn(|_| dice.pick(&BASE_CARRIERS_BEFORE)),
+    }
+}
+
+impl BaseCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.done];
+        bytes.extend(self.picked_colonist.to_le_bytes());
+        bytes.extend(numbers_bytes(&self.carriers));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        game.current.are_grid_marks_done = self.done != 0;
+        game.selected_colonist = self.picked_colonist;
+        let [counted, picked, lit] = self.carriers;
+        game.colony_square_carriers = counted;
+        game.selected_carrier = picked;
+        game.highlighted_carrier = lit;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game
+            .grid_marks
+            .as_flattened()
+            .iter()
+            .map(|&mark| mark as u8)
+            .collect();
+        bytes.push(u8::from(game.current.are_grid_marks_done));
+        bytes.extend(numbers_bytes(&[
+            game.selected_colonist,
+            game.colony_square_carriers,
+            game.selected_carrier,
+            game.highlighted_carrier,
+        ]));
+        bytes
+    }
+}
+
+/// The current colony worked out before the colony screen shows it, in the same cases as
+/// `preassign_colonist_to_field`, with the marks noted as done or not.
+#[test]
+fn compute_colony_base_parameters_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "compute_colony_base_parameters",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            compute_colony_base_parameters(game, system, &mut clock, controls, report, fonts);
+            0
+        },
+        Asking::ComputingBase,
+        4000,
+        0x5d02,
     );
 }
 

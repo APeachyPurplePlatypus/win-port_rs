@@ -809,6 +809,12 @@ pub struct Game {
     pub colony_square_non_carriers: i16,
     /// Which of the units on the current colony's square that cannot carry cargo is picked.
     pub colony_square_picked: i16,
+    /// How many of the units on the current colony's square can carry cargo.
+    pub colony_square_carriers: i16,
+    /// Which of the units on the current colony's square that can carry cargo is picked.
+    pub selected_carrier: i16,
+    /// Which of the units on the current colony's square that can carry cargo is lit.
+    pub highlighted_carrier: i16,
     /// How many of the current power's units in Europe are not ships.
     pub europe_land_units: i16,
     /// Which of the current power's units in Europe that are not ships is picked.
@@ -1103,6 +1109,9 @@ impl Game {
             colony_square_units: 0,
             colony_square_non_carriers: 0,
             colony_square_picked: 0,
+            colony_square_carriers: 0,
+            selected_carrier: 0,
+            highlighted_carrier: 0,
             europe_land_units: 0,
             europe_land_picked: 0,
             europe_drag_mode: 0,
