@@ -43,7 +43,9 @@ use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
 };
 use colonization_rules::colony_backdrop::colony_win_load_colony;
-use colonization_rules::colony_base::{compute_colony_base_parameters, compute_colony_parameters};
+use colonization_rules::colony_base::{
+    colony_panels_reset, compute_colony_base_parameters, compute_colony_parameters,
+};
 use colonization_rules::colony_building_site::{
     colony_win_draw_abuilding, colony_win_draw_buildings,
 };
@@ -44083,6 +44085,22 @@ fn compute_colony_parameters_matches_the_original() {
         Asking::ComputingParameters,
         4000,
         0x5d03,
+    );
+}
+
+/// As `compute_colony_parameters`, the colony screen's panels then reset.
+#[test]
+fn colony_panels_reset_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "colony_panels_reset",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            colony_panels_reset(game, system, &mut clock, controls, report, fonts);
+            0
+        },
+        Asking::ComputingParameters,
+        4000,
+        0x5d07,
     );
 }
 

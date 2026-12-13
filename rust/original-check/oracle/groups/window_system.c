@@ -20713,12 +20713,9 @@ static void write_the_stack_counts(void);
 
 extern void compute_colony_parameters(void);
 
-static int parameters_computed(void *name, int chosen, void *typed, int kind)
+/* Sets up compute_colony_parameters' case, runs `compute` on it and writes the answer. */
+static void compute_the_parameters_with(void (*compute)(void))
 {
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
     set_up_the_base();
     g_tile_colonists = PARAMETERS_COUNT_BEFORE;
     g_tile_units = PARAMETERS_COUNT_BEFORE;
@@ -20727,9 +20724,18 @@ static int parameters_computed(void *name, int chosen, void *typed, int kind)
     g_tile_sel = PARAMETERS_COUNT_BEFORE;
     g_land_unit_count = PARAMETERS_COUNT_BEFORE;
     g_land_unit_index = PARAMETERS_COUNT_BEFORE;
-    compute_colony_parameters();
+    compute();
     write_the_base();
     write_the_stack_counts();
+}
+
+static int parameters_computed(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    compute_the_parameters_with(compute_colony_parameters);
     return 0;
 }
 
@@ -20737,6 +20743,21 @@ static void run_compute_colony_parameters_cases(void)
 {
     run_popup_ask_cases(parameters_computed);
 }
+
+/* colony_panels_reset: as compute_colony_parameters, on its cases. */
+extern void colony_panels_reset(void);
+
+static int panels_reset(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    compute_the_parameters_with(colony_panels_reset);
+    return 0;
+}
+
+static void run_colony_panels_reset_cases(void) { run_popup_ask_cases(panels_reset); }
 
 /* ColonyWin_DrawColonyMap
  * The units are set up as for PieceDraw; then the colony and its surroundings as for
@@ -23549,6 +23570,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_indian_table", run_colony_indian_table_cases },
     { "compute_colony_base_parameters", run_compute_colony_base_parameters_cases },
     { "compute_colony_parameters", run_compute_colony_parameters_cases },
+    { "colony_panels_reset", run_colony_panels_reset_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },
