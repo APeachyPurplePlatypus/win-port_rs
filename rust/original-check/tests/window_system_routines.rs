@@ -19,6 +19,7 @@ use colonization_rules::building::{
 };
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::cargo_choosing::choose_cargo;
+use colonization_rules::cargo_dumping::orders_overboard;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::cheat_menu::{memory_check, test_routine};
 use colonization_rules::child_window::{
@@ -951,7 +952,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 136] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 137] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1138,6 +1139,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 136] = [
     (b"TRADEDELETE", b"Delete which?\n\0"),
     (b"SUREDELETE", b"Delete %STRING0?\n\nNo\nYes\n\0"),
     (b"EUROPENOTLEAVE", b"No sailing home\n\0"),
+    (b"OVERBOARD", b"Throw what?\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29172,6 +29174,7 @@ struct AskCase {
     removal: Option<VillageRemoval>,
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
+    overboard: Option<OverboardCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     threat: Option<MenaceCase>,
@@ -31447,6 +31450,56 @@ impl PortOrder {
     }
 }
 
+/// The unit whose cargo is thrown overboard, every byte of its record, and the search pool's
+/// text that names throwing nothing.
+#[derive(Clone)]
+struct OverboardCase {
+    record: [u8; UNIT_BYTES],
+    nothing_word: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const OVERBOARD_UNIT: usize = 2;
+const OVERBOARD_AMOUNT_NOT_NOTED: i16 = 0x7a7a;
+/// Slots used: none, each count a ship holds, and two more, whose goods and amounts are read
+/// from the record's later bytes.
+const OVERBOARD_SLOT_COUNTS: [u8; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+/// The answers: dismissed, each slot, the nothing item, one past it, and cancelled.
+const OVERBOARD_ANSWERS: [i16; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0x64, 0x65, -1];
+
+fn random_overboard_case(dice: &mut Dice) -> OverboardCase {
+    let mut record: [u8; UNIT_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    record[CARGO_COUNT_OFFSET] = dice.pick(&OVERBOARD_SLOT_COUNTS);
+    OverboardCase {
+        record,
+        nothing_word: dice.roll(CARGO_NAME_TEXTS as u32) as i16,
+    }
+}
+
+impl OverboardCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.record.to_vec();
+        bytes.extend(self.nothing_word.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+        game.misc_words[MISC_NOTHING_WORD] = self.nothing_word;
+        game.units.records[OVERBOARD_UNIT].0 = self.record;
+        game.header.set_selected_unit(OVERBOARD_UNIT as i16);
+        game.found_cargo_amount = OVERBOARD_AMOUNT_NOT_NOTED;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.units.records[OVERBOARD_UNIT].0.to_vec();
+        bytes.extend(game.found_cargo_amount.to_le_bytes());
+        bytes.extend(game.popup_figure.to_le_bytes());
+        bytes
+    }
+}
+
 /// The units asked about: none, as for a trade route's stop, and the one placed.
 const PORT_ASKING_UNITS: [i16; 2] = [-1, PORT_UNIT as i16];
 /// Ports chosen to begin with: none, colonies on each page, and Europe.
@@ -32290,6 +32343,9 @@ impl AskCase {
         if let Some(order) = &self.port_order {
             bytes.extend(order.oracle_input());
         }
+        if let Some(overboard) = &self.overboard {
+            bytes.extend(overboard.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -32417,6 +32473,9 @@ impl AskCase {
         }
         if let Some(order) = &self.port_order {
             order.set_up(&mut game);
+        }
+        if let Some(overboard) = &self.overboard {
+            overboard.set_up(&mut game);
         }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
@@ -32550,6 +32609,9 @@ impl AskCase {
         }
         if self.port_order.is_some() {
             bytes.extend(PortOrder::written(&game));
+        }
+        if self.overboard.is_some() {
+            bytes.extend(OverboardCase::written(&game));
         }
         if self.ports.is_some() {
             bytes.extend(PortAsking::written(&game));
@@ -32742,6 +32804,8 @@ enum Asking {
     DeletingRoute,
     /// The selected unit is ordered to a port, as the ports' case and the order's lay out.
     OrderingToPort,
+    /// The selected unit's cargo is thrown overboard, as the unit given lays out.
+    Overboarding,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32884,6 +32948,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::PickingUpInvalid
         | Asking::DeletingRoute
         | Asking::OrderingToPort
+        | Asking::Overboarding
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -32942,6 +33007,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::TestingTheWar
                 | Asking::DeletingRoute
                 | Asking::OrderingToPort
+                | Asking::Overboarding
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -33071,6 +33137,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::AdjustingTax => Some(random_king_tax_case(dice)),
         _ => None,
     };
+    let overboard = match asking {
+        Asking::Overboarding => Some(random_overboard_case(dice)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -33152,6 +33222,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
+        Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         _ => &ASK_ANSWERS,
@@ -33209,6 +33280,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         routes,
         route_deletion,
         port_order,
+        overboard,
         defence,
         removal,
         ports,
@@ -35421,4 +35493,21 @@ fn popup_run_thunks_match_the_original() {
             .collect();
         assert_popups_run_as_the_original(routine, cases.into_iter());
     }
+}
+
+/// The popup's answers are scripted, so the items' ids are not seen here. Nor is the item
+/// that throws nothing told apart from a slot the unit does not use: no unit given uses
+/// 0x64 slots, and throwing an unused slot changes nothing.
+#[test]
+fn orders_overboard_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "orders_overboard",
+        |game, system, controls, report, _, _, fonts| {
+            orders_overboard(game, system, controls, report, fonts);
+            0
+        },
+        Asking::Overboarding,
+        3000,
+        0x5c65,
+    );
 }

@@ -15139,6 +15139,7 @@ extern Font *g_popup_font_small;
     "TRADEDELETE\0Delete which?\n\0" \
     "SUREDELETE\0Delete %STRING0?\n\nNo\nYes\n\0" \
     "EUROPENOTLEAVE\0No sailing home\n\0" \
+    "OVERBOARD\0Throw what?\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -17512,6 +17513,49 @@ static int port_ordered(void *name, int chosen, void *typed, int kind)
 
 static void run_orders_port_cases(void) { run_popup_ask_cases(port_ordered); }
 
+/* orders_overboard
+ * Run as popup_ask's runner runs its routines, the selected unit OVERBOARD_UNIT and the
+ * case's text and letters unused. Goods are named as for choose_cargo.
+ * case:   every byte of OVERBOARD_UNIT; the search pool's text naming nothing (16-bit).
+ * answer: before popup_ask's answer, every byte of OVERBOARD_UNIT, then the amount the game
+ *         noted or OVERBOARD_AMOUNT_NOT_NOTED and the popup's figure (16-bit each). */
+extern void orders_overboard(void);
+
+#define OVERBOARD_UNIT 2
+#define OVERBOARD_AMOUNT_NOT_NOTED 0x7a7a
+
+struct overboard_case {
+    unsigned char unit[sizeof(Unit)];
+    i16 nothing_word;
+} __attribute__((packed));
+
+static int overboard_thrown(void *name, int chosen, void *typed, int kind)
+{
+    struct overboard_case overboard;
+    int goods;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&overboard, sizeof overboard))
+        exit(1);
+    serve_the_search_pool();
+    for (goods = 0; goods < CARGO_GOODS; goods++)
+        g_goods_name_word[goods] = (i16)(goods % CARGO_NAME_TEXTS);
+    g_misc_words[MISC_NOTHING] = overboard.nothing_word;
+    __builtin_memcpy(&g_units[OVERBOARD_UNIT], overboard.unit, sizeof(Unit));
+    g_game.selected_unit = OVERBOARD_UNIT;
+    g_cargo_amount = OVERBOARD_AMOUNT_NOT_NOTED;
+    orders_overboard();
+    write_exactly(&g_units[OVERBOARD_UNIT], sizeof g_units[0]);
+    write_i16((i16)g_cargo_amount);
+    write_i16((i16)g_popup_dude);
+    return 0;
+}
+
+static void run_orders_overboard_cases(void) { run_popup_ask_cases(overboard_thrown); }
+
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
  * the unit given as the case's letters and the power, one of the four or none, as its flags.
@@ -19056,6 +19100,7 @@ const struct oracle_runner window_system_runners[] = {
     { "kill_tribe", run_kill_tribe_cases },
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
+    { "orders_overboard", run_orders_overboard_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_live", run_tribe_live_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
