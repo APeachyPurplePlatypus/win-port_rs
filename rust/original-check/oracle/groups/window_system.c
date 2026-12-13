@@ -18055,6 +18055,231 @@ static int cargo_captured(void *name, int chosen, void *typed, int kind)
 
 static void run_capture_cargo_cases(void) { run_popup_ask_cases(cargo_captured); }
 
+/* special_kill
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * case:   the terrain, feature and continent planes of an 8 by 8 map (64 bytes each); the
+ *         units counted, then every byte of KILL_UNITS units; the colonies counted, then
+ *         every byte of KILL_COLONIES colonies; every byte of KILL_KINDS unit kinds; the
+ *         loser, the winner, whether to show and the square fought over; the game flags, the
+ *         player's power, the mother country and the turn (16-bit each); the difficulty; each
+ *         power's tax, start column and row and control (one byte each); each power's count
+ *         of units, colonies, colonists, holds, ships and armed ships, then its tally of
+ *         each of the first 19 kinds (one byte each); each tribe's muskets (one byte) and
+ *         horses (16-bit); the purchase table and the resource values that follow it; each
+ *         power's worth of each kind of goods; the search pool's text naming nothing; the
+ *         music, event music and effects switches, the music change, the disc's tracks, the
+ *         tune asked for and playing, the mood and the one before, and whether the game's
+ *         or another disc is in the drive (16-bit each); the amount the game noted last and
+ *         the generator's state (16 and 32-bit). Power p's adjective is text p, its country
+ *         text (p + 1) % 2 and its leader KILL_LEADERS[p]; a tribe's adjective is text 0;
+ *         difficulty d is named by text d % 2. No rumours are placed.
+ * answer: before popup_ask's answer, what the routine gives, the units counted and the
+ *         unit selected (16-bit each), every byte of KILL_UNITS units, the feature and
+ *         continent planes, each power's count of units, holds and armed ships, then its
+ *         tallies, each power's tax, each tribe's muskets and horses, the amount noted
+ *         last and whether a capture is announced (16-bit each), the music as given, the
+ *         calls made to the player, the tracks played and the last of them (16-bit each), and
+ *         the generator's state. */
+extern int special_kill(int loser, int winner, int show, int x, int y);
+extern unsigned char g_nation_unit_count[];
+extern unsigned char g_nation_population[];
+extern unsigned char g_nation_cargo_capacity[];
+extern unsigned char g_nation_ship_count[];
+extern unsigned char g_nation_armed_ships[];
+extern unsigned char g_nation_colony_count[];
+extern unsigned char g_unit_tally[][19];
+extern unsigned char g_resource_value[];
+extern int g_cargo_amount;
+
+#define KILL_MAP_SIDE 8
+#define KILL_MAP_BYTES (KILL_MAP_SIDE * KILL_MAP_SIDE)
+#define KILL_UNITS 8
+#define KILL_COLONIES 4
+#define KILL_KINDS 24
+#define KILL_POWERS 4
+#define KILL_TRIBES 8
+#define KILL_TALLIED_KINDS 19
+#define KILL_PURCHASE_BYTES 36
+#define KILL_RESOURCES 14
+#define KILL_DIFFICULTIES 5
+
+static const char *const kill_leaders[KILL_POWERS] = {
+    "Leader of the first", "Second", "", "A leader named twenty-3",
+};
+
+struct kill_tribe {
+    signed char muskets;
+    i16 horses;
+} __attribute__((packed));
+
+struct kill_case {
+    unsigned char terrain[KILL_MAP_BYTES];
+    unsigned char features[KILL_MAP_BYTES];
+    unsigned char continents[KILL_MAP_BYTES];
+    i16 unit_count;
+    unsigned char units[KILL_UNITS][sizeof(Unit)];
+    i16 colony_count;
+    unsigned char colonies[KILL_COLONIES][sizeof(Colony)];
+    unsigned char kinds[KILL_KINDS][sizeof(UnitType)];
+    i16 loser;
+    i16 winner;
+    i16 show;
+    i16 x;
+    i16 y;
+    i16 game_flags;
+    i16 player_nation;
+    i16 mother_country;
+    i16 turn;
+    unsigned char difficulty;
+    signed char taxes[KILL_POWERS];
+    unsigned char start_columns[KILL_POWERS];
+    unsigned char start_rows[KILL_POWERS];
+    signed char controls[KILL_POWERS];
+    unsigned char unit_counts[KILL_POWERS];
+    unsigned char colony_counts[KILL_POWERS];
+    unsigned char populations[KILL_POWERS];
+    unsigned char cargo_capacities[KILL_POWERS];
+    unsigned char ship_counts[KILL_POWERS];
+    unsigned char armed_ships[KILL_POWERS];
+    unsigned char tallies[KILL_POWERS][KILL_TALLIED_KINDS];
+    struct kill_tribe tribes[KILL_TRIBES];
+    unsigned char purchases[KILL_PURCHASE_BYTES];
+    unsigned char resource_values[KILL_RESOURCES];
+    unsigned char goods_values[KILL_POWERS][CARGO_GOODS];
+    i16 nothing_word;
+    i16 music[11];
+    i16 amount_noted;
+    u32 generator_state;
+} __attribute__((packed));
+
+static unsigned char kill_planes[4][KILL_MAP_BYTES];
+
+static void set_up_the_fight(const struct kill_case *fight)
+{
+    int index;
+
+    __builtin_memset(kill_planes, 0, sizeof kill_planes);
+    __builtin_memcpy(kill_planes[0], fight->terrain, KILL_MAP_BYTES);
+    __builtin_memcpy(kill_planes[1], fight->features, KILL_MAP_BYTES);
+    __builtin_memcpy(kill_planes[2], fight->continents, KILL_MAP_BYTES);
+    g_plane0 = kill_planes[0];
+    g_plane1 = kill_planes[1];
+    g_plane2 = kill_planes[2];
+    g_plane3 = kill_planes[3];
+    g_map_size.w = KILL_MAP_SIDE;
+    g_map_size.h = KILL_MAP_SIDE;
+    g_scenery_seed = 0;
+    serve_the_search_pool();
+    for (index = 0; index < KILL_TRIBES; index++)
+        g_tribe[index].adjective = ADJECTIVE_WORD;
+    for (index = 0; index < KILL_POWERS; index++) {
+        g_nation_adjective[index] = (i16)index;
+        g_nation_name_word[index] = (i16)((index + 1) % 2);
+    }
+    for (index = 0; index < KILL_DIFFICULTIES; index++)
+        g_difficulty_words[index] = (i16)(index % 2);
+    for (index = 0; index < CARGO_GOODS; index++)
+        g_goods_name_word[index] = (i16)(index % CARGO_NAME_TEXTS);
+    g_misc_words[MISC_NOTHING] = fight->nothing_word;
+    g_game.unit_count = fight->unit_count;
+    g_game.selected_unit = 0;
+    __builtin_memcpy(g_units, fight->units, sizeof fight->units);
+    g_game.colony_count = fight->colony_count;
+    __builtin_memcpy(g_colonies, fight->colonies, sizeof fight->colonies);
+    __builtin_memcpy(g_unit_types, fight->kinds, sizeof fight->kinds);
+    g_game.game_flags = fight->game_flags;
+    g_game.player_nation = fight->player_nation;
+    g_game.mother_country_idx = fight->mother_country;
+    g_game.turn_counter = fight->turn;
+    g_game.difficulty = fight->difficulty;
+    for (index = 0; index < KILL_POWERS; index++) {
+        g_nations[index].tax = fight->taxes[index];
+        g_nations[index].start_x = fight->start_columns[index];
+        g_nations[index].start_y = fight->start_rows[index];
+        g_nation_text[index].control = fight->controls[index];
+        __builtin_memset(g_nation_text[index].leader, 0, sizeof g_nation_text[index].leader);
+        __builtin_memcpy(g_nation_text[index].leader, kill_leaders[index],
+                         __builtin_strlen(kill_leaders[index]));
+    }
+    __builtin_memcpy(g_nation_unit_count, fight->unit_counts, KILL_POWERS);
+    __builtin_memcpy(g_nation_colony_count, fight->colony_counts, KILL_POWERS);
+    __builtin_memcpy(g_nation_population, fight->populations, KILL_POWERS);
+    __builtin_memcpy(g_nation_cargo_capacity, fight->cargo_capacities, KILL_POWERS);
+    __builtin_memcpy(g_nation_ship_count, fight->ship_counts, KILL_POWERS);
+    __builtin_memcpy(g_nation_armed_ships, fight->armed_ships, KILL_POWERS);
+    __builtin_memcpy(g_unit_tally, fight->tallies, sizeof fight->tallies);
+    for (index = 0; index < KILL_TRIBES; index++) {
+        g_tribes[index].muskets = fight->tribes[index].muskets;
+        g_tribes[index].horses = fight->tribes[index].horses;
+    }
+    __builtin_memcpy(g_recruit, fight->purchases, KILL_PURCHASE_BYTES);
+    __builtin_memcpy(g_resource_value, fight->resource_values, KILL_RESOURCES);
+    __builtin_memcpy(g_goods_value, fight->goods_values, sizeof fight->goods_values);
+    g_sound_music = fight->music[0];
+    g_sound_event_music = fight->music[1];
+    g_sound_effects = fight->music[2];
+    g_music_change = fight->music[3];
+    disc_tracks = fight->music[4];
+    g_pending_track = fight->music[5];
+    g_cur_track = fight->music[6];
+    g_mood = fight->music[7];
+    g_next_mood = 0;
+    g_prev_group = fight->music[8];
+    g_cd_is_game_disc = fight->music[9];
+    g_cd_wrong_disc = fight->music[10];
+    player_calls_made = 0;
+    tracks_played = 0;
+    last_track_played = 0;
+    g_cargo_amount = fight->amount_noted;
+    g_cargo_captured = CAPTURE_NOT_NOTED;
+    generator_state = fight->generator_state;
+}
+
+static void write_the_fight(int given)
+{
+    int index;
+
+    write_i16((i16)given);
+    write_i16(g_game.unit_count);
+    write_i16(g_game.selected_unit);
+    write_exactly(g_units, KILL_UNITS * sizeof g_units[0]);
+    write_exactly(kill_planes[1], KILL_MAP_BYTES);
+    write_exactly(kill_planes[2], KILL_MAP_BYTES);
+    write_exactly(g_nation_unit_count, KILL_POWERS);
+    write_exactly(g_nation_cargo_capacity, KILL_POWERS);
+    write_exactly(g_nation_armed_ships, KILL_POWERS);
+    write_exactly(g_unit_tally, KILL_POWERS * KILL_TALLIED_KINDS);
+    for (index = 0; index < KILL_POWERS; index++)
+        write_exactly(&g_nations[index].tax, 1);
+    for (index = 0; index < KILL_TRIBES; index++) {
+        write_exactly(&g_tribes[index].muskets, 1);
+        write_i16(g_tribes[index].horses);
+    }
+    write_i16((i16)g_cargo_amount);
+    write_i16((i16)g_cargo_captured);
+    write_the_music();
+    write_generator_state();
+}
+
+static int unit_killed(void *name, int chosen, void *typed, int kind)
+{
+    struct kill_case fight;
+    int given;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&fight, sizeof fight))
+        exit(1);
+    set_up_the_fight(&fight);
+    given = special_kill(fight.loser, fight.winner, fight.show, fight.x, fight.y);
+    write_the_fight(given);
+    return 0;
+}
+
+static void run_special_kill_cases(void) { run_popup_ask_cases(unit_killed); }
+
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
  * the unit given as the case's letters and the power, one of the four or none, as its flags.
@@ -19730,6 +19955,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },
     { "capture_cargo", run_capture_cargo_cases },
+    { "special_kill", run_special_kill_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },

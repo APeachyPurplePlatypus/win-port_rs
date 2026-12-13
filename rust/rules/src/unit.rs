@@ -54,6 +54,7 @@ impl UnitKind {
     pub const ARTILLERY: UnitKind = UnitKind(11);
     pub const WAGON_TRAIN: UnitKind = UnitKind(12);
     pub const FIRST_SHIP: UnitKind = UnitKind(13);
+    pub const CARAVEL: UnitKind = UnitKind(13);
     pub const GALLEON: UnitKind = UnitKind(15);
     pub const PRIVATEER: UnitKind = UnitKind(16);
     pub const FRIGATE: UnitKind = UnitKind(17);
