@@ -158,6 +158,7 @@ use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonist
 use colonization_rules::landfall::land_ho;
 use colonization_rules::landing_square::find_beach;
 use colonization_rules::leader::LeaderTraits;
+use colonization_rules::leaving_game::main_win_can_close;
 use colonization_rules::list_window::ListWindow;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
@@ -615,6 +616,7 @@ enum SystemCall {
     ClickRadioButton,
     SetGamePaletteColor,
     LoadGamePalette,
+    DisableLowMemoryCheck,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1000,7 +1002,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 207] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 208] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1276,6 +1278,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 207] = [
     (b"KINGNAVACT", b"A naval act, %STRING0\nUp %NUMBER0\n\0"),
     (b"KINGSTAMPACT", b"Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0"),
     (b"KINGNEWWAR", b"%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0"),
+    (b"DOS", b"Leave for the system?\n@OPTIONS\nKeep playing\nSave first\nLeave\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -2018,6 +2021,10 @@ impl WindowSystem for NotingSystem {
         self.note(SystemCall::ScrollBarRange, WindowRef::NONE)
             .numbers[0] = control_window;
         self.pair
+    }
+
+    fn disable_low_memory_check(&mut self) {
+        self.note(SystemCall::DisableLowMemoryCheck, WindowRef::NONE);
     }
 }
 
@@ -37698,6 +37705,9 @@ const ASK_MEASURES: [u32; 2] = [9, 20];
 const ASK_LETTER_WIDTHS: [i16; 2] = [0, 7];
 /// The answers a popup may be given: none, an item, cancelled, and past every item.
 const ASK_ANSWERS: [i16; 4] = [0, 2, -1, 0x65];
+/// Answers to whether to leave the game: keep playing, save first, leave, one past the
+/// options, and cancelled.
+const LEAVE_ANSWERS: [i16; 5] = [0, 1, 2, 3, -1];
 const CANCELLED: i16 = -1;
 /// Answers to the advisor's warnings and a tribe's claim: each item, and cancelled.
 const TRY_ANSWERS: [i16; 6] = [0, 1, 2, 3, -1, 0x65];
@@ -37747,6 +37757,8 @@ enum Asking {
     ThreateningVillage,
     /// A native settlement takes its turn, as the village's case and the turn's lay out.
     TurningVillage,
+    /// The main window is closed, asking the player whether to leave the game.
+    LeavingGame,
     /// A colonist put on a place of the colony screen's map given as the letters a box takes
     /// (its column) and the flags (its row), which may run a popup for each square around a
     /// settlement and one more.
@@ -38112,7 +38124,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
-        | Asking::StartingEurope => 0,
+        | Asking::StartingEurope
+        | Asking::LeavingGame => 0,
         Asking::BringingTreasure => dice.roll(4) as i16,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning | Asking::MeetingWagons => dice.pick(&TRADE_UNITS),
@@ -38209,6 +38222,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::PickingMusic
                 | Asking::StartingEurope
                 | Asking::BringingTreasure
+                | Asking::LeavingGame
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -38664,6 +38678,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         },
         Asking::TryingJob => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
+        Asking::LeavingGame => &LEAVE_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -39800,6 +39815,26 @@ fn village_anger_matches_the_original() {
         Asking::ThreateningVillage,
         4000,
         0x5c80,
+    );
+}
+
+/// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the
+/// game is noted to end.
+const QUIT_NOTED: i16 = 0x10;
+
+/// Closing the main window, the player keeping on, saving first or leaving, or the popup
+/// answering past its options.
+#[test]
+fn main_win_can_close_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "MainWin_CanClose",
+        |game, system, controls, report, _, _, fonts| {
+            let can_close = main_win_can_close(game, system, controls, report, fonts);
+            can_close + if game.is_quitting { QUIT_NOTED } else { 0 }
+        },
+        Asking::LeavingGame,
+        400,
+        0x5d06,
     );
 }
 

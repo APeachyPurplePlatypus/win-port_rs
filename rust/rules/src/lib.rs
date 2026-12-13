@@ -138,6 +138,7 @@ pub mod land_taking;
 pub mod landfall;
 pub mod landing_square;
 pub mod leader;
+pub mod leaving_game;
 pub mod line_reading;
 pub mod list_window;
 pub mod main_screen_layout;
