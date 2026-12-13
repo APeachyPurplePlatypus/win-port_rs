@@ -9863,6 +9863,20 @@ static void draw_EuropeWin_DrawUnits(void)
 }
 static void run_EuropeWin_DrawUnits_cases(void) { run_drawn_cases(draw_EuropeWin_DrawUnits); }
 
+/* Units 0 to units - 1, each past the first two a copy of unit 0 or unit 1, stacked one
+ * below the other in that order. */
+static void stack_a_column_of_copies(int units)
+{
+    int unit;
+
+    for (unit = 0; unit < units; unit++) {
+        if (unit >= 2)
+            g_units[unit] = g_units[unit & 1];
+        g_units[unit].link = (i16)(unit - 1);
+        g_units[unit].link2 = (i16)(unit == units - 1 ? -1 : unit + 1);
+    }
+}
+
 /* ColonyWin_DrawColonyShips
  * The units are set up as for PieceDraw, unit 0 and unit 1, then put off the map. Misc
  * words are numbered as number_the_misc_words does, and each kind of unit is named by the
@@ -9921,15 +9935,8 @@ static void draw_ColonyWin_DrawColonyShips(void)
     for (unit = 0; unit < 2; unit++)
         __builtin_memcpy((unsigned char *)&g_units[unit] + CARRIED_AT, ships.carried[unit],
                          CARRIED_BYTES);
-    if (ships.fleet != 0) {
-        int last = 2 + ships.fleet - 1;
-        for (unit = 0; unit <= last; unit++) {
-            if (unit >= 2)
-                g_units[unit] = g_units[unit & 1];
-            g_units[unit].link = (i16)(unit - 1);
-            g_units[unit].link2 = (i16)(unit == last ? -1 : unit + 1);
-        }
-    }
+    if (ships.fleet != 0)
+        stack_a_column_of_copies(2 + ships.fleet);
     g_icon_sprites[EMPTY_HOLD_PICTURE].area.right = ships.empty_hold_width;
     g_game.colony_count = ships.colony + 1;
     __builtin_memset(&g_colonies[ships.colony], 0, sizeof g_colonies[0]);
@@ -9947,6 +9954,74 @@ static void draw_ColonyWin_DrawColonyShips(void)
 static void run_ColonyWin_DrawColonyShips_cases(void)
 {
     run_drawn_cases(draw_ColonyWin_DrawColonyShips);
+}
+
+
+/* EuropeWin_DrawEuropeShips
+ * The units are set up as for PieceDraw, unit 0 and unit 1, misc words are numbered as
+ * number_the_misc_words does, and each kind of unit is named by the stored text of its
+ * number. Then come: the power whose Europe the screen shows; the units there are; the
+ * column | row<<8 of unit 0 and of unit 1; how many ships are in port; the ship chosen and
+ * the one highlighted; what is being dragged; whether the ships are shown at once; how many
+ * more units stand below units 0 and 1, each a copy of one of them and with all of them
+ * stacked one below the other (none leaves the two as PieceDraw stacks them) (16-bit each);
+ * the holds of each kind of unit; and the cargo count, cargo and holds' bytes of unit 0 and
+ * of unit 1. */
+struct europe_ships_case {
+    i16 nation;
+    i16 unit_count;
+    i16 first_place;
+    i16 second_place;
+    i16 ships_in_port;
+    i16 chosen;
+    i16 highlighted;
+    i16 drag_mode;
+    i16 shown_at_once;
+    i16 fleet;
+    unsigned char kind_holds[UNIT_KINDS];
+    unsigned char carried[2][CARRIED_BYTES];
+} __attribute__((packed));
+
+extern void EuropeWin_DrawEuropeShips(void *window, int redraw);
+
+static void draw_EuropeWin_DrawEuropeShips(void)
+{
+    struct europe_ships_case ships;
+    i16 *shown_nation = (i16 *)(drawn_window + PORT_SIZEOF_COLCHILD);
+    int kind;
+    int unit;
+
+    read_exactly(&ships, sizeof ships);
+    EuropeWin_UpdateEurope((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_piece_case();
+    number_the_misc_words();
+    for (kind = 0; kind < UNIT_KINDS; kind++) {
+        g_unit_types[kind].name = (i16)kind;
+        g_unit_types[kind].holds = ships.kind_holds[kind];
+    }
+    for (unit = 0; unit < 2; unit++)
+        __builtin_memcpy((unsigned char *)&g_units[unit] + CARRIED_AT, ships.carried[unit],
+                         CARRIED_BYTES);
+    g_units[0].x = (unsigned char)low_byte(ships.first_place);
+    g_units[0].y = (unsigned char)high_byte(ships.first_place);
+    g_units[1].x = (unsigned char)low_byte(ships.second_place);
+    g_units[1].y = (unsigned char)high_byte(ships.second_place);
+    if (ships.fleet != 0)
+        stack_a_column_of_copies(2 + ships.fleet);
+    *shown_nation = ships.nation;
+    g_game.unit_count = ships.unit_count;
+    g_ships_in_port = ships.ships_in_port;
+    g_europe_selected_ship = ships.chosen;
+    g_europe_ship_highlight = ships.highlighted;
+    g_drag_mode = ships.drag_mode;
+    EuropeWin_DrawEuropeShips((void *)drawn_window, ships.shown_at_once);
+}
+static void run_EuropeWin_DrawEuropeShips_cases(void)
+{
+    run_drawn_cases(draw_EuropeWin_DrawEuropeShips);
 }
 
 __attribute__((weak)) unsigned char g_show_icon_counts;
@@ -22746,6 +22821,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawFort", run_ColonyWin_DrawFort_cases },
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
+    { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
