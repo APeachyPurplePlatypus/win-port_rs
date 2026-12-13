@@ -106,6 +106,10 @@ pub const MAIN_WINDOW_OBJECT: WindowRef = WindowRef((20 << 16) | 1482);
 /// `import/addresses.json` records it.
 pub const REPORT_WINDOW_DIALOG: WindowRef = WindowRef((20 << 16) | 7468);
 
+/// Where the original keeps the dialog part of the Europe screen's window, as
+/// `import/addresses.json` records it.
+pub const EUROPE_WINDOW_DIALOG: WindowRef = WindowRef((20 << 16) | 12280);
+
 /// The original's `SetPopupParent`: names the window that popups open over.
 pub fn set_popup_parent(game: &mut Game, parent: WindowRef) {
     game.popup_parent = parent;

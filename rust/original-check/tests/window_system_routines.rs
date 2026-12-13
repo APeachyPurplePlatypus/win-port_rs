@@ -114,7 +114,8 @@ use colonization_rules::drawn_square::DrawnSquares;
 use colonization_rules::drawn_text::*;
 use colonization_rules::edge_pictures::init_cloak_sprites;
 use colonization_rules::europe_keys::{
-    europe_win_europe_key_parse, europe_win_mother_fuckin_ascii_parse, EuropeScreenParts,
+    europe_win_europe_key_parse, europe_win_mother_fuckin_ascii_parse, label_key_proc,
+    EuropeScreenParts,
 };
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
 use colonization_rules::europe_screen_redraw::{
@@ -461,7 +462,7 @@ use colonization_rules::window_placement::{
 };
 use colonization_rules::window_ref::{
     event_win_end_modal, set_event_window, ColorTable, EventWindow, Screen, WindowRef,
-    MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
+    EUROPE_WINDOW_DIALOG, MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
@@ -24045,14 +24046,22 @@ fn assert_europe_keys_parsed_as_the_original(routine: &str, keys: &[i16], parse:
     assert_drawn_with_more_as_the_original(
         routine,
         &europe_key_cases(keys, parse),
-        |case, game, system| {
-            let answer = draw_europe_key_case(parse, case, game, system);
-            let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
-            system.calls.drain(..first_call_noted);
-            system.calls.truncate(NOTED_CALLS);
-            answer
-        },
+        |case, game, system| draw_noted_europe_key_case(parse, case, game, system),
     );
+}
+
+/// A Europe key's case, with only its stretch of calls kept.
+fn draw_noted_europe_key_case(
+    parse: EuropeKeyRoutine,
+    case: &EuropeKeyCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let answer = draw_europe_key_case(parse, case, game, system);
+    let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+    system.calls.drain(..first_call_noted);
+    system.calls.truncate(NOTED_CALLS);
+    answer
 }
 
 #[test]
@@ -24062,6 +24071,25 @@ fn europe_win_europe_key_parse_matches_the_original() {
         &EUROPE_KEYS,
         |game, system, controls, report, parts, fonts, key| {
             europe_win_europe_key_parse(game, system, controls, report, parts, fonts, key);
+        },
+    );
+}
+
+/// As the keys' cases, the screen made the window whose event is handled whatever the case
+/// says.
+#[test]
+fn label_key_proc_matches_the_original() {
+    let press: EuropeKeyRoutine = |game, system, controls, report, parts, fonts, key| {
+        label_key_proc(game, system, controls, report, parts, fonts, key);
+    };
+    assert_drawn_with_more_as_the_original(
+        "LabelKeyProc",
+        &europe_key_cases(&EUROPE_KEYS, press),
+        |case, game, system| {
+            let (answer, mut more) = draw_noted_europe_key_case(press, case, game, system);
+            let is_europe_dialog_handled = game.event_window == EUROPE_WINDOW_DIALOG;
+            more.extend(i16::from(is_europe_dialog_handled).to_le_bytes());
+            (answer, more)
         },
     );
 }

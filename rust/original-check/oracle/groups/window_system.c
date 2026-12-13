@@ -10370,6 +10370,27 @@ static void run_EuropeWin_MotherFuckinAsciiParse_cases(void)
     run_drawn_cases(draw_EuropeWin_MotherFuckinAsciiParse);
 }
 
+/* LabelKeyProc
+ * As EuropeWin_EuropeKeyParse's case.
+ * answer: as EuropeWin_EuropeKeyParse's; then whether the window whose event is handled is
+ * the Europe screen's dialog (16-bit). */
+/* As in the 1995 program, the Europe screen's dialog is the dialog part of its window. */
+__asm__(".weak " LABEL("g_europe_win_dlg") "\n"
+        ".set " LABEL("g_europe_win_dlg") ", g_europe_win + 0x26\n");
+extern char g_europe_win_dlg;
+extern void LabelKeyProc(int key);
+
+static void press_on_the_label(void) { LabelKeyProc(key_parsed); }
+static void draw_LabelKeyProc(void)
+{
+    i16 is_europe_dialog_handled;
+
+    draw_a_europe_key(press_on_the_label);
+    is_europe_dialog_handled = (i16)(g_current_window == (void *)&g_europe_win_dlg);
+    write_exactly(&is_europe_dialog_handled, sizeof is_europe_dialog_handled);
+}
+static void run_LabelKeyProc_cases(void) { run_drawn_cases(draw_LabelKeyProc); }
+
 /* ColonyWin_DrawColonyUnits
  * Units 0 and 1 are set up as for PieceDraw, misc words are numbered as
  * number_the_misc_words does, and each kind of unit is named by the stored text of its
@@ -23815,6 +23836,7 @@ const struct oracle_runner window_system_runners[] = {
     { "king_grant_funds", run_king_grant_funds_cases },
     { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
     { "EuropeWin_MotherFuckinAsciiParse", run_EuropeWin_MotherFuckinAsciiParse_cases },
+    { "LabelKeyProc", run_LabelKeyProc_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
     { "EuropeWin_DrawInbound", run_EuropeWin_DrawInbound_cases },
     { "EuropeWin_DrawOutBound", run_EuropeWin_DrawOutBound_cases },
