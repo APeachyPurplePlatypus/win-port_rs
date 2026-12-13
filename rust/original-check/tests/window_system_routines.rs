@@ -43,6 +43,7 @@ use colonization_rules::colony::{
 };
 use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_base::{compute_colony_base_parameters, compute_colony_parameters};
+use colonization_rules::colony_docks::colony_win_draw_colony_ships;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
 use colonization_rules::colony_ground::colony_win_draw_atree;
@@ -22649,6 +22650,212 @@ fn europe_win_draw_units_matches_the_original() {
         "EuropeWin_DrawUnits",
         &dock_units_cases(),
         draw_dock_units_case,
+    );
+}
+
+/// The colony screen's docks drawn by `ColonyWin_DrawColonyShips`, as in its runner: units 0
+/// and 1 set up as for `PieceDraw` and put off the map; then the colony, the column | row<<8
+/// of its square, the units and carriers there are, the carrier chosen and the one
+/// highlighted, whether a scout is visiting and whether the docks are shown at once; how many
+/// more units stand below units 0 and 1, copies of them, all stacked one below the other; the
+/// width of the empty hold's picture; the holds of each kind of unit; and the bytes from the
+/// cargo count to the holds of unit 0 and of unit 1.
+struct ColonyShipsCase {
+    drawn: DrawnCase,
+    ships: [i16; 10],
+    kind_holds: [u8; UNIT_KINDS_HELD],
+    carried: [[u8; CARRIED_BYTES]; 2],
+}
+
+/// Matches `UNIT_KINDS` and `CARRIED_BYTES` in the oracle's runner.
+const UNIT_KINDS_HELD: usize = 24;
+const CARRIED_BYTES: usize = 10;
+
+impl DrawnCaseWithMore for ColonyShipsCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.ships);
+        bytes.extend(self.kind_holds);
+        bytes.extend(self.carried.concat());
+        bytes
+    }
+}
+
+/// Docks of none, one and two carriers, of ships and of others, stacked either way, and of
+/// columns of up to 22 units, enough to fill both rows of carriers and more; on the colony's
+/// square and off it; each of them chosen and highlighted, or neither; a scout visiting and
+/// not; kinds with no holds, some and all six; holds empty, partly and fully loaded with each
+/// kind of goods; goods pictures narrower than an empty hold less ten, as wide and wider;
+/// shown at once or not.
+///
+/// Left out: a carrier chosen, or counted in the first row, that the square does not have,
+/// for which the original reads the bytes before the unit table, and the port stops.
+fn colony_ships_cases() -> Vec<ColonyShipsCase> {
+    let mut dice = Dice(0xc5d0);
+    piece_cases()
+        .into_iter()
+        .step_by(2)
+        .map(|drawn| {
+            let kind_holds = std::array::from_fn(|_| dice.pick(&[0, 0, 1, 2, 4, 6]));
+            let first_kind = (drawn.numbers[0] & 0xff) as usize;
+            let second_kind = (drawn.more[7] & 0xff) as usize;
+            let second_place = high_byte(drawn.more[7]);
+            let is_stacked = second_place != 0;
+            let fleet = dice.pick(&[0, 0, 0, 3, 6, 10, 20]);
+            let unit_count = if fleet == 0 {
+                dice.pick(&[0, 1, 2, 2])
+            } else {
+                2 + fleet
+            };
+            let units_in_the_stack = if fleet != 0 || is_stacked {
+                unit_count
+            } else {
+                unit_count.min(1)
+            };
+            let carriers_on_the_square = (0..units_in_the_stack)
+                .map(|unit| [first_kind, second_kind][(unit & 1) as usize])
+                .filter(|&kind| kind_holds[kind] != 0)
+                .count() as i16;
+            let carrier_count = dice.pick(&[0, carriers_on_the_square]);
+            let chosen = if carriers_on_the_square == 0 {
+                0
+            } else {
+                dice.roll(carriers_on_the_square as u32) as i16
+            };
+            let square = dice.pick(&[drawn.numbers[5], drawn.numbers[5], byte_pair(5, 7)]);
+            let any_carrier = dice.roll(22) as i16;
+            let ships = [
+                dice.pick(&[0, 1, 3]),
+                square,
+                unit_count,
+                carrier_count,
+                chosen,
+                dice.pick(&[chosen, 1 - chosen, -1, any_carrier]),
+                dice.pick(&[0, 0, 1]),
+                dice.pick(&[0, 1]),
+                fleet,
+                dice.pick(&[10, 16, 17, 18, 19, 20, 22, 30]),
+            ];
+            let carried = std::array::from_fn(|_| {
+                let mut bytes = [0; CARRIED_BYTES];
+                bytes[0] = dice.roll(7) as u8;
+                for byte in &mut bytes[1..4] {
+                    *byte = dice.roll(0x100) as u8;
+                }
+                for byte in &mut bytes[4..] {
+                    *byte = dice.pick(&[0, 1, 50, 99, 100, 200]);
+                }
+                bytes
+            });
+            ColonyShipsCase {
+                drawn,
+                ships,
+                kind_holds,
+                carried,
+            }
+        })
+        .filter(|case| {
+            let [_, square, _, carrier_count, chosen, ..] = case.ships;
+            let has_the_chosen = carrier_count == 0 || square == case.drawn.numbers[5];
+            has_the_chosen && chosen < carrier_count.max(1)
+        })
+        .collect()
+}
+
+fn draw_colony_ships_case(
+    case: &ColonyShipsCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::unit::CARGO_COUNT_OFFSET;
+    use colonization_rules::unit_type::{HOLDS_OFFSET, NAME_OFFSET};
+
+    let drawn = &case.drawn;
+    put_piece_case_into(game, system, drawn);
+    let [colony, square, unit_count, carrier_count, chosen, highlighted, scout_visit, shown_at_once, fleet, empty_hold_width] =
+        case.ships;
+    game.map_size = MapSize {
+        width: 0,
+        height: 0,
+    };
+    number_the_misc_words(game);
+    for (kind, (record, holds)) in game.unit_types.iter_mut().zip(case.kind_holds).enumerate() {
+        record.0[NAME_OFFSET..NAME_OFFSET + 2].copy_from_slice(&(kind as i16).to_le_bytes());
+        record.0[HOLDS_OFFSET] = holds;
+    }
+    for (record, carried) in game.units.records.iter_mut().zip(case.carried) {
+        record.0[CARGO_COUNT_OFFSET..CARGO_COUNT_OFFSET + CARRIED_BYTES].copy_from_slice(&carried);
+    }
+    if fleet != 0 {
+        stack_a_column_of_copies(game, 2 + fleet);
+    }
+    game.icon_sprites[EMPTY_HOLD_PICTURE].area.right = empty_hold_width;
+    game.header.set_colony_count(colony + 1);
+    let colony_record = &mut game.colonies[colony as usize];
+    *colony_record = colony::Colony::BLANK;
+    colony_record.0[colonization_rules::colony::X_OFFSET] = low_byte(square) as u8;
+    colony_record.0[colonization_rules::colony::Y_OFFSET] = high_byte(square) as u8;
+    game.header.set_unit_count(unit_count);
+    game.colony_square_carriers = carrier_count;
+    game.selected_carrier = chosen;
+    game.highlighted_carrier = highlighted;
+    game.scout_visit = scout_visit;
+
+    let port = drawn.port();
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let colony_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    let window = ColonyWindow { colony, panel: 0 };
+    colony_win_draw_colony_ships(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &colony_screen,
+        &drawn.screen(),
+        &window,
+        shown_at_once != 0,
+        START_FONTS[0],
+    );
+    (
+        [
+            game.current.colony_requested,
+            game.current.colony_record as i16,
+        ],
+        Vec::new(),
+    )
+}
+
+/// Units 0 to `units` - 1, each past the first two a copy of unit 0 or unit 1, stacked one
+/// below the other in that order.
+fn stack_a_column_of_copies(game: &mut Game, units: i16) {
+    let last = units - 1;
+    for unit in 0..units {
+        let records = &mut game.units.records;
+        if unit >= 2 {
+            records[unit as usize] = records[(unit & 1) as usize];
+        }
+        let record = &mut records[unit as usize];
+        record.set_unit_above(unit - 1);
+        record.set_unit_below(if unit == last { -1 } else { unit + 1 });
+    }
+}
+
+const EMPTY_HOLD_PICTURE: usize = 123;
+
+#[test]
+fn colony_win_draw_colony_ships_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "ColonyWin_DrawColonyShips",
+        &colony_ships_cases(),
+        draw_colony_ships_case,
     );
 }
 

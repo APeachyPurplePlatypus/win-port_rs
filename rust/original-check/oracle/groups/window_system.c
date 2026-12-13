@@ -9863,6 +9863,92 @@ static void draw_EuropeWin_DrawUnits(void)
 }
 static void run_EuropeWin_DrawUnits_cases(void) { run_drawn_cases(draw_EuropeWin_DrawUnits); }
 
+/* ColonyWin_DrawColonyShips
+ * The units are set up as for PieceDraw, unit 0 and unit 1, then put off the map. Misc
+ * words are numbered as number_the_misc_words does, and each kind of unit is named by the
+ * stored text of its number. The colony screen names its colony as for
+ * ColonyWin_DrawMarket. Then come: the colony; the column | row<<8 of its square; how many
+ * units and how many carriers there are; the carrier chosen and the one highlighted;
+ * whether a scout is visiting; whether the docks are shown at once; how many more units
+ * stand below units 0 and 1, each a copy of one of them and with all of them stacked one
+ * below the other (none leaves the two as PieceDraw stacks them); the width of the empty
+ * hold's picture; the holds of each kind of unit; and the cargo count, cargo and holds'
+ * bytes of unit 0 and of unit 1.
+ * answer: the colony made current, by number and by record */
+#define CARRIED_BYTES 10
+#define CARRIED_AT 12
+
+struct colony_ships_case {
+    i16 colony;
+    i16 square;
+    i16 unit_count;
+    i16 carrier_count;
+    i16 chosen;
+    i16 highlighted;
+    i16 scout_visit;
+    i16 shown_at_once;
+    i16 fleet;
+    i16 empty_hold_width;
+    unsigned char kind_holds[UNIT_KINDS];
+    unsigned char carried[2][CARRIED_BYTES];
+} __attribute__((packed));
+
+extern void ColonyWin_DrawColonyShips(void *window, int redraw);
+
+#define EMPTY_HOLD_PICTURE 123
+
+static void draw_ColonyWin_DrawColonyShips(void)
+{
+    struct colony_ships_case ships;
+    int number_place = colony_number_place();
+    int kind;
+    int unit;
+
+    read_exactly(&ships, sizeof ships);
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    put_piece_case();
+    *(i16 *)(drawn_window + number_place) = ships.colony;
+    g_map_size.w = 0;
+    g_map_size.h = 0;
+    number_the_misc_words();
+    for (kind = 0; kind < UNIT_KINDS; kind++) {
+        g_unit_types[kind].name = (i16)kind;
+        g_unit_types[kind].holds = ships.kind_holds[kind];
+    }
+    for (unit = 0; unit < 2; unit++)
+        __builtin_memcpy((unsigned char *)&g_units[unit] + CARRIED_AT, ships.carried[unit],
+                         CARRIED_BYTES);
+    if (ships.fleet != 0) {
+        int last = 2 + ships.fleet - 1;
+        for (unit = 0; unit <= last; unit++) {
+            if (unit >= 2)
+                g_units[unit] = g_units[unit & 1];
+            g_units[unit].link = (i16)(unit - 1);
+            g_units[unit].link2 = (i16)(unit == last ? -1 : unit + 1);
+        }
+    }
+    g_icon_sprites[EMPTY_HOLD_PICTURE].area.right = ships.empty_hold_width;
+    g_game.colony_count = ships.colony + 1;
+    __builtin_memset(&g_colonies[ships.colony], 0, sizeof g_colonies[0]);
+    g_colonies[ships.colony].x = (unsigned char)low_byte(ships.square);
+    g_colonies[ships.colony].y = (unsigned char)high_byte(ships.square);
+    g_game.unit_count = ships.unit_count;
+    g_carrier_count = ships.carrier_count;
+    g_selected_carrier = ships.chosen;
+    g_carrier_highlight = ships.highlighted;
+    g_scout_visit = ships.scout_visit;
+    ColonyWin_DrawColonyShips((void *)drawn_window, ships.shown_at_once);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)(g_cur_colony_rec - g_colonies);
+}
+static void run_ColonyWin_DrawColonyShips_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_DrawColonyShips);
+}
+
 __attribute__((weak)) unsigned char g_show_icon_counts;
 
 #define TALLIED_GOODS 20
@@ -22596,6 +22682,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawMarket", run_ColonyWin_DrawMarket_cases },
     { "ColonyWin_DrawIndividual", run_ColonyWin_DrawIndividual_cases },
     { "ColonyWin_DrawFort", run_ColonyWin_DrawFort_cases },
+    { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawATree", run_ColonyWin_DrawATree_cases },
     { "ColonyWin_DoBuildingFizzle", run_ColonyWin_DoBuildingFizzle_cases },
     { "ColonyWin_DrawProduction", run_ColonyWin_DrawProduction_cases },
