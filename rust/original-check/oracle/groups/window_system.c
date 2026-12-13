@@ -15980,6 +15980,8 @@ extern Font *g_popup_font_small;
     "KINGFUND\0The crown offers %NUMBER0\n@OPTIONS\nNo\nYes\n\0" \
     "KINGTAX\0Tax up %NUMBER0 to %NUMBER1%%\n\0" \
     "CUSTOM\0@CHECKBOX\nWhat does the custom house sell?\n\0" \
+    "COLONYUNIT\0%STRING0%STRING1\n\0" \
+    "UNITOPTIONS\0Move to front\nClear %STRING0's orders\nSentry\nFortify\nNo changes\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22660,6 +22662,81 @@ PUT_DOWN_RUNNER(move_to_top, 0, (move_to_top(number), 0))
 PUT_DOWN_RUNNER(sort_stack_by_class, 0, (sort_stack_by_class(number), 0))
 PUT_DOWN_RUNNER(master_unit_in_stack, 0, master_unit_in_stack(number))
 
+/* ColonyWin_ColonyClickUnits
+ * Run as move_to_top's runner runs it; the unit put down is the one whose owner byte is
+ * given, and the routine finds its own. Kind k is named by text k of the searches' pool in
+ * turn, and specialty s's expert by text s + 1; each kind moves CLICKED_KIND_MOVES and is
+ * shown by picture k, the pictures numbered as the rows of pictures number them. The
+ * colony window is CLICK_COLONY_SCREEN, taking input. The put-down case goes on with:
+ * case:   the colony square's first unit and the unit picked on it (16-bit each); each of
+ *         SEARCHED_RECORDS units' orders, specialty and moves used (one byte each); the power
+ *         on turn and whether sound effects are on (16-bit each). The unit selected before is
+ *         SELECTED_BEFORE_CLICK.
+ * answer: after what put_down_unit's runner writes, the unit selected and the calls made to
+ *         the sound player (16-bit each), and whether the colony window takes no input (one
+ *         byte). */
+#define CLICKED_KIND_MOVES 3
+#define CLICK_COLONY_SCREEN 0x7c02
+#define SELECTED_BEFORE_CLICK 0x55
+
+struct colony_click_case {
+    i16 first_unit;
+    i16 picked;
+    unsigned char orders[SEARCHED_RECORDS];
+    signed char specialties[SEARCHED_RECORDS];
+    unsigned char moves_used[SEARCHED_RECORDS];
+    i16 turn_nation;
+    i16 effects;
+} __attribute__((packed));
+
+extern void ColonyWin_ColonyClickUnits(void *unused);
+
+static int colony_unit_clicked(void *name, int number, void *typed, int kind)
+{
+    struct put_down_case put;
+    struct colony_click_case click;
+    Screen *colony_window = (Screen *)&g_colony_win_rec;
+    int x;
+    int y;
+    int index;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_put_down(&put, 0, number, kind, &x, &y);
+    if (!read_exactly(&click, sizeof click))
+        exit(1);
+    g_tile_first_unit = click.first_unit;
+    g_tile_sel = click.picked;
+    for (index = 0; index < SEARCHED_RECORDS; index++) {
+        g_units[index].orders = click.orders[index];
+        g_units[index].spec = click.specialties[index];
+        g_units[index].moves_used = click.moves_used[index];
+    }
+    for (index = 0; index < STACK_UNIT_TYPES; index++) {
+        g_unit_types[index].name = (i16)(index % SEARCH_POOL_TEXT_COUNT);
+        g_unit_types[index].moves = CLICKED_KIND_MOVES;
+        g_unit_types[index].icon = (unsigned char)index;
+    }
+    number_the_row_pictures();
+    for (index = 0; index < SPECIALTIES; index++)
+        g_spec_recs[index].expert = (i16)((index + 1) % SEARCH_POOL_TEXT_COUNT);
+    g_game.turn_nation = click.turn_nation;
+    g_game.selected_unit = SELECTED_BEFORE_CLICK;
+    g_sound_music = 0;
+    g_sound_event_music = 0;
+    g_sound_effects = click.effects;
+    player_calls_made = 0;
+    colony_window->win = (void *)CLICK_COLONY_SCREEN;
+    colony_window->disabled = 0;
+    ColonyWin_ColonyClickUnits(0);
+    write_what_was_put_down();
+    write_i16(g_game.selected_unit);
+    write_i16(player_calls_made);
+    write_exactly(&colony_window->disabled, 1);
+    return 0;
+}
+static void run_ColonyWin_ColonyClickUnits_cases(void) { run_popup_ask_cases(colony_unit_clicked); }
+
 /* transit_class
  * Run as put_down_unit's runner runs it on the current power's square in Europe, which is
  * the place crossed from; the power is also the one on turn, and the offset of the place
@@ -23677,6 +23754,7 @@ const struct oracle_runner window_system_runners[] = {
     { "make_fake_unit_2", run_make_fake_unit_2_cases },
     { "relocate_stacked_units", run_relocate_stacked_units_cases },
     { "move_to_top", run_move_to_top_cases },
+    { "ColonyWin_ColonyClickUnits", run_ColonyWin_ColonyClickUnits_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },

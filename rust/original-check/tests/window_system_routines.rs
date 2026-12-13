@@ -68,6 +68,7 @@ use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
 use colonization_rules::colony_square_units::colony_win_draw_colony_units;
 use colonization_rules::colony_strength::get_strength;
+use colonization_rules::colony_unit_orders::colony_win_colony_click_units;
 use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
@@ -1030,7 +1031,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 215] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 217] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1322,6 +1323,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 215] = [
     (
         b"CUSTOM",
         b"@CHECKBOX\nWhat does the custom house sell?\n\0",
+    ),
+    (b"COLONYUNIT", b"%STRING0%STRING1\n\0"),
+    (
+        b"UNITOPTIONS",
+        b"Move to front\nClear %STRING0's orders\nSentry\nFortify\nNo changes\n\0",
     ),
 ];
 
@@ -31315,6 +31321,7 @@ struct AskCase {
     strength: Option<StrengthCase>,
     stops: Option<StopsCase>,
     turns_at_sea: Option<[u8; SEARCHED_RECORDS]>,
+    colony_click: Option<ColonyClickCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -31528,6 +31535,112 @@ struct PutDown {
     owner: u8,
     terrain: u8,
     scenery_seed: i16,
+}
+
+/// The orders asked for the unit picked on the colony's square, on a stack put down as
+/// `move_to_top`'s cases put it, each kind shown by its own picture and each picture of its
+/// own width: the square's first unit and the unit picked on it; each
+/// unit's orders, specialty and moves used; the power on turn and whether sound effects are
+/// on. Specialties below nought are left out: the original reads an expert's name before
+/// the table of specialties.
+#[derive(Clone)]
+struct ColonyClickCase {
+    first_unit: i16,
+    picked: i16,
+    orders: [u8; SEARCHED_RECORDS],
+    specialties: [i8; SEARCHED_RECORDS],
+    moves_used: [u8; SEARCHED_RECORDS],
+    turn_nation: i16,
+    effects: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: how far each kind moves, the colony window, and
+/// the unit selected before each case.
+const CLICKED_KIND_MOVES: u8 = 3;
+const CLICK_COLONY_SCREEN: u32 = 0x7c02;
+const SELECTED_BEFORE_CLICK: i16 = 0x55;
+/// First units: none, each record, and one past them.
+const CLICK_FIRST_UNITS: [i16; 6] = [-1, 0, 1, 2, 3, 4];
+/// Units picked: below nought, each of a stack, and past any.
+const CLICK_PICKS: [i16; 6] = [-1, 0, 1, 2, 3, 5];
+/// Orders: none, sentry, fortify, fortified, go to, and every bit.
+const CLICK_ORDERS: [u8; 6] = [0, 1, 5, 6, 3, 0xff];
+/// Specialties: farmer, a craft, colonist, convert, and the colonist from the docks.
+const CLICK_SPECIALTIES: [i8; 5] = [0, 9, 19, 27, 28];
+/// Moves used: none, some and all of the kind's moves, and every bit.
+const CLICK_MOVES_USED: [u8; 4] = [0, 1, 3, 0xff];
+/// Answers: each line, none, and one past them.
+const COLONY_CLICK_ANSWERS: [i16; 7] = [0, 1, 2, 3, 4, 5, -1];
+
+thread_local! {
+    /// Whether the colony window took no input after the routine.
+    static COLONY_WINDOW_LEFT_DISABLED: Cell<i8> = const { Cell::new(0) };
+}
+
+fn random_colony_click_case(dice: &mut Dice) -> ColonyClickCase {
+    ColonyClickCase {
+        first_unit: dice.pick(&CLICK_FIRST_UNITS),
+        picked: dice.pick(&CLICK_PICKS),
+        orders: std::array::from_fn(|_| dice.pick(&CLICK_ORDERS)),
+        specialties: std::array::from_fn(|_| dice.pick(&CLICK_SPECIALTIES)),
+        moves_used: std::array::from_fn(|_| dice.pick(&CLICK_MOVES_USED)),
+        turn_nation: dice.roll(4) as i16,
+        effects: dice.roll(2) as i16,
+    }
+}
+
+impl ColonyClickCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.first_unit, self.picked]);
+        bytes.extend(self.orders);
+        bytes.extend(self.specialties.map(|specialty| specialty as u8));
+        bytes.extend(self.moves_used);
+        bytes.extend(numbers_bytes(&[self.turn_nation, self.effects]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.colony_square_first_unit = self.first_unit;
+        game.colony_square_picked = self.picked;
+        for (index, unit) in game.units.records[..SEARCHED_RECORDS]
+            .iter_mut()
+            .enumerate()
+        {
+            unit.0[ORDERS_OFFSET] = self.orders[index];
+            unit.set_specialty(Specialty(self.specialties[index]));
+            unit.set_moves_used(self.moves_used[index]);
+        }
+        for (kind, record) in game
+            .unit_types
+            .iter_mut()
+            .enumerate()
+            .take(STACK_UNIT_TYPES)
+        {
+            let name = kind as i16 % SEARCH_POOL_TEXT_COUNT;
+            record.0[unit_type::NAME_OFFSET..][..2].copy_from_slice(&name.to_le_bytes());
+            record.0[unit_type::MOVES_OFFSET] = CLICKED_KIND_MOVES;
+            record.0[unit_type::ICON_OFFSET] = kind as u8;
+        }
+        for (number, picture) in game.icon_sprites.iter_mut().enumerate() {
+            picture.bounds.left = number as i16;
+            picture.area.right = 6 + (number % 7) as i16;
+            picture.area.bottom = 10;
+        }
+        for (specialty, record) in game.specialties.iter_mut().enumerate() {
+            let expert_name = (specialty as i16 + 1) % SEARCH_POOL_TEXT_COUNT;
+            record.0[colonization_rules::colonist::EXPERT_NAME_OFFSET..][..2]
+                .copy_from_slice(&expert_name.to_le_bytes());
+        }
+        game.header.set_turn_nation(self.turn_nation);
+        game.header.set_selected_unit(SELECTED_BEFORE_CLICK);
+        game.sound_effects_on = self.effects;
+    }
+
+    fn written(game: &Game, system: &NotingSystem) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[game.header.selected_unit(), system.disc.player_calls]);
+        bytes.push(COLONY_WINDOW_LEFT_DISABLED.with(Cell::get) as u8);
+        bytes
+    }
 }
 
 /// Matches `oracle/groups/window_system.c`: how many unit records `put_down_unit`'s cases
@@ -39138,6 +39251,9 @@ impl AskCase {
         if let Some(turns_at_sea) = &self.turns_at_sea {
             bytes.extend(turns_at_sea);
         }
+        if let Some(colony_click) = &self.colony_click {
+            bytes.extend(colony_click.oracle_input());
+        }
         bytes
     }
 
@@ -39383,6 +39499,9 @@ impl AskCase {
             }
             game.header.set_turn_nation(game.current.nation);
         }
+        if let Some(colony_click) = &self.colony_click {
+            colony_click.set_up(&mut game);
+        }
         if self.is_production_written {
             for building in &mut game.buildings {
                 building.0[GREATER_BUILDING_OFFSET] = NO_GREATER_BUILDING;
@@ -39615,6 +39734,9 @@ impl AskCase {
         if self.strength.is_some() {
             bytes.extend(StrengthCase::written(&game));
         }
+        if self.colony_click.is_some() {
+            bytes.extend(ColonyClickCase::written(&game, &system));
+        }
         bytes.extend(numbers_bytes(&[
             answer,
             game.popup_figure,
@@ -39695,6 +39817,8 @@ enum Asking {
     /// The same, with a whole stack moved or reordered, its squares never the one a unit
     /// taken off the map stands on.
     MovingStack,
+    /// The same, with the orders of the unit picked on the colony's square asked for.
+    ClickingColonyUnit,
     /// The same, the unit given possibly none.
     SortingStack,
     /// A square given as the letters a box takes (its column) and the flags (its row) said
@@ -40015,7 +40139,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::IconOfStack => random_icon_request(dice),
         Asking::PuttingDown => dice.pick(&PUT_DOWN_UNITS),
         Asking::MakingUnit => dice.pick(&PICTURES_OR_KINDS_MADE),
-        Asking::MovingStack => dice.pick(&UNITS_MOVED),
+        Asking::MovingStack | Asking::ClickingColonyUnit => dice.pick(&UNITS_MOVED),
         Asking::SortingStack => dice.pick(&UNITS_SORTED),
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
         Asking::BurningMissions | Asking::BurningMission => dice.pick(&TRIBES_BURNING),
@@ -40112,6 +40236,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::PuttingDown
             | Asking::MakingUnit
             | Asking::MovingStack
+            | Asking::ClickingColonyUnit
             | Asking::SortingStack => dice.roll(2) as i16,
             Asking::Crossing => PUT_IN_EUROPE,
             _ => 0,
@@ -40176,6 +40301,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::StartingEurope
                 | Asking::BringingTreasure
                 | Asking::LeavingGame
+                | Asking::ClickingColonyUnit
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -40214,12 +40340,16 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PuttingDown
         | Asking::MakingUnit
         | Asking::MovingStack
+        | Asking::ClickingColonyUnit
         | Asking::SortingStack
         | Asking::Crossing => {
             let is_on_the_colony_square = kind == PUT_ON_THE_COLONY_SQUARE;
             let is_moving = matches!(
                 asking,
-                Asking::MovingStack | Asking::SortingStack | Asking::Crossing
+                Asking::MovingStack
+                    | Asking::ClickingColonyUnit
+                    | Asking::SortingStack
+                    | Asking::Crossing
             );
             let (mut square, mut stack, place) = loop {
                 let searched = random_stack_search(dice, is_on_the_colony_square);
@@ -40608,6 +40738,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingStop => Some(random_stops_case(dice)),
         _ => None,
     };
+    let colony_click = match asking {
+        Asking::ClickingColonyUnit => Some(random_colony_click_case(dice)),
+        _ => None,
+    };
     let turns_at_sea = match asking {
         Asking::Crossing => Some(std::array::from_fn(|_| dice.pick(&TURNS_AT_SEA))),
         _ => None,
@@ -40624,6 +40758,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
+        Asking::ClickingColonyUnit => &COLONY_CLICK_ANSWERS,
         Asking::OrderingCargo => &CARGO_ORDER_ANSWERS,
         Asking::ParsingRouteBox => match &route_box {
             Some(click) if click.is_on_the_colony() => &PORT_ANSWERS,
@@ -40742,6 +40877,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         strength,
         stops,
         turns_at_sea,
+        colony_click,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
@@ -41590,6 +41726,32 @@ fn units_put_down_match_the_original() {
     for (seed, (routine, placing)) in (0x5c20..).zip(placings) {
         assert_popups_asked_as_the_original(routine, placing, Asking::PuttingDown, 400, seed);
     }
+}
+
+/// The orders asked for the unit picked on the colony's square of a stack put down as
+/// `move_to_top`'s cases put it, each line answered, cancelled and answered past the lines.
+#[test]
+fn colony_win_colony_click_units_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "ColonyWin_ColonyClickUnits",
+        |game, system, controls, report, _, _, fonts| {
+            let mut colony_screen = Screen {
+                window: WindowRef(CLICK_COLONY_SCREEN),
+                ..Screen::default()
+            };
+            let dialog = DialogWindow::default();
+            let colony_window = ColonyWindowObject {
+                screen: &mut colony_screen,
+                dialog: &dialog,
+            };
+            colony_win_colony_click_units(game, system, controls, report, colony_window, fonts);
+            COLONY_WINDOW_LEFT_DISABLED.with(|left| left.set(colony_screen.disabled));
+            0
+        },
+        Asking::ClickingColonyUnit,
+        1000,
+        0x5c42,
+    );
 }
 
 #[test]
