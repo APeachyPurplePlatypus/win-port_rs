@@ -15161,6 +15161,8 @@ extern Font *g_popup_font_small;
     "RAIDNOTHING\0%STRING0 driven off from %STRING1\n\0" \
     "INDIANPEACE\0The %STRING0 make peace with the %STRING1\n\0" \
     "INDIANCOME\0%STRING0 people will come to trade\n\0" \
+    "LANDHO\0Land ho! Name the new land\n@PROMPT\nName:\n\0" \
+    "TUTORIAL2\0Now explore the land\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18733,6 +18735,45 @@ static int unit_made_on_the_docks(void *name, int chosen, void *typed, int kind)
 
 static void run_unit_from_docks_cases(void) { run_popup_ask_cases(unit_made_on_the_docks); }
 
+/* land_ho
+ * Run as popup_ask's runner runs it, the routine's answer nought.
+ * case:   the power whose turn it is and the game's flags (16-bit each); the powers' texts;
+ *         the bytes of woodcuts seen.
+ * answer: the powers' texts; the bytes of woodcuts seen.
+ */
+extern void land_ho(void);
+
+#define LANDING_POWERS 4
+
+struct landing_case {
+    i16 turn_nation;
+    i16 game_flags;
+    unsigned char nation_texts[LANDING_POWERS][sizeof(NationText)];
+    unsigned char woodcuts_seen[sizeof g_game.woodcuts_seen];
+} __attribute__((packed));
+
+static int land_named(void *name, int chosen, void *typed, int kind)
+{
+    struct landing_case landing;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&landing, sizeof landing))
+        exit(1);
+    g_game.turn_nation = landing.turn_nation;
+    g_game.game_flags = landing.game_flags;
+    __builtin_memcpy(g_nation_text, landing.nation_texts, sizeof landing.nation_texts);
+    __builtin_memcpy(g_game.woodcuts_seen, landing.woodcuts_seen, sizeof landing.woodcuts_seen);
+    land_ho();
+    write_exactly(g_nation_text, sizeof landing.nation_texts);
+    write_exactly(g_game.woodcuts_seen, sizeof landing.woodcuts_seen);
+    return 0;
+}
+
+static void run_land_ho_cases(void) { run_popup_ask_cases(land_named); }
+
 /* try_to_purchase
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
  * answer standing for the unit made; the kind, power and square it asks for are its own.
@@ -20624,6 +20665,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_job", run_set_job_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
+    { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
     { "indian_make_peace", run_indian_make_peace_cases },
     { "tribe_trade", run_tribe_trade_cases },
