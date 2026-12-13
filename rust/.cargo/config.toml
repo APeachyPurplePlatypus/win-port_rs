@@ -1,0 +1,4 @@
+# The oracle comparisons run the rules unoptimised, where the deepest of them (tribe_live
+# under the popup harness) needs more than the two megabytes a test thread is given.
+[env]
+RUST_MIN_STACK = "8388608"

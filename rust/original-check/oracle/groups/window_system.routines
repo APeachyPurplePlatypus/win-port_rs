@@ -683,6 +683,8 @@ unit_from_docks
 try_to_purchase
 route_name
 route_order
+route_box_parse
+min_int_1058_be68
 set_route
 colony_field_status
 colony_field_table

@@ -308,6 +308,7 @@ use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::regions::REGION_COUNT;
 use colonization_rules::report_closing::*;
 use colonization_rules::route::{self, set_dest, set_route};
+use colonization_rules::route_box::route_box_parse;
 use colonization_rules::route_deleting::route_delete;
 use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
@@ -29317,6 +29318,7 @@ struct AskCase {
     port_order: Option<PortOrder>,
     stop_naming: Option<StopNaming>,
     cargo_order: Option<CargoOrderCase>,
+    route_box: Option<Box<RouteBoxCase>>,
     overboard: Option<OverboardCase>,
     capture: Option<CaptureCase>,
     kill: Option<KillCase>,
@@ -34490,6 +34492,76 @@ fn random_cargo_order(dice: &mut Dice) -> CargoOrderCase {
     }
 }
 
+/// A click on the route editor's panel of stops, laid over the ports' case: a stop's case
+/// as `route_name`'s, its routes made as `route_order`'s, the width of each goods' icon, and
+/// the column and row clicked.
+#[derive(Clone)]
+struct RouteBoxCase {
+    naming: StopNaming,
+    icon_widths: [i16; ORDERED_GOODS],
+    x: i16,
+    y: i16,
+}
+
+thread_local! {
+    static ROUTE_BOX_CLICK: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
+/// Matches `rust/rules/src/route_box.rs`: left of the strips is the stop's colony.
+const ROUTE_BOX_STRIPS_LEFT: i16 = 0xd7;
+/// Columns clicked: from the panel's left edge to past the end of a full loading strip.
+const ROUTE_BOX_COLUMNS: u32 = 720;
+/// Rows clicked: from the first that makes the first stop current, above it, to well below
+/// the last stop. Left out: rows that make a stop below nought current, whose entry would lie
+/// before the route's record.
+const FIRST_ROUTE_BOX_ROW: i16 = 31;
+const ROUTE_BOX_ROWS: u32 = 450;
+
+fn random_route_box(dice: &mut Dice) -> RouteBoxCase {
+    let mut naming = random_stop_naming(dice);
+    let order = random_cargo_order(dice);
+    naming.routes = order.routes;
+    RouteBoxCase {
+        naming,
+        icon_widths: order.icon_widths,
+        x: dice.roll(ROUTE_BOX_COLUMNS) as i16,
+        y: FIRST_ROUTE_BOX_ROW + dice.roll(ROUTE_BOX_ROWS) as i16,
+    }
+}
+
+impl RouteBoxCase {
+    fn is_on_the_colony(&self) -> bool {
+        self.x < ROUTE_BOX_STRIPS_LEFT
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.naming.oracle_input();
+        bytes.extend(numbers_bytes(&self.icon_widths));
+        bytes.extend(numbers_bytes(&[self.x, self.y]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.naming.set_up(game);
+        game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+        for (icon, width) in game.icon_sprites[FIRST_GOODS_ICON..]
+            .iter_mut()
+            .zip(self.icon_widths)
+        {
+            *icon = Sprite::default();
+            icon.area.right = width;
+        }
+        game.message_arguments.names[..ORDER_NAME_SLOT_BYTES].fill(0);
+        ROUTE_BOX_CLICK.with(|click| click.set([self.x, self.y]));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = StopNaming::written(game);
+        bytes.extend(&game.message_arguments.names[..ORDER_NAME_SLOT_BYTES]);
+        bytes
+    }
+}
+
 /// Two powers negotiating on the fortification's small map: the two powers, the game's
 /// flags, the count of turns, the player's power and the strongest; each power's colonists
 /// in colonies and colonists, military power, leader's bytes, flags and treaties with the
@@ -36809,6 +36881,9 @@ impl AskCase {
         if let Some(order) = &self.cargo_order {
             bytes.extend(order.oracle_input());
         }
+        if let Some(click) = &self.route_box {
+            bytes.extend(click.oracle_input());
+        }
         if let Some(overboard) = &self.overboard {
             bytes.extend(overboard.oracle_input());
         }
@@ -37044,6 +37119,9 @@ impl AskCase {
         }
         if let Some(order) = &self.cargo_order {
             order.set_up(&mut game);
+        }
+        if let Some(click) = &self.route_box {
+            click.set_up(&mut game);
         }
         if let Some(overboard) = &self.overboard {
             overboard.set_up(&mut game);
@@ -37361,6 +37439,9 @@ impl AskCase {
         if self.cargo_order.is_some() {
             bytes.extend(CargoOrderCase::written(&game));
         }
+        if self.route_box.is_some() {
+            bytes.extend(RouteBoxCase::written(&game));
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.written(&game, self.letter_limit));
         }
@@ -37610,6 +37691,9 @@ enum Asking {
     /// An order of a stop of the current trade route is taken away or one is added, as the
     /// ports' case and the order's lay out, which may run a popup once.
     OrderingCargo,
+    /// The route editor's panel of stops is clicked, as the ports' case and the click's lay
+    /// out.
+    ParsingRouteBox,
     /// A power names its land, as the landing's case lays out.
     Landing,
     /// The crown goes to war, as the created unit's case and the war's lay out.
@@ -37818,6 +37902,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ClaimingFields
         | Asking::Negotiating
         | Asking::NamingStop
+        | Asking::ParsingRouteBox
         | Asking::OrderingCargo
         | Asking::Landing
         | Asking::Purchasing
@@ -37902,6 +37987,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::ComputingParameters
                 | Asking::Negotiating
                 | Asking::NamingStop
+                | Asking::ParsingRouteBox
                 | Asking::OrderingCargo
                 | Asking::Landing
                 | Asking::Purchasing
@@ -38255,6 +38341,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::OrderingCargo => Some(random_cargo_order(dice)),
         _ => None,
     };
+    let route_box = match asking {
+        Asking::ParsingRouteBox => Some(Box::new(random_route_box(dice))),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -38321,6 +38411,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingPort
         | Asking::OrderingToPort
         | Asking::NamingStop
+        | Asking::ParsingRouteBox
         | Asking::OrderingCargo => Some(random_port_asking(dice)),
         _ => None,
     };
@@ -38361,6 +38452,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
         Asking::OrderingCargo => &CARGO_ORDER_ANSWERS,
+        Asking::ParsingRouteBox => match &route_box {
+            Some(click) if click.is_on_the_colony() => &PORT_ANSWERS,
+            _ => &CARGO_ORDER_ANSWERS,
+        },
         Asking::TryingJob => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         _ => &ASK_ANSWERS,
@@ -38428,6 +38523,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         port_order,
         stop_naming,
         cargo_order,
+        route_box,
         overboard,
         capture,
         kill,
@@ -41944,6 +42040,23 @@ fn route_order_matches_the_original() {
         Asking::OrderingCargo,
         4000,
         0x5c86,
+    );
+}
+
+/// A click anywhere on the route editor's panel of stops: on a stop's colony, naming it,
+/// or on either strip of its orders, changing them.
+#[test]
+fn route_box_parse_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "route_box_parse",
+        |game, system, controls, report, _, _, fonts| {
+            let [x, y] = ROUTE_BOX_CLICK.with(Cell::get);
+            route_box_parse(game, system, controls, report, x, y, fonts);
+            0
+        },
+        Asking::ParsingRouteBox,
+        4000,
+        0x5d04,
     );
 }
 
