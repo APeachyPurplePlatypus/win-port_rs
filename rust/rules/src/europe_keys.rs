@@ -13,7 +13,7 @@ use crate::screen_windows::{europe_win_on_okclick, ScreenPicture};
 use crate::treasury::check_gold;
 use crate::window_caption::TitledWindow;
 use crate::window_classes::ReportWindowParts;
-use crate::window_ref::{EventWindow, Screen};
+use crate::window_ref::{EventWindow, Screen, EUROPE_WINDOW_DIALOG};
 
 /// The key that leaves the Europe screen, as its OK button does.
 const LEAVE_KEY: i16 = 0xd2;
@@ -58,6 +58,22 @@ pub fn europe_win_europe_key_parse(
         }
         _ => {}
     }
+}
+
+/// The original's `LabelKeyProc`: a key pressed while the label over a market's goods is
+/// shown is handled as the Europe screen's own, that screen being made the window whose
+/// event is handled.
+pub fn label_key_proc(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    parts: EuropeScreenParts,
+    fonts: PopupFonts,
+    key: i16,
+) {
+    game.event_window = EUROPE_WINDOW_DIALOG;
+    europe_win_europe_key_parse(game, host, controls, report, parts, fonts, key);
 }
 
 /// The original's `EuropeWin_MotherFuckinAsciiParse`: while the Europe screen's modal loop
