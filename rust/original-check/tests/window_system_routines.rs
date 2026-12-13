@@ -110,6 +110,7 @@ use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::field_assignment::{
     preassign_colonist_to_field, preassign_colonists_to_fields,
 };
+use colonization_rules::field_status::colony_field_status;
 use colonization_rules::files::DiskFile;
 use colonization_rules::foreign_trade::foreign_cargo;
 use colonization_rules::fortify_orders::orders_fortify;
@@ -29284,6 +29285,7 @@ struct AskCase {
     job: Option<JobCase>,
     job_try: Option<JobTryCase>,
     tutorial: Option<TutorialCase>,
+    field_status: Option<FieldStatusCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
     preassign: Option<PreassignCase>,
@@ -33403,6 +33405,92 @@ impl TutorialCase {
     }
 }
 
+/// A square of the current colony's map marked on an explored map: the settlements counted
+/// and their records, each unit kind's attack, and the arguments: the colony made current,
+/// a column and a row.
+#[derive(Clone)]
+struct FieldStatusCase {
+    settlement_count: i16,
+    settlements: [[u8; SETTLEMENT_BYTES]; FIELD_STATUS_SETTLEMENTS],
+    attacks: [u8; UNIT_TYPE_COUNT],
+    arguments: [i16; 3],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const FIELD_STATUS_SETTLEMENTS: usize = 4;
+const FIELD_STATUS_SETTLEMENT_COUNTS: [i16; 3] = [0, 2, 4];
+/// Colonies made current: each of the exploration's, counted or not. One before them is left
+/// out: the town hall's level would be read from before the colony table.
+const FIELD_STATUS_COLONIES: [i16; 4] = [0, 1, 2, 3];
+/// Columns and rows of the colony's map, and one past it each way.
+const FIELD_STATUS_PLACES: [i16; 7] = [-1, 0, 1, 2, 3, 4, 5];
+const FIELD_STATUS_ATTACKS: [u8; 4] = [0, 1, 2, 0xff];
+/// Orders, fortified more often than not.
+const FIELD_STATUS_ORDERS: [u8; 5] = [0, 5, 5, 6, 3];
+
+thread_local! {
+    static FIELD_STATUS_MARKS: Cell<i16> = const { Cell::new(0) };
+}
+
+fn random_field_status_case(dice: &mut Dice, explored: &mut ExploreCase) -> FieldStatusCase {
+    for unit in &mut explored.units {
+        unit[colonization_rules::unit::ORDERS_OFFSET] = dice.pick(&FIELD_STATUS_ORDERS);
+    }
+    for colony in &mut explored.colonies {
+        if dice.roll(4) != 0 {
+            colony[colony::NATION_OFFSET] = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8;
+        }
+    }
+    let settlements = std::array::from_fn(|_| {
+        let mut record: [u8; SETTLEMENT_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+        record[settlement::X_OFFSET] = dice.roll(EXPLORE_MAP_SIDE as u32) as u8;
+        record[settlement::Y_OFFSET] = dice.roll(EXPLORE_MAP_SIDE as u32) as u8;
+        record
+    });
+    FieldStatusCase {
+        settlement_count: dice.pick(&FIELD_STATUS_SETTLEMENT_COUNTS),
+        settlements,
+        attacks: std::array::from_fn(|_| dice.pick(&FIELD_STATUS_ATTACKS)),
+        arguments: [
+            dice.pick(&FIELD_STATUS_COLONIES),
+            dice.pick(&FIELD_STATUS_PLACES),
+            dice.pick(&FIELD_STATUS_PLACES),
+        ],
+    }
+}
+
+impl FieldStatusCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.settlement_count.to_le_bytes().to_vec();
+        bytes.extend(self.settlements.concat());
+        bytes.extend(self.attacks);
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_settlement_count(self.settlement_count);
+        for (record, bytes) in game.settlements.iter_mut().zip(&self.settlements) {
+            record.0 = *bytes;
+        }
+        for (record, attack) in game.unit_types.iter_mut().zip(self.attacks) {
+            record.0[ATTACK_OFFSET] = attack;
+        }
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        game.steps.field_column_steps = RING_COLUMN_STEPS;
+        game.steps.field_row_steps = RING_ROW_STEPS;
+        set_colony(game, self.arguments[0]);
+        EXPLORE_ARGUMENTS.with(|arguments| {
+            arguments.set([self.arguments[1], self.arguments[2], 0, 0, 0, 0]);
+        });
+    }
+
+    fn written() -> Vec<u8> {
+        FIELD_STATUS_MARKS.with(Cell::get).to_le_bytes().to_vec()
+    }
+}
+
 /// A tribe's raid on one of a fight's colonies, the fight's case saying everything else:
 /// the tribe's nation, the colony, the settlement raiding and whether the raid is forced;
 /// every byte of the tribes, the powers, the settlements and the buildings; the job worked
@@ -36349,6 +36437,9 @@ impl AskCase {
         if let Some(tutorial) = &self.tutorial {
             bytes.extend(tutorial.oracle_input());
         }
+        if let Some(field_status) = &self.field_status {
+            bytes.extend(field_status.oracle_input());
+        }
         if let Some(raid) = &self.raid {
             bytes.extend(raid.oracle_input());
         }
@@ -36555,6 +36646,9 @@ impl AskCase {
         if let Some(tutorial) = &self.tutorial {
             tutorial.set_up(&mut game);
         }
+        if let Some(field_status) = &self.field_status {
+            field_status.set_up(&mut game);
+        }
         if let Some(raid) = &self.raid {
             raid.set_up(&mut game);
         }
@@ -36747,6 +36841,9 @@ impl AskCase {
         }
         if self.tutorial.is_some() {
             bytes.extend(TutorialCase::written(&game));
+        }
+        if self.field_status.is_some() {
+            bytes.extend(FieldStatusCase::written());
         }
         if self.raid.is_some() {
             bytes.extend(RaidCase::written(&game));
@@ -37042,6 +37139,8 @@ enum Asking {
     TryingJob,
     /// The tutorial's hints are given for the selected unit, as the tutorial's case lays out.
     CheckingTutorial,
+    /// A square of the current colony's map is marked, as the field status's case lays out.
+    MarkingField,
     /// A tribe meets a wagon train, as the trade's case and the meeting's lay out.
     MeetingWagons,
 }
@@ -37205,6 +37304,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ObjectingToJob
         | Asking::TryingJob
         | Asking::CheckingTutorial
+        | Asking::MarkingField
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::OrderingCargo
@@ -37295,6 +37395,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::ObjectingToJob
                 | Asking::TryingJob
                 | Asking::CheckingTutorial
+                | Asking::MarkingField
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -37514,6 +37615,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SettingJob
         | Asking::TryingJob
         | Asking::CheckingTutorial
+        | Asking::MarkingField
         | Asking::MakingOnTheDocks
         | Asking::Purchasing => Some(random_explore_case(dice)),
         _ => None,
@@ -37540,6 +37642,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let tutorial = match (asking, &mut exploration) {
         (Asking::CheckingTutorial, Some(explored)) => Some(random_tutorial_case(dice, explored)),
+        _ => None,
+    };
+    let field_status = match (asking, &mut exploration) {
+        (Asking::MarkingField, Some(explored)) => Some(random_field_status_case(dice, explored)),
         _ => None,
     };
     let stop_naming = match asking {
@@ -37724,6 +37830,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         job,
         job_try,
         tutorial,
+        field_status,
         raid,
         docks,
         preassign,
@@ -40428,6 +40535,23 @@ fn check_tut_matches_the_original() {
         Asking::CheckingTutorial,
         16000,
         0x5cf7,
+    );
+}
+
+/// The marks of a square of the current colony's map, on a small explored map.
+#[test]
+fn colony_field_status_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "colony_field_status",
+        |game, system, controls, report, _, _, fonts| {
+            let [column, row, ..] = EXPLORE_ARGUMENTS.with(Cell::get);
+            let marks = colony_field_status(game, system, controls, report, column, row, fonts);
+            FIELD_STATUS_MARKS.with(|marked| marked.set(marks));
+            0
+        },
+        Asking::MarkingField,
+        8000,
+        0x5cf8,
     );
 }
 
