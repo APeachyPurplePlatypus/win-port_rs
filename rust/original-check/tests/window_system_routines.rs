@@ -20,6 +20,7 @@ use colonization_rules::building::{
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::cargo_choosing::choose_cargo;
 use colonization_rules::carried_goods_row::info_cargo;
+use colonization_rules::cheat_menu::memory_check;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
@@ -944,7 +945,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 127] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 128] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1122,6 +1123,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 127] = [
         b"DEBUGOPTIONS",
         b"@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0",
     ),
+    (b"MEMORY", b"Memory to spare\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -32371,6 +32373,8 @@ enum Asking {
     /// whose offset is given as the letters a box takes. The power on turn and the current
     /// power are the same, so a crossing from the other's place is not told apart.
     Crossing,
+    /// A routine shows a text of its own, which runs a popup once.
+    ShowingOwnText,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32505,7 +32509,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading => dice.pick(&TRADE_UNITS),
         Asking::Menacing => random_menaced_square(dice),
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
-        Asking::Intervening | Asking::ChoosingCargo => 0,
+        Asking::Intervening | Asking::ChoosingCargo | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
@@ -32551,7 +32555,11 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         && kind & HAS_LIST_FLAG == 0
         && !matches!(
             asking,
-            Asking::PickingPort | Asking::Trading | Asking::Learning | Asking::PickingStop
+            Asking::PickingPort
+                | Asking::Trading
+                | Asking::Learning
+                | Asking::PickingStop
+                | Asking::ShowingOwnText
         );
     let flipped_checks = match (asking, has_check_boxes) {
         (Asking::SettingColonyOptions, _) => dice.roll(COLONY_OPTION_FLIPS) as u16,
@@ -33989,6 +33997,20 @@ fn route_get_matches_the_original() {
         Asking::PickingRoute,
         3000,
         0x5cc0,
+    );
+}
+
+#[test]
+fn memory_check_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "memory_check",
+        |game, system, controls, report, _, _, fonts| {
+            memory_check(game, system, controls, report, fonts);
+            0
+        },
+        Asking::ShowingOwnText,
+        400,
+        0x5cc6,
     );
 }
 

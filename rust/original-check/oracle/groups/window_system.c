@@ -15130,6 +15130,7 @@ extern Font *g_popup_font_small;
     "COLONYOPTIONS\0@CHECKBOX\nReport on\n\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\n\0" \
     "GAMEOPTIONS\0@CHECKBOX\nPlay with\n\nNatives\nForeigners\nSlides\nEnd\nSaves\nCombat\nWater\nLessons\n\0" \
     "DEBUGOPTIONS\0@CHECKBOX\nShow\n\nA\nB\nC\nD\nE\nF\nG\n\0" \
+    "MEMORY\0Memory to spare\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -15596,6 +15597,8 @@ DIALOG_RUNNER(popm, original_popm(name, kind))
 DIALOG_RUNNER(popi, popi(name, kind))
 DIALOG_RUNNER(popk, popk(name))
 DIALOG_RUNNER(ask_text_resource, ask_text_resource((char *)name))
+/* memory_check shows a text of its own, and the case's is not read. */
+DIALOG_RUNNER(memory_check, (memory_check(), 0))
 
 /* find_colony and top_unit_in_square
  * Run as popup_ask's runner runs its routines, the square searched given as the case's
@@ -18675,6 +18678,7 @@ const struct oracle_runner window_system_runners[] = {
     { "popi", run_popi_cases },
     { "popk", run_popk_cases },
     { "ask_text_resource", run_ask_text_resource_cases },
+    { "memory_check", run_memory_check_cases },
     { "find_colony", run_find_colony_cases },
     { "top_unit_in_square", run_top_unit_in_square_cases },
     { "say_where", run_say_where_cases },
