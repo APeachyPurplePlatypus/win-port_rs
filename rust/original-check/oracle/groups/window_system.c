@@ -18691,6 +18691,46 @@ static int job_set(void *name, int chosen, void *typed, int kind)
 
 static void run_set_job_cases(void) { run_popup_ask_cases(job_set); }
 
+/* unit_from_docks
+ * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
+ * answer standing for the unit made; the kind, power and square it asks for are its own.
+ * case:   the created unit's case; the current power, the level of difficulty and the
+ *         calling (16-bit each); the generator's state (32-bit).
+ * answer: the created unit's answer; the generator's state.
+ */
+extern int unit_from_docks(int code);
+
+struct docks_case {
+    i16 nation;
+    i16 difficulty;
+    i16 calling;
+    u32 generator_state;
+} __attribute__((packed));
+
+static int unit_made_on_the_docks(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct docks_case docks;
+    i16 made;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_creation(&created);
+    if (!read_exactly(&docks, sizeof docks))
+        exit(1);
+    g_cur_nation = docks.nation;
+    g_game.difficulty = docks.difficulty;
+    generator_state = docks.generator_state;
+    made = (i16)unit_from_docks(docks.calling);
+    write_the_creation(&created, made);
+    write_generator_state();
+    return 0;
+}
+
+static void run_unit_from_docks_cases(void) { run_popup_ask_cases(unit_made_on_the_docks); }
+
 /* resolve_raid
  * Run as special_kill's runner runs it, the fight's case going on with the raid's own.
  * Every tribe is named by text NAME_WORD. Where the original reads the kind of the record
@@ -20449,6 +20489,7 @@ const struct oracle_runner window_system_runners[] = {
     { "create_unit", run_create_unit_cases },
     { "set_job", run_set_job_cases },
     { "resolve_raid", run_resolve_raid_cases },
+    { "unit_from_docks", run_unit_from_docks_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },

@@ -77,6 +77,7 @@ pub mod dialog_buttons;
 pub mod dialog_choices;
 pub mod diplomacy;
 pub mod directions;
+pub mod dock_unit_making;
 pub mod dock_units;
 pub mod docks;
 pub mod drawing;
