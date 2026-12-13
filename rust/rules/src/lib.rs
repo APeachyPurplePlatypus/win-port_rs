@@ -95,6 +95,7 @@ pub mod europe_port_ships;
 pub mod europe_setup;
 pub mod europe_ships;
 pub mod europe_trade;
+pub mod europe_voyages;
 pub mod event_table;
 pub mod expansion;
 pub mod exploration;

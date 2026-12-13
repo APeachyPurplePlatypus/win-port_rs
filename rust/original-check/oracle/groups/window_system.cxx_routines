@@ -84,6 +84,8 @@ ColonyWin_DrawColonyShips
 ColonyWin_DrawColonyMap
 EuropeWin_DrawEuropeShips
 ColonyWin_DrawColonyUnits
+EuropeWin_DrawInbound
+EuropeWin_DrawOutBound
 ColChild_DrawTitleBar
 ColChild_DrawNonClient
 FortDraw

@@ -104,6 +104,7 @@ use colonization_rules::edge_pictures::init_cloak_sprites;
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
 use colonization_rules::europe_setup::europe_init;
 use colonization_rules::europe_ships::*;
+use colonization_rules::europe_voyages::{europe_win_draw_inbound, europe_win_draw_out_bound};
 use colonization_rules::event_table::{
     set_on_keydown_after_1050_8544, set_on_lclick_1050_8f80, set_on_rclick_1050_8fb9, Event,
     EventTable, Handler, EVENT_COUNT,
@@ -23247,6 +23248,175 @@ fn colony_win_draw_colony_units_matches_the_original() {
         &colony_units_cases(),
         draw_colony_units_case,
     );
+}
+
+/// A panel of ships at sea drawn by `EuropeWin_DrawInbound` or `EuropeWin_DrawOutBound`, as
+/// in their runner: units 0 and 1 set up as for `PieceDraw`, misc words numbered and each
+/// power's country as for the crown's demands; then the power whose Europe is shown, the
+/// units there are, where units 0 and 1 are, whether the panel is shown at once, and how
+/// many more units stand below units 0 and 1, copies of them, all stacked one below the
+/// other.
+struct VoyageCase {
+    drawn: DrawnCase,
+    voyage: [i16; 6],
+}
+
+impl DrawnCaseWithMore for VoyageCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        numbers_bytes(&self.voyage)
+    }
+}
+
+/// Matches the country's bytes in the record of a power's names.
+const COUNTRY_TEXT_BYTES: usize = 24;
+
+type VoyagePanelRoutine = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    &ReportWindowParts,
+    &EuropeView,
+    &ScreenPicture,
+    &Screen,
+    bool,
+    PopupFonts,
+);
+
+/// The two panels of ships at sea.
+const VOYAGE_PANEL_ROUTINES: [(&str, VoyagePanelRoutine); 2] = [
+    ("EuropeWin_DrawInbound", europe_win_draw_inbound),
+    ("EuropeWin_DrawOutBound", europe_win_draw_out_bound),
+];
+
+/// How far back from a power's number each of its squares at sea is.
+const SQUARES_AT_SEA: [i16; 4] = [0x10, 0xc, 0x1c, 0x18];
+
+fn square_at_sea(nation: i16, back_from_the_power: i16) -> i16 {
+    let square = nation.wrapping_sub(back_from_the_power) & 0xff;
+    byte_pair(square, square)
+}
+
+/// Units on each of the shown power's four squares at sea, on another power's, in Europe and
+/// on the map; ships and others, stacked either way; one or two of them, and columns drawn
+/// full-size and half-size; shown at once or not.
+///
+/// Left out: columns of more than about ten units, whose calls are more than are compared.
+/// So quarter-size ships, from the thirteenth, and the row's room for them are not seen
+/// here.
+fn voyage_cases() -> Vec<VoyageCase> {
+    let mut dice = Dice(0x5ea5);
+    piece_cases()
+        .into_iter()
+        .step_by(2)
+        .map(|drawn| {
+            let nation = dice.roll(4) as i16;
+            let place = |dice: &mut Dice| {
+                let back_from_the_power = dice.pick(&SQUARES_AT_SEA);
+                dice.pick(&[
+                    square_at_sea(nation, back_from_the_power),
+                    square_at_sea(nation, back_from_the_power),
+                    square_at_sea((nation + 1) % 4, back_from_the_power),
+                    europe_square_of(nation),
+                    byte_pair(5, 7),
+                ])
+            };
+            let first_place = place(&mut dice);
+            let second_place = place(&mut dice);
+            let fleet = dice.pick(&[0, 0, 0, 3, 8, 20]);
+            let unit_count = if fleet == 0 {
+                dice.pick(&[0, 1, 2, 2])
+            } else {
+                2 + fleet
+            };
+            VoyageCase {
+                drawn,
+                voyage: [
+                    nation,
+                    unit_count,
+                    first_place,
+                    second_place,
+                    dice.pick(&[0, 1]),
+                    fleet,
+                ],
+            }
+        })
+        .filter(|case| {
+            VOYAGE_PANEL_ROUTINES.iter().all(|&(_, draw_panel)| {
+                is_drawn_in_calls_compared(case, |case, game, system| {
+                    draw_voyage_case(draw_panel, case, game, system)
+                })
+            })
+        })
+        .collect()
+}
+
+fn draw_voyage_case(
+    draw_panel: VoyagePanelRoutine,
+    case: &VoyageCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let drawn = &case.drawn;
+    put_piece_case_into(game, system, drawn);
+    number_the_misc_words(game);
+    for (record, country) in game.nation_texts.iter_mut().zip(DEMANDING_COUNTRIES) {
+        record.0[nation::COUNTRY_OFFSET..][..COUNTRY_TEXT_BYTES].fill(0);
+        record.0[nation::COUNTRY_OFFSET..][..country.len()].copy_from_slice(country);
+    }
+    let [nation, unit_count, first_place, second_place, shown_at_once, fleet] = case.voyage;
+    for (unit, place) in game
+        .units
+        .records
+        .iter_mut()
+        .zip([first_place, second_place])
+    {
+        unit.set_position(low_byte(place) as u8, high_byte(place) as u8);
+    }
+    if fleet != 0 {
+        stack_a_column_of_copies(game, 2 + fleet);
+    }
+    game.header.set_unit_count(unit_count);
+
+    let port = drawn.port();
+    let picture = picture_port_of(drawn);
+    let frame = drawn.frame();
+    let window = EuropeWindow { nation };
+    let view = EuropeView {
+        port: &port,
+        frame: &frame.rect,
+        window: &window,
+    };
+    let europe_screen = ScreenPicture {
+        window_port: &port,
+        picture: &picture,
+        shown_at: &frame.rect,
+    };
+    draw_panel(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &view,
+        &europe_screen,
+        &drawn.screen(),
+        shown_at_once != 0,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, Vec::new())
+}
+
+#[test]
+fn europe_win_draw_inbound_and_out_bound_match_the_original() {
+    let cases = voyage_cases();
+    for (routine, draw_panel) in VOYAGE_PANEL_ROUTINES {
+        assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+            draw_voyage_case(draw_panel, case, game, system)
+        });
+    }
 }
 
 /// A unit of a row of ships: the drawn case sets the unit up as for `PieceDraw`, and the
