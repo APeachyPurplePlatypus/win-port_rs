@@ -24,6 +24,18 @@ pub struct TitledWindow<'window> {
     pub title: &'window mut [u8; CHILD_TITLE_BYTES],
 }
 
+impl TitledWindow<'_> {
+    /// The same window and title, lent for one call.
+    pub fn reborrow(&mut self) -> TitledWindow<'_> {
+        TitledWindow {
+            port: self.port,
+            screen: self.screen,
+            child: self.child,
+            title: &mut *self.title,
+        }
+    }
+}
+
 /// The original's `win_set_caption_1048_d48b`: gives a child window a new title, given
 /// without the zero byte that ends it in the original.
 pub fn win_set_caption_1048_d48b(
