@@ -15,9 +15,11 @@ use crate::placeholders::colony_win_draw_buttons;
 use crate::popup_text::PopupFonts;
 use crate::screen_titles::colony_win_draw_title;
 use crate::screen_windows::{ColonyWindow, ScreenPicture};
+use crate::text_dialogs::show_text_dialog_1010_e528;
 use crate::window_caption::TitledWindow;
 use crate::window_classes::ReportWindowParts;
 use crate::window_ref::Screen;
+use crate::window_system::{win_disable_1010_e459, win_enable_1010_e4d4};
 use crate::work_squares::colony_win_draw_colony_map;
 
 /// What the colony screen's panels are drawn on: the screen's picture, the terrain its map
@@ -107,4 +109,48 @@ pub fn colony_change_mode(
     );
     colony_win_draw_market(game, host, picture, screen, window, SHOWN_AT_ONCE);
     colony_win_draw_title(game, host, title, window);
+}
+
+/// The game's mark that a game is the tutorial.
+const TUTORIAL_GAME: i16 = 0x0080;
+/// The tutorial's mark that the lesson on food has been given.
+const FOOD_LESSON_GIVEN: i16 = 0x0010;
+const FOOD_LESSON: &[u8] = b"TUTORIAL16";
+const FOOD: usize = 0;
+
+/// The original's `colony_change_selected`: after the colony's people were changed, draws
+/// the colony screen again as `colony_change_mode` does, with the colonists' panel marked to
+/// be shown. In the tutorial, the first time the colony eats more food than it grows, it
+/// then gives the lesson on food, the colony screen taking no input meanwhile.
+/// `colony_screen` is the window object `parts` draws on.
+#[allow(clippy::too_many_arguments)]
+pub fn colony_change_selected(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    parts: ColonyScreenParts,
+    title: TitledWindow,
+    colony_screen: &mut Screen,
+    fonts: PopupFonts,
+) {
+    const PANEL_SHOWN: i16 = 1;
+    game.panel_toggle = PANEL_SHOWN;
+    colony_change_mode(game, host, controls, report, parts, title, fonts);
+    if !is_the_food_lesson_due(game) {
+        return;
+    }
+    win_disable_1010_e459(host, colony_screen);
+    show_text_dialog_1010_e528(game, host, controls, report, FOOD_LESSON, fonts);
+    win_enable_1010_e4d4(host, colony_screen);
+    let flags = game.header.tutorial_flags();
+    game.header.set_tutorial_flags(flags | FOOD_LESSON_GIVEN);
+}
+
+fn is_the_food_lesson_due(game: &Game) -> bool {
+    let header = &game.header;
+    let is_food_short = game.cash_flow.deficit[FOOD] != 0 || game.cash_flow.shortfall[FOOD] != 0;
+    header.game_flags() & TUTORIAL_GAME != 0
+        && header.tutorial_flags() & FOOD_LESSON_GIVEN == 0
+        && is_food_short
 }

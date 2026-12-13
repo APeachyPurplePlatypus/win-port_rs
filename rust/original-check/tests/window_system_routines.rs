@@ -58,7 +58,9 @@ use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_rows::{
     colony_win_draw_fort, colony_win_draw_individual, SLOT_KINDS,
 };
-use colonization_rules::colony_screen_redraw::{colony_change_mode, ColonyScreenParts};
+use colonization_rules::colony_screen_redraw::{
+    colony_change_mode, colony_change_selected, ColonyScreenParts,
+};
 use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
 use colonization_rules::colony_square_units::colony_win_draw_colony_units;
@@ -1022,7 +1024,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 208] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 209] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1299,6 +1301,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 208] = [
     (b"KINGSTAMPACT", b"Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0"),
     (b"KINGNEWWAR", b"%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0"),
     (b"DOS", b"Leave for the system?\n@OPTIONS\nKeep playing\nSave first\nLeave\n\0"),
+    (b"TUTORIAL16", b"Grow more food\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -44442,6 +44445,28 @@ fn draw_colony_mode_case(
     game: &mut Game,
     system: &mut NotingSystem,
 ) -> [i16; 2] {
+    run_on_colony_mode_case(case, game, system, |game, system, parts, title, _| {
+        colony_change_mode(
+            game,
+            system,
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            parts,
+            title,
+            START_FONTS[0],
+        );
+    })
+}
+
+/// Sets up `colony_change_mode`'s case, as the oracle's `put_colony_mode_case` does, runs a
+/// routine on the colony screen it gives, and answers the screen's title, weighted by place,
+/// and the colony the game was last asked for.
+fn run_on_colony_mode_case(
+    case: &ColonyModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    routine: impl FnOnce(&mut Game, &mut NotingSystem, ColonyScreenParts, TitledWindow, &Screen),
+) -> [i16; 2] {
     let drawn = case.drawn();
     put_colony_map_case_into(case.map, game, system);
     let [panel, panel_mode, panel_toggle, row_colonist] = case.panel;
@@ -44484,16 +44509,165 @@ fn draw_colony_mode_case(
         child: &child,
         title: &mut title,
     };
-    colony_change_mode(
+    routine(game, system, parts, title_window, &screen);
+    [weighted_title(&title) as i16, game.current.colony_requested]
+}
+
+/// `colony_change_mode`'s case in a game that is or is not the tutorial, whose lesson on food
+/// is or is not given, with the colony window taking input or not, and the task, counted
+/// from the routine's start, at which the lesson's popup's first loop is ended, the popup
+/// being answered at the next.
+#[derive(Clone, Copy)]
+struct ColonySelectedCase<'a> {
+    mode: ColonyModeCase<'a>,
+    game_flags: i16,
+    tutorial_flags: i16,
+    disabled: i16,
+    lesson_task: i16,
+}
+
+impl DrawnCaseWithMore for ColonySelectedCase<'_> {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.game_flags,
+            self.tutorial_flags,
+            self.disabled,
+            self.lesson_task,
+        ]));
+        bytes
+    }
+}
+
+/// Answers the title weighted by place and the colony asked for, then, as the more answer,
+/// the tutorial's flags and whether the colony window takes no input.
+/// Matches the oracle's `answer_the_lesson_at`: the lesson's popup opens over the main window
+/// with no portrait and is drawn as the popup cases draw it. Its first loop is ended at
+/// `task`, and it is answered with its first item at the next.
+fn answer_the_lesson_at(task: usize, game: &mut Game, system: &mut NotingSystem) {
+    system.popup_run = Some(PopupRun {
+        modal_tasks: task,
+        answering_task: task + 1,
+        ..PopupRun::default()
+    });
+    system.focus_noted_by_id = true;
+    system.picture_widths = Some(frame_picture_width);
+    system.picture_heights = Some(frame_picture_height);
+    game.main_window.window = MADE_CONTROLS_OWNER;
+    game.popup_parent = MAIN_WINDOW_OBJECT;
+    game.popup_figure = NO_FRAME;
+    game.popup_tribe = NO_FRAME;
+    game.popup_nation = NO_FRAME;
+}
+
+fn draw_colony_selected_case(
+    case: &ColonySelectedCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let mut colony_window = Screen::default();
+    answer_the_lesson_at(case.lesson_task as usize, game, system);
+    let numbers = run_on_colony_mode_case(
+        &case.mode,
         game,
         system,
-        &mut Controls::default(),
-        &report_window_showing(-1),
-        parts,
-        title_window,
-        START_FONTS[0],
+        |game, system, parts, title, screen| {
+            game.header.set_game_flags(case.game_flags);
+            game.header.set_tutorial_flags(case.tutorial_flags);
+            colony_window = Screen {
+                disabled: case.disabled as i8,
+                ..*screen
+            };
+            colony_change_selected(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts,
+                title,
+                &mut colony_window,
+                START_FONTS[0],
+            );
+        },
     );
-    [weighted_title(&title) as i16, game.current.colony_requested]
+    let mut more_answer = game.header.tutorial_flags().to_le_bytes().to_vec();
+    more_answer.push(colony_window.disabled as u8);
+    (numbers, more_answer)
+}
+
+/// How many tasks the system is given while the case's colony screen is drawn, before any
+/// lesson.
+fn tasks_drawing_the_colony(case: &ColonySelectedCase) -> i16 {
+    let mut game = case.drawn().game();
+    let mut system = case.drawn().system();
+    draw_colony_selected_case(case, &mut game, &mut system);
+    system.tasks_handled() as i16
+}
+
+/// `colony_change_mode`'s maps, a third of them, each in the tutorial or not, with the
+/// lesson on food given or not, and the colony window taking input or not; every call of
+/// each compared in turn. About a third of them give the lesson, whose popup is answered at
+/// its first chance.
+#[test]
+fn colony_change_selected_matches_the_original() {
+    const TUTORIAL_GAME: i16 = 0x0080;
+    const OTHER_GAME_FLAGS: i16 = 0x0041;
+    const FOOD_LESSON_GIVEN: i16 = 0x0010;
+    const OTHER_LESSONS_GIVEN: i16 = 0x002f;
+    let maps: Vec<ColonyMapCase> = colony_mode_maps().into_iter().step_by(3).collect();
+    let mut dice = Dice(0xc5e1);
+    let mut cases = Vec::new();
+    for mode in colony_mode_cases(&maps)
+        .into_iter()
+        .filter(|mode| mode.first_call_noted == 0)
+    {
+        let without_the_lesson = ColonySelectedCase {
+            mode,
+            game_flags: 0,
+            tutorial_flags: 0,
+            disabled: dice.pick(&[0, 1]),
+            lesson_task: 0,
+        };
+        let case = ColonySelectedCase {
+            game_flags: dice.pick(&[
+                TUTORIAL_GAME,
+                TUTORIAL_GAME,
+                TUTORIAL_GAME | OTHER_GAME_FLAGS,
+                0,
+            ]),
+            tutorial_flags: dice.pick(&[0, 0, FOOD_LESSON_GIVEN, OTHER_LESSONS_GIVEN]),
+            lesson_task: tasks_drawing_the_colony(&without_the_lesson) + 1,
+            ..without_the_lesson
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_colony_selected_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(ColonySelectedCase {
+                mode: ColonyModeCase {
+                    first_call_noted: first_call_noted as i16,
+                    ..case.mode
+                },
+                ..case
+            });
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "colony_change_selected",
+        &cases,
+        |case, game, system| {
+            let (numbers, more_answer) = draw_colony_selected_case(case, game, system);
+            let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            (numbers, more_answer)
+        },
+    );
 }
 
 #[test]

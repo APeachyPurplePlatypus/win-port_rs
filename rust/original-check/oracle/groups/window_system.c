@@ -15952,6 +15952,7 @@ extern Font *g_popup_font_small;
     "KINGSTAMPACT\0Stamps for %STRING2\nUp %NUMBER0 to %NUMBER1%%\n\0" \
     "KINGNEWWAR\0%STRING0 %STRING1: war on the %STRING2\nTake %NUMBER0 and %NUMBER1 soldiers\n\0" \
     "DOS\0Leave for the system?\n@OPTIONS\nKeep playing\nSave first\nLeave\n\0" \
+    "TUTORIAL16\0Grow more food\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -20860,37 +20861,146 @@ static void put_colony_mode_title(const struct colony_mode_case *mode)
     number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
 }
 
-static void draw_colony_change_mode(void)
+/* Reads and sets up colony_change_mode's case. */
+static void put_colony_mode_case(struct colony_mode_case *mode)
 {
-    struct colony_mode_case mode;
     int number_place = colony_number_place();
 
     if (building_button_places[1] == 0)
         find_the_building_buttons(number_place);
     put_colony_map_case();
     last_copied_from->win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
-    if (!read_exactly(&mode, sizeof mode))
+    if (!read_exactly(mode, sizeof *mode))
         exit(1);
-    ((i16 *)drawn_window)[building_button_places[0]] = mode.building_buttons[0];
-    ((i16 *)drawn_window)[building_button_places[1]] = mode.building_buttons[1];
-    *(i16 *)(drawn_window + number_place - PANEL_BEFORE_COLONY) = mode.panel;
-    g_panel_mode = mode.panel_mode;
-    g_panel_toggle = mode.panel_toggle;
-    g_row_colonist = mode.row_colonist;
-    g_colony_mode = (unsigned char)mode.misc_mode;
+    ((i16 *)drawn_window)[building_button_places[0]] = mode->building_buttons[0];
+    ((i16 *)drawn_window)[building_button_places[1]] = mode->building_buttons[1];
+    *(i16 *)(drawn_window + number_place - PANEL_BEFORE_COLONY) = mode->panel;
+    g_panel_mode = mode->panel_mode;
+    g_panel_toggle = mode->panel_toggle;
+    g_row_colonist = mode->row_colonist;
+    g_colony_mode = (unsigned char)mode->misc_mode;
     __builtin_memcpy(g_site_ground, program_site_grounds, sizeof program_site_grounds);
-    put_colony_mode_title(&mode);
+    put_colony_mode_title(mode);
+}
+
+/* Notes the calls from the case's first call compared on, while the routine runs on the
+ * game's colony window, and answers the title weighted by place and the colony the game was
+ * last asked for. */
+static void run_noting_a_stretch_on_the_colony(int first_call, void (*routine)(void))
+{
     __builtin_memset(noted, 0, sizeof noted);
     calls_made = 0;
     noting_a_stretch = 1;
-    first_call_noted = mode.first_call_noted;
+    first_call_noted = first_call;
     calls_passed_over = 0;
-    run_on_a_game_window(colony_screen_object, COLONY_SCREEN_BYTES, colony_change_mode);
+    run_on_a_game_window(colony_screen_object, COLONY_SCREEN_BYTES, routine);
     noting_a_stretch = 0;
     drawn_result = weighted_title((ColChild *)drawn_window);
     second_drawn_result = g_cur_colony_idx;
 }
+
+static void draw_colony_change_mode(void)
+{
+    struct colony_mode_case mode;
+
+    put_colony_mode_case(&mode);
+    run_noting_a_stretch_on_the_colony(mode.first_call_noted, colony_change_mode);
+}
 static void run_colony_change_mode_cases(void) { run_drawn_cases(draw_colony_change_mode); }
+
+/* colony_change_selected
+ * As colony_change_mode's case, then the game's flags, the tutorial's flags, whether the
+ * colony window takes no input and the task, counted from the routine's start, at which the
+ * lesson's popup's first loop is ended, the popup being answered at the next (16-bit each). The window is the drawn
+ * window's.
+ * more answer: the tutorial's flags (16-bit) and whether the colony window takes no input
+ * (one byte). */
+struct colony_selected_case {
+    i16 game_flags;
+    i16 tutorial_flags;
+    i16 disabled;
+    i16 lesson_task;
+} __attribute__((packed));
+
+extern void colony_change_selected(void);
+
+/* The lesson's popup is served its text, opens over the main window with no report shown
+ * and no portrait, and is drawn as the popup cases draw it, in the popup font of the first
+ * of the popup cases' fonts. Its first loop is ended at the task given, and it is answered
+ * with its first item at the next. */
+#define FIRST_POPUP_FONT_HANDLE 0x123
+#define FIRST_POPUP_FONT_HEIGHT 14
+
+static void answer_the_lesson_at(int task)
+{
+    __builtin_memcpy(&g_restype_text_popup, "TEXT", sizeof g_restype_text_popup);
+    start_drawing_popups();
+    serve_named_texts(START_TEXTS);
+    __builtin_memset(&ask_given, 0, sizeof ask_given);
+    ask_given.modal_tasks = task;
+    ask_given.answering_task = task + 1;
+    asking_round = 0;
+    asking_round_started_at = 0;
+    tasks_handled = 0;
+    g_modal_done = 0;
+    asked_dialog_part = 0;
+    unlocks_asked = 0;
+    heap_block_unlocks_asked = 0;
+    g_popup_dude = NO_FRAME;
+    g_popup_tribe = NO_FRAME;
+    g_popup_nation = NO_FRAME;
+    asking_a_stack_popup = 1;
+    do_task_listener = answer_the_asked_popup;
+    set_the_popup_tables();
+    font.hfont = FIRST_POPUP_FONT_HANDLE;
+    font.height = FIRST_POPUP_FONT_HEIGHT;
+    g_popup_font = &font;
+    g_cur_dialog = 0;
+    __builtin_memset(&g_main_win, 0, sizeof g_main_win);
+    ((Screen *)&g_main_win)->win = (void *)MADE_CONTROLS_OWNER;
+    g_backdrop_win = 0;
+    g_popup_owner = (EventWin *)&g_main_win;
+    __builtin_memset(&g_report_window, 0, sizeof g_report_window);
+    g_report_window.kind = -1;
+    dialog_part_of(&g_report_window)->win = (void *)MAIN_REPORT_WINDOW;
+    memory_by_handle[ASKED_POPUP_HEAP_HANDLE] = asked_popup_block;
+    keep_radio_items_in_memory((int)(given.system_answer % MEMORY_HANDLE_COUNT));
+    init_button_listener = note_button_made;
+}
+
+static void stop_answering_the_lesson(void)
+{
+    init_button_listener = 0;
+    memory_by_handle[given.system_answer % MEMORY_HANDLE_COUNT] = 0;
+    memory_by_handle[ASKED_POPUP_HEAP_HANDLE] = 0;
+    asked_dialog_part = 0;
+    asking_a_stack_popup = 0;
+    do_task_listener = 0;
+    serve_named_texts(0);
+    stop_drawing_popups();
+    copy_to_port_listener = note_copy_to_port;
+}
+
+static void draw_colony_change_selected(void)
+{
+    struct colony_mode_case mode;
+    struct colony_selected_case selected;
+    Screen *colony_window = (Screen *)&g_colony_win_rec;
+
+    put_colony_mode_case(&mode);
+    if (!read_exactly(&selected, sizeof selected))
+        exit(1);
+    g_game.game_flags = selected.game_flags;
+    g_game.tutorial_flags = selected.tutorial_flags;
+    colony_window->win = (void *)drawn.window;
+    colony_window->disabled = (char)selected.disabled;
+    answer_the_lesson_at(selected.lesson_task);
+    run_noting_a_stretch_on_the_colony(mode.first_call_noted, colony_change_selected);
+    stop_answering_the_lesson();
+    write_i16(g_game.tutorial_flags);
+    write_exactly(&colony_window->disabled, 1);
+}
+static void run_colony_change_selected_cases(void) { run_drawn_cases(draw_colony_change_selected); }
 
 /* EuropeWin_DrawInbound and EuropeWin_DrawOutBound
  * The units are set up as for PieceDraw, unit 0 and unit 1, misc words are numbered as
@@ -23498,6 +23608,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "colony_change_mode", run_colony_change_mode_cases },
+    { "colony_change_selected", run_colony_change_selected_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
