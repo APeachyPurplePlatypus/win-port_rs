@@ -19787,15 +19787,11 @@ struct base_case {
     i16 carriers[3];
 } __attribute__((packed));
 
-static int base_computed(void *name, int chosen, void *typed, int kind)
+static void set_up_the_base(void)
 {
     struct preassign_case given;
     struct base_case base;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
     read_the_preassignment(&given);
     if (!read_exactly(&base, sizeof base))
         exit(1);
@@ -19806,7 +19802,10 @@ static int base_computed(void *name, int chosen, void *typed, int kind)
     g_carrier_count = base.carriers[0];
     g_selected_carrier = base.carriers[1];
     g_carrier_highlight = base.carriers[2];
-    compute_colony_base_parameters();
+}
+
+static void write_the_base(void)
+{
     write_the_preassignment();
     write_exactly(g_grid_marks, sizeof g_grid_marks);
     write_exactly(&g_grid_marks_done, 1);
@@ -19814,12 +19813,59 @@ static int base_computed(void *name, int chosen, void *typed, int kind)
     write_i16((i16)g_carrier_count);
     write_i16((i16)g_selected_carrier);
     write_i16((i16)g_carrier_highlight);
+}
+
+static int base_computed(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_base();
+    compute_colony_base_parameters();
+    write_the_base();
     return 0;
 }
 
 static void run_compute_colony_base_parameters_cases(void)
 {
     run_popup_ask_cases(base_computed);
+}
+
+/* compute_colony_parameters
+ * Run as compute_colony_base_parameters' runner runs it, on the same case, with the counts of
+ * the colony's square and of the land units in Europe set to PARAMETERS_COUNT_BEFORE first.
+ * answer: what compute_colony_base_parameters' runner writes, then the counts
+ *         reset_colony_units' runner writes. */
+#define PARAMETERS_COUNT_BEFORE 0x11
+
+static void write_the_stack_counts(void);
+
+extern void compute_colony_parameters(void);
+
+static int parameters_computed(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_base();
+    g_tile_colonists = PARAMETERS_COUNT_BEFORE;
+    g_tile_units = PARAMETERS_COUNT_BEFORE;
+    g_tile_noncarriers = PARAMETERS_COUNT_BEFORE;
+    g_tile_first_unit = PARAMETERS_COUNT_BEFORE;
+    g_tile_sel = PARAMETERS_COUNT_BEFORE;
+    g_land_unit_count = PARAMETERS_COUNT_BEFORE;
+    g_land_unit_index = PARAMETERS_COUNT_BEFORE;
+    compute_colony_parameters();
+    write_the_base();
+    write_the_stack_counts();
+    return 0;
+}
+
+static void run_compute_colony_parameters_cases(void)
+{
+    run_popup_ask_cases(parameters_computed);
 }
 
 /* unit_from_docks
@@ -20089,6 +20135,7 @@ static int cargo_ordered(void *name, int chosen, void *typed, int kind)
 }
 
 static void run_route_order_cases(void) { run_popup_ask_cases(cargo_ordered); }
+
 
 /* land_ho
  * Run as popup_ask's runner runs it, the routine's answer nought.
@@ -22131,6 +22178,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_field_table", run_colony_field_table_cases },
     { "colony_indian_table", run_colony_indian_table_cases },
     { "compute_colony_base_parameters", run_compute_colony_base_parameters_cases },
+    { "compute_colony_parameters", run_compute_colony_parameters_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },
