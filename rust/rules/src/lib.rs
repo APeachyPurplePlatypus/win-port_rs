@@ -121,6 +121,7 @@ pub mod indian_advisor_report;
 pub mod indicators;
 pub mod intervention;
 pub mod job_choice;
+pub mod job_setting;
 pub mod king_room;
 pub mod land_taking;
 pub mod leader;

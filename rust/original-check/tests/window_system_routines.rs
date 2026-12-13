@@ -137,6 +137,7 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::intervention::intervention;
+use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
 use colonization_rules::list_window::ListWindow;
@@ -365,6 +366,7 @@ use colonization_rules::unit::{
 };
 use colonization_rules::unit_chain::{next_unit, top_unit};
 use colonization_rules::unit_creation::create_unit;
+use colonization_rules::unit_facts::JOB_UNIT_KIND_COUNT;
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{
@@ -29217,6 +29219,7 @@ struct AskCase {
     foreign: Option<ForeignCase>,
     exploration: Option<ExploreCase>,
     creation: Option<CreateCase>,
+    job: Option<JobCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -32216,6 +32219,184 @@ thread_local! {
     static CREATE_MADE: Cell<i16> = const { Cell::new(0) };
 }
 
+/// One of a colony's people put to a job, on a created unit's case: the current colony, its
+/// population, power, square, job bytes and stocks of equipment, the colony square's first
+/// unit, each unit kind's
+/// job and moves, the unit kind of each job from the colonist's on, the unit picked on the
+/// colony's square, the unit selected, and the arguments: a person and a job. The colony
+/// stands on the square of one of the exploration's units, and every unit of that stack is
+/// the colony's power's.
+#[derive(Clone)]
+struct JobCase {
+    colony: i16,
+    population: i8,
+    nation: u8,
+    square: (u8, u8),
+    first_unit: i16,
+    jobs: [u8; JOB_PEOPLE],
+    equipment_stocks: [i16; JOB_EQUIPMENT.len()],
+    unit_kind_jobs: [i8; UNIT_TYPE_COUNT],
+    moves: [u8; UNIT_TYPE_COUNT],
+    job_unit_kinds: [i8; JOB_UNIT_KIND_COUNT],
+    picked: i16,
+    selected: i16,
+    arguments: [i16; 2],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const JOB_PEOPLE: usize = 32;
+/// Horses, tools and muskets.
+const JOB_EQUIPMENT: [usize; 3] = [8, 14, 15];
+/// Stocks of equipment: none, about the lots taken, and some negative. Stocks near the ends
+/// of 16 bits are left out: taking or giving back equipment would wrap them in the original
+/// and not in the oracle.
+const JOB_EQUIPMENT_STOCKS: [i16; 12] = [0, 1, 19, 20, 49, 50, 99, 100, 101, 300, -1, -60];
+const JOB_SQUARE_COUNT_BEFORE: i16 = 7;
+const JOB_PHASE_BEFORE: i16 = 5;
+/// Populations: none, a few, the stockade's three, and about the most.
+const JOB_POPULATIONS: [i8; 8] = [0, 1, 2, 3, 5, 12, 31, 32];
+/// Jobs held inside the colony. A pioneer's job is left out: its tools would be read from a
+/// unit outside numbered before the first, before the unit table.
+const JOB_INSIDE_JOBS: [u8; 22] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23,
+];
+/// Jobs asked for: those inside, and each from the colonist's on that has a unit kind.
+/// Jobs past those are left out: the port stops at their unit kind.
+const JOB_ASKED_COUNT: u32 = 19 + JOB_UNIT_KIND_COUNT as u32;
+/// Unit counts from the exploration's units on: every unit a person can be is counted.
+const JOB_LEAST_UNIT_COUNT: i16 = EXPLORE_UNITS as i16;
+
+fn random_job_case(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    created: &mut CreateCase,
+) -> JobCase {
+    let mut filler = Unit(created.filler);
+    filler.set_kind(UnitKind(filler.kind().0 % UNIT_TYPE_COUNT as u8));
+    created.filler = filler.0;
+    created.unit_count = created.unit_count.max(JOB_LEAST_UNIT_COUNT);
+    let units = explored.units.map(Unit);
+    let square_unit = dice.roll(EXPLORE_UNITS as u32) as usize;
+    let square = (units[square_unit].x(), units[square_unit].y());
+    let mut first_unit = square_unit as i16;
+    while units[first_unit as usize].unit_above() >= 0 {
+        first_unit = units[first_unit as usize].unit_above();
+    }
+    let unit_kind_jobs: [i8; UNIT_TYPE_COUNT] = std::array::from_fn(|_| {
+        if dice.roll(3) == 0 {
+            -1
+        } else {
+            dice.roll(28) as i8
+        }
+    });
+    let nation = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8;
+    let mut colonists_outside = 0;
+    let mut unit = first_unit;
+    while unit >= 0 {
+        let record = &mut explored.units[unit as usize];
+        let mut stacked = Unit(*record);
+        stacked.set_owner_nation(nation);
+        *record = stacked.0;
+        if unit_kind_jobs[usize::from(stacked.kind().0)] >= 0 {
+            colonists_outside += 1;
+        }
+        unit = stacked.unit_below();
+    }
+    let mut population = dice.pick(&JOB_POPULATIONS);
+    if population == 0 && colonists_outside == 0 {
+        population = 1;
+    }
+    let is_outside = colonists_outside > 0 && (population == 0 || dice.roll(2) == 0);
+    let person = if is_outside {
+        i16::from(population) + dice.roll(colonists_outside) as i16
+    } else {
+        dice.roll(population as u32) as i16
+    };
+    let some_unit = dice.roll(10) as i16;
+    JobCase {
+        colony: dice.roll(explored.colony_count.max(1) as u32) as i16,
+        population,
+        nation,
+        square,
+        first_unit,
+        jobs: std::array::from_fn(|_| dice.pick(&JOB_INSIDE_JOBS)),
+        equipment_stocks: std::array::from_fn(|_| dice.pick(&JOB_EQUIPMENT_STOCKS)),
+        unit_kind_jobs,
+        moves: std::array::from_fn(|_| dice.roll(8) as u8),
+        job_unit_kinds: std::array::from_fn(|_| dice.roll(UNIT_TYPE_COUNT as u32) as i8),
+        picked: dice.roll(4) as i16,
+        selected: dice.pick(&[-1, 0, first_unit, some_unit]),
+        arguments: [person, dice.roll(JOB_ASKED_COUNT) as i16],
+    }
+}
+
+impl JobCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.colony.to_le_bytes().to_vec();
+        bytes.extend([
+            self.population as u8,
+            self.nation,
+            self.square.0,
+            self.square.1,
+        ]);
+        bytes.extend(self.first_unit.to_le_bytes());
+        bytes.extend(self.jobs);
+        bytes.extend(numbers_bytes(&self.equipment_stocks));
+        bytes.extend(self.unit_kind_jobs.map(|job| job as u8));
+        bytes.extend(self.moves);
+        bytes.extend(self.job_unit_kinds.map(|kind| kind as u8));
+        bytes.extend(numbers_bytes(&[self.picked, self.selected]));
+        bytes.extend(numbers_bytes(&self.arguments));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        let colony = &mut game.colonies[self.colony as usize];
+        colony.set_population(self.population);
+        colony.0[colony::NATION_OFFSET] = self.nation;
+        colony.0[colony::X_OFFSET] = self.square.0;
+        colony.0[colony::Y_OFFSET] = self.square.1;
+        colony.0[JOBS_OFFSET..][..JOB_PEOPLE].copy_from_slice(&self.jobs);
+        for (goods, stock) in JOB_EQUIPMENT.into_iter().zip(self.equipment_stocks) {
+            colony.0[STOCK_OFFSET + 2 * goods..][..2].copy_from_slice(&stock.to_le_bytes());
+        }
+        set_colony(game, self.colony);
+        for (kind, job) in game.unit_type_jobs.iter_mut().zip(self.unit_kind_jobs) {
+            kind.0[0] = job as u8;
+        }
+        for (kind, moves) in game.unit_types.iter_mut().zip(self.moves) {
+            kind.0[unit_type::MOVES_OFFSET] = moves;
+        }
+        game.job_unit_kinds = self.job_unit_kinds;
+        game.colony_square_first_unit = self.first_unit;
+        game.colony_square_colonists = JOB_SQUARE_COUNT_BEFORE;
+        game.colony_square_units = JOB_SQUARE_COUNT_BEFORE;
+        game.colony_square_non_carriers = JOB_SQUARE_COUNT_BEFORE;
+        game.colony_square_picked = self.picked;
+        game.header.set_selected_unit(self.selected);
+        game.brains.phase = JOB_PHASE_BEFORE;
+        game.is_colony_left_empty = false;
+        JOB_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[
+            game.colony_square_first_unit,
+            game.colony_square_colonists,
+            game.colony_square_units,
+            game.colony_square_non_carriers,
+            game.colony_square_picked,
+            game.header.selected_unit(),
+            game.brains.phase,
+            i16::from(game.is_colony_left_empty),
+        ])
+    }
+}
+
+thread_local! {
+    static JOB_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
 fn random_kill_units(
     dice: &mut Dice,
     kinds: &[[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]],
@@ -34139,6 +34320,9 @@ impl AskCase {
         if let Some(creation) = &self.creation {
             bytes.extend(creation.oracle_input());
         }
+        if let Some(job) = &self.job {
+            bytes.extend(job.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -34303,6 +34487,9 @@ impl AskCase {
         if let Some(creation) = &self.creation {
             creation.set_up(&mut game);
         }
+        if let Some(job) = &self.job {
+            job.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -34462,6 +34649,9 @@ impl AskCase {
         }
         if let Some(creation) = &self.creation {
             bytes.extend(creation.written(&game));
+        }
+        if self.job.is_some() {
+            bytes.extend(JobCase::written(&game));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -34682,6 +34872,8 @@ enum Asking {
     Exploring,
     /// A unit is made on an explored map, as the case lays out.
     Creating,
+    /// One of a colony's people is put to a job, as the case lays out.
+    SettingJob,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -34849,6 +35041,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::TradingAbroad
         | Asking::Exploring
         | Asking::Creating
+        | Asking::SettingJob
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -34915,6 +35108,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::TradingAbroad
                 | Asking::Exploring
                 | Asking::Creating
+                | Asking::SettingJob
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -35100,12 +35294,20 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::TradingAbroad => Some(random_foreign_case(dice)),
         _ => None,
     };
-    let exploration = match asking {
-        Asking::Exploring | Asking::Creating => Some(random_explore_case(dice)),
+    let mut exploration = match asking {
+        Asking::Exploring | Asking::Creating | Asking::SettingJob => {
+            Some(random_explore_case(dice))
+        }
         _ => None,
     };
-    let creation = match asking {
-        Asking::Creating => Some(random_create_case(dice)),
+    let mut creation = match asking {
+        Asking::Creating | Asking::SettingJob => Some(random_create_case(dice)),
+        _ => None,
+    };
+    let job = match (asking, &mut exploration, &mut creation) {
+        (Asking::SettingJob, Some(explored), Some(created)) => {
+            Some(random_job_case(dice, explored, created))
+        }
         _ => None,
     };
     let port_order = match asking {
@@ -35265,6 +35467,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         foreign,
         exploration,
         creation,
+        job,
         offboard_kinds,
         purge,
         promotion,
@@ -37863,6 +38066,25 @@ fn create_unit_matches_the_original() {
         Asking::Creating,
         4000,
         0x5c79,
+    );
+}
+
+#[test]
+fn set_job_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "set_job",
+        |game, system, controls, report, _, _, fonts| {
+            let [person, job] = JOB_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let answer = set_job(
+                game, system, &mut clock, controls, report, person, job, fonts,
+            );
+            CREATE_MADE.with(|made| made.set(answer));
+            0
+        },
+        Asking::SettingJob,
+        4000,
+        0x5c7a,
     );
 }
 

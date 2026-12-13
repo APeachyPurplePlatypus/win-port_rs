@@ -18517,46 +18517,173 @@ struct create_case {
     i16 arguments[4];
 } __attribute__((packed));
 
-static int unit_created(void *name, int chosen, void *typed, int kind)
+static unsigned char oracle_bytes_past_the_unit_counts[CREATE_TALLY_BYTES - EXPLORE_POWERS];
+
+static void set_up_the_creation(struct create_case *created)
 {
     struct explore_case explored;
-    struct create_case created;
-    unsigned char oracle_bytes[CREATE_TALLY_BYTES - EXPLORE_POWERS];
     int index;
+
+    set_up_the_exploration(&explored);
+    if (!read_exactly(created, sizeof *created))
+        exit(1);
+    for (index = EXPLORE_UNITS; index < UNIT_TABLE_CAPACITY; index++)
+        __builtin_memcpy(&g_units[index], created->filler, sizeof created->filler);
+    g_game.unit_count = created->unit_count;
+    g_game.turn_counter = created->turn;
+    for (index = 0; index < 24; index++)
+        g_unit_types[index].holds = created->holds[index];
+    __builtin_memcpy(oracle_bytes_past_the_unit_counts, g_nation_unit_count + EXPLORE_POWERS,
+                     sizeof oracle_bytes_past_the_unit_counts);
+    __builtin_memcpy(g_nation_unit_count, created->tallies, CREATE_TALLY_BYTES);
+}
+
+static void write_the_creation(struct create_case *created, i16 made)
+{
     int new_place;
+
+    __builtin_memcpy(created->tallies, g_nation_unit_count, CREATE_TALLY_BYTES);
+    __builtin_memcpy(g_nation_unit_count + EXPLORE_POWERS, oracle_bytes_past_the_unit_counts,
+                     sizeof oracle_bytes_past_the_unit_counts);
+    write_the_exploration();
+    new_place = created->unit_count < EXPLORE_UNITS ? EXPLORE_UNITS : created->unit_count;
+    if (new_place > UNIT_TABLE_CAPACITY - 1)
+        new_place = UNIT_TABLE_CAPACITY - 1;
+    write_exactly(&g_units[new_place], sizeof g_units[0]);
+    write_exactly(&g_game.unit_count, sizeof g_game.unit_count);
+    write_exactly(created->tallies, CREATE_TALLY_BYTES);
+    write_exactly(&made, sizeof made);
+}
+
+static int unit_created(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
     i16 made;
 
     (void)name;
     (void)chosen;
     (void)typed;
     (void)kind;
-    set_up_the_exploration(&explored);
-    if (!read_exactly(&created, sizeof created))
-        exit(1);
-    for (index = EXPLORE_UNITS; index < UNIT_TABLE_CAPACITY; index++)
-        __builtin_memcpy(&g_units[index], created.filler, sizeof created.filler);
-    g_game.unit_count = created.unit_count;
-    g_game.turn_counter = created.turn;
-    for (index = 0; index < 24; index++)
-        g_unit_types[index].holds = created.holds[index];
-    __builtin_memcpy(oracle_bytes, g_nation_unit_count + EXPLORE_POWERS, sizeof oracle_bytes);
-    __builtin_memcpy(g_nation_unit_count, created.tallies, CREATE_TALLY_BYTES);
+    set_up_the_creation(&created);
     made = (i16)create_unit(created.arguments[0], created.arguments[1], created.arguments[2],
                             created.arguments[3]);
-    __builtin_memcpy(created.tallies, g_nation_unit_count, CREATE_TALLY_BYTES);
-    __builtin_memcpy(g_nation_unit_count + EXPLORE_POWERS, oracle_bytes, sizeof oracle_bytes);
-    write_the_exploration();
-    new_place = created.unit_count < EXPLORE_UNITS ? EXPLORE_UNITS : created.unit_count;
-    if (new_place > UNIT_TABLE_CAPACITY - 1)
-        new_place = UNIT_TABLE_CAPACITY - 1;
-    write_exactly(&g_units[new_place], sizeof g_units[0]);
-    write_exactly(&g_game.unit_count, sizeof g_game.unit_count);
-    write_exactly(created.tallies, CREATE_TALLY_BYTES);
-    write_exactly(&made, sizeof made);
+    write_the_creation(&created, made);
     return 0;
 }
 
 static void run_create_unit_cases(void) { run_popup_ask_cases(unit_created); }
+
+/* set_job
+ * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
+ * answer standing for the unit made. The colony named becomes current after its
+ * population, power, square and job bytes are set. The colony square's three counts start
+ * as JOB_SQUARE_COUNT_BEFORE, the brains' phase as JOB_PHASE_BEFORE and the flag of a
+ * colony left empty as nought. Where the routine never sets its answer (B114), a colonist
+ * that could not leave or a unit that could not join, nought is written for it, as the
+ * port takes it.
+ * case:   the created unit's case; the colony (16-bit); its population, power, column and
+ *         row (one byte each); the colony square's first unit (16-bit); the colony's job
+ *         bytes (one byte each); its stocks of horses, tools and muskets (16-bit each); each
+ *         unit kind's job and moves, and the unit kind of each job from the
+ *         colonist's on (one byte each); the unit picked on the colony's square, the unit
+ *         selected, the person and the job (16-bit each).
+ * answer: the created unit's answer; the colony square's first unit, its three counts and
+ *         the unit picked there, the unit selected, the brains' phase and the flag of a
+ *         colony left empty (16-bit each).
+ */
+extern int set_job(int colonist, int job);
+extern int job_transfer_type(int colonist, int job);
+extern int g_abandon_flag;
+
+#define JOB_PEOPLE 32
+#define JOB_EQUIPMENT_COUNT 3
+#define JOB_SQUARE_COUNT_BEFORE 7
+#define JOB_PHASE_BEFORE 5
+#define JOB_LEAVES_THE_COLONY 2
+#define JOB_JOINS_THE_COLONY 3
+#define JOB_MOST_PEOPLE 0x20
+#define JOB_ANSWER_UNSET 0
+
+/* Horses, tools and muskets. */
+static const int job_equipment[JOB_EQUIPMENT_COUNT] = { 8, 14, 15 };
+
+struct job_case {
+    i16 colony;
+    signed char population;
+    unsigned char nation;
+    unsigned char x;
+    unsigned char y;
+    i16 first_unit;
+    unsigned char jobs[JOB_PEOPLE];
+    i16 equipment_stocks[JOB_EQUIPMENT_COUNT];
+    signed char unit_kind_jobs[24];
+    unsigned char moves[24];
+    signed char job_unit_kinds[9];
+    i16 picked;
+    i16 selected;
+    i16 arguments[2];
+} __attribute__((packed));
+
+static int job_set(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct job_case given;
+    Colony *colony;
+    int index;
+    int transfer;
+    int population;
+    int unit_count;
+    i16 answer;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_creation(&created);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    colony = &g_colonies[given.colony];
+    colony->pop = given.population;
+    colony->nation = given.nation;
+    colony->x = given.x;
+    colony->y = given.y;
+    __builtin_memcpy(colony->jobs, given.jobs, JOB_PEOPLE);
+    for (index = 0; index < JOB_EQUIPMENT_COUNT; index++)
+        colony->stock[job_equipment[index]] = given.equipment_stocks[index];
+    set_colony(given.colony);
+    for (index = 0; index < 24; index++) {
+        g_unit_type_class[index] = given.unit_kind_jobs[index];
+        g_unit_types[index].moves = given.moves[index];
+    }
+    __builtin_memcpy(g_job_unit_type, given.job_unit_kinds, sizeof given.job_unit_kinds);
+    g_tile_first_unit = given.first_unit;
+    g_tile_colonists = JOB_SQUARE_COUNT_BEFORE;
+    g_tile_units = JOB_SQUARE_COUNT_BEFORE;
+    g_tile_noncarriers = JOB_SQUARE_COUNT_BEFORE;
+    g_tile_sel = given.picked;
+    g_game.selected_unit = given.selected;
+    g_game_brains.phase = JOB_PHASE_BEFORE;
+    g_abandon_flag = 0;
+    transfer = job_transfer_type(given.arguments[0], given.arguments[1]);
+    population = g_cur_colony_rec->pop;
+    unit_count = g_game.unit_count;
+    answer = (i16)set_job(given.arguments[0], given.arguments[1]);
+    if ((transfer == JOB_LEAVES_THE_COLONY && g_game.unit_count == unit_count)
+        || (transfer == JOB_JOINS_THE_COLONY && population >= JOB_MOST_PEOPLE))
+        answer = JOB_ANSWER_UNSET;
+    write_the_creation(&created, answer);
+    write_i16(g_tile_first_unit);
+    write_i16(g_tile_colonists);
+    write_i16(g_tile_units);
+    write_i16(g_tile_noncarriers);
+    write_i16(g_tile_sel);
+    write_i16(g_game.selected_unit);
+    write_i16(g_game_brains.phase);
+    write_i16(g_abandon_flag);
+    return 0;
+}
+
+static void run_set_job_cases(void) { run_popup_ask_cases(job_set); }
 
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
@@ -20241,6 +20368,7 @@ const struct oracle_runner window_system_runners[] = {
     { "explore_area", run_explore_area_cases },
     { "explore_square", run_explore_square_cases },
     { "create_unit", run_create_unit_cases },
+    { "set_job", run_set_job_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },
