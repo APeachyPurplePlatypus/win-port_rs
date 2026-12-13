@@ -94,7 +94,7 @@ fn change_treaty_both_ways(
 pub(crate) const PEACE_TERM: i16 = 0x40;
 /// A treaty term whose meaning is not established. `is_enemy` looks for treaties that have
 /// it and are not at peace.
-const DEALINGS_TERM: i16 = 0x20;
+pub(crate) const DEALINGS_TERM: i16 = 0x20;
 
 fn has_dealings_without_peace(game: &Game, nation: i16, other_nation: i16) -> bool {
     let treaty = get_treaty(&game.nations, &game.tribes, nation, other_nation);

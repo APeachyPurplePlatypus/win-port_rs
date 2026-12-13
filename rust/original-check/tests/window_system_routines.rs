@@ -113,7 +113,7 @@ use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::field_assignment::{
     preassign_colonist_to_field, preassign_colonists_to_fields,
 };
-use colonization_rules::field_status::colony_field_status;
+use colonization_rules::field_status::{colony_field_status, colony_field_table};
 use colonization_rules::files::DiskFile;
 use colonization_rules::foreign_trade::foreign_cargo;
 use colonization_rules::fortify_orders::orders_fortify;
@@ -152,6 +152,7 @@ use colonization_rules::job_moves::try_to_set_job;
 use colonization_rules::job_objections::job_change_legal;
 use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
+use colonization_rules::land_claims::colony_indian_table;
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
 use colonization_rules::landfall::land_ho;
 use colonization_rules::landing_square::find_beach;
@@ -29325,6 +29326,8 @@ struct AskCase {
     job_try: Option<JobTryCase>,
     tutorial: Option<TutorialCase>,
     field_status: Option<FieldStatusCase>,
+    field_table: Option<FieldTableCase>,
+    claim: Option<ClaimCase>,
     raid: Option<RaidCase>,
     docks: Option<DocksCase>,
     preassign: Option<PreassignCase>,
@@ -36834,6 +36837,12 @@ impl AskCase {
         if let Some(field_status) = &self.field_status {
             bytes.extend(field_status.oracle_input());
         }
+        if let Some(field_table) = &self.field_table {
+            bytes.extend(field_table.oracle_input());
+        }
+        if let Some(claim) = &self.claim {
+            bytes.extend(claim.oracle_input());
+        }
         if let Some(raid) = &self.raid {
             bytes.extend(raid.oracle_input());
         }
@@ -37061,6 +37070,12 @@ impl AskCase {
         if let Some(field_status) = &self.field_status {
             field_status.set_up(&mut game);
         }
+        if let Some(field_table) = &self.field_table {
+            field_table.set_up(&mut game);
+        }
+        if let Some(claim) = &self.claim {
+            claim.set_up(&mut game);
+        }
         if let Some(raid) = &self.raid {
             raid.set_up(&mut game);
         }
@@ -37274,6 +37289,12 @@ impl AskCase {
         }
         if self.field_status.is_some() {
             bytes.extend(FieldStatusCase::written());
+        }
+        if self.field_table.is_some() {
+            bytes.extend(FieldTableCase::written(&game));
+        }
+        if self.claim.is_some() {
+            bytes.extend(ClaimCase::written(&game));
         }
         if self.raid.is_some() {
             bytes.extend(RaidCase::written(&game));
@@ -37603,6 +37624,12 @@ enum Asking {
     CheckingTutorial,
     /// A square of the current colony's map is marked, as the field status's case lays out.
     MarkingField,
+    /// Every square of the current colony's map is marked, as the field status's case and
+    /// the table's lay out.
+    TablingFields,
+    /// Every square of the current colony's map is marked and its claim tabled, as the field
+    /// status's case, the table's and the claims' lay out.
+    ClaimingFields,
     /// A tribe meets a wagon train, as the trade's case and the meeting's lay out.
     MeetingWagons,
 }
@@ -37768,6 +37795,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::TryingJob
         | Asking::CheckingTutorial
         | Asking::MarkingField
+        | Asking::TablingFields
+        | Asking::ClaimingFields
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::OrderingCargo
@@ -37866,6 +37895,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::TryingJob
                 | Asking::CheckingTutorial
                 | Asking::MarkingField
+                | Asking::TablingFields
+                | Asking::ClaimingFields
                 | Asking::PickingMusic
                 | Asking::StartingEurope
                 | Asking::BringingTreasure
@@ -38128,6 +38159,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::TryingJob
         | Asking::CheckingTutorial
         | Asking::MarkingField
+        | Asking::TablingFields
+        | Asking::ClaimingFields
         | Asking::MakingOnTheDocks
         | Asking::Purchasing
         | Asking::DeclaringWar => Some(random_explore_case(dice)),
@@ -38158,8 +38191,27 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         (Asking::CheckingTutorial, Some(explored)) => Some(random_tutorial_case(dice, explored)),
         _ => None,
     };
-    let field_status = match (asking, &mut exploration) {
-        (Asking::MarkingField, Some(explored)) => Some(random_field_status_case(dice, explored)),
+    let mut field_status = match (asking, &mut exploration) {
+        (Asking::MarkingField | Asking::TablingFields | Asking::ClaimingFields, Some(explored)) => {
+            Some(random_field_status_case(dice, explored))
+        }
+        _ => None,
+    };
+    let field_table = match asking {
+        Asking::TablingFields => Some(FieldTableCase {
+            done: dice.pick(&FIELD_TABLE_NOTES),
+            marks: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as i8)),
+        }),
+        Asking::ClaimingFields => Some(FieldTableCase {
+            done: dice.pick(&FIELD_TABLE_NOTES),
+            marks: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&CLAIM_MARKS))),
+        }),
+        _ => None,
+    };
+    let claim = match (asking, &mut exploration, &mut field_status) {
+        (Asking::ClaimingFields, Some(explored), Some(field_status)) => {
+            Some(random_claim_case(dice, explored, field_status))
+        }
         _ => None,
     };
     let stop_naming = match asking {
@@ -38353,6 +38405,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         job_try,
         tutorial,
         field_status,
+        field_table,
+        claim,
         raid,
         docks,
         preassign,
@@ -41391,6 +41445,178 @@ fn colony_field_status_matches_the_original() {
         Asking::MarkingField,
         8000,
         0x5cf8,
+    );
+}
+
+/// Whether the marks are noted as done once the colony is made current, and the marks
+/// before, by column and then row.
+#[derive(Clone)]
+struct FieldTableCase {
+    done: u8,
+    marks: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+}
+
+/// Notes: not done, and done as each of a few numbers.
+const FIELD_TABLE_NOTES: [u8; 5] = [0, 0, 1, 2, 0x80];
+
+impl FieldTableCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.done];
+        bytes.extend(self.marks.as_flattened().iter().map(|&mark| mark as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.current.are_grid_marks_done = self.done != 0;
+        game.grid_marks = self.marks;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game
+            .grid_marks
+            .as_flattened()
+            .iter()
+            .map(|&mark| mark as u8)
+            .collect();
+        bytes.push(u8::from(game.current.are_grid_marks_done));
+        bytes
+    }
+}
+
+/// Every square of the current colony's map marked, or the marks kept where they are noted
+/// as done.
+#[test]
+fn colony_field_table_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "colony_field_table",
+        |game, system, controls, report, _, _, fonts| {
+            colony_field_table(game, system, controls, report, fonts);
+            FIELD_STATUS_MARKS.with(|marked| marked.set(0));
+            0
+        },
+        Asking::TablingFields,
+        3000,
+        0x5d00,
+    );
+}
+
+/// Each tribe's level, the treaty bytes of each European power with every nation, and both
+/// tables of claims before, by column and then row.
+#[derive(Clone)]
+struct ClaimCase {
+    levels: [u8; TRIBE_COUNT],
+    treaties: [[u8; CLAIM_TREATY_BYTES]; CLAIM_POWERS],
+    claims: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+    copies: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CLAIM_POWERS: usize = 4;
+const CLAIM_TREATY_BYTES: usize = 12;
+const CLAIM_TRIBE_BEFORE: i16 = 0;
+/// Levels: each that gives its own reach, and one past them all.
+const CLAIM_LEVELS: [u8; 5] = [0, 1, 2, 3, 0xff];
+/// Marks noted as done: mostly none, so that claims reach the map.
+const CLAIM_MARKS: [i8; 4] = [0, 0, 0x08, 0x10];
+
+/// Squares, by their place in a map plane, whose colony's map of five squares by five lies
+/// within the plane's bytes. Left out: colonies nearer the top or bottom, whose map
+/// `get_indian` reads before or after the plane by place.
+const CLAIM_COLONY_SQUARES: std::ops::RangeInclusive<usize> = 18..=45;
+
+/// A claim case on the field table's: every settlement given to a tribe and every colony to
+/// a European power, as the claims' treaties are read by the colony's power and the reach by
+/// the settlement's tribe, and the current colony moved where its map lies within the map.
+fn random_claim_case(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    field_status: &mut FieldStatusCase,
+) -> ClaimCase {
+    for colony in &mut explored.colonies {
+        colony[colony::NATION_OFFSET] = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8;
+    }
+    let first_square = *CLAIM_COLONY_SQUARES.start();
+    let square = first_square + dice.roll(CLAIM_COLONY_SQUARES.count() as u32) as usize;
+    let asked_colony = field_status.arguments[0];
+    let is_counted = asked_colony < explored.colony_count;
+    let current_colony = if is_counted { asked_colony as usize } else { 0 };
+    let colony = &mut explored.colonies[current_colony];
+    colony[colony::X_OFFSET] = (square % EXPLORE_MAP_SIDE as usize) as u8;
+    colony[colony::Y_OFFSET] = (square / EXPLORE_MAP_SIDE as usize) as u8;
+    if is_counted {
+        explored.planes[1][square] |= EXPLORE_SETTLEMENT_FEATURE;
+    }
+    for settlement in &mut field_status.settlements {
+        settlement[settlement::OWNER_OFFSET] =
+            EUROPEAN_NATION_COUNT + dice.roll(TRIBE_COUNT as u32) as u8;
+    }
+    let random_claims =
+        |dice: &mut Dice| std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as i8));
+    ClaimCase {
+        levels: std::array::from_fn(|_| dice.pick(&CLAIM_LEVELS)),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+        claims: random_claims(dice),
+        copies: random_claims(dice),
+    }
+}
+
+impl ClaimCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.levels.to_vec();
+        bytes.extend(self.treaties.concat());
+        bytes.extend(self.claims.as_flattened().iter().map(|&claim| claim as u8));
+        bytes.extend(self.copies.as_flattened().iter().map(|&claim| claim as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, level) in game.tribes.iter_mut().zip(self.levels) {
+            record.0[tribe::LEVEL_OFFSET] = level;
+        }
+        for (record, treaties) in game.nations.iter_mut().zip(&self.treaties) {
+            record.0[nation::TREATIES_OFFSET..][..CLAIM_TREATY_BYTES].copy_from_slice(treaties);
+        }
+        game.land_claims = self.claims;
+        game.land_claims_copy = self.copies;
+        set_tribe(game, CLAIM_TRIBE_BEFORE);
+        set_village(game, -1);
+        game.nearest_distance = 0;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game
+            .land_claims
+            .as_flattened()
+            .iter()
+            .map(|&claim| claim as u8)
+            .collect();
+        bytes.extend(
+            game.land_claims_copy
+                .as_flattened()
+                .iter()
+                .map(|&claim| claim as u8),
+        );
+        bytes.extend(game.current.settlement_requested.to_le_bytes());
+        bytes.extend(game.current.tribe_requested.to_le_bytes());
+        bytes.extend(game.nearest_distance.to_le_bytes());
+        bytes
+    }
+}
+
+/// Which tribe still claims each square of the current colony's map, on a small explored map,
+/// with the marks noted first.
+#[test]
+fn colony_indian_table_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "colony_indian_table",
+        |game, system, controls, report, _, _, fonts| {
+            colony_indian_table(game, system, controls, report, fonts);
+            FIELD_STATUS_MARKS.with(|marked| marked.set(0));
+            0
+        },
+        Asking::ClaimingFields,
+        4000,
+        0x5d01,
     );
 }
 

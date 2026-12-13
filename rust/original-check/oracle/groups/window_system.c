@@ -19650,6 +19650,125 @@ static int field_status_marked(void *name, int chosen, void *typed, int kind)
 
 static void run_colony_field_status_cases(void) { run_popup_ask_cases(field_status_marked); }
 
+/* colony_field_table
+ * Run as colony_field_status's runner runs it, the column and the row unused. The field
+ * status's case goes on with the table's own:
+ * case:   whether the marks are noted as done after the colony is made current (one byte)
+ *         and the marks before, by column and then row (one byte each).
+ * answer: before popup_ask's answer, the exploration's answer and nought (16-bit), the
+ *         marks by column and then row and whether they are noted as done (one byte each).
+ */
+extern void colony_field_table(void);
+
+struct field_table_case {
+    unsigned char done;
+    signed char marks[5][5];
+} __attribute__((packed));
+
+static void set_up_the_field_table(void)
+{
+    struct explore_case explored;
+    struct field_status_case given;
+    struct field_table_case table;
+    int index;
+
+    set_up_the_exploration(&explored);
+    if (!read_exactly(&given, sizeof given) || !read_exactly(&table, sizeof table))
+        exit(1);
+    g_game.settlement_count = given.settlement_count;
+    __builtin_memcpy(g_settlements, given.settlements, sizeof given.settlements);
+    for (index = 0; index < FIELD_STATUS_UNIT_KINDS; index++)
+        g_unit_types[index].attack = given.attacks[index];
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+    __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+    set_colony(given.arguments[0]);
+    g_grid_marks_done = (char)table.done;
+    __builtin_memcpy(g_grid_marks, table.marks, sizeof g_grid_marks);
+}
+
+static void write_the_field_table(void)
+{
+    write_the_exploration();
+    write_i16(0);
+    write_exactly(g_grid_marks, sizeof g_grid_marks);
+    write_exactly(&g_grid_marks_done, 1);
+}
+
+static int field_table_marked(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_field_table();
+    colony_field_table();
+    write_the_field_table();
+    return 0;
+}
+
+static void run_colony_field_table_cases(void) { run_popup_ask_cases(field_table_marked); }
+
+/* colony_indian_table
+ * Run on the field table's case, read first, as colony_field_table's runner reads it.
+ * case:   each tribe's level (one byte), the treaty bytes of each European power with every
+ *         nation (twelve bytes each), and both tables of claims before, by column and then
+ *         row (one byte each).
+ * answer: the field table's answer, then both tables of claims, by column and then row (one
+ *         byte each), and the settlement, the tribe and the distance last made current or
+ *         noted (16-bit each).
+ */
+extern void colony_indian_table(void);
+
+#define CLAIM_TRIBES 8
+#define CLAIM_POWERS 4
+#define CLAIM_TREATY_BYTES 12
+/* The treaty bytes start at the nation record's `rel` and run on into the padding after it. */
+#define CLAIM_TREATIES_AT 0x34
+#define CLAIM_TRIBE_BEFORE 0
+
+struct claim_case {
+    unsigned char levels[CLAIM_TRIBES];
+    unsigned char treaties[CLAIM_POWERS][CLAIM_TREATY_BYTES];
+    signed char claims[5][5];
+    signed char copies[5][5];
+} __attribute__((packed));
+
+static int claims_tabled(void *name, int chosen, void *typed, int kind)
+{
+    struct claim_case given;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_field_table();
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    for (index = 0; index < CLAIM_TRIBES; index++)
+        g_tribes[index].level = given.levels[index];
+    for (index = 0; index < CLAIM_POWERS; index++)
+        __builtin_memcpy((unsigned char *)&g_nations[index] + CLAIM_TREATIES_AT, given.treaties[index],
+                         CLAIM_TREATY_BYTES);
+    __builtin_memcpy(g_tile_tribe, given.claims, sizeof g_tile_tribe);
+    __builtin_memcpy(g_cell_claim, given.copies, sizeof g_cell_claim);
+    set_tribe(CLAIM_TRIBE_BEFORE);
+    set_village(-1);
+    g_nearest_dist = 0;
+    colony_indian_table();
+    write_the_field_table();
+    write_exactly(g_tile_tribe, sizeof g_tile_tribe);
+    write_exactly(g_cell_claim, sizeof g_cell_claim);
+    write_i16((i16)g_cur_settlement);
+    write_i16((i16)g_cur_tribe);
+    write_i16((i16)g_nearest_dist);
+    return 0;
+}
+
+static void run_colony_indian_table_cases(void) { run_popup_ask_cases(claims_tabled); }
+
 /* unit_from_docks
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
  * answer standing for the unit made; the kind, power and square it asks for are its own.
@@ -21956,6 +22075,8 @@ const struct oracle_runner window_system_runners[] = {
     { "try_to_set_job", run_try_to_set_job_cases },
     { "check_tut", run_check_tut_cases },
     { "colony_field_status", run_colony_field_status_cases },
+    { "colony_field_table", run_colony_field_table_cases },
+    { "colony_indian_table", run_colony_indian_table_cases },
     { "resolve_raid", run_resolve_raid_cases },
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },

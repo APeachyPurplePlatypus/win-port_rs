@@ -762,6 +762,8 @@ pub struct Game {
     /// The nation of the tribe that still claims each square of the colony screen's map, by
     /// column and then row, or -1 for none.
     pub land_claims: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+    /// A second copy of `land_claims` that `colony_indian_table` writes and nothing reads.
+    pub land_claims_copy: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
     /// Marks on the squares of the colony screen's map, by column and then row; a colonist
     /// working a square marked other than nought is taken off it.
     pub grid_marks: [[i8; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
@@ -1078,6 +1080,7 @@ impl Game {
             job_popup_active: 0,
             pending_land_use: PendingLandUse::NONE,
             land_claims: [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
+            land_claims_copy: [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
             grid_marks: [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
             is_placing_on_trial: false,
             is_colony_managed_by_computer: false,
