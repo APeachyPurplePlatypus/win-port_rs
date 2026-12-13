@@ -211,6 +211,10 @@ impl GameHeader {
         read_i16(&self.0, HINT_FLAGS_OFFSET)
     }
 
+    pub fn set_hint_flags(&mut self, hint_flags: i16) {
+        write_i16(&mut self.0, HINT_FLAGS_OFFSET, hint_flags);
+    }
+
     /// The nation whose turn it is.
     pub fn turn_nation(&self) -> i16 {
         read_i16(&self.0, TURN_NATION_OFFSET)
@@ -740,6 +744,12 @@ pub struct Game {
     pub selected_colonist: i16,
     /// The colonist the colony screen's row of people has picked while its panel shows them.
     pub row_colonist: i16,
+    /// The place among the current colony's people of the one last brought in from its
+    /// square on the colony screen, or -1 once one is sent out. The original keeps it and
+    /// never reads it.
+    pub person_brought_in: i16,
+    /// Whether the colony screen is running.
+    pub is_colony_window_running: bool,
     /// Non-zero while a scout visits the colony rather than its owner.
     pub scout_visit: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
@@ -1038,6 +1048,8 @@ impl Game {
             scenery_seed: 0,
             selected_colonist: 0,
             row_colonist: 0,
+            person_brought_in: 0,
+            is_colony_window_running: false,
             scout_visit: 0,
             colony_square_colonists: 0,
             colony_square_units: 0,
