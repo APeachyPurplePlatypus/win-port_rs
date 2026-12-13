@@ -35,7 +35,7 @@ use crate::stack_placing::{put_down_unit, Square};
 use crate::text::terminated_text;
 use crate::text_dialogs::popm;
 use crate::unit::{Orders, Specialty, Unit, UnitKind, CONDITION_FLAGS_OFFSET};
-use crate::unit_chain::pick_up_unit;
+use crate::unit_chain::{next_unit, pick_up_unit, top_unit};
 use crate::unit_facts::is_ship;
 use crate::unit_removal::delete_unit;
 use crate::unit_type::{
@@ -104,6 +104,48 @@ struct Fight {
     show: bool,
     x: i16,
     y: i16,
+}
+
+/// The original's `special_kill_stack`: [`special_kill`] for every unit of `unit`'s stack,
+/// from the top down. A unit lost moves the records after it down one, so the next unit and
+/// the winner are counted down past it.
+#[allow(clippy::too_many_arguments)]
+pub fn special_kill_stack(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    unit: i16,
+    winner: i16,
+    show: bool,
+    x: i16,
+    y: i16,
+    fonts: PopupFonts,
+) {
+    let mut winner = winner;
+    let mut next = top_unit(&game.units, unit);
+    while next >= 0 {
+        let loser = next;
+        next = next_unit(&game.units, loser);
+        let outcome = special_kill(
+            game, host, controls, report, loser, winner, show, x, y, fonts,
+        );
+        if outcome == SPARED {
+            continue;
+        }
+        if next > loser {
+            next -= 1;
+        }
+        if winner > loser {
+            winner -= 1;
+        }
+    }
 }
 
 /// The original's `special_kill`: what happens to `loser`, beaten by `winner` (below nought

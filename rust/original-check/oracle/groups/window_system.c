@@ -18282,6 +18282,29 @@ static int unit_killed(void *name, int chosen, void *typed, int kind)
 
 static void run_special_kill_cases(void) { run_popup_ask_cases(unit_killed); }
 
+/* special_kill_stack
+ * Run as special_kill's runner runs it, the loser given being any unit of the stack beaten.
+ * The routine gives nothing: the answer's first number is nought. */
+extern void special_kill_stack(int u, int winner, int show, int x, int y);
+
+static int stack_killed(void *name, int chosen, void *typed, int kind)
+{
+    struct kill_case fight;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&fight, sizeof fight))
+        exit(1);
+    set_up_the_fight(&fight);
+    special_kill_stack(fight.loser, fight.winner, fight.show, fight.x, fight.y);
+    write_the_fight(0);
+    return 0;
+}
+
+static void run_special_kill_stack_cases(void) { run_popup_ask_cases(stack_killed); }
+
 /* foreign_cargo
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
  * The trading unit is unit FOREIGN_UNIT and the colony, made current, colony FOREIGN_COLONY,
@@ -20037,6 +20060,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_overboard", run_orders_overboard_cases },
     { "capture_cargo", run_capture_cargo_cases },
     { "special_kill", run_special_kill_cases },
+    { "special_kill_stack", run_special_kill_stack_cases },
     { "foreign_cargo", run_foreign_cargo_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },

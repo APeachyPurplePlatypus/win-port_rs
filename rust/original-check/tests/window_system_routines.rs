@@ -11,7 +11,7 @@ use colonization_rules::advisor_reports::{
     report_win_trade_route1,
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
-use colonization_rules::battle_losses::special_kill;
+use colonization_rules::battle_losses::{special_kill, special_kill_stack};
 use colonization_rules::bordered_window::{
     popup_box_draw, BORDERED_WIN_DISMISS_1020_665A, BORDERED_WIN_DISMISS_1020_667C,
 };
@@ -32063,6 +32063,39 @@ fn random_kill_case(dice: &mut Dice) -> KillCase {
     }
 }
 
+/// A fight over the loser's whole stack, the winner standing elsewhere, as in play. Left out
+/// as for [`random_kill_case`]: with no winner, every ship of the loser's stack is made
+/// artillery.
+fn random_kill_stack_case(dice: &mut Dice) -> KillCase {
+    let square_of = |unit: &[u8; UNIT_BYTES]| {
+        (
+            unit[colonization_rules::unit::X_OFFSET],
+            unit[colonization_rules::unit::Y_OFFSET],
+        )
+    };
+    let (mut case, loser_square) = loop {
+        let case = random_kill_case(dice);
+        let [loser, winner, ..] = case.fight;
+        let loser_square = square_of(&case.units[loser as usize]);
+        let is_winner_elsewhere = usize::try_from(winner).map_or(true, |winner| {
+            square_of(&case.units[winner]) != loser_square
+        });
+        if is_winner_elsewhere {
+            break (case, loser_square);
+        }
+    };
+    if case.fight[1] >= 0 {
+        return case;
+    }
+    for unit in &mut case.units {
+        let is_ship = colonization_rules::unit_facts::is_ship(UnitKind(unit[2]));
+        if is_ship && square_of(unit) == loser_square {
+            unit[2] = UnitKind::ARTILLERY.0;
+        }
+    }
+    case
+}
+
 impl KillCase {
     fn oracle_input(&self) -> Vec<u8> {
         let mut bytes = self.terrain.to_vec();
@@ -34316,6 +34349,8 @@ enum Asking {
     Capturing,
     /// A fight's loser meets its fate, as the case lays out.
     Killing,
+    /// Every unit of a fight's loser's stack meets its fate, as the case lays out.
+    KillingStack,
     /// A unit trades its cargo at another power's colony, as the case lays out.
     TradingAbroad,
     /// A power's units off the map are taken away, as the village's case and the units'
@@ -34481,6 +34516,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::OrderingToPort
         | Asking::Overboarding
         | Asking::Killing
+        | Asking::KillingStack
         | Asking::TradingAbroad
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
@@ -34544,6 +34580,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Overboarding
                 | Asking::Capturing
                 | Asking::Killing
+                | Asking::KillingStack
                 | Asking::TradingAbroad
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -34723,6 +34760,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let kill = match asking {
         Asking::Killing => Some(random_kill_case(dice)),
+        Asking::KillingStack => Some(random_kill_stack_case(dice)),
         _ => None,
     };
     let foreign = match asking {
@@ -34820,7 +34858,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Capturing => &CAPTURE_ANSWERS,
-        Asking::Killing => &KILL_ANSWERS,
+        Asking::Killing | Asking::KillingStack => &KILL_ANSWERS,
         Asking::TradingAbroad => &FOREIGN_ANSWERS,
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
@@ -37292,6 +37330,33 @@ fn the_tax_on_a_hold_sold_abroad_wraps_at_16_bits() {
     assert_eq!(
         game.message_arguments.numbers[FOREIGN_PRICE_NUMBER],
         WRAPPED_PRICE
+    );
+}
+
+#[test]
+fn special_kill_stack_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "special_kill_stack",
+        |game, system, controls, report, _, _, fonts| {
+            let [loser, winner, show, x, y] = KILL_FIGHT.with(|fight| fight.get());
+            special_kill_stack(
+                game,
+                system,
+                controls,
+                report,
+                loser,
+                winner,
+                show != 0,
+                x,
+                y,
+                fonts,
+            );
+            KILL_GIVEN.with(|kill| kill.set(0));
+            0
+        },
+        Asking::KillingStack,
+        4000,
+        0x5c73,
     );
 }
 
