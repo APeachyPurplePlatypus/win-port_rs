@@ -50,7 +50,9 @@ use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_options::game_colony_options;
 use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
-use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
+use colonization_rules::colony_rows::{
+    colony_win_draw_fort, colony_win_draw_individual, SLOT_KINDS,
+};
 use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
 use colonization_rules::colony_strength::get_strength;
@@ -12112,11 +12114,9 @@ fn byte_pair(low: i16, high: i16) -> i16 {
 fn put_colonists_case_into(game: &mut Game, case: &DrawnCase) {
     use colonization_rules::colony::{BELLS_OFFSET, NATION_OFFSET};
     use colonization_rules::nation::NationControl;
-    use colonization_rules::unit::{UnitKind, SPECIALTY_OFFSET};
     const HEADER_COLONY_COUNT_OFFSET: usize = 30;
     const HEADER_DIFFICULTY_OFFSET: usize = 38;
     const BELLS_FOR_ALL: i32 = 100;
-    const SQUARE_UNIT_KIND: u8 = 1;
     const FOOD: usize = 0;
     const CROSSES: usize = 17;
     const BELLS_MADE: usize = 18;
@@ -12128,30 +12128,11 @@ fn put_colonists_case_into(game: &mut Game, case: &DrawnCase) {
         .copy_from_slice(&colony_count.to_le_bytes());
     game.header.0[HEADER_DIFFICULTY_OFFSET] = high_byte(more[0]) as u8;
 
-    let inside = low_byte(more[1]);
-    let on_square = high_byte(more[1]);
-    let speciality_of = |person: i16| (more[2] & 0xff) + person * high_byte(more[2]);
+    put_people_case_into(game, colony, &more);
     let record = &mut game.colonies[colony];
-    record.set_population(inside as i8);
-    for person in 0..inside {
-        let job = if person % 3 == 2 { more[3] as u8 } else { 0 };
-        record.0[JOBS_OFFSET + person as usize] = job;
-        record.0[SPECIALTIES_OFFSET + person as usize] =
-            (speciality_of(person) % SPECIALITY_KINDS) as u8;
-    }
     record.0[NATION_OFFSET] = high_byte(more[3]) as u8;
     record.0[BELLS_OFFSET..BELLS_OFFSET + 4].copy_from_slice(&i32::from(more[5]).to_le_bytes());
     record.set_bells_for_full_support(BELLS_FOR_ALL);
-
-    game.colony_square_colonists = on_square;
-    game.colony_square_first_unit = if on_square > 0 { 0 } else { -1 };
-    game.unit_type_jobs[usize::from(SQUARE_UNIT_KIND)].0[0] = 0;
-    for unit in 0..on_square {
-        let record = &mut game.units.records[unit as usize];
-        record.set_kind(UnitKind(SQUARE_UNIT_KIND));
-        record.0[SPECIALTY_OFFSET] = (speciality_of(inside + unit) % SPECIALITY_KINDS) as u8;
-        record.set_unit_below(if unit + 1 < on_square { unit + 1 } else { -1 });
-    }
     for nation_text in game.nation_texts.iter_mut() {
         nation_text.set_control(NationControl(low_byte(more[4]) as i8));
     }
@@ -12170,6 +12151,35 @@ fn put_colonists_case_into(game: &mut Game, case: &DrawnCase) {
     game.panel_mode = low_byte(case.numbers[4]);
     game.panel_toggle = high_byte(case.numbers[4]);
     game.portrait_gap = 0;
+}
+
+/// The people of a colony, inside and on its square, as `put_people_into` puts them in
+/// `oracle/groups/window_system.c`: the colonists on the square stand in a chain from unit 0
+/// down, counted as the square's colonists.
+fn put_people_case_into(game: &mut Game, colony: usize, more: &[i16; 10]) {
+    use colonization_rules::unit::{UnitKind, SPECIALTY_OFFSET};
+    const SQUARE_UNIT_KIND: u8 = 1;
+
+    let inside = low_byte(more[1]);
+    let on_square = high_byte(more[1]);
+    let speciality_of = |person: i16| (more[2] & 0xff) + person * high_byte(more[2]);
+    let record = &mut game.colonies[colony];
+    record.set_population(inside as i8);
+    for person in 0..inside {
+        let job = if person % 3 == 2 { more[3] as u8 } else { 0 };
+        record.0[JOBS_OFFSET + person as usize] = job;
+        record.0[SPECIALTIES_OFFSET + person as usize] =
+            (speciality_of(person) % SPECIALITY_KINDS) as u8;
+    }
+    game.colony_square_colonists = on_square;
+    game.colony_square_first_unit = if on_square > 0 { 0 } else { -1 };
+    game.unit_type_jobs[usize::from(SQUARE_UNIT_KIND)].0[0] = 0;
+    for unit in 0..on_square {
+        let record = &mut game.units.records[unit as usize];
+        record.set_kind(UnitKind(SQUARE_UNIT_KIND));
+        record.0[SPECIALTY_OFFSET] = (speciality_of(inside + unit) % SPECIALITY_KINDS) as u8;
+        record.set_unit_below(if unit + 1 < on_square { unit + 1 } else { -1 });
+    }
 }
 
 /// Random colonies of none, one and many people inside, some with colonists on their
@@ -12273,6 +12283,106 @@ fn colony_win_draw_colonists_matches_the_original() {
         );
         [
             byte_pair(i16::from(game.portrait_gap), game.draw_labels),
+            game.current.colony_record as i16,
+        ]
+    });
+}
+
+/// Matches `SQUARE_SHIP_KIND` in `oracle/groups/window_system.c`: a kind of unit that is no
+/// colonist.
+const SQUARE_SHIP_KIND: usize = 13;
+const NOT_A_COLONIST: u8 = 0xff;
+
+/// Random colonies of none, one and many people inside, with none, one and many units on
+/// their square, some of them ships, of each speciality; rows laid out for fewer, as many
+/// and more colonists than stand there, from several places; the square counted to hold
+/// none, some, all and more of them; each colonist on the square chosen, one inside, and
+/// none; units counted up to none, the first and all of those on the square.
+///
+/// Left out: squares on the map, where `top_unit_in_square` also asks the map, which its
+/// own check covers; units past those on the square; soldiers and dragoons, whose pictures
+/// depend on the units of the square.
+#[test]
+fn colony_win_draw_fort_matches_the_original() {
+    const CASES_EACH: usize = 400;
+
+    let mut dice = Dice(0xc0f7);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for _ in 0..CASES_EACH {
+            let colony = dice.pick(&[0, 1, 3]);
+            let inside = dice.pick(&[0, 1, 3, 8]);
+            let on_square = dice.pick(&[0, 1, 3, 6]);
+            let more = [
+                colony + dice.pick(&[1, 2]),
+                byte_pair(inside, on_square),
+                byte_pair(dice.roll(29) as i16, dice.pick(&[0, 1, 5, 7])),
+                dice.pick(&[0, 5, 20, 25]),
+                dice.roll(1 << on_square) as i16,
+                byte_pair(dice.roll(6) as i16, dice.roll(6) as i16),
+                dice.pick(&[0, on_square.min(1), on_square]),
+                0,
+                0,
+                0,
+            ];
+            let numbers = [
+                colony,
+                dice.pick(&[0, 7, -20]),
+                dice.pick(&[0, -3, 40]),
+                dice.pick(&[0, 1, 3, 6, 12]),
+                dice.pick(&[-1, 0, inside, inside + 1, inside + 3]),
+                dice.pick(&[0, 1, 2, on_square, 9]),
+            ];
+            cases.push(DrawnCase {
+                numbers,
+                more,
+                ..window
+            });
+        }
+    }
+    assert_drawn_as_the_original("ColonyWin_DrawFort", &cases, |case, game, system| {
+        let [colony, x, y, count, chosen, square_colonists] = case.numbers;
+        let [colony_count, _, _, _, ships, square, unit_count, ..] = case.more;
+        game.header.set_colony_count(colony_count);
+        put_people_case_into(game, colony as usize, &case.more);
+        let [column, row] = square.to_le_bytes();
+        let colony_record = &mut game.colonies[colony as usize];
+        colony_record.0[colonization_rules::colony::X_OFFSET] = column;
+        colony_record.0[colonization_rules::colony::Y_OFFSET] = row;
+        game.unit_type_jobs[SQUARE_SHIP_KIND].0[0] = NOT_A_COLONIST;
+        for unit in 0..high_byte(case.more[1]) {
+            let record = &mut game.units.records[unit as usize];
+            record.set_unit_above(unit - 1);
+            record.set_position(column, row);
+            if ships >> unit & 1 != 0 {
+                record.set_kind(UnitKind(SQUARE_SHIP_KIND as u8));
+            }
+        }
+        game.header.set_unit_count(unit_count);
+        game.map_size = MapSize {
+            width: 0,
+            height: 0,
+        };
+        game.slot_spans = PROGRAM_SLOT_SPANS;
+        game.colony_square_colonists = square_colonists;
+        game.selected_colonist = chosen;
+        game.text_color = SELECTION_TEXT_COLOUR;
+        let window = ColonyWindow { colony, panel: 0 };
+        colony_win_draw_fort(
+            game,
+            system,
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            &case.port(),
+            &case.frame().rect,
+            &window,
+            x,
+            y,
+            count,
+            START_FONTS[0],
+        );
+        [
+            game.current.colony_requested,
             game.current.colony_record as i16,
         ]
     });

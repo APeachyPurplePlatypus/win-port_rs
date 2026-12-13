@@ -79,6 +79,7 @@ Opening_OpeningKeys
 Opening_OpeningMouse
 ColonyWin_DrawProduction
 ColonyWin_DrawColonists
+ColonyWin_DrawFort
 ColChild_DrawTitleBar
 ColChild_DrawNonClient
 FortDraw
