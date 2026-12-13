@@ -17974,6 +17974,87 @@ static int overboard_thrown(void *name, int chosen, void *typed, int kind)
 
 static void run_orders_overboard_cases(void) { run_popup_ask_cases(overboard_thrown); }
 
+/* capture_cargo
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * case:   every byte of CAPTURE_LOSER; the number of units on the winner's square, from
+ *         CAPTURE_TOP down, and which of them is the winner (16-bit each); the kind and cargo
+ *         count of each (one byte each); the winner's owner byte; the holds, then the size,
+ *         of each of CAPTURE_KINDS kinds (one byte each); each power's control byte; each
+ *         power's worth of each kind of goods (16 bytes each); the search pool's text naming
+ *         nothing (16-bit). The square's units are otherwise nought and owned by power 0.
+ *         Goods are named as for choose_cargo.
+ * answer: before popup_ask's answer, the slot given and whether the capture is to be
+ *         announced (16-bit each), then every byte of CAPTURE_STACK units from CAPTURE_TOP. */
+extern int capture_cargo(int loser, int winner);
+extern int g_cargo_captured;
+
+#define CAPTURE_TOP 0
+#define CAPTURE_STACK 4
+#define CAPTURE_LOSER 5
+#define CAPTURE_KINDS 24
+#define CAPTURE_POWERS 4
+#define CAPTURE_SQUARE 3
+#define CAPTURE_NOT_NOTED 0x7a7a
+
+struct capture_case {
+    unsigned char loser[sizeof(Unit)];
+    i16 stack_size;
+    i16 winner;
+    unsigned char kinds[CAPTURE_STACK];
+    unsigned char loads[CAPTURE_STACK];
+    unsigned char winner_owner;
+    unsigned char holds[CAPTURE_KINDS];
+    unsigned char sizes[CAPTURE_KINDS];
+    signed char controls[CAPTURE_POWERS];
+    unsigned char goods_values[CAPTURE_POWERS][CARGO_GOODS];
+    i16 nothing_word;
+} __attribute__((packed));
+
+static int cargo_captured(void *name, int chosen, void *typed, int kind)
+{
+    struct capture_case capture;
+    int index;
+    int slot;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&capture, sizeof capture))
+        exit(1);
+    serve_the_search_pool();
+    for (index = 0; index < CARGO_GOODS; index++)
+        g_goods_name_word[index] = (i16)(index % CARGO_NAME_TEXTS);
+    g_misc_words[MISC_NOTHING] = capture.nothing_word;
+    for (index = 0; index < CAPTURE_KINDS; index++) {
+        g_unit_types[index].holds = capture.holds[index];
+        g_unit_types[index].size = capture.sizes[index];
+    }
+    for (index = 0; index < CAPTURE_POWERS; index++)
+        g_nation_text[index].control = capture.controls[index];
+    __builtin_memcpy(g_goods_value, capture.goods_values, sizeof capture.goods_values);
+    for (index = 0; index < CAPTURE_STACK; index++) {
+        __builtin_memset(&g_units[CAPTURE_TOP + index], 0, sizeof g_units[0]);
+        g_units[CAPTURE_TOP + index].x = CAPTURE_SQUARE;
+        g_units[CAPTURE_TOP + index].y = CAPTURE_SQUARE;
+        g_units[CAPTURE_TOP + index].type = capture.kinds[index];
+        g_units[CAPTURE_TOP + index].cargo_count = capture.loads[index];
+        g_units[CAPTURE_TOP + index].link = index == 0 ? -1 : CAPTURE_TOP + index - 1;
+        g_units[CAPTURE_TOP + index].link2 =
+            index + 1 < capture.stack_size ? CAPTURE_TOP + index + 1 : -1;
+    }
+    g_units[CAPTURE_TOP + capture.winner].flags = capture.winner_owner;
+    __builtin_memcpy(&g_units[CAPTURE_LOSER], capture.loser, sizeof(Unit));
+    g_cargo_captured = CAPTURE_NOT_NOTED;
+    slot = capture_cargo(CAPTURE_LOSER, CAPTURE_TOP + capture.winner);
+    write_i16((i16)slot);
+    write_i16((i16)g_cargo_captured);
+    write_exactly(&g_units[CAPTURE_TOP], CAPTURE_STACK * sizeof g_units[0]);
+    return 0;
+}
+
+static void run_capture_cargo_cases(void) { run_popup_ask_cases(cargo_captured); }
+
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
  * the unit given as the case's letters and the power, one of the four or none, as its flags.
@@ -19648,6 +19729,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ask_port", run_ask_port_cases },
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },
+    { "capture_cargo", run_capture_cargo_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },

@@ -29,7 +29,7 @@ const ANSWER_ABOVE_ID: i16 = 1;
 const LINE_BYTES: usize = 0x50;
 
 /// A cargo slot's line: how much it holds, then the goods' name.
-fn cargo_line(game: &Game, unit: i16, slot: i16) -> [u8; LINE_BYTES] {
+pub(crate) fn cargo_line(game: &Game, unit: i16, slot: i16) -> [u8; LINE_BYTES] {
     let goods = get_cargo(&game.units, unit, slot);
     let amount = get_cargo_amount(&game.units, unit, slot);
     let mut line = [TERMINATOR; LINE_BYTES];

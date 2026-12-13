@@ -699,6 +699,8 @@ pub struct Game {
     pub colony_square_first_unit: i16,
     /// How much the cargo slot last found by `find_cargo` holds.
     pub found_cargo_amount: i16,
+    /// Not nought while the cargo `capture_cargo` gave is to be announced as captured.
+    pub cargo_captured: i16,
     pub pending_land_use: PendingLandUse,
     /// The nation of the tribe that still claims each square of the colony screen's map, by
     /// column and then row, or -1 for none.
@@ -1000,6 +1002,7 @@ impl Game {
             resource_names: [0; RESOURCE_NAME_COUNT],
             colony_square_first_unit: 0,
             found_cargo_amount: 0,
+            cargo_captured: 0,
             job_popup_active: 0,
             pending_land_use: PendingLandUse::NONE,
             land_claims: [[0; COLONY_MAP_SIDE]; COLONY_MAP_SIDE],
