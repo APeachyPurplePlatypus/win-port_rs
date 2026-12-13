@@ -303,6 +303,7 @@ use colonization_rules::stack_counts::{
     reset_europe_units,
 };
 use colonization_rules::stack_defence::best_defender;
+use colonization_rules::stack_icons::stack_icon;
 use colonization_rules::stack_order::{
     master_unit_in_stack, move_to_top, relocate_stacked_units, sort_stack_by_class,
 };
@@ -32801,6 +32802,8 @@ enum Asking {
     /// A search of a stack for a unit whose number is given as the letters a box takes,
     /// which may run a popup once.
     InStack,
+    /// The icon of a stack, the unit and the two ways of drawing it given as the letters.
+    IconOfStack,
     /// A unit given as the letters a box takes put down on the current colony's square for
     /// flags of 0, the current power's in Europe otherwise, which may run a popup once.
     PuttingDown,
@@ -33035,6 +33038,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::InStack | Asking::RefreshingColony | Asking::CountingStrength => {
             dice.pick(&STACK_NUMBERS)
         }
+        Asking::IconOfStack => random_icon_request(dice),
         Asking::PuttingDown => dice.pick(&PUT_DOWN_UNITS),
         Asking::MakingUnit => dice.pick(&PICTURES_OR_KINDS_MADE),
         Asking::MovingStack => dice.pick(&UNITS_MOVED),
@@ -33150,6 +33154,15 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::InStack | Asking::RefreshingColony | Asking::CountingStrength => {
             let is_on_the_colony_square = dice.roll(2) == 0;
             let (square, stack, _) = random_stack_search(dice, is_on_the_colony_square);
+            (Some(square), Some(stack), None)
+        }
+        Asking::IconOfStack => {
+            let is_on_the_colony_square = dice.roll(2) == 0;
+            let (mut square, mut stack, _) = random_stack_search(dice, is_on_the_colony_square);
+            for unit in &mut stack.units {
+                unit.kind = dice.pick(&ICON_STACK_KINDS);
+            }
+            turn_the_records_round(&mut square);
             (Some(square), Some(stack), None)
         }
         Asking::PuttingDown
@@ -35673,5 +35686,77 @@ fn purge_square_matches_the_original() {
         Asking::PurgingSquare,
         4000,
         0x5c67,
+    );
+}
+
+/// Matches `oracle/groups/window_system.c`: each kind's icon is its number above this, the
+/// answer holds the icon above this place and whether there are more units below it, which
+/// starts as `ICON_MORE_BEFORE`, and the letters hold the unit in the low byte, then two
+/// bits of `own` and two of `alone`.
+const ICON_BASE: u8 = 0x20;
+const STACK_UNIT_TYPES: usize = 24;
+const ICON_PLACE: i16 = 0x10;
+const ICON_MORE_BEFORE: i16 = 7;
+const ICON_FLAG_BITS: u8 = 2;
+const ICON_FLAG_MASK: u8 = 3;
+/// Kinds: two that go by land, the first ship, the last two shown as carriers, the last
+/// ship, which is not, and one past.
+const ICON_STACK_KINDS: [u8; 7] = [0, 12, 13, 16, 17, 18, 19];
+
+/// Turns the records round, so that a unit lies under one listed before it and the top of
+/// a stack may be the first unit, below others.
+fn turn_the_records_round(square: &mut SquareSearch) {
+    let last = SEARCHED_RECORDS as i16 - 1;
+    square.records.reverse();
+    for record in &mut square.records {
+        if record.under >= 0 {
+            record.under = last - record.under;
+        }
+    }
+}
+
+fn random_icon_request(dice: &mut Dice) -> i16 {
+    let unit = dice.roll(SEARCHED_RECORDS as u32) as u8;
+    let own = dice.roll(4) as u8;
+    let alone = dice.roll(4) as u8;
+    i16::from_le_bytes([unit, own | alone << ICON_FLAG_BITS])
+}
+
+fn number_the_icons(game: &mut Game) {
+    for (kind, record) in game
+        .unit_types
+        .iter_mut()
+        .enumerate()
+        .take(STACK_UNIT_TYPES)
+    {
+        record.as_mut()[unit_type::ICON_OFFSET] = kind as u8 + ICON_BASE;
+    }
+}
+
+#[test]
+fn stack_icon_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "stack_icon",
+        |game, system, controls, report, text, _, fonts| {
+            number_the_icons(game);
+            let [unit, flags] = text.chosen.to_le_bytes();
+            let own = i16::from(flags & ICON_FLAG_MASK);
+            let alone = i16::from(flags >> ICON_FLAG_BITS & ICON_FLAG_MASK);
+            let found = stack_icon(
+                game,
+                system,
+                controls,
+                report,
+                i16::from(unit),
+                own,
+                alone,
+                fonts,
+            );
+            let more = found.has_more_units.map_or(ICON_MORE_BEFORE, i16::from);
+            found.icon * ICON_PLACE + more
+        },
+        Asking::IconOfStack,
+        3000,
+        0x5c68,
     );
 }
