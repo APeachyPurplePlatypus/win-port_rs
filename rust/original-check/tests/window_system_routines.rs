@@ -98,6 +98,7 @@ use colonization_rules::crown_taxes::king_adjust_tax;
 use colonization_rules::crown_wars::europe_new_wars;
 use colonization_rules::crown_welcome::king_welcome;
 use colonization_rules::current::{set_colony, set_europe, set_tribe, set_village};
+use colonization_rules::custom_house_dialog::{colony_custom_house, ColonyWindowObject};
 use colonization_rules::declaration_signing::declaration_of_independence;
 use colonization_rules::desktop_backdrop as popup_backdrop;
 use colonization_rules::desktop_backdrop::{close_backdrop, open_backdrop, GAME_PALETTE_AT};
@@ -1028,7 +1029,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 214] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 215] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1317,6 +1318,10 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 214] = [
         b"The crown offers %NUMBER0\n@OPTIONS\nNo\nYes\n\0",
     ),
     (b"KINGTAX", b"Tax up %NUMBER0 to %NUMBER1%%\n\0"),
+    (
+        b"CUSTOM",
+        b"@CHECKBOX\nWhat does the custom house sell?\n\0",
+    ),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -44984,6 +44989,141 @@ fn king_grant_funds_matches_the_original() {
     assert!(cases.len() > 100, "only {} cases", cases.len());
     assert_drawn_with_more_as_the_original("king_grant_funds", &cases, |case, game, system| {
         let (numbers, more_answer) = draw_grant_case(case, game, system);
+        let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        (numbers, more_answer)
+    });
+}
+
+/// `colony_change_mode`'s case with the current colony's custom house shown, its goods named
+/// by each text of the searches' pool in turn: the goods it
+/// sells, a bit each from the lowest, the boxes the popup's answer flips, a bit each from the
+/// first, whether the colony window takes no input, and the task at which the popup's first
+/// loop is ended, the popup being answered at the next.
+#[derive(Clone, Copy)]
+struct CustomHouseCase<'a> {
+    mode: ColonyModeCase<'a>,
+    sold: i16,
+    flipped: i16,
+    disabled: i16,
+    popup_task: i16,
+}
+
+impl DrawnCaseWithMore for CustomHouseCase<'_> {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.sold,
+            self.flipped,
+            self.disabled,
+            self.popup_task,
+        ]));
+        bytes
+    }
+}
+
+/// Answers the title weighted by place and the colony asked for, then, as the more answer,
+/// the goods the custom house sells, whether the colony window and the main window take no
+/// input, and the colours of check boxes that can and cannot be changed.
+fn draw_custom_house_case(
+    case: &CustomHouseCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::colony::CUSTOM_HOUSE_GOODS_OFFSET;
+    const SOLD_BYTES: usize = 2;
+
+    let mut colony_window = Screen::default();
+    answer_the_lesson_at(case.popup_task as usize, game, system);
+    if let Some(run) = system.popup_run.as_mut() {
+        run.flipped_checks = case.flipped as u16;
+    }
+    let numbers = run_on_colony_mode_case(
+        &case.mode,
+        game,
+        system,
+        |game, system, parts, title, screen| {
+            game.custom_house_colony = game.current.colony_requested;
+            for (goods, word) in game.goods_name_words.iter_mut().enumerate() {
+                *word = goods as i16 % SEARCH_POOL_TEXT_COUNT;
+            }
+            let colony = &mut game.colonies[game.custom_house_colony as usize].0;
+            colony[CUSTOM_HOUSE_GOODS_OFFSET..][..SOLD_BYTES]
+                .copy_from_slice(&case.sold.to_le_bytes());
+            colony_window = Screen {
+                disabled: case.disabled as i8,
+                ..*screen
+            };
+            colony_custom_house(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts,
+                title,
+                ColonyWindowObject {
+                    screen: &mut colony_window,
+                    dialog: &DialogWindow::default(),
+                },
+                START_FONTS[0],
+            );
+        },
+    );
+    let colony = &game.colonies[game.custom_house_colony as usize].0;
+    let mut more_answer = colony[CUSTOM_HOUSE_GOODS_OFFSET..][..SOLD_BYTES].to_vec();
+    more_answer.extend([
+        colony_window.disabled as u8,
+        game.main_window.disabled as u8,
+        game.control_look.check_color_enabled,
+        game.control_look.check_color_disabled,
+    ]);
+    (numbers, more_answer)
+}
+
+/// `colony_change_mode`'s maps, a third of them, each colony's custom house selling no goods,
+/// every kind or some, the boxes left, all flipped or some, the colony window taking input or
+/// not, and the popup answered at its first chance or the next; every call of each compared
+/// in turn.
+#[test]
+fn colony_custom_house_matches_the_original() {
+    const EVERY_KIND: i16 = -1;
+    let maps: Vec<ColonyMapCase> = colony_mode_maps().into_iter().step_by(3).collect();
+    let mut dice = Dice(0xc057);
+    let mut cases = Vec::new();
+    for mode in colony_mode_cases(&maps)
+        .into_iter()
+        .filter(|mode| mode.first_call_noted == 0)
+    {
+        let some_kinds = dice.roll(0x1_0000) as i16;
+        let some_boxes = dice.roll(0x1_0000) as i16;
+        let case = CustomHouseCase {
+            mode,
+            sold: dice.pick(&[0, EVERY_KIND, some_kinds]),
+            flipped: dice.pick(&[0, EVERY_KIND, some_boxes]),
+            disabled: dice.pick(&[0, 1]),
+            popup_task: dice.pick(&[1, 1, 2]),
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_custom_house_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(CustomHouseCase {
+                mode: ColonyModeCase {
+                    first_call_noted: first_call_noted as i16,
+                    ..case.mode
+                },
+                ..case
+            });
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original("colony_custom_house", &cases, |case, game, system| {
+        let (numbers, more_answer) = draw_custom_house_case(case, game, system);
         let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
         system.calls.drain(..first_call_noted);
         system.calls.truncate(NOTED_CALLS);

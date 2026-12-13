@@ -15958,6 +15958,7 @@ extern Font *g_popup_font_small;
     "KINGNO\0No more gold for you\n\0" \
     "KINGFUND\0The crown offers %NUMBER0\n@OPTIONS\nNo\nYes\n\0" \
     "KINGTAX\0Tax up %NUMBER0 to %NUMBER1%%\n\0" \
+    "CUSTOM\0@CHECKBOX\nWhat does the custom house sell?\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -21028,6 +21029,57 @@ static void draw_colony_change_selected(void)
 }
 static void run_colony_change_selected_cases(void) { run_drawn_cases(draw_colony_change_selected); }
 
+/* colony_custom_house
+ * As colony_change_mode's case, the custom house shown being the current colony's, its goods
+ * named by each text of the searches' pool in turn; then the
+ * goods its custom house sells, a bit each from the lowest, the boxes the popup's answer
+ * flips, a bit each from the first, whether the colony window takes no input, and the task
+ * at which the popup's first loop is ended, the popup being answered at the next (16-bit
+ * each).
+ * more answer: the goods the custom house sells (16-bit); whether the colony window and the
+ * main window take no input, and the colours of check boxes that can and cannot be changed
+ * (one byte each). */
+struct custom_house_case {
+    i16 sold;
+    i16 flipped;
+    i16 disabled;
+    i16 popup_task;
+} __attribute__((packed));
+
+extern void colony_custom_house(void);
+/* SEG20's colony whose custom house the dialog shows, which no routine of the oracle defines. */
+__attribute__((weak)) int16_t g_custom_house_colony;
+
+static void draw_colony_custom_house(void)
+{
+    struct colony_mode_case mode;
+    struct custom_house_case custom;
+    Screen *colony_window = (Screen *)&g_colony_win_rec;
+    Colony *colony;
+    int index;
+
+    put_colony_mode_case(&mode);
+    if (!read_exactly(&custom, sizeof custom))
+        exit(1);
+    g_custom_house_colony = g_cur_colony_idx;
+    for (index = 0; index < GOODS_NAME_WORDS; index++)
+        g_goods_name_word[index] = (i16)(index % SEARCH_POOL_TEXT_COUNT);
+    colony = &g_colonies[g_custom_house_colony];
+    __builtin_memcpy(colony->flags2, &custom.sold, sizeof colony->flags2);
+    colony_window->win = (void *)drawn.window;
+    colony_window->disabled = (char)custom.disabled;
+    answer_the_lesson_at(custom.popup_task);
+    ask_given.flipped_checks = custom.flipped;
+    run_noting_a_stretch_on_the_colony(mode.first_call_noted, colony_custom_house);
+    stop_answering_the_lesson();
+    write_exactly(colony->flags2, sizeof colony->flags2);
+    write_exactly(&colony_window->disabled, 1);
+    write_exactly(&((Screen *)&g_main_win)->disabled, 1);
+    write_exactly(&g_check_color_enabled, 1);
+    write_exactly(&g_check_color_disabled, 1);
+}
+static void run_colony_custom_house_cases(void) { run_drawn_cases(draw_colony_custom_house); }
+
 /* free_boycott
  * As europe_change_mode's case, the current power being the one the screen shows, as
  * set_europe makes it, its goods named by stored texts from FIRST_GOODS_NAME_TEXT on and
@@ -23754,6 +23806,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "colony_change_mode", run_colony_change_mode_cases },
     { "colony_change_selected", run_colony_change_selected_cases },
+    { "colony_custom_house", run_colony_custom_house_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },

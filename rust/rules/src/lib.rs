@@ -78,6 +78,7 @@ pub mod crown_wars;
 pub mod crown_welcome;
 pub mod current;
 pub mod custom_house;
+pub mod custom_house_dialog;
 pub mod data_files;
 pub mod data_words;
 pub mod declaration_signing;
