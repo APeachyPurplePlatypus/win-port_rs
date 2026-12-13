@@ -29,6 +29,7 @@ impl Specialty {
 
 pub type SpecialtyTable = [Specialty; SPECIALTY_COUNT];
 
+pub const FARMER: i16 = 0;
 pub const DISTILLER: i16 = 9;
 pub const TOBACCONIST: i16 = 10;
 pub const WEAVER: i16 = 11;

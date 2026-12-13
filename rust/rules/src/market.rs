@@ -8,7 +8,8 @@ use crate::record::{field_position, table_byte, table_byte_mut, Record};
 pub const GOODS_TRADE_RECORD_BYTES: usize = 10;
 pub const GOODS_KIND_COUNT: usize = 16;
 
-/// A signed byte: the highest of the goods' prices at the start of the game.
+/// Signed bytes: the lowest and the highest of the goods' prices at the start of the game.
+pub const STARTING_PRICE_LOW_OFFSET: usize = 0;
 pub const STARTING_PRICE_HIGH_OFFSET: usize = 1;
 /// Signed bytes: the least and the most the goods' price may be.
 pub const LEAST_PRICE_OFFSET: usize = 2;

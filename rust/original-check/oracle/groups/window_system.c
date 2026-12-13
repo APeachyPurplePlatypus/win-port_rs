@@ -16808,6 +16808,56 @@ static int prices_adjusted(void *name, int only, void *typed, int reset)
 
 static void run_europe_adjust_prices_cases(void) { run_popup_ask_cases(prices_adjusted); }
 
+/* europe_init
+ * Run as popup_ask's runner runs its routines; the case's letters and flags are not read,
+ * and the run's ticks seed the generator. The case goes on with the start's own case:
+ * case:   the level of difficulty and each power's control byte (one byte each); every byte
+ *         of the four powers' records; for each goods its lowest and highest starting price
+ *         and its least and most price (one byte each); the market's own sales of each goods
+ *         (16-bit each).
+ * answer: before popup_ask's answer, every byte of the four powers' records and the
+ *         generator's state (32-bit). */
+extern void europe_init(void);
+
+struct europe_start_case {
+    unsigned char difficulty;
+    unsigned char controls[4];
+    unsigned char nations[4][sizeof(Nation)];
+    signed char goods[MARKET_GOODS][4];
+    i16 base_sales[MARKET_GOODS];
+} __attribute__((packed));
+
+static int europe_started(void *name, int flags, void *typed, int kind)
+{
+    struct europe_start_case start;
+    int index;
+    int nation;
+
+    (void)name;
+    (void)flags;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&start, sizeof start))
+        exit(1);
+    __builtin_memcpy(g_nations, start.nations, sizeof start.nations);
+    for (nation = 0; nation < 4; nation++)
+        g_nation_text[nation].control = start.controls[nation];
+    g_game.difficulty = start.difficulty;
+    for (index = 0; index < MARKET_GOODS; index++) {
+        g_goods[index].start_lo = start.goods[index][0];
+        g_goods[index].start_hi = start.goods[index][1];
+        g_goods[index].price_min = start.goods[index][2];
+        g_goods[index].price_max = start.goods[index][3];
+        g_game.base_sales[index] = start.base_sales[index];
+    }
+    europe_init();
+    write_exactly(g_nations, sizeof start.nations);
+    write_generator_state();
+    return 0;
+}
+
+static void run_europe_init_cases(void) { run_popup_ask_cases(europe_started); }
+
 /* raise_taxes
  * Run as popup_ask's runner runs its routines, the text of the announcement given as the
  * case's text and the change of the tax as its letters. The case goes on with the tax's own
@@ -21866,6 +21916,7 @@ const struct oracle_runner window_system_runners[] = {
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
+    { "europe_init", run_europe_init_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
     { "stack_icon", run_stack_icon_cases },
     { "nth_europe_vessel", run_nth_europe_vessel_cases },

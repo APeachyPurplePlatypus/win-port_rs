@@ -17,6 +17,10 @@ pub const HALVES_UPKEPT_BUILDINGS_FLAG: u8 = 0x10;
 pub const TAX_OFFSET: usize = 1;
 /// Three bytes: the speciality of each colonist waiting on the power's docks.
 pub const DOCKS_OFFSET: usize = 2;
+/// How many times the crown has granted the power funds, a byte.
+pub const GRANTS_TAKEN_OFFSET: usize = 5;
+/// How many colonists the power has recruited in Europe, a byte.
+pub const RECRUIT_COUNT_OFFSET: usize = 6;
 /// Four bytes, a bit for each founding father the nation has.
 pub const FATHER_BITS_OFFSET: usize = 7;
 /// The liberty bells the nation has toward its next founding father.
@@ -29,22 +33,41 @@ pub const LAST_TAX_CHANGE_OFFSET: usize = 16;
 pub const NEXT_FATHER_OFFSET: usize = 18;
 /// How many founding fathers the nation has.
 pub const FATHER_COUNT_OFFSET: usize = 20;
+/// A 16-bit number no routine reads; it is cleared at the start and at the revolution.
+pub const UNUSED_WORD_OFFSET: usize = 22;
 /// How many native villages the nation has burned, a byte.
 pub const VILLAGES_BURNED_OFFSET: usize = 24;
+/// The revolution's support in percent, and the support the player was last told of, a
+/// byte each.
+pub const SUPPORT_OFFSET: usize = 25;
+pub const SHOWN_OFFSET: usize = 26;
+/// Two bytes no routine reads; they are cleared at the start.
+pub const UNUSED_PAIR_OFFSET: usize = 27;
+/// How many artillery the power has bought in Europe, each making the next dearer, 16-bit.
+pub const ARTILLERY_OFFSET: usize = 30;
 pub const BOYCOTTED_GOODS_OFFSET: usize = 32;
 /// The crown's war chest for the power, a 32-bit sum spent on the expeditionary force.
 pub const ROYAL_GOLD_OFFSET: usize = 34;
+/// A 32-bit sum the colonies' sales and the ships' cargo sold in Europe add to.
+pub const NET_TAKE_OFFSET: usize = 38;
 pub const GOLD_OFFSET: usize = 42;
 /// The crosses a power has toward its next immigrant.
 pub const CROSSES_OFFSET: usize = 46;
 /// The crosses a power needs for its next immigrant.
 pub const CROSSES_NEEDED_OFFSET: usize = 48;
 pub const TREATIES_OFFSET: usize = 52;
-const FOUNDED_OFFSET: usize = 70;
+/// A byte for each European power, counted down a turn at a time.
+pub const TIMERS_OFFSET: usize = 64;
+pub const FOUNDED_OFFSET: usize = 70;
 /// The state of the generator that draws the power's next recruit.
 pub const RECRUIT_GENERATOR_OFFSET: usize = 68;
 /// A number added to each of the power's draws.
 pub const RECRUIT_SHIFT_OFFSET: usize = 69;
+/// What a computer power draws on: artillery its colonies have made towards, a byte, and
+/// muskets and horses, a byte and 16 bits.
+pub const ARTILLERY_CREDIT_OFFSET: usize = 72;
+pub const MUSKETS_OFFSET: usize = 73;
+pub const HORSES_OFFSET: usize = 74;
 /// One signed byte per kind of goods: its price in Europe.
 pub const PRICES_OFFSET: usize = 76;
 /// One 16-bit number per kind of goods: the trade that has built up towards a change of

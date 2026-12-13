@@ -688,3 +688,7 @@ colony_field_status
 europe_new_taxes
 europe_new_wars
 treaty_on
+europe_init
+fill_docks
+any_spec
+crc
