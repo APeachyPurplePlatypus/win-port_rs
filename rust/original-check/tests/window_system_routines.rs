@@ -11,6 +11,7 @@ use colonization_rules::advisor_reports::{
     report_win_trade_route1,
 };
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
+use colonization_rules::battle_losses::special_kill;
 use colonization_rules::bordered_window::{
     popup_box_draw, BORDERED_WIN_DISMISS_1020_665A, BORDERED_WIN_DISMISS_1020_667C,
 };
@@ -29198,6 +29199,7 @@ struct AskCase {
     port_order: Option<PortOrder>,
     overboard: Option<OverboardCase>,
     capture: Option<CaptureCase>,
+    kill: Option<KillCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -31655,6 +31657,435 @@ impl CaptureCase {
     }
 }
 
+/// A fight's loser and winner on a small map: the terrain, feature and continent planes,
+/// every byte of the units, the colonies and the unit kinds, the loser, the winner, whether
+/// to show and the square fought over, the game's flags, player, mother country, turn and
+/// difficulty, each power's tax, start, control and standings, the tribes' muskets and
+/// horses, the purchase table and the resource values after it, the goods' worth, the
+/// search pool's text naming nothing, the music, the amount noted last and the generator's
+/// state.
+#[derive(Clone)]
+struct KillCase {
+    terrain: [u8; KILL_MAP_BYTES],
+    features: [u8; KILL_MAP_BYTES],
+    continents: [u8; KILL_MAP_BYTES],
+    units: [[u8; UNIT_BYTES]; KILL_UNITS],
+    colony_count: i16,
+    colonies: [[u8; COLONY_BYTES]; KILL_COLONIES],
+    kinds: [[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]; KILL_KINDS],
+    fight: [i16; 5],
+    game_flags: i16,
+    player_nation: i16,
+    mother_country: i16,
+    turn: i16,
+    difficulty: u8,
+    taxes: [i8; 4],
+    start_columns: [u8; 4],
+    start_rows: [u8; 4],
+    controls: [i8; 4],
+    counts: [[u8; 4]; 6],
+    tallies: [[u8; KILL_TALLIED_KINDS]; 4],
+    tribes: [(i8, i16); KILL_TRIBES],
+    purchases: [u8; KILL_PURCHASE_BYTES],
+    resource_values: [u8; KILL_RESOURCES],
+    goods_values: [[u8; 16]; 4],
+    nothing_word: i16,
+    music: [i16; 11],
+    amount_noted: i16,
+    generator_state: u32,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const KILL_MAP_SIDE: i16 = 8;
+const KILL_MAP_BYTES: usize = 64;
+const KILL_UNITS: usize = 8;
+const KILL_COLONIES: usize = 4;
+const KILL_KINDS: usize = 24;
+const KILL_TRIBES: usize = 8;
+const KILL_TALLIED_KINDS: usize = 19;
+const KILL_PURCHASE_BYTES: usize = 36;
+const KILL_RESOURCES: usize = 14;
+const KILL_LEADERS: [&[u8]; 4] = [
+    b"Leader of the first",
+    b"Second",
+    b"",
+    b"A leader named twenty-3",
+];
+const KILL_COLONY_NAMES: [&[u8]; KILL_COLONIES] = [b"Plymouth", b"Jamestown", b"", b"Roanoke"];
+const KILL_CAPTURE_NOT_NOTED: i16 = 0x7a7a;
+
+/// Squares units and colonies stand on, all on the map.
+const KILL_SQUARES: [(u8, u8); 5] = [(2, 2), (3, 2), (2, 3), (5, 5), (1, 6)];
+/// Terrain: land four times, the ocean twice, a sea lane and the arctic.
+const KILL_TERRAINS: [u8; 8] = [3, 3, 3, 3, 0x19, 0x19, 0x1a, 0x18];
+/// Kinds of European units: colonists, soldiers, missionaries, dragoons, regulars, both
+/// continentals, cavalry, a treasure train, artillery, a wagon train and each ship; colonists,
+/// caravels, frigates, artillery and men-o'-war more often.
+const KILL_EUROPEAN_KINDS: [u8; 25] = [
+    0, 0, 0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 11, 12, 13, 13, 14, 15, 16, 17, 17, 17, 17, 18, 18,
+];
+/// Attacks of a kind: none marks an unarmed ship.
+const KILL_ATTACKS: [u8; 4] = [0, 0, 1, 4];
+/// Specialties: a soldier's, freed when captured, and a missionary's, kept when demoted.
+const KILL_SPECIALTIES: [i8; 5] = [0, 21, 24, 0x1c, -1];
+/// Kinds of a tribe's units: braves, armed and mounted, and both together.
+const KILL_TRIBAL_KINDS: [u8; 4] = [19, 20, 21, 22];
+/// Owners: each power, and three of the tribes.
+const KILL_OWNERS: [u8; 7] = [0, 1, 2, 3, 4, 7, 11];
+const KILL_HOLDS: [u8; 5] = [0, 1, 2, 4, 6];
+const KILL_SIZES: [u8; 5] = [0, 1, 1, 2, 0x63];
+/// Unit kinds in the purchase table: soldiers, dragoons, regulars, cavalry, artillery,
+/// three ships and a kind never lent.
+const KILL_PURCHASED_KINDS: [u8; 9] = [1, 4, 6, 8, 11, 16, 17, 18, 23];
+const KILL_TAX_CUTS: [i8; 6] = [-3, 0, 1, 2, 5, 100];
+const KILL_TAXES: [i8; 7] = [-5, 0, 3, 10, 50, 127, -128];
+const KILL_GAME_FLAGS: [i16; 4] = [0, 1, -1, -2];
+const KILL_TURNS: [i16; 4] = [0, 0x4f, 0x50, 0x200];
+const KILL_COLONY_COUNTS: [i16; 4] = [0, 1, 2, 4];
+/// Amounts noted last: never nought, so that a winner told to take nothing (B110) stows
+/// something and fills its hold, rather than asking forever as the scripted answers would.
+const KILL_AMOUNTS_NOTED: [i16; 3] = [1, 30, 100];
+/// Squares fought over, besides the loser's and the winner's: off the map either side.
+const KILL_OFF_MAP_SQUARES: [(i16, i16); 2] = [(0, 0), (-1, 5)];
+/// The answers: dismissed, each slot and some past them, the nothing item's id and its
+/// answer, and cancelled.
+const KILL_ANSWERS: [i16; 8] = [0, 1, 2, 3, 4, 0x63, 0x64, -1];
+
+thread_local! {
+    static KILL_FIGHT: Cell<[i16; 5]> = const { Cell::new([0; 5]) };
+    static KILL_GIVEN: Cell<i16> = const { Cell::new(0) };
+}
+
+fn random_kill_units(
+    dice: &mut Dice,
+    kinds: &[[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]],
+) -> [[u8; UNIT_BYTES]; KILL_UNITS] {
+    let mut units: [Unit; KILL_UNITS] =
+        std::array::from_fn(|_| Unit(std::array::from_fn(|_| dice.roll(0x100) as u8)));
+    for unit in &mut units {
+        let (x, y) = dice.pick(&KILL_SQUARES);
+        unit.set_position(x, y);
+        let owner = dice.pick(&KILL_OWNERS);
+        unit.0[OWNER_AND_FLAGS_OFFSET] = owner | (dice.roll(0x10) as u8) << 4;
+        let kind = if owner < 4 {
+            dice.pick(&KILL_EUROPEAN_KINDS)
+        } else {
+            dice.pick(&KILL_TRIBAL_KINDS)
+        };
+        unit.set_kind(UnitKind(kind));
+        unit.set_home(-1);
+        unit.set_specialty(Specialty(dice.pick(&KILL_SPECIALTIES)));
+        let holds = kinds[usize::from(kind)][HOLDS_OFFSET];
+        unit.set_cargo_count(dice.roll(u32::from(holds) + 1) as u8);
+    }
+    for index in 0..KILL_UNITS {
+        let square = (units[index].x(), units[index].y());
+        let on_square = |other: &Unit| (other.x(), other.y()) == square;
+        let above = (0..index).rev().find(|other| on_square(&units[*other]));
+        let below = (index + 1..KILL_UNITS).find(|other| on_square(&units[*other]));
+        units[index].set_unit_above(above.map_or(-1, |other| other as i16));
+        units[index].set_unit_below(below.map_or(-1, |other| other as i16));
+    }
+    units.map(|unit| unit.0)
+}
+
+/// Left out: a ship beaten with no winner, where the original reads the record before the
+/// unit table (B111), which the oracle does not lay out as the original did; ships owned by
+/// a tribe, and a tribe's unit lent by the crown of a kind in the purchase table, whose
+/// power's records the original would read past the table.
+fn random_kill_case(dice: &mut Dice) -> KillCase {
+    let terrain = std::array::from_fn(|_| dice.pick(&KILL_TERRAINS));
+    let kinds: [[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]; KILL_KINDS] =
+        std::array::from_fn(|kind| {
+            let mut record: [u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES] =
+                std::array::from_fn(|_| dice.roll(0x100) as u8);
+            record[unit_type::NAME_OFFSET..][..2]
+                .copy_from_slice(&(kind as i16 % CARGO_NAME_TEXTS).to_le_bytes());
+            record[HOLDS_OFFSET] = dice.pick(&KILL_HOLDS);
+            record[SIZE_OFFSET] = dice.pick(&KILL_SIZES);
+            record[ATTACK_OFFSET] = dice.pick(&KILL_ATTACKS);
+            record
+        });
+    let mut units = random_kill_units(dice, &kinds);
+    let mut features: [u8; KILL_MAP_BYTES] = std::array::from_fn(|_| {
+        dice.roll(0x100) as u8 & !colonization_rules::map_planes::UNIT_FEATURE
+    });
+    for unit in &units {
+        let square = usize::from(unit[colonization_rules::unit::Y_OFFSET]) * KILL_MAP_SIDE as usize
+            + usize::from(unit[colonization_rules::unit::X_OFFSET]);
+        features[square] |= colonization_rules::map_planes::UNIT_FEATURE;
+    }
+    let loser = dice.roll(KILL_UNITS as u32) as usize;
+    let winner = match dice.roll(8) {
+        0 => -1,
+        _ => ((loser + 1 + dice.roll(KILL_UNITS as u32 - 1) as usize) % KILL_UNITS) as i16,
+    };
+    if winner < 0 && colonization_rules::unit_facts::is_ship(UnitKind(units[loser][2])) {
+        units[loser][2] = UnitKind::ARTILLERY.0;
+    }
+    let loser_square = (
+        i16::from(units[loser][colonization_rules::unit::X_OFFSET]),
+        i16::from(units[loser][colonization_rules::unit::Y_OFFSET]),
+    );
+    let square = match dice.roll(4) {
+        0 if winner >= 0 => {
+            let winner = &units[winner as usize];
+            (
+                i16::from(winner[colonization_rules::unit::X_OFFSET]),
+                i16::from(winner[colonization_rules::unit::Y_OFFSET]),
+            )
+        }
+        1 => dice.pick(&KILL_OFF_MAP_SQUARES),
+        _ => loser_square,
+    };
+    let colonies = std::array::from_fn(|colony| {
+        let mut record: [u8; COLONY_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+        let (x, y) = dice.pick(&KILL_SQUARES);
+        record[colony::X_OFFSET] = x;
+        record[colony::Y_OFFSET] = y;
+        record[colony::NATION_OFFSET] = dice.roll(4) as u8;
+        let name = KILL_COLONY_NAMES[colony];
+        record[colony::NAME_OFFSET..][..name.len()].copy_from_slice(name);
+        record[colony::NAME_OFFSET + name.len()] = 0;
+        record
+    });
+    let mut purchases: [u8; KILL_PURCHASE_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    for entry in purchases.chunks_mut(6) {
+        entry[1] = dice.pick(&KILL_PURCHASED_KINDS);
+        entry[2] = dice.pick(&KILL_TAX_CUTS) as u8;
+    }
+    KillCase {
+        terrain,
+        features,
+        continents: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        units,
+        colony_count: dice.pick(&KILL_COLONY_COUNTS),
+        colonies,
+        kinds,
+        fight: [
+            loser as i16,
+            winner,
+            dice.roll(3) as i16,
+            square.0,
+            square.1,
+        ],
+        game_flags: dice.pick(&KILL_GAME_FLAGS),
+        player_nation: dice.roll(4) as i16,
+        mother_country: dice.roll(4) as i16,
+        turn: dice.pick(&KILL_TURNS),
+        difficulty: dice.roll(5) as u8,
+        taxes: std::array::from_fn(|_| dice.pick(&KILL_TAXES)),
+        start_columns: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        start_rows: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        controls: std::array::from_fn(|_| dice.pick(&PROMOTION_CONTROLS)),
+        counts: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(12) as u8)),
+        tallies: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(4) as u8)),
+        tribes: std::array::from_fn(|_| {
+            (
+                dice.roll(0x100) as u8 as i8,
+                dice.roll(0x10000) as u16 as i16,
+            )
+        }),
+        purchases,
+        resource_values: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        goods_values: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.roll(CAPTURE_GOODS_WORTH) as u8)
+        }),
+        nothing_word: dice.roll(CARGO_NAME_TEXTS as u32) as i16,
+        music: [
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.pick(&TRACK_COUNTS),
+            dice.pick(&TUNES_ASKED),
+            dice.pick(&TUNES_PLAYING),
+            dice.roll(5) as i16,
+            dice.roll(5) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+        ],
+        amount_noted: dice.pick(&KILL_AMOUNTS_NOTED),
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
+impl KillCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.terrain.to_vec();
+        bytes.extend(self.features);
+        bytes.extend(self.continents);
+        bytes.extend((KILL_UNITS as i16).to_le_bytes());
+        bytes.extend(self.units.concat());
+        bytes.extend(self.colony_count.to_le_bytes());
+        bytes.extend(self.colonies.concat());
+        bytes.extend(self.kinds.concat());
+        bytes.extend(numbers_bytes(&self.fight));
+        bytes.extend(numbers_bytes(&[
+            self.game_flags,
+            self.player_nation,
+            self.mother_country,
+            self.turn,
+        ]));
+        bytes.push(self.difficulty);
+        bytes.extend(self.taxes.map(|tax| tax as u8));
+        bytes.extend(self.start_columns);
+        bytes.extend(self.start_rows);
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.counts.concat());
+        bytes.extend(self.tallies.concat());
+        for (muskets, horses) in self.tribes {
+            bytes.push(muskets as u8);
+            bytes.extend(horses.to_le_bytes());
+        }
+        bytes.extend(self.purchases);
+        bytes.extend(self.resource_values);
+        bytes.extend(self.goods_values.concat());
+        bytes.extend(self.nothing_word.to_le_bytes());
+        bytes.extend(numbers_bytes(&self.music));
+        bytes.extend(self.amount_noted.to_le_bytes());
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn tracks(&self) -> i16 {
+        self.music[4]
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.map_size = MapSize {
+            width: KILL_MAP_SIDE,
+            height: KILL_MAP_SIDE,
+        };
+        game.map = MapPlanes {
+            terrain: self.terrain.to_vec(),
+            features: self.features.to_vec(),
+            continents: self.continents.to_vec(),
+            sites: vec![0; KILL_MAP_BYTES],
+        };
+        game.scenery_seed = 0;
+        serve_the_search_pool(game);
+        for words in &mut game.tribe_words {
+            words.0[TRIBE_ADJECTIVE_OFFSET..][..2].copy_from_slice(&ADJECTIVE_WORD.to_le_bytes());
+        }
+        game.nation_adjectives = std::array::from_fn(|power| power as i16);
+        game.nation_names = std::array::from_fn(|power| (power as i16 + 1) % 2);
+        game.difficulty_words = std::array::from_fn(|level| level as i16 % 2);
+        game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+        game.misc_words[MISC_NOTHING_WORD] = self.nothing_word;
+        game.header.set_unit_count(KILL_UNITS as i16);
+        game.header.set_selected_unit(0);
+        for (record, bytes) in game.units.records.iter_mut().zip(&self.units) {
+            record.0 = *bytes;
+        }
+        game.header.set_colony_count(self.colony_count);
+        for (record, bytes) in game.colonies.iter_mut().zip(&self.colonies) {
+            record.0 = *bytes;
+        }
+        for (record, bytes) in game.unit_types.iter_mut().zip(&self.kinds) {
+            record.0 = *bytes;
+        }
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_player_nation(self.player_nation);
+        game.header.set_mother_country(self.mother_country);
+        game.header.set_turn_counter(self.turn);
+        game.header.set_difficulty(self.difficulty);
+        for power in 0..4 {
+            let record = &mut game.nations[power].0;
+            record[nation::TAX_OFFSET] = self.taxes[power] as u8;
+            record[nation::START_COLUMN_OFFSET] = self.start_columns[power];
+            record[nation::START_ROW_OFFSET] = self.start_rows[power];
+            let text = &mut game.nation_texts[power];
+            text.set_control(NationControl(self.controls[power]));
+            let leader = KILL_LEADERS[power];
+            text.0[nation::LEADER_NAME_OFFSET..][..24].fill(0);
+            text.0[nation::LEADER_NAME_OFFSET..][..leader.len()].copy_from_slice(leader);
+        }
+        let [unit_counts, colony_counts, populations, cargo_capacities, ship_counts, armed_ships] =
+            self.counts;
+        let standings = &mut game.standings;
+        standings.unit_counts = unit_counts;
+        standings.colony_counts = colony_counts;
+        standings.populations = populations;
+        standings.cargo_capacities = cargo_capacities;
+        standings.ship_counts = ship_counts;
+        standings.armed_ship_counts = armed_ships;
+        standings.unit_tallies = self.tallies;
+        for (tribe, (muskets, horses)) in game.tribes.iter_mut().zip(self.tribes) {
+            tribe.set_muskets(muskets);
+            tribe.set_horses(horses);
+        }
+        for (record, bytes) in game.purchases.iter_mut().zip(self.purchases.chunks(6)) {
+            record.0.copy_from_slice(bytes);
+        }
+        game.data_tables.resource_values = self.resource_values;
+        game.goods_values = self.goods_values;
+        let [music, event_music, effects, change, _, pending, playing, mood, mood_before, game_disc, other_disc] =
+            self.music;
+        game.background_music_on = music;
+        game.event_music_on = event_music;
+        game.sound_effects_on = effects;
+        game.music_change = change;
+        game.pending_tune = pending;
+        game.current_tune = playing;
+        game.mood = mood;
+        game.next_mood = 0;
+        game.previous_mood = mood_before;
+        game.is_game_disc_in_drive = game_disc != 0;
+        game.is_other_disc_in_drive = other_disc != 0;
+        game.found_cargo_amount = self.amount_noted;
+        game.cargo_captured = KILL_CAPTURE_NOT_NOTED;
+        game.random.state = self.generator_state;
+        KILL_FIGHT.with(|fight| fight.set(self.fight));
+    }
+
+    fn written(
+        game: &Game,
+        system: &NotingSystem,
+        (tracks_played, last_track): (i16, i16),
+    ) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            KILL_GIVEN.with(|given| given.get()),
+            game.header.unit_count(),
+            game.header.selected_unit(),
+        ]);
+        for record in &game.units.records[..KILL_UNITS] {
+            bytes.extend(record.0);
+        }
+        bytes.extend(&game.map.features);
+        bytes.extend(&game.map.continents);
+        let standings = &game.standings;
+        bytes.extend(standings.unit_counts);
+        bytes.extend(standings.cargo_capacities);
+        bytes.extend(standings.armed_ship_counts);
+        bytes.extend(standings.unit_tallies.concat());
+        for record in &game.nations[..4] {
+            bytes.push(record.0[nation::TAX_OFFSET]);
+        }
+        for tribe in &game.tribes[..KILL_TRIBES] {
+            bytes.push(tribe.muskets() as u8);
+            bytes.extend(tribe.horses().to_le_bytes());
+        }
+        bytes.extend(numbers_bytes(&[
+            game.found_cargo_amount,
+            game.cargo_captured,
+            game.music_change,
+            i16::from(game.is_game_disc_in_drive),
+            i16::from(game.is_other_disc_in_drive),
+            game.pending_tune,
+            game.current_tune,
+            game.mood,
+            game.previous_mood,
+            game.next_mood,
+            system.disc.player_calls,
+            tracks_played,
+            last_track,
+        ]));
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
 /// Matches `oracle/groups/window_system.c`: the kinds of ship, each named by the search
 /// pool's text of its kind modulo this.
 const OFFBOARD_SHIP_NAMES: u8 = 3;
@@ -33203,6 +33634,9 @@ impl AskCase {
         if let Some(capture) = &self.capture {
             bytes.extend(capture.oracle_input());
         }
+        if let Some(kill) = &self.kill {
+            bytes.extend(kill.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -33355,6 +33789,9 @@ impl AskCase {
         if let Some(capture) = &self.capture {
             capture.set_up(&mut game);
         }
+        if let Some(kill) = &self.kill {
+            kill.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -33408,6 +33845,9 @@ impl AskCase {
         let mut system = self.system();
         if let Some(tax) = &self.tax {
             system.disc.track_count = tax.tracks();
+        }
+        if let Some(kill) = &self.kill {
+            system.disc.track_count = kill.tracks();
         }
         let typed = usize::try_from(self.typed)
             .ok()
@@ -33499,6 +33939,9 @@ impl AskCase {
                 &game,
                 CAPTURED_SLOT.with(|captured| captured.get()),
             ));
+        }
+        if self.kill.is_some() {
+            bytes.extend(KillCase::written(&game, &system, tracks_played));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -33709,6 +34152,8 @@ enum Asking {
     Overboarding,
     /// A beaten unit's cargo is captured, as the case lays out.
     Capturing,
+    /// A fight's loser meets its fate, as the case lays out.
+    Killing,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -33871,6 +34316,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::DeletingRoute
         | Asking::OrderingToPort
         | Asking::Overboarding
+        | Asking::Killing
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -33932,6 +34378,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::OrderingToPort
                 | Asking::Overboarding
                 | Asking::Capturing
+                | Asking::Killing
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -34108,6 +34555,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Capturing => Some(random_capture_case(dice, letter_limit)),
         _ => None,
     };
+    let kill = match asking {
+        Asking::Killing => Some(random_kill_case(dice)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -34199,6 +34650,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Capturing => &CAPTURE_ANSWERS,
+        Asking::Killing => &KILL_ANSWERS,
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
@@ -34259,6 +34711,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         port_order,
         overboard,
         capture,
+        kill,
         offboard_kinds,
         purge,
         promotion,
@@ -36521,6 +36974,90 @@ fn capture_cargo_matches_the_original() {
         4000,
         0x5c6e,
     );
+}
+
+/// The popup's answers are scripted, so the items' ids of the cargo picked are not seen
+/// here; the answers given cover each slot, the nothing item's id and its answer (B110).
+#[test]
+fn special_kill_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "special_kill",
+        |game, system, controls, report, _, _, fonts| {
+            let [loser, winner, show, x, y] = KILL_FIGHT.with(|fight| fight.get());
+            let given = special_kill(
+                game,
+                system,
+                controls,
+                report,
+                loser,
+                winner,
+                show != 0,
+                x,
+                y,
+                fonts,
+            );
+            KILL_GIVEN.with(|kill| kill.set(given));
+            0
+        },
+        Asking::Killing,
+        8000,
+        0x5c6f,
+    );
+}
+
+/// B111: a ship beaten with no winner is held for repair as the record before the unit
+/// table says, which is the last colony's: the low byte of its cloth, taken for the
+/// winner's kind, doubles the damage unless it is a ship's kind.
+#[test]
+fn a_ship_beaten_with_no_winner_reads_the_last_colonys_cloth_as_the_winners_kind() {
+    const LAST_COLONY_CLOTH: usize = STOCK_OFFSET + 2 * 11;
+    const LOSER: i16 = 0;
+    const SHIP_DEFENCE: u8 = 20;
+    const PRIVATEER_DEFENCE: u8 = 3;
+
+    let case = random_ask_case(&mut Dice(0x5c70), Asking::Killing);
+    for (cloth, repair_turns) in [
+        (UnitKind::COLONISTS, SHIP_DEFENCE - 2 * PRIVATEER_DEFENCE),
+        (UnitKind::ARTILLERY, SHIP_DEFENCE - 2 * PRIVATEER_DEFENCE),
+        (UnitKind::CARAVEL, SHIP_DEFENCE - PRIVATEER_DEFENCE),
+        (UnitKind::FRIGATE, SHIP_DEFENCE - PRIVATEER_DEFENCE),
+    ] {
+        let mut game = case.game();
+        let mut system = case.system();
+        game.header.set_colony_count(0);
+        game.header.set_game_flags(0);
+        let ship = &mut game.units.records[LOSER as usize];
+        ship.set_kind(UnitKind::CARAVEL);
+        ship.set_owner_nation(0);
+        let (x, y) = (i16::from(ship.x()), i16::from(ship.y()));
+        game.unit_types[usize::from(UnitKind::CARAVEL.0)].0[unit_type::DEFENCE_OFFSET] =
+            SHIP_DEFENCE;
+        let privateer = &mut game.unit_types[usize::from(UnitKind::PRIVATEER.0)].0;
+        privateer[unit_type::DEFENCE_OFFSET] = PRIVATEER_DEFENCE;
+        privateer[unit_type::GUNS_OFFSET] = 0;
+        game.colonies
+            .last_mut()
+            .expect("the colonies' table is not empty")
+            .0[LAST_COLONY_CLOTH] = cloth.0;
+        let is_lost = special_kill(
+            &mut game,
+            &mut system,
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            LOSER,
+            -1,
+            false,
+            x,
+            y,
+            case.fonts,
+        );
+        assert_eq!(is_lost, 0, "cloth {cloth:?}");
+        assert_eq!(
+            game.units.records[LOSER as usize].counter(),
+            repair_turns,
+            "cloth {cloth:?}"
+        );
+    }
 }
 
 #[test]
