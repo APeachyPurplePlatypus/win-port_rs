@@ -15153,6 +15153,12 @@ extern Font *g_popup_font_small;
     "GREATLEADER2\0First of the leaders\nSecond\n\nFourth and last\n\0" \
     "TRADEWITH\0%NUMBER1 %STRING1 for %NUMBER0 %STRING0 or %NUMBER2 gold\n\nSwap\nSell\nLeave\n\0" \
     "TOOMANYUNITS\0No room for another unit\n\0" \
+    "RAIDWREAK\0%STRING0 raid %STRING3 %STRING1\n\0" \
+    "RAIDSTORES\0%STRING0 take %STRING2 from %STRING1\n\0" \
+    "RAIDBURN\0%STRING0 burn the %STRING2 of %STRING1\n\0" \
+    "RAIDSHIP\0%STRING0 sink a %STRING2 at %STRING1\n\0" \
+    "RAIDGOLD\0%STRING0 take %NUMBER0 gold from %STRING1\n\0" \
+    "RAIDNOTHING\0%STRING0 driven off from %STRING1\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18685,6 +18691,79 @@ static int job_set(void *name, int chosen, void *typed, int kind)
 
 static void run_set_job_cases(void) { run_popup_ask_cases(job_set); }
 
+/* resolve_raid
+ * Run as special_kill's runner runs it, the fight's case going on with the raid's own.
+ * Every tribe is named by text NAME_WORD. Where the original reads the kind of the record
+ * before the unit table (B111), it reads the last colony's stock of cloth; the oracle keeps
+ * other data there, so that byte is saved, holds the case's byte while the routine runs, and
+ * is put back.
+ * case:   the fight's case; the tribe's nation, the colony, the settlement raiding and
+ *         whether the raid is forced (16-bit each); every byte of RAID_TRIBES tribes and
+ *         RAID_POWERS powers; how many settlements the game counts (16-bit); every byte of
+ *         RAID_SETTLEMENTS settlements and RAID_BUILDINGS buildings; the job worked in each
+ *         building (one byte each); the byte read before the unit table.
+ * answer: the fight's answer, nought standing for what the routine gives; every byte of the
+ *         fight's colonies, the tribes, the powers and the settlements.
+ */
+extern void resolve_raid(int native, int colony, int settlement, int force, int unused1);
+
+#define RAID_TRIBES 8
+#define RAID_POWERS 4
+#define RAID_SETTLEMENTS 4
+#define RAID_BUILDINGS 42
+#define RAID_UNUSED_ARGUMENT 0
+
+struct raid_case {
+    i16 arguments[4];
+    unsigned char tribes[RAID_TRIBES][sizeof(Tribe)];
+    unsigned char nations[RAID_POWERS][sizeof(Nation)];
+    i16 settlement_count;
+    unsigned char settlements[RAID_SETTLEMENTS][sizeof(Settlement)];
+    unsigned char buildings[RAID_BUILDINGS][sizeof g_buildings[0]];
+    signed char jobs_of_buildings[RAID_BUILDINGS];
+    unsigned char byte_before_the_units;
+} __attribute__((packed));
+
+static int colony_raided(void *name, int chosen, void *typed, int kind)
+{
+    struct kill_case fight;
+    struct raid_case raid;
+    unsigned char *byte_before_the_units;
+    unsigned char oracle_byte;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&fight, sizeof fight) || !read_exactly(&raid, sizeof raid))
+        exit(1);
+    set_up_the_fight(&fight);
+    for (index = 0; index < RAID_TRIBES; index++)
+        g_tribe[index].name = NAME_WORD;
+    __builtin_memcpy(g_tribes, raid.tribes, sizeof raid.tribes);
+    __builtin_memcpy(g_nations, raid.nations, sizeof raid.nations);
+    g_game.settlement_count = raid.settlement_count;
+    __builtin_memcpy(g_settlements, raid.settlements, sizeof raid.settlements);
+    __builtin_memcpy(g_buildings, raid.buildings, sizeof raid.buildings);
+    __builtin_memcpy(g_job_of_building, raid.jobs_of_buildings, sizeof raid.jobs_of_buildings);
+    byte_before_the_units =
+        (unsigned char *)g_units - sizeof(Unit) + __builtin_offsetof(Unit, type);
+    oracle_byte = *byte_before_the_units;
+    *byte_before_the_units = raid.byte_before_the_units;
+    resolve_raid(raid.arguments[0], raid.arguments[1], raid.arguments[2], raid.arguments[3],
+                 RAID_UNUSED_ARGUMENT);
+    *byte_before_the_units = oracle_byte;
+    write_the_fight(0);
+    write_exactly(g_colonies, KILL_COLONIES * sizeof g_colonies[0]);
+    write_exactly(g_tribes, sizeof raid.tribes);
+    write_exactly(g_nations, sizeof raid.nations);
+    write_exactly(g_settlements, sizeof raid.settlements);
+    return 0;
+}
+
+static void run_resolve_raid_cases(void) { run_popup_ask_cases(colony_raided); }
+
 /* tribe_trade
  * Run as piss_off's runner runs it: tribe_burn_missions' case first, then the trade's own,
  * the unit given as the case's letters and the power, one of the four or none, as its flags.
@@ -20369,6 +20448,7 @@ const struct oracle_runner window_system_runners[] = {
     { "explore_square", run_explore_square_cases },
     { "create_unit", run_create_unit_cases },
     { "set_job", run_set_job_cases },
+    { "resolve_raid", run_resolve_raid_cases },
     { "tribe_trade", run_tribe_trade_cases },
     { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },

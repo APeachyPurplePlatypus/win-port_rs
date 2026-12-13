@@ -45,6 +45,7 @@ use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_options::game_colony_options;
+use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_rows::{colony_win_draw_individual, SLOT_KINDS};
 use colonization_rules::colony_sight::coronado_colony;
@@ -970,7 +971,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 150] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 156] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1174,6 +1175,12 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 150] = [
         b"%NUMBER1 %STRING1 for %NUMBER0 %STRING0 or %NUMBER2 gold\n\nSwap\nSell\nLeave\n\0",
     ),
     (b"TOOMANYUNITS", b"No room for another unit\n\0"),
+    (b"RAIDWREAK", b"%STRING0 raid %STRING3 %STRING1\n\0"),
+    (b"RAIDSTORES", b"%STRING0 take %STRING2 from %STRING1\n\0"),
+    (b"RAIDBURN", b"%STRING0 burn the %STRING2 of %STRING1\n\0"),
+    (b"RAIDSHIP", b"%STRING0 sink a %STRING2 at %STRING1\n\0"),
+    (b"RAIDGOLD", b"%STRING0 take %NUMBER0 gold from %STRING1\n\0"),
+    (b"RAIDNOTHING", b"%STRING0 driven off from %STRING1\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29220,6 +29227,7 @@ struct AskCase {
     exploration: Option<ExploreCase>,
     creation: Option<CreateCase>,
     job: Option<JobCase>,
+    raid: Option<RaidCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
     meeting: Option<WagonMeeting>,
@@ -32397,6 +32405,234 @@ thread_local! {
     static JOB_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
 }
 
+/// A tribe's raid on one of a fight's colonies, the fight's case saying everything else:
+/// the tribe's nation, the colony, the settlement raiding and whether the raid is forced;
+/// every byte of the tribes, the powers, the settlements and the buildings; the job worked
+/// in each building; and the byte the original reads before the unit table (B111).
+#[derive(Clone)]
+struct RaidCase {
+    arguments: [i16; 4],
+    tribes: [[u8; colonization_rules::tribe::TRIBE_RECORD_BYTES]; KILL_TRIBES],
+    nations: [[u8; nation::NATION_RECORD_BYTES]; 4],
+    settlement_count: i16,
+    settlements: [[u8; SETTLEMENT_BYTES]; BURNED_SETTLEMENTS],
+    buildings: [[u8; colonization_rules::building::BUILDING_RECORD_BYTES]; RAID_BUILDINGS],
+    jobs_of_buildings: [i8; RAID_BUILDINGS],
+    byte_before_the_units: u8,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const RAID_BUILDINGS: usize = 42;
+const RAID_MOST_PEOPLE: usize = 32;
+/// Jobs the colony's people work: a few, so that several work in each burnt building.
+const RAID_JOBS: u32 = 6;
+/// What the colony builds: nothing, each building and some unit kinds.
+const RAID_ITEMS: u32 = 60;
+/// Turns: each side of the turns the two easiest levels spare buildings and ships.
+const RAID_TURNS: [i16; 6] = [0, 39, 40, 79, 80, 0x200];
+const RAID_INDEPENDENCE_FLAG: i16 = 1;
+const RAID_GOODS: usize = 16;
+const RAID_MUSKETS: usize = 15;
+/// Stocks: most too few to take, each side of the least taken and of the most that sends
+/// raiders without horses for horses first, and large.
+const RAID_STOCKS: [i16; 10] = [0, 0, 0, 5, 9, 10, 52, 53, 300, 0x7fff];
+/// Muskets: mostly a stock whose half is fifty, the most taken that arms one brave rather
+/// than two.
+const RAID_MUSKETS_STOCKS: [i16; 6] = [100, 101, 100, 101, 49, 0x7fff];
+const RAID_HORSE_HERDS: [i8; 4] = [0, 0, 1, 5];
+/// Treasuries: below, at and above the least taken, and large enough to be capped.
+const RAID_GOLD: [i32; 10] = [-1000, -50, 0, 49, 50, 100, 1000, 5000, 30000, 1_000_000];
+/// Bytes read as the kind of the record before the unit table: ships and others.
+const RAID_BYTES_BEFORE_THE_UNITS: [u8; 5] = [0, 13, 15, 18, 0xff];
+/// The oracle keeps unit kind 23's moves where the original keeps that byte.
+const RAID_KIND_BEFORE_THE_UNITS: usize = 23;
+const RAID_MOVES_OFFSET: usize = 4;
+const RAID_UNIT_KIND_OFFSET: usize = 2;
+const RAID_LINE_STARTS: [i8; 2] = [-1, -0x80];
+/// The raid restarts the generator from the clock: the run starts at any of its seeds.
+const RAID_SEEDS: u32 = 0x8000;
+
+impl RaidCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.arguments);
+        bytes.extend(self.tribes.concat());
+        bytes.extend(self.nations.concat());
+        bytes.extend(self.settlement_count.to_le_bytes());
+        bytes.extend(self.settlements.concat());
+        bytes.extend(self.buildings.concat());
+        bytes.extend(self.jobs_of_buildings.map(|job| job as u8));
+        bytes.push(self.byte_before_the_units);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for words in &mut game.tribe_words {
+            words.0[..2].copy_from_slice(&NAME_WORD.to_le_bytes());
+        }
+        for (record, bytes) in game.tribes.iter_mut().zip(&self.tribes) {
+            record.0 = *bytes;
+        }
+        for (record, bytes) in game.nations.iter_mut().zip(&self.nations) {
+            record.0 = *bytes;
+        }
+        game.header.set_settlement_count(self.settlement_count);
+        for (record, bytes) in game.settlements.iter_mut().zip(&self.settlements) {
+            record.0 = *bytes;
+        }
+        for (record, bytes) in game.buildings.iter_mut().zip(&self.buildings) {
+            record.0 = *bytes;
+        }
+        game.job_of_building = self.jobs_of_buildings.map(|job| job as u8);
+        let last_colony = &mut game.colonies[colony::COLONY_TABLE_CAPACITY - 1];
+        last_colony.0[COLONY_BYTES - UNIT_BYTES + RAID_UNIT_KIND_OFFSET] =
+            self.byte_before_the_units;
+        RAID_ARGUMENTS.with(|arguments| arguments.set(self.arguments));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.colonies[..KILL_COLONIES] {
+            bytes.extend(record.0);
+        }
+        for record in &game.tribes[..KILL_TRIBES] {
+            bytes.extend(record.0);
+        }
+        for record in &game.nations {
+            bytes.extend(record.0);
+        }
+        for record in &game.settlements[..BURNED_SETTLEMENTS] {
+            bytes.extend(record.0);
+        }
+        bytes
+    }
+}
+
+thread_local! {
+    static RAID_ARGUMENTS: Cell<[i16; 4]> = const { Cell::new([0; 4]) };
+}
+
+/// A raid on a colony of the fight's case, with the fight's turn and game flags made the
+/// raid's; a colony asked for past those counted raids the first. Left out: independence
+/// declared, where a ship sunk with no winner (B111) is named by a nation the original never
+/// sets; and colonies of more than 32 people or fewer than none, and treasuries below -1000,
+/// whose share of gold taken would not fit 16 bits, where the oracle's arithmetic is wider.
+fn random_raid_case(dice: &mut Dice, fight: &mut KillCase) -> RaidCase {
+    let tribe = dice.roll(KILL_TRIBES as u32) as i16;
+    let tribe_nation = tribe + i16::from(EUROPEAN_NATION_COUNT);
+    let colony = dice.roll(KILL_COLONIES as u32) as usize;
+    fight.turn = dice.pick(&RAID_TURNS);
+    fight.game_flags &= !RAID_INDEPENDENCE_FLAG;
+    for record in &mut fight.colonies {
+        record[colony::POPULATION_OFFSET] = dice.roll(RAID_MOST_PEOPLE as u32 + 1) as u8;
+        for job in &mut record[colony::JOBS_OFFSET..][..RAID_MOST_PEOPLE] {
+            *job = dice.roll(RAID_JOBS) as u8;
+        }
+        record[colony::CONSTRUCTION_ITEM_OFFSET] = (dice.roll(RAID_ITEMS) as i16 - 1) as u8;
+        for goods in 0..RAID_GOODS {
+            let stock = match goods {
+                RAID_MUSKETS => dice.pick(&RAID_MUSKETS_STOCKS),
+                _ => dice.pick(&RAID_STOCKS),
+            };
+            record[colony::STOCK_OFFSET + 2 * goods..][..2].copy_from_slice(&stock.to_le_bytes());
+        }
+    }
+    let nation = i16::from(fight.colonies[colony][colony::NATION_OFFSET]);
+    let byte_before_the_units = dice.pick(&RAID_BYTES_BEFORE_THE_UNITS);
+    fight.kinds[RAID_KIND_BEFORE_THE_UNITS][RAID_MOVES_OFFSET] = byte_before_the_units;
+    let (tribes, nations) = random_raid_parties(dice);
+    let burn = random_burn_case(dice, tribe, nation);
+    let settlements = std::array::from_fn(|index| {
+        let mut settlement = Settlement::BLANK;
+        let (owner, mission) = burn.settlements[index];
+        settlement.0[settlement::OWNER_OFFSET] = owner;
+        settlement.0[settlement::MISSION_OFFSET] = mission;
+        for power in 0..4 {
+            let anger = dice.pick(&SETTLEMENT_ANGERS).to_le_bytes();
+            settlement.0[settlement::ANGER_OFFSET + 2 * power..][..2].copy_from_slice(&anger);
+        }
+        settlement.0
+    });
+    RaidCase {
+        arguments: [
+            tribe_nation,
+            colony as i16,
+            dice.roll(BURNED_SETTLEMENTS as u32) as i16,
+            dice.roll(2) as i16,
+        ],
+        tribes,
+        nations,
+        settlement_count: burn.settlement_count,
+        settlements,
+        buildings: random_raid_buildings(dice),
+        jobs_of_buildings: std::array::from_fn(|_| dice.roll(RAID_JOBS + 1) as i8 - 1),
+        byte_before_the_units,
+    }
+}
+
+/// The tribes and the powers: their treaties and alarms with each other as piss_off's case
+/// has them, the tribes' horses and muskets, and the powers' treasuries and Pocahontas.
+#[allow(clippy::type_complexity)]
+fn random_raid_parties(
+    dice: &mut Dice,
+) -> (
+    [[u8; colonization_rules::tribe::TRIBE_RECORD_BYTES]; KILL_TRIBES],
+    [[u8; nation::NATION_RECORD_BYTES]; 4],
+) {
+    let mut tribes = [Tribe::BLANK; KILL_TRIBES];
+    let mut nations = [Nation::BLANK; 4];
+    for (index, tribe) in tribes.iter_mut().enumerate() {
+        tribe.set_muskets(dice.roll(0x100) as u8 as i8);
+        tribe.set_horse_herds(dice.pick(&RAID_HORSE_HERDS));
+        tribe.set_horses(dice.roll(0x10000) as u16 as i16);
+        let _ = index;
+    }
+    for tribe in 0..KILL_TRIBES as i16 {
+        let tribe_nation = tribe + i16::from(EUROPEAN_NATION_COUNT);
+        for power in 0..4 {
+            set_anger(
+                &mut tribes,
+                tribe,
+                power,
+                dice.pick(&ALARMS_GIVEN),
+                "raid case",
+            );
+            for (holder, other) in [(tribe_nation, power), (power, tribe_nation)] {
+                let treaty = i16::from(dice.pick(&TREATIES_GIVEN));
+                set_treaty(&mut nations, &mut tribes, holder, other, treaty);
+            }
+        }
+    }
+    for record in &mut nations {
+        let gold = dice.pick(&RAID_GOLD).to_le_bytes();
+        record.0[nation::GOLD_OFFSET..][..4].copy_from_slice(&gold);
+        record.0[nation::FATHER_BITS_OFFSET + POCAHONTAS_BYTE] = dice.pick(&THIRD_FATHERS_BYTES);
+    }
+    (tribes.map(|tribe| tribe.0), nations.map(|record| record.0))
+}
+
+/// Buildings in lines, each built up from the one before it, named by the texts of the
+/// search pool; their other bytes anything.
+fn random_raid_buildings(
+    dice: &mut Dice,
+) -> [[u8; colonization_rules::building::BUILDING_RECORD_BYTES]; RAID_BUILDINGS] {
+    let mut buildings: [[u8; colonization_rules::building::BUILDING_RECORD_BYTES]; RAID_BUILDINGS] =
+        std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8));
+    for building in 0..RAID_BUILDINGS {
+        let name = (building as i16 % CARGO_NAME_TEXTS).to_le_bytes();
+        buildings[building][colonization_rules::building::NAME_OFFSET..][..2]
+            .copy_from_slice(&name);
+        buildings[building][GREATER_BUILDING_OFFSET] = dice.pick(&RAID_LINE_STARTS) as u8;
+        let starts_a_line = building == 0 || dice.roll(3) == 0;
+        if starts_a_line {
+            buildings[building][LESSER_BUILDING_OFFSET] = dice.pick(&RAID_LINE_STARTS) as u8;
+        } else {
+            buildings[building][LESSER_BUILDING_OFFSET] = building as u8 - 1;
+            buildings[building - 1][GREATER_BUILDING_OFFSET] = building as u8;
+        }
+    }
+    buildings
+}
+
 fn random_kill_units(
     dice: &mut Dice,
     kinds: &[[u8; colonization_rules::unit_type::UNIT_TYPE_RECORD_BYTES]],
@@ -34323,6 +34559,9 @@ impl AskCase {
         if let Some(job) = &self.job {
             bytes.extend(job.oracle_input());
         }
+        if let Some(raid) = &self.raid {
+            bytes.extend(raid.oracle_input());
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.oracle_input());
         }
@@ -34490,6 +34729,9 @@ impl AskCase {
         if let Some(job) = &self.job {
             job.set_up(&mut game);
         }
+        if let Some(raid) = &self.raid {
+            raid.set_up(&mut game);
+        }
         if let Some(trade) = &self.trade {
             trade.set_up(&mut game, self.letter_limit);
         }
@@ -34652,6 +34894,9 @@ impl AskCase {
         }
         if self.job.is_some() {
             bytes.extend(JobCase::written(&game));
+        }
+        if self.raid.is_some() {
+            bytes.extend(RaidCase::written(&game));
         }
         if self.promotion.is_some() {
             bytes.extend(PromotionCase::written(&game));
@@ -34874,6 +35119,8 @@ enum Asking {
     Creating,
     /// One of a colony's people is put to a job, as the case lays out.
     SettingJob,
+    /// A tribe raids a colony, as the fight's case and the raid's lay out.
+    Raiding,
     /// A power's units off the map are taken away, as the village's case and the units'
     /// kinds lay out.
     KillingOffboard,
@@ -35042,6 +35289,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Exploring
         | Asking::Creating
         | Asking::SettingJob
+        | Asking::Raiding
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -35109,6 +35357,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Exploring
                 | Asking::Creating
                 | Asking::SettingJob
+                | Asking::Raiding
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
                 | Asking::Promoting
@@ -35285,9 +35534,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Capturing => Some(random_capture_case(dice, letter_limit)),
         _ => None,
     };
-    let kill = match asking {
-        Asking::Killing => Some(random_kill_case(dice)),
+    let mut kill = match asking {
+        Asking::Killing | Asking::Raiding => Some(random_kill_case(dice)),
         Asking::KillingStack => Some(random_kill_stack_case(dice)),
+        _ => None,
+    };
+    let raid = match (asking, &mut kill) {
+        (Asking::Raiding, Some(fight)) => Some(random_raid_case(dice, fight)),
         _ => None,
     };
     let foreign = match asking {
@@ -35401,7 +35654,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Overboarding => &OVERBOARD_ANSWERS,
         Asking::Capturing => &CAPTURE_ANSWERS,
-        Asking::Killing | Asking::KillingStack => &KILL_ANSWERS,
+        Asking::Killing | Asking::KillingStack | Asking::Raiding => &KILL_ANSWERS,
         Asking::TradingAbroad => &FOREIGN_ANSWERS,
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
@@ -35426,7 +35679,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             ],
             empty_texts: dice.roll(4) as u16,
             flipped_checks,
-            ticks: dice.pick(&[0, 1000, -20, 0x1234_5678]),
+            ticks: match asking {
+                Asking::Raiding => dice.roll(RAID_SEEDS) as i32,
+                _ => dice.pick(&[0, 1000, -20, 0x1234_5678]),
+            },
             tick_step: dice.pick(&[1, 4, 15, 16]),
             ..PopupRun::default()
         },
@@ -35468,6 +35724,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         exploration,
         creation,
         job,
+        raid,
         offboard_kinds,
         purge,
         promotion,
@@ -38085,6 +38342,26 @@ fn set_job_matches_the_original() {
         Asking::SettingJob,
         4000,
         0x5c7a,
+    );
+}
+
+#[test]
+fn resolve_raid_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "resolve_raid",
+        |game, system, controls, report, _, _, fonts| {
+            let [native, colony, settlement, force] = RAID_ARGUMENTS.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            resolve_raid(
+                game, system, &mut clock, controls, report, native, colony, settlement, force,
+                fonts,
+            );
+            KILL_GIVEN.with(|given| given.set(0));
+            0
+        },
+        Asking::Raiding,
+        4000,
+        0x5c7b,
     );
 }
 
