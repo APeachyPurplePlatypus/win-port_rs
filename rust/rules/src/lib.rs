@@ -287,6 +287,7 @@ pub mod village_threat;
 pub mod village_trade;
 pub mod vlist;
 pub mod voyage;
+pub mod wagon_encounters;
 pub mod water_pictures;
 pub mod window_caption;
 pub mod window_classes;

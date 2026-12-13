@@ -366,6 +366,7 @@ use colonization_rules::village_teaching::tribe_live;
 use colonization_rules::village_threat::village_anger;
 use colonization_rules::village_trade::tribe_trade;
 use colonization_rules::vlist::VList;
+use colonization_rules::wagon_encounters::tribe_hostile;
 use colonization_rules::water_pictures::init_water_sprites;
 use colonization_rules::window_caption::*;
 use colonization_rules::window_classes::*;
@@ -957,7 +958,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 144] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 147] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1152,6 +1153,9 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 144] = [
     (b"VETERAN", b"%STRING0 hardened\n\0"),
     (b"VALOR", b"%STRING0: %STRING1 to %STRING2\n\0"),
     (b"HAVETREATY", b"%STRING0 near\n\0"),
+    (b"KILLWAGONS", b"%STRING0 burn the wagons\n\0"),
+    (b"MADATWAGONS", b"%STRING0 turn the wagons back\n\0"),
+    (b"GRUDGEWAGONS", b"%STRING0 trade, grudgingly\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29194,6 +29198,7 @@ struct AskCase {
     overboard: Option<OverboardCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
+    meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     sight: Option<SightCase>,
     strength: Option<StrengthCase>,
@@ -32085,6 +32090,123 @@ impl SiegeCase {
     }
 }
 
+/// A tribe meeting a wagon train, laid over the trade's case: the tribe's anger with each
+/// power, after the word the original reads as its anger with no power, the wagon train's owner byte, home and the units above and below it, the records
+/// after it, the units counted past it, the unit selected, each power's count of units and
+/// the feature plane. Every record before the wagon train is blank.
+#[derive(Clone)]
+struct WagonMeeting {
+    angers: [i16; MEETING_ANGERS_GIVEN],
+    owner: u8,
+    home: i8,
+    above: i16,
+    below: i16,
+    records_after: [[u8; colonization_rules::unit::UNIT_RECORD_BYTES]; MEETING_RECORDS_AFTER],
+    units_after: i16,
+    selected_unit: i16,
+    unit_counts: [u8; 4],
+    features: [u8; TRADE_MAP_BYTES],
+}
+
+/// Matches `oracle/groups/window_system.c`: the records written, enough for the last unit
+/// that trades and the records after it, and where a tribe's anger with the powers is.
+const MEETING_RECORDS: usize = 20;
+const MEETING_RECORDS_AFTER: usize = 3;
+const MEETING_ANGER_OFFSET: usize = 70;
+/// The angers given: the word before the powers', then each power's.
+const MEETING_ANGERS_GIVEN: usize = 5;
+/// Angers: none, either side of the roll's half and of its top, and past it. An anger
+/// whose double leaves 16 bits is left out, where the oracle's 32-bit arithmetic would part
+/// from the original's.
+const MEETING_ANGERS: [i16; 9] = [0, 1, 100, 249, 250, 499, 500, 600, -5];
+/// Owners: each power and two tribes, under random high bits.
+const MEETING_OWNERS: [u8; 6] = [0, 1, 2, 3, 4, 7];
+/// Homes: none, and the village traded with. Another settlement is left out: its record
+/// is not part of the trade's case.
+const MEETING_HOMES: [i8; 2] = [-1, TRADE_VILLAGE as i8];
+
+fn random_wagon_meeting(dice: &mut Dice, unit: i16) -> WagonMeeting {
+    let units_after = dice.roll(MEETING_RECORDS_AFTER as u32 + 1) as i16;
+    let unit_count = unit + 1 + units_after;
+    let any_record = |dice: &mut Dice| dice.roll(unit_count as u32 + 1) as i16 - 1;
+    let other_record = |dice: &mut Dice| loop {
+        let record = any_record(dice);
+        if record != unit {
+            break record;
+        }
+    };
+    let mut records_after: [[u8; colonization_rules::unit::UNIT_RECORD_BYTES];
+        MEETING_RECORDS_AFTER] = std::array::from_fn(|_| random_record_bytes(dice));
+    for record in &mut records_after {
+        let mut unit = Unit(*record);
+        unit.set_unit_above(any_record(dice));
+        unit.set_unit_below(any_record(dice));
+        *record = unit.0;
+    }
+    WagonMeeting {
+        angers: std::array::from_fn(|_| dice.pick(&MEETING_ANGERS)),
+        owner: dice.pick(&MEETING_OWNERS) | (dice.roll(0x10) as u8) << 4,
+        home: dice.pick(&MEETING_HOMES),
+        above: other_record(dice),
+        below: other_record(dice),
+        records_after,
+        units_after,
+        selected_unit: dice.pick(&[0, unit, unit + 1, MEETING_RECORDS as i16 - 1, -1]),
+        unit_counts: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        features: std::array::from_fn(|_| dice.roll(0x100) as u8),
+    }
+}
+
+impl WagonMeeting {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.angers);
+        bytes.extend([self.owner, self.home as u8]);
+        bytes.extend(numbers_bytes(&[self.above, self.below]));
+        bytes.extend(self.records_after.iter().flatten());
+        bytes.extend(numbers_bytes(&[self.units_after, self.selected_unit]));
+        bytes.extend(self.unit_counts);
+        bytes.extend(self.features);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit: i16) {
+        let tribe = &mut game.tribes[game.current.tribe_record].0;
+        for (place, anger) in self.angers.iter().enumerate() {
+            put_i16(tribe, MEETING_ANGER_OFFSET - 2 + 2 * place, *anger);
+        }
+        let unit_index = unit as usize;
+        let wagons = &mut game.units.records[unit_index];
+        wagons.0[OWNER_AND_FLAGS_OFFSET] = self.owner;
+        wagons.set_home(self.home);
+        wagons.set_unit_above(self.above);
+        wagons.set_unit_below(self.below);
+        for (record, after) in game.units.records[unit_index + 1..]
+            .iter_mut()
+            .zip(&self.records_after)
+        {
+            record.0 = *after;
+        }
+        game.header.set_unit_count(unit + 1 + self.units_after);
+        game.header.set_selected_unit(self.selected_unit);
+        game.standings.unit_counts[..4].copy_from_slice(&self.unit_counts);
+        game.map.features = self.features.to_vec();
+        for (tribe, words) in game.tribe_words.iter_mut().enumerate() {
+            words.0[TRIBE_ADJECTIVE_OFFSET..][..2]
+                .copy_from_slice(&(tribe as i16 % 2).to_le_bytes());
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[game.header.unit_count(), game.header.selected_unit()]);
+        bytes.extend(&game.standings.unit_counts[..4]);
+        bytes.extend(&game.map.features);
+        for record in &game.units.records[..MEETING_RECORDS] {
+            bytes.extend(record.0);
+        }
+        bytes
+    }
+}
+
 /// The units asked about: none, as for a trade route's stop, and the one placed.
 const PORT_ASKING_UNITS: [i16; 2] = [-1, PORT_UNIT as i16];
 /// Ports chosen to begin with: none, colonies on each page, and Europe.
@@ -32952,6 +33074,9 @@ impl AskCase {
         if let Some(learning) = &self.learning {
             bytes.extend(learning.oracle_input());
         }
+        if let Some(meeting) = &self.meeting {
+            bytes.extend(meeting.oracle_input());
+        }
         if let Some(threat) = &self.threat {
             bytes.extend(threat.oracle_input());
         }
@@ -33098,6 +33223,9 @@ impl AskCase {
         if let Some(learning) = &self.learning {
             learning.set_up(&mut game, self.letter_limit);
         }
+        if let Some(meeting) = &self.meeting {
+            meeting.set_up(&mut game, self.letter_limit);
+        }
         if let Some(threat) = &self.threat {
             threat.set_up(&mut game);
         }
@@ -33242,6 +33370,9 @@ impl AskCase {
         }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.written(&game, self.letter_limit));
+        }
+        if self.meeting.is_some() {
+            bytes.extend(WagonMeeting::written(&game));
         }
         if self.threat.is_some() {
             bytes.extend(MenaceCase::written(&game));
@@ -33444,6 +33575,8 @@ enum Asking {
     Fortifying,
     /// The units around the current colony are counted, as the siege's case lays out.
     Besieging,
+    /// A tribe meets a wagon train, as the trade's case and the meeting's lay out.
+    MeetingWagons,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -33594,7 +33727,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText => 0,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
-        Asking::Learning => dice.pick(&TRADE_UNITS),
+        Asking::Learning | Asking::MeetingWagons => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
@@ -33616,7 +33749,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::PickingRoute => dice.pick(&ROUTE_KINDS),
             Asking::Defending | Asking::ChoosingDefender => dice.roll(VILLAGE_UNITS as u32) as i16,
             Asking::PickingPort => random_port_arguments(dice, letter_limit).as_flags(),
-            Asking::Trading => dice.pick(&TRADE_POWERS),
+            Asking::Trading | Asking::MeetingWagons => dice.pick(&TRADE_POWERS),
             Asking::Learning => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::Menacing => random_menaced_flags(dice),
             Asking::Sighting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
@@ -33642,6 +33775,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Asking::PickingPort
                 | Asking::Trading
                 | Asking::Learning
+                | Asking::MeetingWagons
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
                 | Asking::AdjustingTax
@@ -33732,18 +33866,22 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let trade = match asking {
-        Asking::Trading | Asking::Learning => Some(random_trade_case(dice)),
+        Asking::Trading | Asking::Learning | Asking::MeetingWagons => Some(random_trade_case(dice)),
         _ => None,
     };
     let learning = match asking {
         Asking::Learning => Some(random_learning_case(dice)),
         _ => None,
     };
+    let meeting = match asking {
+        Asking::MeetingWagons => Some(random_wagon_meeting(dice, letter_limit)),
+        _ => None,
+    };
     let burn = match asking {
         Asking::BurningMissions | Asking::RaisingAlarm | Asking::BurningMission => {
             Some(random_burn_case(dice, letter_limit, kind))
         }
-        Asking::Trading | Asking::Learning => trade
+        Asking::Trading | Asking::Learning | Asking::MeetingWagons => trade
             .as_ref()
             .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
@@ -33908,7 +34046,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::OrderingToPort => &PORT_ORDER_ANSWERS,
         Asking::Overboarding => &OVERBOARD_ANSWERS,
-        Asking::Trading => &TRADE_ANSWERS,
+        Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
         _ => &ASK_ANSWERS,
@@ -33925,7 +34063,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             later_answers: [
                 dice.pick(answers),
                 match asking {
-                    Asking::Trading => dice.pick(answers),
+                    Asking::Trading | Asking::MeetingWagons => dice.pick(answers),
                     _ => CANCELLED,
                 },
             ],
@@ -33977,6 +34115,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         ports,
         trade,
         learning,
+        meeting,
         threat,
         sight,
         strength,
@@ -36391,5 +36530,32 @@ fn siege_check_2_matches_the_original() {
         Asking::Besieging,
         3000,
         0x5c6c,
+    );
+}
+
+/// Enough cases that the roll lands on exactly twice the anger, the edge between sending the
+/// wagons away and trading.
+#[test]
+fn tribe_hostile_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_hostile",
+        |game, system, controls, report, text, nation, fonts| {
+            let tribe_nation = game.current.tribe_requested + i16::from(EUROPEAN_NATION_COUNT);
+            let destroyed = tribe_hostile(
+                game,
+                system,
+                controls,
+                report,
+                text.chosen,
+                TRADE_VILLAGE as i16,
+                nation,
+                tribe_nation,
+                fonts,
+            );
+            i16::from(destroyed)
+        },
+        Asking::MeetingWagons,
+        12000,
+        0x5c6d,
     );
 }

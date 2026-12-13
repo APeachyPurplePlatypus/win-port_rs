@@ -8,3 +8,4 @@ kill_offboard popm original_popm
 purge_square popm original_popm
 try_to_improve popm original_popm
 orders_fortify popm original_popm
+tribe_hostile popm original_popm

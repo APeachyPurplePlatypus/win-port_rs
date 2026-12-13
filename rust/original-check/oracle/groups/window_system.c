@@ -15147,6 +15147,9 @@ extern Font *g_popup_font_small;
     "VETERAN\0%STRING0 hardened\n\0" \
     "VALOR\0%STRING0: %STRING1 to %STRING2\n\0" \
     "HAVETREATY\0%STRING0 near\n\0" \
+    "KILLWAGONS\0%STRING0 burn the wagons\n\0" \
+    "MADATWAGONS\0%STRING0 turn the wagons back\n\0" \
+    "GRUDGEWAGONS\0%STRING0 trade, grudgingly\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18165,6 +18168,99 @@ static int learned(void *name, int unit, void *typed, int nation)
 
 static void run_tribe_live_cases(void) { run_popup_ask_cases(learned); }
 
+/* tribe_hostile
+ * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
+ * its flags, the tribe's nation as the trade gives it. Every record of the first
+ * MEETING_RECORDS is blank before the trade's case is set up. The case goes on with the
+ * meeting's own case:
+ * case:   the word before the tribe's anger with the powers, which the original reads as its
+ *         anger with no power, then its anger with each power (16-bit each); the unit's owner byte and home
+ *         (one byte each) and the units above and below it (16-bit each); the
+ *         MEETING_RECORDS_AFTER records after it; the units counted past it and the unit
+ *         selected (16-bit each); each power's count of units (one byte each); the feature
+ *         plane. Tribe t's adjective is text t % 2.
+ * answer: before popup_ask's answer, whether the wagons were destroyed, what tribe_trade's
+ *         runner writes, then the units counted and the unit selected (16-bit each), each
+ *         power's count of units, the feature plane and the first MEETING_RECORDS records. */
+#define MEETING_RECORDS 20
+#define MEETING_RECORDS_AFTER 3
+#define MEETING_ADJECTIVES 2
+
+extern int tribe_hostile(int unit, int settlement, int nation, int tribe);
+
+#define MEETING_ANGERS_GIVEN 5
+
+struct meeting_case {
+    i16 angers[MEETING_ANGERS_GIVEN];
+    unsigned char owner;
+    signed char home;
+    i16 above;
+    i16 below;
+    Unit records_after[MEETING_RECORDS_AFTER];
+    i16 units_after;
+    i16 selected_unit;
+    unsigned char unit_counts[TRADE_POWERS];
+    unsigned char features[TRADE_MAP_BYTES];
+} __attribute__((packed));
+
+static unsigned char meeting_features[TRADE_MAP_BYTES];
+
+static int wagons_met(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct meeting_case meeting;
+    int index;
+    int destroyed;
+    u32 state;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&meeting, sizeof meeting))
+        exit(1);
+    __builtin_memset(g_units, 0, MEETING_RECORDS * sizeof g_units[0]);
+    set_up_the_trade(&trade, unit);
+    for (index = 0; index < MEETING_ANGERS_GIVEN; index++)
+        __builtin_memcpy((char *)g_tribes[trade.tribe].anger + 2 * (index - 1), &meeting.angers[index], 2);
+    g_units[unit].flags = meeting.owner;
+    g_units[unit].home = meeting.home;
+    g_units[unit].link = meeting.above;
+    g_units[unit].link2 = meeting.below;
+    for (index = 0; index < MEETING_RECORDS_AFTER; index++)
+        g_units[unit + 1 + index] = meeting.records_after[index];
+    g_game.unit_count = unit + 1 + meeting.units_after;
+    g_game.selected_unit = meeting.selected_unit;
+    __builtin_memcpy(g_nation_unit_count, meeting.unit_counts, TRADE_POWERS);
+    __builtin_memcpy(meeting_features, meeting.features, TRADE_MAP_BYTES);
+    g_plane1 = meeting_features;
+    for (index = 0; index < TRIBES_NAMED; index++)
+        g_tribe[index].adjective = index % MEETING_ADJECTIVES;
+    destroyed = tribe_hostile(unit, TRADE_VILLAGE, nation, trade.tribe_nation);
+    write_the_missions();
+    write_exactly(&g_settlements[TRADE_VILLAGE], sizeof g_settlements[0]);
+    write_exactly(&g_tribes[trade.tribe], sizeof g_tribes[0]);
+    write_exactly(g_nations, TRADE_POWERS * sizeof g_nations[0]);
+    write_exactly(&g_units[unit], sizeof g_units[0]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_sell[index]);
+    for (index = 0; index < TRADE_GOODS; index++)
+        write_i16((i16)g_native_buy[index]);
+    write_i16((i16)g_cargo_amount);
+    state = (u32)generator_state;
+    write_exactly(&state, 4);
+    write_i16((i16)g_mood);
+    for (index = 0; index < TRADE_MESSAGE_NUMBERS; index++)
+        write_exactly(&g_text_args[index], 4);
+    write_i16(g_game.unit_count);
+    write_i16(g_game.selected_unit);
+    write_exactly(g_nation_unit_count, TRADE_POWERS);
+    write_exactly(meeting_features, TRADE_MAP_BYTES);
+    write_exactly(g_units, MEETING_RECORDS * sizeof g_units[0]);
+    return destroyed;
+}
+
+static void run_tribe_hostile_cases(void) { run_popup_ask_cases(wagons_met); }
+
 /* nth_cargo_vessel, nth_europe_vessel, nth_land_unit, reset_colony_units,
  * reset_europe_units, num_cargo_vessels and colony_cargo_units
  * Run as find_colony's runner runs it, the number looked for given as the case's letters.
@@ -19553,6 +19649,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_port", run_orders_port_cases },
     { "orders_overboard", run_orders_overboard_cases },
     { "tribe_trade", run_tribe_trade_cases },
+    { "tribe_hostile", run_tribe_hostile_cases },
     { "tribe_live", run_tribe_live_cases },
     { "europe_adjust_prices", run_europe_adjust_prices_cases },
     { "nth_cargo_vessel", run_nth_cargo_vessel_cases },
