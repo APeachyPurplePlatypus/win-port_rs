@@ -583,6 +583,8 @@ make_fake_type
 relocate_stacked_units
 move_to_top
 sort_stack_by_class
+master_unit_in_stack
+transit_class
 say_where
 comma_string
 say_number

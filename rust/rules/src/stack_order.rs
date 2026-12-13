@@ -100,6 +100,20 @@ pub fn sort_stack_by_class(
     }
 }
 
+/// The original's `master_unit_in_stack`: orders the stack a unit stands in by class, as
+/// [`sort_stack_by_class`] does, and gives the unit then on top of it.
+pub fn master_unit_in_stack(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    unit_index: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    sort_stack_by_class(game, host, controls, report, unit_index, fonts);
+    top_unit(&game.units, unit_index)
+}
+
 /// Moves each unit of the stack from `first_unit` down that is of the class asked for onto
 /// the square units are set aside on, and gives the last of them.
 fn set_aside(

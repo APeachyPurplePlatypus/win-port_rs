@@ -67,6 +67,7 @@ use colonization_rules::control_look::{
 use colonization_rules::control_making::sedit_box_ctor_1050_89e7;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
+use colonization_rules::crossings::transit_class;
 use colonization_rules::crown_purchases::royal_edicts;
 use colonization_rules::current::{set_colony, set_village};
 use colonization_rules::declaration_signing::declaration_of_independence;
@@ -294,7 +295,9 @@ use colonization_rules::stack_counts::{
     reset_europe_units,
 };
 use colonization_rules::stack_defence::best_defender;
-use colonization_rules::stack_order::{move_to_top, relocate_stacked_units, sort_stack_by_class};
+use colonization_rules::stack_order::{
+    master_unit_in_stack, move_to_top, relocate_stacked_units, sort_stack_by_class,
+};
 use colonization_rules::stack_placing::{
     make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
 };
@@ -29151,6 +29154,7 @@ struct AskCase {
     sight: Option<SightCase>,
     strength: Option<StrengthCase>,
     stops: Option<StopsCase>,
+    turns_at_sea: Option<[u8; SEARCHED_RECORDS]>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
 }
@@ -29379,6 +29383,16 @@ const PUT_DOWN_UNITS: [i16; 4] = [0, 1, 3, 5];
 /// to none; and for a reorder, none.
 const UNITS_MOVED: [i16; 5] = [0, 1, 2, 3, 5];
 const UNITS_SORTED: [i16; 6] = [-1, 0, 1, 2, 3, 5];
+/// Matches `oracle/groups/window_system.c`: the square that is not the colony's, where the
+/// put-down case stands units in Europe.
+const PUT_IN_EUROPE: i16 = 1;
+/// Places crossed to, as offsets from the power: the high seas both ways, and places far
+/// from Europe, which for some powers are on the map. Left out: Europe itself, the place
+/// crossed from, where a unit that arrives joins the stack being walked and is reached
+/// again, and the original walks it forever.
+const CROSSING_DESTINATIONS: [i16; 4] = [-16, -24, -28, -32];
+/// Turns at sea: arrived already, arriving now, and still at sea.
+const TURNS_AT_SEA: [u8; 4] = [0, 1, 2, 0xff];
 /// The column and row a unit taken off the map is left on, as bytes.
 const OFF_THE_MAP: u8 = 0xff;
 /// Pictures given to a unit made for the moment, which are kinds to `make_fake_unit_2`:
@@ -31977,6 +31991,9 @@ impl AskCase {
         if let Some(stops) = &self.stops {
             bytes.extend(stops.oracle_input());
         }
+        if let Some(turns_at_sea) = &self.turns_at_sea {
+            bytes.extend(turns_at_sea);
+        }
         bytes
     }
 
@@ -32078,6 +32095,12 @@ impl AskCase {
         }
         if let Some(stops) = &self.stops {
             stops.set_up(&mut game);
+        }
+        if let Some(turns_at_sea) = &self.turns_at_sea {
+            for (unit, turns) in game.units.records.iter_mut().zip(turns_at_sea) {
+                unit.set_counter(*turns);
+            }
+            game.header.set_turn_nation(game.current.nation);
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -32343,6 +32366,11 @@ enum Asking {
     SettingGameOptions,
     /// As `SettingColonyOptions`, for the debugging displays.
     SettingDebugDisplays,
+    /// The units at the current power's square in Europe, the power also on turn, count a
+    /// turn of a crossing, as the put-down case and the turns at sea give them, to the place
+    /// whose offset is given as the letters a box takes. The power on turn and the current
+    /// power are the same, so a crossing from the other's place is not told apart.
+    Crossing,
 }
 
 /// Maps searched: the largest the planes hold, and a small one.
@@ -32484,6 +32512,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
         Asking::SettingDebugDisplays => dice.pick(&DEBUG_FLAGS_SHOWN),
+        Asking::Crossing => dice.pick(&CROSSING_DESTINATIONS),
     };
     let kind = loop {
         let kind = match asking {
@@ -32507,6 +32536,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             | Asking::MakingUnit
             | Asking::MovingStack
             | Asking::SortingStack => dice.roll(2) as i16,
+            Asking::Crossing => PUT_IN_EUROPE,
             _ => 0,
         };
         if text == TEXT_OF_A_LIST || kind & HAS_LIST_FLAG == 0 {
@@ -32547,12 +32577,24 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             let (square, stack, _) = random_stack_search(dice, is_on_the_colony_square);
             (Some(square), Some(stack), None)
         }
-        Asking::PuttingDown | Asking::MakingUnit | Asking::MovingStack | Asking::SortingStack => {
+        Asking::PuttingDown
+        | Asking::MakingUnit
+        | Asking::MovingStack
+        | Asking::SortingStack
+        | Asking::Crossing => {
             let is_on_the_colony_square = kind == PUT_ON_THE_COLONY_SQUARE;
-            let is_moving = matches!(asking, Asking::MovingStack | Asking::SortingStack);
+            let is_moving = matches!(
+                asking,
+                Asking::MovingStack | Asking::SortingStack | Asking::Crossing
+            );
             let (mut square, mut stack, place) = loop {
                 let searched = random_stack_search(dice, is_on_the_colony_square);
-                if !is_moving || !touches_where_units_off_the_map_stand(searched.2) {
+                let crossed_to = searched.1.nation.wrapping_add(letter_limit);
+                let is_crossing_to_it = asking == Asking::Crossing
+                    && touches_where_units_off_the_map_stand((crossed_to, crossed_to));
+                if !is_moving
+                    || !touches_where_units_off_the_map_stand(searched.2) && !is_crossing_to_it
+                {
                     break searched;
                 }
             };
@@ -32660,6 +32702,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingStop => Some(random_stops_case(dice)),
         _ => None,
     };
+    let turns_at_sea = match asking {
+        Asking::Crossing => Some(std::array::from_fn(|_| dice.pick(&TURNS_AT_SEA))),
+        _ => None,
+    };
     let answers: &[i16] = match asking {
         Asking::PickingPort => &PORT_ANSWERS,
         Asking::Trading => &TRADE_ANSWERS,
@@ -32720,6 +32766,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         sight,
         strength,
         stops,
+        turns_at_sea,
         is_production_written: asking == Asking::RefreshingColony,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
@@ -33602,6 +33649,33 @@ fn stacks_moved_match_the_original() {
         Asking::SortingStack,
         400,
         0x5c42,
+    );
+    assert_popups_asked_as_the_original(
+        "transit_class",
+        |game, system, controls, report, text, _, fonts| {
+            transit_class(
+                game,
+                system,
+                controls,
+                report,
+                -EUROPE_SQUARE_OFFSET,
+                text.chosen,
+                fonts,
+            );
+            0
+        },
+        Asking::Crossing,
+        1000,
+        0x5c44,
+    );
+    assert_popups_asked_as_the_original(
+        "master_unit_in_stack",
+        |game, system, controls, report, text, _, fonts| {
+            master_unit_in_stack(game, system, controls, report, text.chosen, fonts)
+        },
+        Asking::SortingStack,
+        400,
+        0x5c43,
     );
 }
 
