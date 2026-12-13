@@ -258,6 +258,7 @@ pub mod stack_defence;
 pub mod stack_icons;
 pub mod stack_order;
 pub mod stack_placing;
+pub mod stop_orders;
 pub mod stop_picking;
 pub mod stop_setting;
 pub mod strategy;

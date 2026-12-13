@@ -15166,6 +15166,8 @@ extern Font *g_popup_font_small;
     "SIGNTREATY\0The %STRING0 and the %STRING1 make peace\n\0" \
     "CANCELPEACE\0The %STRING0 end their peace with the %STRING1\n\0" \
     "DECLAREWAR\0The %STRING0 declare war on the %STRING1\n\0" \
+    "CARGOUNLOAD\0Unload at %STRING0\n\0" \
+    "CARGOLOAD\0Load at %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -19206,6 +19208,64 @@ static int stop_named(void *name, int chosen, void *typed, int kind)
 
 static void run_route_name_cases(void) { run_popup_ask_cases(stop_named); }
 
+/* route_order
+ * Run as route_name's runner runs it, the case's letters and flags unused, and the goods
+ * named as for choose_cargo. The ports' case goes on with the order's own:
+ * case:   the route made current and the stop made current (16-bit each); every route's
+ *         record; the width of each goods' icon, whether the loading strip is clicked and
+ *         the column clicked (16-bit each).
+ * answer: before popup_ask's answer, what ask_port's runner writes; every route's record;
+ *         the first name slot. */
+extern void route_order(int side, int x, int y);
+extern void set_route(int stop);
+
+#define ORDERED_GOODS 16
+#define FIRST_GOODS_ICON 23
+#define ORDER_NAME_SLOT_BYTES 80
+
+struct cargo_order_case {
+    i16 route;
+    i16 stop;
+    unsigned char routes[NAMING_ROUTE_RECORDS][sizeof g_routes[0]];
+    i16 icon_widths[ORDERED_GOODS];
+    i16 is_loading;
+    i16 x;
+} __attribute__((packed));
+
+static int cargo_ordered(void *name, int chosen, void *typed, int kind)
+{
+    struct port_asking_case ports;
+    struct cargo_order_case order;
+    int goods;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&ports, sizeof ports) || !read_exactly(&order, sizeof order))
+        exit(1);
+    set_up_the_ports(&ports);
+    for (goods = 0; goods < CARGO_GOODS; goods++)
+        g_goods_name_word[goods] = (i16)(goods % CARGO_NAME_TEXTS);
+    __builtin_memcpy(g_routes, order.routes, sizeof order.routes);
+    set_dest(order.route);
+    set_route(order.stop);
+    for (goods = 0; goods < ORDERED_GOODS; goods++) {
+        __builtin_memset(&g_icon_sprites[FIRST_GOODS_ICON + goods], 0, sizeof g_icon_sprites[0]);
+        g_icon_sprites[FIRST_GOODS_ICON + goods].area.right = order.icon_widths[goods];
+    }
+    __builtin_memset(g_name_slots[0], 0, ORDER_NAME_SLOT_BYTES);
+    route_order(order.is_loading, order.x, 0);
+    write_i16((i16)g_ocean_x);
+    write_i16((i16)g_ocean_y);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    write_exactly(g_routes, sizeof order.routes);
+    write_exactly(g_name_slots[0], ORDER_NAME_SLOT_BYTES);
+    return 0;
+}
+
+static void run_route_order_cases(void) { run_popup_ask_cases(cargo_ordered); }
+
 /* land_ho
  * Run as popup_ask's runner runs it, the routine's answer nought.
  * case:   the power whose turn it is and the game's flags (16-bit each); the powers' texts;
@@ -21142,6 +21202,7 @@ const struct oracle_runner window_system_runners[] = {
     { "unit_from_docks", run_unit_from_docks_cases },
     { "negotiate_ai", run_negotiate_ai_cases },
     { "route_name", run_route_name_cases },
+    { "route_order", run_route_order_cases },
     { "land_ho", run_land_ho_cases },
     { "try_to_purchase", run_try_to_purchase_cases },
     { "indian_make_peace", run_indian_make_peace_cases },

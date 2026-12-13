@@ -298,7 +298,7 @@ use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::regions::REGION_COUNT;
 use colonization_rules::report_closing::*;
-use colonization_rules::route::{self, set_dest};
+use colonization_rules::route::{self, set_dest, set_route};
 use colonization_rules::route_deleting::route_delete;
 use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
@@ -334,6 +334,7 @@ use colonization_rules::stack_order::{
 use colonization_rules::stack_placing::{
     make_fake_unit, make_fake_unit_2, put_down_unit, relocate_unit, Square,
 };
+use colonization_rules::stop_orders::route_order;
 use colonization_rules::stop_picking::dest_get;
 use colonization_rules::stop_setting::route_name;
 use colonization_rules::super_window::{
@@ -986,7 +987,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 163] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 165] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1203,6 +1204,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 163] = [
     (b"SIGNTREATY", b"The %STRING0 and the %STRING1 make peace\n\0"),
     (b"CANCELPEACE", b"The %STRING0 end their peace with the %STRING1\n\0"),
     (b"DECLAREWAR", b"The %STRING0 declare war on the %STRING1\n\0"),
+    (b"CARGOUNLOAD", b"Unload at %STRING0\n\0"),
+    (b"CARGOLOAD", b"Load at %STRING0\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -29244,6 +29247,7 @@ struct AskCase {
     ports: Option<PortAsking>,
     port_order: Option<PortOrder>,
     stop_naming: Option<StopNaming>,
+    cargo_order: Option<CargoOrderCase>,
     overboard: Option<OverboardCase>,
     capture: Option<CaptureCase>,
     kill: Option<KillCase>,
@@ -33382,6 +33386,109 @@ impl StopNaming {
     }
 }
 
+/// Matches `oracle/groups/window_system.c`: the goods whose icons a strip of orders lays
+/// out, the first of their icons, and the bytes of a name slot.
+const ORDERED_GOODS: usize = 16;
+const FIRST_GOODS_ICON: usize = 23;
+const ORDER_NAME_SLOT_BYTES: usize = 80;
+/// The byte of a stop's entry counting its orders, the unloading ones in its low half.
+const STOP_ORDER_COUNTS_BYTE: usize = 2;
+
+/// The order's case of `route_order`: the route and stop made current, every route's
+/// record, the width of each goods' icon, which strip is clicked and the column clicked.
+#[derive(Clone)]
+struct CargoOrderCase {
+    route: i16,
+    stop: i16,
+    routes: [[u8; route::ROUTE_RECORD_BYTES]; route::ROUTE_TABLE_CAPACITY],
+    icon_widths: [i16; ORDERED_GOODS],
+    is_loading: i16,
+    x: i16,
+}
+
+thread_local! {
+    static CARGO_ORDER_ARGUMENTS: Cell<[i16; 2]> = const { Cell::new([0; 2]) };
+}
+
+/// Orders on each strip: none to the six a strip holds. Left out: counts past six, which
+/// the route editor does not make, and whose orders lie past the stop's entry.
+const ORDERS_ON_A_STRIP: u8 = 7;
+/// Icon widths: below nought, nought, odd and even ones, and the widest goods icon's.
+const ORDER_ICON_WIDTHS: [i16; 8] = [-3, 0, 1, 7, 8, 16, 23, 31];
+/// Colonies of stops: listed ones, one past the list and Europe. Left out: the extra item,
+/// which `route_name` never leaves on a stop, and whose name the original would read from
+/// past the colony table.
+const ORDER_STOP_COLONIES: [i16; 5] = [0, 1, 2, 7, 0x3e7];
+/// Popup answers: those `choose_cargo` turns into goods below nought, cancelled at nought
+/// less one, the first and last goods and goods past them.
+const CARGO_ORDER_ANSWERS: [i16; 7] = [0, 1, 2, 9, 17, -1, 0x65];
+/// Columns clicked: from left of the unloading strip to past the end of a full loading one.
+const FIRST_COLUMN_CLICKED: i16 = 190;
+const COLUMNS_CLICKED: u32 = 520;
+
+impl CargoOrderCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.route, self.stop]);
+        bytes.extend(self.routes.concat());
+        bytes.extend(numbers_bytes(&self.icon_widths));
+        bytes.extend(numbers_bytes(&[self.is_loading, self.x]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, bytes) in game.routes.iter_mut().zip(&self.routes) {
+            record.0 = *bytes;
+        }
+        set_dest(game, self.route);
+        set_route(game, self.stop);
+        for (icon, width) in game.icon_sprites[FIRST_GOODS_ICON..]
+            .iter_mut()
+            .zip(self.icon_widths)
+        {
+            *icon = Sprite::default();
+            icon.area.right = width;
+        }
+        game.message_arguments.names[..ORDER_NAME_SLOT_BYTES].fill(0);
+        CARGO_ORDER_ARGUMENTS.with(|arguments| arguments.set([self.is_loading, self.x]));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in &game.routes {
+            bytes.extend(record.0);
+        }
+        bytes.extend(&game.message_arguments.names[..ORDER_NAME_SLOT_BYTES]);
+        bytes
+    }
+}
+
+/// A stop of a route of stops as the route editor makes them, each strip holding up to six
+/// orders, clicked on either strip anywhere along it.
+fn random_cargo_order(dice: &mut Dice) -> CargoOrderCase {
+    let routes = std::array::from_fn(|_| {
+        let mut record: [u8; route::ROUTE_RECORD_BYTES] =
+            std::array::from_fn(|_| dice.roll(0x100) as u8);
+        record[route::STOP_COUNT_OFFSET as usize] = dice.pick(&NAMING_STOP_COUNTS);
+        for stop in 0..ROUTE_STOPS {
+            let entry = &mut record[route::STOPS_OFFSET + stop * route::STOP_BYTES..];
+            let colony = dice.pick(&ORDER_STOP_COLONIES);
+            entry[..2].copy_from_slice(&colony.to_le_bytes());
+            let unloading = dice.roll(u32::from(ORDERS_ON_A_STRIP)) as u8;
+            let loading = dice.roll(u32::from(ORDERS_ON_A_STRIP)) as u8;
+            entry[STOP_ORDER_COUNTS_BYTE] = unloading | loading << 4;
+        }
+        record
+    });
+    CargoOrderCase {
+        route: dice.roll(NAMING_ROUTES) as i16,
+        stop: dice.pick(&NAMING_STOPS),
+        routes,
+        icon_widths: std::array::from_fn(|_| dice.pick(&ORDER_ICON_WIDTHS)),
+        is_loading: dice.roll(2) as i16,
+        x: FIRST_COLUMN_CLICKED + dice.roll(COLUMNS_CLICKED) as i16,
+    }
+}
+
 /// Two powers negotiating on the fortification's small map: the two powers, the game's
 /// flags, the count of turns, the player's power and the strongest; each power's colonists
 /// in colonies and colonists, military power, leader's bytes, flags and treaties with the
@@ -35695,6 +35802,9 @@ impl AskCase {
         if let Some(naming) = &self.stop_naming {
             bytes.extend(naming.oracle_input());
         }
+        if let Some(order) = &self.cargo_order {
+            bytes.extend(order.oracle_input());
+        }
         if let Some(overboard) = &self.overboard {
             bytes.extend(overboard.oracle_input());
         }
@@ -35891,6 +36001,9 @@ impl AskCase {
         }
         if let Some(naming) = &self.stop_naming {
             naming.set_up(&mut game);
+        }
+        if let Some(order) = &self.cargo_order {
+            order.set_up(&mut game);
         }
         if let Some(overboard) = &self.overboard {
             overboard.set_up(&mut game);
@@ -36136,6 +36249,9 @@ impl AskCase {
         if self.stop_naming.is_some() {
             bytes.extend(StopNaming::written(&game));
         }
+        if self.cargo_order.is_some() {
+            bytes.extend(CargoOrderCase::written(&game));
+        }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.written(&game, self.letter_limit));
         }
@@ -36359,6 +36475,9 @@ enum Asking {
     Negotiating,
     /// A stop of a trade route is set, as the ports' case and the stop's lay out.
     NamingStop,
+    /// An order of a stop of the current trade route is taken away or one is added, as the
+    /// ports' case and the order's lay out, which may run a popup once.
+    OrderingCargo,
     /// A power names its land, as the landing's case lays out.
     Landing,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
@@ -36544,6 +36663,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ObjectingToJob
         | Asking::Negotiating
         | Asking::NamingStop
+        | Asking::OrderingCargo
         | Asking::Landing
         | Asking::Purchasing
         | Asking::MakingPeace
@@ -36619,6 +36739,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Preassigning
                 | Asking::Negotiating
                 | Asking::NamingStop
+                | Asking::OrderingCargo
                 | Asking::Landing
                 | Asking::Purchasing
                 | Asking::MakingPeace
@@ -36865,6 +36986,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::NamingStop => Some(random_stop_naming(dice)),
         _ => None,
     };
+    let cargo_order = match asking {
+        Asking::OrderingCargo => Some(random_cargo_order(dice)),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -36928,9 +37053,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => (None, letter_limit),
     };
     let ports = match asking {
-        Asking::PickingPort | Asking::OrderingToPort | Asking::NamingStop => {
-            Some(random_port_asking(dice))
-        }
+        Asking::PickingPort
+        | Asking::OrderingToPort
+        | Asking::NamingStop
+        | Asking::OrderingCargo => Some(random_port_asking(dice)),
         _ => None,
     };
     let threat = match asking {
@@ -36967,6 +37093,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Trading | Asking::MeetingWagons => &TRADE_ANSWERS,
         Asking::DeletingRoute => &ROUTE_DELETION_ANSWERS,
         Asking::Fortifying => &FORTIFY_ANSWERS,
+        Asking::OrderingCargo => &CARGO_ORDER_ANSWERS,
         _ => &ASK_ANSWERS,
     };
     let case = AskCase {
@@ -37026,6 +37153,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         route_deletion,
         port_order,
         stop_naming,
+        cargo_order,
         overboard,
         capture,
         kill,
@@ -39830,6 +39958,24 @@ fn route_name_matches_the_original() {
         Asking::NamingStop,
         4000,
         0x5c80,
+    );
+}
+
+/// A click on either strip of orders of a stop, anywhere along it, taking an order away or
+/// adding the goods picked, of a route of up to four stops each with up to six orders a strip.
+#[test]
+fn route_order_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "route_order",
+        |game, system, controls, report, _, _, fonts| {
+            game.goods_name_words = std::array::from_fn(|goods| goods as i16 % CARGO_NAME_TEXTS);
+            let [is_loading, x] = CARGO_ORDER_ARGUMENTS.with(Cell::get);
+            route_order(game, system, controls, report, is_loading != 0, x, fonts);
+            0
+        },
+        Asking::OrderingCargo,
+        4000,
+        0x5c86,
     );
 }
 
