@@ -18638,6 +18638,45 @@ static void run_GameBrains_SetViewMode_cases(void)
     run_drawn_cases(draw_GameBrains_SetViewMode);
 }
 
+/* redraw_active_unit_tile
+ * As DrawMapRegion, whose region and numbers[0] are not used. Then come: the selected unit,
+ * whether it blinks and the routine's flag (16-bit each); and the column and row of each of
+ * the first SET_VIEW_UNITS units (one byte each), each put alone on its square.
+ * answer: as DrawMapRegion's */
+struct active_tile_case {
+    i16 selected_unit;
+    i16 is_blinking;
+    i16 blink;
+    unsigned char squares[SET_VIEW_UNITS][2];
+} __attribute__((packed));
+
+extern void redraw_active_unit_tile(int flag);
+
+static void draw_redraw_active_unit_tile(void)
+{
+    struct map_region_case region;
+    struct active_tile_case given;
+    int unit;
+
+    set_up_the_map_region(&region);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_game.selected_unit = given.selected_unit;
+    g_unit_blinking = given.is_blinking;
+    for (unit = 0; unit < SET_VIEW_UNITS; unit++) {
+        g_units[unit].x = given.squares[unit][0];
+        g_units[unit].y = given.squares[unit][1];
+        g_units[unit].link = -1;
+        g_units[unit].link2 = -1;
+    }
+    redraw_active_unit_tile(given.blink);
+    write_the_map_region();
+}
+static void run_redraw_active_unit_tile_cases(void)
+{
+    run_drawn_cases(draw_redraw_active_unit_tile);
+}
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -24579,6 +24618,84 @@ static int clearing_ordered(void *name, int chosen, void *typed, int kind)
 static void run_orders_road_cases(void) { run_popup_ask_cases(road_ordered); }
 static void run_orders_clear_cases(void) { run_popup_ask_cases(clearing_ordered); }
 
+/* try_connect
+ * Run on the case of perform_orders_road above, its unit unused; the case of CONNECTION
+ * below follows. Every step is taken on the compass, the short-range route starts with no
+ * costs, nothing queued and nothing shown, and the unit after the exploration's is cleared.
+ * case:   the current colony; the target last costed, column and row (16-bit each); each
+ *         power's count of colonies on each body of land (one byte each); every byte of the
+ *         unit kinds.
+ * answer: perform_orders_road's answer; the routine's answer, the units counted (16-bit
+ *         each); every byte of the unit after the exploration's and of the unit kinds; the
+ *         route's result, its target, the target last costed, the queue's head and tail,
+ *         whether every step is flat, the moving nation and the kind of unit (16-bit each);
+ *         the window's costs. */
+extern int try_connect(void);
+
+#define CONNECTION_REGIONS 16
+#define CONNECTION_UNIT_KINDS 24
+
+struct connection_case {
+    i16 colony;
+    i16 last_target[2];
+    unsigned char region_colony_counts[WORK_POWERS][CONNECTION_REGIONS];
+    unsigned char unit_kinds[CONNECTION_UNIT_KINDS][sizeof(UnitType)];
+} __attribute__((packed));
+
+static int colonies_connected(void *name, int chosen, void *typed, int kind)
+{
+    struct connection_case connection;
+    int connected;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_pioneer_work();
+    if (!read_exactly(&connection, sizeof connection))
+        exit(1);
+    set_colony(connection.colony);
+    __builtin_memset(&g_units[EXPLORE_UNITS], 0, sizeof(Unit));
+    g_near_last_x = connection.last_target[0];
+    g_near_last_y = connection.last_target[1];
+    __builtin_memcpy(g_region_colony_count, connection.region_colony_counts,
+                     sizeof connection.region_colony_counts);
+    __builtin_memcpy(g_unit_types, connection.unit_kinds, sizeof connection.unit_kinds);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    __builtin_memset(g_near_depth, 0, sizeof g_near_depth);
+    __builtin_memset(g_queue_x, 0, PATH_QUEUE_SQUARES);
+    __builtin_memset(g_queue_y, 0, PATH_QUEUE_SQUARES);
+    g_queue_head = g_queue_tail = 0;
+    g_path_result = 0;
+    g_path_shown = 0;
+    g_debug_flags = 0;
+    g_grid_x = g_grid_y = 0;
+    g_flat_step_cost = 0;
+    g_moving_nation = 0;
+    g_path_unit_type = 0;
+    connected = try_connect();
+    write_the_pioneer_work();
+    write_i16((i16)connected);
+    write_i16((i16)g_game.unit_count);
+    write_exactly(&g_units[EXPLORE_UNITS], sizeof(Unit));
+    write_exactly(g_unit_types, sizeof connection.unit_kinds);
+    write_i16(g_path_result);
+    write_i16(g_grid_x);
+    write_i16(g_grid_y);
+    write_i16(g_near_last_x);
+    write_i16(g_near_last_y);
+    write_i16(g_queue_head);
+    write_i16(g_queue_tail);
+    write_i16(g_flat_step_cost);
+    write_i16(g_moving_nation);
+    write_i16(g_path_unit_type);
+    write_exactly(g_near_depth, sizeof g_near_depth);
+    return 0;
+}
+
+static void run_try_connect_cases(void) { run_popup_ask_cases(colonies_connected); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -27498,7 +27615,9 @@ const struct oracle_runner window_system_runners[] = {
     { "perform_orders_clear", run_perform_orders_clear_cases },
     { "orders_road", run_orders_road_cases },
     { "orders_clear", run_orders_clear_cases },
+    { "try_connect", run_try_connect_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
+    { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

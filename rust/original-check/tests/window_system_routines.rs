@@ -58,6 +58,7 @@ use colonization_rules::colony_base_map::colony_win_generate_colony_base_map;
 use colonization_rules::colony_building_site::{
     colony_win_draw_abuilding, colony_win_draw_buildings,
 };
+use colonization_rules::colony_connections::try_connect;
 use colonization_rules::colony_docks::colony_win_draw_colony_ships;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
@@ -228,8 +229,8 @@ use colonization_rules::map_pictures::{
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
 use colonization_rules::map_redraw::{
-    draw_map, draw_map_region, force_map, game_brains_set_view_mode, possibly_center, set_center,
-    set_map_view_mode, update_terrain_region,
+    draw_map, draw_map_region, force_map, game_brains_set_view_mode, possibly_center,
+    redraw_active_unit_tile, set_center, set_map_view_mode, update_terrain_region,
 };
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
@@ -33923,6 +33924,7 @@ struct AskCase {
     completion: Option<CompletionCase>,
     depletion: Option<DepletionCase>,
     pioneer_work: Option<PioneerWorkCase>,
+    connection: Option<ConnectionCase>,
     sound: Option<SoundCase>,
     music: Option<MusicCase>,
     europe_start: Option<EuropeStartCase>,
@@ -40434,6 +40436,165 @@ impl PioneerWorkCase {
     }
 }
 
+thread_local! {
+    /// What `try_connect` gave in the connection case.
+    static COLONIES_CONNECTED: Cell<i16> = const { Cell::new(0) };
+}
+
+/// A computer colony joining its neighbours by road, on a pioneer's case: the current
+/// colony, the target the short-range route last costed, each power's count of colonies on
+/// each body of land and every byte of the unit kinds.
+#[derive(Clone)]
+struct ConnectionCase {
+    colony: i16,
+    last_target: [i16; 2],
+    region_colony_counts: [[u8; REGION_COUNT]; 4],
+    unit_kinds: [[u8; unit_type::UNIT_TYPE_RECORD_BYTES]; CONNECTION_UNIT_KINDS],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CONNECTION_UNIT_KINDS: usize = 24;
+/// Counts of a power's colonies on a body of land: too few to join, and enough.
+const CONNECTION_COLONY_COUNTS: [u8; 6] = [0, 1, 2, 2, 3, 5];
+/// Counts on the current colony's own body of land, most of them enough, few enough that
+/// most neighbours are taken.
+const CONNECTION_HOME_COLONY_COUNTS: [u8; 6] = [1, 2, 2, 2, 3, 5];
+/// Turns a colony has been idle, short of and past every terrain's work.
+const CONNECTION_IDLE_TURNS: [u8; 8] = [0x80, 0xff, 0, 2, 3, 5, 10, 0x7f];
+/// Colonies in the exploration: too few to join, and enough.
+const CONNECTION_COLONIES: [i16; 4] = [1, 2, 3, 4];
+/// Land terrain the colonies stand on, and most squares of the map.
+const CONNECTION_LAND_TERRAINS: u32 = 25;
+/// Movement costs of the terrain, low enough that routes are found under their limit.
+const CONNECTION_MOVEMENT_COSTS: [u8; 3] = [1, 2, 3];
+/// The road bit, kept on one square in this many so that routes cross squares without one.
+const CONNECTION_ROAD_FEATURE: u8 = 0x08;
+const CONNECTION_ROAD_ODDS: u32 = 5;
+/// A settlement's bit is put on one square in this many.
+const CONNECTION_SETTLEMENT_ODDS: u32 = 6;
+
+impl ConnectionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.colony]);
+        bytes.extend(numbers_bytes(&self.last_target));
+        bytes.extend(self.region_colony_counts.concat());
+        bytes.extend(self.unit_kinds.concat());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        set_colony(game, self.colony);
+        let path = &mut game.path_search;
+        [path.near_target_column, path.near_target_row] = self.last_target;
+        game.regions.colony_counts = self.region_colony_counts;
+        for (record, bytes) in game.unit_types.iter_mut().zip(&self.unit_kinds) {
+            record.0 = *bytes;
+        }
+        game.steps = StepTables {
+            column_steps: COMPASS_COLUMN_STEPS,
+            row_steps: COMPASS_ROW_STEPS,
+            ..StepTables::BLANK
+        };
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes =
+            numbers_bytes(&[COLONIES_CONNECTED.with(Cell::get), game.header.unit_count()]);
+        bytes.extend(game.units.records[EXPLORE_UNITS].0);
+        for record in &game.unit_types[..CONNECTION_UNIT_KINDS] {
+            bytes.extend(record.0);
+        }
+        let path = &game.path_search;
+        bytes.extend(numbers_bytes(&[
+            path.result,
+            path.target_column,
+            path.target_row,
+            path.near_target_column,
+            path.near_target_row,
+            path.queue_head,
+            path.queue_tail,
+            i16::from(path.is_every_step_flat),
+            path.moving_nation,
+            path.unit_type,
+        ]));
+        bytes.extend(path.near_costs);
+        bytes
+    }
+}
+
+/// Colonies of one power and others near each other on land, most on one body of land,
+/// some of them long idle, with the power's count of colonies there too few and enough.
+fn random_connection_case(dice: &mut Dice, explored: &mut ExploreCase) -> ConnectionCase {
+    explored.colony_count = dice.pick(&CONNECTION_COLONIES);
+    let colony = dice.roll(explored.colony_count as u32) as i16;
+    let nation = dice.roll(4) as u8;
+    let region = dice.roll(REGION_COUNT as u32) as u8;
+    for square in 0..EXPLORE_MAP_BYTES {
+        if dice.roll(4) != 0 {
+            explored.planes[0][square] = dice.roll(CONNECTION_LAND_TERRAINS) as u8;
+        }
+        if dice.roll(CONNECTION_ROAD_ODDS) != 0 {
+            explored.planes[1][square] &= !CONNECTION_ROAD_FEATURE;
+        }
+        if dice.roll(CONNECTION_SETTLEMENT_ODDS) == 0 {
+            explored.planes[1][square] |= EXPLORE_SETTLEMENT_FEATURE;
+        }
+    }
+    for record in &mut explored.colonies {
+        if dice.roll(3) != 0 {
+            record[colony::NATION_OFFSET] = nation;
+        }
+        record[colony::AI_IDLE_TURNS_OFFSET] = dice.pick(&CONNECTION_IDLE_TURNS);
+        let square = usize::from(record[colony::Y_OFFSET]) * EXPLORE_MAP_SIDE as usize
+            + usize::from(record[colony::X_OFFSET]);
+        explored.planes[0][square] = dice.roll(CONNECTION_LAND_TERRAINS) as u8;
+        if dice.roll(4) != 0 {
+            let continent = &mut explored.planes[2][square];
+            *continent = *continent & 0xf0 | region;
+        }
+    }
+    let current = &mut explored.colonies[colony as usize];
+    current[colony::NATION_OFFSET] = nation;
+    let side = EXPLORE_MAP_SIDE as u8;
+    let edge_or_anywhere = |dice: &mut Dice| {
+        let anywhere = dice.roll(u32::from(side)) as u8;
+        dice.pick(&[0, side - 1, anywhere])
+    };
+    let (x, y) = if nation == 0 {
+        let inner = u32::from(side) - 2;
+        (1 + dice.roll(inner) as u8, 1 + dice.roll(inner) as u8)
+    } else {
+        (edge_or_anywhere(dice), edge_or_anywhere(dice))
+    };
+    (current[colony::X_OFFSET], current[colony::Y_OFFSET]) = (x, y);
+    let square = usize::from(y) * EXPLORE_MAP_SIDE as usize + usize::from(x);
+    explored.planes[0][square] = dice.roll(CONNECTION_LAND_TERRAINS) as u8;
+    let neighbour = &mut explored.colonies[(colony as usize + 1) % EXPLORE_COLONIES];
+    match dice.roll(3) {
+        0 => {
+            (neighbour[colony::X_OFFSET], neighbour[colony::Y_OFFSET]) =
+                (side - 1 - x, side - 1 - y)
+        }
+        1 => {
+            neighbour[colony::X_OFFSET] = x.wrapping_add(dice.pick(&[1, 0xff])) % side;
+            neighbour[colony::Y_OFFSET] = y.wrapping_add(dice.pick(&[0, 1, 0xff])) % side;
+        }
+        _ => {}
+    }
+    let mut region_colony_counts = [[0; REGION_COUNT]; 4];
+    for counts in &mut region_colony_counts {
+        *counts = std::array::from_fn(|_| dice.pick(&CONNECTION_COLONY_COUNTS));
+    }
+    region_colony_counts[usize::from(nation)][usize::from(region)] =
+        dice.pick(&CONNECTION_HOME_COLONY_COUNTS);
+    ConnectionCase {
+        colony,
+        last_target: [dice.roll(8) as i16, dice.roll(8) as i16],
+        region_colony_counts,
+        unit_kinds: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+    }
+}
+
 /// A pioneer's case for its orders: the pioneer is the selected unit, and a power is on
 /// turn, as when a player gives orders.
 fn random_pioneer_orders_case(dice: &mut Dice, explored: &mut ExploreCase) -> PioneerWorkCase {
@@ -44139,6 +44300,9 @@ impl AskCase {
         if let Some(pioneer_work) = &self.pioneer_work {
             bytes.extend(pioneer_work.oracle_input());
         }
+        if let Some(connection) = &self.connection {
+            bytes.extend(connection.oracle_input());
+        }
         if let Some(sound) = &self.sound {
             bytes.extend(sound.oracle_input());
         }
@@ -44435,6 +44599,9 @@ impl AskCase {
         if let Some(pioneer_work) = &self.pioneer_work {
             pioneer_work.set_up(&mut game);
         }
+        if let Some(connection) = &self.connection {
+            connection.set_up(&mut game);
+        }
         if let Some(sound) = &self.sound {
             sound.set_up(&mut game);
         }
@@ -44717,6 +44884,9 @@ impl AskCase {
         }
         if self.pioneer_work.is_some() {
             bytes.extend(PioneerWorkCase::written(&game));
+        }
+        if self.connection.is_some() {
+            bytes.extend(ConnectionCase::written(&game));
         }
         if self.sound.is_some() {
             bytes.extend(SoundCase::written(&game, &system));
@@ -45089,6 +45259,9 @@ enum Asking {
     /// The selected pioneer is ordered to clear or plow, as the exploration's case and the
     /// work's lay out.
     OrderingClearing,
+    /// A computer colony's road is built toward its neighbours, as the exploration's case,
+    /// the work's and the connection's lay out.
+    Connecting,
     /// Mines around a colony are worked out, as the exploration's case and the depletion's
     /// lay out.
     Depleting,
@@ -45330,6 +45503,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Clearing
         | Asking::OrderingRoad
         | Asking::OrderingClearing
+        | Asking::Connecting
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
@@ -45448,6 +45622,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Clearing
                 | Asking::OrderingRoad
                 | Asking::OrderingClearing
+                | Asking::Connecting
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -45830,6 +46005,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Clearing
         | Asking::OrderingRoad
         | Asking::OrderingClearing
+        | Asking::Connecting
         | Asking::MakingByCheat => Some(random_explore_case(dice)),
         _ => None,
     };
@@ -45891,6 +46067,17 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         (Asking::OrderingRoad | Asking::OrderingClearing, Some(explored)) => {
             Some(random_pioneer_orders_case(dice, explored))
         }
+        (Asking::Connecting, Some(explored)) => {
+            let mut case = random_pioneer_work_case(dice, explored);
+            for record in &mut case.terrain_facts {
+                record[TERRAIN_MOVEMENT_OFFSET] = dice.pick(&CONNECTION_MOVEMENT_COSTS);
+            }
+            Some(case)
+        }
+        _ => None,
+    };
+    let connection = match (asking, &mut exploration) {
+        (Asking::Connecting, Some(explored)) => Some(random_connection_case(dice, explored)),
         _ => None,
     };
     let colony_founding = match (asking, &mut exploration, &creation, &job) {
@@ -46085,6 +46272,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Clearing
         | Asking::OrderingRoad
         | Asking::OrderingClearing
+        | Asking::Connecting
         | Asking::Announcing => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
@@ -46200,6 +46388,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         completion,
         depletion,
         pioneer_work,
+        connection,
         sound,
         music,
         europe_start,
@@ -48834,6 +49023,111 @@ fn game_brains_set_view_mode_matches_the_original() {
         .collect();
     eprintln!("GameBrains_SetViewMode cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("GameBrains_SetViewMode", &cases, set_view_mode_case);
+}
+
+/// A case of `redraw_active_unit_tile`: as `DrawMapRegion`'s, whose region and first number
+/// are not used; then the selected unit, whether it blinks, the routine's own number and the
+/// squares of the first units, each alone on its square.
+struct ActiveUnitTileCase {
+    region: MapRegionCase,
+    selected_unit: i16,
+    is_blinking: i16,
+    blink: i16,
+    squares: [[u8; 2]; SET_VIEW_UNITS],
+}
+
+impl DrawnCaseWithMore for ActiveUnitTileCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.region.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.region.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.selected_unit,
+            self.is_blinking,
+            self.blink,
+        ]));
+        bytes.extend(self.squares.concat());
+        bytes
+    }
+}
+
+/// The link to the unit above or below a unit alone on its square.
+const NO_UNIT_STACKED: i16 = -1;
+
+fn active_unit_tile_case(
+    case: &ActiveUnitTileCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let map_area = set_up_map_region(&case.region, game);
+    game.header.set_selected_unit(case.selected_unit);
+    game.is_unit_blinking = case.is_blinking != 0;
+    for (record, [column, row]) in game.units.records.iter_mut().zip(case.squares) {
+        record.set_position(column, row);
+        record.set_unit_above(NO_UNIT_STACKED);
+        record.set_unit_below(NO_UNIT_STACKED);
+    }
+    let drawn = case.drawn();
+    let mini_map = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    redraw_active_unit_tile(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &mini_map,
+        case.blink,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, map_region_state(game))
+}
+
+/// Whether the map shows a European colony on the selected unit's square that no colony
+/// recorded stands on, which the original reports in a message the drawing cases leave out.
+fn is_selected_unit_on_unrecorded_colony(case: &ActiveUnitTileCase) -> bool {
+    let mut game = case.drawn().game();
+    set_up_map_region(&case.region, &mut game);
+    let [column, row] = case.squares[case.selected_unit as usize];
+    let map = &case.region.map;
+    let is_recorded = map.colonies[..map.colony_count as usize]
+        .iter()
+        .any(|colony| colony.0[0] == column && colony.0[1] == row);
+    is_colony(&game, column.into(), row.into()) >= 0 && !is_recorded
+}
+
+/// The selected unit's square on `DrawMap`'s maps, before, inside and past the view; the
+/// unit blinking and not, drawn with its blink frame and without.
+///
+/// Left out: as for `DrawMapRegion`; no unit selected, which the original reads before the
+/// unit table; the selected unit on a square the map shows a colony on that no colony
+/// recorded stands on, where the original opens a message.
+#[test]
+fn redraw_active_unit_tile_matches_the_original() {
+    let mut dice = Dice(0x3154);
+    let cases: Vec<ActiveUnitTileCase> = map_region_cases(0x3155)
+        .into_iter()
+        .map(|region| ActiveUnitTileCase {
+            region,
+            selected_unit: dice.pick(&[0, 1, 2]),
+            is_blinking: dice.pick(&[0, 1]),
+            blink: dice.pick(&[0, 1, 2]),
+            squares: [(); SET_VIEW_UNITS].map(|_| [dice.roll(7) as u8, dice.roll(7) as u8]),
+        })
+        .filter(|case| !is_selected_unit_on_unrecorded_colony(case))
+        .filter(|case| is_drawn_in_calls_compared(case, active_unit_tile_case))
+        .collect();
+    eprintln!("redraw_active_unit_tile cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "redraw_active_unit_tile",
+        &cases,
+        active_unit_tile_case,
+    );
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the
@@ -53417,6 +53711,37 @@ fn perform_orders_clear_matches_the_original() {
         Asking::Clearing,
         3000,
         0x40ae,
+    );
+}
+
+/// Computer colonies joined to their neighbours, of their power and others, next to them,
+/// near and far (to the far corner of the map), on their body of land and off it, with too few colonies there and enough; routes ending at
+/// the neighbour, stopped, and reaching a square with no road held by nobody, the power or
+/// another; colonies idle long enough to build there and not.
+///
+/// Left out: the player watching the nation on turn, for whom the road built is redrawn on
+/// the map, as for `perform_orders_road`; a current colony of the first power on the map's
+/// border, which is on no body of land and would have the original read before the table of
+/// colonies counted. Those of the other powers there read the row before theirs, as the
+/// original does.
+#[test]
+fn try_connect_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "try_connect",
+        |game, system, controls, report, _, _, fonts| {
+            let mini_map = MiniMapPicture {
+                port: &Port::default(),
+                screen: &Screen::default(),
+                frame: &Rect::default(),
+                map_area: &Rect::default(),
+            };
+            let connected = try_connect(game, system, controls, report, &mini_map, fonts);
+            COLONIES_CONNECTED.with(|cell| cell.set(connected));
+            0
+        },
+        Asking::Connecting,
+        6000,
+        0x40b1,
     );
 }
 

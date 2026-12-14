@@ -749,3 +749,5 @@ MiniWin_UpdateTerrain
 UpdateTerrainRegion
 DrawMapRegion
 GameBrains_SetViewMode
+redraw_active_unit_tile
+try_connect

@@ -11,7 +11,7 @@ use crate::map::on_map;
 use crate::map_colonies::draw_colonies_view;
 use crate::map_cursor_update::game_brains_cursor_update;
 use crate::map_region::{generate_terrain_map, generate_terrain_map_region};
-use crate::map_unit_picture::{generate_units, generate_units_region};
+use crate::map_unit_picture::{generate_active_unit, generate_units, generate_units_region};
 use crate::map_view::{conform_to_view_size, set_cursor_pos};
 use crate::map_villages::draw_settlements_view;
 use crate::map_window::{
@@ -123,20 +123,47 @@ pub fn game_brains_set_view_mode(
     game.header.set_view_mode(VIEWING_THE_MAP);
     let selected_unit = game.header.selected_unit();
     if selected_unit >= 0 {
-        let unit = game
-            .units
-            .records
-            .get(selected_unit as usize)
-            .unwrap_or_else(|| {
-                panic!("GameBrains_SetViewMode reads unit {selected_unit}, past the unit table")
-            });
-        let (column, row) = (i16::from(unit.x()), i16::from(unit.y()));
+        let (column, row) = selected_unit_square(game, "GameBrains_SetViewMode");
         draw_map_region(
             game, host, controls, report, mini_map, column, row, ONE_SQUARE, ONE_SQUARE, true,
             fonts,
         );
     }
     freeze_menus(host, menu_owner);
+}
+
+/// The original's `redraw_active_unit_tile`: copies the square of the selected unit, cut
+/// down to the view, from the map onto the map window's port, draws the selected unit over
+/// it as `GenerateActiveUnit` does with `blink`, and copies the square to the screen.
+#[allow(clippy::too_many_arguments)]
+pub fn redraw_active_unit_tile(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    mini_map: &MiniMapPicture,
+    blink: i16,
+    fonts: PopupFonts,
+) {
+    let (mut column, mut row) = selected_unit_square(game, "redraw_active_unit_tile");
+    let (mut columns, mut rows) = (ONE_SQUARE, ONE_SQUARE);
+    conform_to_view_size(&game.view, &mut column, &mut row, &mut columns, &mut rows);
+    update_terrain_region(
+        game, host, controls, report, mini_map, column, row, columns, rows, fonts,
+    );
+    generate_active_unit(game, host, controls, report, blink, fonts);
+    show_map_region(game, host, column, row, columns, rows);
+}
+
+/// The column and row of the selected unit; `routine` names the original routine that reads
+/// it, should the selected unit be past the unit table.
+fn selected_unit_square(game: &Game, routine: &str) -> (i16, i16) {
+    let selected_unit = game.header.selected_unit();
+    let unit = usize::try_from(selected_unit)
+        .ok()
+        .and_then(|index| game.units.records.get(index))
+        .unwrap_or_else(|| panic!("{routine} reads unit {selected_unit}, outside the unit table"));
+    (i16::from(unit.x()), i16::from(unit.y()))
 }
 
 /// The original's `UpdateTerrainRegion`: copies `columns` by `rows` squares of the map from
