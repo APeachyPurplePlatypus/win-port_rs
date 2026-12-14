@@ -156,6 +156,10 @@ impl Colony {
         read_i32(&self.0, BELLS_OFFSET)
     }
 
+    pub fn set_bells(&mut self, bells: i32) {
+        write_i32(&mut self.0, BELLS_OFFSET, bells);
+    }
+
     /// The bells at which every colonist backs independence.
     pub fn bells_for_full_support(&self) -> i32 {
         read_i32(&self.0, BELLS_FOR_FULL_SUPPORT_OFFSET)

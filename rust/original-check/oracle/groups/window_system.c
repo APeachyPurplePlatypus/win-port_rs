@@ -10081,59 +10081,61 @@ static void read_or_write_stats_tables(int is_reading)
     move_stats_table(is_reading, g_nation_region_strength, EUROPEAN_NATIONS * STATS_REGIONS);
 }
 
-static void draw_collect_stats(void)
+struct stats_census {
+    struct path_case route;
+    i16 nation;
+    i16 current_colony;
+    i16 unit_count;
+    i16 colony_count;
+    i16 settlement_count;
+    Unit units[STATS_UNITS];
+    Colony colonies[STATS_COLONIES];
+    Settlement settlements[STATS_SETTLEMENTS];
+    unsigned char attacks[UNIT_KINDS];
+    unsigned char defences[UNIT_KINDS];
+    unsigned char holds[UNIT_KINDS];
+    signed char jobs[UNIT_KINDS];
+    unsigned char farmland[STATS_REGIONS];
+    i16 unclaimed;
+    i16 siege[4];
+} __attribute__((packed));
+
+/* Reads collect_stats's case, the tables and the combat figures after it, and sets them up. */
+static void set_up_the_stats_census(struct stats_census *census)
 {
-    struct {
-        struct path_case route;
-        i16 nation;
-        i16 current_colony;
-        i16 unit_count;
-        i16 colony_count;
-        i16 settlement_count;
-        Unit units[STATS_UNITS];
-        Colony colonies[STATS_COLONIES];
-        Settlement settlements[STATS_SETTLEMENTS];
-        unsigned char attacks[UNIT_KINDS];
-        unsigned char defences[UNIT_KINDS];
-        unsigned char holds[UNIT_KINDS];
-        signed char jobs[UNIT_KINDS];
-        unsigned char farmland[STATS_REGIONS];
-        i16 unclaimed;
-        i16 siege[4];
-    } __attribute__((packed)) census;
     i16 combat[4];
     int index;
 
-    if (!read_exactly(&census, sizeof census))
+    if (!read_exactly(census, sizeof *census))
         exit(1);
     read_or_write_stats_tables(1);
     if (!read_exactly(combat, sizeof combat))
         exit(1);
-    set_up_path_case(&census.route);
-    __builtin_memcpy(g_units, census.units, sizeof census.units);
-    __builtin_memcpy(g_colonies, census.colonies, sizeof census.colonies);
-    __builtin_memcpy(g_settlements, census.settlements, sizeof census.settlements);
-    g_game.unit_count = census.unit_count;
-    g_game.colony_count = census.colony_count;
-    g_game.settlement_count = census.settlement_count;
+    set_up_path_case(&census->route);
+    __builtin_memcpy(g_units, census->units, sizeof census->units);
+    __builtin_memcpy(g_colonies, census->colonies, sizeof census->colonies);
+    __builtin_memcpy(g_settlements, census->settlements, sizeof census->settlements);
+    g_game.unit_count = census->unit_count;
+    g_game.colony_count = census->colony_count;
+    g_game.settlement_count = census->settlement_count;
     for (index = 0; index < UNIT_KINDS; index++) {
-        g_unit_types[index].attack = census.attacks[index];
-        g_unit_types[index].defence = census.defences[index];
-        g_unit_types[index].holds = census.holds[index];
-        g_unit_type_class[index] = census.jobs[index];
+        g_unit_types[index].attack = census->attacks[index];
+        g_unit_types[index].defence = census->defences[index];
+        g_unit_types[index].holds = census->holds[index];
+        g_unit_type_class[index] = census->jobs[index];
     }
-    __builtin_memcpy(g_region_farmland, census.farmland, sizeof census.farmland);
-    g_unclaimed_regions = census.unclaimed;
-    g_colonies_besieged = (unsigned char)census.siege[0];
-    g_colonies_blockaded = (unsigned char)census.siege[1];
-    g_pop_besieged = census.siege[2];
-    g_pop_blockaded = census.siege[3];
+    __builtin_memcpy(g_region_farmland, census->farmland, sizeof census->farmland);
+    g_unclaimed_regions = census->unclaimed;
+    g_colonies_besieged = (unsigned char)census->siege[0];
+    g_colonies_blockaded = (unsigned char)census->siege[1];
+    g_pop_besieged = census->siege[2];
+    g_pop_blockaded = census->siege[3];
     for (index = 0; index < 2; index++) {
         g_combat_flags[index] = combat[index];
         g_combat_str[index] = combat[2 + index];
     }
-    g_cur_colony_idx = census.current_colony;
-    g_cur_colony_rec = &g_colonies[census.current_colony];
+    g_cur_colony_idx = census->current_colony;
+    g_cur_colony_rec = &g_colonies[census->current_colony];
     g_cur_colony_is_players = 0;
     g_grid_marks_done = 0;
     g_cur_settlement = 0;
@@ -10141,8 +10143,12 @@ static void draw_collect_stats(void)
     g_cur_tribe = 0;
     g_cur_tribe_nation = 0;
     g_cur_tribe_rec = &g_tribes[0];
+}
 
-    collect_stats(census.nation);
+/* Writes collect_stats's answer. */
+static void write_the_stats_census(void)
+{
+    int index;
 
     read_or_write_stats_tables(0);
     write_i16(g_unclaimed_regions);
@@ -10169,6 +10175,15 @@ static void draw_collect_stats(void)
     write_i16(g_cur_tribe_rec - g_tribes);
     write_i16(g_moving_nation);
     write_path_state();
+}
+
+static void draw_collect_stats(void)
+{
+    struct stats_census census;
+
+    set_up_the_stats_census(&census);
+    collect_stats(census.nation);
+    write_the_stats_census();
 }
 static void run_collect_stats_cases(void) { run_drawn_cases(draw_collect_stats); }
 
@@ -16513,6 +16528,7 @@ extern Font *g_popup_font_small;
     "UNFORTUNATE\0Not enough gold\n\0" \
     "ALREADYSMITE\0Already at war with the %STRING0\n\0" \
     "INDIANWARFARE\0%STRING0 and %STRING1 against %STRING2 of %STRING3\n\0" \
+    "SUCCESSION\0%STRING0, %STRING1: the %STRING3 yield to the %STRING2\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18794,6 +18810,74 @@ static int intervention_declared(void *name, int chosen, void *typed, int flags)
 }
 
 static void run_intervention_cases(void) { run_popup_ask_cases(intervention_declared); }
+
+/* conquest
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * The case goes on with raise_taxes's own case, then collect_stats's case with the tables and
+ * combat figures after it, and then the succession's:
+ * case:   the player's nation, the mother country and the selected unit (16-bit each); each
+ *         power's control (a byte each). The text SUCCESSION is among START_TEXTS; each
+ *         power's adjective is the second of SEARCH_POOL's texts for an even number and the
+ *         first for an odd one. The map window is empty, so the map drawn afresh shows no
+ *         square.
+ * answer: before popup_ask's answer, what raise_taxes writes, then what collect_stats writes,
+ *         then the counts of units, colonies and settlements (16-bit each); STATS_UNITS unit
+ *         records, STATS_COLONIES colony records and STATS_SETTLEMENTS settlement records;
+ *         the continent and site planes; each power's control (a byte each); the mother
+ *         country and the selected unit (16-bit each) */
+extern void conquest(void);
+
+struct conquest_case {
+    i16 player_nation;
+    i16 mother_country;
+    i16 selected_unit;
+    signed char controls[EUROPEAN_NATIONS];
+} __attribute__((packed));
+
+static int conquest_made(void *name, int chosen, void *typed, int flags)
+{
+    struct tax_case tax;
+    struct stats_census census;
+    struct conquest_case succession;
+    int nation;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&tax, sizeof tax))
+        exit(1);
+    set_up_the_tax_case(&tax);
+    set_up_the_stats_census(&census);
+    if (!read_exactly(&succession, sizeof succession))
+        exit(1);
+    g_game.player_nation = succession.player_nation;
+    g_game.mother_country_idx = succession.mother_country;
+    g_game.selected_unit = succession.selected_unit;
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++) {
+        g_nation_text[nation].control = succession.controls[nation];
+        g_nation_adjective[nation] = (nation + 1) % 2;
+    }
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    conquest();
+    write_the_tax_case();
+    write_the_stats_census();
+    write_i16(g_game.unit_count);
+    write_i16(g_game.colony_count);
+    write_i16(g_game.settlement_count);
+    write_exactly(g_units, STATS_UNITS * sizeof g_units[0]);
+    write_exactly(g_colonies, STATS_COLONIES * sizeof g_colonies[0]);
+    write_exactly(g_settlements, STATS_SETTLEMENTS * sizeof g_settlements[0]);
+    write_exactly(path_planes[2], PATH_MAP_SQUARES);
+    write_exactly(path_planes[3], PATH_MAP_SQUARES);
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++)
+        write_exactly(&g_nation_text[nation].control, 1);
+    write_i16(g_game.mother_country_idx);
+    write_i16(g_game.selected_unit);
+    return 0;
+}
+
+static void run_conquest_cases(void) { run_popup_ask_cases(conquest_made); }
 
 /* king_adjust_tax
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
@@ -25333,6 +25417,7 @@ const struct oracle_runner window_system_runners[] = {
     { "europe_new_taxes", run_europe_new_taxes_cases },
     { "king_welcome", run_king_welcome_cases },
     { "intervention", run_intervention_cases },
+    { "conquest", run_conquest_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
     { "route_delete", run_route_delete_cases },
