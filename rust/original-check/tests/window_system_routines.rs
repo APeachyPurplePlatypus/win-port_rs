@@ -286,7 +286,7 @@ use colonization_rules::nation_census::{collect_stats, SiegeTally};
 use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
 use colonization_rules::native_world::start_indians;
 use colonization_rules::neighbour_threats::menaced;
-use colonization_rules::next_unit::{game_brains_end_unit_turn, TurnEndWindows};
+use colonization_rules::next_unit::{game_brains_end_unit_turn, orders_wait, TurnEndWindows};
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
@@ -49455,6 +49455,7 @@ const PANEL_HEIGHT: i16 = 0x30;
 thread_local! {
     static IS_TURN_END_FORCED: Cell<bool> = const { Cell::new(false) };
     static IS_UNIT_MOVED_ON_TO_BUSY: Cell<bool> = const { Cell::new(false) };
+    static UNIT_TURN_ENDER: Cell<Option<UnitTurnEnder>> = const { Cell::new(None) };
 }
 
 impl UnitTurnEndCase {
@@ -49559,18 +49560,59 @@ fn random_unit_turn_end_case(dice: &mut Dice, region: MapRegionCase) -> AskCase 
 /// read from before the unit table (B130), where the oracle's memory is not the original's.
 #[test]
 fn game_brains_end_unit_turn_matches_the_original() {
-    let mut dice = Dice(0x5f3a);
-    let cases: Vec<AskCase> = [0x5f3b, 0x5f3c]
+    assert_unit_turns_ended_as_the_original(
+        "GameBrains_EndUnitTurn",
+        0x5f3a,
+        |game, system, clock, controls, report, windows, fonts| {
+            let is_forced = IS_TURN_END_FORCED.with(Cell::get);
+            game_brains_end_unit_turn(
+                game, system, clock, controls, report, windows, is_forced, fonts,
+            )
+        },
+    );
+}
+
+/// As `GameBrains_EndUnitTurn`'s cases, the move on forced in every one.
+#[test]
+fn orders_wait_matches_the_original() {
+    const WAITED: bool = false;
+    assert_unit_turns_ended_as_the_original(
+        "orders_wait",
+        0x5f4a,
+        |game, system, clock, controls, report, windows, fonts| {
+            orders_wait(game, system, clock, controls, report, windows, fonts);
+            WAITED
+        },
+    );
+}
+
+/// A routine that ends a unit's turn, giving whether the unit moved on to is busy.
+type UnitTurnEnder = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut ClockReporting,
+    &mut Controls,
+    &ReportWindowParts,
+    &TurnEndWindows,
+    PopupFonts,
+) -> bool;
+
+fn assert_unit_turns_ended_as_the_original(routine: &str, seed: u32, end_turn: UnitTurnEnder) {
+    let mut dice = Dice(seed);
+    let cases: Vec<AskCase> = [seed + 1, seed + 2]
         .into_iter()
         .flat_map(map_region_cases)
         .map(|region| random_unit_turn_end_case(&mut dice, region))
         .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
         .collect();
-    eprintln!("GameBrains_EndUnitTurn cases: {}", cases.len());
+    eprintln!("{routine} cases: {}", cases.len());
+    UNIT_TURN_ENDER.with(|ender| ender.set(Some(end_turn)));
     assert_asked_cases_as_the_original(
-        "GameBrains_EndUnitTurn",
+        routine,
         |game, system, controls, report, _, _, fonts| {
-            let is_forced = IS_TURN_END_FORCED.with(Cell::get);
+            let end_turn = UNIT_TURN_ENDER
+                .with(Cell::get)
+                .expect("a routine that ends a unit's turn");
             let mut clock = ClockReporting { ticks: 0 };
             let mut panel_parts = main_screen_window(MAIN_PANEL_WINDOW);
             panel_parts.port.width = PANEL_WIDTH;
@@ -49585,9 +49627,7 @@ fn game_brains_end_unit_turn_matches_the_original() {
                     menu,
                     panel: &panel,
                 };
-                game_brains_end_unit_turn(
-                    game, system, &mut clock, controls, report, &windows, is_forced, fonts,
-                )
+                end_turn(game, system, &mut clock, controls, report, &windows, fonts)
             });
             IS_UNIT_MOVED_ON_TO_BUSY.with(|busy| busy.set(is_busy));
             0

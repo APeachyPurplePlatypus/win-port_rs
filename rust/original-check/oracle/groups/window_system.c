@@ -22171,6 +22171,8 @@ static void run_unit_activate_cases(void) { run_popup_ask_cases(unit_activated);
  * (one byte each) */
 extern int GameBrains_EndUnitTurn(GameBrains *brains, int force);
 __attribute__((weak)) int g_player_took_control;
+/* The routine a case of GameBrains_EndUnitTurn's runs, given whether the move on is forced. */
+static int (*unit_turn_ender)(int force);
 #define PANEL_WIDTH 0x50
 #define PANEL_HEIGHT 0x30
 
@@ -22241,7 +22243,7 @@ static int unit_turn_ended(void *name, int chosen, void *typed, int kind)
     ((GRPort *)main_panel_object)->h = PANEL_HEIGHT;
     g_current_window = 0;
     copy_to_port_listener = note_copy_to_port;
-    held = GameBrains_EndUnitTurn(0, ending.is_forced);
+    held = unit_turn_ender(ending.is_forced);
     copy_to_port_listener = 0;
     write_the_map_region();
     write_exactly(drawn_map, sizeof drawn_map);
@@ -22263,7 +22265,31 @@ static int unit_turn_ended(void *name, int chosen, void *typed, int kind)
     return 0;
 }
 
-static void run_GameBrains_EndUnitTurn_cases(void) { run_popup_ask_cases(unit_turn_ended); }
+static int unit_turn_ended_as_given(int force) { return GameBrains_EndUnitTurn(0, force); }
+
+static void run_GameBrains_EndUnitTurn_cases(void)
+{
+    unit_turn_ender = unit_turn_ended_as_given;
+    run_popup_ask_cases(unit_turn_ended);
+}
+
+/* orders_wait
+ * As GameBrains_EndUnitTurn, whose case says the move on is forced; the routine gives
+ * nothing, so what it gives is written as 0. */
+extern void orders_wait(void);
+
+static int unit_waited(int force)
+{
+    (void)force;
+    orders_wait();
+    return 0;
+}
+
+static void run_orders_wait_cases(void)
+{
+    unit_turn_ender = unit_waited;
+    run_popup_ask_cases(unit_turn_ended);
+}
 
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
@@ -27957,6 +27983,7 @@ const struct oracle_runner window_system_runners[] = {
     { "find_city", run_find_city_cases },
     { "unit_activate", run_unit_activate_cases },
     { "GameBrains_EndUnitTurn", run_GameBrains_EndUnitTurn_cases },
+    { "orders_wait", run_orders_wait_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
