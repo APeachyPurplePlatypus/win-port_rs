@@ -9789,6 +9789,53 @@ static void draw_possibly_center(void)
 }
 static void run_possibly_center_cases(void) { run_drawn_cases(draw_possibly_center); }
 
+/* delete_colony
+ * As DrawMap. Then come: the colony deleted; the powers' counts of colonies (a byte each);
+ * the nation on turn; the count of trade routes; every route's record; the count of units;
+ * the first units' records; and how much each kind of unit holds (a byte each).
+ * answer: as DrawMap's, then the count of colonies, the powers' counts, the given colonies'
+ * records, the features plane, every route's record and the given units' records */
+extern void delete_colony(int c);
+
+#define COLONY_REMOVAL_ROUTES 12
+#define COLONY_REMOVAL_UNITS 4
+
+static void draw_delete_colony(void)
+{
+    struct {
+        i16 colony;
+        unsigned char colony_counts[EUROPEAN_NATIONS];
+        i16 turn_nation;
+        i16 route_count;
+        RouteRec routes[COLONY_REMOVAL_ROUTES];
+        i16 unit_count;
+        Unit units[COLONY_REMOVAL_UNITS];
+        unsigned char holds[UNIT_KINDS];
+    } __attribute__((packed)) removal;
+    int index;
+
+    set_up_drawn_map_with_colonies();
+    if (!read_exactly(&removal, sizeof removal))
+        exit(1);
+    __builtin_memcpy(g_nation_colony_count, removal.colony_counts, EUROPEAN_NATIONS);
+    g_game.turn_nation = removal.turn_nation;
+    g_game.trade_route_count = removal.route_count;
+    __builtin_memcpy(g_routes, removal.routes, sizeof removal.routes);
+    g_game.unit_count = removal.unit_count;
+    __builtin_memcpy(g_units, removal.units, sizeof removal.units);
+    for (index = 0; index < UNIT_KINDS; index++)
+        g_unit_types[index].holds = removal.holds[index];
+    delete_colony(removal.colony);
+    write_drawn_map_with_colonies();
+    write_i16(g_game.colony_count);
+    write_exactly(g_nation_colony_count, EUROPEAN_NATIONS);
+    write_exactly(g_colonies, COLONY_SLOTS * sizeof g_colonies[0]);
+    write_exactly(drawn_map[1], DRAWN_MAP_SQUARES);
+    write_exactly(g_routes, sizeof removal.routes);
+    write_exactly(g_units, sizeof removal.units);
+}
+static void run_delete_colony_cases(void) { run_drawn_cases(draw_delete_colony); }
+
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
  * more: as ColChild_DrawTitleBar's
@@ -25061,6 +25108,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawMap", run_DrawMap_cases },
     { "set_center", run_set_center_cases },
     { "possibly_center", run_possibly_center_cases },
+    { "delete_colony", run_delete_colony_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },

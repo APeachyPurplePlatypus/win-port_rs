@@ -62,6 +62,7 @@ use colonization_rules::colony_misc_panel::{
 use colonization_rules::colony_options::game_colony_options;
 use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
+use colonization_rules::colony_removal::delete_colony;
 use colonization_rules::colony_rows::{
     colony_win_draw_fort, colony_win_draw_individual, SLOT_KINDS,
 };
@@ -17386,6 +17387,143 @@ fn possibly_center_matches_the_original() {
         .collect();
     eprintln!("possibly_center cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("possibly_center", &cases, possibly_center_case);
+}
+
+const COLONY_REMOVAL_UNITS: usize = 4;
+
+/// A colony deleted by `delete_colony`, as in its runner: the case of [`DrawMapCase`]; the
+/// colony; the powers' counts of colonies; the nation on turn; the count of trade routes and
+/// every route; the count of units and the first units; and how much each kind holds.
+struct DeleteColonyCase {
+    map: DrawMapCase,
+    colony: i16,
+    colony_counts: [u8; 4],
+    turn_nation: i16,
+    route_count: i16,
+    routes: [[u8; route::ROUTE_RECORD_BYTES]; route::ROUTE_TABLE_CAPACITY],
+    unit_count: i16,
+    units: [[u8; UNIT_BYTES]; COLONY_REMOVAL_UNITS],
+    holds: [u8; UNIT_TYPE_COUNT],
+}
+
+impl DrawnCaseWithMore for DeleteColonyCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.map.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.map.more_input();
+        bytes.extend(self.colony.to_le_bytes());
+        bytes.extend(self.colony_counts);
+        bytes.extend(self.turn_nation.to_le_bytes());
+        bytes.extend(self.route_count.to_le_bytes());
+        bytes.extend(self.routes.iter().flatten());
+        bytes.extend(self.unit_count.to_le_bytes());
+        bytes.extend(self.units.iter().flatten());
+        bytes.extend(self.holds);
+        bytes
+    }
+}
+
+fn delete_colony_case(
+    case: &DeleteColonyCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_draw_map_case(&case.map, game);
+    game.standings.colony_counts[..4].copy_from_slice(&case.colony_counts);
+    game.header.set_turn_nation(case.turn_nation);
+    game.header.set_trade_route_count(case.route_count);
+    for (record, given) in game.routes.iter_mut().zip(case.routes) {
+        record.0 = given;
+    }
+    game.header.set_unit_count(case.unit_count);
+    for (record, given) in game.units.records.iter_mut().zip(case.units) {
+        *record = Unit(given);
+    }
+    for (unit_type, holds) in game.unit_types.iter_mut().zip(case.holds) {
+        unit_type.0[HOLDS_OFFSET] = holds;
+    }
+    delete_colony(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        case.colony,
+        START_FONTS[0],
+    );
+    let mut answer = drawn_map_state(game);
+    answer.extend(game.header.colony_count().to_le_bytes());
+    answer.extend(&game.standings.colony_counts[..4]);
+    answer.extend(
+        game.colonies[..COLONY_SLOTS]
+            .iter()
+            .flat_map(|colony| colony.0),
+    );
+    answer.extend(&game.map.features);
+    answer.extend(game.routes.iter().flat_map(|record| record.0));
+    answer.extend(
+        game.units.records[..COLONY_REMOVAL_UNITS]
+            .iter()
+            .flat_map(|unit| unit.0),
+    );
+    (NO_NUMBERS, answer)
+}
+
+/// A route of up to the four stops a route holds, at colonies before, at and after `colony`,
+/// past the colonies and in Europe.
+fn removal_route(dice: &mut Dice, colony: i16) -> [u8; route::ROUTE_RECORD_BYTES] {
+    let mut record: [u8; route::ROUTE_RECORD_BYTES] =
+        std::array::from_fn(|_| dice.roll(0x100) as u8);
+    record[route::STOP_COUNT_OFFSET as usize] = dice.roll(5) as u8;
+    for stop in 0..4 {
+        let stop_colony = dice.pick(&[999, colony, colony, colony - 1, colony + 1, 0, 5, 7, -1]);
+        let position = route::STOPS_OFFSET + stop * route::STOP_BYTES;
+        record[position..][..2].copy_from_slice(&stop_colony.to_le_bytes());
+    }
+    record
+}
+
+/// A unit of any nation, under another so that the map does not draw it, with a home before,
+/// at or after `colony`, none, or one the signed byte reads below nought.
+fn removal_unit(dice: &mut Dice, colony: i16) -> [u8; UNIT_BYTES] {
+    const UNDER_ANOTHER: i16 = 0;
+    let mut unit: [u8; UNIT_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    unit[2] = dice.roll(UNIT_TYPE_COUNT as u32) as u8;
+    unit[6] = dice.pick(&[colony, colony, colony - 1, colony + 1, -1, 0, 5, 0x7f, 0x80]) as u8;
+    unit[24..26].copy_from_slice(&UNDER_ANOTHER.to_le_bytes());
+    unit
+}
+
+/// Each given colony deleted, the last live one, ones past the count and the only one, with
+/// routes and units that count colonies before, at and after it. The deleted colony belongs
+/// to a power: the port refuses to uncount one of another nation, which the original counts
+/// past the powers' table. Units are left out of the map's drawing, which is checked on its
+/// own.
+#[test]
+fn delete_colony_matches_the_original() {
+    let mut dice = Dice(0xde1c);
+    let cases: Vec<DeleteColonyCase> = draw_map_cases(0x3ae, 0xd4ad)
+        .into_iter()
+        .map(|mut map| {
+            let colony = dice.roll(COLONY_SLOTS as u32) as i16;
+            map.colonies[colony as usize].0[2] = dice.roll(4) as u8;
+            DeleteColonyCase {
+                map,
+                colony,
+                colony_counts: std::array::from_fn(|_| dice.pick(&[0, 1, 3, 0xff])),
+                turn_nation: dice.roll(4) as i16,
+                route_count: dice.roll(route::ROUTE_TABLE_CAPACITY as u32 + 1) as i16,
+                routes: std::array::from_fn(|_| removal_route(&mut dice, colony)),
+                unit_count: dice.roll(COLONY_REMOVAL_UNITS as u32 + 1) as i16,
+                units: std::array::from_fn(|_| removal_unit(&mut dice, colony)),
+                holds: std::array::from_fn(|_| dice.pick(&[0, 0, 2, 4])),
+            }
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, delete_colony_case))
+        .collect();
+    eprintln!("delete_colony cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("delete_colony", &cases, delete_colony_case);
 }
 
 #[test]
