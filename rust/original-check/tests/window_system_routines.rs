@@ -43,6 +43,7 @@ use colonization_rules::colony;
 use colonization_rules::colony::{
     BUILDING_BITS_OFFSET, JOBS_OFFSET, SPECIALTIES_OFFSET, STOCK_OFFSET,
 };
+use colonization_rules::colony_announcement::possible_popup;
 use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_base::{
     colony_panels_reset, compute_colony_base_parameters, compute_colony_parameters,
@@ -32177,6 +32178,9 @@ fn popup_start_matches_the_original() {
 /// popup that, given a text to type, has boxes for typing and no list, whose picked line the
 /// original reads through no list box. The port stops at both.
 const TEXT_WITH_NOTHING_TO_SHOW: i16 = 9;
+/// The text no resource holds, which a routine that shows the case's text in a popup of its
+/// own would also wait on without a window.
+const TEXT_NOT_SERVED: i16 = 15;
 const TEXT_OF_A_LIST: i16 = 3;
 /// The texts whose items are radio buttons where no text to type is given.
 const TEXTS_OF_RADIO_BUTTONS: [i16; 8] = [0, 1, 4, 6, 10, 11, 13, 14];
@@ -32283,6 +32287,7 @@ struct AskCase {
     music: Option<MusicCase>,
     europe_start: Option<EuropeStartCase>,
     treasure: Option<TreasureCase>,
+    announcement: Option<AnnouncementCase>,
     peace: Option<PeaceCase>,
     trade: Option<TradeCase>,
     learning: Option<LearningCase>,
@@ -41169,6 +41174,9 @@ impl AskCase {
         if let Some(treasure) = &self.treasure {
             bytes.extend(treasure.oracle_input());
         }
+        if let Some(announcement) = &self.announcement {
+            bytes.extend(announcement.oracle_input());
+        }
         if let Some(peace) = &self.peace {
             bytes.extend(peace.oracle_input());
         }
@@ -41432,6 +41440,9 @@ impl AskCase {
         if let Some(treasure) = &self.treasure {
             treasure.set_up(&mut game);
         }
+        if let Some(announcement) = &self.announcement {
+            announcement.set_up(&mut game);
+        }
         if let Some(peace) = &self.peace {
             peace.set_up(&mut game);
         }
@@ -41678,6 +41689,9 @@ impl AskCase {
         }
         if self.treasure.is_some() {
             bytes.extend(TreasureCase::written(&game));
+        }
+        if self.announcement.is_some() {
+            bytes.extend(AnnouncementCase::written(&game, &system));
         }
         if self.peace.is_some() {
             bytes.extend(PeaceCase::written(&game));
@@ -41926,6 +41940,9 @@ enum Asking {
     /// a box takes, as the fight's case and the treasure's lay out, which may run a popup and
     /// one more.
     BringingTreasure,
+    /// The current colony told of with the case's text, as the announcement's case lays it
+    /// out, which may run a popup once.
+    Announcing,
     /// The units at the current power's square in Europe, the power also on turn, count a
     /// turn of a crossing, as the put-down case and the turns at sea give them, to the place
     /// whose offset is given as the letters a box takes. The power on turn and the current
@@ -42122,7 +42139,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     let text = loop {
         let text = dice.roll(START_TEXT_NAMES.len() as u32) as i16;
         let is_list_given_a_text = text == TEXT_OF_A_LIST && asking == Asking::ForNumber;
-        if text != TEXT_WITH_NOTHING_TO_SHOW && !is_list_given_a_text {
+        let is_shown_without_a_window = text == TEXT_NOT_SERVED && asking == Asking::Announcing;
+        if text != TEXT_WITH_NOTHING_TO_SHOW && !is_list_given_a_text && !is_shown_without_a_window
+        {
             break text;
         }
     };
@@ -42221,7 +42240,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
         | Asking::StartingEurope
-        | Asking::LeavingGame => 0,
+        | Asking::LeavingGame
+        | Asking::Announcing => 0,
         Asking::BringingTreasure => dice.roll(4) as i16,
         Asking::Buying => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
         Asking::Learning
@@ -42335,6 +42355,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::PickingMusic
                 | Asking::StartingEurope
                 | Asking::BringingTreasure
+                | Asking::Announcing
                 | Asking::LeavingGame
                 | Asking::ClickingColonyUnit
                 | Asking::OutfittingInEurope
@@ -42634,6 +42655,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::BringingTreasure => Some(random_treasure_case(dice)),
         _ => None,
     };
+    let announcement = match asking {
+        Asking::Announcing => Some(random_announcement_case(dice)),
+        _ => None,
+    };
     let peace = match asking {
         Asking::MakingPeace => Some(random_peace_case(dice)),
         _ => None,
@@ -42873,7 +42898,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Some(click) if click.is_on_the_colony() => &PORT_ANSWERS,
             _ => &CARGO_ORDER_ANSWERS,
         },
-        Asking::TryingJob | Asking::AddingToColony | Asking::FoundingColony => &TRY_ANSWERS,
+        Asking::TryingJob
+        | Asking::AddingToColony
+        | Asking::FoundingColony
+        | Asking::Announcing => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
         Asking::Inciting => &INCITE_ANSWERS,
@@ -42973,6 +43001,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         music,
         europe_start,
         treasure,
+        announcement,
         peace,
         offboard_kinds,
         purge,
@@ -45696,6 +45725,181 @@ impl TreasureCase {
         }
         bytes
     }
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const ANNOUNCED_COLONY: usize = 0;
+const ANNOUNCED_NAME: &[u8] = b"Roanoke";
+const ANNOUNCED_MAP_COLUMNS: i16 = 20;
+/// The misc words offered: "continue" as the pool's second text, "zoom to colony" as its first.
+const MISC_CONTINUE_TURN: usize = 34;
+const MISC_ZOOM_TO_COLONY: usize = 35;
+
+thread_local! {
+    /// The arguments `possible_popup` is given in the case set up last: ask, remember, the
+    /// square's column and row, the figure and the sound.
+    static ANNOUNCED_ARGUMENTS: Cell<[i16; 6]> = const { Cell::new([0; 6]) };
+}
+
+/// The current colony and the map's view as a colony's news is told: whether the colony is
+/// the player's and its screen open, `possible_popup`'s arguments, the colony's square, the
+/// view's first and last squares on a map of no rows, so that the map is never drawn, the
+/// colony mode, and the event music and sound effects settings. The text pool holds the
+/// search pool's texts.
+#[derive(Clone)]
+struct AnnouncementCase {
+    is_players: i8,
+    is_window_open: i16,
+    ask: i16,
+    remember: i16,
+    square: [i16; 2],
+    figure: i16,
+    sound: i16,
+    colony_square: [u8; 2],
+    view: [i16; 4],
+    colony_mode: u8,
+    event_music: i16,
+    effects: i16,
+}
+
+impl AnnouncementCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.is_players as u8];
+        bytes.extend(numbers_bytes(&[
+            self.is_window_open,
+            self.ask,
+            self.remember,
+            self.square[0],
+            self.square[1],
+            self.figure,
+            self.sound,
+        ]));
+        bytes.extend(self.colony_square);
+        bytes.extend(numbers_bytes(&self.view));
+        bytes.push(self.colony_mode);
+        bytes.extend(numbers_bytes(&[self.event_music, self.effects]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        let colony = &mut game.colonies[ANNOUNCED_COLONY].0;
+        colony.fill(0);
+        colony[colony::NAME_OFFSET..][..ANNOUNCED_NAME.len()].copy_from_slice(ANNOUNCED_NAME);
+        colony[colony::X_OFFSET] = self.colony_square[0];
+        colony[colony::Y_OFFSET] = self.colony_square[1];
+        serve_the_search_pool(game);
+        game.misc_words[MISC_CONTINUE_TURN] = 1;
+        game.misc_words[MISC_ZOOM_TO_COLONY] = 0;
+        game.current.colony_record = ANNOUNCED_COLONY;
+        game.current.is_colony_of_viewing_player = self.is_players != 0;
+        game.is_colony_window_open = self.is_window_open != 0;
+        game.colony_mode = self.colony_mode;
+        game.map_size = MapSize {
+            width: ANNOUNCED_MAP_COLUMNS,
+            height: 0,
+        };
+        let view = &mut game.view;
+        [
+            view.first_column,
+            view.first_row,
+            view.last_column,
+            view.last_row,
+        ] = self.view;
+        game.event_music_on = self.event_music;
+        game.sound_effects_on = self.effects;
+        game.is_game_disc_in_drive = true;
+        ANNOUNCED_ARGUMENTS.with(|arguments| {
+            arguments.set([
+                self.ask,
+                self.remember,
+                self.square[0],
+                self.square[1],
+                self.figure,
+                self.sound,
+            ])
+        });
+    }
+
+    fn written(game: &Game, system: &NotingSystem) -> Vec<u8> {
+        numbers_bytes(&[
+            i16::from(game.colony_mode),
+            game.view.center_column,
+            game.view.center_row,
+            game.event_music_on,
+            game.sound_effects_on,
+            i16::from(game.is_game_disc_in_drive),
+            system.disc.player_calls,
+        ])
+    }
+}
+
+/// Views whose edges the square comes near or not, on each side: the first column's margin
+/// at the squares given and the colonies' own, the first row's, the last row's, and the
+/// last column's at the margin from them, the other edges out of reach.
+const ANNOUNCED_VIEWS: [[i16; 4]; 11] = [
+    [0, 0, 16, 0],
+    [5, 0, 16, 0],
+    [6, 0, 16, 0],
+    [13, 0, 16, 0],
+    [0, 7, 16, 0],
+    [0, 0, 16, -9],
+    [0, 0, 7, 0],
+    [0, 0, 8, 0],
+    [0, 0, 13, 0],
+    [0, 0, 15, 0],
+    [0, 0, 0, 0],
+];
+
+/// Sounds: none, an effect, a tune and event music.
+const ANNOUNCED_SOUNDS: [i16; 5] = [-1, 0, 2, 0x20, 0x41];
+
+fn random_announcement_case(dice: &mut Dice) -> AnnouncementCase {
+    AnnouncementCase {
+        is_players: dice.pick(&[0, 1, 1, 1, -1]),
+        is_window_open: dice.pick(&[0, 0, 1, 2]),
+        ask: dice.pick(&[0, 1, 1, -1]),
+        remember: dice.pick(&[-1, 0, 3, 0x7f]),
+        square: [dice.pick(&[0, 0, 3, 12]), dice.pick(&[0, 4, 11])],
+        figure: dice.pick(&[-1, 0, 3]),
+        sound: dice.pick(&ANNOUNCED_SOUNDS),
+        colony_square: [dice.pick(&[1, 4, 9]), dice.pick(&[2, 8])],
+        view: dice.pick(&ANNOUNCED_VIEWS),
+        colony_mode: dice.pick(&[0, 1, 5]),
+        event_music: dice.pick(&[0, 1]),
+        effects: dice.pick(&[0, 1]),
+    }
+}
+
+/// The news of the current colony told with each text, its square or the colony's own,
+/// asked about or not, on the colony screen or off it, for the player's colony or another's,
+/// and the map centred when the square comes near an edge of the view. The map has no rows,
+/// so `set_center` stops before the cursor and the drawing, which its own check covers; and
+/// the popup's answers are scripted, so the ids of the two items offered are not seen.
+#[test]
+fn possible_popup_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "possible_popup",
+        |game, system, controls, report, text, _, fonts| {
+            let [ask, remember, x, y, figure, sound] =
+                ANNOUNCED_ARGUMENTS.with(|arguments| arguments.get());
+            i16::from(possible_popup(
+                game,
+                system,
+                controls,
+                report,
+                text.name,
+                ask,
+                remember,
+                (x, y),
+                figure,
+                sound,
+                fonts,
+            ))
+        },
+        Asking::Announcing,
+        1500,
+        0xa110,
+    );
 }
 
 fn random_treasure_case(dice: &mut Dice) -> TreasureCase {

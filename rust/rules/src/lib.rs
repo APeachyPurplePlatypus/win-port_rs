@@ -32,6 +32,7 @@ pub mod close_route;
 pub mod colonist;
 pub mod colonists_panel;
 pub mod colony;
+pub mod colony_announcement;
 pub mod colony_backdrop;
 pub mod colony_base;
 pub mod colony_building_site;
