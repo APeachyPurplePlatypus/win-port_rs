@@ -16697,6 +16697,13 @@ extern Font *g_popup_font_small;
     "CSHIP\0Which ship?\nCaravel\nGalleon\n\0" \
     "FOREIGN\0For whom?\nFirst\nSecond\n\0" \
     "FOREIGN2\0For which side?\nRebels\nCrown\n\0" \
+    "CHIEFHOWDY\0%STRING0 are taught here; %STRING1, %STRING2 and %STRING3 are wanted\n\0" \
+    "CHIEFGUIDES\0The %STRING0 guide you through the %STRING1\n\0" \
+    "WELLSEASONED\0Seasoned now\n\0" \
+    "CHIEFAREA\0The %STRING0 tell of the lands\n\0" \
+    "CHIEFGIFT\0The %STRING0 give the %STRING1 %NUMBER0 gold\n\0" \
+    "CHIEFKILL\0The %STRING0 kill the scout\n\0" \
+    "CHIEFBORED\0The %STRING0 are bored with the %STRING1\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -24487,6 +24494,131 @@ static int incited(void *name, int unit, void *typed, int nation)
 
 static void run_tribe_incite_cases(void) { run_popup_ask_cases(incited); }
 
+/* tribe_camp
+ * Run as tribe_mission's runner runs it, with tribe_live's case read between the trade's and
+ * the founding's, and the camp's own case after them laid over the scout, the village, the
+ * tribe and the map. Expert k is named by text (k + 1) % 2, and level l's words are 3l, 3l + 1
+ * and 3l + 2. The Pacific's woodcut has been called for already, the map window is empty and
+ * colony 0 is current, as at the start of a game.
+ * case:   after tribe_mission's case laid out so, the scout's speciality, whether the chief
+ *         has spoken and the tribe's level (one byte each); the tribe's anger at each power
+ *         (16-bit each); the continent and site planes; the column and row of each of the
+ *         first MISSION_UNITS units but the scout (a byte each), and the units above and
+ *         below each of them (16-bit each); the building each building is built up into
+ *         (a byte each).
+ * answer: before popup_ask's answer, which is whether the scout was killed, what
+ *         tribe_mission's runner writes, then the continent and site planes and the map's
+ *         centre (16-bit each). */
+#define CAMP_OWNER_MASK 0x0f
+#define CAMP_CHIEF_SPOKE 0x08
+#define CAMP_LEVELS 5
+#define CAMP_SPECIALTIES 28
+
+extern int tribe_camp(int u, int nation, int named);
+
+struct camp_case {
+    signed char specialty;
+    unsigned char chief_spoke;
+    unsigned char level;
+    i16 angers[TRADE_POWERS];
+    unsigned char continents[TRADE_MAP_BYTES];
+    unsigned char sites[TRADE_MAP_BYTES];
+    unsigned char unit_places[MISSION_UNITS][2];
+    i16 unit_links[MISSION_UNITS][2];
+    signed char greater_buildings[EXPLORE_BUILDINGS];
+} __attribute__((packed));
+
+static unsigned char camp_continents[TRADE_MAP_BYTES];
+static unsigned char camp_sites[TRADE_MAP_BYTES];
+
+static void set_up_the_learning(const struct learning_case *learning, int tribe, int unit)
+{
+    int index;
+
+    g_seed_base = learning->seed_base;
+    g_units[unit].spec = learning->specialty;
+    g_settlements[TRADE_VILLAGE].flags = learning->village_flags;
+    g_tribes[tribe].goods_drift[LEARNING_RUM] = learning->rum_drift;
+    for (index = 0; index < TRIBES_NAMED; index++)
+        g_tribe[index].name = index % LEARNING_TRIBE_NAMES;
+    for (index = 0; index < LEARNING_SPECIALTIES; index++)
+        g_spec_recs[index].name = index % LEARNING_SPECIALTY_NAMES;
+}
+
+static void set_up_the_camp(const struct camp_case *camp, int tribe, int unit, int nation)
+{
+    unsigned char *scout = (unsigned char *)&g_units[unit];
+    int index;
+
+    for (index = 0; index < MISSION_UNITS; index++) {
+        unsigned char *record = (unsigned char *)&g_units[index];
+
+        if (index != unit)
+            __builtin_memcpy(record, camp->unit_places[index], 2);
+        __builtin_memcpy(record + MISSION_UNIT_LINKS, camp->unit_links[index], 4);
+    }
+    for (index = 0; index < EXPLORE_BUILDINGS; index++)
+        g_buildings[index].next_level = camp->greater_buildings[index];
+    g_units[unit].spec = camp->specialty;
+    scout[MISSION_UNIT_OWNER] = (scout[MISSION_UNIT_OWNER] & ~CAMP_OWNER_MASK)
+                                | (nation & CAMP_OWNER_MASK);
+    g_settlements[TRADE_VILLAGE].flags = (g_settlements[TRADE_VILLAGE].flags & ~CAMP_CHIEF_SPOKE)
+                                         | (camp->chief_spoke ? CAMP_CHIEF_SPOKE : 0);
+    g_tribes[tribe].level = camp->level;
+    for (index = 0; index < TRADE_POWERS; index++)
+        g_tribes[tribe].anger[index] = camp->angers[index];
+    __builtin_memcpy(camp_continents, camp->continents, TRADE_MAP_BYTES);
+    __builtin_memcpy(camp_sites, camp->sites, TRADE_MAP_BYTES);
+    g_plane2 = camp_continents;
+    g_plane3 = camp_sites;
+    for (index = 0; index < CAMP_SPECIALTIES; index++)
+        g_spec_recs[index].expert = (i16)((index + 1) % 2);
+    for (index = 0; index < CAMP_LEVELS; index++) {
+        g_level[index].name = index * 3;
+        g_level[index].settlement = index * 3 + 1;
+        g_level[index].settlements = index * 3 + 2;
+    }
+    g_cur_colony_idx = 0;
+    g_cur_colony_rec = &g_colonies[0];
+    g_cur_colony_is_players = 0;
+    g_grid_marks_done = 0;
+    g_nearest_dist = 0;
+    g_hint6_shown = 1;
+    g_game.view_mode = 0;
+    g_map_center_x = TRADE_UNSET;
+    g_map_center_y = TRADE_UNSET;
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+}
+
+static int camped(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct learning_case learning;
+    struct founding_case mission;
+    struct camp_case camp;
+    int killed;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&learning, sizeof learning)
+        || !read_exactly(&mission, sizeof mission) || !read_exactly(&camp, sizeof camp))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_learning(&learning, trade.tribe, unit);
+    set_up_the_mission(&mission, unit);
+    set_up_the_camp(&camp, trade.tribe, unit, nation);
+    killed = tribe_camp(unit, nation, trade.tribe_nation);
+    write_the_village_visit(&trade, unit);
+    write_exactly(camp_continents, TRADE_MAP_BYTES);
+    write_exactly(camp_sites, TRADE_MAP_BYTES);
+    write_i16((i16)g_map_center_x);
+    write_i16((i16)g_map_center_y);
+    return killed;
+}
+
+static void run_tribe_camp_cases(void) { run_popup_ask_cases(camped); }
+
 
 /* tribe_hostile
  * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
@@ -26203,6 +26335,7 @@ const struct oracle_runner window_system_runners[] = {
     { "tribe_heresy", run_tribe_heresy_cases },
     { "tribe_extortion", run_tribe_extortion_cases },
     { "tribe_incite", run_tribe_incite_cases },
+    { "tribe_camp", run_tribe_camp_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },
