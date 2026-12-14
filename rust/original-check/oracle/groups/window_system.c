@@ -9789,6 +9789,21 @@ static void draw_possibly_center(void)
 }
 static void run_possibly_center_cases(void) { run_drawn_cases(draw_possibly_center); }
 
+/* force_map
+ * case: as set_center's, its square the one brought into view
+ * answer: as set_center's */
+extern void force_map(int x, int y);
+
+static void draw_force_map(void)
+{
+    struct centring_case centring;
+
+    set_up_centring(&centring);
+    force_map(centring.square[0], centring.square[1]);
+    write_centring();
+}
+static void run_force_map_cases(void) { run_drawn_cases(draw_force_map); }
+
 /* delete_colony
  * As DrawMap. Then come: the colony deleted; the powers' counts of colonies (a byte each);
  * the nation on turn; the count of trade routes; every route's record; the count of units;
@@ -9848,8 +9863,8 @@ static void run_delete_colony_cases(void) { run_drawn_cases(draw_delete_colony);
  *         target last costed; the queue's head and tail; the window's costs; the queue's
  *         columns and rows; and the map's centre
  * One unit stands on each square whose feature byte shows units, of the nation that holds
- * the square, in the order of the squares. The queue is emptied and the map window is
- * cleared before each case. */
+ * the square, in the order of the squares. The route's result and the queue are cleared, and
+ * so is the map window, before each case. */
 #define PATH_MAP_COLUMNS 20
 #define PATH_MAP_ROWS 20
 #define PATH_MAP_SQUARES (PATH_MAP_COLUMNS * PATH_MAP_ROWS)
@@ -9883,33 +9898,32 @@ static void put_path_units(void)
     g_game.unit_count = unit_count;
 }
 
-static void draw_close_move(void)
+struct path_case {
+    unsigned char planes[4][PATH_MAP_SQUARES];
+    i16 scenery_seed;
+    i16 target[2];
+    i16 last_target[2];
+    i16 unit_type;
+    i16 moving_nation;
+    i16 is_every_step_flat;
+    i16 is_shown;
+    i16 debug_flags;
+    i16 reveal_all;
+    i16 view_nation;
+    i16 start[2];
+    i16 limit;
+    unsigned char costs[16][16];
+    unsigned char movements[PATH_TERRAINS];
+    unsigned char moves[UNIT_KINDS];
+    unsigned char controls[EUROPEAN_NATIONS];
+    unsigned char treaties[EUROPEAN_NATIONS][EUROPEAN_NATIONS];
+} __attribute__((packed));
+
+static void set_up_path_case(const struct path_case *route)
 {
-    struct {
-        unsigned char planes[4][PATH_MAP_SQUARES];
-        i16 scenery_seed;
-        i16 target[2];
-        i16 last_target[2];
-        i16 unit_type;
-        i16 moving_nation;
-        i16 is_every_step_flat;
-        i16 is_shown;
-        i16 debug_flags;
-        i16 reveal_all;
-        i16 view_nation;
-        i16 start[2];
-        i16 limit;
-        unsigned char costs[16][16];
-        unsigned char movements[PATH_TERRAINS];
-        unsigned char moves[UNIT_KINDS];
-        unsigned char controls[EUROPEAN_NATIONS];
-        unsigned char treaties[EUROPEAN_NATIONS][EUROPEAN_NATIONS];
-    } __attribute__((packed)) route;
     int index;
 
-    if (!read_exactly(&route, sizeof route))
-        exit(1);
-    __builtin_memcpy(path_planes, route.planes, sizeof path_planes);
+    __builtin_memcpy(path_planes, route->planes, sizeof path_planes);
     g_map_size.w = PATH_MAP_COLUMNS;
     g_map_size.h = PATH_MAP_ROWS;
     g_plane0 = path_planes[0];
@@ -9918,43 +9932,46 @@ static void draw_close_move(void)
     g_plane3 = path_planes[3];
     __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
     __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
-    g_scenery_seed = route.scenery_seed;
+    g_scenery_seed = route->scenery_seed;
     put_path_units();
     g_game.colony_count = 0;
     g_game.settlement_count = 0;
     g_game.game_flags = 0;
     g_game.player_nation = 0;
     g_game.mother_country_idx = 0;
-    g_grid_x = route.target[0];
-    g_grid_y = route.target[1];
-    g_near_last_x = route.last_target[0];
-    g_near_last_y = route.last_target[1];
-    g_path_unit_type = route.unit_type;
-    g_moving_nation = route.moving_nation;
-    g_flat_step_cost = route.is_every_step_flat;
-    g_path_shown = route.is_shown;
-    g_debug_flags = route.debug_flags;
-    g_game.reveal_all = route.reveal_all;
-    g_game.view_nation = route.view_nation;
-    __builtin_memcpy(g_near_depth, route.costs, sizeof g_near_depth);
+    g_grid_x = route->target[0];
+    g_grid_y = route->target[1];
+    g_near_last_x = route->last_target[0];
+    g_near_last_y = route->last_target[1];
+    g_path_unit_type = route->unit_type;
+    g_moving_nation = route->moving_nation;
+    g_flat_step_cost = route->is_every_step_flat;
+    g_path_shown = route->is_shown;
+    g_debug_flags = route->debug_flags;
+    g_game.reveal_all = route->reveal_all;
+    g_game.view_nation = route->view_nation;
+    __builtin_memcpy(g_near_depth, route->costs, sizeof g_near_depth);
+    g_path_result = 0;
     g_queue_head = g_queue_tail = 0;
     __builtin_memset(g_queue_x, 0, PATH_QUEUE_SQUARES);
     __builtin_memset(g_queue_y, 0, PATH_QUEUE_SQUARES);
     for (index = 0; index < PATH_TERRAINS; index++)
-        g_terrain_rows[index].movement = route.movements[index];
+        g_terrain_rows[index].movement = route->movements[index];
     for (index = 0; index < UNIT_KINDS; index++)
-        g_unit_types[index].moves = route.moves[index];
+        g_unit_types[index].moves = route->moves[index];
     for (index = 0; index < EUROPEAN_NATIONS; index++) {
-        g_nation_text[index].control = (signed char)route.controls[index];
+        g_nation_text[index].control = (signed char)route->controls[index];
         __builtin_memcpy((unsigned char *)&g_nations[index] + NATION_TREATIES,
-                         route.treaties[index], EUROPEAN_NATIONS);
+                         route->treaties[index], EUROPEAN_NATIONS);
     }
     __builtin_memset(&g_map_window, 0, sizeof g_map_window);
     g_map_center_x = g_map_center_y = 0;
     g_view_w = g_view_h = 0;
     g_view_x0 = g_view_y0 = g_view_x1 = g_view_y1 = 0;
+}
 
-    drawn_result = close_move(route.start[0], route.start[1], route.limit);
+static void write_path_state(void)
+{
     write_i16(g_path_result);
     write_i16(g_grid_x);
     write_i16(g_grid_y);
@@ -9968,7 +9985,42 @@ static void draw_close_move(void)
     write_i16(g_map_center_x);
     write_i16(g_map_center_y);
 }
+
+static void draw_close_move(void)
+{
+    struct path_case route;
+
+    if (!read_exactly(&route, sizeof route))
+        exit(1);
+    set_up_path_case(&route);
+    drawn_result = close_move(route.start[0], route.start[1], route.limit);
+    write_path_state();
+}
 static void run_close_move_cases(void) { run_drawn_cases(draw_close_move); }
+
+/* move_dist
+ * case: the case of close_move, its target the square sought; then whether the route is by
+ *       sea (16-bit)
+ * answer: the cost, as the drawn result; then the state close_move answers */
+extern int move_dist(int tx, int ty, int x, int y, int want, int limit);
+
+static void draw_move_dist(void)
+{
+    struct {
+        struct path_case route;
+        i16 is_by_sea;
+    } __attribute__((packed)) distance;
+
+    if (!read_exactly(&distance, sizeof distance))
+        exit(1);
+    set_up_path_case(&distance.route);
+    drawn_result = move_dist(distance.route.start[0], distance.route.start[1],
+                             distance.route.target[0], distance.route.target[1],
+                             distance.is_by_sea, distance.route.limit);
+    write_i16(g_moving_nation);
+    write_path_state();
+}
+static void run_move_dist_cases(void) { run_drawn_cases(draw_move_dist); }
 
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
@@ -25242,8 +25294,10 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawMap", run_DrawMap_cases },
     { "set_center", run_set_center_cases },
     { "possibly_center", run_possibly_center_cases },
+    { "force_map", run_force_map_cases },
     { "delete_colony", run_delete_colony_cases },
     { "close_move", run_close_move_cases },
+    { "move_dist", run_move_dist_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },
