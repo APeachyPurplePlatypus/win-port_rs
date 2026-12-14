@@ -477,7 +477,7 @@ use colonization_rules::unit_activation::unit_activate;
 use colonization_rules::unit_chain::{next_unit, top_unit};
 use colonization_rules::unit_creation::create_unit;
 use colonization_rules::unit_facts::JOB_UNIT_KIND_COUNT;
-use colonization_rules::unit_picking::orders_activate;
+use colonization_rules::unit_picking::{game_brains_unit_activate, orders_activate};
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{
@@ -49618,6 +49618,24 @@ fn orders_activate_matches_the_original() {
                 game, system, clock, controls, report, windows, column, row, fonts,
             );
             i16::from(!is_picked)
+        },
+    );
+}
+
+/// As `orders_activate`'s cases.
+#[test]
+fn game_brains_unit_activate_matches_the_original() {
+    const NOTHING_GIVEN: i16 = 0;
+    assert_unit_turns_ended_as_the_original(
+        "GameBrains_UnitActivate",
+        0x5f6a,
+        random_unit_picking_case,
+        |game, system, clock, controls, report, windows, fonts| {
+            let [column, row] = SQUARE_CLICKED.with(Cell::get);
+            game_brains_unit_activate(
+                game, system, clock, controls, report, windows, column, row, fonts,
+            );
+            NOTHING_GIVEN
         },
     );
 }

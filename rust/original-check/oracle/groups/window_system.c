@@ -22317,28 +22317,54 @@ struct unit_picking_case {
     signed char kind_jobs[UNIT_KINDS];
 } __attribute__((packed));
 
+static void set_up_the_unit_picking(struct unit_picking_case *picking)
+{
+    int index;
+
+    if (!read_exactly(picking, sizeof *picking))
+        exit(1);
+    for (index = 0; index < PICKING_POWERS; index++)
+        g_nation_adjective[index] = picking->adjectives[index];
+    for (index = 0; index < PICKING_SPECIALTIES; index++)
+        g_spec_recs[index].name = picking->specialty_names[index];
+    g_misc_words[MISC_NONE] = picking->none_word;
+    g_misc_words[MISC_EXPERT] = picking->expert_word;
+    for (index = 0; index < UNIT_KINDS; index++)
+        g_unit_type_class[index] = picking->kind_jobs[index];
+}
+
 static int unit_picked(int force)
 {
     struct unit_picking_case picking;
-    int index;
 
     (void)force;
-    if (!read_exactly(&picking, sizeof picking))
-        exit(1);
-    for (index = 0; index < PICKING_POWERS; index++)
-        g_nation_adjective[index] = picking.adjectives[index];
-    for (index = 0; index < PICKING_SPECIALTIES; index++)
-        g_spec_recs[index].name = picking.specialty_names[index];
-    g_misc_words[MISC_NONE] = picking.none_word;
-    g_misc_words[MISC_EXPERT] = picking.expert_word;
-    for (index = 0; index < UNIT_KINDS; index++)
-        g_unit_type_class[index] = picking.kind_jobs[index];
+    set_up_the_unit_picking(&picking);
     return orders_activate(picking.square[0], picking.square[1]);
 }
 
 static void run_orders_activate_cases(void)
 {
     unit_turn_ender = unit_picked;
+    run_popup_ask_cases(unit_turn_ended);
+}
+
+/* GameBrains_UnitActivate
+ * As orders_activate, with nought for what the routine gives. */
+extern void GameBrains_UnitActivate(GameBrains *brains, int x, int y);
+
+static int unit_clicked(int force)
+{
+    struct unit_picking_case picking;
+
+    (void)force;
+    set_up_the_unit_picking(&picking);
+    GameBrains_UnitActivate(0, picking.square[0], picking.square[1]);
+    return 0;
+}
+
+static void run_GameBrains_UnitActivate_cases(void)
+{
+    unit_turn_ender = unit_clicked;
     run_popup_ask_cases(unit_turn_ended);
 }
 
@@ -28036,6 +28062,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GameBrains_EndUnitTurn", run_GameBrains_EndUnitTurn_cases },
     { "orders_wait", run_orders_wait_cases },
     { "orders_activate", run_orders_activate_cases },
+    { "GameBrains_UnitActivate", run_GameBrains_UnitActivate_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
