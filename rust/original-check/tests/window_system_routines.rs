@@ -166,7 +166,7 @@ use colonization_rules::foreign_trade::foreign_cargo;
 use colonization_rules::fortify_orders::orders_fortify;
 use colonization_rules::game::{
     Game, DIFFICULTY_LEVEL_COUNT, FORCE_KINDS, GAME_HEADER_BYTES, ICON_SPRITE_COUNT, SITE_COUNT,
-    WOODCUTS_SEEN_OFFSET,
+    TERRAIN_COLOUR_COUNT, WOODCUTS_SEEN_OFFSET,
 };
 use colonization_rules::game_options::{game_menu_debug, game_menu_options, game_menu_sound};
 use colonization_rules::game_setup_dialogs::{
@@ -261,6 +261,7 @@ use colonization_rules::mine_depletion::colony_depletion;
 use colonization_rules::mini_map_highlight::{
     mini_win_highlight_active_unit, mini_win_highlight_active_unit_cell, MiniMapPicture,
 };
+use colonization_rules::mini_map_picture::mini_win_blast_mini_region;
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
@@ -47744,6 +47745,156 @@ fn mini_win_highlight_active_unit_matches_the_original() {
         "MiniWin_HighlightActiveUnit",
         &mini_cell_cases(0x3142, true),
         draw_whole_mini_map_case,
+    );
+}
+
+/// Matches `struct mini_blast_case` in `oracle/groups/window_system.c`: a sweep of the small
+/// map as for `MiniWin_HighlightActiveUnit_cell`, the village's units' kinds and the units
+/// below them, the terrain colours, the colour of the game's text and the main window's
+/// view.
+struct MiniBlastCase {
+    cell: MiniCellCase,
+    unit_kinds: [u8; VILLAGE_UNITS],
+    units_below: [i16; VILLAGE_UNITS],
+    terrain_colours: [u8; TERRAIN_COLOUR_COUNT],
+    text_colour: i16,
+    view: [i16; 4],
+}
+
+impl DrawnCaseWithMore for MiniBlastCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.cell.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.cell.more_input();
+        bytes.extend(self.unit_kinds);
+        bytes.extend(numbers_bytes(&self.units_below));
+        bytes.extend(self.terrain_colours);
+        bytes.extend(numbers_bytes(&[self.text_colour]));
+        bytes.extend(numbers_bytes(&self.view));
+        bytes
+    }
+}
+
+/// The bits of a terrain byte that name the kind of terrain, and the one that marks high
+/// ground, which then names it instead.
+const TERRAIN_KIND_BITS: u8 = 0x1f;
+const HIGH_GROUND: u8 = 0x20;
+/// Turns a kind past the terrain colours into one within them.
+const KIND_PAST_THE_COLOURS_TURNED: u8 = 0x10;
+
+/// A sweep as `random_mini_cell_case` makes one, on terrain of every kind, hills and
+/// mountains among them, with privateers aboard something and aboard nothing among the
+/// units, and the view anywhere about the small map's corner.
+fn random_mini_blast_case(
+    dice: &mut Dice,
+    window: &DrawnCase,
+    is_whole_map: bool,
+) -> MiniBlastCase {
+    let mut cell = random_mini_cell_case(dice, window, is_whole_map);
+    for terrain in &mut cell.village.planes[0] {
+        *terrain = dice.roll(0x100) as u8;
+        let is_past_the_colours = *terrain & HIGH_GROUND == 0
+            && usize::from(*terrain & TERRAIN_KIND_BITS) >= TERRAIN_COLOUR_COUNT;
+        if is_past_the_colours {
+            *terrain ^= KIND_PAST_THE_COLOURS_TURNED;
+        }
+    }
+    let privateer = UnitKind::PRIVATEER.0;
+    MiniBlastCase {
+        cell,
+        unit_kinds: std::array::from_fn(|_| {
+            let any_kind = dice.roll(UNIT_TYPE_COUNT as u32) as u8;
+            dice.pick(&[privateer, privateer, any_kind])
+        }),
+        units_below: std::array::from_fn(|_| dice.pick(&[-1, -1, 0, 3, i16::MIN])),
+        terrain_colours: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        text_colour: dice.roll(0x100) as i16,
+        view: [
+            dice.roll(8) as i16 - 2,
+            dice.roll(8) as i16 - 2,
+            dice.roll(12) as i16,
+            dice.roll(12) as i16,
+        ],
+    }
+}
+
+fn mini_blast_cases(seed: u32) -> Vec<MiniBlastCase> {
+    const CASES_EACH: usize = 1500;
+
+    let mut dice = Dice(seed);
+    drawn_windows()
+        .iter()
+        .flat_map(|window| {
+            (0..CASES_EACH)
+                .map(|case| random_mini_blast_case(&mut dice, window, case % 4 == 0))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn draw_mini_blast_case(
+    case: &MiniBlastCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let cell = &case.cell;
+    let map_area = set_up_mini_cell(cell, game);
+    for ((record, kind), below) in game
+        .units
+        .records
+        .iter_mut()
+        .zip(case.unit_kinds)
+        .zip(case.units_below)
+    {
+        record.set_kind(UnitKind(kind));
+        record.set_unit_below(below);
+    }
+    game.terrain_colours = case.terrain_colours;
+    game.text_color = case.text_colour as u8;
+    let [first_column, first_row, columns, rows] = case.view;
+    game.view.first_column = first_column;
+    game.view.first_row = first_row;
+    game.view.columns = columns;
+    game.view.rows = rows;
+    let drawn = &cell.drawn;
+    let picture = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    let [first_column, first_row, columns, rows] = cell.sweep;
+    mini_win_blast_mini_region(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &picture,
+        first_column,
+        first_row,
+        columns,
+        rows,
+        cell.viewer,
+        cell.white != 0,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, small_map_layout_bytes(game))
+}
+
+/// Sweeps of a village's map as for `MiniWin_HighlightActiveUnit_cell`, and of the whole of
+/// it; privateers of each power aboard something and aboard nothing, the whole map shown
+/// and not; the main window's view about the small map's corner, of no squares and more.
+///
+/// Left out: as for `MiniWin_HighlightActiveUnit_cell`, and kinds of terrain past the
+/// terrain colours, whose colour the original reads past their table.
+#[test]
+fn mini_win_blast_mini_region_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "MiniWin_BlastMiniRegion",
+        &mini_blast_cases(0x3143),
+        draw_mini_blast_case,
     );
 }
 

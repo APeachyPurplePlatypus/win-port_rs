@@ -198,6 +198,7 @@ pub mod message_arguments;
 pub mod message_buffer;
 pub mod mine_depletion;
 pub mod mini_map_highlight;
+pub mod mini_map_picture;
 pub mod mini_window;
 pub mod mission_burning;
 pub mod mobilization;
