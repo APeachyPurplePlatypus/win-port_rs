@@ -724,3 +724,4 @@ draw_settlements_view
 MiniWin_HighlightActiveUnit_cell
 MiniWin_HighlightActiveUnit
 DrawMap
+set_center

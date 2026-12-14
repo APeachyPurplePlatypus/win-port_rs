@@ -213,8 +213,8 @@ use colonization_rules::map_pictures::{
     draw_neighbor_sprite, draw_terrain_sprite, draw_tile_with_overlays, generate_terrain_sprite,
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
-use colonization_rules::map_planes::{MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
-use colonization_rules::map_redraw::draw_map;
+use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
+use colonization_rules::map_redraw::{draw_map, set_center};
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -224,7 +224,7 @@ use colonization_rules::map_square_wipe::map_draw_tile_rect;
 use colonization_rules::map_unit_picture::{
     generate_active_unit, generate_unit, generate_unit_stack, generate_units, generate_units_region,
 };
-use colonization_rules::map_view::MapCursor;
+use colonization_rules::map_view::{MapCursor, MapView};
 use colonization_rules::map_villages::{
     draw_settlements_view, draw_villages, draw_villages_region,
 };
@@ -17046,12 +17046,8 @@ impl DrawnCaseWithMore for DrawMapCase {
     }
 }
 
-fn draw_map_case(
-    case: &DrawMapCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
-    let [is_shown, reveal_all, _, _, viewer, _] = case.map.drawn.numbers;
+fn set_up_draw_map_case(case: &DrawMapCase, game: &mut Game) {
+    let [_, reveal_all, _, _, viewer, _] = case.map.drawn.numbers;
     set_up_drawn_map(&case.map, game);
     set_up_map_window_of_the_region(&case.map.drawn, game);
     put_given_colonies(&case.colonies, game);
@@ -17063,29 +17059,36 @@ fn draw_map_case(
     ] {
         header[offset..][..2].copy_from_slice(&value.to_le_bytes());
     }
+}
+
+fn drawn_map_state(game: &Game) -> Vec<u8> {
+    let mut answer = drawn_region_state(game);
+    answer.extend(weighted_populations_seen(game).to_le_bytes());
+    answer
+}
+
+fn draw_map_case(
+    case: &DrawMapCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_draw_map_case(case, game);
     draw_map(
         game,
         system,
         &mut Controls::default(),
         &report_window_showing(-1),
-        is_shown != 0,
+        case.map.drawn.numbers[0] != 0,
         START_FONTS[0],
     );
-    let mut answer = drawn_region_state(game);
-    answer.extend(weighted_populations_seen(game).to_le_bytes());
-    (NO_NUMBERS, answer)
+    (NO_NUMBERS, drawn_map_state(game))
 }
 
-/// The map window's whole view, as `GenerateTerrainMap`'s cases draw it, with colonies on
-/// squares in and out of the view, seen and not, shown afterwards and not, with the whole map
-/// shown and not, for each nation of the regions.
-///
-/// Left out: settlements and units, whose drawers are checked on their own; with none, those
-/// drawers make no calls.
-#[test]
-fn draw_map_matches_the_original() {
-    let mut dice = Dice(0xd4a9);
-    let cases: Vec<DrawMapCase> = map_view_cases(0x3aa)
+/// The map window's whole view as `GenerateTerrainMap`'s cases draw it, from `map_seed`, with
+/// colonies drawn from `colony_seed`, and whether it is shown afterwards.
+fn draw_map_cases(map_seed: u32, colony_seed: u32) -> Vec<DrawMapCase> {
+    let mut dice = Dice(colony_seed);
+    map_view_cases(map_seed)
         .into_iter()
         .map(|mut map| {
             map.drawn.numbers[0] = dice.pick(&[0, 1, 2]);
@@ -17112,10 +17115,170 @@ fn draw_map_matches_the_original() {
                 colony_count,
             }
         })
+        .collect()
+}
+
+/// The map window's whole view, as `GenerateTerrainMap`'s cases draw it, with colonies on
+/// squares in and out of the view, seen and not, shown afterwards and not, with the whole map
+/// shown and not, for each nation of the regions.
+///
+/// Left out: settlements and units, whose drawers are checked on their own; with none, those
+/// drawers make no calls.
+#[test]
+fn draw_map_matches_the_original() {
+    let cases: Vec<DrawMapCase> = draw_map_cases(0x3aa, 0xd4a9)
+        .into_iter()
         .filter(|case| is_drawn_in_calls_compared(case, draw_map_case))
         .collect();
     eprintln!("DrawMap cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("DrawMap", &cases, draw_map_case);
+}
+
+/// The map centred by `set_center`, as in its runner: the case of [`DrawMapCase`], whose
+/// first number is not used; then the square, whether the cursor moves with the map, the
+/// view mode, which half of the blink the map is in, the cursor's column and row, the first
+/// unit's record, how many units there are, and the view's first column and row and its last,
+/// as the last drawing of the map left them.
+struct SetCenterCase {
+    map: DrawMapCase,
+    square: [i16; 2],
+    is_cursor_moved: i16,
+    view_mode: i16,
+    is_second_blink_half: i16,
+    cursor: [i16; 2],
+    unit: [u8; UNIT_BYTES],
+    unit_count: i16,
+    view: [i16; 4],
+}
+
+impl DrawnCaseWithMore for SetCenterCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.map.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.map.more_input();
+        let numbers = [
+            self.square[0],
+            self.square[1],
+            self.is_cursor_moved,
+            self.view_mode,
+            self.is_second_blink_half,
+            self.cursor[0],
+            self.cursor[1],
+        ];
+        bytes.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
+        bytes.extend(self.unit);
+        bytes.extend(self.unit_count.to_le_bytes());
+        bytes.extend(self.view.iter().flat_map(|number| number.to_le_bytes()));
+        bytes
+    }
+}
+
+fn set_center_case(
+    case: &SetCenterCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_draw_map_case(&case.map, game);
+    game.header.set_view_mode(case.view_mode);
+    game.is_second_blink_half = case.is_second_blink_half != 0;
+    let [column, row] = case.cursor;
+    game.cursor = MapCursor { column, row };
+    game.units.records[0] = Unit(case.unit);
+    game.header.set_unit_count(case.unit_count);
+    let [first_column, first_row, last_column, last_row] = case.view;
+    game.view = MapView {
+        first_column,
+        first_row,
+        last_column,
+        last_row,
+        ..game.view
+    };
+    let [x, y] = case.square;
+    set_center(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        x,
+        y,
+        case.is_cursor_moved != 0,
+        START_FONTS[0],
+    );
+    let mut answer = drawn_map_state(game);
+    let centring = [
+        game.view.center_column,
+        game.view.center_row,
+        game.cursor.column,
+        game.cursor.row,
+        i16::from(game.is_second_blink_half),
+    ];
+    answer.extend(centring.iter().flat_map(|number| number.to_le_bytes()));
+    (NO_NUMBERS, answer)
+}
+
+/// A unit anywhere on the drawn map, of any kind and any nation up to the last tribe, at the
+/// top of its square or under another unit, with none under it.
+fn drawn_map_unit(dice: &mut Dice) -> [u8; UNIT_BYTES] {
+    const NO_UNIT_BELOW: i16 = -1;
+    let mut unit = [0; UNIT_BYTES];
+    unit[0] = dice.roll(DRAWN_MAP_COLUMNS as u32) as u8;
+    unit[1] = dice.roll(DRAWN_MAP_ROWS as u32) as u8;
+    unit[2] = dice.roll(UNIT_KINDS_HELD as u32) as u8;
+    unit[3] = dice.roll(12) as u8 | (dice.roll(0x10) as u8) << 4;
+    unit[24..26].copy_from_slice(&dice.pick(&[-1i16, -1, 0]).to_le_bytes());
+    unit[26..28].copy_from_slice(&NO_UNIT_BELOW.to_le_bytes());
+    unit
+}
+
+/// Whether the map shows a European colony on the unit's square that no colony recorded
+/// stands on, which the original reports in a message the drawing cases leave out.
+fn is_unit_on_unrecorded_colony(case: &SetCenterCase) -> bool {
+    let mut game = case.drawn().game();
+    set_up_draw_map_case(&case.map, &mut game);
+    let [column, row, ..] = case.unit;
+    let is_recorded = case.map.colonies[..case.map.colony_count as usize]
+        .iter()
+        .any(|colony| colony.0[0] == column && colony.0[1] == row);
+    case.unit_count > 0 && is_colony(&game, column.into(), row.into()) >= 0 && !is_recorded
+}
+
+/// The map centred on the unit's square and on others inside its border, on the border and
+/// off the map, with the cursor moved and not, in each view mode around viewing the map, in both halves of the
+/// blink, with the cursor on the unit's square, elsewhere on the map or off it, and the view
+/// the last drawing left empty or over some of the map. The map is as `DrawMap`'s cases give
+/// it, with one unit or none.
+#[test]
+fn set_center_matches_the_original() {
+    let mut dice = Dice(0x5c3e);
+    let squares = [-1, 0, 1, 1, 2, 3, 4, 4, 5, 6];
+    let cases: Vec<SetCenterCase> = draw_map_cases(0x3ab, 0xd4aa)
+        .into_iter()
+        .chain(draw_map_cases(0x3ac, 0xd4ab))
+        .map(|map| {
+            let unit = drawn_map_unit(&mut dice);
+            let unit_square = [i16::from(unit[0]), i16::from(unit[1])];
+            let mut any_square = || [dice.pick(&squares), dice.pick(&squares)];
+            let centred_square = any_square();
+            let cursor_square = any_square();
+            SetCenterCase {
+                map,
+                square: dice.pick(&[unit_square, centred_square]),
+                is_cursor_moved: dice.pick(&[0, 1, 2]),
+                view_mode: dice.pick(&[0, 1, 1, 1, 2]),
+                is_second_blink_half: dice.pick(&[0, 1]),
+                cursor: dice.pick(&[unit_square, cursor_square]),
+                unit,
+                unit_count: dice.pick(&[0, 1, 1, 1]),
+                view: dice.pick(&[[0, 0, 0, 0], [0, 0, 5, 5], [1, 1, 4, 4], [2, 3, 3, 4]]),
+            }
+        })
+        .filter(|case| !is_unit_on_unrecorded_colony(case))
+        .filter(|case| is_drawn_in_calls_compared(case, set_center_case))
+        .collect();
+    eprintln!("set_center cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("set_center", &cases, set_center_case);
 }
 
 #[test]

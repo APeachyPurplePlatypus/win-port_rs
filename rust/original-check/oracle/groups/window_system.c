@@ -9675,8 +9675,9 @@ static void run_draw_colonies_view_cases(void) { run_drawn_cases(draw_draw_colon
  * afterwards, numbers[1] whether the whole map is shown and numbers[4] the viewing nation.
  * answer: as for GenerateTerrainMap, then the populations seen as for DrawColonies */
 extern void DrawMap(int flag);
+extern void set_center(int x, int y, int flag);
 
-static void draw_DrawMap(void)
+static void set_up_drawn_map_with_colonies(void)
 {
     struct {
         unsigned char colonies[COLONY_SLOTS][COLONY_SLOT_BYTES];
@@ -9695,11 +9696,66 @@ static void draw_DrawMap(void)
     g_game.unit_count = 0;
     g_game.reveal_all = drawn.numbers[1];
     g_game.view_nation = drawn.numbers[4];
-    DrawMap(drawn.numbers[0]);
+}
+
+static void write_drawn_map_with_colonies(void)
+{
     write_drawn_region();
     write_i16(weighted_populations_seen());
 }
+
+static void draw_DrawMap(void)
+{
+    set_up_drawn_map_with_colonies();
+    DrawMap(drawn.numbers[0]);
+    write_drawn_map_with_colonies();
+}
 static void run_DrawMap_cases(void) { run_drawn_cases(draw_DrawMap); }
+
+/* set_center
+ * As DrawMap, whose numbers[0] is not used. Then come: the square's column and row; whether
+ * the cursor moves with the map; the view mode; which half of the blink the map is in; the
+ * cursor's column and row; the first unit's record; how many units there are; and the view's
+ * first column and row and its last, as the last drawing of the map left them.
+ * answer: as DrawMap's, then the map's centre, the cursor's column and row, and the half of
+ * the blink. The view's size is cleared first, as a square off the map leaves it as the last
+ * case drew it. */
+static void draw_set_center(void)
+{
+    struct {
+        i16 square[2];
+        i16 is_cursor_moved;
+        i16 view_mode;
+        i16 cycle_flag;
+        i16 cursor[2];
+        Unit unit;
+        i16 unit_count;
+        i16 view[4];
+    } __attribute__((packed)) centring;
+
+    set_up_drawn_map_with_colonies();
+    if (!read_exactly(&centring, sizeof centring))
+        exit(1);
+    g_view_w = g_view_h = 0;
+    g_view_x0 = centring.view[0];
+    g_view_y0 = centring.view[1];
+    g_view_x1 = centring.view[2];
+    g_view_y1 = centring.view[3];
+    g_game.view_mode = centring.view_mode;
+    g_cycle_flag = centring.cycle_flag;
+    g_cursor_x = centring.cursor[0];
+    g_cursor_y = centring.cursor[1];
+    g_units[0] = centring.unit;
+    g_game.unit_count = centring.unit_count;
+    set_center(centring.square[0], centring.square[1], centring.is_cursor_moved);
+    write_drawn_map_with_colonies();
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+}
+static void run_set_center_cases(void) { run_drawn_cases(draw_set_center); }
 
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
@@ -24971,6 +25027,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "DrawMap", run_DrawMap_cases },
+    { "set_center", run_set_center_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },
