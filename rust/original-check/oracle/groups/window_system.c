@@ -18638,6 +18638,45 @@ static void run_GameBrains_SetViewMode_cases(void)
     run_drawn_cases(draw_GameBrains_SetViewMode);
 }
 
+/* redraw_active_unit_tile
+ * As DrawMapRegion, whose region and numbers[0] are not used. Then come: the selected unit,
+ * whether it blinks and the routine's flag (16-bit each); and the column and row of each of
+ * the first SET_VIEW_UNITS units (one byte each), each put alone on its square.
+ * answer: as DrawMapRegion's */
+struct active_tile_case {
+    i16 selected_unit;
+    i16 is_blinking;
+    i16 blink;
+    unsigned char squares[SET_VIEW_UNITS][2];
+} __attribute__((packed));
+
+extern void redraw_active_unit_tile(int flag);
+
+static void draw_redraw_active_unit_tile(void)
+{
+    struct map_region_case region;
+    struct active_tile_case given;
+    int unit;
+
+    set_up_the_map_region(&region);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_game.selected_unit = given.selected_unit;
+    g_unit_blinking = given.is_blinking;
+    for (unit = 0; unit < SET_VIEW_UNITS; unit++) {
+        g_units[unit].x = given.squares[unit][0];
+        g_units[unit].y = given.squares[unit][1];
+        g_units[unit].link = -1;
+        g_units[unit].link2 = -1;
+    }
+    redraw_active_unit_tile(given.blink);
+    write_the_map_region();
+}
+static void run_redraw_active_unit_tile_cases(void)
+{
+    run_drawn_cases(draw_redraw_active_unit_tile);
+}
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -27499,6 +27538,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_road", run_orders_road_cases },
     { "orders_clear", run_orders_clear_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
+    { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

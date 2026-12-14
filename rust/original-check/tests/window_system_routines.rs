@@ -228,8 +228,8 @@ use colonization_rules::map_pictures::{
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
 use colonization_rules::map_redraw::{
-    draw_map, draw_map_region, force_map, game_brains_set_view_mode, possibly_center, set_center,
-    set_map_view_mode, update_terrain_region,
+    draw_map, draw_map_region, force_map, game_brains_set_view_mode, possibly_center,
+    redraw_active_unit_tile, set_center, set_map_view_mode, update_terrain_region,
 };
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
@@ -48834,6 +48834,111 @@ fn game_brains_set_view_mode_matches_the_original() {
         .collect();
     eprintln!("GameBrains_SetViewMode cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("GameBrains_SetViewMode", &cases, set_view_mode_case);
+}
+
+/// A case of `redraw_active_unit_tile`: as `DrawMapRegion`'s, whose region and first number
+/// are not used; then the selected unit, whether it blinks, the routine's own number and the
+/// squares of the first units, each alone on its square.
+struct ActiveUnitTileCase {
+    region: MapRegionCase,
+    selected_unit: i16,
+    is_blinking: i16,
+    blink: i16,
+    squares: [[u8; 2]; SET_VIEW_UNITS],
+}
+
+impl DrawnCaseWithMore for ActiveUnitTileCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.region.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.region.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.selected_unit,
+            self.is_blinking,
+            self.blink,
+        ]));
+        bytes.extend(self.squares.concat());
+        bytes
+    }
+}
+
+/// The link to the unit above or below a unit alone on its square.
+const NO_UNIT_STACKED: i16 = -1;
+
+fn active_unit_tile_case(
+    case: &ActiveUnitTileCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let map_area = set_up_map_region(&case.region, game);
+    game.header.set_selected_unit(case.selected_unit);
+    game.is_unit_blinking = case.is_blinking != 0;
+    for (record, [column, row]) in game.units.records.iter_mut().zip(case.squares) {
+        record.set_position(column, row);
+        record.set_unit_above(NO_UNIT_STACKED);
+        record.set_unit_below(NO_UNIT_STACKED);
+    }
+    let drawn = case.drawn();
+    let mini_map = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    redraw_active_unit_tile(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &mini_map,
+        case.blink,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, map_region_state(game))
+}
+
+/// Whether the map shows a European colony on the selected unit's square that no colony
+/// recorded stands on, which the original reports in a message the drawing cases leave out.
+fn is_selected_unit_on_unrecorded_colony(case: &ActiveUnitTileCase) -> bool {
+    let mut game = case.drawn().game();
+    set_up_map_region(&case.region, &mut game);
+    let [column, row] = case.squares[case.selected_unit as usize];
+    let map = &case.region.map;
+    let is_recorded = map.colonies[..map.colony_count as usize]
+        .iter()
+        .any(|colony| colony.0[0] == column && colony.0[1] == row);
+    is_colony(&game, column.into(), row.into()) >= 0 && !is_recorded
+}
+
+/// The selected unit's square on `DrawMap`'s maps, before, inside and past the view; the
+/// unit blinking and not, drawn with its blink frame and without.
+///
+/// Left out: as for `DrawMapRegion`; no unit selected, which the original reads before the
+/// unit table; the selected unit on a square the map shows a colony on that no colony
+/// recorded stands on, where the original opens a message.
+#[test]
+fn redraw_active_unit_tile_matches_the_original() {
+    let mut dice = Dice(0x3154);
+    let cases: Vec<ActiveUnitTileCase> = map_region_cases(0x3155)
+        .into_iter()
+        .map(|region| ActiveUnitTileCase {
+            region,
+            selected_unit: dice.pick(&[0, 1, 2]),
+            is_blinking: dice.pick(&[0, 1]),
+            blink: dice.pick(&[0, 1, 2]),
+            squares: [(); SET_VIEW_UNITS].map(|_| [dice.roll(7) as u8, dice.roll(7) as u8]),
+        })
+        .filter(|case| !is_selected_unit_on_unrecorded_colony(case))
+        .filter(|case| is_drawn_in_calls_compared(case, active_unit_tile_case))
+        .collect();
+    eprintln!("redraw_active_unit_tile cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "redraw_active_unit_tile",
+        &cases,
+        active_unit_tile_case,
+    );
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the
