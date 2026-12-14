@@ -319,6 +319,7 @@ pub mod text_dialogs;
 pub mod text_edit;
 pub mod text_reader;
 pub mod title_bar;
+pub mod tory_uprising;
 pub mod trade_route_background;
 pub mod transit;
 pub mod treasure_delivery;
