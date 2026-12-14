@@ -1,25 +1,33 @@
 //! Drawing the whole colony screen again.
 
 use crate::colonists_panel::colony_win_draw_colonists;
+use crate::colony_base::compute_colony_parameters;
+use crate::colony_base_map::colony_win_generate_colony_base_map;
 use crate::colony_building_site::colony_win_draw_buildings;
 use crate::colony_docks::colony_win_draw_colony_ships;
 use crate::colony_misc_panel::colony_win_draw_miscellaneous;
+use crate::colony_people::sort_colonists_by_profession;
 use crate::colony_refreshing::compute_colony_dynamic;
 use crate::control::Control;
 use crate::control_chain::Controls;
+use crate::current::set_colony;
 use crate::drawing::Port;
 use crate::drawn_goods::colony_win_draw_market;
 use crate::game::Game;
-use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
+use crate::host::{
+    CdPlayer, Drawing, Resources, SoundPlayer, SystemControls, TickClock, WindowSystem,
+};
 use crate::placeholders::colony_win_draw_buttons;
 use crate::popup_text::PopupFonts;
 use crate::screen_titles::colony_win_draw_title;
-use crate::screen_windows::{ColonyWindow, ScreenPicture};
+use crate::screen_windows::{colony_win_update_colony, ColonyWindow, ScreenPicture};
 use crate::text_dialogs::show_text_dialog_1010_e528;
 use crate::window_caption::TitledWindow;
 use crate::window_classes::ReportWindowParts;
 use crate::window_ref::Screen;
-use crate::window_system::{win_disable_1010_e459, win_enable_1010_e4d4};
+use crate::window_system::{
+    copy_all_to_screen_1010_e3e6, win_disable_1010_e459, win_enable_1010_e4d4,
+};
 use crate::work_squares::colony_win_draw_colony_map;
 
 /// What the colony screen's panels are drawn on: the screen's picture, the terrain its map
@@ -32,6 +40,104 @@ pub struct ColonyScreenParts<'a> {
     pub screen: &'a Screen,
     pub window: &'a ColonyWindow,
     pub building_buttons: [&'a Control; 2],
+}
+
+/// The colony screen's picture, which covers the whole of its window.
+const COLONY_SCREEN_WIDTH: i16 = 0x280;
+const COLONY_SCREEN_HEIGHT: i16 = 0x1b8;
+
+/// The original's `ColonyWin_DrawColony`: works out the window's colony afresh, draws the
+/// land around it into `terrain`, then draws the whole colony screen, its picture, its title
+/// and every panel, into the window and copies it to the screen at the end.
+#[allow(clippy::too_many_arguments)]
+pub fn colony_win_draw_colony(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    picture: &ScreenPicture,
+    terrain: &mut Port,
+    window: &ColonyWindow,
+    building_buttons: [&Control; 2],
+    title: TitledWindow,
+    fonts: PopupFonts,
+) {
+    const SHOWN_WITH_THE_REST: bool = false;
+    const DRAW_BUTTONS_FIRST: i16 = 0;
+    const DRAW_BUTTONS_SECOND: i16 = 0;
+
+    let screen = title.screen;
+    set_colony(game, window.colony);
+    compute_colony_parameters(game, host, clock, controls, report, fonts);
+    sort_colonists_by_profession(game);
+    colony_win_generate_colony_base_map(game, host, controls, report, window, terrain, fonts);
+    colony_win_update_colony(
+        host,
+        picture,
+        0,
+        0,
+        COLONY_SCREEN_WIDTH,
+        COLONY_SCREEN_HEIGHT,
+    );
+    colony_win_draw_title(game, host, title, window);
+    colony_win_draw_colony_map(
+        game,
+        host,
+        controls,
+        report,
+        picture.window_port,
+        picture.shown_at,
+        terrain,
+        screen,
+        window,
+        SHOWN_WITH_THE_REST,
+        fonts,
+    );
+    colony_win_draw_colonists(game, host, picture, screen, window, SHOWN_WITH_THE_REST);
+    colony_win_draw_market(game, host, picture, screen, window, SHOWN_WITH_THE_REST);
+    colony_win_draw_buttons(DRAW_BUTTONS_FIRST, DRAW_BUTTONS_SECOND);
+    colony_win_draw_colony_ships(
+        game,
+        host,
+        controls,
+        report,
+        picture,
+        screen,
+        window,
+        SHOWN_WITH_THE_REST,
+        fonts,
+    );
+    colony_win_draw_miscellaneous(
+        game,
+        host,
+        controls,
+        report,
+        picture,
+        screen,
+        window,
+        building_buttons,
+        SHOWN_WITH_THE_REST,
+        fonts,
+    );
+    colony_win_draw_buildings(
+        game,
+        host,
+        controls,
+        report,
+        picture,
+        screen,
+        window,
+        SHOWN_WITH_THE_REST,
+        fonts,
+    );
+    copy_all_to_screen_1010_e3e6(host, picture.window_port, screen);
 }
 
 /// The original's `colony_change_mode`: works out again what the colony makes, then draws

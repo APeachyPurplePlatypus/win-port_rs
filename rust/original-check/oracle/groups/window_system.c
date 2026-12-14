@@ -22544,6 +22544,58 @@ static void draw_colony_change_mode(void)
 }
 static void run_colony_change_mode_cases(void) { run_drawn_cases(draw_colony_change_mode); }
 
+/* ColonyWin_DrawColony
+ * As colony_change_mode's case, on the game's colony window, whose land is drawn afresh
+ * from a seam block over the whole map, laid out as GenerateTerrainMapRegion's, and the
+ * powers' colours are whole_colony_power_colours. No colony is current before.
+ * answer: as colony_change_mode's.
+ * more answer: the current colony's record, then the counts reset_colony_units' runner
+ * writes. */
+extern void ColonyWin_DrawColony(void *window);
+
+static void draw_the_whole_colony(void) { ColonyWin_DrawColony(colony_screen_object); }
+
+#define MOST_MAP_SEAM_BYTES 0x1000
+static unsigned char seam_block_over_the_map[MOST_MAP_SEAM_BYTES];
+
+/* As set_up_seam_block_of_the_region, over every square of the map. */
+static void set_up_seam_block_over_the_map(void)
+{
+    int bytes = g_map_size.w * g_map_size.h * 4;
+    int place;
+
+    if (bytes > MOST_MAP_SEAM_BYTES)
+        exit(1);
+    for (place = 0; place < bytes; place++) {
+        int overlay = place % REGION_OVERLAY_KINDS;
+        seam_block_over_the_map[place] = overlay < OVERLAY_PICTURES ? overlay : NO_OVERLAY;
+    }
+    memory_by_handle[REGION_SEAM_HANDLE] = seam_block_over_the_map;
+    g_seam_handle = REGION_SEAM_HANDLE;
+}
+
+/* The colony made current before the window's colony is drawn: none. */
+#define NO_COLONY_BEFORE_THE_DRAWING -1
+
+/* Power colours that keep the settlements' alarms inside their colour entries. */
+static const unsigned char whole_colony_power_colours[4] = { 6, 10, 11, 12 };
+
+static void draw_ColonyWin_DrawColony(void)
+{
+    struct colony_mode_case mode;
+    int power;
+
+    put_colony_mode_case(&mode);
+    set_up_seam_block_over_the_map();
+    for (power = 0; power < 4; power++)
+        g_nation_colour[power] = whole_colony_power_colours[power];
+    set_colony(NO_COLONY_BEFORE_THE_DRAWING);
+    run_noting_a_stretch_on_the_colony(mode.first_call_noted, draw_the_whole_colony);
+    write_exactly(g_cur_colony_rec, sizeof *g_cur_colony_rec);
+    write_the_stack_counts();
+}
+static void run_ColonyWin_DrawColony_cases(void) { run_drawn_cases(draw_ColonyWin_DrawColony); }
+
 /* colony_change_selected
  * As colony_change_mode's case, then the game's flags, the tutorial's flags, whether the
  * colony window takes no input and the task, counted from the routine's start, at which the
@@ -26635,6 +26687,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
     { "ColonyWin_GenerateColonyBaseMap", run_ColonyWin_GenerateColonyBaseMap_cases },
+    { "ColonyWin_DrawColony", run_ColonyWin_DrawColony_cases },
     { "colony_change_mode", run_colony_change_mode_cases },
     { "colony_change_selected", run_colony_change_selected_cases },
     { "colony_custom_house", run_colony_custom_house_cases },

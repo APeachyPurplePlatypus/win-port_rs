@@ -76,7 +76,7 @@ use colonization_rules::colony_rows::{
     colony_win_draw_fort, colony_win_draw_individual, SLOT_KINDS,
 };
 use colonization_rules::colony_screen_redraw::{
-    colony_change_mode, colony_change_selected, ColonyScreenParts,
+    colony_change_mode, colony_change_selected, colony_win_draw_colony, ColonyScreenParts,
 };
 use colonization_rules::colony_sight::coronado_colony;
 use colonization_rules::colony_site_scores::map_analysis;
@@ -17020,7 +17020,19 @@ fn set_up_map_window_of_the_region(case: &DrawnCase, game: &mut Game) {
 /// Matches `oracle/groups/window_system.c`: each place holds its own number modulo the
 /// kinds, or none where that is past the overlays.
 fn region_seam_block() -> Vec<u8> {
-    (0..REGION_SEAM_BYTES)
+    seam_block_of(REGION_SEAM_BYTES)
+}
+
+/// As [`region_seam_block`], over every square of the game's map, as the oracle's
+/// `set_up_seam_block_over_the_map`.
+fn seam_block_over_the_map(game: &Game) -> Vec<u8> {
+    const SEAM_BYTES_PER_SQUARE: usize = 4;
+    let squares = game.map_size.width as usize * game.map_size.height as usize;
+    seam_block_of(squares * SEAM_BYTES_PER_SQUARE)
+}
+
+fn seam_block_of(bytes: usize) -> Vec<u8> {
+    (0..bytes)
         .map(|place| {
             let overlay = place % REGION_OVERLAY_KINDS;
             if overlay < OVERLAY_SPRITE_COUNT {
@@ -50435,6 +50447,16 @@ fn colony_mode_maps() -> Vec<ColonyMapCase> {
 /// is drawn, and one with height; any title, and a title bar that shows a message and one
 /// that does not. Every call of each is compared in turn.
 fn colony_mode_cases(maps: &[ColonyMapCase]) -> Vec<ColonyModeCase<'_>> {
+    colony_mode_cases_drawn_by(maps, |case, game, system| {
+        draw_colony_mode_case(case, game, system);
+    })
+}
+
+/// [`colony_mode_cases`], their stretches of calls compared counted as `draw` makes them.
+fn colony_mode_cases_drawn_by(
+    maps: &[ColonyMapCase],
+    draw: impl Fn(&ColonyModeCase, &mut Game, &mut NotingSystem),
+) -> Vec<ColonyModeCase<'_>> {
     const MISC_MODES: [i16; 5] = [0, 1, 2, 3, 0xff];
 
     let mut dice = Dice(0xc4a3);
@@ -50462,7 +50484,7 @@ fn colony_mode_cases(maps: &[ColonyMapCase]) -> Vec<ColonyModeCase<'_>> {
         };
         let mut game = case.drawn().game();
         let mut system = case.drawn().system();
-        draw_colony_mode_case(&case, &mut game, &mut system);
+        draw(&case, &mut game, &mut system);
         for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
             cases.push(ColonyModeCase {
                 first_call_noted: first_call_noted as i16,
@@ -50485,6 +50507,128 @@ fn colony_change_mode_matches_the_original() {
         system.calls.truncate(NOTED_CALLS);
         (numbers, Vec::new())
     });
+}
+
+/// The whole colony screen drawn by `ColonyWin_DrawColony` on `colony_change_mode`'s maps,
+/// with no square of the map marked as holding a unit where none is recorded, as the land
+/// drawn around the colony counts the units near each settlement; the colony worked out
+/// afresh and its land drawn first, from a seam block over the whole map, laid out as
+/// `GenerateTerrainMapRegion`'s, the powers in colours that keep the settlements' alarms
+/// inside their colour entries. Every call of each compared in turn, and the colony's record
+/// and the counts of its square afterwards.
+///
+/// Left out: colonies of more than five colonists, whose threat to a settlement can be more
+/// than its label holds marks for, and colonies of two or more with no colonist picked, whose
+/// sorting reads a byte of the original's stack that it never set; and missions that name
+/// no power, as [`clear_missions_of_no_power`] says.
+#[test]
+fn colony_win_draw_colony_matches_the_original() {
+    const MOST_COLONISTS_LABELLED: i8 = 5;
+    const PICKED_COLONIST: usize = 1;
+    let mut maps: Vec<ColonyMapCase> = colony_mode_maps()
+        .into_iter()
+        .filter(|map| {
+            let population = map.preassign.colony[colony::POPULATION_OFFSET] as i8;
+            let picked = map.choices[PICKED_COLONIST];
+            population <= MOST_COLONISTS_LABELLED
+                && (population < 2 || (0..i16::from(population)).contains(&picked))
+        })
+        .collect();
+    for map in &mut maps {
+        clear_every_unrecorded_unit(map);
+        clear_missions_of_no_power(map);
+    }
+    let cases = colony_mode_cases_drawn_by(&maps, |case, game, system| {
+        draw_the_whole_colony(case, game, system);
+    });
+    eprintln!("ColonyWin_DrawColony cases: {}", cases.len());
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original("ColonyWin_DrawColony", &cases, |case, game, system| {
+        let numbers = draw_the_whole_colony(case, game, system);
+        let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        let mut more_answer = game.colonies[game.current.colony_record].0.to_vec();
+        more_answer.extend(StackSearch::counts_written(game));
+        (numbers, more_answer)
+    });
+}
+
+/// Power colours of [`TEEPEE_NATION_COLOURS`], as the oracle's `whole_colony_power_colours`.
+const WHOLE_COLONY_POWER_COLOURS: [u8; EUROPEAN_NATION_COUNT as usize] = [6, 10, 11, 12];
+const NO_COLONY_BEFORE_THE_DRAWING: i16 = -1;
+
+/// Draws the case's colony as the oracle's `draw_ColonyWin_DrawColony` does, with no colony
+/// current before, on a window port whose bounds keep the bytes the oracle fills a window with
+/// before a case, which none of its cases sets.
+fn draw_the_whole_colony(
+    case: &ColonyModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> [i16; 2] {
+    const UNTOUCHED_EDGE: i16 = 0x5a5a;
+    run_on_colony_mode_case(case, game, system, |game, system, parts, title, _| {
+        game.seam_block = Some(seam_block_over_the_map(game));
+        game.nation_colours = WHOLE_COLONY_POWER_COLOURS;
+        set_colony(game, NO_COLONY_BEFORE_THE_DRAWING);
+        let port_left_untouched = Port {
+            bounds: Rect {
+                left: UNTOUCHED_EDGE,
+                top: UNTOUCHED_EDGE,
+                right: UNTOUCHED_EDGE,
+                bottom: UNTOUCHED_EDGE,
+            },
+            ..*parts.picture.window_port
+        };
+        let picture = ScreenPicture {
+            window_port: &port_left_untouched,
+            ..*parts.picture
+        };
+        colony_win_draw_colony(
+            game,
+            system,
+            &mut ClockReporting { ticks: 0 },
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            &picture,
+            &mut terrain_port(),
+            parts.window,
+            parts.building_buttons,
+            title,
+            START_FONTS[0],
+        );
+    })
+}
+
+/// Takes away each settlement's mission whose low four bits name no power, as
+/// [`TEEPEE_MISSIONS`] leaves them out: the original reads past its four colours for them.
+fn clear_missions_of_no_power(map: &mut ColonyMapCase) {
+    const POWER_BITS: i8 = 0x0f;
+    const NO_MISSION: i8 = -1;
+    for settlement in &mut map.field.village.settlements {
+        let mission = settlement.mission;
+        if mission >= 0 && mission & POWER_BITS >= EUROPEAN_NATION_COUNT as i8 {
+            settlement.mission = NO_MISSION;
+        }
+    }
+}
+
+/// Takes away every mark of a unit on the map where no unit is recorded on that square.
+fn clear_every_unrecorded_unit(map: &mut ColonyMapCase) {
+    let village = &mut map.field.village;
+    let units_recorded = village.unit_count.clamp(0, VILLAGE_UNITS as i16) as usize;
+    let units = &village.units[..units_recorded];
+    let size = village.map_size;
+    for y in 0..size.height {
+        for x in 0..size.width {
+            let has_a_unit = units
+                .iter()
+                .any(|unit| i16::from(unit.x) == x && i16::from(unit.y) == y);
+            if !has_a_unit {
+                village.planes[1][(y * size.width + x) as usize] &= !UNIT_FEATURE;
+            }
+        }
+    }
 }
 
 const IN_DEBUG_MODE: i8 = 1;
