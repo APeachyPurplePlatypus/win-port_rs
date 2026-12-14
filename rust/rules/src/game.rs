@@ -680,6 +680,8 @@ pub struct Game {
     pub panel_toggle: i16,
     /// The colony whose custom house the custom house dialog shows.
     pub custom_house_colony: i16,
+    /// Raised while the colony screen buys what its colony is building.
+    pub is_buying_construction: bool,
     /// A mark `flag_4bee_set` raises and nothing in the 1995 program reads.
     pub is_mark_4bee_raised: bool,
     pub control_look: ControlLook,
@@ -1047,6 +1049,7 @@ impl Game {
             panel_mode: 0,
             panel_toggle: 0,
             custom_house_colony: 0,
+            is_buying_construction: false,
             is_mark_4bee_raised: false,
             control_look: ControlLook::UNSET,
             is_dialog_done: false,

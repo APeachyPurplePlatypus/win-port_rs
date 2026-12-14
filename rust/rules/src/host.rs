@@ -275,6 +275,8 @@ pub trait WindowSystem {
     fn scroll_bar_range(&mut self, control_window: i16) -> (i16, i16);
     /// Stops the timer that watches for the system running low on memory.
     fn disable_low_memory_check(&mut self);
+    /// Stops one of the game's timers.
+    fn reset_timer(&mut self, timer: i16);
 }
 
 /// The routines a window object names to be called back: for laying itself out, painting

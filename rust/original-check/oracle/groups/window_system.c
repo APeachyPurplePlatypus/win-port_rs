@@ -179,6 +179,7 @@ enum system_call {
     SET_GAME_PALETTE_COLOR,
     LOAD_GAME_PALETTE,
     DISABLE_LOW_MEMORY_CHECK,
+    RESET_TIMER,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -276,6 +277,7 @@ static void note_text(struct noted_call *note, const char *text)
 __attribute__((weak)) void MSDoAllTasks(void) { note_call(DO_ALL_TASKS, 0); }
 __attribute__((weak)) void MSFlushInput(void) { note_call(FLUSH_INPUT, 0); }
 __attribute__((weak)) void DisableLowMemoryCheck(void) { note_call(DISABLE_LOW_MEMORY_CHECK, 0); }
+__attribute__((weak)) void ResetTimer(int slot) { note_call(RESET_TIMER, 0)->numbers[0] = (i16)slot; }
 __attribute__((weak)) void MSShowWindow(MSWin *window) { note_call(SHOW_WINDOW, window); }
 __attribute__((weak)) void MSHideWindow(MSWin *window) { note_call(HIDE_WINDOW, window); }
 __attribute__((weak)) void MSSetFocus(MSWin *window) { note_call(SET_FOCUS, window); }
@@ -15888,6 +15890,8 @@ extern Font *g_popup_font_small;
     "LEARNSLOW\0The %STRING0 are slow\n\0" \
     "LEARNLATER\0Later\n\0" \
     "LEARNDONE\0Now a %STRING1\n\0" \
+    "BUYME1\0Complete %STRING0 for %NUMBER0 of %NUMBER1?\n@OPTIONS\nNever mind.\nComplete it.\n\0" \
+    "BUYME0\0Complete %STRING0 for %NUMBER0 of %NUMBER1\n\0" \
     "INTERVENTION\0%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0" \
     "COLONYOPTIONS\0@CHECKBOX\nReport on\n\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\n\0" \
     "GAMEOPTIONS\0@CHECKBOX\nPlay with\n\nNatives\nForeigners\nSlides\nEnd\nSaves\nCombat\nWater\nLessons\n\0" \
@@ -21319,6 +21323,92 @@ static void draw_colony_custom_house(void)
 }
 static void run_colony_custom_house_cases(void) { run_drawn_cases(draw_colony_custom_house); }
 
+/* ColonyWin_colony_hammer_buy
+ * As colony_change_mode's case, run on the game's colony window; then the window's timer,
+ * whether a purchase is under way, the colony's construction item, hammers and stock of
+ * tools, its power's price for tools, the task at which the offer's first loop is ended,
+ * the offer being answered at the next, the answer, and the tools a building item costs in
+ * tens (16-bit each); the power's gold (32-bit). The colony is the one the window shows,
+ * and the current colony is made none before the purchase.
+ * more answer: the window's timer, whether a purchase is under way, the current colony, the
+ * colony's hammers, bonus hammers and stock of tools (16-bit each); the power's gold and the
+ * message's first two numbers (32-bit each); the first name slot (NAME_SLOT_BYTES_GIVEN
+ * bytes). */
+#define TIMER_BEFORE_COLONY 2
+#define GOODS_TOOLS_GIVEN 14
+#define NAME_SLOT_BYTES_GIVEN 80
+#define NO_CURRENT_COLONY_GIVEN -1
+struct hammer_buy_case {
+    i16 timer;
+    i16 busy;
+    i16 item;
+    i16 hammers;
+    i16 tools;
+    i16 tools_price;
+    i16 popup_task;
+    i16 answer;
+    i16 building_tools_in_tens;
+    i32 gold;
+} __attribute__((packed));
+
+extern void ColonyWin_colony_hammer_buy(void *window, int unused);
+/* SEG20's mark of a purchase under way, which no routine of the oracle defines. */
+__attribute__((weak)) char g_buy_busy;
+
+static void buy_on_the_colony_window(void)
+{
+    ColonyWin_colony_hammer_buy(colony_screen_object, 0);
+}
+
+static void draw_ColonyWin_colony_hammer_buy(void)
+{
+    struct colony_mode_case mode;
+    struct hammer_buy_case buying;
+    int number_place = colony_number_place();
+    int timer_place = number_place - TIMER_BEFORE_COLONY;
+    Colony *colony;
+    i16 words[6];
+    i32 sums[3];
+
+    put_colony_mode_case(&mode);
+    if (!read_exactly(&buying, sizeof buying))
+        exit(1);
+    *(i16 *)(drawn_window + timer_place) = buying.timer;
+    g_buy_busy = (char)buying.busy;
+    colony = &g_colonies[*(i16 *)(drawn_window + number_place)];
+    colony->item = (signed char)buying.item;
+    colony->hammers = buying.hammers;
+    colony->stock[GOODS_TOOLS_GIVEN] = buying.tools;
+    g_nations[colony->nation].price[GOODS_TOOLS_GIVEN] = (signed char)buying.tools_price;
+    g_nations[colony->nation].gold = buying.gold;
+    if (buying.item >= 0 && buying.item < BUILDING_KINDS)
+        g_buildings[buying.item].tools = (signed char)buying.building_tools_in_tens;
+    g_cur_colony_idx = NO_CURRENT_COLONY_GIVEN;
+    g_text_args[0] = 0;
+    g_text_args[1] = 0;
+    __builtin_memset(g_name_slots[0], 0, NAME_SLOT_BYTES_GIVEN);
+    answer_the_lesson_at(buying.popup_task);
+    ask_given.answers[0] = buying.answer;
+    run_noting_a_stretch_on_the_colony(mode.first_call_noted, buy_on_the_colony_window);
+    stop_answering_the_lesson();
+    words[0] = *(i16 *)(drawn_window + timer_place);
+    words[1] = g_buy_busy;
+    words[2] = g_cur_colony_idx;
+    words[3] = colony->hammers;
+    words[4] = colony->bonus_hammers;
+    words[5] = colony->stock[GOODS_TOOLS_GIVEN];
+    write_exactly(words, sizeof words);
+    sums[0] = (i32)g_nations[colony->nation].gold;
+    sums[1] = (i32)g_text_args[0];
+    sums[2] = (i32)g_text_args[1];
+    write_exactly(sums, sizeof sums);
+    write_exactly(g_name_slots[0], NAME_SLOT_BYTES_GIVEN);
+}
+static void run_ColonyWin_colony_hammer_buy_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_colony_hammer_buy);
+}
+
 /* free_boycott
  * As europe_change_mode's case, the current power being the one the screen shows, as
  * set_europe makes it, its goods named by stored texts from FIRST_GOODS_NAME_TEXT on and
@@ -24598,6 +24688,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_change_mode", run_colony_change_mode_cases },
     { "colony_change_selected", run_colony_change_selected_cases },
     { "colony_custom_house", run_colony_custom_house_cases },
+    { "ColonyWin_colony_hammer_buy", run_ColonyWin_colony_hammer_buy_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
