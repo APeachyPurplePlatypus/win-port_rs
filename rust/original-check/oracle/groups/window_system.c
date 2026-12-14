@@ -9810,6 +9810,26 @@ static void draw_force_map(void)
 }
 static void run_force_map_cases(void) { run_drawn_cases(draw_force_map); }
 
+/* set_map_view_mode
+ * case: as set_center's, its cursor the square brought into view; then the zoom asked for
+ * (16-bit)
+ * answer: as set_center's, then the zoom (16-bit) */
+extern void set_map_view_mode(int mode);
+
+static void draw_set_map_view_mode(void)
+{
+    struct centring_case centring;
+    i16 zoom;
+
+    set_up_centring(&centring);
+    if (!read_exactly(&zoom, sizeof zoom))
+        exit(1);
+    set_map_view_mode(zoom);
+    write_centring();
+    write_i16(g_zoom);
+}
+static void run_set_map_view_mode_cases(void) { run_drawn_cases(draw_set_map_view_mode); }
+
 /* delete_colony
  * As DrawMap. Then come: the colony deleted; the powers' counts of colonies (a byte each);
  * the nation on turn; the count of trade routes; every route's record; the count of units;
@@ -26640,6 +26660,7 @@ const struct oracle_runner window_system_runners[] = {
     { "set_center", run_set_center_cases },
     { "possibly_center", run_possibly_center_cases },
     { "force_map", run_force_map_cases },
+    { "set_map_view_mode", run_set_map_view_mode_cases },
     { "delete_colony", run_delete_colony_cases },
     { "close_move", run_close_move_cases },
     { "move_dist", run_move_dist_cases },

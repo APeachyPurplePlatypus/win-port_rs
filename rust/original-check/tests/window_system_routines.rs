@@ -226,7 +226,9 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
-use colonization_rules::map_redraw::{draw_map, force_map, possibly_center, set_center};
+use colonization_rules::map_redraw::{
+    draw_map, force_map, possibly_center, set_center, set_map_view_mode,
+};
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -17640,6 +17642,84 @@ fn force_map_matches_the_original() {
         .collect();
     eprintln!("force_map cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("force_map", &cases, force_map_case);
+}
+
+/// The map zoomed by `set_map_view_mode`, as in its runner: the case of [`SetCenterCase`],
+/// whose cursor is the square brought into view, then the zoom asked for.
+struct MapViewModeCase {
+    centring: SetCenterCase,
+    zoom: i16,
+}
+
+impl DrawnCaseWithMore for MapViewModeCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.centring.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.centring.more_input();
+        bytes.extend(self.zoom.to_le_bytes());
+        bytes
+    }
+}
+
+fn set_map_view_mode_case(
+    case: &MapViewModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_centring(&case.centring, game);
+    set_map_view_mode(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        case.zoom,
+        START_FONTS[0],
+    );
+    let mut answer = centring_state(game);
+    answer.extend(game.map_zoom.to_le_bytes());
+    (NO_NUMBERS, answer)
+}
+
+/// Every zoom there is, each side of the nearest and the farthest and the ends of a word, with
+/// the cursor on every side of the view and at the margin from each edge, on the map as
+/// `set_center`'s cases give it.
+#[test]
+fn set_map_view_mode_matches_the_original() {
+    const ZOOMS: [i16; 8] = [-0x8000, -1, 0, 1, 2, 3, 4, 0x7fff];
+    let mut dice = Dice(0x200a);
+    let cases: Vec<MapViewModeCase> = draw_map_cases(0x3b2, 0xd4b2)
+        .into_iter()
+        .map(|map| {
+            let first_shown = [dice.roll(5) as i16, dice.roll(5) as i16];
+            let last_shown = [dice.roll(7) as i16 - 1, dice.roll(7) as i16 - 1];
+            let view = [first_shown[0], first_shown[1], last_shown[0], last_shown[1]];
+            let mut centring = random_centring_case(&mut dice, map, view);
+            let mut near_edges = |first_shown: i16, last_shown: i16| {
+                let anywhere = dice.roll(15) as i16 - 5;
+                dice.pick(&[
+                    first_shown + 3,
+                    first_shown + 4,
+                    last_shown - 4,
+                    last_shown - 3,
+                    anywhere,
+                ])
+            };
+            centring.cursor = [
+                near_edges(first_shown[0], last_shown[0]),
+                near_edges(first_shown[1], last_shown[1]),
+            ];
+            MapViewModeCase {
+                centring,
+                zoom: dice.pick(&ZOOMS),
+            }
+        })
+        .filter(|case| !is_unit_on_unrecorded_colony(&case.centring))
+        .filter(|case| is_drawn_in_calls_compared(case, set_map_view_mode_case))
+        .collect();
+    eprintln!("set_map_view_mode cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("set_map_view_mode", &cases, set_map_view_mode_case);
 }
 
 fn force_map_case(

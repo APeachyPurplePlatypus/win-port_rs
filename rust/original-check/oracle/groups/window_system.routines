@@ -734,6 +734,7 @@ move_dist
 collect_stats
 find_4
 force_map
+set_map_view_mode
 compute_moves
 get_valid_square_2
 far_move

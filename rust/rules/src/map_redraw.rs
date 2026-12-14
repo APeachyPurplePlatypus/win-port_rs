@@ -1,6 +1,8 @@
 //! Drawing the whole map window afresh: its terrain, settlements, colonies and units.
 
-use crate::arithmetic::{max_int_1038_e46c, min_int_1038_e446};
+use crate::arithmetic::{
+    max_int_1008_ce9c, max_int_1038_e46c, min_int_1008_ce76, min_int_1038_e446,
+};
 use crate::control_chain::Controls;
 use crate::game::Game;
 use crate::host::{Drawing, Handlers, Resources, SystemControls, TickClock, WindowSystem};
@@ -99,6 +101,29 @@ pub fn force_map(
     fonts: PopupFonts,
 ) {
     possibly_center(game, host, controls, report, (x, y), (x, y), false, fonts);
+}
+
+/// The nearest and the farthest the map window is drawn.
+const NEAREST_ZOOM: i16 = 0;
+const FARTHEST_ZOOM: i16 = 3;
+
+/// The original's `set_map_view_mode`: draws the map window as near as `zoom` says, kept
+/// within the zooms there are, and brings the cursor's square into the view as
+/// [`force_map`] does; draws the map afresh where that did not already.
+pub fn set_map_view_mode(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    zoom: i16,
+    fonts: PopupFonts,
+) {
+    game.map_zoom = min_int_1008_ce76(FARTHEST_ZOOM, max_int_1008_ce9c(NEAREST_ZOOM, zoom));
+    let cursor = (game.cursor.column, game.cursor.row);
+    let is_centred = possibly_center(game, host, controls, report, cursor, cursor, false, fonts);
+    if !is_centred {
+        draw_map(game, host, controls, report, true, fonts);
+    }
 }
 
 /// The original's `possibly_center`: when the rectangle from (`x1`, `y1`) to (`x2`, `y2`)
