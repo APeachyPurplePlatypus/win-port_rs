@@ -191,6 +191,7 @@ pub mod message_buffer;
 pub mod mini_map_highlight;
 pub mod mini_window;
 pub mod mission_burning;
+pub mod mobilization;
 pub mod modal_loop;
 pub mod music;
 pub mod music_menu;

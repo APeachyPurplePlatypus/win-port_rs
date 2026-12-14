@@ -252,11 +252,12 @@ use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
 use colonization_rules::mission_burning::{mission_burned, tribe_burn_missions};
+use colonization_rules::mobilization::revolution_mobilize;
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
 use colonization_rules::music_menu::game_menu_music;
 use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
-    self, Nation, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
+    self, set_father, Nation, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
     START_COLUMN_OFFSET, START_ROW_OFFSET,
 };
 use colonization_rules::nation_census::{collect_stats, SiegeTally};
@@ -1055,7 +1056,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 238] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 240] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1402,6 +1403,14 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 238] = [
     (
         b"SUCCESSION",
         b"%STRING0, %STRING1: the %STRING3 yield to the %STRING2\n\0",
+    ),
+    (
+        b"MOBILIZE",
+        b"%STRING1 of %STRING0 join the Continental Army\n\0",
+    ),
+    (
+        b"MOBILIZE2",
+        b"%NUMBER0 %STRING1 of %STRING0 join the Continental Army\n\0",
     ),
 ];
 
@@ -32777,6 +32786,7 @@ struct AskCase {
     tax: Option<TaxCase>,
     intervention: Option<InterventionCase>,
     conquest: Option<ConquestCase>,
+    mobilization: Option<MobilizationCase>,
     king_tax: Option<KingTaxCase>,
     demand: Option<DemandCase>,
     welcome: Option<WelcomeCase>,
@@ -35363,6 +35373,98 @@ fn random_conquest_case(dice: &mut Dice) -> ConquestCase {
         mother_country: dice.roll(4) as i16,
         selected_unit: dice.pick(&SUCCESSION_SELECTED_UNITS),
         controls,
+    }
+}
+
+/// The mobilization's own case, laid over the tax's case and `collect_stats`'s: the power's
+/// colonies and the units on their squares, the nation given and the powers that have Simon
+/// Bolivar.
+#[derive(Clone)]
+struct MobilizationCase {
+    census: Box<CollectStatsCase>,
+    nation: i16,
+    bolivar_powers: u8,
+}
+
+const SIMON_BOLIVAR: i16 = 18;
+
+thread_local! {
+    /// The nation `revolution_mobilize` is given in the case set up last.
+    static MOBILIZING_NATION: Cell<i16> = const { Cell::new(0) };
+}
+
+impl MobilizationCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.census.more_input();
+        bytes.extend(self.nation.to_le_bytes());
+        bytes.push(self.bolivar_powers);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        set_up_collect_stats_case(&self.census, game);
+        for power in 0..4 {
+            if self.bolivar_powers & 1 << power != 0 {
+                set_father(&mut game.nations, power, SIMON_BOLIVAR, true);
+            }
+        }
+        for (kind, record) in game.unit_types.iter_mut().enumerate() {
+            let name = (kind % 2) as i16;
+            record.0[unit_type::NAME_OFFSET..][..2].copy_from_slice(&name.to_le_bytes());
+        }
+        MOBILIZING_NATION.with(|nation| nation.set(self.nation));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = stats_census_written(game);
+        for unit in &game.units.records[..STATS_UNITS] {
+            bytes.extend(unit.0);
+        }
+        bytes
+    }
+}
+
+const MOBILIZED_KINDS: [u8; 8] = [1, 1, 4, 4, 0, 7, 9, 13];
+const MOBILIZED_SPECIALTIES: [u8; 5] = [21, 21, 21, 0, 0xff];
+/// Bells and the bells for full support that put a colony's rebels below half, at half,
+/// above it and at or past all of it, with nothing needed for full support among them.
+const MOBILIZING_BELLS: [i32; 7] = [0, 49, 50, 75, 100, 150, 300];
+const MOBILIZING_FULL_SUPPORT: [i32; 4] = [0, 100, 200, -5];
+
+/// Half the units are moved onto a colony's square, of the kinds and specialties that may be
+/// raised more often than not, and the squares are marked and the stacks linked afresh.
+fn random_mobilization_case(dice: &mut Dice) -> MobilizationCase {
+    let mut census = random_collect_stats_case(dice);
+    for colony in &mut census.colonies {
+        let bells = dice.pick(&MOBILIZING_BELLS);
+        let full_support = dice.pick(&MOBILIZING_FULL_SUPPORT);
+        colony[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&bells.to_le_bytes());
+        colony[COLONY_BELLS_OFFSET + 4..][..4].copy_from_slice(&full_support.to_le_bytes());
+        if dice.roll(4) == 0 {
+            colony[colony::NATION_OFFSET] = 0xff;
+        }
+    }
+    let colony_squares: Vec<(u8, u8)> = census.colonies[..census.colony_count.max(1) as usize]
+        .iter()
+        .map(|colony| (colony[0], colony[1]))
+        .collect();
+    for unit in &mut census.units {
+        if dice.roll(2) == 0 {
+            let square = dice.pick(&colony_squares);
+            unit[0] = square.0;
+            unit[1] = square.1;
+        }
+        unit[2] = dice.pick(&MOBILIZED_KINDS);
+        unit[23] = dice.pick(&MOBILIZED_SPECIALTIES);
+    }
+    for features in census.route.planes[1].iter_mut() {
+        *features &= !0x01;
+    }
+    stack_stats_units(&mut census);
+    MobilizationCase {
+        census: Box::new(census),
+        nation: dice.pick(&[0, 1, 2, 3, 0x100, -1]),
+        bolivar_powers: dice.roll(16) as u8,
     }
 }
 
@@ -41676,6 +41778,9 @@ impl AskCase {
         if let Some(conquest) = &self.conquest {
             bytes.extend(conquest.oracle_input());
         }
+        if let Some(mobilization) = &self.mobilization {
+            bytes.extend(mobilization.oracle_input());
+        }
         if let Some(king_tax) = &self.king_tax {
             bytes.extend(king_tax.oracle_input());
         }
@@ -41946,6 +42051,9 @@ impl AskCase {
         }
         if let Some(conquest) = &self.conquest {
             conquest.set_up(&mut game);
+        }
+        if let Some(mobilization) = &self.mobilization {
+            mobilization.set_up(&mut game);
         }
         if let Some(king_tax) = &self.king_tax {
             king_tax.set_up(&mut game);
@@ -42243,6 +42351,9 @@ impl AskCase {
         }
         if self.conquest.is_some() {
             bytes.extend(ConquestCase::written(&game));
+        }
+        if self.mobilization.is_some() {
+            bytes.extend(MobilizationCase::written(&game));
         }
         if self.edict.is_some() {
             bytes.extend(EdictCase::written(&game));
@@ -42555,6 +42666,9 @@ enum Asking {
     /// A power leaves the game and another takes over what it had, as the tax's case and
     /// the succession's give the game, which runs a popup once.
     Conquering,
+    /// A power's rebel colonies raise Continental units, as the tax's case and the
+    /// mobilization's give the game, which runs a popup for each colony that raises any.
+    Mobilizing,
     /// The crown fills its war chest for the power given as the letters a box takes, and
     /// may buy a unit, which runs a popup once.
     Buying,
@@ -42854,6 +42968,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
         Asking::Intervening
         | Asking::Conquering
+        | Asking::Mobilizing
         | Asking::AdjustingTax
         | Asking::DemandingTaxes
         | Asking::Welcoming
@@ -43193,6 +43308,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ChangingTaxes
         | Asking::Intervening
         | Asking::Conquering
+        | Asking::Mobilizing
         | Asking::AdjustingTax
         | Asking::DemandingTaxes => Some(random_tax_case(dice)),
         _ => None,
@@ -43203,6 +43319,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let conquest = match asking {
         Asking::Conquering => Some(random_conquest_case(dice)),
+        _ => None,
+    };
+    let mobilization = match asking {
+        Asking::Mobilizing => Some(random_mobilization_case(dice)),
         _ => None,
     };
     let king_tax = match asking {
@@ -43624,6 +43744,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         tax,
         intervention,
         conquest,
+        mobilization,
         king_tax,
         demand,
         welcome,
@@ -45758,6 +45879,26 @@ fn conquest_matches_the_original() {
         Asking::Conquering,
         1000,
         0xc0c4,
+    );
+}
+
+/// Mobilizations over colonies of every power and of nation 0xff, with rebels below half,
+/// at half and above, up to and past full support, with and without Simon Bolivar, and units
+/// of the kinds and specialties that are raised and others on their squares, the kinds named
+/// by two texts in turn; the nation given among the four powers and outside them, as a
+/// character.
+#[test]
+fn revolution_mobilize_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "revolution_mobilize",
+        |game, system, controls, report, _, _, fonts| {
+            let nation = MOBILIZING_NATION.with(Cell::get) as i8;
+            revolution_mobilize(game, system, controls, report, nation, fonts);
+            0
+        },
+        Asking::Mobilizing,
+        1000,
+        0x30b1,
     );
 }
 
