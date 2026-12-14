@@ -21355,12 +21355,16 @@ extern void ColonyWin_colony_hammer_buy(void *window, int unused);
 /* SEG20's mark of a purchase under way, which no routine of the oracle defines. */
 __attribute__((weak)) char g_buy_busy;
 
+extern void ColonyHammerBuy(int code);
+
 static void buy_on_the_colony_window(void)
 {
     ColonyWin_colony_hammer_buy(colony_screen_object, 0);
 }
 
-static void draw_ColonyWin_colony_hammer_buy(void)
+static void buy_with_the_button(void) { ColonyHammerBuy(0); }
+
+static void draw_a_purchase(void (*buy)(void))
 {
     struct colony_mode_case mode;
     struct hammer_buy_case buying;
@@ -21389,7 +21393,7 @@ static void draw_ColonyWin_colony_hammer_buy(void)
     __builtin_memset(g_name_slots[0], 0, NAME_SLOT_BYTES_GIVEN);
     answer_the_lesson_at(buying.popup_task);
     ask_given.answers[0] = buying.answer;
-    run_noting_a_stretch_on_the_colony(mode.first_call_noted, buy_on_the_colony_window);
+    run_noting_a_stretch_on_the_colony(mode.first_call_noted, buy);
     stop_answering_the_lesson();
     words[0] = *(i16 *)(drawn_window + timer_place);
     words[1] = g_buy_busy;
@@ -21404,10 +21408,16 @@ static void draw_ColonyWin_colony_hammer_buy(void)
     write_exactly(sums, sizeof sums);
     write_exactly(g_name_slots[0], NAME_SLOT_BYTES_GIVEN);
 }
+static void draw_ColonyWin_colony_hammer_buy(void) { draw_a_purchase(buy_on_the_colony_window); }
 static void run_ColonyWin_colony_hammer_buy_cases(void)
 {
     run_drawn_cases(draw_ColonyWin_colony_hammer_buy);
 }
+
+/* ColonyHammerBuy
+ * As ColonyWin_colony_hammer_buy, through the Buy button's thunk. */
+static void draw_ColonyHammerBuy(void) { draw_a_purchase(buy_with_the_button); }
+static void run_ColonyHammerBuy_cases(void) { run_drawn_cases(draw_ColonyHammerBuy); }
 
 /* free_boycott
  * As europe_change_mode's case, the current power being the one the screen shows, as
@@ -24689,6 +24699,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_change_selected", run_colony_change_selected_cases },
     { "colony_custom_house", run_colony_custom_house_cases },
     { "ColonyWin_colony_hammer_buy", run_ColonyWin_colony_hammer_buy_cases },
+    { "ColonyHammerBuy", run_ColonyHammerBuy_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
