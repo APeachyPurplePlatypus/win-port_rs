@@ -148,6 +148,7 @@ use colonization_rules::fancy_text::{
     draw_text_resource, draw_wrapped_text, parse_fancy_text_and_show,
 };
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::far_route::far_move;
 use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::field_assignment::{
     preassign_colonist_to_field, preassign_colonists_to_fields,
@@ -225,6 +226,7 @@ use colonization_rules::map_region::{
 use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
+use colonization_rules::map_survey::compute_moves;
 use colonization_rules::map_unit_picture::{
     generate_active_unit, generate_unit, generate_unit_stack, generate_units, generate_units_region,
 };
@@ -17996,6 +17998,281 @@ fn find_4_matches_the_original() {
     assert_drawn_with_more_as_the_original("find_4", &cases, find_4_case);
 }
 
+/// A long-range route, as in `far_move`'s runner: the map and route state of
+/// [`CloseMoveCase`], its start the unit's square and its target the square sought, whether
+/// the far route is shown for debugging, the start's block kept from an earlier search, the
+/// grids of land and sea joins, and the depths an earlier search left.
+struct FarRouteCase {
+    route: CloseMoveCase,
+    is_far_route_shown: i16,
+    far_start: [i16; 2],
+    land: CoarseGrid,
+    sea: CoarseGrid,
+    depths: CoarseGrid,
+}
+
+impl DrawnCaseWithMore for FarRouteCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.route.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.more_input();
+        for number in [
+            self.is_far_route_shown,
+            self.far_start[0],
+            self.far_start[1],
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.land.as_flattened());
+        bytes.extend(self.sea.as_flattened());
+        bytes.extend(self.depths.as_flattened());
+        bytes
+    }
+}
+
+fn far_move_case(
+    case: &FarRouteCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let route = &case.route;
+    set_up_path_case(route, game);
+    let path = &mut game.path_search;
+    path.is_far_route_shown = case.is_far_route_shown != 0;
+    [path.far_start_column, path.far_start_row] = case.far_start;
+    path.block_depths = case.depths;
+    game.coarse_land = case.land;
+    game.coarse_sea = case.sea;
+    let is_found = far_move(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        (route.start[0], route.start[1]),
+        (route.target[0], route.target[1]),
+        START_FONTS[0],
+    );
+    let path = &game.path_search;
+    let mut answer = Vec::new();
+    for number in [
+        path.far_start_column,
+        path.far_start_row,
+        i16::from(path.is_shown),
+    ] {
+        answer.extend(number.to_le_bytes());
+    }
+    answer.extend(path.block_depths.as_flattened());
+    answer.extend(path.moving_nation.to_le_bytes());
+    answer.extend(path_state(game));
+    ([i16::from(is_found), 0], answer)
+}
+
+/// A grid of joins: each block joined to each neighbour inside the grid now and then, both
+/// ways as `compute_moves` joins them, with a join one way only here and there.
+fn joined_grid(dice: &mut Dice) -> CoarseGrid {
+    let joins_in_eight = dice.pick(&[1, 3, 5, 7]);
+    let mut grid: CoarseGrid = [[0; 18]; 15];
+    for column in 0..15i16 {
+        for row in 0..18i16 {
+            for direction in 0..8usize {
+                let neighbour = (
+                    column + i16::from(COMPASS_COLUMN_STEPS[direction]),
+                    row + i16::from(COMPASS_ROW_STEPS[direction]),
+                );
+                let is_inside = (0..15).contains(&neighbour.0) && (0..18).contains(&neighbour.1);
+                if !is_inside || direction >= 4 && dice.roll(16) != 0 {
+                    continue;
+                }
+                if dice.roll(8) >= joins_in_eight {
+                    continue;
+                }
+                grid[column as usize][row as usize] |= 1 << direction;
+                if dice.roll(16) != 0 {
+                    let way_back = (direction + 4) & 7;
+                    grid[neighbour.0 as usize][neighbour.1 as usize] |= 1 << way_back;
+                }
+            }
+        }
+    }
+    grid
+}
+
+/// Units by land and by sea from every square whose blocks lie on the map to targets
+/// there, over grids joined sparsely or densely, shown for debugging now and then. Left out:
+/// joins that lead out of the grid, which `compute_moves` never makes and which would send
+/// the search past the end of its tables, and units whose own block is outside the grid.
+#[test]
+fn far_move_matches_the_original() {
+    let mut dice = Dice(0xfa12);
+    let cases: Vec<FarRouteCase> = (0..1500)
+        .map(|_| {
+            let mut route = random_close_move_case(&mut dice);
+            route.start = [
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+            ];
+            route.target = [
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+            ];
+            route.debug_flags = dice.pick(&[0, 0, 0, 0x10, 0x20, 0x20]);
+            FarRouteCase {
+                is_far_route_shown: dice.pick(&[0, 0, 0, 0, 0, 1]),
+                far_start: [dice.roll(15) as i16, dice.roll(18) as i16],
+                land: joined_grid(&mut dice),
+                sea: joined_grid(&mut dice),
+                depths: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(4) as u8)),
+                route,
+            }
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, far_move_case))
+        .collect();
+    eprintln!("far_move cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("far_move", &cases, far_move_case);
+}
+
+/// Matches `oracle/groups/window_system.c`: the size of the map the game makes.
+const SURVEY_MAP_COLUMNS: i16 = 58;
+const SURVEY_MAP_ROWS: i16 = 72;
+const SURVEY_MAP_SQUARES: usize = (SURVEY_MAP_COLUMNS * SURVEY_MAP_ROWS) as usize;
+
+/// A map to survey, as in `compute_moves`'s runner: the route state of [`CloseMoveCase`],
+/// and the terrain, feature, continent and site planes of a map of the game's size.
+struct SurveyCase {
+    route: CloseMoveCase,
+    planes: Box<[[u8; SURVEY_MAP_SQUARES]; 4]>,
+}
+
+impl DrawnCaseWithMore for SurveyCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.route.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.more_input();
+        bytes.extend(self.planes.as_flattened());
+        bytes
+    }
+}
+
+fn compute_moves_case(
+    case: &SurveyCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_path_case(&case.route, game);
+    let [terrain, features, continents, sites] = case.planes.map(|plane| plane.to_vec());
+    game.map_size = MapSize {
+        width: SURVEY_MAP_COLUMNS,
+        height: SURVEY_MAP_ROWS,
+    };
+    game.map = MapPlanes {
+        terrain,
+        features,
+        continents,
+        sites,
+    };
+    game.are_opening_pages_over = false;
+    game.next_opening_page = 0;
+    game.opening_page_shown_at = system.answer as i32;
+    game.is_opening_dismissed = false;
+    game.regions.sizes = [i16::from_le_bytes([STALE_COUNT; 2]); REGION_COUNT];
+    game.regions.farmland = [STALE_COUNT; REGION_COUNT];
+    compute_moves(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        START_FONTS[0],
+    );
+    let mut answer = game.coarse_land.as_flattened().to_vec();
+    answer.extend(game.coarse_sea.as_flattened());
+    answer.extend(i16::from(game.path_search.is_every_step_flat).to_le_bytes());
+    for size in game.regions.sizes {
+        answer.extend(size.to_le_bytes());
+    }
+    answer.extend(game.regions.farmland);
+    answer.extend(path_state(game));
+    ([0, 0], answer)
+}
+
+/// A map of land and water in patches of a few squares, the land of a few bodies, the water
+/// open sea but for lakes here and there, with hills, mountains and forests on the land.
+fn survey_planes(dice: &mut Dice) -> Box<[[u8; SURVEY_MAP_SQUARES]; 4]> {
+    let patch = dice.pick(&[1, 2, 3, 5]) as usize;
+    let land_in_eight = dice.pick(&[2, 4, 6]);
+    let zone = dice.pick(&[6, 12, 20]) as usize;
+    let lake_in_four = dice.pick(&[0, 1, 2]);
+    let columns = SURVEY_MAP_COLUMNS as usize;
+    let patches_across = columns.div_ceil(patch);
+    let zones_across = columns.div_ceil(zone);
+    let patch_count = patches_across * (SURVEY_MAP_ROWS as usize).div_ceil(patch);
+    let zone_count = zones_across * (SURVEY_MAP_ROWS as usize).div_ceil(zone);
+    let is_land_patch: Vec<bool> = (0..patch_count)
+        .map(|_| dice.roll(8) < land_in_eight)
+        .collect();
+    let land_regions: Vec<u8> = (0..zone_count).map(|_| dice.roll(16) as u8).collect();
+    let sea_regions: Vec<u8> = (0..zone_count)
+        .map(|_| {
+            if dice.roll(4) < lake_in_four {
+                dice.pick(&[0, 2, 5, 15])
+            } else {
+                OPEN_SEA_REGION
+            }
+        })
+        .collect();
+    let mut planes = Box::new([[0; SURVEY_MAP_SQUARES]; 4]);
+    for square in 0..SURVEY_MAP_SQUARES {
+        let (x, y) = (square % columns, square / columns);
+        let is_land = is_land_patch[y / patch * patches_across + x / patch] ^ (dice.roll(16) == 0);
+        let region_of_zone = |regions: &[u8]| regions[y / zone * zones_across + x / zone];
+        let (terrain, region) = if is_land {
+            let kind = dice.roll(25) as u8;
+            let high_ground = dice.pick(&[0, 0, 0, 0, 0x20, 0xa0]);
+            (kind | high_ground, region_of_zone(&land_regions))
+        } else {
+            let kind = dice.pick(&[OCEAN, OCEAN, OCEAN, SEA_LANE]);
+            (
+                kind | dice.pick(&[0, 0, 0, 0, 0, 0, 0, 0x20]),
+                region_of_zone(&sea_regions),
+            )
+        };
+        planes[0][square] = terrain;
+        planes[1][square] = dice.roll(0x100) as u8 & !UNIT_FEATURE;
+        planes[2][square] = (dice.roll(16) as u8) << 4 | region;
+        planes[3][square] = dice.roll(0x100) as u8;
+    }
+    planes
+}
+
+/// Maps of the game's size with land in patches of one to five squares, in two to six
+/// eighths of them, in bodies of zones six to twenty squares across, and water that is open
+/// sea or lakes, so that blocks find a body of land or water, open sea or a lake, or none,
+/// and neighbours are joined by short routes, by long ones or not at all. Routes are not
+/// shown, so that the calls compared are those of the opening's pages, and the map holds no
+/// units. Every map has land, so that each route starts from a square a search has taken.
+#[test]
+fn compute_moves_matches_the_original() {
+    let mut dice = Dice(0xc0a5);
+    let cases: Vec<SurveyCase> = (0..150)
+        .map(|_| {
+            let mut route = random_close_move_case(&mut dice);
+            route.is_shown = 0;
+            route.debug_flags = 0;
+            for features in &mut route.planes[1] {
+                *features &= !UNIT_FEATURE;
+            }
+            SurveyCase {
+                planes: survey_planes(&mut dice),
+                route,
+            }
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("compute_moves", &cases, compute_moves_case);
+}
+
 /// Whether the search starts on the map, or is not made: the original reads the planes past
 /// their end for a start off the map, and its callers start on the map.
 fn is_start_on_map_or_unsearched(route: &CloseMoveCase) -> bool {
@@ -21935,6 +22212,8 @@ const FEATURES_PATTERN_SALT: usize = 53;
 const CONTINENTS_PATTERN_SALT: usize = 59;
 const TERRAIN_TABLE_PATTERN_SALT: usize = 61;
 const OPEN_SEA_REGION: u8 = 1;
+/// What every byte of the counts of the bodies of land holds before the survey.
+const STALE_COUNT: u8 = 0x5a;
 const TERRAIN_VALUE_OFFSET: usize = 5;
 const SCENERY_SEEDS: [i16; 3] = [0, 1, 0x2b5d];
 

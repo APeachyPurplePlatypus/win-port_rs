@@ -444,7 +444,7 @@ fn step_cost(
     i16::from(movement).wrapping_mul(TERRAIN_STEP_FACTOR)
 }
 
-fn show_route(
+pub(crate) fn show_route(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,

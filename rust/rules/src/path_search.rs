@@ -1,5 +1,7 @@
 //! What the route searches are given, and what they keep from one call to the next.
 
+use crate::map::{CoarseGrid, COARSE_GRID_COLUMNS, COARSE_GRID_ROWS};
+
 /// The side, in squares, of the window the short-range route searches.
 pub const NEAR_WINDOW_SIDE: usize = 16;
 
@@ -35,6 +37,14 @@ pub struct PathSearch {
     pub queue_rows: [u8; QUEUE_CAPACITY],
     pub queue_head: i16,
     pub queue_tail: i16,
+    /// Whether the long-range route is shown on the map, for debugging.
+    pub is_far_route_shown: bool,
+    /// The block of the coarse grid the last long-range route started from.
+    pub far_start_column: i16,
+    pub far_start_row: i16,
+    /// How many joins from the target each block of the coarse grid lies, counting the
+    /// target's as one; nought for a block the long-range search did not reach.
+    pub block_depths: CoarseGrid,
 }
 
 impl PathSearch {
@@ -53,6 +63,10 @@ impl PathSearch {
         queue_rows: [0; QUEUE_CAPACITY],
         queue_head: 0,
         queue_tail: 0,
+        is_far_route_shown: false,
+        far_start_column: 0,
+        far_start_row: 0,
+        block_depths: [[0; COARSE_GRID_ROWS]; COARSE_GRID_COLUMNS],
     };
 }
 

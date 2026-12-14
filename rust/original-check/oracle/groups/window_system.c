@@ -10053,6 +10053,95 @@ static void draw_find_4(void)
 }
 static void run_find_4_cases(void) { run_drawn_cases(draw_find_4); }
 
+/* far_move
+ * case: the case of close_move, its start the unit's square and its target the square
+ *       sought; then whether the far route is shown for debugging and the start's block
+ *       kept from an earlier search (16-bit each, the block two), and the coarse grids of
+ *       land and of sea and the depths of an earlier search (COARSE_COLUMNS by COARSE_ROWS
+ *       bytes each, column by column)
+ * answer: whether the start's block is joined to the target's, as the drawn result; then
+ *         the start's block kept and whether a route was shown (16-bit each), the depths,
+ *         the moving nation and the state close_move answers */
+extern int far_move(int sx, int sy, int tx, int ty);
+
+static void draw_far_move(void)
+{
+    struct {
+        struct path_case route;
+        i16 is_far_route_shown;
+        i16 far_start[2];
+        unsigned char land[COARSE_COLUMNS][COARSE_ROWS];
+        unsigned char sea[COARSE_COLUMNS][COARSE_ROWS];
+        unsigned char depths[COARSE_COLUMNS][COARSE_ROWS];
+    } __attribute__((packed)) long_route;
+
+    if (!read_exactly(&long_route, sizeof long_route))
+        exit(1);
+    set_up_path_case(&long_route.route);
+    g_path_debug = long_route.is_far_route_shown;
+    g_far_start_x = long_route.far_start[0];
+    g_far_start_y = long_route.far_start[1];
+    __builtin_memcpy(g_coarse_grid_land, long_route.land, sizeof long_route.land);
+    __builtin_memcpy(g_coarse_grid_sea, long_route.sea, sizeof long_route.sea);
+    __builtin_memcpy(g_grid_depth, long_route.depths, sizeof long_route.depths);
+    drawn_result = far_move(long_route.route.start[0], long_route.route.start[1], long_route.route.target[0],
+                            long_route.route.target[1]);
+    write_i16(g_far_start_x);
+    write_i16(g_far_start_y);
+    write_i16(g_path_shown);
+    write_exactly(g_grid_depth, sizeof g_grid_depth);
+    write_i16(g_moving_nation);
+    write_path_state();
+}
+static void run_far_move_cases(void) { run_drawn_cases(draw_far_move); }
+
+/* compute_moves
+ * case: the case of close_move, whose planes give the units and whose route state is set;
+ *       then the terrain, feature, continent and site planes of a map of SURVEY_MAP_COLUMNS
+ *       by SURVEY_MAP_ROWS squares, row by row, which is the map surveyed. The opening's
+ *       pages are not over, none has been sent away and the last was shown at the clock's
+ *       time. The counts of the bodies of land hold STALE_COUNT in each byte.
+ * answer: the coarse grids of land and of sea, whether every step costs the same (16-bit),
+ *         the squares (16-bit) and the farmland (bytes) of each body of land, then the state
+ *         close_move answers */
+#define SURVEY_MAP_COLUMNS 58
+#define SURVEY_MAP_ROWS 72
+#define SURVEY_MAP_SQUARES (SURVEY_MAP_COLUMNS * SURVEY_MAP_ROWS)
+#define STALE_COUNT 0x5a
+
+extern void compute_moves(void);
+
+static unsigned char survey_planes[4][SURVEY_MAP_SQUARES];
+
+static void draw_compute_moves(void)
+{
+    struct path_case route;
+
+    if (!read_exactly(&route, sizeof route) || !read_exactly(survey_planes, sizeof survey_planes))
+        exit(1);
+    set_up_path_case(&route);
+    g_map_size.w = SURVEY_MAP_COLUMNS;
+    g_map_size.h = SURVEY_MAP_ROWS;
+    g_plane0 = survey_planes[0];
+    g_plane1 = survey_planes[1];
+    g_plane2 = survey_planes[2];
+    g_plane3 = survey_planes[3];
+    g_tick_done = 0;
+    g_tick_index = 0;
+    g_tick_last = ticks_to_report;
+    g_opening_dismissed = 0;
+    __builtin_memset(g_region_size, STALE_COUNT, sizeof g_region_size);
+    __builtin_memset(g_region_farmland, STALE_COUNT, sizeof g_region_farmland);
+    compute_moves();
+    write_exactly(g_coarse_grid_land, COARSE_COLUMNS * COARSE_ROWS);
+    write_exactly(g_coarse_grid_sea, COARSE_COLUMNS * COARSE_ROWS);
+    write_i16(g_flat_step_cost);
+    write_exactly(g_region_size, sizeof g_region_size);
+    write_exactly(g_region_farmland, sizeof g_region_farmland);
+    write_path_state();
+}
+static void run_compute_moves_cases(void) { run_drawn_cases(draw_compute_moves); }
+
 /* collect_stats
  * case: the case of close_move; then the nation counted, the current colony, and the counts
  *       of units, colonies and settlements (16-bit each); STATS_UNITS unit records,
@@ -25711,7 +25800,9 @@ const struct oracle_runner window_system_runners[] = {
     { "close_move", run_close_move_cases },
     { "move_dist", run_move_dist_cases },
     { "collect_stats", run_collect_stats_cases },
+    { "compute_moves", run_compute_moves_cases },
     { "find_4", run_find_4_cases },
+    { "far_move", run_far_move_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },
