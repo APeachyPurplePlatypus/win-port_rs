@@ -9720,34 +9720,37 @@ static void run_DrawMap_cases(void) { run_drawn_cases(draw_DrawMap); }
  * answer: as DrawMap's, then the map's centre, the cursor's column and row, and the half of
  * the blink. The view's size is cleared first, as a square off the map leaves it as the last
  * case drew it. */
-static void draw_set_center(void)
-{
-    struct {
-        i16 square[2];
-        i16 is_cursor_moved;
-        i16 view_mode;
-        i16 cycle_flag;
-        i16 cursor[2];
-        Unit unit;
-        i16 unit_count;
-        i16 view[4];
-    } __attribute__((packed)) centring;
+struct centring_case {
+    i16 square[2];
+    i16 is_cursor_moved;
+    i16 view_mode;
+    i16 cycle_flag;
+    i16 cursor[2];
+    Unit unit;
+    i16 unit_count;
+    i16 view[4];
+} __attribute__((packed));
 
+static void set_up_centring(struct centring_case *centring)
+{
     set_up_drawn_map_with_colonies();
-    if (!read_exactly(&centring, sizeof centring))
+    if (!read_exactly(centring, sizeof *centring))
         exit(1);
     g_view_w = g_view_h = 0;
-    g_view_x0 = centring.view[0];
-    g_view_y0 = centring.view[1];
-    g_view_x1 = centring.view[2];
-    g_view_y1 = centring.view[3];
-    g_game.view_mode = centring.view_mode;
-    g_cycle_flag = centring.cycle_flag;
-    g_cursor_x = centring.cursor[0];
-    g_cursor_y = centring.cursor[1];
-    g_units[0] = centring.unit;
-    g_game.unit_count = centring.unit_count;
-    set_center(centring.square[0], centring.square[1], centring.is_cursor_moved);
+    g_view_x0 = centring->view[0];
+    g_view_y0 = centring->view[1];
+    g_view_x1 = centring->view[2];
+    g_view_y1 = centring->view[3];
+    g_game.view_mode = centring->view_mode;
+    g_cycle_flag = centring->cycle_flag;
+    g_cursor_x = centring->cursor[0];
+    g_cursor_y = centring->cursor[1];
+    g_units[0] = centring->unit;
+    g_game.unit_count = centring->unit_count;
+}
+
+static void write_centring(void)
+{
     write_drawn_map_with_colonies();
     write_i16(g_map_center_x);
     write_i16(g_map_center_y);
@@ -9755,7 +9758,36 @@ static void draw_set_center(void)
     write_i16(g_cursor_y);
     write_i16((i16)g_cycle_flag);
 }
+
+static void draw_set_center(void)
+{
+    struct centring_case centring;
+
+    set_up_centring(&centring);
+    set_center(centring.square[0], centring.square[1], centring.is_cursor_moved);
+    write_centring();
+}
 static void run_set_center_cases(void) { run_drawn_cases(draw_set_center); }
+
+/* possibly_center
+ * As set_center, whose square is the rectangle's first corner; then the rectangle's other
+ * corner.
+ * answer: as set_center's; the drawn result is whether the map was centred */
+extern int possibly_center(int x1, int y1, int x2, int y2, int flag);
+
+static void draw_possibly_center(void)
+{
+    struct centring_case centring;
+    i16 other_corner[2];
+
+    set_up_centring(&centring);
+    if (!read_exactly(other_corner, sizeof other_corner))
+        exit(1);
+    drawn_result = possibly_center(centring.square[0], centring.square[1], other_corner[0],
+                                   other_corner[1], centring.is_cursor_moved);
+    write_centring();
+}
+static void run_possibly_center_cases(void) { run_drawn_cases(draw_possibly_center); }
 
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
@@ -25028,6 +25060,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "DrawMap", run_DrawMap_cases },
     { "set_center", run_set_center_cases },
+    { "possibly_center", run_possibly_center_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },

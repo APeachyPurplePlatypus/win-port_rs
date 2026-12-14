@@ -214,7 +214,7 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
-use colonization_rules::map_redraw::{draw_map, set_center};
+use colonization_rules::map_redraw::{draw_map, possibly_center, set_center};
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -17175,11 +17175,7 @@ impl DrawnCaseWithMore for SetCenterCase {
     }
 }
 
-fn set_center_case(
-    case: &SetCenterCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
+fn set_up_centring(case: &SetCenterCase, game: &mut Game) {
     set_up_draw_map_case(&case.map, game);
     game.header.set_view_mode(case.view_mode);
     game.is_second_blink_half = case.is_second_blink_half != 0;
@@ -17195,6 +17191,27 @@ fn set_center_case(
         last_row,
         ..game.view
     };
+}
+
+fn centring_state(game: &Game) -> Vec<u8> {
+    let mut answer = drawn_map_state(game);
+    let centring = [
+        game.view.center_column,
+        game.view.center_row,
+        game.cursor.column,
+        game.cursor.row,
+        i16::from(game.is_second_blink_half),
+    ];
+    answer.extend(centring.iter().flat_map(|number| number.to_le_bytes()));
+    answer
+}
+
+fn set_center_case(
+    case: &SetCenterCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_centring(case, game);
     let [x, y] = case.square;
     set_center(
         game,
@@ -17206,16 +17223,7 @@ fn set_center_case(
         case.is_cursor_moved != 0,
         START_FONTS[0],
     );
-    let mut answer = drawn_map_state(game);
-    let centring = [
-        game.view.center_column,
-        game.view.center_row,
-        game.cursor.column,
-        game.cursor.row,
-        i16::from(game.is_second_blink_half),
-    ];
-    answer.extend(centring.iter().flat_map(|number| number.to_le_bytes()));
-    (NO_NUMBERS, answer)
+    (NO_NUMBERS, centring_state(game))
 }
 
 /// A unit anywhere on the drawn map, of any kind and any nation up to the last tribe, at the
@@ -17252,33 +17260,132 @@ fn is_unit_on_unrecorded_colony(case: &SetCenterCase) -> bool {
 #[test]
 fn set_center_matches_the_original() {
     let mut dice = Dice(0x5c3e);
-    let squares = [-1, 0, 1, 1, 2, 3, 4, 4, 5, 6];
     let cases: Vec<SetCenterCase> = draw_map_cases(0x3ab, 0xd4aa)
         .into_iter()
         .chain(draw_map_cases(0x3ac, 0xd4ab))
         .map(|map| {
-            let unit = drawn_map_unit(&mut dice);
-            let unit_square = [i16::from(unit[0]), i16::from(unit[1])];
-            let mut any_square = || [dice.pick(&squares), dice.pick(&squares)];
-            let centred_square = any_square();
-            let cursor_square = any_square();
-            SetCenterCase {
-                map,
-                square: dice.pick(&[unit_square, centred_square]),
-                is_cursor_moved: dice.pick(&[0, 1, 2]),
-                view_mode: dice.pick(&[0, 1, 1, 1, 2]),
-                is_second_blink_half: dice.pick(&[0, 1]),
-                cursor: dice.pick(&[unit_square, cursor_square]),
-                unit,
-                unit_count: dice.pick(&[0, 1, 1, 1]),
-                view: dice.pick(&[[0, 0, 0, 0], [0, 0, 5, 5], [1, 1, 4, 4], [2, 3, 3, 4]]),
-            }
+            let view = dice.pick(&[[0, 0, 0, 0], [0, 0, 5, 5], [1, 1, 4, 4], [2, 3, 3, 4]]);
+            random_centring_case(&mut dice, map, view)
         })
         .filter(|case| !is_unit_on_unrecorded_colony(case))
         .filter(|case| is_drawn_in_calls_compared(case, set_center_case))
         .collect();
     eprintln!("set_center cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("set_center", &cases, set_center_case);
+}
+
+/// A centring of `map` over `view`: the unit, the square, the cursor and the rest drawn as
+/// `set_center`'s cases describe them.
+fn random_centring_case(dice: &mut Dice, map: DrawMapCase, view: [i16; 4]) -> SetCenterCase {
+    let squares = [-1, 0, 1, 1, 2, 3, 4, 4, 5, 6];
+    let unit = drawn_map_unit(dice);
+    let unit_square = [i16::from(unit[0]), i16::from(unit[1])];
+    let mut any_square = || [dice.pick(&squares), dice.pick(&squares)];
+    let centred_square = any_square();
+    let cursor_square = any_square();
+    SetCenterCase {
+        map,
+        square: dice.pick(&[unit_square, centred_square]),
+        is_cursor_moved: dice.pick(&[0, 1, 2]),
+        view_mode: dice.pick(&[0, 1, 1, 1, 2]),
+        is_second_blink_half: dice.pick(&[0, 1]),
+        cursor: dice.pick(&[unit_square, cursor_square]),
+        unit,
+        unit_count: dice.pick(&[0, 1, 1, 1]),
+        view,
+    }
+}
+
+/// The map possibly centred by `possibly_center`, as in its runner: the case of
+/// [`SetCenterCase`], whose square is the rectangle's first corner, then its other corner.
+struct PossiblyCenterCase {
+    centring: SetCenterCase,
+    other_corner: [i16; 2],
+}
+
+impl DrawnCaseWithMore for PossiblyCenterCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.centring.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.centring.more_input();
+        bytes.extend(
+            self.other_corner
+                .iter()
+                .flat_map(|number| number.to_le_bytes()),
+        );
+        bytes
+    }
+}
+
+fn possibly_center_case(
+    case: &PossiblyCenterCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let centring = &case.centring;
+    set_up_centring(centring, game);
+    let [x1, y1] = centring.square;
+    let [x2, y2] = case.other_corner;
+    let is_centred = possibly_center(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        (x1, y1),
+        (x2, y2),
+        centring.is_cursor_moved != 0,
+        START_FONTS[0],
+    );
+    ([i16::from(is_centred), 0], centring_state(game))
+}
+
+/// Rectangles either way round, with corners on either side of and at the margin from each
+/// edge of the view and anywhere on the map or off it as far as the margin reaches, and
+/// the view's edges at the map's border, inside it and past the last squares the map scrolls
+/// to, on the map as `set_center`'s cases give it.
+#[test]
+fn possibly_center_matches_the_original() {
+    let mut dice = Dice(0x9c3f);
+    let cases: Vec<PossiblyCenterCase> = draw_map_cases(0x3ad, 0xd4ac)
+        .into_iter()
+        .map(|map| {
+            let first_shown = [dice.roll(5) as i16, dice.roll(5) as i16];
+            let last_shown = [dice.roll(7) as i16 - 1, dice.roll(7) as i16 - 1];
+            let view = [first_shown[0], first_shown[1], last_shown[0], last_shown[1]];
+            let mut centring = random_centring_case(&mut dice, map, view);
+            let mut near_edges = |first_shown: i16, last_shown: i16| {
+                let anywhere = dice.roll(15) as i16 - 5;
+                dice.pick(&[
+                    first_shown + 3,
+                    first_shown + 4,
+                    first_shown + 5,
+                    last_shown - 5,
+                    last_shown - 4,
+                    last_shown - 3,
+                    anywhere,
+                ])
+            };
+            let mut any_corner = || {
+                [
+                    near_edges(first_shown[0], last_shown[0]),
+                    near_edges(first_shown[1], last_shown[1]),
+                ]
+            };
+            let first_corner = any_corner();
+            let other_corner = any_corner();
+            centring.square = dice.pick(&[centring.square, first_corner]);
+            PossiblyCenterCase {
+                centring,
+                other_corner,
+            }
+        })
+        .filter(|case| !is_unit_on_unrecorded_colony(&case.centring))
+        .filter(|case| is_drawn_in_calls_compared(case, possibly_center_case))
+        .collect();
+    eprintln!("possibly_center cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("possibly_center", &cases, possibly_center_case);
 }
 
 #[test]
