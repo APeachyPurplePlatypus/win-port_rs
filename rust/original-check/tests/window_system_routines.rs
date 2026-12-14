@@ -28,6 +28,7 @@ use colonization_rules::cargo_dumping::orders_overboard;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::cheat_menu::{memory_check, test_routine};
 use colonization_rules::cheat_players::cheat_menu_human;
+use colonization_rules::cheat_tribes::cheat_menu_blow;
 use colonization_rules::cheat_units::cheat_menu_colonist;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
@@ -36690,6 +36691,35 @@ const HORSES_GIVEN: [i16; 8] = [-32768, -300, -1, 0, 1, 7, 100, 32767];
 /// Tribes whose settlements are removed: every tribe, and a number either side of them
 /// that owns none.
 const TRIBES_KILLED: [i16; 10] = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+/// Answers to which tribe to wipe out, a tribe's number and one more: cancelled, none, each
+/// tribe, and the one past them.
+const WIPED_OUT_TRIBE_ANSWERS: [i16; 11] = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/// A removal's case, in one of four of which every tribe is gone already, and in one of three
+/// of which the first settlement is held by the fourth power, as no tribe's is.
+fn random_removal_for_the_cheat(dice: &mut Dice) -> VillageRemoval {
+    let mut removal = random_village_removal(dice);
+    if dice.roll(4) == 0 {
+        for tribe in &mut removal.tribes {
+            tribe.flags |= tribe::DESTROYED_FLAG;
+        }
+    }
+    if dice.roll(3) == 0 {
+        removal.settlements[0].0[settlement::OWNER_OFFSET] = FOURTH_POWER;
+    }
+    removal
+}
+
+const FOURTH_POWER: u8 = 3;
+
+/// Gives the tribes names that alternate between the second and the first of the pool's
+/// words, so that a tribe's name differs from the European powers', which are the first.
+fn name_the_tribes_apart(game: &mut Game) {
+    for (tribe, words) in game.tribe_words.iter_mut().enumerate() {
+        let name = ((tribe + 1) % 2) as i16;
+        words.0[..2].copy_from_slice(&name.to_le_bytes());
+    }
+}
 
 /// Settlements owned by tribes on and off a small map, and tribes' and a power's units,
 /// each starting a stack or under the one before, at home in each settlement or none.
@@ -43775,6 +43805,9 @@ enum Asking {
     /// The cheat menu makes a unit on the cursor's square, as the created unit's case and
     /// the cheat's lay out.
     MakingByCheat,
+    /// The cheat menu wipes out a tribe picked from those left, as the removal's case lays
+    /// out.
+    WipingOutTribe,
     /// A tribe burns a power's missions, as the missions' case and the two nations' treaties
     /// lay out.
     BurningMission,
@@ -44032,6 +44065,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::TestingTheWar
         | Asking::HandingToHuman
         | Asking::MakingByCheat
+        | Asking::WipingOutTribe
         | Asking::PickingUpInvalid
         | Asking::DeletingRoute
         | Asking::OrderingToPort
@@ -44148,6 +44182,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::TestingTheWar
                 | Asking::HandingToHuman
                 | Asking::MakingByCheat
+                | Asking::WipingOutTribe
                 | Asking::DeletingRoute
                 | Asking::OrderingToPort
                 | Asking::Overboarding
@@ -44698,6 +44733,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let removal = match asking {
         Asking::RemovingVillage | Asking::KillingTribe => Some(random_village_removal(dice)),
+        Asking::WipingOutTribe => Some(random_removal_for_the_cheat(dice)),
         Asking::KillingOffboard | Asking::PurgingSquare => Some(random_offboard_removal(dice)),
         _ => None,
     };
@@ -44781,6 +44817,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::LeavingGame => &LEAVE_ANSWERS,
         Asking::HandingToHuman => &HUMAN_PLAYER_ANSWERS,
         Asking::MakingByCheat => &CHEAT_UNIT_ANSWERS,
+        Asking::WipingOutTribe => &WIPED_OUT_TRIBE_ANSWERS,
         Asking::Inciting => &INCITE_ANSWERS,
         _ => &ASK_ANSWERS,
     };
@@ -47079,6 +47116,23 @@ fn kill_tribe_matches_the_original() {
         Asking::KillingTribe,
         4000,
         0x5cb3,
+    );
+}
+
+/// Tribes wiped out from among those left, none picked, and every tribe gone already, on
+/// `kill_tribe`'s cases.
+#[test]
+fn cheat_menu_blow_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "CheatMenuBlow",
+        |game, system, controls, report, _, _, fonts| {
+            name_the_tribes_apart(game);
+            cheat_menu_blow(game, system, controls, report, fonts);
+            0
+        },
+        Asking::WipingOutTribe,
+        2000,
+        0x5cb4,
     );
 }
 
