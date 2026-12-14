@@ -61,6 +61,7 @@ impl UnitKind {
     pub const FRIGATE: UnitKind = UnitKind(17);
     pub const MAN_O_WAR: UnitKind = UnitKind(18);
     pub const LAST_SHIP: UnitKind = UnitKind(18);
+    pub const BRAVES: UnitKind = UnitKind(19);
     pub const ARMED_BRAVES: UnitKind = UnitKind(20);
     pub const MOUNTED_BRAVES: UnitKind = UnitKind(21);
     pub const MOUNTED_WARRIORS: UnitKind = UnitKind(22);

@@ -275,6 +275,7 @@ use colonization_rules::nation::{
 };
 use colonization_rules::nation_census::{collect_stats, SiegeTally};
 use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
+use colonization_rules::native_world::start_indians;
 use colonization_rules::neighbour_threats::menaced;
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
@@ -1074,7 +1075,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 265] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 276] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1485,6 +1486,20 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 265] = [
     ),
     (b"DONTKNOWSHIPS", b"They do not know ships\n\0"),
     (b"MADATSHIPS", b"The %STRING0 are angry at ships\n\0"),
+    (
+        b"TRIBES",
+        b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
+    ),
+    (b"AA", b"10,20\n12,24\n30,40\n0,0\n"),
+    (b"BA", b"20,10\n25,15\n0\n"),
+    (b"CA", b"0,0\n"),
+    (b"DA", b"40,50\n41,50\n42,50\n43,50\n0,0\n"),
+    (b"EA", b"5,5\n56,70\n1,1\n-3,4\n"),
+    (b"FA", b"30,30\n30,30\n30,30\n30,30\n0,0\n"),
+    (b"GA", b"15,60\n18,62\n22,65\n26,68\n10,50\n0,0\n"),
+    (b"HA", b"35,20\n45,25\n50,35\n0,0\n"),
+    (b"IA", b"8,40\n9,45\n16,22\n0,0\n"),
+    (b"JA", b"28,8\n33,12\n22,18\n24,26\n0,0\n"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -52606,4 +52621,332 @@ fn tribe_hostile_matches_the_original() {
         12000,
         0x5c6d,
     );
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const START_INDIANS_POWERS: usize = 4;
+const START_INDIANS_SETTLEMENTS: usize = 84;
+const START_INDIANS_TALLY_BYTES: usize = 12;
+const START_INDIANS_QUEUE_SQUARES: usize = 9;
+/// What the runner leaves in the sketch and the tribes' settlement counts, so that the
+/// routine is seen to clear them.
+const START_INDIANS_LEFT_OVER: u8 = 0x5a;
+/// The settlement lists the served texts hold, named by two-letter adjectives.
+const START_INDIANS_LISTS: i16 = 10;
+const START_INDIANS_TRIBE_BYTES: usize = 78;
+const AMERICA_MAP_HEADER_OFFSET: usize = 8;
+
+/// A new world's settlements to place: its planes, made by `build_map` from an island in
+/// an ocean, and the tables the routine reads.
+struct StartIndiansCase {
+    map_size: MapSize,
+    map_bytes: u16,
+    clock: u16,
+    is_sent_away: bool,
+    is_america_map: bool,
+    difficulty: i16,
+    settlement_count: i16,
+    unit_count: i16,
+    turn: i16,
+    scenery_seed: i16,
+    adjectives: [i16; TRIBE_COUNT],
+    controls: [i8; START_INDIANS_POWERS],
+    holds: [u8; UNIT_TYPE_COUNT],
+    tallies: [u8; START_INDIANS_TALLY_BYTES],
+    tribes: [[u8; START_INDIANS_TRIBE_BYTES]; TRIBE_COUNT],
+    settlements: [[u8; SETTLEMENT_BYTES]; START_INDIANS_SETTLEMENTS],
+    planes: [Vec<u8>; 3],
+}
+
+/// A world made as `build_map` makes it: the terrain, feature and continent planes and
+/// the scenery seed.
+fn built_world(map_size: MapSize, world_options: [i16; 4], seed: u16) -> ([Vec<u8>; 3], i16) {
+    let mut game = game_with_patterned_sites(map_size, false);
+    game.map.terrain = land_in_an_ocean(map_size, false);
+    game.map.features = patterned_plane(SITES_PATTERN_SALT + 3);
+    game.map.continents = patterned_plane(SITES_PATTERN_SALT + 1);
+    game.map_bytes = (map_size.width * map_size.height) as u32;
+    game.steps.column_steps = COMPASS_COLUMN_STEPS;
+    game.steps.row_steps = COMPASS_ROW_STEPS;
+    game.steps.side_column_steps = SIDE_COLUMN_STEPS;
+    game.steps.side_row_steps = SIDE_ROW_STEPS;
+    game.steps.field_column_steps = RING_COLUMN_STEPS;
+    game.steps.field_row_steps = RING_ROW_STEPS;
+    game.world_options = world_options;
+    game.random = RandomGenerator::seeded_with(seed);
+    build_map(&mut game, &mut noting_system(0), &Controls::default(), 0);
+    let planes = [game.map.terrain, game.map.features, game.map.continents];
+    (planes, game.scenery_seed)
+}
+
+/// A world of plains where `is_land` says, ocean elsewhere, with nothing on it.
+fn plains_world(map_size: MapSize, is_land: impl Fn(usize, usize) -> bool) -> ([Vec<u8>; 3], i16) {
+    const PLAINS: u8 = 2;
+    let width = map_size.width as usize;
+    let terrain = (0..SITES_BYTES)
+        .map(|position| {
+            if is_land(position % width, position / width) {
+                PLAINS
+            } else {
+                OCEAN
+            }
+        })
+        .collect();
+    let features = vec![0; SITES_BYTES];
+    let continents = vec![0; SITES_BYTES];
+    ([terrain, features, continents], 0)
+}
+
+fn random_start_indians_case(
+    dice: &mut Dice,
+    map_size: MapSize,
+    world: &([Vec<u8>; 3], i16),
+    is_america_map: bool,
+    variant: usize,
+) -> StartIndiansCase {
+    let (mut planes, scenery_seed) = world.clone();
+    if !dice.one_in(4) {
+        for features in &mut planes[1] {
+            *features &= !(UNIT_FEATURE | SETTLEMENT_FEATURE);
+        }
+    }
+    let settlement_counts: &[i16] = if is_america_map {
+        &[0, 0, 3, 40]
+    } else {
+        &[0, 0, 3, 40, 76]
+    };
+    let random_settlement = |dice: &mut Dice| {
+        let mut settlement: [u8; SETTLEMENT_BYTES] =
+            std::array::from_fn(|_| dice.roll(0x100) as u8);
+        settlement[0] = 1 + dice.roll(map_size.width as u32 - 2) as u8;
+        settlement[1] = 1 + dice.roll(map_size.height as u32 - 2) as u8;
+        settlement[2] = EUROPEAN_NATION_COUNT + dice.roll(TRIBE_COUNT as u32) as u8;
+        settlement
+    };
+    StartIndiansCase {
+        map_size,
+        map_bytes: (map_size.width * map_size.height) as u16,
+        clock: dice.roll(600) as u16,
+        is_sent_away: variant % 5 == 1,
+        is_america_map,
+        difficulty: dice.roll(5) as i16,
+        settlement_count: dice.pick(settlement_counts),
+        unit_count: dice.pick(&[0, 0, 5, 0x11a, 0x123, 0x124]),
+        turn: dice.roll(0x10000) as u16 as i16,
+        scenery_seed: if dice.one_in(3) { 0 } else { scenery_seed },
+        adjectives: std::array::from_fn(|tribe| {
+            ((tribe + variant) % START_INDIANS_LISTS as usize) as i16
+        }),
+        controls: std::array::from_fn(|_| dice.pick(&[0, 0, 1, 2])),
+        holds: std::array::from_fn(|_| dice.pick(&[0, 0, 1, 4])),
+        tallies: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        tribes: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+        settlements: std::array::from_fn(|_| random_settlement(dice)),
+        planes,
+    }
+}
+
+impl StartIndiansCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.map_size.width,
+            self.map_size.height,
+            self.map_bytes as i16,
+            self.clock as i16,
+            i16::from(self.is_sent_away),
+            i16::from(self.is_america_map),
+            self.difficulty,
+            self.settlement_count,
+            self.unit_count,
+            self.turn,
+            self.scenery_seed,
+        ]);
+        bytes.extend(numbers_bytes(&self.adjectives));
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.holds);
+        bytes.extend(self.tallies);
+        bytes.extend(self.tribes.concat());
+        bytes.extend(self.settlements.concat());
+        for plane in &self.planes {
+            bytes.extend(plane);
+        }
+        bytes
+    }
+
+    fn game(&self) -> Game {
+        let mut game = game_with_patterned_sites(self.map_size, self.is_sent_away);
+        [game.map.terrain, game.map.features, game.map.continents] = self.planes.clone();
+        game.map_bytes = u32::from(self.map_bytes);
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        write_i16(
+            &mut game.header.0,
+            AMERICA_MAP_HEADER_OFFSET,
+            i16::from(self.is_america_map),
+        );
+        game.header.set_difficulty(self.difficulty as u8);
+        game.header.set_settlement_count(self.settlement_count);
+        game.header.set_unit_count(self.unit_count);
+        game.header.set_turn_counter(self.turn);
+        game.scenery_seed = self.scenery_seed;
+        let text_bytes = (0..STORED_TEXTS)
+            .flat_map(|number| [b'A' + (number % 26) as u8, b'a' + (number / 26) as u8, 0])
+            .collect();
+        game.text_pool = TextPool {
+            heap: Heap::locked_over(text_bytes),
+            count: STORED_TEXTS,
+            ..TextPool::empty()
+        };
+        for (words, adjective) in game.tribe_words.iter_mut().zip(self.adjectives) {
+            write_i16(&mut words.0, 2, adjective);
+        }
+        for (text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            text.set_control(NationControl(control));
+        }
+        for (unit_type, holds) in game.unit_types.iter_mut().zip(self.holds) {
+            unit_type.0[HOLDS_OFFSET] = holds;
+        }
+        let standings = &mut game.standings;
+        standings.unit_counts = self.tallies[..4].try_into().unwrap();
+        standings.colony_counts = self.tallies[4..8].try_into().unwrap();
+        standings.free_colonists = self.tallies[8..].try_into().unwrap();
+        for (tribe, bytes) in game.tribes.iter_mut().zip(self.tribes) {
+            tribe.0 = bytes;
+        }
+        for (settlement, bytes) in game.settlements.iter_mut().zip(self.settlements) {
+            settlement.0 = bytes;
+        }
+        game.sketch.0 = [[START_INDIANS_LEFT_OVER as i8; 18]; 15];
+        game.tribe_settlement_counts = [START_INDIANS_LEFT_OVER; TRIBE_COUNT];
+        game
+    }
+}
+
+fn start_indians_answer(game: &Game, system: &NotingSystem) -> Vec<u8> {
+    let mut answer = game.map.features.clone();
+    answer.extend(&game.map.continents);
+    for settlement in &game.settlements {
+        answer.extend(settlement.0);
+    }
+    for tribe in &game.tribes {
+        answer.extend(tribe.0);
+    }
+    for unit in &game.units.records[..UNIT_TABLE_CAPACITY] {
+        answer.extend(unit.0);
+    }
+    answer.extend(game.header.settlement_count().to_le_bytes());
+    answer.extend(game.header.unit_count().to_le_bytes());
+    let standings = &game.standings;
+    answer.extend(standings.unit_counts);
+    answer.extend(standings.colony_counts);
+    answer.extend(standings.free_colonists);
+    for column in game.sketch.0 {
+        answer.extend(column.map(|cell| cell as u8));
+    }
+    answer.extend(game.tribe_settlement_counts);
+    answer.extend(&game.path_search.queue_columns[..START_INDIANS_QUEUE_SQUARES]);
+    answer.extend(&game.path_search.queue_rows[..START_INDIANS_QUEUE_SQUARES]);
+    let current = &game.current;
+    answer.extend(numbers_bytes(&[
+        game.nearest_distance,
+        current.settlement_requested,
+        current.settlement_record as i16,
+        current.tribe_requested,
+        current.tribe_nation,
+        current.tribe_record as i16,
+    ]));
+    answer.extend(sites_and_calls(game, system));
+    answer.extend(game.random.state.to_le_bytes());
+    answer
+}
+
+/// New worlds of both sizes, made by `build_map` with each land mass, worlds with little
+/// land, and the map of America with the settlement lists served; settlements already in the table, none to
+/// nearly all; unit counts about where a tribe's units stop being made; features with
+/// units and settlements left on them or cleared; a scenery seed with lost cities and none;
+/// every difficulty and power's control. The clock seeds the generator and stays short of
+/// the opening's next page.
+#[test]
+fn start_indians_matches_the_original() {
+    const MAP_SIZES: [MapSize; 2] = [
+        MapSize {
+            width: 58,
+            height: 72,
+        },
+        MapSize {
+            width: 40,
+            height: 30,
+        },
+    ];
+    const CASES_OF_A_WORLD: usize = 6;
+    let mut dice = Dice(0x51a7);
+    let mut cases = Vec::new();
+    for map_size in MAP_SIZES {
+        for land_mass in 0..3 {
+            for seed in [7, 0xbeef] {
+                let world = built_world(map_size, [land_mass, 1, land_mass, 2], seed);
+                for variant in 0..CASES_OF_A_WORLD {
+                    let is_america_map = map_size.width == 58 && variant % 2 == 1;
+                    let variant = cases.len() + variant;
+                    cases.push(random_start_indians_case(
+                        &mut dice,
+                        map_size,
+                        &world,
+                        is_america_map,
+                        variant,
+                    ));
+                }
+            }
+        }
+    }
+    // Three squares of land where capitals are looked for, so that the other tribes find
+    // none.
+    const ISLETS: [(usize, usize); 3] = [(10, 14), (20, 15), (12, 16)];
+    // Capitals are looked for in two cells only, so that the third tribe waits until it may
+    // take a cell already taken.
+    const CRAMPED_MAP: MapSize = MapSize {
+        width: 20,
+        height: 26,
+    };
+    let few_land_worlds = [
+        (
+            MAP_SIZES[1],
+            plains_world(MAP_SIZES[1], |x, y| ISLETS.contains(&(x, y))),
+        ),
+        (CRAMPED_MAP, plains_world(CRAMPED_MAP, |_, _| true)),
+    ];
+    for (map_size, world) in &few_land_worlds {
+        for variant in 0..CASES_OF_A_WORLD {
+            let variant = cases.len() + variant;
+            cases.push(random_start_indians_case(
+                &mut dice, *map_size, world, false, variant,
+            ));
+        }
+    }
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let report = ReportWindowParts {
+        child: child_window_of_all_bytes(0).0,
+        close_button: filled_image_button(0),
+        report: ReportWindow::default(),
+    };
+    let fonts = PopupFonts {
+        normal: Font::default(),
+        small: Font::default(),
+    };
+    for case in &cases {
+        oracle_input.extend(case.oracle_input());
+        let mut game = case.game();
+        let mut system = noting_system(u32::from(case.clock));
+        start_indians(
+            &mut game,
+            &mut system,
+            &mut ClockReporting { ticks: 0 },
+            &mut Controls::default(),
+            &report,
+            fonts,
+        );
+        ported_results.extend(start_indians_answer(&game, &system));
+    }
+    assert_matches_original("start_indians", &oracle_input, &ported_results);
 }

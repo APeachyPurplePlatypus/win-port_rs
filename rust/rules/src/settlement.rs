@@ -69,6 +69,10 @@ impl Settlement {
         self.0[FLAGS_OFFSET] & CAPITAL_FLAG != 0
     }
 
+    pub fn mark_as_capital(&mut self) {
+        self.0[FLAGS_OFFSET] |= CAPITAL_FLAG;
+    }
+
     pub fn has_taught(&self) -> bool {
         self.0[FLAGS_OFFSET] & TAUGHT_FLAG != 0
     }
