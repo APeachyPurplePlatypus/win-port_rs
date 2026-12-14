@@ -16704,6 +16704,13 @@ extern Font *g_popup_font_small;
     "CHIEFGIFT\0The %STRING0 give the %STRING1 %NUMBER0 gold\n\0" \
     "CHIEFKILL\0The %STRING0 kill the scout\n\0" \
     "CHIEFBORED\0The %STRING0 are bored with the %STRING1\n\0" \
+    "VILLAGEWAR\0The %STRING0 of the %STRING1 are at war with you\n\0" \
+    "VILLAGEBAD\0The %STRING0 of the %STRING1 are angry\n\0" \
+    "VILLAGEMEDIUM\0The %STRING0 of the %STRING1 are wary\n\0" \
+    "VILLAGESAVAGE\0The %STRING0 of the %STRING1 are savage\n\0" \
+    "VILLAGEHAPPY\0The %STRING0 of the %STRING1 are happy\n\0" \
+    "DONTKNOWSHIPS\0They do not know ships\n\0" \
+    "MADATSHIPS\0The %STRING0 are angry at ships\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -24619,6 +24626,136 @@ static int camped(void *name, int unit, void *typed, int nation)
 
 static void run_tribe_camp_cases(void) { run_popup_ask_cases(camped); }
 
+/* tribe_village
+ * Run as tribe_camp's runner runs it, with tribe_heresy's, tribe_extortion's and
+ * tribe_incite's cases read after the founding's in that order, each laid over the last,
+ * and the visit's own case after the camp's laid over them all. The routine is given the
+ * village's column and row. The woodcut of a settlement has been shown already. The text
+ * pool holds SEARCH_POOL's texts and VISIT_HERESY_TEXT after them; action word k is text
+ * k % SEARCH_POOL_TEXT_COUNT, but for the denunciation's where the case names the third.
+ * Every unit kind but the visitor's attacks with nought.
+ * case:   after those cases, the unit's kind and speciality, its kind's attack and the
+ *         village's mission (one byte each); the tribe's anger at each power, the village's
+ *         anger at the visiting power (16-bit each); each power's treaty with the tribe (one
+ *         byte each); each power's rank, whether the music is on (16-bit each); the
+ *         village's column and row, and whether the denunciation's line names the mission's
+ *         power (one byte each). The village is the tribe's, and so is its square.
+ * answer: before popup_ask's answer, which is how the visit ends, what tribe_camp's runner
+ *         writes, with tribe_extortion's and tribe_incite's own answers between the
+ *         founding's and the camp's. */
+#define VISIT_POOL "Dutch\0French\0Heresy of %s\0"
+#define VISIT_POOL_TEXT_COUNT 3
+#define VISIT_HERESY_TEXT 2
+#define VISIT_ACTIONS 10
+#define VISIT_DENOUNCE_ACTION 3
+#define VISIT_SETTLEMENT_FEATURE 0x02
+#define VISIT_HOLDER_SHIFT 4
+#define VISIT_WOODCUT 7
+#define VISIT_UNIT_KINDS TRADE_UNIT_KINDS
+
+extern int tribe_village(int unit, int x, int y);
+extern void woodcut_set(int picture, int shown);
+extern unsigned int g_rank[4];
+extern int g_sound_music;
+
+struct visit_case {
+    unsigned char kind;
+    signed char specialty;
+    unsigned char attack;
+    signed char mission;
+    i16 angers[TRADE_POWERS];
+    i16 settlement_anger;
+    unsigned char treaties[TRADE_POWERS];
+    u16 ranks[TRADE_POWERS];
+    i16 music_on;
+    unsigned char x, y;
+    unsigned char is_heresy_named;
+    signed char job;
+} __attribute__((packed));
+
+static char visit_pool[sizeof VISIT_POOL];
+
+static void set_up_the_visit(const struct visit_case *visit, int tribe, int tribe_nation,
+                             int unit, int nation)
+{
+    int square = visit->y * TRADE_MAP_COLUMNS + visit->x;
+    int index;
+
+    for (index = 0; index < VISIT_UNIT_KINDS; index++) {
+        g_unit_types[index].attack = 0;
+        g_unit_type_class[index] = 0;
+    }
+    g_unit_type_class[visit->kind] = visit->job;
+    g_units[unit].type = visit->kind;
+    g_units[unit].spec = visit->specialty;
+    g_unit_types[visit->kind].attack = visit->attack;
+    g_settlements[TRADE_VILLAGE].owner = (unsigned char)tribe_nation;
+    g_settlements[TRADE_VILLAGE].mission = visit->mission;
+    g_settlements[TRADE_VILLAGE].x = visit->x;
+    g_settlements[TRADE_VILLAGE].y = visit->y;
+    g_settlements[TRADE_VILLAGE].anger[nation] = visit->settlement_anger;
+    for (index = 0; index < TRADE_POWERS; index++) {
+        g_tribes[tribe].anger[index] = visit->angers[index];
+        set_treaty(index, tribe_nation, visit->treaties[index]);
+        g_rank[index] = visit->ranks[index];
+    }
+    g_sound_music = visit->music_on;
+    mission_features[square] |= VISIT_SETTLEMENT_FEATURE;
+    camp_continents[square] = (unsigned char)((tribe_nation << VISIT_HOLDER_SHIFT)
+                                              | (camp_continents[square] & 0x0f));
+    __builtin_memcpy(visit_pool, VISIT_POOL, sizeof visit_pool);
+    g_text_pool.ptr = visit_pool;
+    g_text_count = VISIT_POOL_TEXT_COUNT;
+    for (index = 0; index < VISIT_ACTIONS; index++)
+        g_action_word[index] = (i16)(index % SEARCH_POOL_TEXT_COUNT);
+    if (visit->is_heresy_named)
+        g_action_word[VISIT_DENOUNCE_ACTION] = VISIT_HERESY_TEXT;
+    woodcut_set(VISIT_WOODCUT, 1);
+}
+
+static int visited(void *name, int unit, void *typed, int nation)
+{
+    struct trade_case trade;
+    struct learning_case learning;
+    struct founding_case mission;
+    struct heresy_case heresy;
+    struct extortion_case demand;
+    struct incite_case incite;
+    struct camp_case camp;
+    struct visit_case visit;
+    int outcome;
+    int index;
+
+    (void)name;
+    (void)typed;
+    read_and_set_up_the_burn();
+    if (!read_exactly(&trade, sizeof trade) || !read_exactly(&learning, sizeof learning)
+        || !read_exactly(&mission, sizeof mission) || !read_exactly(&heresy, sizeof heresy)
+        || !read_exactly(&demand, sizeof demand) || !read_exactly(&incite, sizeof incite)
+        || !read_exactly(&camp, sizeof camp) || !read_exactly(&visit, sizeof visit))
+        exit(1);
+    set_up_the_trade(&trade, unit);
+    set_up_the_learning(&learning, trade.tribe, unit);
+    set_up_the_mission(&mission, unit);
+    set_up_the_heresy(&heresy, trade.tribe, unit);
+    set_up_the_extortion(&demand, trade.tribe, unit);
+    set_up_the_incitement(&incite, trade.tribe, trade.tribe_nation, unit);
+    set_up_the_camp(&camp, trade.tribe, unit, nation);
+    set_up_the_visit(&visit, trade.tribe, trade.tribe + TRADE_POWERS, unit, nation);
+    outcome = tribe_village(unit, g_settlements[TRADE_VILLAGE].x, g_settlements[TRADE_VILLAGE].y);
+    write_the_village_visit(&trade, unit);
+    write_exactly(g_colonies, MISSION_COLONIES * sizeof g_colonies[0]);
+    for (index = 0; index < TRADE_POWERS; index++)
+        write_i16((i16)get_treaty(trade.tribe_nation, index));
+    write_exactly(camp_continents, TRADE_MAP_BYTES);
+    write_exactly(camp_sites, TRADE_MAP_BYTES);
+    write_i16((i16)g_map_center_x);
+    write_i16((i16)g_map_center_y);
+    return outcome;
+}
+
+static void run_tribe_village_cases(void) { run_popup_ask_cases(visited); }
+
 
 /* tribe_hostile
  * Run as tribe_trade's runner runs it, the unit given as the case's letters and the power as
@@ -26336,6 +26473,7 @@ const struct oracle_runner window_system_runners[] = {
     { "tribe_extortion", run_tribe_extortion_cases },
     { "tribe_incite", run_tribe_incite_cases },
     { "tribe_camp", run_tribe_camp_cases },
+    { "tribe_village", run_tribe_village_cases },
     { "sort_stack_by_class", run_sort_stack_by_class_cases },
     { "master_unit_in_stack", run_master_unit_in_stack_cases },
     { "transit_class", run_transit_class_cases },
