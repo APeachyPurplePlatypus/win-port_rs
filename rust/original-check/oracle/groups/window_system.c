@@ -14589,6 +14589,153 @@ static void run_build_map_cases(void)
     }
 }
 
+/* start_indians
+ * On terrain, feature and continent planes given and a sites plane of the pattern's bytes,
+ * the compass's steps, the two-letter texts and the tables given, the opening's pages not
+ * due, the system answering with the clock, which seeds the generator. The tribes' table and
+ * the lists of settlements of the map of America are the texts served below. As for
+ * create_unit, the eight bytes after the powers' counts of units are saved, hold the case's
+ * counts while the routine runs, and are put back.
+ * case:   the map's width and height, how many bytes of each plane are in use, the clock,
+ *         whether the player has sent the opening away, whether the map is America's, the
+ *         difficulty, the settlement count, the unit count, the turn, the scenery seed, each
+ *         tribe's adjective (16-bit each); each power's control; each unit kind's holds; the
+ *         powers' counts of units, colonies and free colonists (one byte each); the tribes'
+ *         and the settlements' records; then the terrain, feature and continent planes' bytes
+ * answer: the feature and continent planes' bytes; the settlements', the tribes' and the
+ *         first units' records; the settlement and unit counts (16-bit each); the twelve
+ *         counts; the sketch; the tribes' settlement counts; the first squares of the queue's
+ *         columns and rows (one byte each); the nearest distance, the settlement last asked
+ *         for, the current settlement's record, the tribe last asked for, the current tribe's
+ *         nation and its record (16-bit each); then as for island */
+#define START_INDIANS_TEXTS                                                                    \
+    "TRIBES\0Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\n"                 \
+    "Iroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n\0"                     \
+    "AA\0" "10,20\n12,24\n30,40\n0,0\n\0"                                                     \
+    "BA\0" "20,10\n25,15\n0\n\0"                                                              \
+    "CA\0" "0,0\n\0"                                                                          \
+    "DA\0" "40,50\n41,50\n42,50\n43,50\n0,0\n\0"                                              \
+    "EA\0" "5,5\n56,70\n1,1\n-3,4\n\0"                                                        \
+    "FA\0" "30,30\n30,30\n30,30\n30,30\n0,0\n\0"                                              \
+    "GA\0" "15,60\n18,62\n22,65\n26,68\n10,50\n0,0\n\0"                                       \
+    "HA\0" "35,20\n45,25\n50,35\n0,0\n\0"                                                     \
+    "IA\0" "8,40\n9,45\n16,22\n0,0\n\0"                                                       \
+    "JA\0" "28,8\n33,12\n22,18\n24,26\n0,0\n\0"
+#define START_INDIANS_TRIBES 8
+#define START_INDIANS_SETTLEMENTS 84
+#define START_INDIANS_UNITS 301
+#define START_INDIANS_UNIT_KINDS 24
+#define START_INDIANS_TALLY_BYTES 12
+#define START_INDIANS_POWERS 4
+#define START_INDIANS_SKETCH_BYTES 0x10e
+#define START_INDIANS_QUEUE_SQUARES 9
+
+extern void start_indians(void);
+
+struct start_indians_case {
+    i16 width;
+    i16 height;
+    u16 map_bytes;
+    u16 clock;
+    i16 sent_away;
+    i16 america_map;
+    i16 difficulty;
+    i16 settlement_count;
+    i16 unit_count;
+    i16 turn;
+    i16 scenery_seed;
+    i16 adjectives[START_INDIANS_TRIBES];
+    signed char controls[START_INDIANS_POWERS];
+    unsigned char holds[START_INDIANS_UNIT_KINDS];
+    unsigned char tallies[START_INDIANS_TALLY_BYTES];
+    Tribe tribes[START_INDIANS_TRIBES];
+    Settlement settlements[START_INDIANS_SETTLEMENTS];
+} __attribute__((packed));
+
+static void run_start_indians_cases(void)
+{
+    static struct start_indians_case world;
+    unsigned char oracle_bytes[START_INDIANS_TALLY_BYTES - START_INDIANS_POWERS];
+    int index;
+
+    store_two_letter_texts();
+    serve_named_texts(START_INDIANS_TEXTS);
+    while (read_exactly(&world, sizeof world)) {
+        read_exactly(terrain_plane, sizeof terrain_plane);
+        read_exactly(features_plane, sizeof features_plane);
+        read_exactly(continents_plane, sizeof continents_plane);
+        set_up_the_sites_plane(world.width, world.height, world.sent_away);
+        ticks_to_report = world.clock;
+        memory_by_handle[TERRAIN_HANDLE] = terrain_plane;
+        memory_by_handle[FEATURES_HANDLE] = features_plane;
+        memory_by_handle[CONTINENTS_HANDLE] = continents_plane;
+        g_plane0_handle = TERRAIN_HANDLE;
+        g_plane1_handle = FEATURES_HANDLE;
+        g_plane2_handle = CONTINENTS_HANDLE;
+        g_plane0 = terrain_plane;
+        g_plane1 = features_plane;
+        g_plane2 = continents_plane;
+        g_plane3 = sites_plane;
+        g_map_bytes = world.map_bytes;
+        __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+        __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+        g_game.america_map = world.america_map;
+        g_game.difficulty = (unsigned char)world.difficulty;
+        g_game.settlement_count = world.settlement_count;
+        g_game.unit_count = world.unit_count;
+        g_game.colony_count = 0;
+        g_game.turn_counter = world.turn;
+        g_scenery_seed = world.scenery_seed;
+        for (index = 0; index < START_INDIANS_TRIBES; index++)
+            g_tribe[index].adjective = world.adjectives[index];
+        for (index = 0; index < START_INDIANS_POWERS; index++)
+            g_nation_text[index].control = world.controls[index];
+        for (index = 0; index < START_INDIANS_UNIT_KINDS; index++)
+            g_unit_types[index].holds = world.holds[index];
+        __builtin_memcpy(g_tribes, world.tribes, sizeof world.tribes);
+        __builtin_memcpy(g_settlements, world.settlements, sizeof world.settlements);
+        __builtin_memset(g_units, 0, START_INDIANS_UNITS * sizeof(Unit));
+        __builtin_memset(g_sketch, 0x5a, START_INDIANS_SKETCH_BYTES);
+        __builtin_memset(g_tribe_settlement_count, 0x5a, START_INDIANS_TRIBES);
+        __builtin_memset(g_queue_x, 0, START_INDIANS_QUEUE_SQUARES);
+        __builtin_memset(g_queue_y, 0, START_INDIANS_QUEUE_SQUARES);
+        g_nearest_dist = 0;
+        g_cur_settlement = 0;
+        g_cur_settlement_rec = &g_settlements[0];
+        g_cur_tribe = 0;
+        g_cur_tribe_nation = 0;
+        g_cur_tribe_rec = &g_tribes[0];
+        __builtin_memcpy(oracle_bytes, g_nation_unit_count + START_INDIANS_POWERS,
+                         sizeof oracle_bytes);
+        __builtin_memcpy(g_nation_unit_count, world.tallies, START_INDIANS_TALLY_BYTES);
+        start_indians();
+        __builtin_memcpy(world.tallies, g_nation_unit_count, START_INDIANS_TALLY_BYTES);
+        __builtin_memcpy(g_nation_unit_count + START_INDIANS_POWERS, oracle_bytes,
+                         sizeof oracle_bytes);
+        write_exactly(features_plane, sizeof features_plane);
+        write_exactly(continents_plane, sizeof continents_plane);
+        write_exactly(g_settlements, sizeof world.settlements);
+        write_exactly(g_tribes, sizeof world.tribes);
+        write_exactly(g_units, START_INDIANS_UNITS * sizeof(Unit));
+        write_i16(g_game.settlement_count);
+        write_i16(g_game.unit_count);
+        write_exactly(world.tallies, START_INDIANS_TALLY_BYTES);
+        write_exactly(g_sketch, START_INDIANS_SKETCH_BYTES);
+        write_exactly(g_tribe_settlement_count, START_INDIANS_TRIBES);
+        write_exactly(g_queue_x, START_INDIANS_QUEUE_SQUARES);
+        write_exactly(g_queue_y, START_INDIANS_QUEUE_SQUARES);
+        write_i16(g_nearest_dist);
+        write_i16(g_cur_settlement);
+        write_i16(g_cur_settlement_rec - g_settlements);
+        write_i16(g_cur_tribe);
+        write_i16(g_cur_tribe_nation);
+        write_i16(g_cur_tribe_rec - g_tribes);
+        write_the_sites_plane_and_the_calls();
+        write_generator_state();
+    }
+    serve_named_texts(0);
+}
+
 /* build_check
  * As for show_ship, build_check called a number of times in a row, the clock moved on by a
  * step between them, the system answering with the clock; the player has sent the opening
@@ -26958,6 +27105,7 @@ const struct oracle_runner window_system_runners[] = {
     { "map_find_continents", run_map_find_continents_cases },
     { "elevate", run_elevate_cases },
     { "build_map", run_build_map_cases },
+    { "start_indians", run_start_indians_cases },
     { "Opening_DoPan", run_Opening_DoPan_cases },
     { "Opening_UnDoShip", run_Opening_UnDoShip_cases },
     { "Opening_DoCredits", run_Opening_DoCredits_cases },

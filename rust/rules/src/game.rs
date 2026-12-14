@@ -104,6 +104,7 @@ const TUTORIAL_FLAGS_OFFSET: usize = 0;
 const GAME_FLAGS_OFFSET: usize = 2;
 const COLONY_OPTIONS_OFFSET: usize = 4;
 const HINT_FLAGS_OFFSET: usize = 6;
+const AMERICA_MAP_OFFSET: usize = 8;
 const YEAR_OFFSET: usize = 10;
 const SEASON_OFFSET: usize = 12;
 const TURN_COUNTER_OFFSET: usize = 14;
@@ -199,6 +200,12 @@ impl GameHeader {
 
     pub fn set_year(&mut self, year: i16) {
         write_i16(&mut self.0, YEAR_OFFSET, year);
+    }
+
+    /// Whether the game is played on the map of America, where the settlements stand where
+    /// the game's texts place them, rather than on a new world.
+    pub fn is_america_map(&self) -> bool {
+        read_i16(&self.0, AMERICA_MAP_OFFSET) != 0
     }
 
     /// How many turns have been played.

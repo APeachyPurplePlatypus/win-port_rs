@@ -22,6 +22,15 @@ const GOODS_DRIFT_ENTRY_BYTES: usize = 2;
 const GOODS_DRIFT_COUNT: usize = 16;
 const ANGER_OFFSET: usize = 70;
 const ANGER_ENTRY_BYTES: usize = 2;
+const X_OFFSET: usize = 0;
+const Y_OFFSET: usize = 1;
+const FIRST_UNNAMED_OFFSET: usize = 4;
+const SECOND_UNNAMED_OFFSET: usize = 6;
+const CALM_OFFSET: usize = 54;
+const CALM_BYTES: usize = 4;
+const TREATIES_BYTES: usize = 12;
+/// Where a tribe stands before its capital is placed.
+const FIRST_PLACE: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tribe(pub [u8; TRIBE_RECORD_BYTES]);
@@ -100,6 +109,51 @@ impl Tribe {
         );
         let offset = GOODS_DRIFT_OFFSET + goods * GOODS_DRIFT_ENTRY_BYTES;
         self.0[offset..][..2].copy_from_slice(&drift.to_le_bytes());
+    }
+
+    pub fn set_silver_base(&mut self, silver: i16) {
+        self.set_i16_at(SILVER_BASE_OFFSET, silver);
+    }
+
+    pub fn x(&self) -> u8 {
+        self.0[X_OFFSET]
+    }
+
+    pub fn y(&self) -> u8 {
+        self.0[Y_OFFSET]
+    }
+
+    /// Where the tribe's capital stands.
+    pub fn set_place(&mut self, x: u8, y: u8) {
+        self.0[X_OFFSET] = x;
+        self.0[Y_OFFSET] = y;
+    }
+
+    /// Readies the tribe for a new game: its level from the game's table, its place at the
+    /// map's corner, and no land sold, arms, horses, silver, calm, treaties or drift in its
+    /// trade. Its flags, its moods and its anger are left as they are.
+    pub fn start_afresh(&mut self, level: u8) {
+        self.0[LEVEL_OFFSET] = level;
+        self.set_place(FIRST_PLACE, FIRST_PLACE);
+        for offset in [
+            FIRST_UNNAMED_OFFSET,
+            LAND_SALES_OFFSET,
+            SECOND_UNNAMED_OFFSET,
+            MUSKETS_OFFSET,
+            HORSE_HERDS_OFFSET,
+        ] {
+            self.0[offset] = 0;
+        }
+        self.set_horses(0);
+        self.set_silver_base(0);
+        self.0[CALM_OFFSET..][..CALM_BYTES].fill(0);
+        self.0[TREATIES_OFFSET..][..TREATIES_BYTES].fill(0);
+        let drift_bytes = GOODS_DRIFT_COUNT * GOODS_DRIFT_ENTRY_BYTES;
+        self.0[GOODS_DRIFT_OFFSET..][..drift_bytes].fill(0);
+    }
+
+    fn set_i16_at(&mut self, offset: usize, value: i16) {
+        self.0[offset..][..2].copy_from_slice(&value.to_le_bytes());
     }
 
     fn i16_at(&self, offset: usize) -> i16 {

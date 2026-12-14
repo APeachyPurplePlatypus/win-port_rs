@@ -28,6 +28,14 @@ impl Record for TribeWords {
 
 impl TribeWords {
     pub const BLANK: TribeWords = TribeWords([0; TRIBE_WORDS_RECORD_BYTES]);
+
+    /// The word for things of the tribe's, "Inca" and so on.
+    pub fn adjective(&self) -> i16 {
+        i16::from_le_bytes([
+            self.0[TRIBE_ADJECTIVE_OFFSET],
+            self.0[TRIBE_ADJECTIVE_OFFSET + 1],
+        ])
+    }
 }
 
 pub type TribeWordsTable = [TribeWords; TRIBE_COUNT];

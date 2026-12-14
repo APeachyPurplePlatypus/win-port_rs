@@ -210,6 +210,7 @@ pub mod nation;
 pub mod nation_census;
 pub mod nation_words;
 pub mod native_trade;
+pub mod native_world;
 pub mod nearest;
 pub mod neighbour_threats;
 pub mod numbered_units;
