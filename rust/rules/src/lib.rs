@@ -49,6 +49,7 @@ pub mod colony_people;
 pub mod colony_production;
 pub mod colony_raids;
 pub mod colony_refreshing;
+pub mod colony_removal;
 pub mod colony_rows;
 pub mod colony_screen_redraw;
 pub mod colony_sight;

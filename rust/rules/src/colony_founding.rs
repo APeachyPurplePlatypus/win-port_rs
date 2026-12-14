@@ -33,7 +33,7 @@ const NO_COLONY: i16 = -1;
 const MOST_COLONIES: i16 = 0x30;
 const TOO_MANY_COLONIES_TEXT: &[u8] = b"TOOMANYCOLONIES";
 /// The feature bit of a square that holds a colony or a native settlement.
-const SETTLEMENT_FEATURE: u8 = 2;
+pub(crate) const SETTLEMENT_FEATURE: u8 = 2;
 
 const AI_FLAGS_OFFSET: usize = 27;
 const AI_PLAN_FLAGS_OFFSET: usize = 29;
