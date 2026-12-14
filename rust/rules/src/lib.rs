@@ -171,6 +171,7 @@ pub mod map_marker;
 pub mod map_memory;
 pub mod map_pictures;
 pub mod map_planes;
+pub mod map_redraw;
 pub mod map_region;
 pub mod map_searches;
 pub mod map_square;

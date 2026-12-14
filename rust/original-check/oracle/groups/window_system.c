@@ -9483,14 +9483,13 @@ static struct {
 extern void DrawColonies(GRPort *port);
 extern void DrawColoniesRegion(int x0, int y0, int w, int h);
 
-static void set_up_drawn_colonies(void)
+static void put_given_colonies(unsigned char given[COLONY_SLOTS][COLONY_SLOT_BYTES])
 {
     int slot;
 
-    read_exactly(&colonies_given, sizeof colonies_given);
     for (slot = 0; slot < COLONY_SLOTS; slot++) {
         Colony *colony = &g_colonies[slot];
-        const unsigned char *given_slot = colonies_given.colonies[slot];
+        const unsigned char *given_slot = given[slot];
 
         __builtin_memset(colony, 0, sizeof *colony);
         __builtin_strcpy(colony->name, SLOT_NAMES[slot]);
@@ -9502,6 +9501,12 @@ static void set_up_drawn_colonies(void)
         colony->flags[0] = (signed char)given_slot[5];
         __builtin_memcpy(colony->hist_pop, given_slot + 6, 4);
     }
+}
+
+static void set_up_drawn_colonies(void)
+{
+    read_exactly(&colonies_given, sizeof colonies_given);
+    put_given_colonies(colonies_given.colonies);
     g_map_size.w = COLONY_MAP_COLUMNS;
     g_map_size.h = COLONY_MAP_ROWS;
     g_plane3 = colonies_given.sites;
@@ -9663,6 +9668,38 @@ static void draw_draw_colonies_view(void)
     drawn_result = weighted_populations_seen();
 }
 static void run_draw_colonies_view_cases(void) { run_drawn_cases(draw_draw_colonies_view); }
+
+/* DrawMap
+ * As for GenerateTerrainMap, with no settlements or units; then COLONY_SLOTS colonies as
+ * for DrawColonies and how many there are (16-bit). numbers[0] is whether the map is shown
+ * afterwards, numbers[1] whether the whole map is shown and numbers[4] the viewing nation.
+ * answer: as for GenerateTerrainMap, then the populations seen as for DrawColonies */
+extern void DrawMap(int flag);
+
+static void draw_DrawMap(void)
+{
+    struct {
+        unsigned char colonies[COLONY_SLOTS][COLONY_SLOT_BYTES];
+        i16 colony_count;
+    } __attribute__((packed)) map_colonies;
+
+    set_up_drawn_region();
+    if (!read_exactly(&map_colonies, sizeof map_colonies))
+        exit(1);
+    put_given_colonies(map_colonies.colonies);
+    g_game.colony_count = map_colonies.colony_count;
+    g_game.game_flags = 0;
+    g_game.player_nation = 0;
+    g_game.mother_country_idx = 0;
+    g_game.settlement_count = 0;
+    g_game.unit_count = 0;
+    g_game.reveal_all = drawn.numbers[1];
+    g_game.view_nation = drawn.numbers[4];
+    DrawMap(drawn.numbers[0]);
+    write_drawn_region();
+    write_i16(weighted_populations_seen());
+}
+static void run_DrawMap_cases(void) { run_drawn_cases(draw_DrawMap); }
 
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
@@ -24933,6 +24970,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrain", run_GenerateTerrain_cases },
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
+    { "DrawMap", run_DrawMap_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },

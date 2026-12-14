@@ -214,6 +214,7 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::{MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
+use colonization_rules::map_redraw::draw_map;
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -17024,6 +17025,99 @@ fn generate_terrain_map_matches_the_original() {
     });
 }
 
+/// A view of the map as `GenerateTerrainMap`'s cases give it, with colonies as
+/// `DrawColonies`' cases give them, and how many there are.
+struct DrawMapCase {
+    map: MapSquareCase,
+    colonies: [GivenColony; COLONY_SLOTS],
+    colony_count: i16,
+}
+
+impl DrawnCaseWithMore for DrawMapCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.map.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.map.more_input();
+        bytes.extend(self.colonies.iter().flat_map(|colony| colony.0));
+        bytes.extend(self.colony_count.to_le_bytes());
+        bytes
+    }
+}
+
+fn draw_map_case(
+    case: &DrawMapCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let [is_shown, reveal_all, _, _, viewer, _] = case.map.drawn.numbers;
+    set_up_drawn_map(&case.map, game);
+    set_up_map_window_of_the_region(&case.map.drawn, game);
+    put_given_colonies(&case.colonies, game);
+    let header = &mut game.header.0;
+    for (offset, value) in [
+        (HEADER_COLONY_COUNT_OFFSET, case.colony_count),
+        (HEADER_REVEAL_ALL_OFFSET, reveal_all),
+        (HEADER_VIEW_NATION_OFFSET, viewer),
+    ] {
+        header[offset..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    draw_map(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        is_shown != 0,
+        START_FONTS[0],
+    );
+    let mut answer = drawn_region_state(game);
+    answer.extend(weighted_populations_seen(game).to_le_bytes());
+    (NO_NUMBERS, answer)
+}
+
+/// The map window's whole view, as `GenerateTerrainMap`'s cases draw it, with colonies on
+/// squares in and out of the view, seen and not, shown afterwards and not, with the whole map
+/// shown and not, for each nation of the regions.
+///
+/// Left out: settlements and units, whose drawers are checked on their own; with none, those
+/// drawers make no calls.
+#[test]
+fn draw_map_matches_the_original() {
+    let mut dice = Dice(0xd4a9);
+    let cases: Vec<DrawMapCase> = map_view_cases(0x3aa)
+        .into_iter()
+        .map(|mut map| {
+            map.drawn.numbers[0] = dice.pick(&[0, 1, 2]);
+            map.drawn.numbers[1] = dice.pick(&[0, 0, 1]);
+            let colonies = [(); COLONY_SLOTS].map(|_| {
+                let seen = [(); 4].map(|_| dice.pick(&[0, 0, 2, 0xff]));
+                GivenColony([
+                    dice.roll(5) as u8,
+                    dice.roll(5) as u8,
+                    dice.roll(5) as u8,
+                    dice.pick(&[0, 4, 6]),
+                    dice.pick(&[1, 5, 0xff]),
+                    dice.pick(&[0, 1, 3, 7]),
+                    seen[0],
+                    seen[1],
+                    seen[2],
+                    seen[3],
+                ])
+            });
+            let colony_count = dice.roll(COLONY_SLOTS as u32 + 1) as i16;
+            DrawMapCase {
+                map,
+                colonies,
+                colony_count,
+            }
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, draw_map_case))
+        .collect();
+    eprintln!("DrawMap cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("DrawMap", &cases, draw_map_case);
+}
+
 #[test]
 fn piece_init_matches_the_original() {
     let thunk: Thunk = |system, objects, given| {
@@ -22382,21 +22476,7 @@ impl DrawnCaseWithMore for ColoniesCase {
 }
 
 fn set_up_drawn_colonies(case: &ColoniesCase, game: &mut Game) {
-    use colonization_rules::colony::*;
-
-    for (slot, given) in case.colonies.iter().enumerate() {
-        let [column, row, owner, status, population, fortifications, seen @ ..] = given.0;
-        let colony = &mut game.colonies[slot].0;
-        colony.fill(0);
-        colony[NAME_OFFSET..][..SLOT_NAMES[slot].len()].copy_from_slice(SLOT_NAMES[slot]);
-        colony[X_OFFSET] = column;
-        colony[Y_OFFSET] = row;
-        colony[NATION_OFFSET] = owner;
-        colony[STATUS_OFFSET] = status;
-        colony[POPULATION_OFFSET] = population;
-        colony[BUILDING_BITS_OFFSET] = fortifications;
-        colony[POPULATION_SEEN_OFFSET..][..4].copy_from_slice(&seen);
-    }
+    put_given_colonies(&case.colonies, game);
     game.map_size = MapSize {
         width: COLONY_MAP_COLUMNS,
         height: COLONY_MAP_ROWS,
@@ -22426,6 +22506,25 @@ fn set_up_drawn_colonies(case: &ColoniesCase, game: &mut Game) {
         window: MAP_PORT_SURFACE,
         ..Port::default()
     };
+}
+
+/// Matches the oracle's `put_given_colonies`.
+fn put_given_colonies(colonies: &[GivenColony; COLONY_SLOTS], game: &mut Game) {
+    use colonization_rules::colony::*;
+
+    for (slot, given) in colonies.iter().enumerate() {
+        let [column, row, owner, status, population, fortifications, seen @ ..] = given.0;
+        let colony = &mut game.colonies[slot].0;
+        colony.fill(0);
+        colony[NAME_OFFSET..][..SLOT_NAMES[slot].len()].copy_from_slice(SLOT_NAMES[slot]);
+        colony[X_OFFSET] = column;
+        colony[Y_OFFSET] = row;
+        colony[NATION_OFFSET] = owner;
+        colony[STATUS_OFFSET] = status;
+        colony[POPULATION_OFFSET] = population;
+        colony[BUILDING_BITS_OFFSET] = fortifications;
+        colony[POPULATION_SEEN_OFFSET..][..4].copy_from_slice(&seen);
+    }
 }
 
 fn weighted_populations_seen(game: &Game) -> i16 {
