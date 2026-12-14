@@ -12,8 +12,8 @@
 //! A routine that the shared stand-ins already define, for the routines that call it, is
 //! listed in `NAME.renamed_routines` as `routine new_name`, and built under the new name. A
 //! routine whose calls to such a routine must reach the original instead is listed in
-//! `NAME.redirected_routines` as `routine called new_name`, and built calling `new_name`,
-//! whichever compiler builds it.
+//! `NAME.redirected_routines` as `routine called new_name`, a line for each routine it calls
+//! so, and built calling `new_name`, whichever compiler builds it.
 //!
 //! The game's groups stand in for the drawing library's routines, so the drawing library's
 //! own groups are built into an oracle of their own.
@@ -106,22 +106,24 @@ fn build_oracle_program(
         println!("cargo:rerun-if-changed={}", original.display());
         sources.push(c_source_naming(
             &original,
-            (&routine, &new_name),
+            &[(&routine, &new_name)],
             &new_name,
             output_directory,
         ));
     }
     let redirected_routines = redirected_routines_listed_by(groups_directory, &group_names);
     let cxx_routines = cxx_routines_listed_by(groups_directory, &group_names);
-    for (routine, called, new_name) in &redirected_routines {
-        if cxx_routines.contains(routine) {
-            continue;
-        }
+    let redirected_c_routines: BTreeSet<&String> = redirected_routines
+        .iter()
+        .map(|(routine, _, _)| routine)
+        .filter(|routine| !cxx_routines.contains(*routine))
+        .collect();
+    for routine in redirected_c_routines {
         let original = find_original_routine(repository_root, routine);
         println!("cargo:rerun-if-changed={}", original.display());
         sources.push(c_source_naming(
             &original,
-            (called, new_name),
+            &redirections_of(&redirected_routines, routine),
             routine,
             output_directory,
         ));
@@ -129,15 +131,10 @@ fn build_oracle_program(
     for routine in &cxx_routines {
         let original = find_original_routine(repository_root, routine);
         println!("cargo:rerun-if-changed={}", original.display());
-        let redirections: Vec<(&str, &str)> = redirected_routines
-            .iter()
-            .filter(|(redirected, _, _)| redirected == routine)
-            .map(|(_, called, new_name)| (called.as_str(), new_name.as_str()))
-            .collect();
         sources.push(compile_cxx_routine(
             repository_root,
             &original,
-            &redirections,
+            &redirections_of(&redirected_routines, routine),
             output_directory,
         ));
     }
@@ -308,17 +305,34 @@ fn c_source_of(original: &Path, output_directory: &Path) -> PathBuf {
 
 /// A copy of an original routine, as `c_source_of` gives it, named `copy_name`, in which
 /// `name` stands for `stands_for`.
+/// The calls of `routine` that the redirected routines send elsewhere, each with the name
+/// it is sent to.
+fn redirections_of<'a>(
+    redirected_routines: &'a BTreeSet<(String, String, String)>,
+    routine: &str,
+) -> Vec<(&'a str, &'a str)> {
+    redirected_routines
+        .iter()
+        .filter(|(redirected, _, _)| redirected == routine)
+        .map(|(_, called, new_name)| (called.as_str(), new_name.as_str()))
+        .collect()
+}
+
 fn c_source_naming(
     original: &Path,
-    (name, stands_for): (&str, &str),
+    names: &[(&str, &str)],
     copy_name: &str,
     output_directory: &Path,
 ) -> PathBuf {
     let text = fs::read_to_string(original)
         .unwrap_or_else(|error| panic!("could not read {}: {error}", original.display()));
     let copy = output_directory.join(format!("{copy_name}.c"));
+    let definitions: String = names
+        .iter()
+        .map(|(name, stands_for)| format!("#define {name} {stands_for}\n"))
+        .collect();
     let renamed = format!(
-        "#define {name} {stands_for}\n#line 1 \"{}\"\n{}",
+        "{definitions}#line 1 \"{}\"\n{}",
         original.display(),
         text.replace(C_LINKAGE_MARK, "extern")
     );

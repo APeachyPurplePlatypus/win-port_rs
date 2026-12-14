@@ -48,6 +48,8 @@ pub const CONSTRUCTION_ITEM_OFFSET: usize = 148;
 const WANTED_GOODS_OFFSET: usize = 141;
 pub const WAREHOUSE_LEVEL_OFFSET: usize = 149;
 pub const CAPITOL_LEVEL_OFFSET: usize = 150;
+/// Hammers the colony got without building them.
+pub const BONUS_HAMMERS_OFFSET: usize = 152;
 /// One byte per European power, non-zero for a power that has seen the colony.
 /// One 16-bit amount per kind of goods.
 pub const STOCK_OFFSET: usize = 154;
@@ -167,6 +169,15 @@ impl Colony {
         write_i16(&mut self.0, HAMMERS_OFFSET, hammers);
     }
 
+    /// Hammers the colony got without building them.
+    pub fn bonus_hammers(&self) -> i16 {
+        read_i16(&self.0, BONUS_HAMMERS_OFFSET)
+    }
+
+    pub fn set_bonus_hammers(&mut self, hammers: i16) {
+        write_i16(&mut self.0, BONUS_HAMMERS_OFFSET, hammers);
+    }
+
     pub fn warehouse_level(&self) -> u8 {
         self.0[WAREHOUSE_LEVEL_OFFSET]
     }
@@ -222,6 +233,14 @@ impl Colony {
     /// How much of a kind of goods the colony holds.
     pub fn stock(&self, goods: usize) -> i16 {
         read_i16(&self.0, STOCK_OFFSET + goods * GOODS_AMOUNT_BYTES)
+    }
+
+    pub fn set_stock(&mut self, goods: usize, amount: i16) {
+        write_i16(
+            &mut self.0,
+            STOCK_OFFSET + goods * GOODS_AMOUNT_BYTES,
+            amount,
+        );
     }
 
     /// The liberty bells the colony has gathered.

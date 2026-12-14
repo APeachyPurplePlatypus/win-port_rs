@@ -91,6 +91,8 @@ impl Orders {
     pub const GO_TO: Orders = Orders(3);
     pub const FORTIFY: Orders = Orders(5);
     pub const FORTIFIED: Orders = Orders(6);
+    pub const PLOW: Orders = Orders(8);
+    pub const BUILD_ROAD: Orders = Orders(9);
     pub const MISSION: Orders = Orders(11);
 }
 

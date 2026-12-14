@@ -234,6 +234,7 @@ pub mod pickup;
 pub mod picture_highlight;
 pub mod picture_preloading;
 pub mod pioneer;
+pub mod pioneer_work;
 pub mod placeholders;
 pub mod placement_handlers;
 pub mod plane_buffer;
