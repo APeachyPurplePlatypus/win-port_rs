@@ -245,6 +245,7 @@ use colonization_rules::map_window::{
     recenter_map_on_cursor, show_map, show_map_region, update_terrain, MapWindowObject,
     MapWindowParts, MAP_WINDOW_OBJECT,
 };
+use colonization_rules::map_window_repaint::map_win_redraw_map;
 use colonization_rules::market::{
     DRIFT_OFFSET, FALL_OFFSET, LEAST_PRICE_OFFSET, MOST_PRICE_OFFSET, PRICE_EFFECT_SHIFT_OFFSET,
     RISE_OFFSET, STARTING_PRICE_HIGH_OFFSET, STARTING_PRICE_LOW_OFFSET,
@@ -17212,6 +17213,76 @@ fn draw_map_matches_the_original() {
         .collect();
     eprintln!("DrawMap cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("DrawMap", &cases, draw_map_case);
+}
+
+/// The map window painted afresh, as in its runner: the case of [`DrawMapCase`], whose
+/// first number is not used, then whether the small map's window has a routine to lay
+/// itself out.
+struct RedrawMapCase {
+    map: DrawMapCase,
+    has_relayout: i16,
+}
+
+impl DrawnCaseWithMore for RedrawMapCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.map.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.map.more_input();
+        bytes.extend(self.has_relayout.to_le_bytes());
+        bytes
+    }
+}
+
+/// Where the small map's window object is, as the runner's own mark for it.
+const SMALL_MAP_OBJECT: WindowRef = WindowRef(0x4d49_0026);
+
+fn redraw_map_case(
+    case: &RedrawMapCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_draw_map_case(&case.map, game);
+    game.event_window = MAP_WINDOW_OBJECT;
+    system.made_ports_get_rows = true;
+    let mut small_map = main_screen_window(MAIN_SMALL_MAP_WINDOW);
+    if case.has_relayout != 0 {
+        small_map.game.relayout = RELAYOUT_HANDLER;
+    }
+    map_win_redraw_map(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &MainScreenWindow {
+            object: SMALL_MAP_OBJECT,
+            parts: &small_map,
+        },
+        START_FONTS[0],
+    );
+    let mut answer = drawn_map_state(game);
+    answer.extend(i16::from(game.event_window == SMALL_MAP_OBJECT).to_le_bytes());
+    answer.extend(game.map_drawing.port.rows.0.to_le_bytes());
+    (NO_NUMBERS, answer)
+}
+
+/// The map window's whole view painted afresh, as `DrawMap`'s cases draw it, at every zoom
+/// and size of the window those cases give, the small map's window with a routine to lay
+/// itself out and without.
+#[test]
+fn map_win_redraw_map_matches_the_original() {
+    let mut dice = Dice(0x4ed4);
+    let cases: Vec<RedrawMapCase> = draw_map_cases(0x3b1, 0xd4b1)
+        .into_iter()
+        .map(|map| RedrawMapCase {
+            map,
+            has_relayout: dice.roll(2) as i16,
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, redraw_map_case))
+        .collect();
+    eprintln!("MapWin_RedrawMap cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("MapWin_RedrawMap", &cases, redraw_map_case);
 }
 
 /// The map centred by `set_center`, as in its runner: the case of [`DrawMapCase`], whose

@@ -188,6 +188,7 @@ pub mod map_unit_picture;
 pub mod map_view;
 pub mod map_villages;
 pub mod map_window;
+pub mod map_window_repaint;
 pub mod market;
 pub mod menu_items;
 pub mod message_arguments;

@@ -2247,6 +2247,12 @@ __attribute__((weak)) int resize_port_by_class(GRPort *port, RECT *area)
     return resize_port_alone(port, area);
 }
 
+/* The C entry to the drawing port's own ResizePort, which the C port keeps in its glue. */
+__attribute__((weak)) int GRPort_ResizePort(GRPort *port, RECT *area)
+{
+    return resize_port_alone(port, area);
+}
+
 /* The C entry to the game window's own ResizePort, which the C port keeps in its glue. */
 __attribute__((weak)) void GameWin_ResizePort(GameWin *game_window, void *area)
 {
@@ -15445,6 +15451,35 @@ static void run_MainWin_DefaultDesktop_cases(void)
     }
 }
 
+/* MapWin_RedrawMap
+ * As DrawMap, whose numbers[0] is not used, with the map window the window whose event is
+ * handled. The small map's window object is nought but its window, MAIN_SMALL_MAP_WINDOW,
+ * and its routine to lay itself out, which it has when the number given after the case is
+ * not nought (16-bit). The map's picture made anew gets rows.
+ * answer: as DrawMap's, then 1 where the small map's window is afterwards the one whose
+ *         event is handled, else 0 (16-bit); and the rows of the map's picture (32-bit). */
+extern void MapWin_RedrawMap(void);
+
+static void draw_MapWin_RedrawMap(void)
+{
+    i16 has_relayout;
+
+    set_up_drawn_map_with_colonies();
+    if (!read_exactly(&has_relayout, sizeof has_relayout))
+        exit(1);
+    __builtin_memset(&main_small_map_object, 0, sizeof main_small_map_object);
+    dialog_part_of(&main_small_map_object)->win = (void *)MAIN_SMALL_MAP_WINDOW;
+    ((GameWin *)&main_small_map_object)->relayout = has_relayout ? (void *)lay_out_again : 0;
+    g_current_window = dialog_part_of(&g_map_window);
+    made_ports_get_rows = 1;
+    MapWin_RedrawMap();
+    made_ports_get_rows = 0;
+    write_drawn_map_with_colonies();
+    write_i16(g_current_window == dialog_part_of(&main_small_map_object));
+    write_exactly(&g_map_port.rows, 4);
+}
+static void run_MapWin_RedrawMap_cases(void) { run_drawn_cases(draw_MapWin_RedrawMap); }
+
 /* Popup_exec
  * case:   as for Popup_draw, drawn once, then whether another popup is current, the report
  *         the report window shows, the popup's tribe (KEEP_THE_TRIBE for its layout's), flags added to the popup's, its answer
@@ -26126,6 +26161,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GenerateTerrainMapRegion", run_GenerateTerrainMapRegion_cases },
     { "GenerateTerrainMap", run_GenerateTerrainMap_cases },
     { "DrawMap", run_DrawMap_cases },
+    { "MapWin_RedrawMap", run_MapWin_RedrawMap_cases },
     { "set_center", run_set_center_cases },
     { "possibly_center", run_possibly_center_cases },
     { "force_map", run_force_map_cases },
