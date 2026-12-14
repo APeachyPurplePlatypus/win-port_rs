@@ -191,6 +191,7 @@ pub mod market;
 pub mod menu_items;
 pub mod message_arguments;
 pub mod message_buffer;
+pub mod mine_depletion;
 pub mod mini_map_highlight;
 pub mod mini_window;
 pub mod mission_burning;
