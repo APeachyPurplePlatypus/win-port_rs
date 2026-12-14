@@ -38,6 +38,7 @@ pub const WORKPLACE_COUNT: usize = 20;
 pub const BUILDING_BITS_OFFSET: usize = 132;
 /// Two bytes of bits, one bit for each kind of goods the custom house sells.
 pub const CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
+pub const AI_IDLE_TURNS_OFFSET: usize = 140;
 const DEFENDERS_WANTED_OFFSET: usize = 142;
 const TURNS_SINCE_SHIP_OFFSET: usize = 143;
 /// One bit for each kind of goods whose stock changed.
@@ -192,6 +193,11 @@ impl Colony {
 
     pub fn set_capitol_level(&mut self, level: u8) {
         self.0[CAPITOL_LEVEL_OFFSET] = level;
+    }
+
+    /// A count the computer's plan for the colony raises each turn, up to 0x7f.
+    pub fn ai_idle_turns(&self) -> i8 {
+        self.0[AI_IDLE_TURNS_OFFSET] as i8
     }
 
     /// The kind of goods the colony asks ships to bring, negative for none.

@@ -525,7 +525,7 @@ fn unit_record_mut(game: &mut Game, unit_index: i16) -> &mut Unit {
 }
 
 /// How many turns of work a kind of terrain takes.
-fn work_turns(game: &Game, terrain: i16, routine: &str) -> u8 {
+pub(crate) fn work_turns(game: &Game, terrain: i16, routine: &str) -> u8 {
     let position = field_position::<TerrainFacts>(terrain, WORK_TURNS_OFFSET);
     table_byte(&game.terrain_facts, position, routine)
 }
