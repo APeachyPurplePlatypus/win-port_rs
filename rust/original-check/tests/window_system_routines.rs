@@ -286,7 +286,7 @@ use colonization_rules::nation_census::{collect_stats, SiegeTally};
 use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
 use colonization_rules::native_world::start_indians;
 use colonization_rules::neighbour_threats::menaced;
-use colonization_rules::next_unit::{game_brains_end_unit_turn, TurnEndWindows};
+use colonization_rules::next_unit::{game_brains_end_unit_turn, orders_wait, TurnEndWindows};
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
@@ -477,6 +477,7 @@ use colonization_rules::unit_activation::unit_activate;
 use colonization_rules::unit_chain::{next_unit, top_unit};
 use colonization_rules::unit_creation::create_unit;
 use colonization_rules::unit_facts::JOB_UNIT_KIND_COUNT;
+use colonization_rules::unit_picking::orders_activate;
 use colonization_rules::unit_piece::{piece_draw, piece_draw_noport, piece_init};
 use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{
@@ -33963,6 +33964,7 @@ struct AskCase {
     city_finding: Option<CityFindingCase>,
     unit_activation: Option<UnitActivationCase>,
     unit_turn_end: Option<UnitTurnEndCase>,
+    unit_picking: Option<UnitPickingCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -44405,6 +44407,9 @@ impl AskCase {
         if let Some(ending) = &self.unit_turn_end {
             bytes.extend(ending.oracle_input());
         }
+        if let Some(picking) = &self.unit_picking {
+            bytes.extend(picking.oracle_input());
+        }
         bytes
     }
 
@@ -44717,6 +44722,9 @@ impl AskCase {
             activation.set_up(&mut game);
             if let Some(ending) = &self.unit_turn_end {
                 ending.set_up(&mut game, activation.unit);
+            }
+            if let Some(picking) = &self.unit_picking {
+                picking.set_up(&mut game);
             }
         }
         if self.is_production_written {
@@ -46496,6 +46504,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         city_finding: None,
         unit_activation: None,
         unit_turn_end: None,
+        unit_picking: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
@@ -49446,6 +49455,9 @@ struct UnitTurnEndCase {
     unit_kind_moves: i16,
 }
 
+/// The column of Europe for the first power; each power's is the next.
+const EUROPE_COLUMN_BASE: u8 = 236;
+
 /// Where the panel's window object is, as the test's own mark for it.
 const PANEL_OBJECT: WindowRef = WindowRef(0x5041_0026);
 /// Matches `oracle/groups/window_system.c`: the size of the panel's picture.
@@ -49454,7 +49466,8 @@ const PANEL_HEIGHT: i16 = 0x30;
 
 thread_local! {
     static IS_TURN_END_FORCED: Cell<bool> = const { Cell::new(false) };
-    static IS_UNIT_MOVED_ON_TO_BUSY: Cell<bool> = const { Cell::new(false) };
+    static UNIT_TURN_ANSWER: Cell<i16> = const { Cell::new(0) };
+    static UNIT_TURN_ENDER: Cell<Option<UnitTurnEnder>> = const { Cell::new(None) };
 }
 
 impl UnitTurnEndCase {
@@ -49498,14 +49511,13 @@ impl UnitTurnEndCase {
     }
 
     fn written(game: &Game) -> Vec<u8> {
-        let is_busy = IS_UNIT_MOVED_ON_TO_BUSY.with(Cell::get);
         let mut bytes = numbers_bytes(&[
             game.header.view_mode(),
             i16::from(game.header.is_end_of_turn_pending()),
             i16::from(game.header.is_human_turn_active()),
             i16::from(game.is_unit_blinking),
             i16::from(game.event_window == PANEL_OBJECT),
-            i16::from(game.header.selected_unit() >= 0 && is_busy),
+            UNIT_TURN_ANSWER.with(Cell::get),
             game.header.hint_flags(),
         ]);
         bytes.extend(game.order_flags);
@@ -49521,7 +49533,6 @@ fn random_unit_turn_end_case(dice: &mut Dice, region: MapRegionCase) -> AskCase 
     const ALL_HINTS_SHOWN: i16 = -1;
     const FIRST_HINT: i16 = 0x0010;
     const MOVES_USED_PLACE: usize = 5;
-    const EUROPE_COLUMN_BASE: u8 = 236;
     let mut case = random_unit_activation_case(dice, region);
     let activation = case.unit_activation.as_mut().expect("unit_activate's case");
     for unit in &mut activation.units {
@@ -49559,18 +49570,191 @@ fn random_unit_turn_end_case(dice: &mut Dice, region: MapRegionCase) -> AskCase 
 /// read from before the unit table (B130), where the oracle's memory is not the original's.
 #[test]
 fn game_brains_end_unit_turn_matches_the_original() {
-    let mut dice = Dice(0x5f3a);
-    let cases: Vec<AskCase> = [0x5f3b, 0x5f3c]
+    assert_unit_turns_ended_as_the_original(
+        "GameBrains_EndUnitTurn",
+        0x5f3a,
+        random_unit_turn_end_case,
+        |game, system, clock, controls, report, windows, fonts| {
+            let is_forced = IS_TURN_END_FORCED.with(Cell::get);
+            let is_busy = game_brains_end_unit_turn(
+                game, system, clock, controls, report, windows, is_forced, fonts,
+            );
+            i16::from(game.header.selected_unit() >= 0 && is_busy)
+        },
+    );
+}
+
+/// As `GameBrains_EndUnitTurn`'s cases, the move on forced in every one.
+#[test]
+fn orders_wait_matches_the_original() {
+    const NOTHING_GIVEN: i16 = 0;
+    assert_unit_turns_ended_as_the_original(
+        "orders_wait",
+        0x5f4a,
+        random_unit_turn_end_case,
+        |game, system, clock, controls, report, windows, fonts| {
+            orders_wait(game, system, clock, controls, report, windows, fonts);
+            NOTHING_GIVEN
+        },
+    );
+}
+
+/// As `GameBrains_EndUnitTurn`'s cases, the units the powers', clicked on their squares, on
+/// a square with none and off the map; each line of a list picked, a line past the list and
+/// none; units that are not colonists, and colonists working as their specialty, as another
+/// and as none.
+///
+/// Left out: as for `GameBrains_EndUnitTurn`; stacks of more than two units, so the list is
+/// never cut at ten; the ids of the lines, which the oracle's popup does not answer with.
+#[test]
+fn orders_activate_matches_the_original() {
+    assert_unit_turns_ended_as_the_original(
+        "orders_activate",
+        0x5f5a,
+        random_unit_picking_case,
+        |game, system, clock, controls, report, windows, fonts| {
+            let [column, row] = SQUARE_CLICKED.with(Cell::get);
+            let is_picked = orders_activate(
+                game, system, clock, controls, report, windows, column, row, fonts,
+            );
+            i16::from(!is_picked)
+        },
+    );
+}
+
+/// The rest of a case of `orders_activate`, after `GameBrains_EndUnitTurn`'s: the square
+/// clicked, each power's adjective, each specialty's name, the words for no specialty and
+/// for an expert, and each unit kind's job.
+#[derive(Clone, Copy)]
+struct UnitPickingCase {
+    square: [i16; 2],
+    adjectives: [i16; PICKING_POWERS],
+    specialty_names: [i16; PICKING_SPECIALTIES],
+    none_word: i16,
+    expert_word: i16,
+    kind_jobs: [i8; UNIT_TYPE_COUNT],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PICKING_POWERS: usize = 4;
+const PICKING_SPECIALTIES: usize = 28;
+const MISC_NONE: usize = 3;
+const MISC_EXPERT: usize = 4;
+
+thread_local! {
+    static SQUARE_CLICKED: Cell<[i16; 2]> = const { Cell::new([0, 0]) };
+}
+
+impl UnitPickingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.square);
+        bytes.extend(numbers_bytes(&self.adjectives));
+        bytes.extend(numbers_bytes(&self.specialty_names));
+        bytes.extend(numbers_bytes(&[self.none_word, self.expert_word]));
+        bytes.extend(self.kind_jobs.map(|job| job as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        use colonization_rules::colonist::NAME_OFFSET;
+
+        game.nation_adjectives = self.adjectives;
+        for (record, word) in game.specialties.iter_mut().zip(self.specialty_names) {
+            record.0[NAME_OFFSET..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+        game.misc_words[MISC_NONE] = self.none_word;
+        game.misc_words[MISC_EXPERT] = self.expert_word;
+        for (record, job) in game.unit_type_jobs.iter_mut().zip(self.kind_jobs) {
+            record.0[0] = job as u8;
+        }
+        SQUARE_CLICKED.with(|square| square.set(self.square));
+    }
+}
+
+/// `GameBrains_EndUnitTurn`'s case with every unit a power's, the power whose turn it is one
+/// of theirs or another, and a square clicked: a unit's, another on the map, or off it.
+fn random_unit_picking_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const SPECIALTY_PLACE: usize = 23;
+    const SPECIALTIES: [u8; 4] = [0, 3, 5, 28];
+    const JOBS: [i8; 5] = [-1, 0, 3, 5, 28];
+    const LINE_ANSWERS: [i16; 6] = [1, 1, 2, 3, 0, -1];
+    let mut case = random_unit_turn_end_case(dice, region);
+    let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+    let region = Rc::get_mut(case.drawn_map.as_mut().expect("a map")).expect("the case's own map");
+    for unit in &mut activation.units {
+        let owner = dice.roll(PICKING_POWERS as u32) as u8;
+        let europe_column_of = |owner: u8| EUROPE_COLUMN_BASE + owner;
+        if unit[0] == europe_column_of(unit[3] & 0x0f) {
+            unit[0] = europe_column_of(owner);
+        }
+        unit[3] = unit[3] & 0xf0 | owner;
+        unit[SPECIALTY_PLACE] = dice.pick(&SPECIALTIES);
+    }
+    for top_unit in &activation.units {
+        let [column, row] = [top_unit[0], top_unit[1]];
+        if i16::from(column) >= DRAWN_MAP_COLUMNS {
+            continue;
+        }
+        let square = usize::from(row) * DRAWN_MAP_COLUMNS as usize + usize::from(column);
+        let holder = &mut region.map.map.planes[2][square];
+        *holder = *holder & 0x0f | (top_unit[3] & 0x0f) << 4;
+    }
+    let owners = activation.units.map(|unit| i16::from(unit[3] & 0x0f));
+    let squares = activation
+        .units
+        .map(|unit| [i16::from(unit[0]), i16::from(unit[1])]);
+    let ending = case
+        .unit_turn_end
+        .as_mut()
+        .expect("GameBrains_EndUnitTurn's case");
+    ending.turn_nation = dice.pick(&[owners[0], owners[1], owners[1], 3]);
+    let word = |dice: &mut Dice| dice.roll(8) as i16;
+    let elsewhere = [dice.roll(7) as i16, dice.roll(7) as i16];
+    let off_the_map = [-1, 3];
+    case.unit_picking = Some(UnitPickingCase {
+        square: dice.pick(&[squares[0], squares[1], squares[1], elsewhere, off_the_map]),
+        adjectives: std::array::from_fn(|_| word(dice)),
+        specialty_names: std::array::from_fn(|_| word(dice)),
+        none_word: word(dice),
+        expert_word: word(dice),
+        kind_jobs: std::array::from_fn(|_| dice.pick(&JOBS)),
+    });
+    case.run.answer = dice.pick(&LINE_ANSWERS);
+    case
+}
+
+/// A routine that ends a unit's turn, giving what it gives as the oracle writes it.
+type UnitTurnEnder = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut ClockReporting,
+    &mut Controls,
+    &ReportWindowParts,
+    &TurnEndWindows,
+    PopupFonts,
+) -> i16;
+
+fn assert_unit_turns_ended_as_the_original(
+    routine: &str,
+    seed: u32,
+    random_case: fn(&mut Dice, MapRegionCase) -> AskCase,
+    end_turn: UnitTurnEnder,
+) {
+    let mut dice = Dice(seed);
+    let cases: Vec<AskCase> = [seed + 1, seed + 2]
         .into_iter()
         .flat_map(map_region_cases)
-        .map(|region| random_unit_turn_end_case(&mut dice, region))
+        .map(|region| random_case(&mut dice, region))
         .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
         .collect();
-    eprintln!("GameBrains_EndUnitTurn cases: {}", cases.len());
+    eprintln!("{routine} cases: {}", cases.len());
+    UNIT_TURN_ENDER.with(|ender| ender.set(Some(end_turn)));
     assert_asked_cases_as_the_original(
-        "GameBrains_EndUnitTurn",
+        routine,
         |game, system, controls, report, _, _, fonts| {
-            let is_forced = IS_TURN_END_FORCED.with(Cell::get);
+            let end_turn = UNIT_TURN_ENDER
+                .with(Cell::get)
+                .expect("a routine that ends a unit's turn");
             let mut clock = ClockReporting { ticks: 0 };
             let mut panel_parts = main_screen_window(MAIN_PANEL_WINDOW);
             panel_parts.port.width = PANEL_WIDTH;
@@ -49579,17 +49763,15 @@ fn game_brains_end_unit_turn_matches_the_original() {
                 object: PANEL_OBJECT,
                 parts: &panel_parts,
             };
-            let is_busy = with_the_map_asked_over(|mini_map, menu| {
+            let answer = with_the_map_asked_over(|mini_map, menu| {
                 let windows = TurnEndWindows {
                     mini_map,
                     menu,
                     panel: &panel,
                 };
-                game_brains_end_unit_turn(
-                    game, system, &mut clock, controls, report, &windows, is_forced, fonts,
-                )
+                end_turn(game, system, &mut clock, controls, report, &windows, fonts)
             });
-            IS_UNIT_MOVED_ON_TO_BUSY.with(|busy| busy.set(is_busy));
+            UNIT_TURN_ANSWER.with(|given| given.set(answer));
             0
         },
         cases,

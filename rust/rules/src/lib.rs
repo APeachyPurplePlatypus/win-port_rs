@@ -353,6 +353,7 @@ pub mod unit_activation;
 pub mod unit_chain;
 pub mod unit_creation;
 pub mod unit_facts;
+pub mod unit_picking;
 pub mod unit_piece;
 pub mod unit_removal;
 pub mod unit_table;

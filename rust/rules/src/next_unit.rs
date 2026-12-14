@@ -236,3 +236,35 @@ fn unit_record(game: &Game, unit: i16) -> &Unit {
         .and_then(|place| game.units.records.get(place))
         .unwrap_or_else(|| panic!("{ROUTINE} reads unit {unit}, outside the unit table"))
 }
+
+/// The original's `orders_wait`: the selected unit waits, and the next unit that wants
+/// orders is selected even if it could still be moved.
+#[allow(clippy::too_many_arguments)]
+pub fn orders_wait(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + Handlers
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    windows: &TurnEndWindows,
+    fonts: PopupFonts,
+) {
+    const MOVE_ON_FORCED: bool = true;
+    game_brains_end_unit_turn(
+        game,
+        host,
+        clock,
+        controls,
+        report,
+        windows,
+        MOVE_ON_FORCED,
+        fonts,
+    );
+}
