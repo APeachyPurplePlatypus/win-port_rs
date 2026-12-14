@@ -1,8 +1,9 @@
 //! Drawing the whole map window afresh: its terrain, settlements, colonies and units.
 
+use crate::arithmetic::{max_int_1038_e46c, min_int_1038_e446};
 use crate::control_chain::Controls;
 use crate::game::Game;
-use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
+use crate::host::{Drawing, Handlers, Resources, SystemControls, TickClock, WindowSystem};
 use crate::map::on_map;
 use crate::map_colonies::draw_colonies_view;
 use crate::map_cursor_update::game_brains_cursor_update;
@@ -10,12 +11,19 @@ use crate::map_region::generate_terrain_map;
 use crate::map_unit_picture::generate_units;
 use crate::map_view::set_cursor_pos;
 use crate::map_villages::draw_settlements_view;
-use crate::map_window::{show_map, update_terrain};
+use crate::map_window::{recenter_the_games_map_window, show_map, update_terrain};
 use crate::popup_text::PopupFonts;
 use crate::window_classes::ReportWindowParts;
 
 /// The nation whose view of the terrain shows every square, when the whole map is shown.
 const EVERY_SQUARE_SEEN: i16 = -1;
+
+/// How near, in squares, a rectangle may come to an edge of the view before the map is
+/// centred afresh.
+const SCROLL_MARGIN: i16 = 4;
+
+/// The first square of the view past the map's border, on either axis.
+const FIRST_INNER_SQUARE: i16 = 1;
 
 /// The view mode in which the player moves the cursor over the map.
 const VIEWING_THE_MAP: i16 = 1;
@@ -77,4 +85,47 @@ pub fn set_center(
     game.view.center_column = x;
     game.view.center_row = y;
     draw_map(game, host, controls, report, true, fonts);
+}
+
+/// The original's `possibly_center`: when the rectangle from (`x1`, `y1`) to (`x2`, `y2`)
+/// comes within four squares of an edge of the view that the map could still scroll past,
+/// centres the map on (`x1`, `y1`), as [`set_center`] does, and draws the map window afresh.
+/// Gives whether it did.
+#[allow(clippy::too_many_arguments)]
+pub fn possibly_center(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    (x1, y1): (i16, i16),
+    (x2, y2): (i16, i16),
+    is_cursor_moved: bool,
+    fonts: PopupFonts,
+) -> bool {
+    let first_column = min_int_1038_e446(x1, x2);
+    let last_column = max_int_1038_e46c(x1, x2);
+    let first_row = min_int_1038_e446(y1, y2);
+    let last_row = max_int_1038_e46c(y1, y2);
+    let is_near_an_edge = is_near_first_edge(game.view.first_column, first_column)
+        || is_near_first_edge(game.view.first_row, first_row)
+        || is_near_last_edge(game.view.last_column, last_column, game.map_size.width)
+        || is_near_last_edge(game.view.last_row, last_row, game.map_size.height);
+    if is_near_an_edge {
+        set_center(game, host, controls, report, x1, y1, is_cursor_moved, fonts);
+        recenter_the_games_map_window(game, host, x1, y1);
+    }
+    is_near_an_edge
+}
+
+/// Whether a rectangle starting at `first` comes within the margin of the view's first edge,
+/// which the map can still scroll past.
+fn is_near_first_edge(first_shown: i16, first: i16) -> bool {
+    first_shown.wrapping_add(SCROLL_MARGIN) > first && first_shown > FIRST_INNER_SQUARE
+}
+
+/// Whether a rectangle ending at `last` comes within the margin of the view's last edge,
+/// which the map can still scroll past.
+fn is_near_last_edge(last_shown: i16, last: i16, map_side: i16) -> bool {
+    last_shown.wrapping_sub(SCROLL_MARGIN) < last
+        && last_shown < map_side.wrapping_sub(SCROLL_MARGIN)
 }

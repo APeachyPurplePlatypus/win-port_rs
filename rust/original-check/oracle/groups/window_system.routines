@@ -725,3 +725,4 @@ MiniWin_HighlightActiveUnit_cell
 MiniWin_HighlightActiveUnit
 DrawMap
 set_center
+possibly_center
