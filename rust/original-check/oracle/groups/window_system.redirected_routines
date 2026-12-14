@@ -29,3 +29,5 @@ tribe_camp popm original_popm
 perform_orders_road use_tools use_tools_and_tell
 perform_orders_clear popm original_popm
 perform_orders_clear use_tools use_tools_and_tell
+orders_road popm original_popm
+orders_clear popm original_popm

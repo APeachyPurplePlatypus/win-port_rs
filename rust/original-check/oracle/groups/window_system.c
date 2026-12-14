@@ -17028,6 +17028,10 @@ extern Font *g_popup_font_small;
     "MADATSHIPS\0The %STRING0 are angry at ships\n\0" \
     "USEDUPTOOLS\0The tools are used up\n\0" \
     "CLEARCUT\0%NUMBER0 lumber for %STRING0\n\0" \
+    "NOROAD\0No road can be built here\n\0" \
+    "NOPLOW\0The land is plowed already\n\0" \
+    "INDIANROAD\0The %STRING0 claim this land\n@OPTIONS\nCancel the road\nPay %NUMBER1 gold\nBuild it anyway\n\0" \
+    "INDIANFOREST\0The %STRING0 claim this forest\n@OPTIONS\nCancel the clearing\nPay %NUMBER1 gold\nClear it anyway\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -24522,6 +24526,39 @@ static int clearing_worked(void *name, int chosen, void *typed, int kind)
 
 static void run_perform_orders_clear_cases(void) { run_popup_ask_cases(clearing_worked); }
 
+/* orders_road, orders_clear
+ * Run on the case of perform_orders_road above, the unit working selected, the answer the
+ * popup's. */
+extern void orders_road(void);
+extern void orders_clear(void);
+
+static int road_ordered(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_pioneer_work();
+    orders_road();
+    write_the_pioneer_work();
+    return 0;
+}
+
+static int clearing_ordered(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_pioneer_work();
+    orders_clear();
+    write_the_pioneer_work();
+    return 0;
+}
+
+static void run_orders_road_cases(void) { run_popup_ask_cases(road_ordered); }
+static void run_orders_clear_cases(void) { run_popup_ask_cases(clearing_ordered); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -27438,6 +27475,8 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawMapRegion", run_DrawMapRegion_cases },
     { "perform_orders_road", run_perform_orders_road_cases },
     { "perform_orders_clear", run_perform_orders_clear_cases },
+    { "orders_road", run_orders_road_cases },
+    { "orders_clear", run_orders_clear_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },

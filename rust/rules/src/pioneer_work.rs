@@ -1,5 +1,5 @@
-//! A pioneer's turn of work on the square it stands on: building a road, clearing a forest
-//! or plowing.
+//! Pioneers' work on the square they stand on: the orders to build a road and to clear a
+//! forest or plow, and each turn of that work.
 
 use std::ops::Range;
 
@@ -7,30 +7,41 @@ use crate::arithmetic::{max_int_1028_e350, min_int_1028_e376};
 use crate::colony;
 use crate::colony_facts::{get_warehouse, has_building};
 use crate::control_chain::Controls;
+use crate::diplomacy::get_treaty;
 use crate::game::Game;
 use crate::host::{
     Drawing, Handlers, MessageBoard, Resources, SystemControls, TickClock, WindowSystem,
 };
 use crate::map_planes::{
-    feature_get, feature_loc, is_colony, land_region_at, map_loc, terrain_at, ROAD_FEATURE,
-    SETTLEMENT_FEATURE,
+    feature_get, feature_loc, feature_set, is_colony, land_region_at, map_loc, terrain_at,
+    ROAD_FEATURE, SETTLEMENT_FEATURE,
 };
 use crate::map_redraw::{draw_map_region, possibly_center};
-use crate::message_arguments::{set_name_slot_1028_e412, set_text_arg_i_1028_e3ee};
+use crate::message_arguments::{
+    popup_say, set_name_slot_1028_e412, set_text_arg_i_1008_cda6, set_text_arg_i_1028_e3ee,
+};
 use crate::mini_map_highlight::MiniMapPicture;
 use crate::nation::{european_controls, is_played_by_human, EUROPEAN_NATION_COUNT};
+use crate::nation_words::get_adjective;
 use crate::nearest::{find_close_colony, find_close_village};
 use crate::pioneer::use_tools;
+use crate::popup::Popup;
+use crate::popup_closing::popup_dtor;
+use crate::popup_lists::popup_grey;
+use crate::popup_making::popup_ctor;
+use crate::popup_running::popup_run_thunk_1008_cd83;
 use crate::popup_text::PopupFonts;
 use crate::record::{field_position, table_byte};
 use crate::terrain::{TerrainFacts, WORK_TURNS_OFFSET, YIELDS_OFFSET};
 use crate::text::terminated_text;
-use crate::text_dialogs::popm;
+use crate::text_dialogs::{popi, popm, show_plain_dialog_1008_cd53};
+use crate::treasury::{check_gold, subtract_gold};
+use crate::tribe::LAND_SALES_OFFSET;
 use crate::tribe_alarm::piss_off;
 use crate::tribe_reach::tribe_radius;
 use crate::unit::{Orders, Specialty, Unit};
 use crate::unit_turn::end_unit_turn;
-use crate::village::buy_this;
+use crate::village::{buy_this, village_bribe};
 use crate::window_classes::ReportWindowParts;
 
 const ROAD_ROUTINE: &str = "perform_orders_road";
@@ -78,6 +89,235 @@ const COLONY_NAME_SLOT: i16 = 0;
 /// The alarm clearing a forest raises in a tribe whose land it stood on, before the
 /// difficulty.
 const CLEARING_ALARM: i16 = 5;
+
+const ROAD_ORDERS_ROUTINE: &str = "orders_road";
+const CLEARING_ORDERS_ROUTINE: &str = "orders_clear";
+const ORDERS_POPUP_BYTES: u16 = 0x800;
+const NO_ROAD_TEXT: &[u8] = b"NOROAD";
+const NO_PLOW_TEXT: &[u8] = b"NOPLOW";
+const REFUSAL_FIGURE: i16 = 3;
+const INDIAN_ROAD_TEXT: &[u8] = b"INDIANROAD";
+const INDIAN_FOREST_TEXT: &[u8] = b"INDIANFOREST";
+const INDIAN_BRIBE_TEXT: &[u8] = b"INDIANBRIBE";
+const PEACE_TREATY: i16 = 0x40;
+const TRIBE_NAME_SLOT: i16 = 0;
+const PRICE_NUMBER: i16 = 1;
+const PLAIN_DIALOG: i16 = 0;
+/// The item that pays the tribe, greyed when the treasury is short.
+const PAY_ITEM: i16 = 1;
+const GREYED: i16 = 1;
+/// The popup answers with the id of the item picked and one more: the first cancels the
+/// order, the second pays.
+const ORDER_CANCELLED: i16 = 1;
+const LAND_PAID_FOR: i16 = 2;
+
+/// The original's `orders_road`: gives the selected unit the order to build a road on its
+/// square and does its first turn of the work. A square with a road or a settlement is
+/// refused. On land a tribe at peace with the nation on turn claims, and nobody has paid for,
+/// the player is asked to pay the tribe first, and may cancel the order instead.
+pub fn orders_road(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    mini_map: &MiniMapPicture,
+    fonts: PopupFonts,
+) {
+    let mut popup = Popup::default();
+    popup_ctor(
+        host,
+        &mut popup,
+        ORDERS_POPUP_BYTES,
+        fonts.normal,
+        &game.control_look,
+    );
+    let unit_index = game.header.selected_unit();
+    let unit = unit_record(game, unit_index, ROAD_ORDERS_ROUTINE);
+    let (x, y) = (i16::from(unit.x()), i16::from(unit.y()));
+    let region = land_region_at(game, x, y);
+    if feature_get(game, x, y) & (SETTLEMENT_FEATURE | ROAD_FEATURE) != 0 {
+        popm(
+            game,
+            host,
+            controls,
+            report,
+            NO_ROAD_TEXT,
+            REFUSAL_FIGURE,
+            fonts,
+        );
+    } else {
+        let asking = PaymentAsked {
+            unit_index,
+            square: (x, y),
+            text: INDIAN_ROAD_TEXT,
+        };
+        let claim = settlement_claiming(game, (x, y), region);
+        let is_cancelled = claim.is_some_and(|settlement| {
+            !is_work_paid_for(
+                game, host, controls, report, &mut popup, &asking, settlement, fonts,
+            )
+        });
+        if !is_cancelled {
+            unit_record_mut(game, unit_index).set_orders(Orders::BUILD_ROAD);
+            perform_orders_road(game, host, controls, report, mini_map, unit_index, fonts);
+        }
+    }
+    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+}
+
+/// The original's `orders_clear`: gives the selected unit the order to clear the forest on
+/// its square, or plow it, and does its first turn of the work. A square plowed already is
+/// refused. A forest on land a tribe at peace with the nation on turn claims, and nobody has
+/// paid for, is cleared only once the player is asked to pay the tribe, and may cancel the
+/// order instead.
+pub fn orders_clear(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    mini_map: &MiniMapPicture,
+    fonts: PopupFonts,
+) {
+    let mut popup = Popup::default();
+    popup_ctor(
+        host,
+        &mut popup,
+        ORDERS_POPUP_BYTES,
+        fonts.normal,
+        &game.control_look,
+    );
+    let unit_index = game.header.selected_unit();
+    let unit = unit_record(game, unit_index, CLEARING_ORDERS_ROUTINE);
+    let (x, y) = (i16::from(unit.x()), i16::from(unit.y()));
+    let region = land_region_at(game, x, y);
+    let terrain = terrain_at(game, x, y);
+    if feature_get(game, x, y) & PLOWED_FEATURE != 0 {
+        popm(
+            game,
+            host,
+            controls,
+            report,
+            NO_PLOW_TEXT,
+            REFUSAL_FIGURE,
+            fonts,
+        );
+    } else {
+        let asking = PaymentAsked {
+            unit_index,
+            square: (x, y),
+            text: INDIAN_FOREST_TEXT,
+        };
+        let claim =
+            settlement_claiming(game, (x, y), region).filter(|_| FORESTS.contains(&terrain));
+        let is_cancelled = claim.is_some_and(|settlement| {
+            !is_work_paid_for(
+                game, host, controls, report, &mut popup, &asking, settlement, fonts,
+            )
+        });
+        if !is_cancelled {
+            unit_record_mut(game, unit_index).set_orders(Orders::PLOW);
+            perform_orders_clear(game, host, controls, report, mini_map, unit_index, fonts);
+        }
+    }
+    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+}
+
+/// The nearest settlement on the square's land, when it is not a colony's, its tribe's reach
+/// takes in the square, the tribe is at peace with the nation on turn, and nobody has paid
+/// for the square. The nearest settlement and its tribe are made current on the way.
+fn settlement_claiming(game: &mut Game, (x, y): (i16, i16), region: i16) -> Option<i16> {
+    if is_colony(game, x, y) >= 0 {
+        return None;
+    }
+    let settlement = find_close_village(game, x, y, ANY, region);
+    if settlement < 0 {
+        return None;
+    }
+    if game.nearest_distance > tribe_radius(&game.tribes, game.current.tribe_requested) {
+        return None;
+    }
+    let turn_nation = game.header.turn_nation();
+    let treaty = get_treaty(
+        &game.nations,
+        &game.tribes,
+        game.current.tribe_nation,
+        turn_nation,
+    );
+    let is_at_peace = treaty & PEACE_TREATY != 0;
+    let is_paid_for = feature_get(game, x, y) & CLAIM_SETTLED_FEATURE != 0;
+    (is_at_peace && !is_paid_for).then_some(settlement)
+}
+
+/// What the player is asked to pay for: the unit given the order, its square, and the
+/// message that asks.
+struct PaymentAsked {
+    unit_index: i16,
+    square: (i16, i16),
+    text: &'static [u8],
+}
+
+/// Asks the player whether to pay the settlement's tribe for the work on its land. Paying
+/// settles the claim; cancelling ends the unit's turn without orders and gives false. A
+/// tribe asking nothing is not asked about.
+#[allow(clippy::too_many_arguments)]
+fn is_work_paid_for(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    popup: &mut Popup,
+    asking: &PaymentAsked,
+    settlement: i16,
+    fonts: PopupFonts,
+) -> bool {
+    let turn_nation = game.header.turn_nation();
+    let (x, y) = asking.square;
+    let tribe_adjective = get_adjective(game, game.current.tribe_nation);
+    popup_say(game, TRIBE_NAME_SLOT, tribe_adjective);
+    let price = village_bribe(game, settlement, turn_nation, x, y);
+    if price <= 0 {
+        return true;
+    }
+    set_text_arg_i_1008_cda6(&mut game.message_arguments, PRICE_NUMBER, price);
+    show_plain_dialog_1008_cd53(
+        game,
+        host,
+        controls,
+        popup,
+        asking.text,
+        PLAIN_DIALOG,
+        fonts,
+    );
+    if check_gold(&game.nations, turn_nation) < i32::from(price) {
+        popup_grey(popup, PAY_ITEM, GREYED);
+    }
+    let tribe = game.current.tribe_requested;
+    game.popup_tribe = tribe;
+    match popup_run_thunk_1008_cd83(game, host, controls, popup, report) {
+        ORDER_CANCELLED => {
+            unit_record_mut(game, asking.unit_index).set_orders(Orders::NONE);
+            end_unit_turn(game, asking.unit_index);
+            false
+        }
+        LAND_PAID_FOR => {
+            let sales = &mut game.tribes[game.current.tribe_record].0[LAND_SALES_OFFSET];
+            *sales = sales.wrapping_add(1);
+            subtract_gold(&mut game.nations, turn_nation, i32::from(price));
+            feature_set(game, x, y, i16::from(CLAIM_SETTLED_FEATURE), true);
+            popi(
+                game,
+                host,
+                controls,
+                report,
+                INDIAN_BRIBE_TEXT,
+                tribe,
+                fonts,
+            );
+            true
+        }
+        _ => true,
+    }
+}
 
 /// The original's `perform_orders_road`: a turn of the unit's work on a road on its square.
 /// Once the terrain's work turns are done (half for a hardy pioneer), the road is built:

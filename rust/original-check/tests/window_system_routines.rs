@@ -309,7 +309,9 @@ use colonization_rules::picture_highlight::{
     draw_sprite_square, key_click, redraw_sprite_square, sprite_click,
 };
 use colonization_rules::picture_preloading::preload_pictures;
-use colonization_rules::pioneer_work::{perform_orders_clear, perform_orders_road};
+use colonization_rules::pioneer_work::{
+    orders_clear, orders_road, perform_orders_clear, perform_orders_road,
+};
 use colonization_rules::placement_handlers::{
     col_child_draw_all, col_child_min_button, col_child_on_move, col_child_on_size,
     main_win_on_move, main_win_on_size,
@@ -1083,7 +1085,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 278] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 282] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1496,6 +1498,10 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 278] = [
     (b"MADATSHIPS", b"The %STRING0 are angry at ships\n\0"),
     (b"USEDUPTOOLS", b"The tools are used up\n\0"),
     (b"CLEARCUT", b"%NUMBER0 lumber for %STRING0\n\0"),
+    (b"NOROAD", b"No road can be built here\n\0"),
+    (b"NOPLOW", b"The land is plowed already\n\0"),
+    (b"INDIANROAD", b"The %STRING0 claim this land\n@OPTIONS\nCancel the road\nPay %NUMBER1 gold\nBuild it anyway\n\0"),
+    (b"INDIANFOREST", b"The %STRING0 claim this forest\n@OPTIONS\nCancel the clearing\nPay %NUMBER1 gold\nClear it anyway\n\0"),
     (
         b"TRIBES",
         b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
@@ -40351,6 +40357,8 @@ const WORK_LUMBER: usize = 5;
 const WORK_LUMBER_YIELDS: u32 = 7;
 /// Lumber in store, from none to past the most an expanded warehouse holds.
 const WORK_LUMBER_STOCKS: u32 = 400;
+/// Squares a tribe has sold, few enough that the price of land stays inside sixteen bits.
+const WORK_LAND_SALES: u32 = 8;
 /// Names of colonies, each with its terminator: an empty one and a long one.
 const WORK_COLONY_NAMES: [&[u8]; 3] = [b"Jamestown\0", b"\0", b"Fort Saint Augustine\0"];
 /// Alarms of the tribes at the powers, from calm to past the highest.
@@ -40426,6 +40434,16 @@ impl PioneerWorkCase {
     }
 }
 
+/// A pioneer's case for its orders: the pioneer is the selected unit, and a power is on
+/// turn, as when a player gives orders.
+fn random_pioneer_orders_case(dice: &mut Dice, explored: &mut ExploreCase) -> PioneerWorkCase {
+    let mut case = random_pioneer_work_case(dice, explored);
+    case.selected_unit = case.unit;
+    case.turn_nation = dice.roll(4) as i16;
+    case.view_nation = (case.turn_nation + 1 + dice.roll(5) as i16) % 6;
+    case
+}
+
 /// A pioneer of a power at work on a square of any terrain, done or not, with settlements
 /// of every tribe around it on its land and elsewhere, and colonies of its power and others.
 fn random_pioneer_work_case(dice: &mut Dice, explored: &mut ExploreCase) -> PioneerWorkCase {
@@ -40483,6 +40501,7 @@ fn random_pioneer_work_case(dice: &mut Dice, explored: &mut ExploreCase) -> Pion
             let mut record: [u8; tribe::TRIBE_RECORD_BYTES] =
                 std::array::from_fn(|_| dice.roll(0x100) as u8);
             record[tribe::LEVEL_OFFSET] = dice.roll(5) as u8;
+            record[tribe::LAND_SALES_OFFSET] = dice.roll(WORK_LAND_SALES) as u8;
             for power in 0..4 {
                 let anger = anger_position(0, power) as usize;
                 let alarm = dice.roll(WORK_ALARMS) as i16;
@@ -45064,6 +45083,12 @@ enum Asking {
     BuildingRoad,
     /// A pioneer clears a forest or plows, as the exploration's case and the work's lay out.
     Clearing,
+    /// The selected pioneer is ordered to build a road, as the exploration's case and the
+    /// work's lay out.
+    OrderingRoad,
+    /// The selected pioneer is ordered to clear or plow, as the exploration's case and the
+    /// work's lay out.
+    OrderingClearing,
     /// Mines around a colony are worked out, as the exploration's case and the depletion's
     /// lay out.
     Depleting,
@@ -45303,6 +45328,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Depleting
         | Asking::BuildingRoad
         | Asking::Clearing
+        | Asking::OrderingRoad
+        | Asking::OrderingClearing
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
@@ -45419,6 +45446,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Depleting
                 | Asking::BuildingRoad
                 | Asking::Clearing
+                | Asking::OrderingRoad
+                | Asking::OrderingClearing
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -45799,6 +45828,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Depleting
         | Asking::BuildingRoad
         | Asking::Clearing
+        | Asking::OrderingRoad
+        | Asking::OrderingClearing
         | Asking::MakingByCheat => Some(random_explore_case(dice)),
         _ => None,
     };
@@ -45856,6 +45887,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     let pioneer_work = match (asking, &mut exploration) {
         (Asking::BuildingRoad | Asking::Clearing, Some(explored)) => {
             Some(random_pioneer_work_case(dice, explored))
+        }
+        (Asking::OrderingRoad | Asking::OrderingClearing, Some(explored)) => {
+            Some(random_pioneer_orders_case(dice, explored))
         }
         _ => None,
     };
@@ -46049,6 +46083,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Depleting
         | Asking::BuildingRoad
         | Asking::Clearing
+        | Asking::OrderingRoad
+        | Asking::OrderingClearing
         | Asking::Announcing => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
@@ -53347,6 +53383,60 @@ fn perform_orders_clear_matches_the_original() {
         Asking::Clearing,
         3000,
         0x40ae,
+    );
+}
+
+/// The selected pioneer ordered to build a road, on squares a road or a settlement already and not, on land
+/// claimed by settlements of tribes at peace and not, paid for and not, with the price
+/// asked paid, refused, cancelled and unaffordable.
+///
+/// Left out: the player watching the nation on turn, for whom the square is centred and
+/// redrawn on the map; the nation on turn a tribe, which gives no orders. Which item the
+/// popup greys is not recorded by the popup's case.
+#[test]
+fn orders_road_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "orders_road",
+        |game, system, controls, report, _, _, fonts| {
+            let mini_map = MiniMapPicture {
+                port: &Port::default(),
+                screen: &Screen::default(),
+                frame: &Rect::default(),
+                map_area: &Rect::default(),
+            };
+            orders_road(game, system, controls, report, &mini_map, fonts);
+            0
+        },
+        Asking::OrderingRoad,
+        3000,
+        0x40af,
+    );
+}
+
+/// The selected pioneer ordered to clear or plow, on squares plowed already and not, on land
+/// claimed by settlements of tribes at peace and not, paid for and not, with the price
+/// asked paid, refused, cancelled and unaffordable.
+///
+/// Left out: the player watching the nation on turn, for whom the square is centred and
+/// redrawn on the map; the nation on turn a tribe, which gives no orders. Which item the
+/// popup greys is not recorded by the popup's case.
+#[test]
+fn orders_clear_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "orders_clear",
+        |game, system, controls, report, _, _, fonts| {
+            let mini_map = MiniMapPicture {
+                port: &Port::default(),
+                screen: &Screen::default(),
+                frame: &Rect::default(),
+                map_area: &Rect::default(),
+            };
+            orders_clear(game, system, controls, report, &mini_map, fonts);
+            0
+        },
+        Asking::OrderingClearing,
+        3000,
+        0x40b0,
     );
 }
 
