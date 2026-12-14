@@ -17026,6 +17026,8 @@ extern Font *g_popup_font_small;
     "VILLAGEHAPPY\0The %STRING0 of the %STRING1 are happy\n\0" \
     "DONTKNOWSHIPS\0They do not know ships\n\0" \
     "MADATSHIPS\0The %STRING0 are angry at ships\n\0" \
+    "USEDUPTOOLS\0The tools are used up\n\0" \
+    "CLEARCUT\0%NUMBER0 lumber for %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -24398,6 +24400,110 @@ static int mines_depleted(void *name, int chosen, void *typed, int kind)
 
 static void run_colony_depletion_cases(void) { run_popup_ask_cases(mines_depleted); }
 
+/* perform_orders_road
+ * Run on an exploration's case, read first, as its runners read it, with the whole map
+ * shown to nobody, so that the work is never redrawn: the case of PIONEER_WORK_CASE below
+ * follows. Every tribe is named by the search pool's second text and its adjective the
+ * first; power p's name is the second text but for p % 2, its adjective p % 2.
+ * case:   the exploration's case; the unit working, the settlements counted (16-bit each);
+ *         every byte of WORK_SETTLEMENTS settlements, of the tribes, of the powers and of
+ *         the terrain's records; the nation on turn, the viewing nation, the level of
+ *         difficulty and the selected unit (16-bit each); the generator's state (32-bit).
+ * answer: the exploration's answer; the terrain and feature planes; every byte of the
+ *         settlements, the tribes and the powers; the generator's state (32-bit). */
+extern void perform_orders_road(int u);
+
+#define WORK_SETTLEMENTS 4
+#define WORK_TRIBES 8
+#define WORK_POWERS 4
+#define WORK_TERRAIN_RECORDS 29
+
+struct pioneer_work_case {
+    i16 unit;
+    i16 settlement_count;
+    unsigned char settlements[WORK_SETTLEMENTS][sizeof(Settlement)];
+    unsigned char tribes[WORK_TRIBES][sizeof(Tribe)];
+    unsigned char nations[WORK_POWERS][sizeof(Nation)];
+    unsigned char terrain_rows[WORK_TERRAIN_RECORDS][sizeof(TerrainRec)];
+    i16 turn_nation;
+    i16 view_nation;
+    i16 difficulty;
+    i16 selected_unit;
+    u32 generator_state;
+} __attribute__((packed));
+
+static struct pioneer_work_case pioneer_work;
+
+static void set_up_the_pioneer_work(void)
+{
+    struct explore_case explored;
+    int index;
+
+    set_up_the_exploration(&explored);
+    if (!read_exactly(&pioneer_work, sizeof pioneer_work))
+        exit(1);
+    g_game.settlement_count = pioneer_work.settlement_count;
+    __builtin_memcpy(g_settlements, pioneer_work.settlements, sizeof pioneer_work.settlements);
+    __builtin_memcpy(g_tribes, pioneer_work.tribes, sizeof pioneer_work.tribes);
+    __builtin_memcpy(g_nations, pioneer_work.nations, sizeof pioneer_work.nations);
+    __builtin_memcpy(g_terrain_rows, pioneer_work.terrain_rows, sizeof pioneer_work.terrain_rows);
+    for (index = 0; index < WORK_TRIBES; index++) {
+        g_tribe[index].name = NAME_WORD;
+        g_tribe[index].adjective = ADJECTIVE_WORD;
+    }
+    for (index = 0; index < WORK_POWERS; index++) {
+        g_nation_name_word[index] = POWER_NAME_WORD(index);
+        g_nation_adjective[index] = POWER_ADJECTIVE_WORD(index);
+    }
+    g_game.turn_nation = pioneer_work.turn_nation;
+    g_game.view_nation = pioneer_work.view_nation;
+    g_game.difficulty = pioneer_work.difficulty;
+    g_game.selected_unit = pioneer_work.selected_unit;
+    g_game.reveal_all = 0;
+    g_game.game_flags = 0;
+    generator_state = pioneer_work.generator_state;
+}
+
+static void write_the_pioneer_work(void)
+{
+    u32 state = (u32)generator_state;
+
+    write_the_exploration();
+    write_exactly(explore_planes[0], EXPLORE_MAP_BYTES);
+    write_exactly(explore_planes[1], EXPLORE_MAP_BYTES);
+    write_exactly(g_settlements, sizeof pioneer_work.settlements);
+    write_exactly(g_tribes, sizeof pioneer_work.tribes);
+    write_exactly(g_nations, sizeof pioneer_work.nations);
+    write_exactly(&state, 4);
+}
+
+/* use_tools shows its one message through the shared stand-in for popm, which only counts it.
+ * Telling the player is the last thing it does, so the pioneer's work is built calling this
+ * instead (window_system.redirected_routines), which shows the counted message with the
+ * original popm once use_tools returns. */
+void use_tools_and_tell(int unit)
+{
+    unsigned char shown_before = messages_shown;
+
+    use_tools(unit);
+    if (messages_shown != shown_before)
+        original_popm("USEDUPTOOLS", last_message_argument);
+}
+
+static int road_worked(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_pioneer_work();
+    perform_orders_road(pioneer_work.unit);
+    write_the_pioneer_work();
+    return 0;
+}
+
+static void run_perform_orders_road_cases(void) { run_popup_ask_cases(road_worked); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -27312,6 +27418,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MiniWin_UpdateTerrain", run_MiniWin_UpdateTerrain_cases },
     { "UpdateTerrainRegion", run_UpdateTerrainRegion_cases },
     { "DrawMapRegion", run_DrawMapRegion_cases },
+    { "perform_orders_road", run_perform_orders_road_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
