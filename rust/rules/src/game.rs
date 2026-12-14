@@ -246,6 +246,10 @@ impl GameHeader {
         read_i16(&self.0, VIEW_NATION_OFFSET)
     }
 
+    pub fn set_view_nation(&mut self, nation: i16) {
+        write_i16(&mut self.0, VIEW_NATION_OFFSET, nation);
+    }
+
     /// The nation the human player leads.
     pub fn player_nation(&self) -> i16 {
         read_i16(&self.0, PLAYER_NATION_OFFSET)
@@ -880,6 +884,8 @@ pub struct Game {
     /// Set once the cheat menu has handed every power to the computer, so that the game plays
     /// on by itself.
     pub is_autoplay: bool,
+    /// Set when the human player's turn is to start again from choosing a unit.
+    pub is_unit_reselected: bool,
     /// Sixteen numbered marks a list of choices keeps, one bit each.
     pub check_mask: i16,
     /// Which of its buttons besides its own the last text dialog run was closed with. Kept,
@@ -1165,6 +1171,7 @@ impl Game {
             music_change: 0,
             debug_mode: 0,
             is_autoplay: false,
+            is_unit_reselected: false,
             check_mask: 0,
             dialog_extra_button: 0,
             dialog_offered_help: 0,

@@ -24,6 +24,7 @@ pub mod cargo_dumping;
 pub mod carried_goods_row;
 pub mod cash_flow;
 pub mod cheat_menu;
+pub mod cheat_players;
 pub mod check_marks;
 pub mod child_window;
 pub mod child_window_making;
