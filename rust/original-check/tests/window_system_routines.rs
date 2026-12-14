@@ -250,6 +250,7 @@ use colonization_rules::market::{
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
+use colonization_rules::mine_depletion::colony_depletion;
 use colonization_rules::mini_map_highlight::{
     mini_win_highlight_active_unit, mini_win_highlight_active_unit_cell, MiniMapPicture,
 };
@@ -1062,7 +1063,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 243] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 244] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1421,6 +1422,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 243] = [
     (b"TORYUPRISING", b"Tories rise in %STRING0\n\0"),
     (b"BUILT", b"%STRING1 built in %STRING0\n\0"),
     (b"NOMOREWAREHOUSE", b"No more storage in %STRING0\n\0"),
+    (b"DEPLETION", b"The mine near %STRING0 is worked out\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -33166,6 +33168,7 @@ struct AskCase {
     war: Option<WarCase>,
     uprising: Option<UprisingCase>,
     completion: Option<CompletionCase>,
+    depletion: Option<DepletionCase>,
     sound: Option<SoundCase>,
     music: Option<MusicCase>,
     europe_start: Option<EuropeStartCase>,
@@ -39281,6 +39284,98 @@ fn random_completion_case(dice: &mut Dice, explored: &mut ExploreCase) -> Comple
     }
 }
 
+/// Mines worked out around a colony, on an exploration's case whose current colony the
+/// generator laid out: the colony, whether it is the player's and its screen open, whether
+/// the player zoomed to it before, the colony mode, and each kind of terrain's resource.
+#[derive(Clone)]
+struct DepletionCase {
+    colony: i16,
+    is_players: i8,
+    is_window_open: i16,
+    has_zoomed: u8,
+    colony_mode: u8,
+    resources: [i16; DEPLETION_TERRAIN_KINDS],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const DEPLETION_TERRAIN_KINDS: usize = 32;
+/// Resources of the terrain: none in the table, the two that a mine runs through, and two
+/// that it does not.
+const DEPLETION_RESOURCES: [i16; 6] = [0, 6, 6, 0x0c, 0x0c, 3];
+/// Jobs: the two miners, more often, and two others.
+const DEPLETION_JOBS: [u8; 6] = [6, 7, 6, 7, 0, 5];
+/// The colony's square: on the map, near its edges or inside it.
+const DEPLETION_PLACES: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+
+impl DepletionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.colony.to_le_bytes().to_vec();
+        bytes.push(self.is_players as u8);
+        bytes.extend(self.is_window_open.to_le_bytes());
+        bytes.push(self.has_zoomed);
+        bytes.push(self.colony_mode);
+        bytes.extend(numbers_bytes(&self.resources));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.misc_words[MISC_CONTINUE_TURN] = 1;
+        game.misc_words[MISC_ZOOM_TO_COLONY] = 0;
+        game.steps.field_column_steps = RING_COLUMN_STEPS;
+        game.steps.field_row_steps = RING_ROW_STEPS;
+        game.terrain_bonuses = self.resources;
+        game.current.colony_requested = self.colony;
+        game.current.colony_record = self.colony as usize;
+        game.current.is_colony_of_viewing_player = self.is_players != 0;
+        game.is_colony_window_open = self.is_window_open != 0;
+        game.has_zoomed_to_the_colony = self.has_zoomed != 0;
+        game.colony_mode = self.colony_mode;
+        let view = &mut game.view;
+        [
+            view.first_column,
+            view.first_row,
+            view.last_column,
+            view.last_row,
+        ] = [0, 0, EXPLORE_MAP_SIDE, EXPLORE_MAP_SIDE];
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.map.features.clone();
+        bytes.push(u8::from(game.has_zoomed_to_the_colony));
+        bytes.push(game.colony_mode);
+        bytes
+    }
+}
+
+/// A depletion's case, with the current colony moved onto the map and given people, most
+/// of them miners, working most of its fields.
+fn random_depletion_case(dice: &mut Dice, explored: &mut ExploreCase) -> DepletionCase {
+    let colony = dice.roll(EXPLORE_COLONIES as u32) as i16;
+    let record = &mut explored.colonies[colony as usize];
+    record[colony::X_OFFSET] = dice.pick(&DEPLETION_PLACES);
+    record[colony::Y_OFFSET] = dice.pick(&DEPLETION_PLACES);
+    record[colony::NAME_OFFSET..][..6].copy_from_slice(b"Mines\0");
+    let population = 1 + dice.roll(8) as u8;
+    record[colony::POPULATION_OFFSET] = population;
+    for entry in 0..usize::from(population) {
+        record[JOBS_OFFSET + entry] = dice.pick(&DEPLETION_JOBS);
+    }
+    for workplace in &mut record[colony::WORKPLACES_OFFSET..][..colony::WORKPLACE_COUNT] {
+        *workplace = match dice.roll(4) {
+            0 => 0xff,
+            _ => dice.roll(u32::from(population)) as u8,
+        };
+    }
+    DepletionCase {
+        colony,
+        is_players: dice.pick(&[0, 1, 1, -1]),
+        is_window_open: dice.pick(&[0, 0, 1, 2]),
+        has_zoomed: dice.roll(2) as u8,
+        colony_mode: dice.pick(&[0, 1, 5]),
+        resources: std::array::from_fn(|_| dice.pick(&DEPLETION_RESOURCES)),
+    }
+}
+
 /// The ticks the generator is restarted from: in half the cases ticks whose first roll
 /// lets the crown go to war, where the case brings it that far.
 fn war_ticks(dice: &mut Dice, war: &WarCase) -> i32 {
@@ -42577,6 +42672,9 @@ impl AskCase {
         if let Some(completion) = &self.completion {
             bytes.extend(completion.oracle_input());
         }
+        if let Some(depletion) = &self.depletion {
+            bytes.extend(depletion.oracle_input());
+        }
         if let Some(sound) = &self.sound {
             bytes.extend(sound.oracle_input());
         }
@@ -42855,6 +42953,9 @@ impl AskCase {
         if let Some(completion) = &self.completion {
             completion.set_up(&mut game);
         }
+        if let Some(depletion) = &self.depletion {
+            depletion.set_up(&mut game);
+        }
         if let Some(sound) = &self.sound {
             sound.set_up(&mut game);
         }
@@ -43119,6 +43220,9 @@ impl AskCase {
         }
         if self.completion.is_some() {
             bytes.extend(CompletionCase::written(&game, &system, tracks_played));
+        }
+        if self.depletion.is_some() {
+            bytes.extend(DepletionCase::written(&game));
         }
         if self.sound.is_some() {
             bytes.extend(SoundCase::written(&game, &system));
@@ -43463,6 +43567,9 @@ enum Asking {
     /// A colony finishes its construction item, as the created unit's case and the
     /// construction's lay out.
     Constructing,
+    /// Mines around a colony are worked out, as the exploration's case and the depletion's
+    /// lay out.
+    Depleting,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
     /// lay out.
     Purchasing,
@@ -43693,6 +43800,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::DeclaringWar
         | Asking::RisingTories
         | Asking::Constructing
+        | Asking::Depleting
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
@@ -43797,6 +43905,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::DeclaringWar
                 | Asking::RisingTories
                 | Asking::Constructing
+                | Asking::Depleting
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -44156,7 +44265,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Purchasing
         | Asking::DeclaringWar
         | Asking::RisingTories
-        | Asking::Constructing => Some(random_explore_case(dice)),
+        | Asking::Constructing
+        | Asking::Depleting => Some(random_explore_case(dice)),
         _ => None,
     };
     let mut creation = match asking {
@@ -44199,6 +44309,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let completion = match (asking, &mut exploration) {
         (Asking::Constructing, Some(explored)) => Some(random_completion_case(dice, explored)),
+        _ => None,
+    };
+    let depletion = match (asking, &mut exploration) {
+        (Asking::Depleting, Some(explored)) => Some(random_depletion_case(dice, explored)),
         _ => None,
     };
     let colony_founding = match (asking, &mut exploration, &creation, &job) {
@@ -44383,6 +44497,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::AddingToColony
         | Asking::FoundingColony
         | Asking::Constructing
+        | Asking::Depleting
         | Asking::Announcing => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
@@ -44483,6 +44598,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         war,
         uprising,
         completion,
+        depletion,
         sound,
         music,
         europe_start,
@@ -50496,6 +50612,24 @@ fn produce_something_matches_the_original() {
         Asking::Constructing,
         3000,
         0xb11d,
+    );
+}
+
+/// Mines worked out around colonies on the map's edges and inside it: fields worked by
+/// miners and others or by nobody, on squares of every resource, worked out before or not,
+/// with villages and without; for the player's colony or another's, on the colony screen or
+/// off it, zoomed to before or not.
+#[test]
+fn colony_depletion_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "colony_depletion",
+        |game, system, controls, report, _, _, fonts| {
+            colony_depletion(game, system, controls, report, fonts);
+            0
+        },
+        Asking::Depleting,
+        3000,
+        0xde91,
     );
 }
 

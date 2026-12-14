@@ -16654,6 +16654,7 @@ extern Font *g_popup_font_small;
     "TORYUPRISING\0Tories rise in %STRING0\n\0" \
     "BUILT\0%STRING1 built in %STRING0\n\0" \
     "NOMOREWAREHOUSE\0No more storage in %STRING0\n\0" \
+    "DEPLETION\0The mine near %STRING0 is worked out\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -23420,6 +23421,69 @@ static int construction_completed(void *name, int chosen, void *typed, int kind)
 
 static void run_produce_something_cases(void) { run_popup_ask_cases(construction_completed); }
 
+/* colony_depletion
+ * Run on an exploration's case, read first, as its runners read it. The current colony is
+ * one of the exploration's, as the generator laid it out; the fields of its map are the
+ * game's ring. The map's view shows the whole map, so that the news never moves it. The
+ * text DEPLETION is among the texts served.
+ * case:   the exploration's case; the colony (16-bit); whether it is the player's (a byte);
+ *         whether its screen is open (16-bit); whether the player zoomed to it before, the
+ *         colony mode (a byte each); each kind of terrain's resource (16-bit each).
+ * answer: the exploration's answer; the feature plane; whether the player zoomed to the
+ *         colony and the colony mode (a byte each).
+ */
+extern void colony_depletion(void);
+
+#define DEPLETION_TERRAIN_KINDS 32
+
+struct depletion_case {
+    i16 colony;
+    signed char is_players;
+    i16 is_window_open;
+    unsigned char has_zoomed;
+    unsigned char colony_mode;
+    i16 resources[DEPLETION_TERRAIN_KINDS];
+} __attribute__((packed));
+
+static int mines_depleted(void *name, int chosen, void *typed, int kind)
+{
+    struct explore_case explored;
+    struct depletion_case depletion;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_exploration(&explored);
+    if (!read_exactly(&depletion, sizeof depletion))
+        exit(1);
+    g_misc_words[MISC_CONTINUE_TURN] = 1;
+    g_misc_words[MISC_ZOOM_TO_COLONY] = 0;
+    __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+    __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+    for (index = 0; index < DEPLETION_TERRAIN_KINDS; index++)
+        g_terrain_bonus[index] = depletion.resources[index];
+    g_cur_colony_idx = depletion.colony;
+    g_cur_colony_rec = &g_colonies[depletion.colony];
+    g_cur_colony_is_players = depletion.is_players;
+    g_colony_window_open = depletion.is_window_open;
+    g_msg_seen = (char)depletion.has_zoomed;
+    g_colony_mode = depletion.colony_mode;
+    g_view_x0 = 0;
+    g_view_y0 = 0;
+    g_view_x1 = EXPLORE_MAP_SIDE;
+    g_view_y1 = EXPLORE_MAP_SIDE;
+    colony_depletion();
+    write_the_exploration();
+    write_exactly(explore_planes[1], EXPLORE_MAP_BYTES);
+    write_exactly(&g_msg_seen, 1);
+    write_exactly(&g_colony_mode, 1);
+    return 0;
+}
+
+static void run_colony_depletion_cases(void) { run_popup_ask_cases(mines_depleted); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -25774,6 +25838,7 @@ const struct oracle_runner window_system_runners[] = {
     { "revolution_mobilize", run_revolution_mobilize_cases },
     { "tory_unrest", run_tory_unrest_cases },
     { "produce_something", run_produce_something_cases },
+    { "colony_depletion", run_colony_depletion_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
     { "route_delete", run_route_delete_cases },
