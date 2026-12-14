@@ -17173,6 +17173,74 @@ static void draw_draw_settlements_view(void)
 }
 static void run_draw_settlements_view_cases(void) { run_drawn_cases(draw_draw_settlements_view); }
 
+/* MiniWin_HighlightActiveUnit_cell
+ * The drawn window is the mini window, its rectangle the case's inside. The village's case
+ * comes first, then: the map's sites; whether the whole map is shown, the nation whose turn
+ * it is, the active unit and whether the turn is to end (16-bit each); the owner byte of
+ * each of the village's units, the tribes' colours and the powers' (one byte each); the
+ * edges of the area the small map is drawn in; the first column and row swept, how many
+ * columns and rows, the viewer, whether the squares are drawn white and whether the unit
+ * blinks (16-bit each).
+ * answer: before the drawn case's answer, where the small map starts across and down and
+ *         the width and height of its squares (16-bit each) */
+struct mini_cell_case {
+    unsigned char sites[VILLAGE_MAP_BYTES];
+    i16 reveal_all;
+    i16 turn_nation;
+    i16 active_unit;
+    i16 end_of_turn_pending;
+    unsigned char unit_owners[VILLAGE_UNITS];
+    unsigned char tribe_colours[TRIBE_RECORDS];
+    unsigned char nation_colours[4];
+    i16 map_area[4];
+    i16 sweep[4];
+    i16 viewer;
+    i16 white;
+    i16 blink;
+} __attribute__((packed));
+
+_Static_assert(sizeof(MiniWin) <= sizeof drawn_window, "the mini window fits the drawn window");
+
+extern void MiniWin_HighlightActiveUnit_cell(MiniWin *w, int x, int y, int cols, int rows,
+                                             int viewer, int white, char blink);
+
+static void draw_MiniWin_HighlightActiveUnit_cell(void)
+{
+    MiniWin *mini = (MiniWin *)drawn_window;
+    struct mini_cell_case cell;
+    int index;
+
+    set_up_the_village();
+    if (!read_exactly(&cell, sizeof cell))
+        exit(1);
+    __builtin_memcpy(village_planes[3], cell.sites, VILLAGE_MAP_BYTES);
+    g_game.reveal_all = cell.reveal_all;
+    g_game.turn_nation = cell.turn_nation;
+    g_game.selected_unit = cell.active_unit;
+    g_game.end_of_turn_pending = cell.end_of_turn_pending;
+    for (index = 0; index < VILLAGE_UNITS; index++)
+        g_units[index].flags = cell.unit_owners[index];
+    for (index = 0; index < TRIBE_RECORDS; index++)
+        g_tribe_colour[index] = cell.tribe_colours[index];
+    for (index = 0; index < 4; index++)
+        g_nation_colour[index] = cell.nation_colours[index];
+    mini->clip.left = cell.map_area[0];
+    mini->clip.top = cell.map_area[1];
+    mini->clip.right = cell.map_area[2];
+    mini->clip.bottom = cell.map_area[3];
+    g_view_org_x = g_view_org_y = g_view_tile_w = g_view_tile_h = 0;
+    MiniWin_HighlightActiveUnit_cell(mini, cell.sweep[0], cell.sweep[1], cell.sweep[2],
+                                     cell.sweep[3], cell.viewer, cell.white, (char)cell.blink);
+    write_i16(g_view_org_x);
+    write_i16(g_view_org_y);
+    write_i16(g_view_tile_w);
+    write_i16(g_view_tile_h);
+}
+static void run_MiniWin_HighlightActiveUnit_cell_cases(void)
+{
+    run_drawn_cases(draw_MiniWin_HighlightActiveUnit_cell);
+}
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -24904,6 +24972,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawVillages", run_DrawVillages_cases },
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },
+    { "MiniWin_HighlightActiveUnit_cell", run_MiniWin_HighlightActiveUnit_cell_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },

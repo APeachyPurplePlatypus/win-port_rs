@@ -240,6 +240,7 @@ use colonization_rules::market::{
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
+use colonization_rules::mini_map_highlight::{mini_win_highlight_active_unit_cell, MiniMapPicture};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
@@ -43655,6 +43656,223 @@ fn draw_settlements_view_matches_the_original() {
             );
             ([0, 0], settlements_angers(game))
         },
+    );
+}
+
+/// Matches `struct mini_cell_case` in `oracle/groups/window_system.c`: the small map's part
+/// swept for the active unit, over a village's map.
+struct MiniCellCase {
+    drawn: DrawnCase,
+    village: VillageCase,
+    sites: [u8; VILLAGE_MAP_BYTES],
+    reveal_all: i16,
+    turn_nation: i16,
+    active_unit: i16,
+    end_of_turn_pending: i16,
+    unit_owners: [u8; VILLAGE_UNITS],
+    tribe_colours: [u8; TRIBE_COUNT],
+    nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
+    map_area: [i16; 4],
+    sweep: [i16; 4],
+    viewer: i16,
+    white: i16,
+    blink: i16,
+}
+
+impl DrawnCaseWithMore for MiniCellCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        bytes.extend(self.sites);
+        bytes.extend(numbers_bytes(&[
+            self.reveal_all,
+            self.turn_nation,
+            self.active_unit,
+            self.end_of_turn_pending,
+        ]));
+        bytes.extend(self.unit_owners);
+        bytes.extend(self.tribe_colours);
+        bytes.extend(self.nation_colours);
+        bytes.extend(numbers_bytes(&self.map_area));
+        bytes.extend(numbers_bytes(&self.sweep));
+        bytes.extend(numbers_bytes(&[self.viewer, self.white, self.blink]));
+        bytes
+    }
+}
+
+/// Matches `end_of_turn_pending` in `GameState` of `include/gen/records.h`.
+const HEADER_END_OF_TURN_PENDING_OFFSET: usize = 70;
+/// The holders past the tribes, in the high four bits of a continent byte.
+const FIRST_HOLDER_PAST_THE_TRIBES: u8 = 0xc0;
+/// A tribe's holder, put in place of one past the tribes.
+const TRIBE_HOLDER: u8 = 0x50;
+const HOLDER_BITS: u8 = 0xf0;
+const SETTLEMENT_FEATURE_GIVEN: u8 = 0x02;
+/// Site bits for a square every power has seen.
+const SEEN_BY_EVERY_POWER: u8 = 0xf0;
+
+/// A sweep that starts at `first_column` and `first_row` and reads no further than the
+/// planes hold.
+fn mini_cell_sweep(dice: &mut Dice, map_size: MapSize) -> [i16; 4] {
+    let first_column = dice.pick(&[0, 0, 0, 1, 2]);
+    let first_row = dice.pick(&[0, 0, 0, 1, 2]);
+    let columns = dice.roll(map_size.width as u32 + 2) as i16;
+    let mut rows = dice.roll(map_size.height as u32 + 2) as i16;
+    let last_place =
+        |rows: i16| (first_row + rows - 1) * map_size.width + first_column + columns - 1;
+    while rows > 0 && columns > 0 && last_place(rows) >= VILLAGE_MAP_BYTES as i16 {
+        rows -= 1;
+    }
+    [first_column, first_row, columns, rows]
+}
+
+fn random_mini_cell_case(dice: &mut Dice, window: &DrawnCase) -> MiniCellCase {
+    let mut village = village_without_missing_units(dice);
+    for continent in &mut village.planes[2] {
+        if *continent >= FIRST_HOLDER_PAST_THE_TRIBES {
+            *continent = *continent & !HOLDER_BITS | TRIBE_HOLDER;
+        }
+    }
+    let mut sites = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    let sweep = mini_cell_sweep(dice, village.map_size);
+    let blink = dice.pick(&[0, 0, 1, 0xff]);
+    let is_holder_named_first = blink == 0;
+    let (viewer, white) = if is_holder_named_first {
+        (dice.pick(&[-1, 0, 1, 2, 3]), 0)
+    } else {
+        (
+            dice.pick(&[-1, 0, 1, 2, 3, 4, 11]),
+            dice.pick(&[0, 0, 0, 1]),
+        )
+    };
+    let [first_column, first_row, ..] = sweep;
+    let first_place = (first_row * village.map_size.width + first_column) as usize;
+    if is_holder_named_first {
+        village.planes[1][first_place] |= SETTLEMENT_FEATURE_GIVEN;
+        sites[first_place] |= SEEN_BY_EVERY_POWER;
+    }
+    let mut drawn = *window;
+    if dice.roll(3) == 0 {
+        let [left, top] = [dice.roll(40) as i16 - 8, dice.roll(40) as i16 - 8];
+        let [width, height] = [dice.roll(40) as i16 - 4, dice.roll(40) as i16 - 4];
+        drawn.inside = [left, top, left + width, top + height];
+    }
+    MiniCellCase {
+        drawn,
+        village,
+        sites,
+        reveal_all: dice.pick(&[0, 0, 1]),
+        turn_nation: dice.pick(&[0, 1, 2, 3]),
+        active_unit: dice.roll(VILLAGE_UNITS as u32) as i16,
+        end_of_turn_pending: dice.pick(&[0, 0, 0, 0, 1]),
+        unit_owners: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        tribe_colours: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        nation_colours: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        map_area: [
+            dice.roll(20) as i16 - 4,
+            dice.roll(20) as i16 - 4,
+            dice.roll(200) as i16,
+            dice.roll(200) as i16,
+        ],
+        sweep,
+        viewer,
+        white,
+        blink,
+    }
+}
+
+fn draw_mini_cell_case(
+    case: &MiniCellCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    case.village.set_up(game);
+    game.map.sites = case.sites.to_vec();
+    game.header.set_turn_nation(case.turn_nation);
+    game.header.set_selected_unit(case.active_unit);
+    let header = &mut game.header.0;
+    for (offset, value) in [
+        (HEADER_REVEAL_ALL_OFFSET, case.reveal_all),
+        (HEADER_END_OF_TURN_PENDING_OFFSET, case.end_of_turn_pending),
+    ] {
+        header[offset..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    for (record, owner) in game.units.records.iter_mut().zip(case.unit_owners) {
+        record.0[OWNER_AND_FLAGS_OFFSET] = owner;
+    }
+    game.data_tables.tribe_colours = case.tribe_colours;
+    game.nation_colours = case.nation_colours;
+    game.mini_map = MiniMapLayout::default();
+    let [left, top, right, bottom] = case.map_area;
+    let map_area = Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let drawn = &case.drawn;
+    let picture = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    let [first_column, first_row, columns, rows] = case.sweep;
+    mini_win_highlight_active_unit_cell(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &picture,
+        first_column,
+        first_row,
+        columns,
+        rows,
+        case.viewer,
+        case.white != 0,
+        case.blink as i8 != 0,
+        START_FONTS[0],
+    );
+    let layout = game.mini_map;
+    let answer = numbers_bytes(&[
+        layout.origin_x,
+        layout.origin_y,
+        layout.square_width,
+        layout.square_height,
+    ]);
+    (NO_NUMBERS, answer)
+}
+
+/// Sweeps of a village's map from its corner and from squares past it, of no squares up to
+/// more than the map holds in a row, in windows of the drawn sizes and in ones smaller than
+/// the map, with no width and turned inside out, by the four powers, by tribes and by no one, drawn
+/// white and not, blinking and not, while the turn is to end and not.
+///
+/// Left out: with the blink off, any case whose holder may not be named before the active
+/// unit's square (B124), so the first square swept is a settlement every power has seen
+/// and nothing is drawn white; holders past the tribes, whose colour the original reads past
+/// the tribes' table; viewers past 11, whose bit the oracle's 32-bit shift keeps and the
+/// original's 16-bit shift loses; sweeps that read past the planes.
+#[test]
+fn mini_win_highlight_active_unit_cell_matches_the_original() {
+    const CASES_EACH: usize = 1500;
+
+    let mut dice = Dice(0x3141);
+    let cases: Vec<MiniCellCase> = drawn_windows()
+        .iter()
+        .flat_map(|window| {
+            (0..CASES_EACH)
+                .map(|_| random_mini_cell_case(&mut dice, window))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original(
+        "MiniWin_HighlightActiveUnit_cell",
+        &cases,
+        draw_mini_cell_case,
     );
 }
 
