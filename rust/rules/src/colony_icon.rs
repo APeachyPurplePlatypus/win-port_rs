@@ -157,7 +157,7 @@ fn flag_picture(game: &Game, owner: u8) -> i16 {
     FIRST_NATION_FLAG.wrapping_add(flown)
 }
 
-fn left_shift(map_zoom: i16) -> i16 {
+pub(crate) fn left_shift(map_zoom: i16) -> i16 {
     let shift = map_zoom & SHIFT_COUNT_MASK;
     (i32::from(LEFT_SHIFT) >> shift) as i16
 }
