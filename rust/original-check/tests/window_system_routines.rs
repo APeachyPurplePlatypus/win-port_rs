@@ -51,6 +51,7 @@ use colonization_rules::colony_backdrop::colony_win_load_colony;
 use colonization_rules::colony_base::{
     colony_panels_reset, compute_colony_base_parameters, compute_colony_parameters,
 };
+use colonization_rules::colony_base_map::colony_win_generate_colony_base_map;
 use colonization_rules::colony_building_site::{
     colony_win_draw_abuilding, colony_win_draw_buildings,
 };
@@ -49350,6 +49351,193 @@ fn colony_win_draw_colony_map_matches_the_original() {
     let cases = colony_map_cases();
     eprintln!("colony map cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("ColonyWin_DrawColonyMap", &cases, draw_colony_map_case);
+}
+
+/// The land around a colony drawn for the colony screen, as in its runner: the case of
+/// [`DrawMapCase`], then the colony the screen shows, the settlements around it and what
+/// drawing them reads.
+struct ColonyBaseMapCase {
+    map: DrawMapCase,
+    colony: i16,
+    settlement_count: i16,
+    settlements: [BaseMapSettlement; BASE_MAP_SETTLEMENTS],
+    tribe_levels: [u8; TRIBE_COUNT],
+    tribe_colours: [u8; TRIBE_COUNT],
+    nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
+    controls: [i8; EUROPEAN_NATION_COUNT as usize],
+    difficulty: i16,
+}
+
+/// A settlement's column, row, owner, mission and flags.
+#[derive(Clone, Copy)]
+struct BaseMapSettlement {
+    x: u8,
+    y: u8,
+    owner: u8,
+    mission: i8,
+    flags: u8,
+}
+
+const BASE_MAP_SETTLEMENTS: usize = 2;
+const BASE_MAP_DIFFICULTIES: u32 = 5;
+/// Colonies' sizes small enough that the threat to a settlement stays within the alarm
+/// marks its label holds.
+const BASE_MAP_POPULATIONS: [u8; 3] = [1, 3, 5];
+
+impl DrawnCaseWithMore for ColonyBaseMapCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.map.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.map.more_input();
+        bytes.extend(numbers_bytes(&[self.colony, self.settlement_count]));
+        for settlement in &self.settlements {
+            bytes.extend([
+                settlement.x,
+                settlement.y,
+                settlement.owner,
+                settlement.mission as u8,
+                settlement.flags,
+            ]);
+        }
+        bytes.extend(self.tribe_levels);
+        bytes.extend(self.tribe_colours);
+        bytes.extend(self.nation_colours);
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.difficulty.to_le_bytes());
+        bytes
+    }
+}
+
+fn set_up_base_map_villages(case: &ColonyBaseMapCase, game: &mut Game) {
+    for (record, given) in game.settlements.iter_mut().zip(&case.settlements) {
+        record.0.fill(0);
+        record.0[settlement::X_OFFSET] = given.x;
+        record.0[settlement::Y_OFFSET] = given.y;
+        record.0[settlement::OWNER_OFFSET] = given.owner;
+        record.0[settlement::MISSION_OFFSET] = given.mission as u8;
+        record.0[settlement::FLAGS_OFFSET] = given.flags;
+    }
+    game.header.set_settlement_count(case.settlement_count);
+    for (record, level) in game.tribes.iter_mut().zip(case.tribe_levels) {
+        record.0.fill(0);
+        record.0[tribe::LEVEL_OFFSET] = level;
+    }
+    game.data_tables.tribe_colours = case.tribe_colours;
+    game.nation_colours = case.nation_colours;
+    for record in game.nations.iter_mut().take(EUROPEAN_NATION_COUNT as usize) {
+        record.0.fill(0);
+    }
+    for (nation_text, control) in game.nation_texts.iter_mut().zip(case.controls) {
+        nation_text.set_control(NationControl(control));
+    }
+    game.header.set_difficulty(case.difficulty as u8);
+    game.steps.field_column_steps = RING_COLUMN_STEPS;
+    game.steps.field_row_steps = RING_ROW_STEPS;
+    game.debug_flags = 0;
+}
+
+fn random_base_map_case(dice: &mut Dice, mut map: DrawMapCase) -> ColonyBaseMapCase {
+    for features in &mut map.map.planes[1] {
+        *features &= !UNIT_FEATURE;
+    }
+    for colony in &mut map.colonies {
+        colony.0[2] = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8;
+        colony.0[4] = dice.pick(&BASE_MAP_POPULATIONS);
+    }
+    let colony = dice.roll(COLONY_SLOTS as u32) as i16;
+    let place = &mut map.colonies[colony as usize].0;
+    for coordinate in &mut place[..2] {
+        *coordinate = dice.pick(&[
+            *BASE_MAP_COLONY_SQUARES.start(),
+            *BASE_MAP_COLONY_SQUARES.end(),
+        ]);
+    }
+    let (column, row) = (place[0], place[1]);
+    let near = |dice: &mut Dice, place: u8| place + dice.roll(4) as u8 - 1;
+    ColonyBaseMapCase {
+        map,
+        colony,
+        settlement_count: dice.roll(BASE_MAP_SETTLEMENTS as u32 + 1) as i16,
+        settlements: std::array::from_fn(|_| BaseMapSettlement {
+            x: near(dice, column),
+            y: near(dice, row),
+            owner: EUROPEAN_NATION_COUNT + dice.roll(TRIBE_COUNT as u32) as u8,
+            mission: dice.pick(&TEEPEE_MISSIONS),
+            flags: dice.roll(0x100) as u8,
+        }),
+        tribe_levels: std::array::from_fn(|_| dice.pick(&TRIBE_LEVELS_GIVEN)),
+        tribe_colours: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        nation_colours: std::array::from_fn(|_| dice.pick(&TEEPEE_NATION_COLOURS)),
+        controls: std::array::from_fn(|_| dice.roll(2) as i8),
+        difficulty: dice.roll(BASE_MAP_DIFFICULTIES) as i16,
+    }
+}
+
+/// The squares a colony shown can stand on: those whose ring of squares drawn around them
+/// keeps a further ring on the map, which drawing a square looks at.
+const BASE_MAP_COLONY_SQUARES: std::ops::RangeInclusive<u8> = 2..=3;
+
+fn colony_base_map_case(
+    case: &ColonyBaseMapCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_draw_map_case(&case.map, game);
+    set_up_base_map_villages(case, game);
+    let window = ColonyWindow {
+        colony: case.colony,
+        panel: 0,
+    };
+    colony_win_generate_colony_base_map(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &window,
+        &mut terrain_port(),
+        START_FONTS[0],
+    );
+    let view = &game.view;
+    let mut answer = drawn_map_state(game);
+    answer.extend(numbers_bytes(&[
+        view.first_column,
+        view.last_column,
+        view.first_row,
+        view.last_row,
+        view.square_width,
+        view.square_height,
+        game.current.colony_requested,
+    ]));
+    for record in game.settlements.iter().take(BASE_MAP_SETTLEMENTS) {
+        answer.extend(record.0);
+    }
+    (NO_NUMBERS, answer)
+}
+
+/// The land around each of the colonies, counted or not, on maps as `DrawMap`'s cases give
+/// them, whose squares are of every size the map window draws, with none, one or two
+/// settlements on squares in and around it, of tribes of every level, with missions of
+/// each power and none, and colonies of each power around them.
+///
+/// Left out: units, as from `DrawMap`'s cases, and so the squares' marks of a unit there;
+/// colonies of more than five colonists, whose
+/// threat to a settlement can be more than its label holds marks for.
+#[test]
+fn colony_win_generate_colony_base_map_matches_the_original() {
+    let mut dice = Dice(0xba5e);
+    let cases: Vec<ColonyBaseMapCase> = draw_map_cases(0x3b0, 0xd4b0)
+        .into_iter()
+        .map(|map| random_base_map_case(&mut dice, map))
+        .filter(|case| is_drawn_in_calls_compared(case, colony_base_map_case))
+        .collect();
+    eprintln!("ColonyWin_GenerateColonyBaseMap cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "ColonyWin_GenerateColonyBaseMap",
+        &cases,
+        colony_base_map_case,
+    );
 }
 
 /// The whole colony screen drawn again, as in the runner of `colony_change_mode`: the map's

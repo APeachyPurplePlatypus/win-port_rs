@@ -85,6 +85,7 @@ ColonyWin_DrawABuilding
 ColonyWin_DrawBuildings
 ColonyWin_DrawColonyShips
 ColonyWin_DrawColonyMap
+ColonyWin_GenerateColonyBaseMap
 EuropeWin_DrawEuropeShips
 europe_change_mode
 EuropeWin_EuropeKeyParse

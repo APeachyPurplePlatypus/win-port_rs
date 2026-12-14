@@ -36,6 +36,7 @@ pub mod colony;
 pub mod colony_announcement;
 pub mod colony_backdrop;
 pub mod colony_base;
+pub mod colony_base_map;
 pub mod colony_building_site;
 pub mod colony_docks;
 pub mod colony_facts;
