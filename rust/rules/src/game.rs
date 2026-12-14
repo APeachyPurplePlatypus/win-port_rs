@@ -815,6 +815,8 @@ pub struct Game {
     pub person_brought_in: i16,
     /// Whether the colony screen is running.
     pub is_colony_window_running: bool,
+    /// Whether the colony screen is open, from before it first runs until after it stops.
+    pub is_colony_window_open: bool,
     /// Non-zero while a scout visits the colony rather than its owner.
     pub scout_visit: i16,
     /// Non-zero while the colony screen's job menu is changing a colonist's job.
@@ -1128,6 +1130,7 @@ impl Game {
             row_colonist: 0,
             person_brought_in: 0,
             is_colony_window_running: false,
+            is_colony_window_open: false,
             scout_visit: 0,
             colony_square_colonists: 0,
             colony_square_units: 0,

@@ -20469,6 +20469,96 @@ static int treasure_brought(void *name, int nation, void *typed, int kind)
 
 static void run_free_galleon2_cases(void) { run_popup_ask_cases(treasure_brought); }
 
+/* possible_popup
+ * Run as popup_ask's runner runs its routines, the case's text the message and its letters
+ * and flags unused. Colony ANNOUNCED_COLONY, named ANNOUNCED_NAME, is current; the map is
+ * ANNOUNCED_MAP_COLUMNS squares wide and nought high, so the map is never drawn when it is
+ * centred. The text
+ * pool holds SEARCH_POOL's texts, "continue" the second and "zoom to colony" the first.
+ * case:   whether the colony is the player's (a byte); whether the colony screen is open;
+ *         whether to ask; the colony mode to remember; the square's column and row; the
+ *         figure; the sound (16-bit each); the colony's column and row (a byte each); the
+ *         view's first column and row and last column and row (16-bit each); the colony mode
+ *         (a byte); and the event music and sound effects settings (16-bit each)
+ * answer: before popup_ask's answer, which is the routine's, the colony mode, the map's
+ *         centre, the settings and the calls made to the player (16-bit each) */
+extern char possible_popup(char *msg, int ask, int remember, int x, int y, int mode, int sound);
+extern unsigned char g_colony_mode;
+extern int g_colony_window_open;
+extern char g_cur_colony_is_players;
+extern Colony *g_cur_colony_rec;
+
+#define ANNOUNCED_COLONY 0
+#define ANNOUNCED_NAME "Roanoke"
+#define ANNOUNCED_MAP_COLUMNS 20
+#define MISC_CONTINUE_TURN 34
+#define MISC_ZOOM_TO_COLONY 35
+
+struct announcement_case {
+    signed char is_players;
+    i16 is_window_open;
+    i16 ask;
+    i16 remember;
+    i16 square[2];
+    i16 figure;
+    i16 sound;
+    unsigned char colony_square[2];
+    i16 view[4];
+    unsigned char colony_mode;
+    i16 event_music;
+    i16 effects;
+} __attribute__((packed));
+
+static int colony_announced(void *name, int chosen, void *typed, int kind)
+{
+    struct announcement_case announcement;
+    Colony *colony = &g_colonies[ANNOUNCED_COLONY];
+    int answer;
+
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&announcement, sizeof announcement))
+        exit(1);
+    __builtin_memset(colony, 0, sizeof *colony);
+    __builtin_strcpy(colony->name, ANNOUNCED_NAME);
+    colony->x = announcement.colony_square[0];
+    colony->y = announcement.colony_square[1];
+    serve_the_search_pool();
+    g_misc_words[MISC_CONTINUE_TURN] = 1;
+    g_misc_words[MISC_ZOOM_TO_COLONY] = 0;
+    g_cur_colony_rec = colony;
+    g_cur_colony_is_players = announcement.is_players;
+    g_colony_window_open = announcement.is_window_open;
+    g_colony_mode = announcement.colony_mode;
+    g_map_size.w = ANNOUNCED_MAP_COLUMNS;
+    g_map_size.h = 0;
+    g_view_x0 = announcement.view[0];
+    g_view_y0 = announcement.view[1];
+    g_view_x1 = announcement.view[2];
+    g_view_y1 = announcement.view[3];
+    g_map_center_x = g_map_center_y = 0;
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    g_sound_music = 0;
+    g_sound_event_music = announcement.event_music;
+    g_sound_effects = announcement.effects;
+    g_cd_is_game_disc = 1;
+    player_calls_made = 0;
+    answer = possible_popup(name, announcement.ask, announcement.remember,
+                            announcement.square[0], announcement.square[1],
+                            announcement.figure, announcement.sound);
+    write_i16(g_colony_mode);
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_sound_event_music);
+    write_i16(g_sound_effects);
+    write_i16(g_cd_is_game_disc);
+    write_i16(player_calls_made);
+    return answer;
+}
+
+static void run_possible_popup_cases(void) { run_popup_ask_cases(colony_announced); }
+
 /* foreign_cargo
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
  * The trading unit is unit FOREIGN_UNIT and the colony, made current, colony FOREIGN_COLONY,
@@ -25125,6 +25215,7 @@ const struct oracle_runner window_system_runners[] = {
     { "special_kill", run_special_kill_cases },
     { "special_kill_stack", run_special_kill_stack_cases },
     { "free_galleon2", run_free_galleon2_cases },
+    { "possible_popup", run_possible_popup_cases },
     { "foreign_cargo", run_foreign_cargo_cases },
     { "explore_map_square", run_explore_map_square_cases },
     { "explore_around_square", run_explore_around_square_cases },
