@@ -225,6 +225,7 @@ use colonization_rules::map_region::{
 use colonization_rules::map_searches::{find_colony, top_unit_in_square};
 use colonization_rules::map_square::map_draw_square;
 use colonization_rules::map_square_wipe::map_draw_tile_rect;
+use colonization_rules::map_survey::compute_moves;
 use colonization_rules::map_unit_picture::{
     generate_active_unit, generate_unit, generate_unit_stack, generate_units, generate_units_region,
 };
@@ -17996,6 +17997,146 @@ fn find_4_matches_the_original() {
     assert_drawn_with_more_as_the_original("find_4", &cases, find_4_case);
 }
 
+/// Matches `oracle/groups/window_system.c`: the size of the map the game makes.
+const SURVEY_MAP_COLUMNS: i16 = 58;
+const SURVEY_MAP_ROWS: i16 = 72;
+const SURVEY_MAP_SQUARES: usize = (SURVEY_MAP_COLUMNS * SURVEY_MAP_ROWS) as usize;
+
+/// A map to survey, as in `compute_moves`'s runner: the route state of [`CloseMoveCase`],
+/// and the terrain, feature, continent and site planes of a map of the game's size.
+struct SurveyCase {
+    route: CloseMoveCase,
+    planes: Box<[[u8; SURVEY_MAP_SQUARES]; 4]>,
+}
+
+impl DrawnCaseWithMore for SurveyCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.route.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.more_input();
+        bytes.extend(self.planes.as_flattened());
+        bytes
+    }
+}
+
+fn compute_moves_case(
+    case: &SurveyCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_path_case(&case.route, game);
+    let [terrain, features, continents, sites] = case.planes.map(|plane| plane.to_vec());
+    game.map_size = MapSize {
+        width: SURVEY_MAP_COLUMNS,
+        height: SURVEY_MAP_ROWS,
+    };
+    game.map = MapPlanes {
+        terrain,
+        features,
+        continents,
+        sites,
+    };
+    game.are_opening_pages_over = false;
+    game.next_opening_page = 0;
+    game.opening_page_shown_at = system.answer as i32;
+    game.is_opening_dismissed = false;
+    game.regions.sizes = [i16::from_le_bytes([STALE_COUNT; 2]); REGION_COUNT];
+    game.regions.farmland = [STALE_COUNT; REGION_COUNT];
+    compute_moves(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        START_FONTS[0],
+    );
+    let mut answer = game.coarse_land.as_flattened().to_vec();
+    answer.extend(game.coarse_sea.as_flattened());
+    answer.extend(i16::from(game.path_search.is_every_step_flat).to_le_bytes());
+    for size in game.regions.sizes {
+        answer.extend(size.to_le_bytes());
+    }
+    answer.extend(game.regions.farmland);
+    answer.extend(path_state(game));
+    ([0, 0], answer)
+}
+
+/// A map of land and water in patches of a few squares, the land of a few bodies, the water
+/// open sea but for lakes here and there, with hills, mountains and forests on the land.
+fn survey_planes(dice: &mut Dice) -> Box<[[u8; SURVEY_MAP_SQUARES]; 4]> {
+    let patch = dice.pick(&[1, 2, 3, 5]) as usize;
+    let land_in_eight = dice.pick(&[2, 4, 6]);
+    let zone = dice.pick(&[6, 12, 20]) as usize;
+    let lake_in_four = dice.pick(&[0, 1, 2]);
+    let columns = SURVEY_MAP_COLUMNS as usize;
+    let patches_across = columns.div_ceil(patch);
+    let zones_across = columns.div_ceil(zone);
+    let patch_count = patches_across * (SURVEY_MAP_ROWS as usize).div_ceil(patch);
+    let zone_count = zones_across * (SURVEY_MAP_ROWS as usize).div_ceil(zone);
+    let is_land_patch: Vec<bool> = (0..patch_count)
+        .map(|_| dice.roll(8) < land_in_eight)
+        .collect();
+    let land_regions: Vec<u8> = (0..zone_count).map(|_| dice.roll(16) as u8).collect();
+    let sea_regions: Vec<u8> = (0..zone_count)
+        .map(|_| {
+            if dice.roll(4) < lake_in_four {
+                dice.pick(&[0, 2, 5, 15])
+            } else {
+                OPEN_SEA_REGION
+            }
+        })
+        .collect();
+    let mut planes = Box::new([[0; SURVEY_MAP_SQUARES]; 4]);
+    for square in 0..SURVEY_MAP_SQUARES {
+        let (x, y) = (square % columns, square / columns);
+        let is_land = is_land_patch[y / patch * patches_across + x / patch] ^ (dice.roll(16) == 0);
+        let region_of_zone = |regions: &[u8]| regions[y / zone * zones_across + x / zone];
+        let (terrain, region) = if is_land {
+            let kind = dice.roll(25) as u8;
+            let high_ground = dice.pick(&[0, 0, 0, 0, 0x20, 0xa0]);
+            (kind | high_ground, region_of_zone(&land_regions))
+        } else {
+            let kind = dice.pick(&[OCEAN, OCEAN, OCEAN, SEA_LANE]);
+            (
+                kind | dice.pick(&[0, 0, 0, 0, 0, 0, 0, 0x20]),
+                region_of_zone(&sea_regions),
+            )
+        };
+        planes[0][square] = terrain;
+        planes[1][square] = dice.roll(0x100) as u8 & !UNIT_FEATURE;
+        planes[2][square] = (dice.roll(16) as u8) << 4 | region;
+        planes[3][square] = dice.roll(0x100) as u8;
+    }
+    planes
+}
+
+/// Maps of the game's size with land in patches of one to five squares, in two to six
+/// eighths of them, in bodies of zones six to twenty squares across, and water that is open
+/// sea or lakes, so that blocks find a body of land or water, open sea or a lake, or none,
+/// and neighbours are joined by short routes, by long ones or not at all. Routes are not
+/// shown, so that the calls compared are those of the opening's pages, and the map holds no
+/// units. Every map has land, so that each route starts from a square a search has taken.
+#[test]
+fn compute_moves_matches_the_original() {
+    let mut dice = Dice(0xc0a5);
+    let cases: Vec<SurveyCase> = (0..150)
+        .map(|_| {
+            let mut route = random_close_move_case(&mut dice);
+            route.is_shown = 0;
+            route.debug_flags = 0;
+            for features in &mut route.planes[1] {
+                *features &= !UNIT_FEATURE;
+            }
+            SurveyCase {
+                planes: survey_planes(&mut dice),
+                route,
+            }
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("compute_moves", &cases, compute_moves_case);
+}
+
 /// Whether the search starts on the map, or is not made: the original reads the planes past
 /// their end for a start off the map, and its callers start on the map.
 fn is_start_on_map_or_unsearched(route: &CloseMoveCase) -> bool {
@@ -21935,6 +22076,8 @@ const FEATURES_PATTERN_SALT: usize = 53;
 const CONTINENTS_PATTERN_SALT: usize = 59;
 const TERRAIN_TABLE_PATTERN_SALT: usize = 61;
 const OPEN_SEA_REGION: u8 = 1;
+/// What every byte of the counts of the bodies of land holds before the survey.
+const STALE_COUNT: u8 = 0x5a;
 const TERRAIN_VALUE_OFFSET: usize = 5;
 const SCENERY_SEEDS: [i16; 3] = [0, 1, 0x2b5d];
 
