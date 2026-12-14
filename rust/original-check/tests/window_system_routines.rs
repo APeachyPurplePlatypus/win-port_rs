@@ -35,7 +35,7 @@ use colonization_rules::child_window_making::{
     COL_CHILD_ON_SIZE,
 };
 use colonization_rules::choice_presses::*;
-use colonization_rules::close_route::close_move;
+use colonization_rules::close_route::{close_move, move_dist};
 use colonization_rules::colonist::NAME_OFFSET as SPECIALTY_NAME_OFFSET;
 use colonization_rules::colonist::SCHOOL_OFFSET as SPECIALTY_SCHOOL_OFFSET;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
@@ -216,7 +216,7 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
-use colonization_rules::map_redraw::{draw_map, possibly_center, set_center};
+use colonization_rules::map_redraw::{draw_map, force_map, possibly_center, set_center};
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -17390,6 +17390,60 @@ fn possibly_center_matches_the_original() {
     assert_drawn_with_more_as_the_original("possibly_center", &cases, possibly_center_case);
 }
 
+/// Squares brought into view on every side of the view and at the margin from each edge, on
+/// the map as `set_center`'s cases give it.
+#[test]
+fn force_map_matches_the_original() {
+    let mut dice = Dice(0xf03a);
+    let cases: Vec<SetCenterCase> = draw_map_cases(0x3af, 0xd4ae)
+        .into_iter()
+        .map(|map| {
+            let first_shown = [dice.roll(5) as i16, dice.roll(5) as i16];
+            let last_shown = [dice.roll(7) as i16 - 1, dice.roll(7) as i16 - 1];
+            let view = [first_shown[0], first_shown[1], last_shown[0], last_shown[1]];
+            let mut centring = random_centring_case(&mut dice, map, view);
+            let mut near_edges = |first_shown: i16, last_shown: i16| {
+                let anywhere = dice.roll(15) as i16 - 5;
+                dice.pick(&[
+                    first_shown + 3,
+                    first_shown + 4,
+                    last_shown - 4,
+                    last_shown - 3,
+                    anywhere,
+                ])
+            };
+            centring.square = [
+                near_edges(first_shown[0], last_shown[0]),
+                near_edges(first_shown[1], last_shown[1]),
+            ];
+            centring
+        })
+        .filter(|case| !is_unit_on_unrecorded_colony(case))
+        .filter(|case| is_drawn_in_calls_compared(case, force_map_case))
+        .collect();
+    eprintln!("force_map cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("force_map", &cases, force_map_case);
+}
+
+fn force_map_case(
+    case: &SetCenterCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_centring(case, game);
+    let [x, y] = case.square;
+    force_map(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        x,
+        y,
+        START_FONTS[0],
+    );
+    (NO_NUMBERS, centring_state(game))
+}
+
 const COLONY_REMOVAL_UNITS: usize = 4;
 
 /// A colony deleted by `delete_colony`, as in its runner: the case of [`DrawMapCase`]; the
@@ -17612,11 +17666,7 @@ fn put_path_units(game: &mut Game) {
     game.header.set_unit_count(unit_count);
 }
 
-fn close_move_case(
-    case: &CloseMoveCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
+fn set_up_path_case(case: &CloseMoveCase, game: &mut Game) {
     let [terrain, features, continents, sites] = case.planes.map(|plane| plane.to_vec());
     game.map_size = MapSize {
         width: PATH_MAP_COLUMNS,
@@ -17663,16 +17713,9 @@ fn close_move_case(
     path.is_every_step_flat = case.is_every_step_flat != 0;
     path.is_shown = case.is_shown != 0;
     path.near_costs = case.costs;
-    let direction = close_move(
-        game,
-        system,
-        &mut Controls::default(),
-        &report_window_showing(-1),
-        case.start[0],
-        case.start[1],
-        case.limit,
-        START_FONTS[0],
-    );
+}
+
+fn path_state(game: &Game) -> Vec<u8> {
     let path = &game.path_search;
     let mut answer = Vec::new();
     for number in [
@@ -17691,7 +17734,26 @@ fn close_move_case(
     answer.extend(path.queue_rows);
     answer.extend(game.view.center_column.to_le_bytes());
     answer.extend(game.view.center_row.to_le_bytes());
-    ([direction, 0], answer)
+    answer
+}
+
+fn close_move_case(
+    case: &CloseMoveCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_path_case(case, game);
+    let direction = close_move(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        case.start[0],
+        case.start[1],
+        case.limit,
+        START_FONTS[0],
+    );
+    ([direction, 0], path_state(game))
 }
 
 /// A map of land and water with rivers, hills and mountains; units, settlements, roads and
@@ -17780,6 +17842,86 @@ fn close_move_matches_the_original() {
         .collect();
     eprintln!("close_move cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("close_move", &cases, close_move_case);
+}
+
+/// A route costed by `move_dist`, as in its runner: the case of [`CloseMoveCase`], its target
+/// the square sought, and whether the route is by sea.
+struct MoveDistCase {
+    route: CloseMoveCase,
+    is_by_sea: i16,
+}
+
+impl DrawnCaseWithMore for MoveDistCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.route.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.more_input();
+        bytes.extend(self.is_by_sea.to_le_bytes());
+        bytes
+    }
+}
+
+fn move_dist_case(
+    case: &MoveDistCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let route = &case.route;
+    set_up_path_case(route, game);
+    let cost = move_dist(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        (route.start[0], route.start[1]),
+        (route.target[0], route.target[1]),
+        case.is_by_sea,
+        route.limit,
+        START_FONTS[0],
+    );
+    let mut answer = game.path_search.moving_nation.to_le_bytes().to_vec();
+    answer.extend(path_state(game));
+    ([cost, 0], answer)
+}
+
+/// Whether the search starts on the map, or is not made: the original reads the planes past
+/// their end for a start off the map, and its callers start on the map.
+fn is_start_on_map_or_unsearched(route: &CloseMoveCase) -> bool {
+    let is_on_map = |place: i16, side: i16| (0..side).contains(&place);
+    let is_far = |axis: usize| (route.start[axis] - route.target[axis]).abs() >= PATH_REACH;
+    is_on_map(route.start[0], PATH_MAP_COLUMNS) && is_on_map(route.start[1], PATH_MAP_ROWS)
+        || is_far(0)
+        || is_far(1)
+}
+
+/// Routes by land and by sea from the square sought itself, from squares within the window,
+/// and from squares seven, eight and nine away on either axis, for a mover the search sets
+/// aside and puts back. Starts off the map are left to the squares the search is not made
+/// for.
+#[test]
+fn move_dist_matches_the_original() {
+    let mut dice = Dice(0xd157);
+    let cases: Vec<MoveDistCase> = (0..1200)
+        .map(|_| {
+            let mut route = random_close_move_case(&mut dice);
+            let axis = dice.roll(2) as usize;
+            match dice.roll(4) {
+                0 => route.start = route.target,
+                1 => route.start[axis] = route.target[axis] + dice.pick(&[-9, -8, -7, 7, 8, 9]),
+                _ => {}
+            }
+            MoveDistCase {
+                route,
+                is_by_sea: dice.pick(&[0, 0, 1, 0x100]),
+            }
+        })
+        .filter(|case| is_start_on_map_or_unsearched(&case.route))
+        .filter(|case| is_drawn_in_calls_compared(case, move_dist_case))
+        .collect();
+    eprintln!("move_dist cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("move_dist", &cases, move_dist_case);
 }
 
 #[test]

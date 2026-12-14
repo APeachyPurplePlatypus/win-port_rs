@@ -728,3 +728,5 @@ set_center
 possibly_center
 delete_colony
 close_move
+move_dist
+force_map

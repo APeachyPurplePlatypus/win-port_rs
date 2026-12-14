@@ -24,6 +24,10 @@ const DIRECTION_COUNT: usize = 8;
 /// How many squares the window reaches from the target on each side.
 const WINDOW_REACH: i16 = 8;
 const FIRST_SHIP: i16 = 13;
+/// The kind of unit a search over land is made for.
+const LAND_SEARCHER: i16 = 1;
+/// The moving nation of a search that ignores who holds the squares.
+const ANY_NATION: i16 = -1;
 const LAST_SHIP: i16 = 18;
 /// The first kind of unit the route keeps off the rumours of lost cities.
 const FIRST_RUMOUR_SHY_KIND: i16 = 0x13;
@@ -84,6 +88,47 @@ pub fn close_move(
         show_route(game, host, controls, report, (x, y), fonts);
     }
     direction
+}
+
+/// The original's `move_dist`: what a route from (`start_x`, `start_y`) to (`x`, `y`)
+/// costs, searched by [`close_move`] for a ship when `is_by_sea` is not nought and for a
+/// land unit otherwise, ignoring who holds the squares. The same square costs nought; a
+/// target eight or more squares away on either axis, or one not reached under `limit`, -1.
+#[allow(clippy::too_many_arguments)]
+pub fn move_dist(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    (start_x, start_y): Square,
+    (x, y): Square,
+    is_by_sea: i16,
+    limit: i16,
+    fonts: PopupFonts,
+) -> i16 {
+    let column_distance = start_x.wrapping_sub(x).wrapping_abs();
+    let row_distance = start_y.wrapping_sub(y).wrapping_abs();
+    if column_distance == 0 && row_distance == 0 {
+        return 0;
+    }
+    if column_distance >= WINDOW_REACH || row_distance >= WINDOW_REACH {
+        return NO_DIRECTION;
+    }
+    let path = &mut game.path_search;
+    path.unit_type = if is_by_sea != 0 {
+        FIRST_SHIP
+    } else {
+        LAND_SEARCHER
+    };
+    (path.target_column, path.target_row) = (x, y);
+    let moving_nation = path.moving_nation;
+    path.moving_nation = ANY_NATION;
+    let direction = close_move(game, host, controls, report, start_x, start_y, limit, fonts);
+    game.path_search.moving_nation = moving_nation;
+    if direction < 0 {
+        return direction;
+    }
+    game.path_search.result
 }
 
 fn is_route_shown(game: &Game) -> bool {

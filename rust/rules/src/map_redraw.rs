@@ -87,6 +87,20 @@ pub fn set_center(
     draw_map(game, host, controls, report, true, fonts);
 }
 
+/// The original's `force_map`: brings the square (`x`, `y`) into the view, as
+/// [`possibly_center`] does for a rectangle of that one square, without moving the cursor.
+pub fn force_map(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    x: i16,
+    y: i16,
+    fonts: PopupFonts,
+) {
+    possibly_center(game, host, controls, report, (x, y), (x, y), false, fonts);
+}
+
 /// The original's `possibly_center`: when the rectangle from (`x1`, `y1`) to (`x2`, `y2`)
 /// comes within four squares of an edge of the view that the map could still scroll past,
 /// centres the map on (`x1`, `y1`), as [`set_center`] does, and draws the map window afresh.
