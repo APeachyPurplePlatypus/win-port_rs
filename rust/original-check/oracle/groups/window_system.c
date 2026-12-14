@@ -22166,9 +22166,9 @@ static void run_unit_activate_cases(void) { run_popup_ask_cases(unit_activated);
  * are nought.
  * answer: as unit_activate's, then the view mode, whether the end of the turn is pending,
  * whether the human turn is active, whether the selected unit blinks, 1 where the panel is
- * afterwards the window whose event is handled, else 0, and what the routine gives where a
- * unit is selected afterwards, else 0, and the hint flags (16-bit each); and the orders' flags
- * (one byte each) */
+ * afterwards the window whose event is handled, else 0, what the routine gives where a unit is
+ * selected afterwards, else 0, and the hint flags (16-bit each); and the orders' flags (one
+ * byte each) */
 extern int GameBrains_EndUnitTurn(GameBrains *brains, int force);
 __attribute__((weak)) int g_player_took_control;
 /* The routine a case of GameBrains_EndUnitTurn's runs, given whether the move on is forced. */
@@ -22259,13 +22259,18 @@ static int unit_turn_ended(void *name, int chosen, void *typed, int kind)
     write_i16(g_game.human_turn_active);
     write_i16((i16)g_unit_blinking);
     write_i16(g_current_window == (void *)dialog_part_of(main_panel_object));
-    write_i16(g_game.selected_unit >= 0 ? (i16)held : 0);
+    write_i16((i16)held);
     write_i16(g_game.hint_flags);
     write_exactly(g_order_flags, sizeof g_order_flags);
     return 0;
 }
 
-static int unit_turn_ended_as_given(int force) { return GameBrains_EndUnitTurn(0, force); }
+static int unit_turn_ended_as_given(int force)
+{
+    int held = GameBrains_EndUnitTurn(0, force);
+
+    return g_game.selected_unit >= 0 ? held : 0;
+}
 
 static void run_GameBrains_EndUnitTurn_cases(void)
 {
@@ -22288,6 +22293,52 @@ static int unit_waited(int force)
 static void run_orders_wait_cases(void)
 {
     unit_turn_ender = unit_waited;
+    run_popup_ask_cases(unit_turn_ended);
+}
+
+/* orders_activate
+ * As GameBrains_EndUnitTurn, whose case says nothing of the move on, and goes on with: the
+ * column and row clicked, each power's adjective word, each specialty's name word and the
+ * words for no specialty and for an expert (16-bit each), and each unit kind's job (one byte
+ * each).
+ * answer: as GameBrains_EndUnitTurn's, with what the routine gives in place of what that one
+ * gives. */
+extern int orders_activate(int x, int y);
+
+#define PICKING_POWERS 4
+#define PICKING_SPECIALTIES 28
+
+struct unit_picking_case {
+    i16 square[2];
+    i16 adjectives[PICKING_POWERS];
+    i16 specialty_names[PICKING_SPECIALTIES];
+    i16 none_word;
+    i16 expert_word;
+    signed char kind_jobs[UNIT_KINDS];
+} __attribute__((packed));
+
+static int unit_picked(int force)
+{
+    struct unit_picking_case picking;
+    int index;
+
+    (void)force;
+    if (!read_exactly(&picking, sizeof picking))
+        exit(1);
+    for (index = 0; index < PICKING_POWERS; index++)
+        g_nation_adjective[index] = picking.adjectives[index];
+    for (index = 0; index < PICKING_SPECIALTIES; index++)
+        g_spec_recs[index].name = picking.specialty_names[index];
+    g_misc_words[MISC_NONE] = picking.none_word;
+    g_misc_words[MISC_EXPERT] = picking.expert_word;
+    for (index = 0; index < UNIT_KINDS; index++)
+        g_unit_type_class[index] = picking.kind_jobs[index];
+    return orders_activate(picking.square[0], picking.square[1]);
+}
+
+static void run_orders_activate_cases(void)
+{
+    unit_turn_ender = unit_picked;
     run_popup_ask_cases(unit_turn_ended);
 }
 
@@ -27984,6 +28035,7 @@ const struct oracle_runner window_system_runners[] = {
     { "unit_activate", run_unit_activate_cases },
     { "GameBrains_EndUnitTurn", run_GameBrains_EndUnitTurn_cases },
     { "orders_wait", run_orders_wait_cases },
+    { "orders_activate", run_orders_activate_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
