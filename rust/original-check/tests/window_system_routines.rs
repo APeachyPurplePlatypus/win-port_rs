@@ -240,7 +240,9 @@ use colonization_rules::market::{
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
-use colonization_rules::mini_map_highlight::{mini_win_highlight_active_unit_cell, MiniMapPicture};
+use colonization_rules::mini_map_highlight::{
+    mini_win_highlight_active_unit, mini_win_highlight_active_unit_cell, MiniMapPicture,
+};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
@@ -43729,7 +43731,9 @@ fn mini_cell_sweep(dice: &mut Dice, map_size: MapSize) -> [i16; 4] {
     [first_column, first_row, columns, rows]
 }
 
-fn random_mini_cell_case(dice: &mut Dice, window: &DrawnCase) -> MiniCellCase {
+/// A case of a sweep over part of the map, or over all of it as the mini window sweeps it,
+/// with no square drawn white.
+fn random_mini_cell_case(dice: &mut Dice, window: &DrawnCase, is_whole_map: bool) -> MiniCellCase {
     let mut village = village_without_missing_units(dice);
     for continent in &mut village.planes[2] {
         if *continent >= FIRST_HOLDER_PAST_THE_TRIBES {
@@ -43737,10 +43741,15 @@ fn random_mini_cell_case(dice: &mut Dice, window: &DrawnCase) -> MiniCellCase {
         }
     }
     let mut sites = std::array::from_fn(|_| dice.roll(0x100) as u8);
-    let sweep = mini_cell_sweep(dice, village.map_size);
+    let map_size = village.map_size;
+    let sweep = if is_whole_map {
+        [0, 0, map_size.width, map_size.height]
+    } else {
+        mini_cell_sweep(dice, map_size)
+    };
     let blink = dice.pick(&[0, 0, 1, 0xff]);
     let is_holder_named_first = blink == 0;
-    let (viewer, white) = if is_holder_named_first {
+    let (viewer, white) = if is_holder_named_first || is_whole_map {
         (dice.pick(&[-1, 0, 1, 2, 3]), 0)
     } else {
         (
@@ -43784,11 +43793,22 @@ fn random_mini_cell_case(dice: &mut Dice, window: &DrawnCase) -> MiniCellCase {
     }
 }
 
-fn draw_mini_cell_case(
-    case: &MiniCellCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
+fn mini_cell_cases(seed: u32, is_whole_map: bool) -> Vec<MiniCellCase> {
+    const CASES_EACH: usize = 1500;
+
+    let mut dice = Dice(seed);
+    drawn_windows()
+        .iter()
+        .flat_map(|window| {
+            (0..CASES_EACH)
+                .map(|_| random_mini_cell_case(&mut dice, window, is_whole_map))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Matches the oracle's `set_up_the_mini_cell`; gives the area the small map is drawn in.
+fn set_up_mini_cell(case: &MiniCellCase, game: &mut Game) -> Rect {
     case.village.set_up(game);
     game.map.sites = case.sites.to_vec();
     game.header.set_turn_nation(case.turn_nation);
@@ -43807,12 +43827,30 @@ fn draw_mini_cell_case(
     game.nation_colours = case.nation_colours;
     game.mini_map = MiniMapLayout::default();
     let [left, top, right, bottom] = case.map_area;
-    let map_area = Rect {
+    Rect {
         left,
         top,
         right,
         bottom,
-    };
+    }
+}
+
+fn small_map_layout_bytes(game: &Game) -> Vec<u8> {
+    let layout = game.mini_map;
+    numbers_bytes(&[
+        layout.origin_x,
+        layout.origin_y,
+        layout.square_width,
+        layout.square_height,
+    ])
+}
+
+fn draw_mini_cell_case(
+    case: &MiniCellCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let map_area = set_up_mini_cell(case, game);
     let drawn = &case.drawn;
     let picture = MiniMapPicture {
         port: &drawn.port(),
@@ -43836,20 +43874,43 @@ fn draw_mini_cell_case(
         case.blink as i8 != 0,
         START_FONTS[0],
     );
-    let layout = game.mini_map;
-    let answer = numbers_bytes(&[
-        layout.origin_x,
-        layout.origin_y,
-        layout.square_width,
-        layout.square_height,
-    ]);
+    (NO_NUMBERS, small_map_layout_bytes(game))
+}
+
+fn draw_whole_mini_map_case(
+    case: &MiniCellCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let mut map_area = set_up_mini_cell(case, game);
+    game.header.0[HEADER_VIEW_NATION_OFFSET..][..2].copy_from_slice(&case.viewer.to_le_bytes());
+    let drawn = &case.drawn;
+    mini_win_highlight_active_unit(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &drawn.port(),
+        &drawn.screen(),
+        &drawn.frame(),
+        &mut map_area,
+        case.blink as i8 != 0,
+        START_FONTS[0],
+    );
+    let mut answer = small_map_layout_bytes(game);
+    answer.extend(numbers_bytes(&[
+        map_area.left,
+        map_area.top,
+        map_area.right,
+        map_area.bottom,
+    ]));
     (NO_NUMBERS, answer)
 }
 
 /// Sweeps of a village's map from its corner and from squares past it, of no squares up to
 /// more than the map holds in a row, in windows of the drawn sizes and in ones smaller than
-/// the map, with no width and turned inside out, by the four powers, by tribes and by no one, drawn
-/// white and not, blinking and not, while the turn is to end and not.
+/// the map, with no width and turned inside out, by the four powers, by tribes and by no
+/// one, drawn white and not, blinking and not, while the turn is to end and not.
 ///
 /// Left out: with the blink off, any case whose holder may not be named before the active
 /// unit's square (B124), so the first square swept is a settlement every power has seen
@@ -43858,21 +43919,24 @@ fn draw_mini_cell_case(
 /// original's 16-bit shift loses; sweeps that read past the planes.
 #[test]
 fn mini_win_highlight_active_unit_cell_matches_the_original() {
-    const CASES_EACH: usize = 1500;
-
-    let mut dice = Dice(0x3141);
-    let cases: Vec<MiniCellCase> = drawn_windows()
-        .iter()
-        .flat_map(|window| {
-            (0..CASES_EACH)
-                .map(|_| random_mini_cell_case(&mut dice, window))
-                .collect::<Vec<_>>()
-        })
-        .collect();
     assert_drawn_with_more_as_the_original(
         "MiniWin_HighlightActiveUnit_cell",
-        &cases,
+        &mini_cell_cases(0x3141, false),
         draw_mini_cell_case,
+    );
+}
+
+/// As `MiniWin_HighlightActiveUnit_cell`'s cases, over the whole map, with the whole map
+/// shown and not, viewed by each power.
+///
+/// Left out: as for `MiniWin_HighlightActiveUnit_cell`, and viewers past the powers, so
+/// that the corner square named first stays seen.
+#[test]
+fn mini_win_highlight_active_unit_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "MiniWin_HighlightActiveUnit",
+        &mini_cell_cases(0x3142, true),
+        draw_whole_mini_map_case,
     );
 }
 
