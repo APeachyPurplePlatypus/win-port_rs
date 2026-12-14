@@ -10,6 +10,12 @@ pub const Y_OFFSET: usize = 1;
 /// The colony's name, ended by a zero byte.
 pub const NAME_OFFSET: usize = 2;
 pub const NATION_OFFSET: usize = 26;
+/// Flags computer players keep about the colony.
+pub const AI_FLAGS_OFFSET: usize = 27;
+/// The flag of a colony with enemy warships other than frigates near.
+pub const AI_BESIEGED_FLAG: u8 = 0x01;
+/// The flag of a colony with enemy frigates near.
+pub const AI_BLOCKADED_FLAG: u8 = 0x02;
 pub const STATUS_OFFSET: usize = 28;
 /// The status flag of a colony that ships can reach.
 const PORT_FLAG: u8 = 0x40;
@@ -88,6 +94,14 @@ impl Colony {
     }
 
     /// The colony's flags.
+    pub fn ai_flags(&self) -> u8 {
+        self.0[AI_FLAGS_OFFSET]
+    }
+
+    pub fn set_ai_flags(&mut self, flags: u8) {
+        self.0[AI_FLAGS_OFFSET] = flags;
+    }
+
     pub fn status(&self) -> u8 {
         self.0[STATUS_OFFSET]
     }

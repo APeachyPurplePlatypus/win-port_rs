@@ -28,6 +28,8 @@ pub struct Standings {
     pub ship_counts: [u8; NATION_COUNT],
     /// How many of each power's ships are making for a sea lane to Europe.
     pub ships_in_transit: [u8; NATION_COUNT],
+    /// How many of each power's units waiting in Europe are not ships.
+    pub europe_land_unit_counts: [u8; NATION_COUNT],
     pub military_powers: [u16; NATION_COUNT],
     /// How many free colonists each power has.
     pub free_colonists: [u8; NATION_COUNT],
@@ -57,6 +59,7 @@ impl Standings {
         unit_counts: [0; NATION_COUNT],
         ship_counts: [0; NATION_COUNT],
         ships_in_transit: [0; NATION_COUNT],
+        europe_land_unit_counts: [0; NATION_COUNT],
         military_powers: [0; NATION_COUNT],
         free_colonists: [0; NATION_COUNT],
         defence_strengths: [0; NATION_COUNT],

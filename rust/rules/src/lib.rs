@@ -196,6 +196,7 @@ pub mod music_menu;
 pub mod music_window;
 pub mod named_lines;
 pub mod nation;
+pub mod nation_census;
 pub mod nation_words;
 pub mod native_trade;
 pub mod nearest;
