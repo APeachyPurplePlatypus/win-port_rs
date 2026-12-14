@@ -18497,6 +18497,70 @@ static void draw_UpdateTerrainRegion(void)
 }
 static void run_UpdateTerrainRegion_cases(void) { run_drawn_cases(draw_UpdateTerrainRegion); }
 
+/* DrawMapRegion
+ * As DrawMap, numbers[0] being whether the region is shown afterwards; the small map's window
+ * is a copy of the drawn window. Then come: the region's first column and row, its columns
+ * and rows; the view's first column and row and its last, as the last drawing of the map
+ * left them; the edges of the area the small map is drawn in; where the small map started
+ * across and down and the width and height of its squares before (16-bit each); the terrain
+ * colours and the powers' colours (one byte each); and the colour of the game's text
+ * (16-bit). No unit is active and the turn is not to end.
+ * answer: as DrawMap's, then as MiniWin_HighlightActiveUnit_cell's */
+struct map_region_case {
+    i16 region[4];
+    i16 view[4];
+    i16 map_area[4];
+    i16 layout_before[4];
+    unsigned char terrain_colours[TERRAIN_COLOURS];
+    unsigned char nation_colours[4];
+    i16 text_colour;
+} __attribute__((packed));
+
+extern void DrawMapRegion(int x, int y, int w, int h, int flag);
+
+static void set_up_the_small_map_of_the_region(const struct map_region_case *given)
+{
+    MiniWin *mini = &main_small_map_object;
+    int index;
+
+    __builtin_memcpy(mini, drawn_window, sizeof *mini);
+    mini->clip.left = given->map_area[0];
+    mini->clip.top = given->map_area[1];
+    mini->clip.right = given->map_area[2];
+    mini->clip.bottom = given->map_area[3];
+    g_view_org_x = given->layout_before[0];
+    g_view_org_y = given->layout_before[1];
+    g_view_tile_w = given->layout_before[2];
+    g_view_tile_h = given->layout_before[3];
+    __builtin_memcpy(g_terrain_colour, given->terrain_colours, TERRAIN_COLOURS);
+    for (index = 0; index < 4; index++)
+        g_nation_colour[index] = given->nation_colours[index];
+    g_text_colour = (unsigned char)given->text_colour;
+}
+
+static void draw_DrawMapRegion(void)
+{
+    struct map_region_case given;
+
+    set_up_drawn_map_with_colonies();
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_view_w = g_view_h = 0;
+    g_view_x0 = given.view[0];
+    g_view_y0 = given.view[1];
+    g_view_x1 = given.view[2];
+    g_view_y1 = given.view[3];
+    g_game.selected_unit = 0;
+    g_game.end_of_turn_pending = 0;
+    g_game.turn_nation = 0;
+    set_up_the_small_map_of_the_region(&given);
+    DrawMapRegion(given.region[0], given.region[1], given.region[2], given.region[3],
+                  drawn.numbers[0]);
+    write_drawn_map_with_colonies();
+    write_the_small_map_layout();
+}
+static void run_DrawMapRegion_cases(void) { run_drawn_cases(draw_DrawMapRegion); }
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -27196,6 +27260,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MiniWin_Draw", run_MiniWin_Draw_cases },
     { "MiniWin_UpdateTerrain", run_MiniWin_UpdateTerrain_cases },
     { "UpdateTerrainRegion", run_UpdateTerrainRegion_cases },
+    { "DrawMapRegion", run_DrawMapRegion_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

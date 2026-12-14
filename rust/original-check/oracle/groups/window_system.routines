@@ -746,3 +746,4 @@ MiniWin_BlastMiniRegion
 MiniWin_Draw
 MiniWin_UpdateTerrain
 UpdateTerrainRegion
+DrawMapRegion

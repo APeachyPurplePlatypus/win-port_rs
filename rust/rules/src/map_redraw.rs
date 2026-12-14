@@ -10,13 +10,13 @@ use crate::host::{Drawing, Handlers, Resources, SystemControls, TickClock, Windo
 use crate::map::on_map;
 use crate::map_colonies::draw_colonies_view;
 use crate::map_cursor_update::game_brains_cursor_update;
-use crate::map_region::generate_terrain_map;
-use crate::map_unit_picture::generate_units;
-use crate::map_view::set_cursor_pos;
+use crate::map_region::{generate_terrain_map, generate_terrain_map_region};
+use crate::map_unit_picture::{generate_units, generate_units_region};
+use crate::map_view::{conform_to_view_size, set_cursor_pos};
 use crate::map_villages::draw_settlements_view;
 use crate::map_window::{
-    map_win_update_terrain, recenter_the_games_map_window, show_map, squares_in_map_window,
-    update_terrain,
+    map_win_update_terrain, recenter_the_games_map_window, show_map, show_map_region,
+    squares_in_map_window, update_terrain,
 };
 use crate::mini_map_highlight::MiniMapPicture;
 use crate::mini_map_picture::mini_win_update_terrain;
@@ -65,6 +65,40 @@ pub(crate) fn viewing_nation(game: &Game) -> i16 {
         EVERY_SQUARE_SEEN
     } else {
         game.header.view_nation()
+    }
+}
+
+/// The original's `DrawMapRegion`: as `DrawMap` does, for `columns` by `rows` squares from
+/// `column` and `row`, cut down to the view: draws their terrain, the settlements and
+/// colonies of the view over it, copies the squares to the map window and the small map,
+/// and draws their units; copies them to the screen only when `is_shown` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_map_region(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    mini_map: &MiniMapPicture,
+    mut column: i16,
+    mut row: i16,
+    mut columns: i16,
+    mut rows: i16,
+    is_shown: bool,
+    fonts: PopupFonts,
+) {
+    conform_to_view_size(&game.view, &mut column, &mut row, &mut columns, &mut rows);
+    let viewer = viewing_nation(game);
+    generate_terrain_map_region(game, host, column, row, columns, rows, viewer);
+    draw_settlements_view(game, host, controls, report, fonts);
+    draw_colonies_view(game, host);
+    update_terrain_region(
+        game, host, controls, report, mini_map, column, row, columns, rows, fonts,
+    );
+    generate_units_region(
+        game, host, controls, report, column, row, columns, rows, fonts,
+    );
+    if is_shown {
+        show_map_region(game, host, column, row, columns, rows);
     }
 }
 
