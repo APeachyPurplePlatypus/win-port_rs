@@ -732,6 +732,7 @@ delete_colony
 close_move
 move_dist
 collect_stats
+plan_strategy
 find_4
 force_map
 set_map_view_mode

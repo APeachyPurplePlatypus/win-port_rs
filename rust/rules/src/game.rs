@@ -67,6 +67,7 @@ use crate::resources::{TerrainBonuses, TERRAIN_BONUS_COUNT};
 use crate::route::{Route, RouteTable, ROUTE_TABLE_CAPACITY};
 use crate::screen_area::Point;
 use crate::settlement::{Settlement, SettlementTable, SETTLEMENT_TABLE_CAPACITY};
+use crate::sketch::Sketch;
 use crate::strategy::{Plan, PlanTable, StrategyTable, PLAN_COUNT, STRATEGY_COUNT};
 use crate::string_lists::LOADED_STRING_BYTES;
 use crate::terrain::{TerrainFacts, TerrainFactsTable, TERRAIN_FACTS_COUNT};
@@ -525,6 +526,20 @@ pub struct Game {
     pub strategies: StrategyTable,
     /// How the computer judges each European power to stand on each body of land.
     pub region_states: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+    /// A coarse map of where the planning power has units and colonies.
+    pub sketch: Sketch,
+    /// For each European power, how many times planning found one of its colonies with
+    /// cargo worth fetching.
+    pub colonies_with_cargo: [i16; EUROPEAN_NATION_COUNT as usize],
+    /// A count of units on each body of land that the computer's moves keep.
+    pub region_unit_tallies: [u8; REGION_COUNT],
+    /// For each body of land, the largest colony of another European power there, or the
+    /// number of other powers' units there up to four, whichever is greater.
+    pub rival_presence: [u8; REGION_COUNT],
+    /// One bit for each body of land the planning power means to attack over land.
+    pub regions_marked_for_attack: i16,
+    /// One bit for each body of land the planning power means to settle from the sea.
+    pub regions_marked_for_settling: i16,
     pub plans: PlanTable,
     pub pickups: PickupTable,
     pub cash_flow: CashFlow,
@@ -967,6 +982,12 @@ impl Game {
             father_seats: FatherSeats::BLANK,
             strategies: [Plan::BLANK; STRATEGY_COUNT],
             region_states: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
+            sketch: Sketch::BLANK,
+            colonies_with_cargo: [0; EUROPEAN_NATION_COUNT as usize],
+            region_unit_tallies: [0; REGION_COUNT],
+            rival_presence: [0; REGION_COUNT],
+            regions_marked_for_attack: 0,
+            regions_marked_for_settling: 0,
             plans: [Plan::BLANK; PLAN_COUNT],
             pickups: [Pickup::BLANK; PICKUP_COUNT],
             cash_flow: CashFlow::NOTHING,

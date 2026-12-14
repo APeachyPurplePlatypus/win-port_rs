@@ -14,9 +14,11 @@ pub const STRATEGY_COUNT: usize = NATIONS_WITH_PLANS * STRATEGIES_OF_A_NATION;
 pub const PLANS_OF_A_NATION: usize = 64;
 pub const PLAN_COUNT: usize = NATIONS_WITH_PLANS * PLANS_OF_A_NATION;
 
+const X_OFFSET: usize = 0;
+const Y_OFFSET: usize = 1;
 const KIND_OFFSET: usize = 2;
 const PRIORITY_OFFSET: usize = 3;
-const NO_KIND: i8 = -1;
+pub const NO_KIND: i8 = -1;
 const NO_PRIORITY: i8 = 0;
 
 /// Something the computer means to do at a square: the square, the kind of thing and how
@@ -40,6 +42,24 @@ impl AsMut<[u8]> for Plan {
 
 impl Plan {
     pub const BLANK: Plan = Plan([0; PLAN_RECORD_BYTES]);
+
+    pub fn x(&self) -> i8 {
+        self.0[X_OFFSET] as i8
+    }
+
+    pub fn y(&self) -> i8 {
+        self.0[Y_OFFSET] as i8
+    }
+
+    /// What kind of thing is planned, -1 for an empty entry.
+    pub fn kind(&self) -> i8 {
+        self.0[KIND_OFFSET] as i8
+    }
+
+    /// How much the plan matters, more for more.
+    pub fn priority(&self) -> i8 {
+        self.0[PRIORITY_OFFSET] as i8
+    }
 }
 
 /// Sixteen strategies for each European power, one power after another.
