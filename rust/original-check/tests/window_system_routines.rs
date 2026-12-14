@@ -35,6 +35,7 @@ use colonization_rules::child_window_making::{
     COL_CHILD_ON_SIZE,
 };
 use colonization_rules::choice_presses::*;
+use colonization_rules::close_route::close_move;
 use colonization_rules::colonist::NAME_OFFSET as SPECIALTY_NAME_OFFSET;
 use colonization_rules::colonist::SCHOOL_OFFSET as SPECIALTY_SCHOOL_OFFSET;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
@@ -17524,6 +17525,261 @@ fn delete_colony_matches_the_original() {
         .collect();
     eprintln!("delete_colony cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("delete_colony", &cases, delete_colony_case);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PATH_MAP_COLUMNS: i16 = 20;
+const PATH_MAP_ROWS: i16 = 20;
+const PATH_MAP_SQUARES: usize = (PATH_MAP_COLUMNS * PATH_MAP_ROWS) as usize;
+const PATH_TERRAINS: usize = 29;
+const PATH_WINDOW_SQUARES: usize = 16 * 16;
+const PATH_REACH: i16 = 8;
+
+/// A short-range route searched by `close_move`, as in its runner.
+struct CloseMoveCase {
+    planes: [[u8; PATH_MAP_SQUARES]; 4],
+    scenery_seed: i16,
+    target: [i16; 2],
+    last_target: [i16; 2],
+    unit_type: i16,
+    moving_nation: i16,
+    is_every_step_flat: i16,
+    is_shown: i16,
+    debug_flags: i16,
+    reveal_all: i16,
+    view_nation: i16,
+    start: [i16; 2],
+    limit: i16,
+    costs: [u8; PATH_WINDOW_SQUARES],
+    movements: [u8; PATH_TERRAINS],
+    moves: [u8; UNIT_TYPE_COUNT],
+    controls: [u8; 4],
+    treaties: [[u8; 4]; 4],
+}
+
+impl DrawnCaseWithMore for CloseMoveCase {
+    fn drawn(&self) -> &DrawnCase {
+        &DrawnCase::PLAIN
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes: Vec<u8> = self.planes.iter().flatten().copied().collect();
+        for number in [
+            self.scenery_seed,
+            self.target[0],
+            self.target[1],
+            self.last_target[0],
+            self.last_target[1],
+            self.unit_type,
+            self.moving_nation,
+            self.is_every_step_flat,
+            self.is_shown,
+            self.debug_flags,
+            self.reveal_all,
+            self.view_nation,
+            self.start[0],
+            self.start[1],
+            self.limit,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.costs);
+        bytes.extend(self.movements);
+        bytes.extend(self.moves);
+        bytes.extend(self.controls);
+        bytes.extend(self.treaties.iter().flatten());
+        bytes
+    }
+}
+
+/// One unit on each square whose features show units, of the nation that holds the square,
+/// in the order of the squares, as the runner puts them.
+fn put_path_units(game: &mut Game) {
+    let mut unit_count: i16 = 0;
+    for square in 0..PATH_MAP_SQUARES {
+        if game.map.features[square] & 0x01 == 0 {
+            continue;
+        }
+        let mut unit = [0; UNIT_BYTES];
+        unit[0] = (square % PATH_MAP_COLUMNS as usize) as u8;
+        unit[1] = (square / PATH_MAP_COLUMNS as usize) as u8;
+        unit[3] = game.map.continents[square] >> 4;
+        unit[24..26].copy_from_slice(&(-1i16).to_le_bytes());
+        unit[26..28].copy_from_slice(&(-1i16).to_le_bytes());
+        game.units.records[unit_count as usize] = Unit(unit);
+        unit_count += 1;
+    }
+    game.header.set_unit_count(unit_count);
+}
+
+fn close_move_case(
+    case: &CloseMoveCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let [terrain, features, continents, sites] = case.planes.map(|plane| plane.to_vec());
+    game.map_size = MapSize {
+        width: PATH_MAP_COLUMNS,
+        height: PATH_MAP_ROWS,
+    };
+    game.map = MapPlanes {
+        terrain,
+        features,
+        continents,
+        sites,
+    };
+    game.steps = StepTables {
+        column_steps: COMPASS_COLUMN_STEPS,
+        row_steps: COMPASS_ROW_STEPS,
+        ..StepTables::BLANK
+    };
+    game.scenery_seed = case.scenery_seed;
+    put_path_units(game);
+    let header = &mut game.header.0;
+    for (offset, value) in [
+        (HEADER_REVEAL_ALL_OFFSET, case.reveal_all),
+        (HEADER_VIEW_NATION_OFFSET, case.view_nation),
+    ] {
+        header[offset..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    game.debug_flags = case.debug_flags;
+    for (facts, movement) in game.terrain_facts.iter_mut().zip(case.movements) {
+        facts.0[TERRAIN_MOVEMENT_OFFSET] = movement;
+    }
+    for (record, moves) in game.unit_types.iter_mut().zip(case.moves) {
+        record.0[unit_type::MOVES_OFFSET] = moves;
+    }
+    for nation in 0..4 {
+        let control = NationControl(case.controls[nation] as i8);
+        game.nation_texts[nation].set_control(control);
+        game.nations[nation].0[colonization_rules::nation::TREATIES_OFFSET..][..4]
+            .copy_from_slice(&case.treaties[nation]);
+    }
+    let path = &mut game.path_search;
+    [path.target_column, path.target_row] = case.target;
+    [path.near_target_column, path.near_target_row] = case.last_target;
+    path.unit_type = case.unit_type;
+    path.moving_nation = case.moving_nation;
+    path.is_every_step_flat = case.is_every_step_flat != 0;
+    path.is_shown = case.is_shown != 0;
+    path.near_costs = case.costs;
+    let direction = close_move(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        case.start[0],
+        case.start[1],
+        case.limit,
+        START_FONTS[0],
+    );
+    let path = &game.path_search;
+    let mut answer = Vec::new();
+    for number in [
+        path.result,
+        path.target_column,
+        path.target_row,
+        path.near_target_column,
+        path.near_target_row,
+        path.queue_head,
+        path.queue_tail,
+    ] {
+        answer.extend(number.to_le_bytes());
+    }
+    answer.extend(path.near_costs);
+    answer.extend(path.queue_columns);
+    answer.extend(path.queue_rows);
+    answer.extend(game.view.center_column.to_le_bytes());
+    answer.extend(game.view.center_row.to_le_bytes());
+    ([direction, 0], answer)
+}
+
+/// A map of land and water with rivers, hills and mountains; units, settlements, roads and
+/// ploughed fields; the open sea and other waters; and squares held by the powers, a tribe or
+/// nobody.
+fn path_planes(dice: &mut Dice) -> [[u8; PATH_MAP_SQUARES]; 4] {
+    const OPEN_SEA: u8 = 1;
+    const NOBODY: u8 = 15;
+    let water_share = dice.pick(&[0, 2, 4, 6]);
+    let mut planes = [[0; PATH_MAP_SQUARES]; 4];
+    for square in 0..PATH_MAP_SQUARES {
+        let kind = if dice.roll(8) < water_share {
+            dice.pick(&[25, 25, 26])
+        } else {
+            dice.roll(25) as u8
+        };
+        let height = dice.pick(&[0, 0, 0, 0x20, 0x80]);
+        let river = dice.pick(&[0, 0, 0x40]);
+        planes[0][square] = kind | height | river;
+        planes[1][square] = dice.pick(&[0, 0, 0, 0x01, 0x02, 0x08, 0x08, 0x40, 0x09, 0x4a]);
+        let region = dice.pick(&[OPEN_SEA, OPEN_SEA, 2, 3]);
+        let owner = dice.pick(&[0, 1, 2, 3, 8, NOBODY, NOBODY, NOBODY]);
+        planes[2][square] = owner << 4 | region;
+        planes[3][square] = dice.roll(0x100) as u8;
+    }
+    planes
+}
+
+fn random_close_move_case(dice: &mut Dice) -> CloseMoveCase {
+    let target = [dice.roll(20) as i16, dice.roll(20) as i16];
+    let reach = dice.pick(&[1, PATH_REACH]);
+    let start = target.map(|place| {
+        (place + dice.roll(2 * reach as u32) as i16 - reach).clamp(0, PATH_MAP_COLUMNS - 1)
+    });
+    let mut planes = path_planes(dice);
+    if dice.roll(3) == 0 {
+        let square = (target[1] * PATH_MAP_COLUMNS + target[0]) as usize;
+        planes[1][square] |= 0x02;
+        planes[2][square] = (dice.roll(4) as u8) << 4 | (planes[2][square] & 0x0f);
+    }
+    let last_target = if dice.roll(2) == 0 {
+        target
+    } else {
+        [dice.roll(20) as i16, dice.roll(20) as i16]
+    };
+    let costs = if dice.roll(2) == 0 {
+        [0; PATH_WINDOW_SQUARES]
+    } else {
+        std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3, 5, 8, 12, 30]))
+    };
+    CloseMoveCase {
+        planes,
+        scenery_seed: dice.pick(&[0, 3, 0x51]),
+        target,
+        last_target,
+        unit_type: dice.pick(&[0, 1, 8, 12, 13, 14, 18, 19, 20, 22]),
+        moving_nation: dice.pick(&[-1, 0, 1, 2, 3]),
+        is_every_step_flat: dice.pick(&[0, 0, 0, 1]),
+        is_shown: dice.pick(&[0, 0, 0, 0, 0, 1]),
+        debug_flags: dice.pick(&[0, 0, 0x10, 0x10, 0x0f]),
+        reveal_all: dice.pick(&[0, 1]),
+        view_nation: dice.pick(&[-1, 0, 1, 2]),
+        start,
+        limit: dice.pick(&[3, 6, 12, 25, 0x63, 0xc8]),
+        costs,
+        movements: std::array::from_fn(|_| dice.pick(&[1, 1, 2, 3, 4])),
+        moves: std::array::from_fn(|_| dice.pick(&[1, 3, 4, 6])),
+        controls: std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3])),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+    }
+}
+
+/// Routes searched afresh and from the costs the last search left, for land units and
+/// ships, slow kinds and kinds that keep off rumours, with every step flat or not, for any
+/// nation or none, now and then shown for debugging. Every square that shows units has one:
+/// `top_unit_in_square`, whose answer the search throws away, is seen only in the message
+/// it gives when one is missing, and its own check covers that. The start lies within the target's
+/// window, often next to the target, and the target often holds a colony: the original reads
+/// the start's cost from the grid wherever it lies.
+#[test]
+fn close_move_matches_the_original() {
+    let mut dice = Dice(0xc105);
+    let cases: Vec<CloseMoveCase> = (0..1500)
+        .map(|_| random_close_move_case(&mut dice))
+        .filter(|case| is_drawn_in_calls_compared(case, close_move_case))
+        .collect();
+    eprintln!("close_move cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("close_move", &cases, close_move_case);
 }
 
 #[test]

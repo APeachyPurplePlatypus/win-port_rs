@@ -47,8 +47,8 @@ const REGION_MASK: u8 = 0x0f;
 /// The feature bit of a square that has a unit on it.
 pub const UNIT_FEATURE: u8 = 0x01;
 /// The feature bit of a square that has a colony or a native settlement on it.
-const SETTLEMENT_FEATURE: u8 = 0x02;
-const ROAD_FEATURE: u8 = 0x08;
+pub const SETTLEMENT_FEATURE: u8 = 0x02;
+pub const ROAD_FEATURE: u8 = 0x08;
 const PLOWED_FEATURE: u8 = 0x40;
 const OWNER_SHIFT: u32 = 4;
 const OWNER_FOR_NOBODY: u8 = 15;
