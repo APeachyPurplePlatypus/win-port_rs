@@ -17,7 +17,9 @@ use colonization_rules::bordered_window::{
 };
 use colonization_rules::boycott_lifting::free_boycott;
 use colonization_rules::building::{
-    GREATER_BUILDING_OFFSET, LESSER_BUILDING_OFFSET, NAME_OFFSET as BUILDING_NAME_OFFSET,
+    FAMILY_OFFSET as BUILDING_FAMILY_OFFSET, GREATER_BUILDING_OFFSET,
+    KIND_OFFSET as BUILDING_KIND_OFFSET, LESSER_BUILDING_OFFSET,
+    NAME_OFFSET as BUILDING_NAME_OFFSET,
 };
 use colonization_rules::building_arrival::colony_win_do_building_fizzle;
 use colonization_rules::cargo_capture::capture_cargo;
@@ -80,6 +82,7 @@ use colonization_rules::colony_unit_orders::colony_win_colony_click_units;
 use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
+use colonization_rules::construction_completion::produce_something;
 use colonization_rules::construction_menu::colony_win_build_list_add;
 use colonization_rules::construction_purchase::{colony_hammer_buy, colony_win_colony_hammer_buy};
 use colonization_rules::control::{
@@ -1059,7 +1062,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 241] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 243] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1416,6 +1419,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 241] = [
         b"%NUMBER0 %STRING1 of %STRING0 join the Continental Army\n\0",
     ),
     (b"TORYUPRISING", b"Tories rise in %STRING0\n\0"),
+    (b"BUILT", b"%STRING1 built in %STRING0\n\0"),
+    (b"NOMOREWAREHOUSE", b"No more storage in %STRING0\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -2737,8 +2742,57 @@ impl TickClock for NotingSystem {
         let Some(run) = &mut self.popup_run else {
             return self.answer as i32;
         };
+        let lent_ticks = TICKS_LENT_TO_A_CLOCK.with(Cell::get);
+        if let Some(lent_ticks) = lent_ticks {
+            run.ticks = lent_ticks;
+        }
         let ticks = run.ticks;
         run.ticks = ticks.wrapping_add(run.tick_step);
+        if lent_ticks.is_some() {
+            TICKS_LENT_TO_A_CLOCK.with(|lent| lent.set(Some(run.ticks)));
+        }
+        ticks
+    }
+}
+
+thread_local! {
+    /// While a routine is given a clock of its own beside the system, the ticks the two
+    /// read in turn, as the oracle's one clock gives them.
+    static TICKS_LENT_TO_A_CLOCK: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+/// A clock that reads the popup's ticks with the system, moving them on by the popup's step
+/// at each reading.
+struct ClockOfThePopup {
+    tick_step: i32,
+}
+
+impl ClockOfThePopup {
+    /// Lends the popup's ticks to a clock until [`ClockOfThePopup::give_back`].
+    fn lent_by(system: &NotingSystem) -> ClockOfThePopup {
+        let run = system
+            .popup_run
+            .expect("a clock of the popup is lent while a popup runs");
+        TICKS_LENT_TO_A_CLOCK.with(|lent| lent.set(Some(run.ticks)));
+        ClockOfThePopup {
+            tick_step: run.tick_step,
+        }
+    }
+
+    fn give_back(self, system: &mut NotingSystem) {
+        let ticks = TICKS_LENT_TO_A_CLOCK.with(|lent| lent.take());
+        if let (Some(run), Some(ticks)) = (&mut system.popup_run, ticks) {
+            run.ticks = ticks;
+        }
+    }
+}
+
+impl TickClock for ClockOfThePopup {
+    fn ticks(&mut self) -> i32 {
+        let ticks = TICKS_LENT_TO_A_CLOCK
+            .with(Cell::get)
+            .expect("the popup's ticks are lent to this clock");
+        TICKS_LENT_TO_A_CLOCK.with(|lent| lent.set(Some(ticks.wrapping_add(self.tick_step))));
         ticks
     }
 }
@@ -33111,6 +33165,7 @@ struct AskCase {
     purchase: Option<PurchaseCase>,
     war: Option<WarCase>,
     uprising: Option<UprisingCase>,
+    completion: Option<CompletionCase>,
     sound: Option<SoundCase>,
     music: Option<MusicCase>,
     europe_start: Option<EuropeStartCase>,
@@ -39022,6 +39077,210 @@ fn random_uprising_case(dice: &mut Dice, explored: &mut ExploreCase) -> Uprising
     }
 }
 
+/// A colony finishing its construction item, on a created unit's case whose current colony
+/// the generator laid out: the colony, whether it is the player's and its screen open,
+/// whether the player zoomed to it before, the colony mode, the number colonies are reseeded
+/// from, each power's artillery credit, the music, and the generator's state.
+#[derive(Clone)]
+struct CompletionCase {
+    colony: i16,
+    is_players: i8,
+    is_window_open: i16,
+    has_zoomed: u8,
+    colony_mode: u8,
+    seed_base: i32,
+    credits: [u8; 4],
+    music: [i16; 11],
+    generator_state: u32,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const COMPLETION_NAMES: usize = 3;
+const COMPLETION_NO_NEW_BUILDING: i16 = -1;
+const COMPLETION_BUILDINGS: usize = 42;
+const COMPLETION_HAMMERS_OFFSET: usize = 146;
+const COMPLETION_ITEM_OFFSET: usize = 148;
+const COMPLETION_WAREHOUSE_LEVEL_OFFSET: usize = 149;
+const COMPLETION_CAPITOL_LEVEL_OFFSET: usize = 150;
+/// Items: the warehouse and its expansion, the capitol and its expansion, the buildings
+/// that stir the music, others, each unit kind made, and items that are nothing.
+const COMPLETION_ITEMS: [i8; 26] = [
+    0x0f, 0x0f, 0x10, 0x10, 0x10, 0x1e, 0x1e, 0x1f, 0x1f, 3, 4, 0x13, 0x14, 0, 9, 0x29, 42, 42, 42,
+    43, 46, 48, -1, 49, 0x7f, -0x80,
+];
+const COMPLETION_LEVELS: [u8; 6] = [0, 1, 2, 2, 3, 0xff];
+const COMPLETION_STATUSES: [u8; 4] = [0, 0x80, 0x41, 0x7f];
+
+impl CompletionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.colony.to_le_bytes().to_vec();
+        bytes.push(self.is_players as u8);
+        bytes.extend(self.is_window_open.to_le_bytes());
+        bytes.push(self.has_zoomed);
+        bytes.push(self.colony_mode);
+        bytes.extend(self.seed_base.to_le_bytes());
+        bytes.extend(self.credits);
+        bytes.extend(numbers_bytes(&self.music));
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn tracks(&self) -> i16 {
+        self.music[4]
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        serve_the_search_pool(game);
+        game.misc_words[MISC_CONTINUE_TURN] = 1;
+        game.misc_words[MISC_ZOOM_TO_COLONY] = 0;
+        for (building, record) in game.buildings.iter_mut().enumerate() {
+            let family = building * SITE_COUNT / COMPLETION_BUILDINGS;
+            record.0[BUILDING_NAME_OFFSET..][..2]
+                .copy_from_slice(&((building % COMPLETION_NAMES) as i16).to_le_bytes());
+            record.0[BUILDING_FAMILY_OFFSET] = family as u8;
+            record.0[BUILDING_KIND_OFFSET] = kind_of_completion_place(family);
+        }
+        for (kind, record) in game.unit_types.iter_mut().enumerate() {
+            record.0[unit_type::NAME_OFFSET..][..2]
+                .copy_from_slice(&((kind % COMPLETION_NAMES) as i16).to_le_bytes());
+        }
+        game.site_kinds.fill(0);
+        game.site_slots.fill(0);
+        game.site_buildings.fill(0);
+        game.seed_base = self.seed_base;
+        game.current.colony_requested = self.colony;
+        game.current.colony_record = self.colony as usize;
+        game.current.is_colony_of_viewing_player = self.is_players != 0;
+        game.is_colony_window_open = self.is_window_open != 0;
+        game.has_zoomed_to_the_colony = self.has_zoomed != 0;
+        game.colony_mode = self.colony_mode;
+        game.new_building = COMPLETION_NO_NEW_BUILDING;
+        let view = &mut game.view;
+        [
+            view.first_column,
+            view.first_row,
+            view.last_column,
+            view.last_row,
+        ] = [0, 0, EXPLORE_MAP_SIDE, EXPLORE_MAP_SIDE];
+        for (record, credit) in game.nations.iter_mut().zip(self.credits) {
+            record.0[nation::ARTILLERY_CREDIT_OFFSET] = credit;
+        }
+        let [music, event_music, effects, change, _, pending, playing, mood, mood_before, game_disc, other_disc] =
+            self.music;
+        game.background_music_on = music;
+        game.event_music_on = event_music;
+        game.sound_effects_on = effects;
+        game.music_change = change;
+        game.pending_tune = pending;
+        game.current_tune = playing;
+        game.mood = mood;
+        game.next_mood = 0;
+        game.previous_mood = mood_before;
+        game.is_game_disc_in_drive = game_disc != 0;
+        game.is_other_disc_in_drive = other_disc != 0;
+        game.random.state = self.generator_state;
+    }
+
+    fn written(
+        game: &Game,
+        system: &NotingSystem,
+        (tracks_played, last_track): (i16, i16),
+    ) -> Vec<u8> {
+        let mut bytes = game.colonies[game.current.colony_record].0.to_vec();
+        bytes.extend(
+            game.nations[..4]
+                .iter()
+                .map(|record| record.0[nation::ARTILLERY_CREDIT_OFFSET]),
+        );
+        bytes.extend(game.new_building.to_le_bytes());
+        bytes.push(u8::from(game.has_zoomed_to_the_colony));
+        bytes.push(game.colony_mode);
+        bytes.extend(game.site_kinds);
+        bytes.extend(game.site_slots.map(|line| line as u8));
+        bytes.extend(game.site_buildings.map(|building| building as u8));
+        bytes.extend(numbers_bytes(&[
+            game.music_change,
+            i16::from(game.is_game_disc_in_drive),
+            i16::from(game.is_other_disc_in_drive),
+            game.pending_tune,
+            game.current_tune,
+            game.mood,
+            game.previous_mood,
+            game.next_mood,
+            system.disc.player_calls,
+            tracks_played,
+            last_track,
+        ]));
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the kind of each place of the colony screen.
+fn kind_of_completion_place(place: usize) -> u8 {
+    match place {
+        0..=6 => 0,
+        7..=10 => 1,
+        11..=12 => 2,
+        13 => 3,
+        _ => 4,
+    }
+}
+
+/// A construction's case, with the current colony moved inside the map, made one of the
+/// powers', and given an item, levels of warehouse and capitol, buildings that hold the item
+/// or not, a status and hammers.
+fn random_completion_case(dice: &mut Dice, explored: &mut ExploreCase) -> CompletionCase {
+    let colony = dice.roll(EXPLORE_COLONIES as u32) as i16;
+    let record = &mut explored.colonies[colony as usize];
+    record[colony::X_OFFSET] = 1 + dice.roll(UPRISING_PLACES) as u8;
+    record[colony::Y_OFFSET] = 1 + dice.roll(UPRISING_PLACES) as u8;
+    record[colony::NATION_OFFSET] = dice.roll(4) as u8;
+    record[colony::NAME_OFFSET..][..6].copy_from_slice(b"Built\0");
+    let item = dice.pick(&COMPLETION_ITEMS);
+    record[COMPLETION_ITEM_OFFSET] = item as u8;
+    record[COMPLETION_WAREHOUSE_LEVEL_OFFSET] = dice.pick(&COMPLETION_LEVELS);
+    record[COMPLETION_CAPITOL_LEVEL_OFFSET] = dice.pick(&COMPLETION_LEVELS);
+    record[colony::STATUS_OFFSET] = dice.pick(&COMPLETION_STATUSES);
+    record[COMPLETION_HAMMERS_OFFSET..][..2]
+        .copy_from_slice(&(dice.roll(0x200) as i16).to_le_bytes());
+    let building_bits = &mut record[BUILDING_BITS_OFFSET..][..6];
+    for byte in building_bits.iter_mut() {
+        *byte = dice.roll(0x100) as u8;
+    }
+    if (0..COMPLETION_BUILDINGS as i8).contains(&item) {
+        let (byte, bit) = (item as usize / 8, 1u8 << (item % 8));
+        if dice.roll(2) == 0 {
+            building_bits[byte] &= !bit;
+        } else {
+            building_bits[byte] |= bit;
+        }
+    }
+    CompletionCase {
+        colony,
+        is_players: dice.pick(&[0, 1, 1, -1]),
+        is_window_open: dice.pick(&[0, 0, 1, 2]),
+        has_zoomed: dice.roll(2) as u8,
+        colony_mode: dice.pick(&[0, 1, 5]),
+        seed_base: dice.pick(&[0, 77, 0x1234_5678]),
+        credits: std::array::from_fn(|_| dice.pick(&[0, 1, 0xff])),
+        music: [
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+            dice.pick(&TRACK_COUNTS),
+            dice.pick(&TUNES_ASKED),
+            dice.pick(&TUNES_PLAYING),
+            dice.roll(5) as i16,
+            dice.roll(5) as i16,
+            dice.roll(2) as i16,
+            dice.roll(2) as i16,
+        ],
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
 /// The ticks the generator is restarted from: in half the cases ticks whose first roll
 /// lets the crown go to war, where the case brings it that far.
 fn war_ticks(dice: &mut Dice, war: &WarCase) -> i32 {
@@ -42315,6 +42574,9 @@ impl AskCase {
         if let Some(uprising) = &self.uprising {
             bytes.extend(uprising.oracle_input());
         }
+        if let Some(completion) = &self.completion {
+            bytes.extend(completion.oracle_input());
+        }
         if let Some(sound) = &self.sound {
             bytes.extend(sound.oracle_input());
         }
@@ -42590,6 +42852,9 @@ impl AskCase {
         if let Some(uprising) = &self.uprising {
             uprising.set_up(&mut game);
         }
+        if let Some(completion) = &self.completion {
+            completion.set_up(&mut game);
+        }
         if let Some(sound) = &self.sound {
             sound.set_up(&mut game);
         }
@@ -42688,6 +42953,9 @@ impl AskCase {
         }
         if let Some(kill) = &self.kill {
             system.disc.track_count = kill.tracks();
+        }
+        if let Some(completion) = &self.completion {
+            system.disc.track_count = completion.tracks();
         }
         let typed = usize::try_from(self.typed)
             .ok()
@@ -42848,6 +43116,9 @@ impl AskCase {
         }
         if let (Some(_), Some(created)) = (&self.uprising, &self.creation) {
             bytes.extend(UprisingCase::written(&game, created));
+        }
+        if self.completion.is_some() {
+            bytes.extend(CompletionCase::written(&game, &system, tracks_played));
         }
         if self.sound.is_some() {
             bytes.extend(SoundCase::written(&game, &system));
@@ -43189,6 +43460,9 @@ enum Asking {
     DeclaringWar,
     /// A colony's Tories rise, as the created unit's case and the uprising's lay out.
     RisingTories,
+    /// A colony finishes its construction item, as the created unit's case and the
+    /// construction's lay out.
+    Constructing,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
     /// lay out.
     Purchasing,
@@ -43418,6 +43692,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Purchasing
         | Asking::DeclaringWar
         | Asking::RisingTories
+        | Asking::Constructing
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
@@ -43521,6 +43796,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Purchasing
                 | Asking::DeclaringWar
                 | Asking::RisingTories
+                | Asking::Constructing
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -43879,7 +44155,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MakingOnTheDocks
         | Asking::Purchasing
         | Asking::DeclaringWar
-        | Asking::RisingTories => Some(random_explore_case(dice)),
+        | Asking::RisingTories
+        | Asking::Constructing => Some(random_explore_case(dice)),
         _ => None,
     };
     let mut creation = match asking {
@@ -43892,7 +44169,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::MakingOnTheDocks
         | Asking::Purchasing
         | Asking::DeclaringWar
-        | Asking::RisingTories => Some(random_create_case(dice)),
+        | Asking::RisingTories
+        | Asking::Constructing => Some(random_create_case(dice)),
         _ => None,
     };
     let mut job = match (asking, &mut exploration, &mut creation) {
@@ -43917,6 +44195,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let uprising = match (asking, &mut exploration) {
         (Asking::RisingTories, Some(explored)) => Some(random_uprising_case(dice, explored)),
+        _ => None,
+    };
+    let completion = match (asking, &mut exploration) {
+        (Asking::Constructing, Some(explored)) => Some(random_completion_case(dice, explored)),
         _ => None,
     };
     let colony_founding = match (asking, &mut exploration, &creation, &job) {
@@ -44100,6 +44382,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::TryingJob
         | Asking::AddingToColony
         | Asking::FoundingColony
+        | Asking::Constructing
         | Asking::Announcing => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
@@ -44199,6 +44482,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         purchase,
         war,
         uprising,
+        completion,
         sound,
         music,
         europe_start,
@@ -50190,6 +50474,28 @@ fn tory_unrest_matches_the_original() {
         Asking::RisingTories,
         3000,
         0x7041,
+    );
+}
+
+/// Each construction item finished: buildings the colony has or lacks, the warehouse and
+/// the capitol at each level, the buildings that stir the music, each unit kind, artillery
+/// for powers played by a person or not, and items that are nothing; for the player's
+/// colony or another's, on the colony screen or off it, zoomed to before or not, with every
+/// setting of the music.
+#[test]
+fn produce_something_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "produce_something",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockOfThePopup::lent_by(system);
+            produce_something(game, system, &mut clock, controls, report, fonts);
+            clock.give_back(system);
+            CREATE_MADE.with(|made| made.set(0));
+            0
+        },
+        Asking::Constructing,
+        3000,
+        0xb11d,
     );
 }
 

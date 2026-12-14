@@ -538,6 +538,9 @@ pub struct Game {
     /// The building the colony screen is to bring in with a wipe when it is next shown, or
     /// none.
     pub new_building: i16,
+    /// Whether the player zoomed to the colony whose turn it is, from one of its messages:
+    /// its later messages then no longer offer to.
+    pub has_zoomed_to_the_colony: bool,
     /// The liberty bells the current colony's printing press and newspaper add.
     pub bells_extra: u8,
     /// How often this turn ore or silver was taken from a square with a resource of it.
@@ -968,6 +971,7 @@ impl Game {
             site_buildings: [0; SITE_COUNT],
             site_places: [Point { x: 0, y: 0 }; SITE_COUNT],
             new_building: 0,
+            has_zoomed_to_the_colony: false,
             bells_extra: 0,
             depletion_rolls: 0,
             center_food: 0,
