@@ -27,6 +27,7 @@ use colonization_rules::cargo_choosing::choose_cargo;
 use colonization_rules::cargo_dumping::orders_overboard;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::cheat_menu::{memory_check, test_routine};
+use colonization_rules::cheat_players::cheat_menu_human;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
@@ -1065,7 +1066,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 244] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 246] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1425,6 +1426,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 244] = [
     (b"BUILT", b"%STRING1 built in %STRING0\n\0"),
     (b"NOMOREWAREHOUSE", b"No more storage in %STRING0\n\0"),
     (b"DEPLETION", b"The mine near %STRING0 is worked out\n\0"),
+    (
+        b"SETHUMAN",
+        b"Who leads?\nFirst\nSecond\nThird\nFourth\nNobody\n\0",
+    ),
+    (b"SETAUTO", b"Play on alone?\nYes\nNo\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -33200,6 +33206,7 @@ struct AskCase {
     demand: Option<DemandCase>,
     welcome: Option<WelcomeCase>,
     cheat_test: Option<CheatTestCase>,
+    human_cheat: Option<HumanCheatCase>,
     mission: Option<MissionCase>,
     edict: Option<EdictCase>,
     routes: Option<RoutesListed>,
@@ -36203,6 +36210,75 @@ struct CheatTestCase {
 }
 
 const COUNTS_SHOWN: [i16; 7] = [0, 1, 9, 10, 1234, 32767, -32768];
+
+/// The powers' controls, the nations leading, taking the turn and viewed, and whether the
+/// game plays itself and the turn starts again from choosing a unit, before the cheat menu
+/// hands a power to the human player.
+#[derive(Clone)]
+struct HumanCheatCase {
+    controls: [u8; 4],
+    nations: [i16; 3],
+    is_autoplay: bool,
+    is_unit_reselected: bool,
+}
+
+/// Answers to which power the human player leads, one-based: each power, the item past
+/// them, cancelled and past every item. The same answers are given to whether the game is to
+/// play itself, whose first item turns it on.
+///
+/// Left out: the answer 0, which would hand nation -1 to the human player, a write before
+/// the table of nations, which the port stops at.
+const HUMAN_PLAYER_ANSWERS: [i16; 7] = [1, 2, 3, 4, 5, -1, 0x65];
+const CONTROLS_BEFORE: [u8; 4] = [0, 1, 2, 3];
+const NATIONS_BEFORE: [i16; 3] = [0, 3, 5];
+
+fn random_human_cheat_case(dice: &mut Dice) -> HumanCheatCase {
+    HumanCheatCase {
+        controls: std::array::from_fn(|_| dice.pick(&CONTROLS_BEFORE)),
+        nations: std::array::from_fn(|_| dice.pick(&NATIONS_BEFORE)),
+        is_autoplay: dice.roll(2) == 1,
+        is_unit_reselected: dice.roll(2) == 1,
+    }
+}
+
+impl HumanCheatCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.controls.to_vec();
+        bytes.extend(numbers_bytes(&self.nations));
+        bytes.extend(numbers_bytes(&[
+            i16::from(self.is_autoplay),
+            i16::from(self.is_unit_reselected),
+        ]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control as i8));
+        }
+        let [player, turn, view] = self.nations;
+        game.header.set_player_nation(player);
+        game.header.set_turn_nation(turn);
+        game.header.set_view_nation(view);
+        game.is_autoplay = self.is_autoplay;
+        game.is_unit_reselected = self.is_unit_reselected;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game.nation_texts[..4]
+            .iter()
+            .map(|nation_text| nation_text.control().0 as u8)
+            .collect();
+        bytes.extend(numbers_bytes(&[
+            game.header.player_nation(),
+            game.header.turn_nation(),
+            game.header.view_nation(),
+            i16::from(game.is_autoplay),
+            i16::from(game.is_unit_reselected),
+        ]));
+        bytes
+    }
+}
 
 /// The crown's war chest and force: the game's flags, difficulty, year and mother country,
 /// the expeditionary force, and for each power its control, war chest, the count the
@@ -42627,6 +42703,9 @@ impl AskCase {
                 cheat_test.colony_count,
             ]));
         }
+        if let Some(human_cheat) = &self.human_cheat {
+            bytes.extend(human_cheat.oracle_input());
+        }
         if let Some(edict) = &self.edict {
             bytes.extend(edict.oracle_input());
         }
@@ -42907,6 +42986,9 @@ impl AskCase {
             game.header.set_game_flags(cheat_test.game_flags);
             game.header.set_unit_count(cheat_test.unit_count);
             game.header.set_colony_count(cheat_test.colony_count);
+        }
+        if let Some(human_cheat) = &self.human_cheat {
+            human_cheat.set_up(&mut game);
         }
         if let Some(edict) = &self.edict {
             edict.set_up(&mut game);
@@ -43196,6 +43278,9 @@ impl AskCase {
         }
         if self.intervention.is_some() || self.cheat_test.is_some() {
             bytes.extend(game.header.game_flags().to_le_bytes());
+        }
+        if self.human_cheat.is_some() {
+            bytes.extend(HumanCheatCase::written(&game));
         }
         if self.conquest.is_some() {
             bytes.extend(ConquestCase::written(&game));
@@ -43583,6 +43668,9 @@ enum Asking {
     /// The cheat menu's test entry starts the war of independence over, as the game's flags
     /// and counts given lay out.
     TestingTheWar,
+    /// The cheat menu hands a power to the human player, or the game to autoplay, as the
+    /// powers' controls, the nations leading and the flags given lay out.
+    HandingToHuman,
     /// A tribe burns a power's missions, as the missions' case and the two nations' treaties
     /// lay out.
     BurningMission,
@@ -43838,6 +43926,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::DemandingTaxes
         | Asking::Welcoming
         | Asking::TestingTheWar
+        | Asking::HandingToHuman
         | Asking::PickingUpInvalid
         | Asking::DeletingRoute
         | Asking::OrderingToPort
@@ -43952,6 +44041,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::DemandingTaxes
                 | Asking::Welcoming
                 | Asking::TestingTheWar
+                | Asking::HandingToHuman
                 | Asking::DeletingRoute
                 | Asking::OrderingToPort
                 | Asking::Overboarding
@@ -44470,6 +44560,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         }),
         _ => None,
     };
+    let human_cheat = match asking {
+        Asking::HandingToHuman => Some(random_human_cheat_case(dice)),
+        _ => None,
+    };
     let welcome = match asking {
         Asking::Welcoming => Some(WelcomeCase {
             difficulty: dice.roll(DIFFICULTY_LEVEL_COUNT as u32) as u8,
@@ -44573,6 +44667,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Announcing => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
+        Asking::HandingToHuman => &HUMAN_PLAYER_ANSWERS,
         Asking::Inciting => &INCITE_ANSWERS,
         _ => &ASK_ANSWERS,
     };
@@ -44639,6 +44734,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         demand,
         welcome,
         cheat_test,
+        human_cheat,
         mission,
         edict,
         routes,
@@ -46741,6 +46837,22 @@ fn test_routine_matches_the_original() {
         Asking::TestingTheWar,
         400,
         0x5cc7,
+    );
+}
+
+/// The human player handed each power, a power past the four and nobody, the game then set
+/// to play itself or not, over every control a power may have had.
+#[test]
+fn cheat_menu_human_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "CheatMenuHuman",
+        |game, system, controls, report, _, _, fonts| {
+            cheat_menu_human(game, system, controls, report, fonts);
+            0
+        },
+        Asking::HandingToHuman,
+        400,
+        0x4c3e,
     );
 }
 

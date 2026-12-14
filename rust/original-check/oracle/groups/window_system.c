@@ -16690,6 +16690,8 @@ extern Font *g_popup_font_small;
     "BUILT\0%STRING1 built in %STRING0\n\0" \
     "NOMOREWAREHOUSE\0No more storage in %STRING0\n\0" \
     "DEPLETION\0The mine near %STRING0 is worked out\n\0" \
+    "SETHUMAN\0Who leads?\nFirst\nSecond\nThird\nFourth\nNobody\n\0" \
+    "SETAUTO\0Play on alone?\nYes\nNo\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -17199,6 +17201,56 @@ static int war_tested(void *name, int chosen, void *typed, int kind)
 }
 
 static void run_test_routine_cases(void) { run_popup_ask_cases(war_tested); }
+
+/* CheatMenuHuman
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused,
+ * the map window empty, so that DrawMap draws no square.
+ * case:   the four powers' controls (one byte each); the nations leading, taking the turn
+ *         and viewed, whether the game plays itself and whether the turn starts again from
+ *         choosing a unit (16-bit each).
+ * answer: before popup_ask's answer, the case's values as the routine leaves them. */
+extern void CheatMenuHuman(void);
+
+struct human_cheat_case {
+    unsigned char controls[EUROPEAN_NATIONS];
+    i16 player_nation;
+    i16 turn_nation;
+    i16 view_nation;
+    i16 autoplay;
+    i16 reselect_unit;
+} __attribute__((packed));
+
+static int human_handed(void *name, int chosen, void *typed, int kind)
+{
+    struct human_cheat_case cheat;
+    int nation;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&cheat, sizeof cheat))
+        exit(1);
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++)
+        g_nation_text[nation].control = cheat.controls[nation];
+    g_game.player_nation = cheat.player_nation;
+    g_game.turn_nation = cheat.turn_nation;
+    g_game.view_nation = cheat.view_nation;
+    g_autoplay = cheat.autoplay;
+    g_reselect_unit = cheat.reselect_unit;
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    CheatMenuHuman();
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++)
+        write_exactly(&g_nation_text[nation].control, 1);
+    write_i16(g_game.player_nation);
+    write_i16(g_game.turn_nation);
+    write_i16(g_game.view_nation);
+    write_i16(g_autoplay);
+    write_i16(g_reselect_unit);
+    return 0;
+}
+
+static void run_CheatMenuHuman_cases(void) { run_popup_ask_cases(human_handed); }
 
 /* find_colony and top_unit_in_square
  * Run as popup_ask's runner runs its routines, the square searched given as the case's
@@ -25938,6 +25990,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ask_text_resource", run_ask_text_resource_cases },
     { "memory_check", run_memory_check_cases },
     { "test_routine", run_test_routine_cases },
+    { "CheatMenuHuman", run_CheatMenuHuman_cases },
     { "find_colony", run_find_colony_cases },
     { "top_unit_in_square", run_top_unit_in_square_cases },
     { "say_where", run_say_where_cases },
