@@ -56,7 +56,9 @@ use colonization_rules::colony_founding::create_colony;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_joining::{colony_add_unit, colony_add_unit_2};
-use colonization_rules::colony_misc_panel::colony_win_draw_miscellaneous;
+use colonization_rules::colony_misc_panel::{
+    colony_win_draw_miscellaneous, colony_win_misc_button_click, BuildingButtonsShown,
+};
 use colonization_rules::colony_options::game_colony_options;
 use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
@@ -47135,6 +47137,123 @@ fn assert_hammer_buy_as_the_original(routine: &str, buy: PurchaseRoutine) {
         system.calls.truncate(NOTED_CALLS);
         (numbers, more_answer)
     });
+}
+
+/// `colony_change_mode`'s case on the game's colony window, with the window's timer, the
+/// command, whether the buttons to buy and to change what is built are noted shown, and the
+/// colony mode.
+#[derive(Clone, Copy)]
+struct MiscButtonCase<'a> {
+    mode: ColonyModeCase<'a>,
+    timer: i16,
+    command: i16,
+    buy_shown: i16,
+    change_shown: i16,
+    colony_mode: i16,
+}
+
+impl DrawnCaseWithMore for MiscButtonCase<'_> {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.timer,
+            self.command,
+            self.buy_shown,
+            self.change_shown,
+            self.colony_mode,
+        ]));
+        bytes
+    }
+}
+
+/// Answers the title weighted by place and the colony asked for, then, as the more answer,
+/// the window's timer, whether the two buttons are noted shown, and the colony mode.
+fn draw_misc_button_case(
+    case: &MiscButtonCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let mut timer = case.timer;
+    let mut shown = BuildingButtonsShown {
+        is_buy_shown: case.buy_shown != 0,
+        is_change_shown: case.change_shown != 0,
+    };
+    let numbers = run_on_colony_mode_case(&case.mode, game, system, |game, system, parts, _, _| {
+        game.colony_mode = case.colony_mode as u8;
+        colony_win_misc_button_click(
+            game,
+            system,
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            parts,
+            &mut timer,
+            &mut shown,
+            case.command,
+            START_FONTS[0],
+        );
+    });
+    let more_answer = numbers_bytes(&[
+        timer,
+        i16::from(shown.is_buy_shown),
+        i16::from(shown.is_change_shown),
+        i16::from(game.colony_mode),
+    ]);
+    (numbers, more_answer)
+}
+
+/// `colony_change_mode`'s maps, a third of them, each with every command of the three
+/// buttons and commands beside them in turn, timers running, stopped and below stopped, the
+/// buttons noted shown and not, and each colony mode and one past them; every call of each
+/// compared in turn.
+///
+/// Left out: buttons noted shown with a value other than 0 or 1, which nothing writes.
+#[test]
+fn colony_win_misc_button_click_matches_the_original() {
+    const COMMANDS: [i16; 7] = [0x64, 0x65, 0x66, 0x63, 0x67, 0, -1];
+    let maps: Vec<ColonyMapCase> = colony_mode_maps().into_iter().step_by(3).collect();
+    let mut dice = Dice(0x3c11);
+    let mut cases = Vec::new();
+    let modes = colony_mode_cases(&maps)
+        .into_iter()
+        .filter(|mode| mode.first_call_noted == 0);
+    for (index, mode) in modes.enumerate() {
+        let case = MiscButtonCase {
+            mode,
+            timer: dice.pick(&[-2, -1, 0, 7]),
+            command: COMMANDS[index % COMMANDS.len()],
+            buy_shown: dice.pick(&[0, 1]),
+            change_shown: dice.pick(&[0, 1]),
+            colony_mode: dice.pick(&[0, 1, 2, 3]),
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_misc_button_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(MiscButtonCase {
+                mode: ColonyModeCase {
+                    first_call_noted: first_call_noted as i16,
+                    ..case.mode
+                },
+                ..case
+            });
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "ColonyWin_MiscButtonClick",
+        &cases,
+        |case, game, system| {
+            let (numbers, more_answer) = draw_misc_button_case(case, game, system);
+            let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            (numbers, more_answer)
+        },
+    );
 }
 
 #[test]

@@ -21419,6 +21419,62 @@ static void run_ColonyWin_colony_hammer_buy_cases(void)
 static void draw_ColonyHammerBuy(void) { draw_a_purchase(buy_with_the_button); }
 static void run_ColonyHammerBuy_cases(void) { run_drawn_cases(draw_ColonyHammerBuy); }
 
+/* ColonyWin_MiscButtonClick
+ * As colony_change_mode's case, run on the game's colony window as the window whose event
+ * is handled; then the window's timer, the command, whether the buttons to buy and to
+ * change what is built are noted shown, and the colony mode (16-bit each).
+ * more answer: the window's timer, whether the two buttons are noted shown, and the colony
+ * mode (16-bit each). */
+#define BUY_SHOWN_BEFORE_COLONY 10
+#define CHANGE_SHOWN_BEFORE_COLONY 9
+struct misc_button_case {
+    i16 timer;
+    i16 command;
+    i16 buy_shown;
+    i16 change_shown;
+    i16 colony_mode;
+} __attribute__((packed));
+
+extern void ColonyWin_MiscButtonClick(int cmd);
+
+static int misc_button_command;
+
+static void click_the_misc_button(void)
+{
+    g_current_window = colony_screen_object + PORT_DIALOG_BASE;
+    ColonyWin_MiscButtonClick(misc_button_command);
+}
+
+static void draw_ColonyWin_MiscButtonClick(void)
+{
+    struct colony_mode_case mode;
+    struct misc_button_case click;
+    int number_place = colony_number_place();
+    int timer_place = number_place - TIMER_BEFORE_COLONY;
+    void *event_window_before = g_current_window;
+    i16 words[4];
+
+    put_colony_mode_case(&mode);
+    if (!read_exactly(&click, sizeof click))
+        exit(1);
+    *(i16 *)(drawn_window + timer_place) = click.timer;
+    drawn_window[number_place - BUY_SHOWN_BEFORE_COLONY] = (char)click.buy_shown;
+    drawn_window[number_place - CHANGE_SHOWN_BEFORE_COLONY] = (char)click.change_shown;
+    g_colony_mode = (unsigned char)click.colony_mode;
+    misc_button_command = click.command;
+    run_noting_a_stretch_on_the_colony(mode.first_call_noted, click_the_misc_button);
+    g_current_window = event_window_before;
+    words[0] = *(i16 *)(drawn_window + timer_place);
+    words[1] = drawn_window[number_place - BUY_SHOWN_BEFORE_COLONY];
+    words[2] = drawn_window[number_place - CHANGE_SHOWN_BEFORE_COLONY];
+    words[3] = g_colony_mode;
+    write_exactly(words, sizeof words);
+}
+static void run_ColonyWin_MiscButtonClick_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_MiscButtonClick);
+}
+
 /* free_boycott
  * As europe_change_mode's case, the current power being the one the screen shows, as
  * set_europe makes it, its goods named by stored texts from FIRST_GOODS_NAME_TEXT on and
@@ -24700,6 +24756,7 @@ const struct oracle_runner window_system_runners[] = {
     { "colony_custom_house", run_colony_custom_house_cases },
     { "ColonyWin_colony_hammer_buy", run_ColonyWin_colony_hammer_buy_cases },
     { "ColonyHammerBuy", run_ColonyHammerBuy_cases },
+    { "ColonyWin_MiscButtonClick", run_ColonyWin_MiscButtonClick_cases },
     { "EuropeWin_DrawEuropeShips", run_EuropeWin_DrawEuropeShips_cases },
     { "europe_change_mode", run_europe_change_mode_cases },
     { "EuropeWin_DrawEurope", run_EuropeWin_DrawEurope_cases },
