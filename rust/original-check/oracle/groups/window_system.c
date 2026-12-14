@@ -22087,6 +22087,74 @@ EXPLORE_RUNNER(explore_around_square,
 EXPLORE_RUNNER(explore_area, explore_area(arguments[5], arguments[3]))
 EXPLORE_RUNNER(explore_square, explore_square(arguments[5]))
 
+/* unit_activate
+ * Run as popup_ask's runner runs it, the case's text, letters, typed text and flags unused.
+ * The case goes on with a drawn case and DrawMapRegion's, whose region and numbers[0] are not
+ * used; then: the first two units' records; how many units there are, the unit activated, the
+ * view mode, which half of the blink the map is in and the cursor's column and row (16-bit
+ * each); each power's control byte; the first EXPLORE_FATHER_BYTES bytes of each power's
+ * founding fathers; and each building's greater building. Woodcut 6 has been shown.
+ * answer: before popup_ask's answer, as DrawMapRegion's, then the map's planes, the first two
+ * units' records, the selected unit, the map's centre, the cursor's column and row and the
+ * half of the blink (16-bit each) */
+extern void unit_activate(int unit);
+
+struct unit_activation_case {
+    unsigned char units[2][sizeof(Unit)];
+    i16 unit_count;
+    i16 unit;
+    i16 view_mode;
+    i16 cycle_flag;
+    i16 cursor[2];
+    signed char controls[EXPLORE_POWERS];
+    unsigned char fathers[EXPLORE_POWERS][EXPLORE_FATHER_BYTES];
+    signed char greater_buildings[EXPLORE_BUILDINGS];
+} __attribute__((packed));
+
+static int unit_activated(void *name, int chosen, void *typed, int kind)
+{
+    struct map_region_case region;
+    struct unit_activation_case given;
+    int power;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_map_asked_over(&region);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    __builtin_memcpy(g_units, given.units, sizeof given.units);
+    g_game.unit_count = given.unit_count;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    for (power = 0; power < EXPLORE_POWERS; power++) {
+        g_nation_text[power].control = given.controls[power];
+        __builtin_memcpy((unsigned char *)&g_nations[power] + EXPLORE_FATHER_BITS,
+                         given.fathers[power], EXPLORE_FATHER_BYTES);
+    }
+    for (power = 0; power < EXPLORE_BUILDINGS; power++)
+        g_buildings[power].next_level = given.greater_buildings[power];
+    g_hint6_shown = 1;
+    copy_to_port_listener = note_copy_to_port;
+    unit_activate(given.unit);
+    copy_to_port_listener = 0;
+    write_the_map_region();
+    write_exactly(drawn_map, sizeof drawn_map);
+    write_exactly(g_units, sizeof given.units);
+    write_i16(g_game.selected_unit);
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+    return 0;
+}
+
+static void run_unit_activate_cases(void) { run_popup_ask_cases(unit_activated); }
+
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
  * place of the unit table past the exploration's units then holds the case's filler record.
@@ -27777,6 +27845,7 @@ const struct oracle_runner window_system_runners[] = {
     { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
     { "MapWin_SlideIcon", run_MapWin_SlideIcon_cases },
     { "find_city", run_find_city_cases },
+    { "unit_activate", run_unit_activate_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
