@@ -18367,9 +18367,8 @@ struct mini_blast_case {
 extern void MiniWin_BlastMiniRegion(MiniWin *w, int x, int y, int cols, int rows, int viewer,
                                     int white);
 
-static void draw_MiniWin_BlastMiniRegion(void)
+static void read_the_mini_blast_case(void)
 {
-    MiniWin *mini = set_up_the_mini_cell();
     struct mini_blast_case blast;
     int index;
 
@@ -18385,6 +18384,13 @@ static void draw_MiniWin_BlastMiniRegion(void)
     g_view_y0 = blast.view[1];
     g_view_w = blast.view[2];
     g_view_h = blast.view[3];
+}
+
+static void draw_MiniWin_BlastMiniRegion(void)
+{
+    MiniWin *mini = set_up_the_mini_cell();
+
+    read_the_mini_blast_case();
     MiniWin_BlastMiniRegion(mini, mini_cell.sweep[0], mini_cell.sweep[1], mini_cell.sweep[2],
                             mini_cell.sweep[3], mini_cell.viewer, mini_cell.white);
     write_the_small_map_layout();
@@ -18393,6 +18399,103 @@ static void run_MiniWin_BlastMiniRegion_cases(void)
 {
     run_drawn_cases(draw_MiniWin_BlastMiniRegion);
 }
+
+/* MiniWin_Draw
+ * As MiniWin_BlastMiniRegion's case, the viewer being the viewing nation; the sweep and
+ * whether the squares are drawn white are not used.
+ * answer: as MiniWin_HighlightActiveUnit's */
+extern void MiniWin_Draw(MiniWin *w);
+
+static void draw_MiniWin_Draw(void)
+{
+    MiniWin *mini = set_up_the_mini_cell();
+
+    read_the_mini_blast_case();
+    g_game.view_nation = mini_cell.viewer;
+    MiniWin_Draw(mini);
+    write_the_small_map_layout();
+    write_i16(mini->clip.left);
+    write_i16(mini->clip.top);
+    write_i16(mini->clip.right);
+    write_i16(mini->clip.bottom);
+}
+static void run_MiniWin_Draw_cases(void) { run_drawn_cases(draw_MiniWin_Draw); }
+
+/* MiniWin_UpdateTerrain
+ * As MiniWin_Draw's case, the sweep being the squares whose part of the window is copied to
+ * the screen; then where the small map started across and down and the width and height of
+ * its squares before (16-bit each).
+ * answer: as MiniWin_HighlightActiveUnit_cell's */
+extern void MiniWin_UpdateTerrain(MiniWin *w, int tx, int ty, int tw, int th);
+
+static MiniWin *set_up_the_mini_update(void)
+{
+    MiniWin *mini = set_up_the_mini_cell();
+    i16 layout_before[4];
+
+    read_the_mini_blast_case();
+    if (!read_exactly(layout_before, sizeof layout_before))
+        exit(1);
+    g_view_org_x = layout_before[0];
+    g_view_org_y = layout_before[1];
+    g_view_tile_w = layout_before[2];
+    g_view_tile_h = layout_before[3];
+    g_game.view_nation = mini_cell.viewer;
+    return mini;
+}
+
+static void draw_MiniWin_UpdateTerrain(void)
+{
+    MiniWin *mini = set_up_the_mini_update();
+
+    MiniWin_UpdateTerrain(mini, mini_cell.sweep[0], mini_cell.sweep[1], mini_cell.sweep[2],
+                          mini_cell.sweep[3]);
+    write_the_small_map_layout();
+}
+static void run_MiniWin_UpdateTerrain_cases(void) { run_drawn_cases(draw_MiniWin_UpdateTerrain); }
+
+/* UpdateTerrainRegion
+ * As MiniWin_UpdateTerrain's case, the drawn window being the game's own small map and the
+ * sweep the squares updated; then the window of the map window's dialog and of its drawing
+ * port (32-bit each), the four edges of its frame, and the width and height of a square of
+ * it (16-bit each). The map window shows from the first column and row of the main window's
+ * view of MiniWin_BlastMiniRegion's case, and the map's picture is on the drawn surface with
+ * PICTURE_SURFACE_MARK turned over.
+ * answer: as MiniWin_HighlightActiveUnit_cell's */
+struct terrain_region_case {
+    far_ref window;
+    far_ref surface;
+    i16 frame[4];
+    i16 square_size[2];
+} __attribute__((packed));
+
+extern void UpdateTerrainRegion(int x, int y, int w, int h);
+
+static void draw_UpdateTerrainRegion(void)
+{
+    MiniWin *mini = set_up_the_mini_update();
+    struct terrain_region_case region;
+    GRPort *port = (GRPort *)THE_CHILD_AS_GAME_WINDOW->port;
+    DialogWin *dialog = (DialogWin *)THE_CHILD_AS_GAME_WINDOW->dialog;
+
+    if (!read_exactly(&region, sizeof region))
+        exit(1);
+    fill_with_pattern(&map_window, sizeof map_window, 44);
+    port->win = (void *)region.surface;
+    dialog->win = (void *)region.window;
+    child_window.rect.left = region.frame[0];
+    child_window.rect.top = region.frame[1];
+    child_window.rect.right = region.frame[2];
+    child_window.rect.bottom = region.frame[3];
+    g_tile_w = region.square_size[0];
+    g_tile_h = region.square_size[1];
+    g_map_port.win = (void *)(drawn.surface ^ PICTURE_SURFACE_MARK);
+    __builtin_memcpy(&main_small_map_object, mini, sizeof main_small_map_object);
+    UpdateTerrainRegion(mini_cell.sweep[0], mini_cell.sweep[1], mini_cell.sweep[2],
+                        mini_cell.sweep[3]);
+    write_the_small_map_layout();
+}
+static void run_UpdateTerrainRegion_cases(void) { run_drawn_cases(draw_UpdateTerrainRegion); }
 
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
@@ -27090,6 +27193,9 @@ const struct oracle_runner window_system_runners[] = {
     { "draw_settlements_view", run_draw_settlements_view_cases },
     { "MiniWin_HighlightActiveUnit_cell", run_MiniWin_HighlightActiveUnit_cell_cases },
     { "MiniWin_BlastMiniRegion", run_MiniWin_BlastMiniRegion_cases },
+    { "MiniWin_Draw", run_MiniWin_Draw_cases },
+    { "MiniWin_UpdateTerrain", run_MiniWin_UpdateTerrain_cases },
+    { "UpdateTerrainRegion", run_UpdateTerrainRegion_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

@@ -1,4 +1,5 @@
-//! Drawing the whole map window afresh: its terrain, settlements, colonies and units.
+//! Drawing the map window afresh, whole or a region of it: its terrain, settlements, colonies
+//! and units.
 
 use crate::arithmetic::{
     max_int_1008_ce9c, max_int_1038_e46c, min_int_1008_ce76, min_int_1038_e446,
@@ -13,7 +14,12 @@ use crate::map_region::generate_terrain_map;
 use crate::map_unit_picture::generate_units;
 use crate::map_view::set_cursor_pos;
 use crate::map_villages::draw_settlements_view;
-use crate::map_window::{recenter_the_games_map_window, show_map, update_terrain};
+use crate::map_window::{
+    map_win_update_terrain, recenter_the_games_map_window, show_map, squares_in_map_window,
+    update_terrain,
+};
+use crate::mini_map_highlight::MiniMapPicture;
+use crate::mini_map_picture::mini_win_update_terrain;
 use crate::popup_text::PopupFonts;
 use crate::window_classes::ReportWindowParts;
 
@@ -41,11 +47,7 @@ pub fn draw_map(
     is_shown: bool,
     fonts: PopupFonts,
 ) {
-    let viewer = if game.header.is_whole_map_shown() {
-        EVERY_SQUARE_SEEN
-    } else {
-        game.header.view_nation()
-    };
+    let viewer = viewing_nation(game);
     generate_terrain_map(game, host, viewer);
     draw_settlements_view(game, host, controls, report, fonts);
     draw_colonies_view(game, host);
@@ -54,6 +56,53 @@ pub fn draw_map(
     if is_shown {
         show_map(game, host);
     }
+}
+
+/// The nation the map is drawn as seen by, or -1 for every square seen while the whole map
+/// is shown.
+pub(crate) fn viewing_nation(game: &Game) -> i16 {
+    if game.header.is_whole_map_shown() {
+        EVERY_SQUARE_SEEN
+    } else {
+        game.header.view_nation()
+    }
+}
+
+/// The original's `UpdateTerrainRegion`: copies `columns` by `rows` squares of the map from
+/// `column` and `row` onto the map window's port, and draws the small map again, copying
+/// those squares of it to the screen; nothing when the squares take up no room in the map
+/// window.
+#[allow(clippy::too_many_arguments)]
+pub fn update_terrain_region(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    mini_map: &MiniMapPicture,
+    column: i16,
+    row: i16,
+    columns: i16,
+    rows: i16,
+    fonts: PopupFonts,
+) {
+    let in_map_window = squares_in_map_window(&game.view, column, row, columns, rows);
+    if in_map_window.width <= 0 || in_map_window.height <= 0 {
+        return;
+    }
+    let map_window = &game.map_window;
+    map_win_update_terrain(
+        game,
+        host,
+        &map_window.port,
+        &map_window.child,
+        in_map_window.x,
+        in_map_window.y,
+        in_map_window.width,
+        in_map_window.height,
+    );
+    mini_win_update_terrain(
+        game, host, controls, report, mini_map, column, row, columns, rows, fonts,
+    );
 }
 
 /// The original's `set_center`: centres the map on a square of the map and draws it afresh.
