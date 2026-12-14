@@ -210,6 +210,7 @@ use colonization_rules::landing_square::find_beach;
 use colonization_rules::leader::LeaderTraits;
 use colonization_rules::leaving_game::main_win_can_close;
 use colonization_rules::list_window::ListWindow;
+use colonization_rules::lost_converts::unit_rules;
 use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
     WindowsDrawnAfresh,
@@ -1092,7 +1093,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 284] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 285] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1511,6 +1512,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 284] = [
     (b"INDIANFOREST", b"The %STRING0 claim this forest\n@OPTIONS\nCancel the clearing\nPay %NUMBER1 gold\nClear it anyway\n\0"),
     (b"FINDCITY", b"Find which colony?\n@PROMPT\nName:\n\0"),
     (b"NOCITY", b"No colony named %STRING0\n\0"),
+    (b"DEADCONVERTS", b"Converts lose faith\n\0"),
     (
         b"TRIBES",
         b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
@@ -33965,6 +33967,7 @@ struct AskCase {
     unit_activation: Option<UnitActivationCase>,
     unit_turn_end: Option<UnitTurnEndCase>,
     unit_picking: Option<UnitPickingCase>,
+    unit_rules: Option<UnitRulesCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -44410,6 +44413,9 @@ impl AskCase {
         if let Some(picking) = &self.unit_picking {
             bytes.extend(picking.oracle_input());
         }
+        if let Some(ruling) = &self.unit_rules {
+            bytes.extend(ruling.oracle_input());
+        }
         bytes
     }
 
@@ -44726,6 +44732,9 @@ impl AskCase {
             if let Some(picking) = &self.unit_picking {
                 picking.set_up(&mut game);
             }
+            if let Some(ruling) = &self.unit_rules {
+                ruling.set_up(&mut game);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -45036,7 +45045,9 @@ impl AskCase {
         if self.city_finding.is_some() {
             bytes.extend(CityFindingCase::written(&game));
         }
-        if self.unit_activation.is_some() {
+        if self.unit_rules.is_some() {
+            bytes.extend(UnitRulesCase::written(&game));
+        } else if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
         }
         if self.unit_turn_end.is_some() {
@@ -46505,6 +46516,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         unit_activation: None,
         unit_turn_end: None,
         unit_picking: None,
+        unit_rules: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
@@ -49637,6 +49649,122 @@ fn game_brains_unit_activate_matches_the_original() {
             );
             NOTHING_GIVEN
         },
+    );
+}
+
+/// The rest of a case of `unit_rules`, after `unit_activate`'s, whose unit is the one ruled
+/// on: the selected unit and each power's count of units.
+#[derive(Clone, Copy)]
+struct UnitRulesCase {
+    selected_unit: i16,
+    unit_counts: [u8; 4],
+}
+
+thread_local! {
+    static UNIT_RULES_ANSWER: Cell<i16> = const { Cell::new(0) };
+}
+
+impl UnitRulesCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.selected_unit]);
+        bytes.extend(self.unit_counts);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_selected_unit(self.selected_unit);
+        game.standings.unit_counts[..4].copy_from_slice(&self.unit_counts);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for plane in [
+            &game.map.terrain,
+            &game.map.features,
+            &game.map.continents,
+            &game.map.sites,
+        ] {
+            bytes.extend(plane);
+        }
+        for record in &game.units.records[..2] {
+            bytes.extend(record.0);
+        }
+        bytes.extend(numbers_bytes(&[
+            UNIT_RULES_ANSWER.with(Cell::get),
+            game.header.unit_count(),
+            game.header.selected_unit(),
+        ]));
+        bytes.extend(&game.standings.unit_counts[..4]);
+        bytes
+    }
+}
+
+/// `unit_activate`'s case with unit 0 or 1 ruled on, most often colonists and most often
+/// converts, that have strayed for some turns, owned by each power or a tribe, and every
+/// unit's home none.
+fn random_unit_rules_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const COUNTER_PLACE: usize = 22;
+    const SPECIALTY_PLACE: usize = 23;
+    const HOME_PLACE: usize = 6;
+    const NO_HOME: u8 = 0xff;
+    const CONVERT: u8 = 27;
+    const COLONISTS: u8 = 0;
+    const COUNTERS: [u8; 7] = [0, 7, 8, 8, 9, 0x80, 0xff];
+    const OWNERS: [u8; 6] = [0, 1, 2, 3, 3, 9];
+    let mut case = random_unit_activation_case(dice, region);
+    let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+    let region = Rc::get_mut(case.drawn_map.as_mut().expect("a map")).expect("the case's own map");
+    activation.unit = dice.pick(&[0, 0, 0, 1]);
+    for unit in &mut activation.units {
+        unit[3] = unit[3] & 0xf0 | dice.pick(&OWNERS);
+        unit[HOME_PLACE] = NO_HOME;
+        unit[COUNTER_PLACE] = dice.pick(&COUNTERS);
+        if dice.roll(4) != 0 {
+            unit[2] = COLONISTS;
+        }
+        unit[SPECIALTY_PLACE] = dice.pick(&[CONVERT, CONVERT, CONVERT, 0, 26, 28, 0x9b]);
+    }
+    for top_unit in &activation.units {
+        let square =
+            usize::from(top_unit[1]) * DRAWN_MAP_COLUMNS as usize + usize::from(top_unit[0]);
+        let holder = &mut region.map.map.planes[2][square];
+        *holder = *holder & 0x0f | (top_unit[3] & 0x0f) << 4;
+    }
+    case.unit_rules = Some(UnitRulesCase {
+        selected_unit: dice.pick(&[-1, 0, 1, 1, 2]),
+        unit_counts: std::array::from_fn(|_| dice.pick(&[0, 1, 5, 0xff])),
+    });
+    case
+}
+
+/// Converts and other units, alone on their squares and carried by a ship, in settlements
+/// and outside them, on the map and on its border, having strayed for some turns and on the
+/// last, owned by powers played by a person and by the computer and by a tribe; with each
+/// unit selected and none.
+///
+/// Left out: as for `unit_activate`; a unit below nought or past the units there are, which
+/// the routine is never given.
+#[test]
+fn unit_rules_matches_the_original() {
+    let mut dice = Dice(0x5f7a);
+    let cases: Vec<AskCase> = [0x5f7b, 0x5f7c]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_unit_rules_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("unit_rules cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "unit_rules",
+        |game, system, controls, report, _, _, fonts| {
+            let unit = UNIT_ACTIVATED.with(Cell::get);
+            with_the_map_asked_over(|mini_map, _| {
+                let kept = unit_rules(game, system, controls, report, mini_map, unit, fonts);
+                UNIT_RULES_ANSWER.with(|answer| answer.set(kept));
+            });
+            0
+        },
+        cases,
     );
 }
 
