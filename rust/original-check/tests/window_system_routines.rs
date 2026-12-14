@@ -472,6 +472,7 @@ use colonization_rules::unit::{
     Orders, Specialty, Unit, UnitKind, CARGO_COUNT_OFFSET, CONDITION_FLAGS_OFFSET, ORDERS_OFFSET,
     OWNER_AND_FLAGS_OFFSET, ROUTE_OFFSET, SPECIALTY_OFFSET,
 };
+use colonization_rules::unit_activation::unit_activate;
 use colonization_rules::unit_chain::{next_unit, top_unit};
 use colonization_rules::unit_creation::create_unit;
 use colonization_rules::unit_facts::JOB_UNIT_KIND_COUNT;
@@ -33959,6 +33960,7 @@ struct AskCase {
     /// The map the routine draws after asking, as `DrawMapRegion`'s cases give it.
     drawn_map: Option<Rc<MapRegionCase>>,
     city_finding: Option<CityFindingCase>,
+    unit_activation: Option<UnitActivationCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -38079,6 +38081,18 @@ thread_local! {
     static EXPLORE_ARGUMENTS: Cell<[i16; 6]> = const { Cell::new([0; 6]) };
 }
 
+/// Each building's greater building, none or one up to a few places later in the list.
+fn random_greater_buildings(dice: &mut Dice) -> [i8; EXPLORE_BUILDINGS] {
+    std::array::from_fn(|building| {
+        let greater = building + 1 + dice.roll(EXPLORE_GREATER_BUILDING_STEPS) as usize;
+        if greater < EXPLORE_BUILDINGS && dice.roll(2) == 0 {
+            greater as i8
+        } else {
+            -1
+        }
+    })
+}
+
 fn random_explore_case(dice: &mut Dice) -> ExploreCase {
     let mut planes: [[u8; EXPLORE_MAP_BYTES]; 4] =
         std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8));
@@ -38131,14 +38145,7 @@ fn random_explore_case(dice: &mut Dice) -> ExploreCase {
         colonies,
         controls: std::array::from_fn(|_| dice.pick(&PROMOTION_CONTROLS)),
         fathers: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
-        greater_buildings: std::array::from_fn(|building| {
-            let greater = building + 1 + dice.roll(EXPLORE_GREATER_BUILDING_STEPS) as usize;
-            if greater < EXPLORE_BUILDINGS && dice.roll(2) == 0 {
-                greater as i8
-            } else {
-                -1
-            }
-        }),
+        greater_buildings: random_greater_buildings(dice),
         arguments: [
             dice.pick(&EXPLORE_COLUMNS),
             dice.pick(&EXPLORE_COLUMNS),
@@ -44390,6 +44397,9 @@ impl AskCase {
         if let Some(finding) = &self.city_finding {
             bytes.extend(finding.oracle_input());
         }
+        if let Some(activation) = &self.unit_activation {
+            bytes.extend(activation.oracle_input());
+        }
         bytes
     }
 
@@ -44698,6 +44708,9 @@ impl AskCase {
         if let Some(finding) = &self.city_finding {
             finding.set_up(&mut game);
         }
+        if let Some(activation) = &self.unit_activation {
+            activation.set_up(&mut game);
+        }
         if self.is_production_written {
             for building in &mut game.buildings {
                 building.0[GREATER_BUILDING_OFFSET] = NO_GREATER_BUILDING;
@@ -45002,6 +45015,9 @@ impl AskCase {
         }
         if self.city_finding.is_some() {
             bytes.extend(CityFindingCase::written(&game));
+        }
+        if self.unit_activation.is_some() {
+            bytes.extend(UnitActivationCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -46463,6 +46479,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         is_production_written: asking == Asking::RefreshingColony,
         drawn_map: None,
         city_finding: None,
+        unit_activation: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
@@ -49231,6 +49248,167 @@ fn find_city_matches_the_original() {
     );
 }
 
+/// The rest of a case of `unit_activate`: the first two units, how many there are, the unit
+/// activated, the view mode, the half of the blink, the cursor, each power's control and
+/// first bytes of founding fathers, and each building's greater building.
+#[derive(Clone, Copy)]
+struct UnitActivationCase {
+    units: [[u8; UNIT_BYTES]; 2],
+    unit_count: i16,
+    unit: i16,
+    view_mode: i16,
+    is_second_blink_half: i16,
+    cursor: [i16; 2],
+    controls: [i8; 4],
+    fathers: [[u8; EXPLORE_FATHER_BYTES]; 4],
+    greater_buildings: [i8; EXPLORE_BUILDINGS],
+}
+
+thread_local! {
+    static UNIT_ACTIVATED: Cell<i16> = const { Cell::new(0) };
+}
+
+impl UnitActivationCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.units.concat();
+        let [column, row] = self.cursor;
+        bytes.extend(numbers_bytes(&[
+            self.unit_count,
+            self.unit,
+            self.view_mode,
+            self.is_second_blink_half,
+            column,
+            row,
+        ]));
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.fathers.concat());
+        bytes.extend(self.greater_buildings.map(|greater| greater as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (record, greater) in game.buildings.iter_mut().zip(self.greater_buildings) {
+            record.0[GREATER_BUILDING_OFFSET] = greater as u8;
+        }
+        for (record, bytes) in game.units.records.iter_mut().zip(self.units) {
+            record.0 = bytes;
+        }
+        game.header.set_unit_count(self.unit_count);
+        game.header.set_view_mode(self.view_mode);
+        game.is_second_blink_half = self.is_second_blink_half != 0;
+        let [column, row] = self.cursor;
+        game.cursor = MapCursor { column, row };
+        for power in 0..4 {
+            game.nation_texts[power].set_control(NationControl(self.controls[power]));
+            game.nations[power].0[nation::FATHER_BITS_OFFSET..][..EXPLORE_FATHER_BYTES]
+                .copy_from_slice(&self.fathers[power]);
+        }
+        game.is_pacific_woodcut_called = true;
+        UNIT_ACTIVATED.with(|unit| unit.set(self.unit));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for plane in [
+            &game.map.terrain,
+            &game.map.features,
+            &game.map.continents,
+            &game.map.sites,
+        ] {
+            bytes.extend(plane);
+        }
+        for record in &game.units.records[..2] {
+            bytes.extend(record.0);
+        }
+        bytes.extend(numbers_bytes(&[
+            game.header.selected_unit(),
+            game.view.center_column,
+            game.view.center_row,
+            game.cursor.column,
+            game.cursor.row,
+            i16::from(game.is_second_blink_half),
+        ]));
+        bytes
+    }
+}
+
+/// Unit 0 alone on its square or carried by a ship there, unit 1, both shown on the map;
+/// unit 0, the ship or no unit activated.
+fn random_unit_activation_case(dice: &mut Dice, mut region: MapRegionCase) -> AskCase {
+    region.map.map.drawn.music_time = None;
+    region.map.map.drawn.more[MAP_WINDOW_ZOOM] = dice.pick(&SLID_ZOOMS);
+    let mut unit = drawn_map_unit(dice);
+    let mut carrier = drawn_map_unit(dice);
+    let is_carried = dice.roll(2) == 0;
+    if is_carried {
+        carrier[0..2].copy_from_slice(&unit[0..2]);
+        carrier[2] = dice.roll(SHIP_KINDS) as u8 + FIRST_SHIP_KIND;
+        set_unit_links(&mut carrier, NO_UNIT_STACKED, 0);
+        set_unit_links(&mut unit, 1, NO_UNIT_STACKED);
+    } else {
+        set_unit_links(&mut carrier, NO_UNIT_STACKED, NO_UNIT_STACKED);
+        set_unit_links(&mut unit, NO_UNIT_STACKED, NO_UNIT_STACKED);
+    }
+    for (top_unit, [column, row]) in [
+        (&unit, [unit[0], unit[1]]),
+        (&carrier, [carrier[0], carrier[1]]),
+    ] {
+        let square = usize::from(row) * DRAWN_MAP_COLUMNS as usize + usize::from(column);
+        region.map.map.planes[1][square] |= UNIT_FEATURE;
+        let holder = &mut region.map.map.planes[2][square];
+        *holder = *holder & 0x0f | (top_unit[3] & 0x0f) << 4;
+    }
+    let squares = [-1, 0, 1, 2, 3, 4, 5, 6];
+    AskCase {
+        drawn_map: Some(Rc::new(region)),
+        unit_activation: Some(UnitActivationCase {
+            units: [unit, carrier],
+            unit_count: 2,
+            unit: dice.pick(&[-1, 0, 0, 1]),
+            view_mode: dice.pick(&[0, 1, 1, 1, 2]),
+            is_second_blink_half: dice.pick(&[0, 1]),
+            cursor: [dice.pick(&squares), dice.pick(&squares)],
+            controls: std::array::from_fn(|_| dice.pick(&PROMOTION_CONTROLS)),
+            fathers: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+            greater_buildings: random_greater_buildings(dice),
+        }),
+        ..random_ask_case(dice, Asking::ForText)
+    }
+}
+
+/// Units alone on their squares and carried by a ship; each activated, and none; on
+/// `DrawMapRegion`'s maps, in each view mode and half of the blink, the view moved for the
+/// unit and not; for powers played by a person and by the computer, with founding fathers
+/// and without.
+///
+/// Left out: as for `DrawMapRegion`; a map window that shows as many squares as the map has,
+/// as for `MapWin_ComputeViewParameters`.
+#[test]
+fn unit_activate_matches_the_original() {
+    let mut dice = Dice(0x5f2a);
+    let cases: Vec<AskCase> = [0x5f2b, 0x5f2c]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_unit_activation_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("unit_activate cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "unit_activate",
+        |game, system, controls, report, _, _, fonts| {
+            let unit = UNIT_ACTIVATED.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            with_the_map_asked_over(|mini_map, _| {
+                unit_activate(
+                    game, system, &mut clock, controls, report, mini_map, unit, fonts,
+                );
+            });
+            0
+        },
+        cases,
+    );
+}
+
 /// A case of `redraw_active_unit_tile`: as `DrawMapRegion`'s, whose region and first number
 /// are not used; then the selected unit, whether it blinks, the routine's own number and the
 /// squares of the first units, each alone on its square.
@@ -49518,6 +49696,12 @@ fn is_map_window_as_large_as_the_map(case: &DrawnCase) -> bool {
     let squares_covering = |dots: i16| dots / square_size + i16::from(dots % square_size != 0);
     squares_covering(frame_width) >= DRAWN_MAP_COLUMNS
         || squares_covering(frame_height) >= DRAWN_MAP_ROWS
+}
+
+fn is_map_window_of_the_case_as_large_as_the_map(case: &AskCase) -> bool {
+    case.drawn_map
+        .as_ref()
+        .is_some_and(|region| is_map_window_as_large_as_the_map(region.drawn()))
 }
 
 /// A unit's picture slid on `DrawMap`'s maps to each neighbouring square and to its own,

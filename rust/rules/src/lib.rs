@@ -348,6 +348,7 @@ pub mod tribe_peace;
 pub mod tribe_reach;
 pub mod tutorial_hints;
 pub mod unit;
+pub mod unit_activation;
 pub mod unit_chain;
 pub mod unit_creation;
 pub mod unit_facts;
