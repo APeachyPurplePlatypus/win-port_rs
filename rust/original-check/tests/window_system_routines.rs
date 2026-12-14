@@ -56,7 +56,9 @@ use colonization_rules::colony_founding::create_colony;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
 use colonization_rules::colony_joining::{colony_add_unit, colony_add_unit_2};
-use colonization_rules::colony_misc_panel::colony_win_draw_miscellaneous;
+use colonization_rules::colony_misc_panel::{
+    colony_win_draw_miscellaneous, colony_win_misc_button_click, BuildingButtonsShown,
+};
 use colonization_rules::colony_options::game_colony_options;
 use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
@@ -75,7 +77,7 @@ use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
 use colonization_rules::construction_menu::colony_win_build_list_add;
-use colonization_rules::construction_purchase::colony_win_colony_hammer_buy;
+use colonization_rules::construction_purchase::{colony_hammer_buy, colony_win_colony_hammer_buy};
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
     msset_eblimit, msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control,
@@ -46941,6 +46943,18 @@ impl DrawnCaseWithMore for HammerBuyCase<'_> {
     }
 }
 
+/// A routine that makes the colony screen's offer to complete what its colony builds.
+type PurchaseRoutine = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    &ReportWindowParts,
+    ColonyScreenParts,
+    TitledWindow,
+    &mut i16,
+    PopupFonts,
+);
+
 /// Matches `oracle/groups/window_system.c`.
 const BUY_TOOLS: usize = 14;
 /// Put in place of the current colony before a purchase, which makes the window's current.
@@ -46953,6 +46967,7 @@ const BUY_BONUS_HAMMERS_OFFSET: usize = 152;
 /// the first name slot.
 fn draw_hammer_buy_case(
     case: &HammerBuyCase,
+    buy: PurchaseRoutine,
     game: &mut Game,
     system: &mut NotingSystem,
 ) -> ([i16; 2], Vec<u8>) {
@@ -46987,7 +47002,7 @@ fn draw_hammer_buy_case(
                 game.buildings[case.item as usize].0[building::TOOLS_OFFSET] =
                     case.building_tools_in_tens as u8;
             }
-            colony_win_colony_hammer_buy(
+            buy(
                 game,
                 system,
                 &mut Controls::default(),
@@ -47017,19 +47032,11 @@ fn draw_hammer_buy_case(
     (numbers, more_answer)
 }
 
-/// `colony_change_mode`'s maps, a third of them, each colony building nothing, buildings
-/// and units at each end of their lists and past them, with no hammers, some and all, tools
-/// short and not, the treasury able to pay and not, a purchase under way and not, a timer
-/// running and not, and the offer taken, declined or answered past its options; every call
-/// of each compared in turn.
-///
-/// Left out: prices past 16 bits, where the oracle's 32-bit `int` and the game's 16-bit one
-/// part; tools dearer than 20 keep them inside.
 /// The calls a purchase makes on the system and the price it names, 0 where it offers none.
 fn hammer_buy_calls_and_price(case: &HammerBuyCase) -> (usize, i32) {
     let mut game = case.drawn().game();
     let mut system = case.drawn().system();
-    draw_hammer_buy_case(case, &mut game, &mut system);
+    draw_hammer_buy_case(case, colony_win_colony_hammer_buy, &mut game, &mut system);
     (system.calls.len(), game.message_arguments.numbers[0])
 }
 
@@ -47050,8 +47057,26 @@ fn push_each_stretch_of_hammer_buy<'a>(
     }
 }
 
+/// `colony_change_mode`'s maps, a third of them, each colony building nothing, buildings
+/// and units at each end of their lists and past them, buildings that need tools, with no
+/// hammers, some and all, tools short and not, the treasury above the price, at it and
+/// below, a purchase under way and not, a timer running, stopped and below stopped, and the
+/// offer taken, declined or answered past its options; every call of each compared in turn.
+///
+/// Left out: prices past 16 bits, where the oracle's 32-bit `int` and the game's 16-bit one
+/// part; tools dearer than 20 keep them inside.
 #[test]
 fn colony_win_colony_hammer_buy_matches_the_original() {
+    assert_hammer_buy_as_the_original("ColonyWin_colony_hammer_buy", colony_win_colony_hammer_buy);
+}
+
+/// The Buy button's thunk, over the same cases.
+#[test]
+fn colony_hammer_buy_matches_the_original() {
+    assert_hammer_buy_as_the_original("ColonyHammerBuy", colony_hammer_buy);
+}
+
+fn assert_hammer_buy_as_the_original(routine: &str, buy: PurchaseRoutine) {
     const ITEMS: [i16; 10] = [-1, -128, 0, 5, 0x2c, 0x2d, 0x2e, 0x33, 0x34, 0x7f];
     const HAMMERS: [i16; 7] = [0, 0, 1, 39, 40, 200, -5];
     const TOOLS: [i16; 6] = [0, 1, 19, 20, 100, -3];
@@ -47105,11 +47130,124 @@ fn colony_win_colony_hammer_buy_matches_the_original() {
         );
     }
     assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+        let (numbers, more_answer) = draw_hammer_buy_case(case, buy, game, system);
+        let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+        system.calls.drain(..first_call_noted);
+        system.calls.truncate(NOTED_CALLS);
+        (numbers, more_answer)
+    });
+}
+
+/// `colony_change_mode`'s case on the game's colony window, with the window's timer, the
+/// command, whether the buttons to buy and to change what is built are noted shown, and the
+/// colony mode.
+#[derive(Clone, Copy)]
+struct MiscButtonCase<'a> {
+    mode: ColonyModeCase<'a>,
+    timer: i16,
+    command: i16,
+    buy_shown: i16,
+    change_shown: i16,
+    colony_mode: i16,
+}
+
+impl DrawnCaseWithMore for MiscButtonCase<'_> {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.timer,
+            self.command,
+            self.buy_shown,
+            self.change_shown,
+            self.colony_mode,
+        ]));
+        bytes
+    }
+}
+
+/// Answers the title weighted by place and the colony asked for, then, as the more answer,
+/// the window's timer, whether the two buttons are noted shown, and the colony mode.
+fn draw_misc_button_case(
+    case: &MiscButtonCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let mut timer = case.timer;
+    let mut shown = BuildingButtonsShown {
+        is_buy_shown: case.buy_shown != 0,
+        is_change_shown: case.change_shown != 0,
+    };
+    let numbers = run_on_colony_mode_case(&case.mode, game, system, |game, system, parts, _, _| {
+        game.colony_mode = case.colony_mode as u8;
+        colony_win_misc_button_click(
+            game,
+            system,
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            parts,
+            &mut timer,
+            &mut shown,
+            case.command,
+            START_FONTS[0],
+        );
+    });
+    let more_answer = numbers_bytes(&[
+        timer,
+        i16::from(shown.is_buy_shown),
+        i16::from(shown.is_change_shown),
+        i16::from(game.colony_mode),
+    ]);
+    (numbers, more_answer)
+}
+
+/// `colony_change_mode`'s maps, a third of them, each with every command of the three
+/// buttons and commands beside them in turn, timers running, stopped and below stopped, the
+/// buttons noted shown and not, and each colony mode and one past them; every call of each
+/// compared in turn.
+///
+/// Left out: buttons noted shown with a value other than 0 or 1, which nothing writes.
+#[test]
+fn colony_win_misc_button_click_matches_the_original() {
+    const COMMANDS: [i16; 7] = [0x64, 0x65, 0x66, 0x63, 0x67, 0, -1];
+    let maps: Vec<ColonyMapCase> = colony_mode_maps().into_iter().step_by(3).collect();
+    let mut dice = Dice(0x3c11);
+    let mut cases = Vec::new();
+    let modes = colony_mode_cases(&maps)
+        .into_iter()
+        .filter(|mode| mode.first_call_noted == 0);
+    for (index, mode) in modes.enumerate() {
+        let case = MiscButtonCase {
+            mode,
+            timer: dice.pick(&[-2, -1, 0, 7]),
+            command: COMMANDS[index % COMMANDS.len()],
+            buy_shown: dice.pick(&[0, 1]),
+            change_shown: dice.pick(&[0, 1]),
+            colony_mode: dice.pick(&[0, 1, 2, 3]),
+        };
+        let mut game = case.drawn().game();
+        let mut system = case.drawn().system();
+        draw_misc_button_case(&case, &mut game, &mut system);
+        for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+            cases.push(MiscButtonCase {
+                mode: ColonyModeCase {
+                    first_call_noted: first_call_noted as i16,
+                    ..case.mode
+                },
+                ..case
+            });
+        }
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
     assert_drawn_with_more_as_the_original(
-        "ColonyWin_colony_hammer_buy",
+        "ColonyWin_MiscButtonClick",
         &cases,
         |case, game, system| {
-            let (numbers, more_answer) = draw_hammer_buy_case(case, game, system);
+            let (numbers, more_answer) = draw_misc_button_case(case, game, system);
             let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
             system.calls.drain(..first_call_noted);
             system.calls.truncate(NOTED_CALLS);

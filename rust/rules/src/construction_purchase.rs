@@ -84,6 +84,22 @@ pub fn colony_win_colony_hammer_buy(
     game.is_buying_construction = false;
 }
 
+/// The original's `ColonyHammerBuy`: the colony screen's Buy button, which makes the offer
+/// on the game's colony screen.
+#[allow(clippy::too_many_arguments)]
+pub fn colony_hammer_buy(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    parts: ColonyScreenParts,
+    title: TitledWindow,
+    timer: &mut i16,
+    fonts: PopupFonts,
+) {
+    colony_win_colony_hammer_buy(game, host, controls, report, parts, title, timer, fonts);
+}
+
 /// What completing the item takes: its hammers and tools, the tools the stock is short of,
 /// and the price.
 struct Purchase {
