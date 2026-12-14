@@ -716,6 +716,9 @@ extern EventWin *g_backdrop_win;
 #define BACKDROP_OBJECT_AT 0x81000000u
 /* The window object a popup makes with `new`. */
 #define POPUP_WINDOW_AT 0x84000000u
+/* The label the Europe screen shows over the market's goods, which it makes with `new`. */
+extern GameWin *g_europe_popup;
+#define EUROPE_LABEL_AT 0x85000000u
 
 /* The game window object a runner has a window made for, also at INITIALISED_SCREEN_AT,
  * whose dialog part is object_initialised; none outside such a runner. */
@@ -768,6 +771,10 @@ static far_ref where_object_is(void *object)
         return POPUP_WINDOW_AT;
     if (object != 0 && popup.win != 0 && object == (char *)popup.win + PORT_DIALOG_BASE)
         return POPUP_WINDOW_AT + PORT_DIALOG_BASE;
+    if (object != 0 && object == (void *)g_europe_popup)
+        return EUROPE_LABEL_AT;
+    if (object != 0 && g_europe_popup != 0 && object == (char *)g_europe_popup + PORT_DIALOG_BASE)
+        return EUROPE_LABEL_AT + PORT_DIALOG_BASE;
     if (asked_dialog_part != 0 && object == asked_dialog_part)
         return POPUP_WINDOW_AT + PORT_DIALOG_BASE;
     if (asked_dialog_part != 0 && (char *)object == asked_dialog_part - PORT_DIALOG_BASE)
@@ -2115,6 +2122,8 @@ static void run_ColonyWin_TimerProc_cases(void)
 #define MADE_PORT_ROWS ((void *)0x10603800)
 #define SIZED_PORT_ROWS ((void *)0x10603700)
 static int made_ports_get_rows;
+/* Whether the ports the system makes over a width and a height take that size. */
+static int made_ports_take_their_size;
 
 /* The system makes a drawing port anew: noted with the surface the port has and the area,
  * and answered with the case's one answer. The port is left as it is, but for its rows where
@@ -2138,6 +2147,10 @@ __attribute__((weak)) int GRPort_Init_wh(void *port, int width, int height)
     note->numbers[1] = height;
     if (made_ports_get_rows)
         ((GRPort *)port)->rows = SIZED_PORT_ROWS;
+    if (made_ports_take_their_size) {
+        ((GRPort *)port)->w = width;
+        ((GRPort *)port)->h = height;
+    }
     return (i16)given.system_answer;
 }
 
@@ -11137,6 +11150,65 @@ static void draw_LabelKeyProc(void)
     write_exactly(&is_europe_dialog_handled, sizeof is_europe_dialog_handled);
 }
 static void run_LabelKeyProc_cases(void) { run_drawn_cases(draw_LabelKeyProc); }
+
+/* europe_label_cargo
+ * On the drawn window as the game's Europe screen, the current power's market as
+ * EuropeWin_DrawMarket's, with no label shown before. The goods' words are the texts of their
+ * own numbers, and the words for asking, bidding and a boycott are texts LABEL_ASKING_TEXT on.
+ * numbers: the goods; the colony options; how high the Europe screen's port is; the goods
+ *          the label names before
+ * more:    as EuropeWin_DrawMarket's
+ * answer:  whether a label is shown, whether its keys go to LabelKeyProc, its port's width and
+ *          height, which the port made over them takes, and its window (16-bit each, the window 32-bit); then the goods the label
+ *          names afterwards */
+#define LABEL_ASKING_TEXT 40
+/* As in the 1995 program, where the Europe screen begins across is the left of its frame. */
+#define EUROPE_FRAME_LEFT_OFFSET 0x76a
+_Static_assert(__builtin_offsetof(ColChild, rect) == EUROPE_FRAME_LEFT_OFFSET,
+               "the Europe screen's frame is where the program keeps it");
+__asm__(".weak " LABEL("g_europe_x0") "\n"
+        ".set " LABEL("g_europe_x0") ", g_europe_win + 0x76a\n");
+extern void europe_label_cargo(int goods);
+
+static void draw_europe_label_cargo(void)
+{
+    Nation *nation = &g_nations[g_cur_nation];
+    GRPort *europe_port = (GRPort *)europe_screen_object;
+    GameWin *label;
+    far_ref label_window;
+    int goods;
+
+    for (goods = 0; goods < GOODS_KINDS; goods++) {
+        nation->price[goods] = (signed char)(drawn.more[0] + goods * drawn.more[1]);
+        g_goods[goods].spread = (signed char)(drawn.more[2] + goods);
+        g_goods_name_word[goods] = (i16)goods;
+    }
+    nation->boycott = drawn.more[3];
+    g_misc_words[MISC_ASKING] = LABEL_ASKING_TEXT;
+    g_misc_words[MISC_BIDDING] = LABEL_ASKING_TEXT + 1;
+    g_misc_words[MISC_BOYCOTT] = LABEL_ASKING_TEXT + 2;
+    g_game.colony_options = drawn.numbers[1];
+    g_europe_popup = 0;
+    g_europe_popup_id = drawn.numbers[3];
+    __builtin_memcpy(europe_screen_object, drawn_window, sizeof europe_screen_object);
+    europe_port->h = drawn.numbers[2];
+    made_ports_take_their_size = 1;
+    europe_label_cargo(drawn.numbers[0]);
+    made_ports_take_their_size = 0;
+    label = g_europe_popup;
+    label_window = label != 0 ? (far_ref)((Screen *)((char *)label + PORT_DIALOG_BASE))->win : 0;
+    write_i16(label != 0);
+    write_i16(label != 0
+              && ((EventTable *)((char *)label + PORT_EVENT_TABLE))->on_keydown
+                     == (void *)LabelKeyProc);
+    write_i16(label != 0 ? ((GRPort *)label)->w : 0);
+    write_i16(label != 0 ? ((GRPort *)label)->h : 0);
+    write_exactly(&label_window, sizeof label_window);
+    drawn_result = g_europe_popup_id;
+    __builtin_free(label);
+    g_europe_popup = 0;
+}
+static void run_europe_label_cargo_cases(void) { run_drawn_cases(draw_europe_label_cargo); }
 
 /* ColonyWin_DrawColonyUnits
  * Units 0 and 1 are set up as for PieceDraw, misc words are numbered as
@@ -26992,6 +27064,7 @@ const struct oracle_runner window_system_runners[] = {
     { "EuropeWin_EuropeKeyParse", run_EuropeWin_EuropeKeyParse_cases },
     { "EuropeWin_MotherFuckinAsciiParse", run_EuropeWin_MotherFuckinAsciiParse_cases },
     { "LabelKeyProc", run_LabelKeyProc_cases },
+    { "europe_label_cargo", run_europe_label_cargo_cases },
     { "ColonyWin_DrawColonyUnits", run_ColonyWin_DrawColonyUnits_cases },
     { "EuropeWin_DrawInbound", run_EuropeWin_DrawInbound_cases },
     { "EuropeWin_DrawOutBound", run_EuropeWin_DrawOutBound_cases },

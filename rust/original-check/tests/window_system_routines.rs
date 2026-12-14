@@ -134,6 +134,7 @@ use colonization_rules::europe_keys::{
     europe_win_europe_key_parse, europe_win_mother_fuckin_ascii_parse, label_key_proc,
     EuropeScreenParts,
 };
+use colonization_rules::europe_label::{europe_label_cargo, LABEL_KEY_PROC};
 use colonization_rules::europe_port_ships::europe_win_draw_europe_ships;
 use colonization_rules::europe_screen_redraw::{
     draw_europe_screen, europe_change_mode, europe_win_draw_europe,
@@ -830,6 +831,8 @@ struct NotingSystem {
     /// Whether the ports the system makes are given rows: `MADE_PORT_ROWS` over an area and
     /// `SIZED_PORT_ROWS` over a width and a height.
     made_ports_get_rows: bool,
+    /// Whether the ports the system makes over a width and a height take that size.
+    made_ports_take_their_size: bool,
     /// Whether a picture cut out of a port is marked with which cut it was: the left edge of
     /// its bounds becomes how many pictures have been cut, this one included.
     marks_cut_pictures: bool,
@@ -2330,6 +2333,10 @@ impl Drawing for NotingSystem {
         self.note(SystemCall::InitPortSized, port.window).numbers = [width, height, 0];
         if self.made_ports_get_rows {
             port.rows = SIZED_PORT_ROWS;
+        }
+        if self.made_ports_take_their_size {
+            port.width = width;
+            port.height = height;
         }
         self.answer as i16
     }
@@ -4196,6 +4203,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 picture_widths: None,
                 picture_heights: None,
                 made_ports_get_rows: false,
+                made_ports_take_their_size: false,
                 marks_cut_pictures: false,
                 disc: DiscPlayer::default(),
                 mouse_looks: None,
@@ -4618,6 +4626,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    made_ports_take_their_size: false,
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
@@ -4724,6 +4733,7 @@ fn map_win_show_map_matches_the_original() {
                             picture_widths: None,
                             picture_heights: None,
                             made_ports_get_rows: false,
+                            made_ports_take_their_size: false,
                             marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
@@ -4860,6 +4870,7 @@ fn show_map_region_matches_the_original() {
                                 picture_widths: None,
                                 picture_heights: None,
                                 made_ports_get_rows: false,
+                                made_ports_take_their_size: false,
                                 marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
@@ -5029,6 +5040,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 picture_widths: None,
                                 picture_heights: None,
                                 made_ports_get_rows: false,
+                                made_ports_take_their_size: false,
                                 marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
@@ -5119,6 +5131,7 @@ fn the_scroll_page_routines_match_the_original() {
                         picture_widths: None,
                         picture_heights: None,
                         made_ports_get_rows: false,
+                        made_ports_take_their_size: false,
                         marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
@@ -5194,6 +5207,7 @@ fn set_bar_page_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    made_ports_take_their_size: false,
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
@@ -5292,6 +5306,7 @@ fn the_closing_screens_match_the_original() {
                         picture_widths: None,
                         picture_heights: None,
                         made_ports_get_rows: false,
+                        made_ports_take_their_size: false,
                         marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
@@ -5389,6 +5404,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             picture_widths: None,
                             picture_heights: None,
                             made_ports_get_rows: false,
+                            made_ports_take_their_size: false,
                             marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
@@ -5474,6 +5490,7 @@ fn win_clamp_client_size_matches_the_original() {
                         picture_widths: None,
                         picture_heights: None,
                         made_ports_get_rows: false,
+                        made_ports_take_their_size: false,
                         marks_cut_pictures: false,
                         disc: DiscPlayer::default(),
                         mouse_looks: None,
@@ -5562,6 +5579,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    made_ports_take_their_size: false,
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
@@ -5809,6 +5827,7 @@ fn assert_placement_handler_matches(
                                 picture_widths: None,
                                 picture_heights: None,
                                 made_ports_get_rows: false,
+                                made_ports_take_their_size: false,
                                 marks_cut_pictures: false,
                                 disc: DiscPlayer::default(),
                                 mouse_looks: None,
@@ -5881,6 +5900,7 @@ fn quiet_system() -> NotingSystem {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        made_ports_take_their_size: false,
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
@@ -6541,6 +6561,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        made_ports_take_their_size: false,
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
@@ -8345,6 +8366,7 @@ fn the_ok_clicks_match_the_original() {
                             picture_widths: None,
                             picture_heights: None,
                             made_ports_get_rows: false,
+                            made_ports_take_their_size: false,
                             marks_cut_pictures: false,
                             disc: DiscPlayer::default(),
                             mouse_looks: None,
@@ -8422,6 +8444,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     picture_widths: None,
                     picture_heights: None,
                     made_ports_get_rows: false,
+                    made_ports_take_their_size: false,
                     marks_cut_pictures: false,
                     disc: DiscPlayer::default(),
                     mouse_looks: None,
@@ -8724,6 +8747,7 @@ fn script_system(script: &Script) -> NotingSystem {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        made_ports_take_their_size: false,
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
@@ -9894,6 +9918,7 @@ impl DrawnCase {
             picture_widths: None,
             picture_heights: None,
             made_ports_get_rows: false,
+            made_ports_take_their_size: false,
             marks_cut_pictures: false,
             disc: DiscPlayer::default(),
             mouse_looks: None,
@@ -16073,6 +16098,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         picture_widths: None,
         picture_heights: None,
         made_ports_get_rows: false,
+        made_ports_take_their_size: false,
         marks_cut_pictures: false,
         disc: DiscPlayer::default(),
         mouse_looks: None,
@@ -26536,6 +26562,116 @@ fn europe_win_europe_key_parse_matches_the_original() {
             europe_win_europe_key_parse(game, system, controls, report, parts, fonts, key);
         },
     );
+}
+
+/// Matches `oracle/groups/window_system.c`: the texts of the words for asking, bidding and a
+/// boycott, and the kinds of goods the market's case prices.
+const LABEL_ASKING_TEXT: i16 = 40;
+const MISC_ASKING: usize = 124;
+const MISC_BIDDING: usize = 125;
+const MISC_BOYCOTT: usize = 131;
+const MARKET_GOODS_KINDS: usize = 16;
+
+/// The goods of the first, a middle and the last column; markets with prices of one and two
+/// digits, below nought, wrapping past a signed byte, some goods boycotted and all; labels
+/// turned off and on with every other option; texts narrow, measured below nought, and so
+/// wide they are kept against the right of the screen or start left of it; Europe screens
+/// of no height and two heights.
+#[test]
+fn europe_label_cargo_matches_the_original() {
+    const GOODS: [i16; 4] = [0, 1, 7, 15];
+    const MARKETS: [[i16; 4]; 4] = [
+        [5, 1, 0, 0],
+        [0, -3, 2, 0x5555],
+        [100, 2, 20, 0x0080],
+        [-10, 0, -5, -1],
+    ];
+    const OPTIONS: [i16; 4] = [0, 0x0001, -2, -1];
+    const TEXT_LENGTHS: [i16; 4] = [3, -60, 450, 700];
+    const PORT_HEIGHTS: [i16; 3] = [0, 300, 480];
+    const LABELLED_BEFORE: [i16; 2] = [-1, 5];
+
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for goods in GOODS {
+            for market in MARKETS {
+                for (place, text_length) in TEXT_LENGTHS.into_iter().enumerate() {
+                    let turn = cases.len();
+                    let options = if place == 0 { OPTIONS[turn / 4 % 4] } else { 0 };
+                    let mut more = [0; 10];
+                    more[..4].copy_from_slice(&market);
+                    cases.push(DrawnCase {
+                        numbers: [
+                            goods,
+                            options,
+                            PORT_HEIGHTS[turn % 3],
+                            LABELLED_BEFORE[turn / 4 % 2],
+                            0,
+                            0,
+                        ],
+                        more,
+                        text_length,
+                        ..window
+                    });
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original("europe_label_cargo", &cases, |case, game, system| {
+        let [goods, options, port_height, labelled_before, _, _] = case.numbers;
+        put_market_case_into(
+            game,
+            NATION_CURRENT_BEFORE_DRAWING,
+            [case.more[0], case.more[1], case.more[2], case.more[3]],
+        );
+        for (kind, word) in game.goods_name_words[..MARKET_GOODS_KINDS]
+            .iter_mut()
+            .enumerate()
+        {
+            *word = kind as i16;
+        }
+        game.misc_words[MISC_ASKING] = LABEL_ASKING_TEXT;
+        game.misc_words[MISC_BIDDING] = LABEL_ASKING_TEXT + 1;
+        game.misc_words[MISC_BOYCOTT] = LABEL_ASKING_TEXT + 2;
+        game.header.set_colony_options(options);
+        game.europe_labelled = labelled_before;
+        let port = Port {
+            height: port_height,
+            ..case.port()
+        };
+        let frame = case.frame();
+        let europe_window = EuropeWindow::default();
+        let view = EuropeView {
+            port: &port,
+            frame: &frame.rect,
+            window: &europe_window,
+        };
+        system.made_ports_take_their_size = true;
+        europe_label_cargo(
+            game,
+            system,
+            &Controls::default(),
+            &view,
+            &case.screen(),
+            goods,
+        );
+        let mut more = Vec::new();
+        match &game.europe_label {
+            Some(label) => {
+                let key_handler = label.table.handlers[Event::KeyDown as usize];
+                let label_numbers = [
+                    1,
+                    i16::from(key_handler == LABEL_KEY_PROC),
+                    label.port.width,
+                    label.port.height,
+                ];
+                more.extend(label_numbers.into_iter().flat_map(i16::to_le_bytes));
+                more.extend(label.screen.window.0.to_le_bytes());
+            }
+            None => more.resize(4 * 2 + 4, 0),
+        }
+        ([game.europe_labelled, 0], more)
+    });
 }
 
 /// As the keys' cases, the screen made the window whose event is handled whatever the case

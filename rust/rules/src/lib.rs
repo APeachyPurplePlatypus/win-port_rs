@@ -111,6 +111,7 @@ pub mod drawn_square;
 pub mod drawn_text;
 pub mod edge_pictures;
 pub mod europe_keys;
+pub mod europe_label;
 pub mod europe_port_ships;
 pub mod europe_screen_redraw;
 pub mod europe_setup;
