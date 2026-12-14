@@ -47,6 +47,7 @@ use crate::message_buffer::MessageBuffer;
 use crate::mini_window::MiniMapLayout;
 use crate::named_lines::DISPLAY_NAME_BYTES;
 use crate::nation::{Nation, NationTable, NationText, NationTextTable, EUROPEAN_NATION_COUNT};
+use crate::nation_census::SiegeTally;
 use crate::nation_words::{
     MiscWords, NationAdjectives, TribeWords, TribeWordsTable, MISC_WORD_COUNT,
 };
@@ -565,6 +566,7 @@ pub struct Game {
     pub map_window: MapWindowObject,
     pub mini_map: MiniMapLayout,
     pub standings: Standings,
+    pub siege: SiegeTally,
     pub steps: StepTables,
     pub drawn_squares: DrawnSquares,
     /// The block of memory the makers of map pictures share, once there is one.
@@ -988,6 +990,7 @@ impl Game {
                 square_height: 0,
             },
             standings: Standings::BLANK,
+            siege: SiegeTally::NONE,
             steps: StepTables::BLANK,
             drawn_squares: DrawnSquares::default(),
             seam_block: None,

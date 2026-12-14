@@ -10022,6 +10022,156 @@ static void draw_move_dist(void)
 }
 static void run_move_dist_cases(void) { run_drawn_cases(draw_move_dist); }
 
+/* collect_stats
+ * case: the case of close_move; then the nation counted, the current colony, and the counts
+ *       of units, colonies and settlements (16-bit each); STATS_UNITS unit records,
+ *       STATS_COLONIES colony records and STATS_SETTLEMENTS settlement records; each kind's
+ *       attack, defence, holds and job (a byte each, kind by kind); each region's farmland;
+ *       the unclaimed regions, the colonies besieged and blockaded and the people in them
+ *       (16-bit each); the tables collect_stats fills, as they stand
+ *       beforehand, in the order of read_or_write_stats_tables; and the combat flags and strengths (16-bit
+ *       each)
+ * answer: nothing drawn; then the tables in the order of read_or_write_stats_tables; the unclaimed regions,
+ *         the colonies besieged and blockaded and the people in them; the colonies' flags for
+ *         computer players and the units' homes (a byte each); the combat flags and
+ *         strengths; the current colony's number, record and flags, the current
+ *         settlement's number and record, and the current tribe's number, nation and record;
+ *         and the state close_move answers */
+#define STATS_UNITS 30
+#define STATS_COLONIES 6
+#define STATS_SETTLEMENTS 4
+#define STATS_REGIONS 16
+
+extern void collect_stats(int nation);
+
+static void move_stats_table(int is_reading, void *table, unsigned bytes)
+{
+    if (!is_reading)
+        write_exactly(table, bytes);
+    else if (!read_exactly(table, bytes))
+        exit(1);
+}
+
+/* Reads the tables collect_stats fills, or writes them. Several are aliases the linker places
+   inside a larger global, so their addresses are taken in code: a table of them built when the
+   program is loaded would not be moved with the program. */
+static void read_or_write_stats_tables(int is_reading)
+{
+    move_stats_table(is_reading, g_nation_unit_count, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_nation_colony_count, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_nation_free_colonists, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_pop_by_nation, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_nation_population, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_nation_land_strength, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_nation_cargo_capacity, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_nation_ship_count, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_nation_armed_ships, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_military_power, EUROPEAN_NATIONS * 2);
+    move_stats_table(is_reading, g_nation_strength, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_unit_tally, EUROPEAN_NATIONS * 19);
+    move_stats_table(is_reading, g_nation_ships_in_transit, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_europe_land_units, EUROPEAN_NATIONS);
+    move_stats_table(is_reading, g_avg_colony_size, EUROPEAN_NATIONS * 2);
+    move_stats_table(is_reading, g_region_flags, STATS_REGIONS);
+    move_stats_table(is_reading, g_region_unit_count, EUROPEAN_NATIONS * STATS_REGIONS);
+    move_stats_table(is_reading, g_region_colony_count, EUROPEAN_NATIONS * STATS_REGIONS);
+    move_stats_table(is_reading, g_region_population, EUROPEAN_NATIONS * STATS_REGIONS);
+    move_stats_table(is_reading, g_nation_region, EUROPEAN_NATIONS * STATS_REGIONS);
+    move_stats_table(is_reading, g_region_attack, EUROPEAN_NATIONS * STATS_REGIONS);
+    move_stats_table(is_reading, g_nation_region_strength, EUROPEAN_NATIONS * STATS_REGIONS);
+}
+
+static void draw_collect_stats(void)
+{
+    struct {
+        struct path_case route;
+        i16 nation;
+        i16 current_colony;
+        i16 unit_count;
+        i16 colony_count;
+        i16 settlement_count;
+        Unit units[STATS_UNITS];
+        Colony colonies[STATS_COLONIES];
+        Settlement settlements[STATS_SETTLEMENTS];
+        unsigned char attacks[UNIT_KINDS];
+        unsigned char defences[UNIT_KINDS];
+        unsigned char holds[UNIT_KINDS];
+        signed char jobs[UNIT_KINDS];
+        unsigned char farmland[STATS_REGIONS];
+        i16 unclaimed;
+        i16 siege[4];
+    } __attribute__((packed)) census;
+    i16 combat[4];
+    int index;
+
+    if (!read_exactly(&census, sizeof census))
+        exit(1);
+    read_or_write_stats_tables(1);
+    if (!read_exactly(combat, sizeof combat))
+        exit(1);
+    set_up_path_case(&census.route);
+    __builtin_memcpy(g_units, census.units, sizeof census.units);
+    __builtin_memcpy(g_colonies, census.colonies, sizeof census.colonies);
+    __builtin_memcpy(g_settlements, census.settlements, sizeof census.settlements);
+    g_game.unit_count = census.unit_count;
+    g_game.colony_count = census.colony_count;
+    g_game.settlement_count = census.settlement_count;
+    for (index = 0; index < UNIT_KINDS; index++) {
+        g_unit_types[index].attack = census.attacks[index];
+        g_unit_types[index].defence = census.defences[index];
+        g_unit_types[index].holds = census.holds[index];
+        g_unit_type_class[index] = census.jobs[index];
+    }
+    __builtin_memcpy(g_region_farmland, census.farmland, sizeof census.farmland);
+    g_unclaimed_regions = census.unclaimed;
+    g_colonies_besieged = (unsigned char)census.siege[0];
+    g_colonies_blockaded = (unsigned char)census.siege[1];
+    g_pop_besieged = census.siege[2];
+    g_pop_blockaded = census.siege[3];
+    for (index = 0; index < 2; index++) {
+        g_combat_flags[index] = combat[index];
+        g_combat_str[index] = combat[2 + index];
+    }
+    g_cur_colony_idx = census.current_colony;
+    g_cur_colony_rec = &g_colonies[census.current_colony];
+    g_cur_colony_is_players = 0;
+    g_grid_marks_done = 0;
+    g_cur_settlement = 0;
+    g_cur_settlement_rec = &g_settlements[0];
+    g_cur_tribe = 0;
+    g_cur_tribe_nation = 0;
+    g_cur_tribe_rec = &g_tribes[0];
+
+    collect_stats(census.nation);
+
+    read_or_write_stats_tables(0);
+    write_i16(g_unclaimed_regions);
+    write_i16(g_colonies_besieged);
+    write_i16(g_colonies_blockaded);
+    write_i16(g_pop_besieged);
+    write_i16(g_pop_blockaded);
+    for (index = 0; index < STATS_COLONIES; index++)
+        write_exactly(&g_colonies[index].ai_flags, 1);
+    for (index = 0; index < STATS_UNITS; index++)
+        write_exactly(&g_units[index].home, 1);
+    for (index = 0; index < 2; index++)
+        write_i16(g_combat_flags[index]);
+    for (index = 0; index < 2; index++)
+        write_i16(g_combat_str[index]);
+    write_i16(g_cur_colony_idx);
+    write_i16(g_cur_colony_rec - g_colonies);
+    write_i16(g_cur_colony_is_players);
+    write_i16(g_grid_marks_done);
+    write_i16(g_cur_settlement);
+    write_i16(g_cur_settlement_rec - g_settlements);
+    write_i16(g_cur_tribe);
+    write_i16(g_cur_tribe_nation);
+    write_i16(g_cur_tribe_rec - g_tribes);
+    write_i16(g_moving_nation);
+    write_path_state();
+}
+static void run_collect_stats_cases(void) { run_drawn_cases(draw_collect_stats); }
+
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
  * more: as ColChild_DrawTitleBar's
@@ -25389,6 +25539,7 @@ const struct oracle_runner window_system_runners[] = {
     { "delete_colony", run_delete_colony_cases },
     { "close_move", run_close_move_cases },
     { "move_dist", run_move_dist_cases },
+    { "collect_stats", run_collect_stats_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },

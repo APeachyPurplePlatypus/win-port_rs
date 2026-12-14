@@ -27,6 +27,9 @@ pub struct RegionCensus {
     pub field_attacks: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
     /// How much land fit to farm each has.
     pub farmland: [u8; REGION_COUNT],
+    /// How many times a count found a body of land with farmland worth claiming and none of
+    /// the counted power's colonies. Only ever added to.
+    pub unclaimed_count: i16,
 }
 
 impl RegionCensus {
@@ -41,6 +44,7 @@ impl RegionCensus {
         defences: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
         field_attacks: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
         farmland: [0; REGION_COUNT],
+        unclaimed_count: 0,
     };
 
     /// A power's colonies on a body of land, read by position in the whole table as the

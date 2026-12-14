@@ -258,6 +258,7 @@ use colonization_rules::nation::{
     self, Nation, NationControl, EUROPEAN_NATION_COUNT, NATION_TEXT_RECORD_BYTES,
     START_COLUMN_OFFSET, START_ROW_OFFSET,
 };
+use colonization_rules::nation_census::{collect_stats, SiegeTally};
 use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
 use colonization_rules::neighbour_threats::menaced;
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
@@ -17923,6 +17924,435 @@ fn move_dist_matches_the_original() {
         .collect();
     eprintln!("move_dist cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("move_dist", &cases, move_dist_case);
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const STATS_UNITS: usize = 30;
+const STATS_COLONIES: usize = 6;
+const STATS_SETTLEMENTS: usize = 4;
+const STATS_REGIONS: usize = 16;
+const STATS_NATION_BYTES: usize = 4;
+const TALLIED_KINDS: usize = 19;
+const STATS_TABLE_BYTES: usize = 12 * STATS_NATION_BYTES
+    + 2 * 2 * STATS_NATION_BYTES
+    + TALLIED_KINDS * STATS_NATION_BYTES
+    + STATS_REGIONS
+    + 6 * STATS_NATION_BYTES * STATS_REGIONS;
+
+/// One power counted by `collect_stats`, as in its runner: the map and route state of
+/// [`CloseMoveCase`], the units, colonies and settlements, the kinds' figures the count
+/// reads, and every table it fills as it stands beforehand.
+struct CollectStatsCase {
+    route: CloseMoveCase,
+    nation: i16,
+    current_colony: i16,
+    unit_count: i16,
+    colony_count: i16,
+    settlement_count: i16,
+    units: [[u8; UNIT_BYTES]; STATS_UNITS],
+    colonies: [[u8; COLONY_BYTES]; STATS_COLONIES],
+    settlements: [[u8; SETTLEMENT_BYTES]; STATS_SETTLEMENTS],
+    attacks: [u8; UNIT_TYPE_COUNT],
+    defences: [u8; UNIT_TYPE_COUNT],
+    holds: [u8; UNIT_TYPE_COUNT],
+    jobs: [u8; UNIT_TYPE_COUNT],
+    farmland: [u8; STATS_REGIONS],
+    unclaimed: i16,
+    siege: [i16; 4],
+    tables: Vec<u8>,
+    combat: [i16; 4],
+}
+
+impl DrawnCaseWithMore for CollectStatsCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.route.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.more_input();
+        for number in [
+            self.nation,
+            self.current_colony,
+            self.unit_count,
+            self.colony_count,
+            self.settlement_count,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.units.iter().flatten());
+        bytes.extend(self.colonies.iter().flatten());
+        bytes.extend(self.settlements.iter().flatten());
+        for figures in [self.attacks, self.defences, self.holds, self.jobs] {
+            bytes.extend(figures);
+        }
+        bytes.extend(self.farmland);
+        bytes.extend(self.unclaimed.to_le_bytes());
+        bytes.extend(self.siege.iter().flat_map(|number| number.to_le_bytes()));
+        bytes.extend(&self.tables);
+        bytes.extend(self.combat.iter().flat_map(|number| number.to_le_bytes()));
+        bytes
+    }
+}
+
+/// The tables `collect_stats` fills, in the order the runner reads and writes them.
+fn stats_tables(game: &Game) -> Vec<u8> {
+    let standings = &game.standings;
+    let regions = &game.regions;
+    let mut bytes = Vec::new();
+    for table in [
+        standings.unit_counts,
+        standings.colony_counts,
+        standings.free_colonists,
+        standings.colony_populations,
+        standings.populations,
+        standings.defence_strengths,
+        standings.cargo_capacities,
+        standings.ship_counts,
+        standings.armed_ship_counts,
+    ] {
+        bytes.extend(table);
+    }
+    bytes.extend(
+        standings
+            .military_powers
+            .iter()
+            .flat_map(|power| power.to_le_bytes()),
+    );
+    bytes.extend(standings.field_attack_strengths);
+    bytes.extend(standings.unit_tallies.iter().flatten());
+    bytes.extend(standings.ships_in_transit);
+    bytes.extend(standings.europe_land_unit_counts);
+    bytes.extend(
+        standings
+            .average_colony_sizes
+            .iter()
+            .flat_map(|size| size.to_le_bytes()),
+    );
+    bytes.extend(regions.flags);
+    for table in [
+        regions.unit_counts,
+        regions.colony_counts,
+        regions.populations,
+        regions.defences,
+        regions.attacks,
+        regions.field_attacks,
+    ] {
+        bytes.extend(table.iter().flatten());
+    }
+    bytes
+}
+
+fn set_stats_tables(game: &mut Game, bytes: &[u8]) {
+    let mut rest = bytes;
+    let mut take = |count: usize| {
+        let (taken, left) = rest.split_at(count);
+        rest = left;
+        taken.to_vec()
+    };
+    let standings = &mut game.standings;
+    for table in [
+        &mut standings.unit_counts,
+        &mut standings.colony_counts,
+        &mut standings.free_colonists,
+        &mut standings.colony_populations,
+        &mut standings.populations,
+        &mut standings.defence_strengths,
+        &mut standings.cargo_capacities,
+        &mut standings.ship_counts,
+        &mut standings.armed_ship_counts,
+    ] {
+        table.copy_from_slice(&take(STATS_NATION_BYTES));
+    }
+    for power in &mut standings.military_powers {
+        *power = u16::from_le_bytes(take(2).try_into().unwrap());
+    }
+    standings
+        .field_attack_strengths
+        .copy_from_slice(&take(STATS_NATION_BYTES));
+    for tally in &mut standings.unit_tallies {
+        tally.copy_from_slice(&take(TALLIED_KINDS));
+    }
+    standings
+        .ships_in_transit
+        .copy_from_slice(&take(STATS_NATION_BYTES));
+    standings
+        .europe_land_unit_counts
+        .copy_from_slice(&take(STATS_NATION_BYTES));
+    for size in &mut standings.average_colony_sizes {
+        *size = i16::from_le_bytes(take(2).try_into().unwrap());
+    }
+    let regions = &mut game.regions;
+    regions.flags.copy_from_slice(&take(STATS_REGIONS));
+    for table in [
+        &mut regions.unit_counts,
+        &mut regions.colony_counts,
+        &mut regions.populations,
+        &mut regions.defences,
+        &mut regions.attacks,
+        &mut regions.field_attacks,
+    ] {
+        for row in table.iter_mut() {
+            row.copy_from_slice(&take(STATS_REGIONS));
+        }
+    }
+}
+
+fn set_up_collect_stats_case(case: &CollectStatsCase, game: &mut Game) {
+    set_up_path_case(&case.route, game);
+    for (record, bytes) in game.units.records.iter_mut().zip(case.units) {
+        *record = Unit(bytes);
+    }
+    for (record, bytes) in game.colonies.iter_mut().zip(case.colonies) {
+        record.0 = bytes;
+    }
+    for (record, bytes) in game.settlements.iter_mut().zip(case.settlements) {
+        record.0 = bytes;
+    }
+    game.header.set_unit_count(case.unit_count);
+    game.header.set_colony_count(case.colony_count);
+    game.header.set_settlement_count(case.settlement_count);
+    for kind in 0..UNIT_TYPE_COUNT {
+        let record = &mut game.unit_types[kind].0;
+        record[unit_type::ATTACK_OFFSET] = case.attacks[kind];
+        record[unit_type::DEFENCE_OFFSET] = case.defences[kind];
+        record[unit_type::HOLDS_OFFSET] = case.holds[kind];
+        game.unit_type_jobs[kind].0[0] = case.jobs[kind];
+    }
+    game.regions.farmland = case.farmland;
+    game.regions.unclaimed_count = case.unclaimed;
+    game.siege = SiegeTally {
+        colonies_besieged: case.siege[0] as u8,
+        colonies_blockaded: case.siege[1] as u8,
+        population_besieged: case.siege[2],
+        population_blockaded: case.siege[3],
+    };
+    set_stats_tables(game, &case.tables);
+    game.combat.flags = [case.combat[0], case.combat[1]];
+    game.combat.base_strengths = [case.combat[2], case.combat[3]];
+    game.current.colony_requested = case.current_colony;
+    game.current.colony_record = case.current_colony as usize;
+}
+
+fn collect_stats_case(
+    case: &CollectStatsCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_collect_stats_case(case, game);
+    collect_stats(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        case.nation,
+        START_FONTS[0],
+    );
+    let mut answer = stats_tables(game);
+    let siege = game.siege;
+    for number in [
+        game.regions.unclaimed_count,
+        i16::from(siege.colonies_besieged),
+        i16::from(siege.colonies_blockaded),
+        siege.population_besieged,
+        siege.population_blockaded,
+    ] {
+        answer.extend(number.to_le_bytes());
+    }
+    answer.extend(
+        game.colonies[..STATS_COLONIES]
+            .iter()
+            .map(|colony| colony.ai_flags()),
+    );
+    answer.extend(
+        game.units.records[..STATS_UNITS]
+            .iter()
+            .map(|unit| unit.home() as u8),
+    );
+    let current = &game.current;
+    for number in [
+        game.combat.flags[0],
+        game.combat.flags[1],
+        game.combat.base_strengths[0],
+        game.combat.base_strengths[1],
+        current.colony_requested,
+        current.colony_record as i16,
+        i16::from(current.is_colony_of_viewing_player),
+        i16::from(current.are_grid_marks_done),
+        current.settlement_requested,
+        current.settlement_record as i16,
+        current.tribe_requested,
+        current.tribe_nation,
+        current.tribe_record as i16,
+        game.path_search.moving_nation,
+    ] {
+        answer.extend(number.to_le_bytes());
+    }
+    answer.extend(path_state(game));
+    ([0, 0], answer)
+}
+
+/// A square inside the map's border that no colony or settlement already stands on.
+fn free_inner_square(dice: &mut Dice, taken: &mut Vec<(u8, u8)>) -> (u8, u8) {
+    loop {
+        let square = (1 + dice.roll(18) as u8, 1 + dice.roll(18) as u8);
+        if !taken.contains(&square) {
+            taken.push(square);
+            return square;
+        }
+    }
+}
+
+fn mark_stats_city(planes: &mut [[u8; PATH_MAP_SQUARES]; 4], (x, y): (u8, u8), owner: u8) {
+    let square = usize::from(y) * PATH_MAP_COLUMNS as usize + usize::from(x);
+    planes[1][square] |= 0x02;
+    planes[2][square] = owner << 4 | (planes[2][square] & 0x0f);
+}
+
+fn stats_colony(dice: &mut Dice, nation: i16, square: (u8, u8)) -> [u8; COLONY_BYTES] {
+    let mut colony = [0; COLONY_BYTES];
+    colony[0] = square.0;
+    colony[1] = square.1;
+    colony[26] = dice.pick(&[nation as u8, nation as u8, 0, 1, 2, 3]);
+    colony[27] = dice.roll(0x100) as u8;
+    colony[31] = dice.pick(&[0, 1, 2, 5, 9, 0x7f, 0x80, 0xff]);
+    colony
+}
+
+/// A unit on the map, often near a colony, or off it at a column that says where it sails or
+/// waits and for whom; of any kind and any owner, with or without a home, orders and mission.
+fn stats_unit(dice: &mut Dice, nation: i16, colonies: &[[u8; COLONY_BYTES]]) -> [u8; UNIT_BYTES] {
+    let mut unit = [0; UNIT_BYTES];
+    let owner = dice.pick(&[nation as u8, nation as u8, 0, 1, 2, 3, 4, 8, 15]);
+    let square = match dice.roll(10) {
+        0..=3 => {
+            let colony = dice.pick(colonies);
+            let near = |place: u8, dice: &mut Dice| {
+                (i16::from(place) + dice.roll(13) as i16 - 6).clamp(0, PATH_MAP_COLUMNS - 1) as u8
+            };
+            (near(colony[0], dice), near(colony[1], dice))
+        }
+        4..=6 => (dice.roll(20) as u8, dice.roll(20) as u8),
+        _ => {
+            let any_power = dice.roll(4) as u8;
+            let sailor = dice.pick(&[owner, owner, any_power]);
+            (
+                sailor.wrapping_sub(dice.pick(&[12, 16, 20])),
+                dice.roll(20) as u8,
+            )
+        }
+    };
+    unit[0] = square.0;
+    unit[1] = square.1;
+    unit[2] = if dice.roll(2) == 0 {
+        13 + dice.roll(6) as u8
+    } else {
+        dice.roll(23) as u8
+    };
+    unit[3] = owner | (dice.roll(16) as u8) << 4;
+    unit[4] = dice.pick(&[0, 0, 0x80]);
+    unit[6] = dice.pick(&[0xff, 0xff, 0, 1, 3, 5]);
+    unit[7] = dice.pick(&[0, 0, 0x41, 0x47, 3, 0xff]);
+    unit[8] = dice.pick(&[0, 1, 5, 6]);
+    unit[12] = dice.pick(&[0, 0, 1, 3]);
+    unit[23] = dice.pick(&[0, 21, 0xff]);
+    unit
+}
+
+/// Stacks the units in the count square by square, each above the next in the order of the
+/// table, and marks the squares of the map they stand on.
+fn stack_stats_units(case: &mut CollectStatsCase) {
+    let count = case.unit_count as usize;
+    for index in 0..STATS_UNITS {
+        let square = (case.units[index][0], case.units[index][1]);
+        let same_square = |other: &[u8; UNIT_BYTES]| (other[0], other[1]) == square;
+        let above = (0..index.min(count))
+            .rev()
+            .find(|&other| same_square(&case.units[other]));
+        let below = (index + 1..count).find(|&other| same_square(&case.units[other]));
+        let link = |found: Option<usize>| found.map_or(-1, |other| other as i16);
+        let (above, below) = if index < count {
+            (link(above), link(below))
+        } else {
+            (-1, -1)
+        };
+        case.units[index][24..26].copy_from_slice(&above.to_le_bytes());
+        case.units[index][26..28].copy_from_slice(&below.to_le_bytes());
+        let is_on_the_planes = usize::from(square.0) < PATH_MAP_COLUMNS as usize
+            && usize::from(square.1) < PATH_MAP_ROWS as usize;
+        if index < count && is_on_the_planes {
+            let at = usize::from(square.1) * PATH_MAP_COLUMNS as usize + usize::from(square.0);
+            case.route.planes[1][at] |= 0x01;
+        }
+    }
+}
+
+fn random_collect_stats_case(dice: &mut Dice) -> CollectStatsCase {
+    let mut route = random_close_move_case(dice);
+    for features in route.planes[1].iter_mut() {
+        *features &= !0x03;
+    }
+    let nation = dice.roll(4) as i16;
+    let colony_count = dice.roll(STATS_COLONIES as u32 + 1) as i16;
+    let settlement_count = dice.roll(STATS_SETTLEMENTS as u32 + 1) as i16;
+    let mut taken = Vec::new();
+    let colonies: [[u8; COLONY_BYTES]; STATS_COLONIES] = std::array::from_fn(|_| {
+        let square = free_inner_square(dice, &mut taken);
+        stats_colony(dice, nation, square)
+    });
+    for colony in &colonies[..colony_count as usize] {
+        mark_stats_city(&mut route.planes, (colony[0], colony[1]), colony[26]);
+    }
+    let settlements: [[u8; SETTLEMENT_BYTES]; STATS_SETTLEMENTS] = std::array::from_fn(|index| {
+        let square = free_inner_square(dice, &mut taken);
+        let owner = 4 + dice.roll(8) as u8;
+        if index < settlement_count as usize {
+            mark_stats_city(&mut route.planes, square, owner);
+        }
+        let mut settlement = [0; SETTLEMENT_BYTES];
+        settlement[..3].copy_from_slice(&[square.0, square.1, owner]);
+        settlement
+    });
+    let mut case = CollectStatsCase {
+        route,
+        nation,
+        current_colony: dice.roll(STATS_COLONIES as u32) as i16,
+        unit_count: dice.roll(STATS_UNITS as u32 + 1) as i16,
+        colony_count,
+        settlement_count,
+        units: std::array::from_fn(|_| stats_unit(dice, nation, &colonies)),
+        colonies,
+        settlements,
+        attacks: std::array::from_fn(|_| dice.pick(&[0, 0, 1, 2, 3, 4, 6])),
+        defences: std::array::from_fn(|_| dice.pick(&[0, 1, 1, 2, 3, 5])),
+        holds: std::array::from_fn(|_| dice.pick(&[0, 2, 4, 6])),
+        jobs: std::array::from_fn(|_| dice.pick(&[0xff, 0xff, 0, 1, 7, 20])),
+        farmland: std::array::from_fn(|_| dice.pick(&[0, 7, 8, 9, 0xff])),
+        unclaimed: dice.pick(&[0, 1, 0x7fff, -1]),
+        siege: std::array::from_fn(|_| dice.pick(&[0, 2, 0x7f, -1])),
+        tables: (0..STATS_TABLE_BYTES)
+            .map(|_| dice.roll(0x100) as u8)
+            .collect(),
+        combat: std::array::from_fn(|_| dice.pick(&[0, 1, 0x40, -1])),
+    };
+    stack_stats_units(&mut case);
+    case
+}
+
+/// Powers counted on maps with up to six colonies, four settlements and thirty units: the
+/// power's own and others', ships and land units, on the map near its colonies or far off,
+/// sailing to or from Europe or waiting there for any power, with and without a home, fortified
+/// or not, sent to defend a colony or not, in stacks whose top unit is the power's own or not.
+/// Every square that shows units or a colony has them recorded, so neither search reports one
+/// missing; their own checks cover that report.
+#[test]
+fn collect_stats_matches_the_original() {
+    let mut dice = Dice(0xc011);
+    let cases: Vec<CollectStatsCase> = (0..1500)
+        .map(|_| random_collect_stats_case(&mut dice))
+        .filter(|case| is_drawn_in_calls_compared(case, collect_stats_case))
+        .collect();
+    eprintln!("collect_stats cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("collect_stats", &cases, collect_stats_case);
 }
 
 #[test]
