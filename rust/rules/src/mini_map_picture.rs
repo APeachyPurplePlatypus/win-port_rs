@@ -19,7 +19,7 @@ use crate::terrain::terrain_type;
 use crate::unit::UnitKind;
 use crate::window_classes::ReportWindowParts;
 use crate::window_object::{get_window_rect_1060_61dd, ChildWindow};
-use crate::window_ref::Screen;
+use crate::window_ref::{get_event_window, Screen, MINI_WINDOW_DIALOG};
 use crate::window_system::copy_rect_to_screen_1060_631c;
 
 const ROUTINE: &str = "MiniWin_BlastMiniRegion";
@@ -221,6 +221,34 @@ pub fn mini_win_draw(
     };
     blast_the_whole_map(game, host, controls, report, &picture, fonts);
     host.reset_clip(port);
+}
+
+/// The original's `MiniWin_MiniUpdate`, the mini window's repaint handler: draws the whole
+/// small map in the window whose event is handled.
+///
+/// Panics unless that window is the mini window, the only one whose parts are given: the
+/// original would draw into whatever window object the event names.
+#[allow(clippy::too_many_arguments)]
+pub fn mini_win_mini_update(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    port: &Port,
+    screen: &Screen,
+    window: &ChildWindow,
+    map_area: &mut Rect,
+    fonts: PopupFonts,
+) {
+    let event_window = get_event_window(game);
+    assert!(
+        event_window == MINI_WINDOW_DIALOG,
+        "MiniWin_MiniUpdate reads the window whose event is handled, {event_window:?}, as the \
+         mini window"
+    );
+    mini_win_draw(
+        game, host, controls, report, port, screen, window, map_area, fonts,
+    );
 }
 
 /// The original's `MiniWin_UpdateTerrain`: draws the whole small map again, then copies to

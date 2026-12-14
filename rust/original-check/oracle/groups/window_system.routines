@@ -744,6 +744,7 @@ colony_depletion
 start_indians
 MiniWin_BlastMiniRegion
 MiniWin_Draw
+MiniWin_MiniUpdate
 MiniWin_UpdateTerrain
 UpdateTerrainRegion
 DrawMapRegion

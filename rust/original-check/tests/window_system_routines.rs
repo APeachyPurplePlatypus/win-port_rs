@@ -264,7 +264,7 @@ use colonization_rules::mini_map_highlight::{
     mini_win_highlight_active_unit, mini_win_highlight_active_unit_cell, MiniMapPicture,
 };
 use colonization_rules::mini_map_picture::{
-    mini_win_blast_mini_region, mini_win_draw, mini_win_update_terrain,
+    mini_win_blast_mini_region, mini_win_draw, mini_win_mini_update, mini_win_update_terrain,
 };
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
@@ -514,7 +514,7 @@ use colonization_rules::window_placement::{
 };
 use colonization_rules::window_ref::{
     event_win_end_modal, set_event_window, ColorTable, EventWindow, Screen, WindowRef,
-    EUROPE_WINDOW_DIALOG, MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
+    EUROPE_WINDOW_DIALOG, MAIN_WINDOW_OBJECT, MINI_WINDOW_DIALOG, REPORT_WINDOW_DIALOG,
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
@@ -48314,6 +48314,40 @@ fn mini_win_draw_matches_the_original() {
             set_view_nation(game, case.cell.viewer);
             let drawn = &case.cell.drawn;
             mini_win_draw(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                &drawn.port(),
+                &drawn.screen(),
+                &drawn.frame(),
+                &mut map_area,
+                START_FONTS[0],
+            );
+            let mut answer = small_map_layout_bytes(game);
+            answer.extend(numbers_bytes(&[
+                map_area.left,
+                map_area.top,
+                map_area.right,
+                map_area.bottom,
+            ]));
+            (NO_NUMBERS, answer)
+        },
+    );
+}
+
+/// As for `MiniWin_Draw`, the mini window being the window whose event is handled.
+#[test]
+fn mini_win_mini_update_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "MiniWin_MiniUpdate",
+        &mini_blast_cases(0x3145),
+        |case, game, system| {
+            let mut map_area = set_up_mini_blast(case, game);
+            set_view_nation(game, case.cell.viewer);
+            set_event_window(game, MINI_WINDOW_DIALOG);
+            let drawn = &case.cell.drawn;
+            mini_win_mini_update(
                 game,
                 system,
                 &mut Controls::default(),

@@ -110,6 +110,10 @@ pub const REPORT_WINDOW_DIALOG: WindowRef = WindowRef((20 << 16) | 7468);
 /// `import/addresses.json` records it.
 pub const EUROPE_WINDOW_DIALOG: WindowRef = WindowRef((20 << 16) | 12280);
 
+/// Where the original keeps the dialog part of the small map's window, as
+/// `import/addresses.json` records it.
+pub const MINI_WINDOW_DIALOG: WindowRef = WindowRef((20 << 16) | 3590);
+
 /// The original's `SetPopupParent`: names the window that popups open over.
 pub fn set_popup_parent(game: &mut Game, parent: WindowRef) {
     game.popup_parent = parent;

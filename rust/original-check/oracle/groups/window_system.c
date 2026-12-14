@@ -18427,6 +18427,26 @@ static void draw_MiniWin_Draw(void)
 }
 static void run_MiniWin_Draw_cases(void) { run_drawn_cases(draw_MiniWin_Draw); }
 
+/* MiniWin_MiniUpdate
+ * As MiniWin_Draw, the mini window the window whose event is handled. */
+extern void MiniWin_MiniUpdate(void);
+
+static void draw_MiniWin_MiniUpdate(void)
+{
+    MiniWin *mini = set_up_the_mini_cell();
+
+    read_the_mini_blast_case();
+    g_game.view_nation = mini_cell.viewer;
+    g_current_window = dialog_part_of(mini);
+    MiniWin_MiniUpdate();
+    write_the_small_map_layout();
+    write_i16(mini->clip.left);
+    write_i16(mini->clip.top);
+    write_i16(mini->clip.right);
+    write_i16(mini->clip.bottom);
+}
+static void run_MiniWin_MiniUpdate_cases(void) { run_drawn_cases(draw_MiniWin_MiniUpdate); }
+
 /* MiniWin_UpdateTerrain
  * As MiniWin_Draw's case, the sweep being the squares whose part of the window is copied to
  * the screen; then where the small map started across and down and the width and height of
@@ -27470,6 +27490,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MiniWin_HighlightActiveUnit_cell", run_MiniWin_HighlightActiveUnit_cell_cases },
     { "MiniWin_BlastMiniRegion", run_MiniWin_BlastMiniRegion_cases },
     { "MiniWin_Draw", run_MiniWin_Draw_cases },
+    { "MiniWin_MiniUpdate", run_MiniWin_MiniUpdate_cases },
     { "MiniWin_UpdateTerrain", run_MiniWin_UpdateTerrain_cases },
     { "UpdateTerrainRegion", run_UpdateTerrainRegion_cases },
     { "DrawMapRegion", run_DrawMapRegion_cases },
