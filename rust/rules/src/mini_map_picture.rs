@@ -7,10 +7,11 @@ use crate::drawing::Port;
 use crate::game::{Game, TERRAIN_COLOUR_COUNT};
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::map_planes::position_of_square;
+use crate::map_redraw::viewing_nation;
 use crate::map_searches::top_unit_in_square;
 use crate::mini_map_highlight::{
-    holder_colour, is_unit_seen, mini_map_viewer, plane_byte, small_map_layout, MiniMapPicture,
-    HOLDER_SHIFT, SEEN_BY_FIRST_NATION, SETTLEMENT_FEATURE, UNIT_FEATURE,
+    holder_colour, is_unit_seen, plane_byte, small_map_layout, MiniMapPicture, HOLDER_SHIFT,
+    SEEN_BY_FIRST_NATION, SETTLEMENT_FEATURE, UNIT_FEATURE,
 };
 use crate::popup_text::PopupFonts;
 use crate::screen_area::Rect;
@@ -266,7 +267,7 @@ fn blast_the_whole_map(
     fonts: PopupFonts,
 ) {
     let map_size = game.map_size;
-    let viewer = mini_map_viewer(game);
+    let viewer = viewing_nation(game);
     mini_win_blast_mini_region(
         game,
         host,

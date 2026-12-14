@@ -228,7 +228,7 @@ use colonization_rules::map_pictures::{
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
 use colonization_rules::map_redraw::{
-    draw_map, force_map, possibly_center, set_center, set_map_view_mode,
+    draw_map, force_map, possibly_center, set_center, set_map_view_mode, update_terrain_region,
 };
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
@@ -48099,13 +48099,24 @@ impl DrawnCaseWithMore for MiniUpdateCase {
     }
 }
 
-/// As for `MiniWin_BlastMiniRegion`, the sweep being the squares copied to the screen; the
-/// small map laid out before with its corner on both sides of the window's and squares of no
-/// size and of several.
-#[test]
-fn mini_win_update_terrain_matches_the_original() {
-    let mut dice = Dice(0x3145);
-    let cases: Vec<MiniUpdateCase> = mini_blast_cases(0x3146)
+/// Sets the game up as the oracle's runner sets it up for the case, and gives the area the
+/// small map is drawn in.
+fn set_up_mini_update(case: &MiniUpdateCase, game: &mut Game) -> Rect {
+    let map_area = set_up_mini_blast(&case.blast, game);
+    set_view_nation(game, case.blast.cell.viewer);
+    let [origin_x, origin_y, square_width, square_height] = case.layout_before;
+    game.mini_map = MiniMapLayout {
+        origin_x,
+        origin_y,
+        square_width,
+        square_height,
+    };
+    map_area
+}
+
+fn mini_update_cases(seed: u32) -> Vec<MiniUpdateCase> {
+    let mut dice = Dice(seed);
+    mini_blast_cases(seed.wrapping_add(1))
         .into_iter()
         .map(|blast| MiniUpdateCase {
             blast,
@@ -48116,20 +48127,20 @@ fn mini_win_update_terrain_matches_the_original() {
                 dice.roll(7) as i16,
             ],
         })
-        .collect();
+        .collect()
+}
+
+/// As for `MiniWin_BlastMiniRegion`, the sweep being the squares copied to the screen; the
+/// small map laid out before with its corner on both sides of the window's and squares of no
+/// size and of several.
+#[test]
+fn mini_win_update_terrain_matches_the_original() {
+    let cases = mini_update_cases(0x3145);
     assert_drawn_with_more_as_the_original(
         "MiniWin_UpdateTerrain",
         &cases,
         |case, game, system| {
-            let map_area = set_up_mini_blast(&case.blast, game);
-            set_view_nation(game, case.blast.cell.viewer);
-            let [origin_x, origin_y, square_width, square_height] = case.layout_before;
-            game.mini_map = MiniMapLayout {
-                origin_x,
-                origin_y,
-                square_width,
-                square_height,
-            };
+            let map_area = set_up_mini_update(case, game);
             let drawn = &case.blast.cell.drawn;
             let picture = MiniMapPicture {
                 port: &drawn.port(),
@@ -48153,6 +48164,120 @@ fn mini_win_update_terrain_matches_the_original() {
             (NO_NUMBERS, small_map_layout_bytes(game))
         },
     );
+}
+
+/// A case of `UpdateTerrainRegion`: as `MiniWin_UpdateTerrain`'s, and the map window.
+struct TerrainRegionCase {
+    mini: MiniUpdateCase,
+    window: u32,
+    surface: u32,
+    frame: Rect,
+    square_size: (i16, i16),
+}
+
+impl DrawnCaseWithMore for TerrainRegionCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.mini.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mini.more_input();
+        bytes.extend(self.window.to_le_bytes());
+        bytes.extend(self.surface.to_le_bytes());
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.frame;
+        let (square_width, square_height) = self.square_size;
+        bytes.extend(numbers_bytes(&[
+            left,
+            top,
+            right,
+            bottom,
+            square_width,
+            square_height,
+        ]));
+        bytes
+    }
+}
+
+/// As for `MiniWin_UpdateTerrain`, in map windows of two frames, with squares of no width,
+/// of no height, below nought and of several sizes, so that some sweeps take up no room in
+/// the map window and leave both windows as they were.
+#[test]
+fn update_terrain_region_matches_the_original() {
+    const FRAMES: [Rect; 2] = [
+        Rect {
+            left: 0,
+            top: 0,
+            right: 300,
+            bottom: 200,
+        },
+        Rect {
+            left: 17,
+            top: 9,
+            right: 40,
+            bottom: 400,
+        },
+    ];
+    const SQUARE_SIZES: [(i16, i16); 5] = [(16, 16), (8, 12), (0, 16), (16, 0), (-2, 5)];
+
+    let mut dice = Dice(0x3147);
+    let cases: Vec<TerrainRegionCase> = mini_update_cases(0x3148)
+        .into_iter()
+        .map(|mini| TerrainRegionCase {
+            mini,
+            window: dice.pick(&[0x0d0d_0101, 0x0d0d_0102]),
+            surface: dice.pick(&[0x0e0e_0201, 0x0e0e_0202]),
+            frame: dice.pick(&FRAMES),
+            square_size: dice.pick(&SQUARE_SIZES),
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original("UpdateTerrainRegion", &cases, |case, game, system| {
+        let map_area = set_up_mini_update(&case.mini, game);
+        let drawn = &case.mini.blast.cell.drawn;
+        (game.view.square_width, game.view.square_height) = case.square_size;
+        game.map_drawing.port = picture_port_of(drawn);
+        game.map_window = MapWindowObject {
+            child: ChildWindow {
+                rect: case.frame,
+                ..ChildWindow::default()
+            },
+            port: Port {
+                window: WindowRef(case.surface),
+                ..Port::default()
+            },
+            screen: Screen {
+                window: WindowRef(case.window),
+                color_table: FarPointer::NONE,
+                disabled: 0,
+                ..Screen::default()
+            },
+            ..MapWindowObject::default()
+        };
+        let mini_map = MiniMapPicture {
+            port: &drawn.port(),
+            screen: &drawn.screen(),
+            frame: &drawn.frame().rect,
+            map_area: &map_area,
+        };
+        let [first_column, first_row, columns, rows] = case.mini.blast.cell.sweep;
+        update_terrain_region(
+            game,
+            system,
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            &mini_map,
+            first_column,
+            first_row,
+            columns,
+            rows,
+            START_FONTS[0],
+        );
+        (NO_NUMBERS, small_map_layout_bytes(game))
+    });
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the

@@ -6,6 +6,7 @@ use crate::drawing::Port;
 use crate::game::Game;
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::map_planes::position_of_square;
+use crate::map_redraw::viewing_nation;
 use crate::map_searches::top_unit_in_square;
 use crate::mini_window::MiniMapLayout;
 use crate::nation::EUROPEAN_NATION_COUNT;
@@ -36,8 +37,6 @@ const BLINK_COLOUR_FOR_SPAIN: i16 = 0xf9;
 const BLINK_COLOUR: i16 = 0xff;
 /// The holder taken where the original reads a register it never set.
 const HOLDER_NEVER_NAMED: u8 = 0;
-/// The viewer that sees every square, when the whole map is shown.
-const EVERY_SQUARE_SEEN: i16 = -1;
 
 /// The parts of the mini window that drawing on its small map needs.
 pub struct MiniMapPicture<'a> {
@@ -67,7 +66,7 @@ pub fn mini_win_highlight_active_unit(
 ) {
     *map_area = get_window_rect_1060_61dd(window);
     host.set_clip(port, map_area);
-    let viewer = mini_map_viewer(game);
+    let viewer = viewing_nation(game);
     let map_size = game.map_size;
     let picture = MiniMapPicture {
         port,
@@ -91,16 +90,6 @@ pub fn mini_win_highlight_active_unit(
         fonts,
     );
     host.reset_clip(port);
-}
-
-/// The nation the small map is drawn as seen by, or -1 for every square seen while the
-/// whole map is shown.
-pub(crate) fn mini_map_viewer(game: &Game) -> i16 {
-    if game.header.is_whole_map_shown() {
-        EVERY_SQUARE_SEEN
-    } else {
-        game.header.view_nation()
-    }
 }
 
 /// The original's `MiniWin_HighlightActiveUnit_cell`: sweeps a part of the small map, from

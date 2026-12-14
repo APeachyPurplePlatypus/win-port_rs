@@ -13,6 +13,7 @@ use crate::game::Game;
 use crate::game_window::game_win_redraw;
 use crate::host::{Drawing, Handlers, WindowSystem};
 use crate::map::MapSize;
+use crate::map_view::MapView;
 use crate::screen_area::{
     rect_height_1038_dfdc, rect_is_empty, rect_width_1038_dfbd, Rect, ScreenBox,
 };
@@ -292,17 +293,7 @@ pub fn show_map_region(
     columns: i16,
     rows: i16,
 ) {
-    let view = &game.view;
-    let shown = ScreenBox {
-        x: column
-            .wrapping_sub(view.first_column)
-            .wrapping_mul(view.square_width),
-        y: row
-            .wrapping_sub(view.first_row)
-            .wrapping_mul(view.square_height),
-        width: view.square_width.wrapping_mul(columns),
-        height: view.square_height.wrapping_mul(rows),
-    };
+    let shown = squares_in_map_window(&game.view, column, row, columns, rows);
     if shown.width > 0 && shown.height > 0 {
         let map_window = &game.map_window;
         map_win_show_map(
@@ -312,6 +303,27 @@ pub fn show_map_region(
             &map_window.screen,
             shown,
         );
+    }
+}
+
+/// Where `columns` by `rows` squares of the map from `column` and `row` are in the map
+/// window's port, as the view lays the squares out.
+pub(crate) fn squares_in_map_window(
+    view: &MapView,
+    column: i16,
+    row: i16,
+    columns: i16,
+    rows: i16,
+) -> ScreenBox {
+    ScreenBox {
+        x: column
+            .wrapping_sub(view.first_column)
+            .wrapping_mul(view.square_width),
+        y: row
+            .wrapping_sub(view.first_row)
+            .wrapping_mul(view.square_height),
+        width: view.square_width.wrapping_mul(columns),
+        height: view.square_height.wrapping_mul(rows),
     }
 }
 

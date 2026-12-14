@@ -745,3 +745,4 @@ start_indians
 MiniWin_BlastMiniRegion
 MiniWin_Draw
 MiniWin_UpdateTerrain
+UpdateTerrainRegion
