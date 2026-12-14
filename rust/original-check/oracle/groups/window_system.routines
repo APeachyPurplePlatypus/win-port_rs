@@ -747,3 +747,4 @@ MiniWin_Draw
 MiniWin_UpdateTerrain
 UpdateTerrainRegion
 DrawMapRegion
+GameBrains_SetViewMode

@@ -18538,28 +18538,79 @@ static void set_up_the_small_map_of_the_region(const struct map_region_case *giv
     g_text_colour = (unsigned char)given->text_colour;
 }
 
+static void set_up_the_map_region(struct map_region_case *given)
+{
+    set_up_drawn_map_with_colonies();
+    if (!read_exactly(given, sizeof *given))
+        exit(1);
+    g_view_w = g_view_h = 0;
+    g_view_x0 = given->view[0];
+    g_view_y0 = given->view[1];
+    g_view_x1 = given->view[2];
+    g_view_y1 = given->view[3];
+    g_game.selected_unit = 0;
+    g_game.end_of_turn_pending = 0;
+    g_game.turn_nation = 0;
+    set_up_the_small_map_of_the_region(given);
+}
+
+static void write_the_map_region(void)
+{
+    write_drawn_map_with_colonies();
+    write_the_small_map_layout();
+}
+
 static void draw_DrawMapRegion(void)
 {
     struct map_region_case given;
 
-    set_up_drawn_map_with_colonies();
-    if (!read_exactly(&given, sizeof given))
-        exit(1);
-    g_view_w = g_view_h = 0;
-    g_view_x0 = given.view[0];
-    g_view_y0 = given.view[1];
-    g_view_x1 = given.view[2];
-    g_view_y1 = given.view[3];
-    g_game.selected_unit = 0;
-    g_game.end_of_turn_pending = 0;
-    g_game.turn_nation = 0;
-    set_up_the_small_map_of_the_region(&given);
+    set_up_the_map_region(&given);
     DrawMapRegion(given.region[0], given.region[1], given.region[2], given.region[3],
                   drawn.numbers[0]);
-    write_drawn_map_with_colonies();
-    write_the_small_map_layout();
+    write_the_map_region();
 }
 static void run_DrawMapRegion_cases(void) { run_drawn_cases(draw_DrawMapRegion); }
+
+/* GameBrains_SetViewMode
+ * As DrawMapRegion, whose region and numbers[0] are not used. Then come: the selected unit,
+ * the view mode before and the menu's handle (16-bit each); and the column and row of each
+ * of the first SET_VIEW_UNITS units (one byte each).
+ * answer: as DrawMapRegion's, then the view mode (16-bit) */
+#define SET_VIEW_UNITS 3
+
+struct set_view_case {
+    i16 selected_unit;
+    i16 view_mode;
+    i16 menu_handle;
+    unsigned char squares[SET_VIEW_UNITS][2];
+} __attribute__((packed));
+
+extern void GameBrains_SetViewMode(GameBrains *brains);
+
+static void draw_GameBrains_SetViewMode(void)
+{
+    struct map_region_case region;
+    struct set_view_case given;
+    int unit;
+
+    set_up_the_map_region(&region);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_game.selected_unit = given.selected_unit;
+    g_game.view_mode = given.view_mode;
+    g_menu_owner.hmenu = given.menu_handle;
+    for (unit = 0; unit < SET_VIEW_UNITS; unit++) {
+        g_units[unit].x = given.squares[unit][0];
+        g_units[unit].y = given.squares[unit][1];
+    }
+    GameBrains_SetViewMode(0);
+    write_the_map_region();
+    write_i16(g_game.view_mode);
+}
+static void run_GameBrains_SetViewMode_cases(void)
+{
+    run_drawn_cases(draw_GameBrains_SetViewMode);
+}
 
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
@@ -27261,6 +27312,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MiniWin_UpdateTerrain", run_MiniWin_UpdateTerrain_cases },
     { "UpdateTerrainRegion", run_UpdateTerrainRegion_cases },
     { "DrawMapRegion", run_DrawMapRegion_cases },
+    { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

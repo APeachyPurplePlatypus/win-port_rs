@@ -228,8 +228,8 @@ use colonization_rules::map_pictures::{
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
 use colonization_rules::map_redraw::{
-    draw_map, draw_map_region, force_map, possibly_center, set_center, set_map_view_mode,
-    update_terrain_region,
+    draw_map, draw_map_region, force_map, game_brains_set_view_mode, possibly_center, set_center,
+    set_map_view_mode, update_terrain_region,
 };
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
@@ -48369,11 +48369,9 @@ fn map_region_cases(seed: u32) -> Vec<MapRegionCase> {
         .collect()
 }
 
-fn draw_map_region_case(
-    case: &MapRegionCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
+/// Sets the game up as the oracle's runner sets it up for the case, and gives the area the
+/// small map is drawn in.
+fn set_up_map_region(case: &MapRegionCase, game: &mut Game) -> Rect {
     set_up_draw_map_case(&case.map, game);
     let [first_column, first_row, last_column, last_row] = case.view;
     game.view = MapView {
@@ -48396,17 +48394,32 @@ fn draw_map_region_case(
     game.nation_colours = case.nation_colours;
     game.text_color = case.text_colour as u8;
     let [left, top, right, bottom] = case.map_area;
+    Rect {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+fn map_region_state(game: &Game) -> Vec<u8> {
+    let mut answer = drawn_map_state(game);
+    answer.extend(small_map_layout_bytes(game));
+    answer
+}
+
+fn draw_map_region_case(
+    case: &MapRegionCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let map_area = set_up_map_region(case, game);
     let drawn = case.drawn();
     let mini_map = MiniMapPicture {
         port: &drawn.port(),
         screen: &drawn.screen(),
         frame: &drawn.frame().rect,
-        map_area: &Rect {
-            left,
-            top,
-            right,
-            bottom,
-        },
+        map_area: &map_area,
     };
     let [column, row, columns, rows] = case.region;
     draw_map_region(
@@ -48422,9 +48435,7 @@ fn draw_map_region_case(
         drawn.numbers[0] != 0,
         START_FONTS[0],
     );
-    let mut answer = drawn_map_state(game);
-    answer.extend(small_map_layout_bytes(game));
-    (NO_NUMBERS, answer)
+    (NO_NUMBERS, map_region_state(game))
 }
 
 /// Regions of `DrawMap`'s maps before, inside, across and past the view, of no squares and
@@ -48443,6 +48454,93 @@ fn draw_map_region_matches_the_original() {
         .collect();
     eprintln!("DrawMapRegion cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("DrawMapRegion", &cases, draw_map_region_case);
+}
+
+/// How many units' squares a case of `GameBrains_SetViewMode` gives.
+const SET_VIEW_UNITS: usize = 3;
+
+/// A case of `GameBrains_SetViewMode`: as `DrawMapRegion`'s, whose region and first number
+/// are not used; then the selected unit, the view mode before, the menu's handle and the
+/// squares of the first units.
+struct SetViewModeCase {
+    region: MapRegionCase,
+    selected_unit: i16,
+    view_mode: i16,
+    menu_handle: i16,
+    squares: [[u8; 2]; SET_VIEW_UNITS],
+}
+
+impl DrawnCaseWithMore for SetViewModeCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.region.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.region.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.selected_unit,
+            self.view_mode,
+            self.menu_handle,
+        ]));
+        bytes.extend(self.squares.concat());
+        bytes
+    }
+}
+
+fn set_view_mode_case(
+    case: &SetViewModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let map_area = set_up_map_region(&case.region, game);
+    game.header.set_selected_unit(case.selected_unit);
+    game.header.set_view_mode(case.view_mode);
+    for (record, [column, row]) in game.units.records.iter_mut().zip(case.squares) {
+        record.set_position(column, row);
+    }
+    let drawn = case.drawn();
+    let mini_map = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    game_brains_set_view_mode(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &mini_map,
+        &Menu {
+            handle: case.menu_handle,
+        },
+        START_FONTS[0],
+    );
+    let mut answer = map_region_state(game);
+    answer.extend(game.header.view_mode().to_le_bytes());
+    (NO_NUMBERS, answer)
+}
+
+/// The selected unit's square on `DrawMap`'s maps, before, inside and past the view, and no
+/// unit selected; every view mode before.
+///
+/// Left out: as for `DrawMapRegion`.
+#[test]
+fn game_brains_set_view_mode_matches_the_original() {
+    let mut dice = Dice(0x3152);
+    let cases: Vec<SetViewModeCase> = map_region_cases(0x3153)
+        .into_iter()
+        .map(|region| SetViewModeCase {
+            region,
+            selected_unit: dice.pick(&[-1, -2, 0, 1, 2]),
+            view_mode: dice.pick(&[0, 1, 2]),
+            menu_handle: dice.pick(&[0x31, 0x77]),
+            squares: [(); SET_VIEW_UNITS].map(|_| [dice.roll(7) as u8, dice.roll(7) as u8]),
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, set_view_mode_case))
+        .collect();
+    eprintln!("GameBrains_SetViewMode cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("GameBrains_SetViewMode", &cases, set_view_mode_case);
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the

@@ -18,10 +18,12 @@ use crate::map_window::{
     map_win_update_terrain, recenter_the_games_map_window, show_map, show_map_region,
     squares_in_map_window, update_terrain,
 };
+use crate::menu_items::freeze_menus;
 use crate::mini_map_highlight::MiniMapPicture;
 use crate::mini_map_picture::mini_win_update_terrain;
 use crate::popup_text::PopupFonts;
 use crate::window_classes::ReportWindowParts;
+use crate::window_object::Menu;
 
 /// The nation whose view of the terrain shows every square, when the whole map is shown.
 const EVERY_SQUARE_SEEN: i16 = -1;
@@ -35,6 +37,9 @@ const FIRST_INNER_SQUARE: i16 = 1;
 
 /// The view mode in which the player moves the cursor over the map.
 const VIEWING_THE_MAP: i16 = 1;
+
+/// The width and height of a region of one square.
+const ONE_SQUARE: i16 = 1;
 
 /// The original's `DrawMap`: draws the terrain the viewing nation has seen, or all of it when
 /// the whole map is shown, then the settlements, the colonies and the units over it, into the
@@ -100,6 +105,38 @@ pub fn draw_map_region(
     if is_shown {
         show_map_region(game, host, column, row, columns, rows);
     }
+}
+
+/// The original's `GameBrains_SetViewMode`: puts the player to viewing the map, redraws and
+/// shows the square of the selected unit, if one is, and greys the commands that need a
+/// unit.
+#[allow(clippy::too_many_arguments)]
+pub fn game_brains_set_view_mode(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    mini_map: &MiniMapPicture,
+    menu_owner: &Menu,
+    fonts: PopupFonts,
+) {
+    game.header.set_view_mode(VIEWING_THE_MAP);
+    let selected_unit = game.header.selected_unit();
+    if selected_unit >= 0 {
+        let unit = game
+            .units
+            .records
+            .get(selected_unit as usize)
+            .unwrap_or_else(|| {
+                panic!("GameBrains_SetViewMode reads unit {selected_unit}, past the unit table")
+            });
+        let (column, row) = (i16::from(unit.x()), i16::from(unit.y()));
+        draw_map_region(
+            game, host, controls, report, mini_map, column, row, ONE_SQUARE, ONE_SQUARE, true,
+            fonts,
+        );
+    }
+    freeze_menus(host, menu_owner);
 }
 
 /// The original's `UpdateTerrainRegion`: copies `columns` by `rows` squares of the map from
