@@ -224,6 +224,7 @@ use colonization_rules::map_unit_picture::{
     generate_active_unit, generate_unit, generate_unit_stack, generate_units, generate_units_region,
 };
 use colonization_rules::map_view::MapCursor;
+use colonization_rules::map_villages::{draw_villages, draw_villages_region};
 use colonization_rules::map_window::{
     map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
     map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
@@ -43420,6 +43421,217 @@ fn teepee_draw_matches_the_original() {
         })
         .collect();
     assert_drawn_with_more_as_the_original("TeepeeDraw", &cases, draw_teepee_case);
+}
+
+/// Matches `struct villages_case` in `oracle/groups/window_system.c`: the settlements of a
+/// village's case drawn over a view of its map.
+struct VillagesCase {
+    drawn: DrawnCase,
+    village: VillageCase,
+    sites: [u8; VILLAGE_MAP_BYTES],
+    settlement_count: i16,
+    view: [i16; 4],
+    square_size: [i16; 2],
+    view_nation: i16,
+    reveal_all: i16,
+    debug_flags: i16,
+    zoom: i16,
+    map_window_zoom: i16,
+    text_colour: i16,
+    region: [i16; 4],
+    tribe_alarms: [[i16; EUROPEAN_NATION_COUNT as usize]; TRIBE_COUNT],
+    tribe_colours: [u8; TRIBE_COUNT],
+    nation_colours: [u8; EUROPEAN_NATION_COUNT as usize],
+    flags: [u8; VILLAGE_SETTLEMENTS],
+    angers: [[i16; EUROPEAN_NATION_COUNT as usize]; VILLAGE_SETTLEMENTS],
+}
+
+impl DrawnCaseWithMore for VillagesCase {
+    fn drawn(&self) -> &DrawnCase {
+        &self.drawn
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.village.oracle_input();
+        bytes.extend(self.sites);
+        bytes.extend(numbers_bytes(&[self.settlement_count]));
+        bytes.extend(numbers_bytes(&self.view));
+        bytes.extend(numbers_bytes(&self.square_size));
+        bytes.extend(numbers_bytes(&[
+            self.view_nation,
+            self.reveal_all,
+            self.debug_flags,
+            self.zoom,
+            self.map_window_zoom,
+            self.text_colour,
+        ]));
+        bytes.extend(numbers_bytes(&self.region));
+        bytes.extend(numbers_bytes(&self.tribe_alarms.concat()));
+        bytes.extend(self.tribe_colours);
+        bytes.extend(self.nation_colours);
+        bytes.extend(self.flags);
+        bytes.extend(numbers_bytes(&self.angers.concat()));
+        bytes
+    }
+}
+
+const VILLAGES_CASE_WRITER: &str = "the villages' case";
+
+fn random_villages_case(dice: &mut Dice, window: &DrawnCase) -> VillagesCase {
+    let first_column = dice.roll(6) as i16 - 1;
+    let first_row = dice.roll(6) as i16 - 1;
+    VillagesCase {
+        drawn: *window,
+        village: village_without_missing_units(dice),
+        sites: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        settlement_count: dice.roll(VILLAGE_SETTLEMENTS as u32 + 1) as i16,
+        view: [
+            first_column,
+            first_column + dice.roll(8) as i16 - 1,
+            first_row,
+            first_row + dice.roll(8) as i16 - 1,
+        ],
+        square_size: [dice.pick(&[16, 8, 32, 7]), dice.pick(&[16, 8, -3])],
+        view_nation: dice.pick(&[-1, 0, 1, 2, 3]),
+        reveal_all: dice.pick(&[0, 0, 0, 1]),
+        debug_flags: dice.pick(&[0, 1, 0xff, 0x100]),
+        zoom: dice.pick(&[-1, 0, 1, 2, 3, 16, 33]),
+        map_window_zoom: dice.pick(&[-5, -4, -2, 0, 1, 2, 4, 5]),
+        text_colour: dice.roll(0x100) as i16,
+        region: [
+            dice.roll(9) as i16 - 2,
+            dice.roll(9) as i16 - 2,
+            dice.roll(10) as i16 - 1,
+            dice.roll(10) as i16 - 1,
+        ],
+        tribe_alarms: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&TEEPEE_TRIBE_ALARMS))
+        }),
+        tribe_colours: std::array::from_fn(|_| dice.roll(0x100) as u8),
+        nation_colours: std::array::from_fn(|_| dice.pick(&TEEPEE_NATION_COLOURS)),
+        flags: std::array::from_fn(|_| dice.pick(&TEEPEE_FLAGS)),
+        angers: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&TEEPEE_ANGERS))),
+    }
+}
+
+fn villages_cases(seed: u32) -> Vec<VillagesCase> {
+    const CASES_EACH: usize = 1500;
+
+    let mut dice = Dice(seed);
+    drawn_windows()
+        .iter()
+        .flat_map(|window| {
+            (0..CASES_EACH)
+                .map(|_| random_villages_case(&mut dice, window))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn set_up_drawn_villages(case: &VillagesCase, game: &mut Game) {
+    case.village.set_up(game);
+    game.map.sites = case.sites.to_vec();
+    game.header.set_settlement_count(case.settlement_count);
+    let view = &mut game.view;
+    [
+        view.first_column,
+        view.last_column,
+        view.first_row,
+        view.last_row,
+    ] = case.view;
+    [view.square_width, view.square_height] = case.square_size;
+    let header = &mut game.header.0;
+    for (offset, value) in [
+        (HEADER_VIEW_NATION_OFFSET, case.view_nation),
+        (HEADER_REVEAL_ALL_OFFSET, case.reveal_all),
+    ] {
+        header[offset..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    game.debug_flags = case.debug_flags;
+    game.map_zoom = case.zoom;
+    game.map_window.map.zoom = case.map_window_zoom;
+    game.text_color = case.text_colour as u8;
+    for (tribe, alarms) in case.tribe_alarms.iter().enumerate() {
+        for (power, alarm) in alarms.iter().enumerate() {
+            set_anger(
+                &mut game.tribes,
+                tribe as i16,
+                power as i16,
+                *alarm,
+                VILLAGES_CASE_WRITER,
+            );
+        }
+    }
+    game.data_tables.tribe_colours = case.tribe_colours;
+    game.nation_colours = case.nation_colours;
+    for (index, (flags, angers)) in case.flags.iter().zip(&case.angers).enumerate() {
+        let record = &mut game.settlements[index].0;
+        record[settlement::FLAGS_OFFSET] = *flags;
+        record[settlement::ANGER_OFFSET..][..2 * angers.len()]
+            .copy_from_slice(&numbers_bytes(angers));
+    }
+    game.map_drawing.port = Port {
+        window: MAP_PORT_SURFACE,
+        ..Port::default()
+    };
+}
+
+fn settlements_angers(game: &Game) -> Vec<u8> {
+    game.settlements[..VILLAGE_SETTLEMENTS]
+        .iter()
+        .flat_map(|record| record.0[settlement::ANGER_OFFSET..][..2 * 4].to_vec())
+        .collect()
+}
+
+/// Each settlement there is or not, on squares inside the view, outside and on its edges, as
+/// `TeepeeDraw`'s cases draw it.
+///
+/// Left out: as for `TeepeeDraw`.
+#[test]
+fn draw_villages_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "DrawVillages",
+        &villages_cases(0x7111),
+        |case, game, system| {
+            set_up_drawn_villages(case, game);
+            draw_villages(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                &case.drawn.port(),
+                START_FONTS[0],
+            );
+            ([0, 0], settlements_angers(game))
+        },
+    );
+}
+
+/// As `DrawVillages`' cases, over parts of the map that cross the view, on sites the viewer
+/// has seen and not, with the whole map shown and not; viewers are the four powers and one
+/// past them.
+#[test]
+fn draw_villages_region_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "DrawVillagesRegion",
+        &villages_cases(0x7112),
+        |case, game, system| {
+            set_up_drawn_villages(case, game);
+            let [first_column, first_row, columns, rows] = case.region;
+            draw_villages_region(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                first_column,
+                first_row,
+                columns,
+                rows,
+                START_FONTS[0],
+            );
+            ([0, 0], settlements_angers(game))
+        },
+    );
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the

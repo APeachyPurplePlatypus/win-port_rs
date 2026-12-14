@@ -98,7 +98,7 @@ fn colony_square(game: &Game, colony: i16, routine: &str) -> (i16, i16) {
 }
 
 /// Where a square's top left corner is on a port that shows the main window's squares.
-fn place_on_port(view: &MapView, column: i16, row: i16) -> (i16, i16) {
+pub(crate) fn place_on_port(view: &MapView, column: i16, row: i16) -> (i16, i16) {
     let across = column
         .wrapping_sub(view.first_column)
         .wrapping_mul(view.square_width);

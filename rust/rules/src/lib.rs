@@ -177,6 +177,7 @@ pub mod map_square;
 pub mod map_square_wipe;
 pub mod map_unit_picture;
 pub mod map_view;
+pub mod map_villages;
 pub mod map_window;
 pub mod market;
 pub mod menu_items;
