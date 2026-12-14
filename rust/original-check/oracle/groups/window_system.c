@@ -22155,6 +22155,116 @@ static int unit_activated(void *name, int chosen, void *typed, int kind)
 
 static void run_unit_activate_cases(void) { run_popup_ask_cases(unit_activated); }
 
+/* GameBrains_EndUnitTurn
+ * Run as unit_activate's runner runs it, on the same case, which goes on with: the handle of
+ * the main window's menu, whether the move on is forced, the game's flags, the power whose
+ * turn it is, whether the turn was handed to the player, whether the selected unit blinks and
+ * whether the human turn is active, whether the end of the turn is pending, the hint flags, the
+ * word every unit kind is named by and every unit kind's moves (16-bit each). The main window's
+ * menu and the menu owner have the handle; the panel's window object is nought but its window,
+ * MAIN_PANEL_WINDOW, and its picture's size, PANEL_WIDTH by PANEL_HEIGHT. Every tutorial flag is set, the turn is the first and the orders' flags
+ * are nought.
+ * answer: as unit_activate's, then the view mode, whether the end of the turn is pending,
+ * whether the human turn is active, whether the selected unit blinks, 1 where the panel is
+ * afterwards the window whose event is handled, else 0, and what the routine gives where a
+ * unit is selected afterwards, else 0, and the hint flags (16-bit each); and the orders' flags
+ * (one byte each) */
+extern int GameBrains_EndUnitTurn(GameBrains *brains, int force);
+__attribute__((weak)) int g_player_took_control;
+#define PANEL_WIDTH 0x50
+#define PANEL_HEIGHT 0x30
+
+struct unit_turn_end_case {
+    i16 menu_handle;
+    i16 is_forced;
+    i16 game_flags;
+    i16 turn_nation;
+    i16 is_turn_handed;
+    i16 is_unit_blinking;
+    i16 is_human_turn_active;
+    i16 is_end_of_turn_pending;
+    i16 hint_flags;
+    i16 unit_kind_word;
+    i16 unit_kind_moves;
+} __attribute__((packed));
+
+static int unit_turn_ended(void *name, int chosen, void *typed, int kind)
+{
+    struct map_region_case region;
+    struct unit_activation_case given;
+    struct unit_turn_end_case ending;
+    int power;
+    int held;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_map_asked_over(&region);
+    if (!read_exactly(&given, sizeof given) || !read_exactly(&ending, sizeof ending))
+        exit(1);
+    __builtin_memcpy(g_units, given.units, sizeof given.units);
+    g_game.unit_count = given.unit_count;
+    g_game.selected_unit = given.unit;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    for (power = 0; power < EXPLORE_POWERS; power++) {
+        g_nation_text[power].control = given.controls[power];
+        __builtin_memcpy((unsigned char *)&g_nations[power] + EXPLORE_FATHER_BITS,
+                         given.fathers[power], EXPLORE_FATHER_BYTES);
+    }
+    for (power = 0; power < EXPLORE_BUILDINGS; power++)
+        g_buildings[power].next_level = given.greater_buildings[power];
+    g_hint6_shown = 1;
+    g_main_win.menu.hmenu = ending.menu_handle;
+    g_menu_owner.hmenu = ending.menu_handle;
+    g_game.game_flags = ending.game_flags;
+    g_game.turn_nation = ending.turn_nation;
+    g_player_took_control = ending.is_turn_handed;
+    g_unit_blinking = ending.is_unit_blinking;
+    g_game.human_turn_active = ending.is_human_turn_active;
+    g_game.end_of_turn_pending = ending.is_end_of_turn_pending;
+    g_game.hint_flags = ending.hint_flags;
+    g_game.tutorial_flags = -1;
+    g_game.turn_counter = 0;
+    for (power = 0; power < UNIT_KINDS; power++)
+    {
+        g_unit_types[power].name = ending.unit_kind_word;
+        g_unit_types[power].moves = (unsigned char)ending.unit_kind_moves;
+    }
+    __builtin_memset(g_order_flags, 0, sizeof g_order_flags);
+    __builtin_memset(main_panel_object, 0, sizeof main_panel_object);
+    dialog_part_of(main_panel_object)->win = (void *)MAIN_PANEL_WINDOW;
+    ((GRPort *)main_panel_object)->w = PANEL_WIDTH;
+    ((GRPort *)main_panel_object)->h = PANEL_HEIGHT;
+    g_current_window = 0;
+    copy_to_port_listener = note_copy_to_port;
+    held = GameBrains_EndUnitTurn(0, ending.is_forced);
+    copy_to_port_listener = 0;
+    write_the_map_region();
+    write_exactly(drawn_map, sizeof drawn_map);
+    write_exactly(g_units, sizeof given.units);
+    write_i16(g_game.selected_unit);
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+    write_i16(g_game.view_mode);
+    write_i16(g_game.end_of_turn_pending);
+    write_i16(g_game.human_turn_active);
+    write_i16((i16)g_unit_blinking);
+    write_i16(g_current_window == (void *)dialog_part_of(main_panel_object));
+    write_i16(g_game.selected_unit >= 0 ? (i16)held : 0);
+    write_i16(g_game.hint_flags);
+    write_exactly(g_order_flags, sizeof g_order_flags);
+    return 0;
+}
+
+static void run_GameBrains_EndUnitTurn_cases(void) { run_popup_ask_cases(unit_turn_ended); }
+
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
  * place of the unit table past the exploration's units then holds the case's filler record.
@@ -27846,6 +27956,7 @@ const struct oracle_runner window_system_runners[] = {
     { "MapWin_SlideIcon", run_MapWin_SlideIcon_cases },
     { "find_city", run_find_city_cases },
     { "unit_activate", run_unit_activate_cases },
+    { "GameBrains_EndUnitTurn", run_GameBrains_EndUnitTurn_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

@@ -11,6 +11,7 @@ use crate::popup_text::PopupFonts;
 use crate::unit::Unit;
 use crate::unit_facts::{unit_is_active, unit_record};
 use crate::unit_piece::piece_draw_noport;
+use crate::unit_table::unit_before_the_table;
 use crate::window_classes::ReportWindowParts;
 
 /// Marks the unit's picture as one of a stack of several.
@@ -103,6 +104,7 @@ pub fn generate_active_unit(
 /// Asks `GenerateActiveUnit` to draw the frame a blinking unit is shown in.
 const WITH_BLINK_SHOWN: i16 = 1;
 const PLAYING_NORMALLY: i16 = 0;
+const NO_UNIT_SELECTED: i16 = -1;
 
 /// The original's `GenerateUnit`: draws a unit on the map. Every unit on the square of the
 /// selected unit, while a human player is giving that unit its orders, is drawn as the
@@ -134,7 +136,13 @@ fn is_on_square_given_orders(game: &Game, unit_index: i16) -> bool {
         return false;
     }
     let selected_index = game.header.selected_unit();
-    let selected = selected_unit(game, "GenerateUnit");
+    // BUG(1995) B131: with no unit selected, unit -1 is read, the last bytes of the colony
+    // table.
+    let selected = if selected_index == NO_UNIT_SELECTED {
+        unit_before_the_table(&game.colonies)
+    } else {
+        selected_unit(game, "GenerateUnit")
+    };
     let nation = selected.owner_nation();
     let is_human_power = nation < EUROPEAN_NATION_COUNT
         && game.nation_texts[usize::from(nation)].control() == NationControl::HUMAN;
