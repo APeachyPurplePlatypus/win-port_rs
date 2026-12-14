@@ -221,6 +221,7 @@ use colonization_rules::map_clicks::{
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_cursor_update::game_brains_cursor_update;
+use colonization_rules::map_icon_slide::map_win_slide_icon;
 use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, elevate, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
@@ -49128,6 +49129,213 @@ fn redraw_active_unit_tile_matches_the_original() {
         &cases,
         active_unit_tile_case,
     );
+}
+
+/// A case of `MapWin_SlideIcon`: as `DrawMapRegion`'s, whose region and first number are not
+/// used; then unit 0, on the square it slides from, and unit 1; the count of units, the
+/// flags the picture is drawn with, the square it slides to, the game's flags, the cursor's
+/// square, the view mode and the half of the blink.
+struct SlideIconCase {
+    region: MapRegionCase,
+    unit: [u8; UNIT_BYTES],
+    carrier: [u8; UNIT_BYTES],
+    unit_count: i16,
+    flags: i16,
+    to: [i16; 2],
+    game_flags: i16,
+    cursor: [i16; 2],
+    view_mode: i16,
+    is_second_blink_half: i16,
+}
+
+impl DrawnCaseWithMore for SlideIconCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.region.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.region.more_input();
+        bytes.extend(self.unit);
+        bytes.extend(self.carrier);
+        bytes.extend(numbers_bytes(&[
+            self.unit_count,
+            self.flags,
+            self.to[0],
+            self.to[1],
+            self.game_flags,
+            self.cursor[0],
+            self.cursor[1],
+            self.view_mode,
+            self.is_second_blink_half,
+        ]));
+        bytes
+    }
+}
+
+impl SlideIconCase {
+    fn from(&self) -> (i16, i16) {
+        (i16::from(self.unit[0]), i16::from(self.unit[1]))
+    }
+}
+
+fn slide_icon_case(
+    case: &SlideIconCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let map_area = set_up_map_region(&case.region, game);
+    game.units.records[0] = Unit(case.unit);
+    game.units.records[1] = Unit(case.carrier);
+    game.header.set_unit_count(case.unit_count);
+    game.header.set_game_flags(case.game_flags);
+    game.header.set_view_mode(case.view_mode);
+    game.is_second_blink_half = case.is_second_blink_half != 0;
+    let [column, row] = case.cursor;
+    game.cursor = MapCursor { column, row };
+    let drawn = case.drawn();
+    let mini_map = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    let [to_column, to_row] = case.to;
+    map_win_slide_icon(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &mini_map,
+        0,
+        case.flags,
+        case.from(),
+        (to_column, to_row),
+        START_FONTS[0],
+    );
+    let mut answer = map_region_state(game);
+    answer.extend(numbers_bytes(&[
+        game.view.center_column,
+        game.view.center_row,
+        game.cursor.column,
+        game.cursor.row,
+        i16::from(game.is_second_blink_half),
+    ]));
+    (NO_NUMBERS, answer)
+}
+
+/// Where a drawn map's case gives the map window's zoom.
+const MAP_WINDOW_ZOOM: usize = 6;
+/// Zooms small enough that a slide's steps fit the calls compared.
+const SLID_ZOOMS: [i16; 4] = [-7, -6, -5, -4];
+
+/// Matches `GAMEFLAG_FAST_PIECE_SLIDE` in `include/gameflag.h`.
+const FAST_PIECE_SLIDE: i16 = 0x1000;
+
+/// Unit 0 alone on its square, or carried by a ship there, unit 1; shown there on the map,
+/// the top unit's nation the square's holder, when the units are counted; sliding to each
+/// neighbouring square and to its own, while the map is viewed and not.
+fn random_slide_icon_case(dice: &mut Dice, mut region: MapRegionCase) -> SlideIconCase {
+    region.map.map.drawn.more[MAP_WINDOW_ZOOM] = dice.pick(&SLID_ZOOMS);
+    let mut unit = drawn_map_unit(dice);
+    let mut carrier = drawn_map_unit(dice);
+    let is_carried = dice.roll(3) == 0;
+    let (above_unit, units) = if is_carried {
+        carrier[0..2].copy_from_slice(&unit[0..2]);
+        carrier[2] = dice.roll(SHIP_KINDS) as u8 + FIRST_SHIP_KIND;
+        set_unit_links(&mut carrier, NO_UNIT_STACKED, 0);
+        (1, 2)
+    } else {
+        set_unit_links(&mut carrier, NO_UNIT_STACKED, NO_UNIT_STACKED);
+        (NO_UNIT_STACKED, 1)
+    };
+    set_unit_links(&mut unit, above_unit, NO_UNIT_STACKED);
+    let unit_count = dice.pick(&[0, units, units, units]);
+    if unit_count > 0 {
+        let square = usize::from(unit[1]) * DRAWN_MAP_COLUMNS as usize + usize::from(unit[0]);
+        region.map.map.planes[1][square] |= UNIT_FEATURE;
+        let holder = &mut region.map.map.planes[2][square];
+        let top_unit = if is_carried { &carrier } else { &unit };
+        *holder = *holder & 0x0f | (top_unit[3] & 0x0f) << 4;
+    }
+    let mut step = || dice.pick(&[-1, 0, 1]);
+    let to = [
+        i16::from(unit[0]).wrapping_add(step()),
+        i16::from(unit[1]).wrapping_add(step()),
+    ];
+    let squares = [-1, 0, 1, 2, 3, 4, 5, 6];
+    SlideIconCase {
+        region,
+        unit,
+        carrier,
+        unit_count,
+        flags: dice.pick(&[0, 0x40, 0x80, 0xc0]),
+        to,
+        game_flags: dice.pick(&[0, FAST_PIECE_SLIDE]),
+        cursor: [dice.pick(&squares), dice.pick(&squares)],
+        view_mode: dice.pick(&[0, 1, 1, 1, 2]),
+        is_second_blink_half: dice.pick(&[0, 1]),
+    }
+}
+
+/// The first of the ship kinds and how many there are.
+const FIRST_SHIP_KIND: u8 = 13;
+const SHIP_KINDS: u32 = 6;
+
+/// Sets the unit record's links to the units above and below it on its square.
+fn set_unit_links(unit: &mut [u8; UNIT_BYTES], above: i16, below: i16) {
+    unit[24..26].copy_from_slice(&above.to_le_bytes());
+    unit[26..28].copy_from_slice(&below.to_le_bytes());
+}
+
+/// Whether the map shows a European colony on the square of a unit shown on the map that
+/// no colony recorded stands on, which the original reports in a message the drawing cases
+/// leave out.
+fn is_slid_unit_on_unrecorded_colony(case: &SlideIconCase) -> bool {
+    let mut game = case.drawn().game();
+    set_up_map_region(&case.region, &mut game);
+    let (column, row) = case.from();
+    let map = &case.region.map;
+    let is_recorded = map.colonies[..map.colony_count as usize]
+        .iter()
+        .any(|colony| i16::from(colony.0[0]) == column && i16::from(colony.0[1]) == row);
+    case.unit_count > 0 && is_colony(&game, column, row) >= 0 && !is_recorded
+}
+
+/// Whether the map window's frame shows as many squares of the map as it has, or more,
+/// across or down, at the window's zoom. The file the oracle is built from limits the view
+/// to the map there, which the 1995 program does not.
+fn is_map_window_as_large_as_the_map(case: &DrawnCase) -> bool {
+    let [_, _, _, _, frame_width, frame_height, zoom, ..] = case.more;
+    let square_size = map_win_tile_size(&MapWindow {
+        zoom,
+        ..MapWindow::default()
+    });
+    let squares_covering = |dots: i16| dots / square_size + i16::from(dots % square_size != 0);
+    squares_covering(frame_width) >= DRAWN_MAP_COLUMNS
+        || squares_covering(frame_height) >= DRAWN_MAP_ROWS
+}
+
+/// A unit's picture slid on `DrawMap`'s maps to each neighbouring square and to its own,
+/// from squares before, inside and past the view, the map centred first and not; the unit
+/// shown on the map and not; fast and slow; with each of the flags the game draws a slid
+/// picture with.
+///
+/// Left out: as for `DrawMapRegion`; a unit shown on a square the map shows a colony on that
+/// no colony recorded stands on, where the original opens a message; a map window that
+/// shows as many squares as the map has, as for `MapWin_ComputeViewParameters`.
+#[test]
+fn map_win_slide_icon_matches_the_original() {
+    let mut dice = Dice(0x51de);
+    let cases: Vec<SlideIconCase> = [0x51df, 0x51e0, 0x51e1, 0x51e2]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_slide_icon_case(&mut dice, region))
+        .filter(|case| !is_slid_unit_on_unrecorded_colony(case))
+        .filter(|case| !is_map_window_as_large_as_the_map(case.drawn()))
+        .filter(|case| is_drawn_in_calls_compared(case, slide_icon_case))
+        .collect();
+    eprintln!("MapWin_SlideIcon cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("MapWin_SlideIcon", &cases, slide_icon_case);
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the

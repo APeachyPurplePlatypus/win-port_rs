@@ -18677,6 +18677,59 @@ static void run_redraw_active_unit_tile_cases(void)
     run_drawn_cases(draw_redraw_active_unit_tile);
 }
 
+/* MapWin_SlideIcon
+ * As DrawMapRegion, whose region and numbers[0] are not used. Then come: the records of
+ * unit 0, on the square it slides from, and unit 1; the count of units, the flags the
+ * picture is drawn with, the square it slides to, the game's flags, the cursor's square, the
+ * view mode and the half of the blink (16-bit each). The map window slid on is the game's
+ * own.
+ * answer: as DrawMapRegion's, then the square the map is centred on, the cursor's and the
+ * half of the blink (16-bit each) */
+struct slide_case {
+    Unit unit;
+    Unit carrier;
+    i16 unit_count;
+    i16 flags;
+    i16 to[2];
+    i16 game_flags;
+    i16 cursor[2];
+    i16 view_mode;
+    i16 cycle_flag;
+} __attribute__((packed));
+
+extern void MapWin_SlideIcon(MapWin *w, int u, int flags, int other, int x1, int y1, int x2,
+                             int y2);
+
+/* The C port paces each step of a slide; the 1995 game did not. */
+__attribute__((weak)) void port_slide_step(void) {}
+
+static void draw_MapWin_SlideIcon(void)
+{
+    struct map_region_case region;
+    struct slide_case given;
+
+    set_up_the_map_region(&region);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_units[0] = given.unit;
+    g_units[1] = given.carrier;
+    g_game.unit_count = given.unit_count;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_game.game_flags = given.game_flags;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    MapWin_SlideIcon(&g_map_window, 0, given.flags, -1, given.unit.x, given.unit.y,
+                     given.to[0], given.to[1]);
+    write_the_map_region();
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+}
+static void run_MapWin_SlideIcon_cases(void) { run_drawn_cases(draw_MapWin_SlideIcon); }
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -27618,6 +27671,7 @@ const struct oracle_runner window_system_runners[] = {
     { "try_connect", run_try_connect_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
+    { "MapWin_SlideIcon", run_MapWin_SlideIcon_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

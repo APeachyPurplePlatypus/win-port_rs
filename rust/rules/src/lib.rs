@@ -178,6 +178,7 @@ pub mod map_clicks;
 pub mod map_colonies;
 pub mod map_cursor_update;
 pub mod map_file;
+pub mod map_icon_slide;
 pub mod map_making;
 pub mod map_marker;
 pub mod map_memory;
