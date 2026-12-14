@@ -89,7 +89,7 @@ pub fn draw_colonies_region(
     }
 }
 
-fn colony_square(game: &Game, colony: i16, routine: &str) -> (i16, i16) {
+pub(crate) fn colony_square(game: &Game, colony: i16, routine: &str) -> (i16, i16) {
     let byte = |offset| {
         let position = field_position::<Colony>(colony, offset);
         i16::from(table_byte(&game.colonies, position, routine))

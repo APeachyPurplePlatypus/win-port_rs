@@ -22154,6 +22154,93 @@ static void draw_ColonyWin_DrawColonyMap(void)
 }
 static void run_ColonyWin_DrawColonyMap_cases(void) { run_drawn_cases(draw_ColonyWin_DrawColonyMap); }
 
+/* ColonyWin_GenerateColonyBaseMap
+ * As DrawMap, whose numbers[0] is not used, on the drawn window taken for the colony screen,
+ * whose terrain port is the one after the colony screen's picture, on TERRAIN_SURFACE. Then
+ * come the colony the screen shows and how many settlements there are (16-bit each); the
+ * first BASE_MAP_SETTLEMENTS settlements' column, row, owner, mission and flags; each tribe's
+ * level and colour; each power's colour and control (one byte each); and the level of
+ * difficulty (16-bit). Every other byte of those settlements, of the tribes and of the four
+ * powers is nought, the field steps are ring_columns and ring_rows, and no debug display is on.
+ * answer: as DrawMap's, then the view's first and last column, first and last row, and its
+ *         squares' width and height, and the colony made current (16-bit each); and the
+ *         settlements' records. */
+#define BASE_MAP_SETTLEMENTS 2
+
+struct base_map_case {
+    i16 colony;
+    i16 settlement_count;
+    unsigned char settlements[BASE_MAP_SETTLEMENTS][5];
+    unsigned char tribe_levels[TRIBE_RECORDS];
+    unsigned char tribe_colours[TRIBE_RECORDS];
+    unsigned char nation_colours[4];
+    signed char controls[4];
+    i16 difficulty;
+} __attribute__((packed));
+
+extern void ColonyWin_GenerateColonyBaseMap(void *window);
+
+static void set_up_the_base_map_villages(const struct base_map_case *given)
+{
+    int index;
+
+    __builtin_memset(g_settlements, 0, BASE_MAP_SETTLEMENTS * sizeof g_settlements[0]);
+    for (index = 0; index < BASE_MAP_SETTLEMENTS; index++) {
+        g_settlements[index].x = given->settlements[index][0];
+        g_settlements[index].y = given->settlements[index][1];
+        g_settlements[index].owner = given->settlements[index][2];
+        g_settlements[index].mission = (signed char)given->settlements[index][3];
+        g_settlements[index].flags = given->settlements[index][4];
+    }
+    g_game.settlement_count = given->settlement_count;
+    __builtin_memset(g_tribes, 0, TRIBE_RECORDS * sizeof g_tribes[0]);
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        g_tribes[index].level = given->tribe_levels[index];
+        g_tribe_colour[index] = given->tribe_colours[index];
+    }
+    __builtin_memset(g_nations, 0, 4 * sizeof g_nations[0]);
+    for (index = 0; index < 4; index++) {
+        g_nation_colour[index] = given->nation_colours[index];
+        g_nation_text[index].control = given->controls[index];
+    }
+    g_game.difficulty = given->difficulty;
+    __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+    __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+    g_debug_flags = 0;
+}
+
+static void draw_ColonyWin_GenerateColonyBaseMap(void)
+{
+    int number_place = colony_number_place();
+    GRPort *terrain;
+    struct base_map_case given;
+
+    ColonyWin_UpdateColony((void *)drawn_window, 0, 0, 0, 0);
+    terrain = last_copied_from + 1;
+    terrain->win = (void *)TERRAIN_SURFACE;
+    __builtin_memset(noted, 0, sizeof noted);
+    calls_made = 0;
+    set_up_drawn_map_with_colonies();
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    set_up_the_base_map_villages(&given);
+    *(i16 *)(drawn_window + number_place) = given.colony;
+    ColonyWin_GenerateColonyBaseMap((void *)drawn_window);
+    write_drawn_map_with_colonies();
+    write_i16((i16)g_view_x0);
+    write_i16((i16)g_view_x1);
+    write_i16((i16)g_view_y0);
+    write_i16((i16)g_view_y1);
+    write_i16((i16)g_tile_w);
+    write_i16((i16)g_tile_h);
+    write_i16((i16)g_cur_colony_idx);
+    write_exactly(g_settlements, BASE_MAP_SETTLEMENTS * sizeof g_settlements[0]);
+}
+static void run_ColonyWin_GenerateColonyBaseMap_cases(void)
+{
+    run_drawn_cases(draw_ColonyWin_GenerateColonyBaseMap);
+}
+
 /* colony_change_mode
  * As ColonyWin_DrawColonyMap's case, on the game's colony window, whose picture is on the
  * drawn surface's picture, as for ColonyWin_DrawMiscellaneous; the building sites' grounds
@@ -26088,6 +26175,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColonyWin_DrawBuildings", run_ColonyWin_DrawBuildings_cases },
     { "ColonyWin_DrawColonyShips", run_ColonyWin_DrawColonyShips_cases },
     { "ColonyWin_DrawColonyMap", run_ColonyWin_DrawColonyMap_cases },
+    { "ColonyWin_GenerateColonyBaseMap", run_ColonyWin_GenerateColonyBaseMap_cases },
     { "colony_change_mode", run_colony_change_mode_cases },
     { "colony_change_selected", run_colony_change_selected_cases },
     { "colony_custom_house", run_colony_custom_house_cases },
