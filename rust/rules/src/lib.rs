@@ -357,6 +357,7 @@ pub mod village_removal;
 pub mod village_teaching;
 pub mod village_threat;
 pub mod village_trade;
+pub mod village_visit;
 pub mod vlist;
 pub mod voyage;
 pub mod wagon_encounters;

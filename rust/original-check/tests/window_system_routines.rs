@@ -472,6 +472,7 @@ use colonization_rules::village_removal::delete_village;
 use colonization_rules::village_teaching::tribe_live;
 use colonization_rules::village_threat::village_anger;
 use colonization_rules::village_trade::tribe_trade;
+use colonization_rules::village_visit::tribe_village;
 use colonization_rules::vlist::VList;
 use colonization_rules::wagon_encounters::tribe_hostile;
 use colonization_rules::water_pictures::init_water_sprites;
@@ -504,7 +505,7 @@ use colonization_rules::window_ref::{
 };
 use colonization_rules::window_release::*;
 use colonization_rules::window_system::*;
-use colonization_rules::woodcut::woodcut_get;
+use colonization_rules::woodcut::{woodcut_get, woodcut_set};
 use colonization_rules::woodcut_showing::{woodcut, woodcut_show};
 use colonization_rules::work_buffer::{show_work_buffer_dialog, WORK_BUFFER_DISMISS_HANDLER};
 use colonization_rules::work_squares::colony_win_draw_colony_map;
@@ -1069,7 +1070,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 258] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 265] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1458,6 +1459,28 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 258] = [
         b"CHIEFBORED",
         b"The %STRING0 are bored with the %STRING1\n\0",
     ),
+    (
+        b"VILLAGEWAR",
+        b"The %STRING0 of the %STRING1 are at war with you\n\0",
+    ),
+    (
+        b"VILLAGEBAD",
+        b"The %STRING0 of the %STRING1 are angry\n\0",
+    ),
+    (
+        b"VILLAGEMEDIUM",
+        b"The %STRING0 of the %STRING1 are wary\n\0",
+    ),
+    (
+        b"VILLAGESAVAGE",
+        b"The %STRING0 of the %STRING1 are savage\n\0",
+    ),
+    (
+        b"VILLAGEHAPPY",
+        b"The %STRING0 of the %STRING1 are happy\n\0",
+    ),
+    (b"DONTKNOWSHIPS", b"They do not know ships\n\0"),
+    (b"MADATSHIPS", b"The %STRING0 are angry at ships\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -33289,6 +33312,7 @@ struct AskCase {
     extortion: Option<ExtortionCase>,
     incitement: Option<IncitementCase>,
     camp: Option<CampCase>,
+    visit: Option<VisitCase>,
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     village_turn: Option<VillageTurnCase>,
@@ -42242,7 +42266,7 @@ const INCITE_ANGERS: [i16; 9] = [-75, -60, -1, 0, 20, 74, 75, 200, 1000];
 /// Treaties: met or not, with other bits beside.
 const INCITE_TREATIES: [u8; 5] = [0, 0x20, 0x21, 0x60, 0xdf];
 /// Gold: none, on each side of the least price, and plenty.
-const INCITE_GOLDS: [i32; 7] = [0, 499, 500, 2000, 20_000, 200_000, 2_000_000];
+const INCITE_GOLDS: [i32; 9] = [0, 499, 500, 1499, 1500, 2000, 20_000, 200_000, 2_000_000];
 /// Flags: none, the capital's, and others beside.
 const INCITE_FLAGS: [u8; 4] = [0, 0x04, 0x10, 0x15];
 /// Specialities: a missionary, a farmer, the cotton planter and none.
@@ -42559,6 +42583,170 @@ impl CampCase {
         ]));
         bytes
     }
+}
+
+/// A unit entering the village, laid over the camp's case: the unit's kind and speciality,
+/// its kind's attack, the village's mission, the tribe's anger at each power, the village's
+/// anger at the visiting power, each power's treaty with the tribe, each power's rank,
+/// whether the music is on, where the village is, and whether the denunciation's line names
+/// the mission's power. The village is the tribe's, and the map marks its square so, as it
+/// does wherever `move_unit` sends a unit into a village.
+#[derive(Clone)]
+struct VisitCase {
+    kind: u8,
+    specialty: i8,
+    attack: u8,
+    mission: i8,
+    angers: [i16; EUROPEAN_NATION_COUNT as usize],
+    settlement_anger: i16,
+    treaties: [u8; EUROPEAN_NATION_COUNT as usize],
+    ranks: [u16; EUROPEAN_NATION_COUNT as usize],
+    is_music_on: bool,
+    x: u8,
+    y: u8,
+    is_heresy_named: bool,
+    job: i8,
+}
+
+/// The menu's answers: each action's item, the one before the first, a dismissed menu,
+/// cancelled and past every item.
+const VISIT_MENU_ANSWERS: [i16; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, -1, 0x65];
+/// Colonists, soldiers, missionaries, dragoons, scouts, a treasure, artillery, wagons, two
+/// ships and braves; missionaries five times over, as the computer's missionary weighs the most
+/// before it chooses.
+const VISIT_KINDS: [u8; 15] = [0, 1, 3, 3, 3, 3, 3, 4, 5, 10, 11, 12, 13, 15, 19];
+/// A farmer, a seasoned scout, a missionary, an indentured servant, the last job and a free
+/// colonist: every unit that could live among the natives carries a colonist with a job.
+const VISIT_SPECIALTIES: [i8; 6] = [0, 22, 24, 25, 27, 0x1c];
+const VISIT_ATTACKS: [u8; 4] = [0, 1, 2, 3];
+/// No colonist, the usual job, the last job that may learn and the first that may not.
+const VISIT_JOBS: [i8; 5] = [-1, 0, 0, 0x1a, 0x1b];
+/// No mission (half the time, as only then does the computer's roll to incite count, and it
+/// differs from a roll of one less in one draw of twenty), each power's, and an expert's of two
+/// powers.
+const VISIT_MISSIONS: [i8; 12] = [-1, -1, -1, -1, -1, -1, 0, 1, 2, 3, 0x12, 0x13];
+/// Each side of the greeting's and the ships' thresholds of anger.
+const VISIT_ANGERS: [i16; 8] = [0, 0x18, 0x19, 0x31, 0x32, 0x4a, 0x4b, 100];
+const VISIT_SETTLEMENT_ANGERS: [i16; 6] = [0, 0x3f, 0x40, 0x7f, 0x80, -1];
+/// None, met, at peace, both, and both with arms taken up.
+const VISIT_TREATIES: [u8; 5] = [0, 0x20, 0x40, 0x60, 0x64];
+const VISIT_POOL: &[u8] = b"Dutch\0French\0Heresy of %s\0";
+const VISIT_POOL_TEXT_COUNT: i16 = 3;
+const VISIT_HERESY_TEXT: i16 = 2;
+const VISIT_DENOUNCE_ACTION: usize = 3;
+const VISIT_WOODCUT: i16 = 7;
+const VISIT_SETTLEMENT_FEATURE: u8 = 0x02;
+const VISIT_HOLDER_MASK: u8 = 0x0f;
+
+fn random_visit_case(dice: &mut Dice) -> VisitCase {
+    VisitCase {
+        kind: dice.pick(&VISIT_KINDS),
+        specialty: dice.pick(&VISIT_SPECIALTIES),
+        attack: dice.pick(&VISIT_ATTACKS),
+        mission: dice.pick(&VISIT_MISSIONS),
+        angers: std::array::from_fn(|_| dice.pick(&VISIT_ANGERS)),
+        settlement_anger: dice.pick(&VISIT_SETTLEMENT_ANGERS),
+        treaties: std::array::from_fn(|_| dice.pick(&VISIT_TREATIES)),
+        ranks: std::array::from_fn(|_| dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u16),
+        is_music_on: dice.roll(4) == 0,
+        x: dice.roll(TRADE_MAP_SIZE.width as u32) as u8,
+        y: dice.roll(TRADE_MAP_SIZE.height as u32) as u8,
+        is_heresy_named: dice.roll(2) == 0,
+        job: dice.pick(&VISIT_JOBS),
+    }
+}
+
+impl VisitCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![
+            self.kind,
+            self.specialty as u8,
+            self.attack,
+            self.mission as u8,
+        ];
+        bytes.extend(numbers_bytes(&self.angers));
+        bytes.extend(numbers_bytes(&[self.settlement_anger]));
+        bytes.extend(self.treaties);
+        for rank in self.ranks {
+            bytes.extend(rank.to_le_bytes());
+        }
+        bytes.extend(numbers_bytes(&[i16::from(self.is_music_on)]));
+        bytes.extend([
+            self.x,
+            self.y,
+            u8::from(self.is_heresy_named),
+            self.job as u8,
+        ]);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit_index: i16, nation: i16) {
+        let tribe = game.current.tribe_requested;
+        let tribe_nation = tribe + i16::from(EUROPEAN_NATION_COUNT);
+        let unit = &mut game.units.records[unit_index as usize];
+        unit.set_kind(UnitKind(self.kind));
+        unit.set_specialty(Specialty(self.specialty));
+        for jobs in &mut game.unit_type_jobs {
+            jobs.0[0] = 0;
+        }
+        game.unit_type_jobs[self.kind as usize].0[0] = self.job as u8;
+        game.unit_types[self.kind as usize].0[ATTACK_OFFSET] = self.attack;
+        let village = &mut game.settlements[TRADE_VILLAGE];
+        village.0[settlement::OWNER_OFFSET] = tribe_nation as u8;
+        village.set_mission(self.mission);
+        village.0[settlement::X_OFFSET] = self.x;
+        village.0[settlement::Y_OFFSET] = self.y;
+        put_i16(
+            &mut village.0,
+            settlement::ANGER_OFFSET + 2 * nation as usize,
+            self.settlement_anger,
+        );
+        for (power, anger) in (0..).zip(self.angers) {
+            set_anger(&mut game.tribes, tribe, power, anger, "the visit's case");
+            let treaty = i16::from(self.treaties[power as usize]);
+            set_treaty(
+                &mut game.nations,
+                &mut game.tribes,
+                power,
+                tribe_nation,
+                treaty,
+            );
+        }
+        game.standings.ranks = self.ranks;
+        game.background_music_on = i16::from(self.is_music_on);
+        let square = usize::from(self.y) * TRADE_MAP_SIZE.width as usize + usize::from(self.x);
+        game.map.features[square] |= VISIT_SETTLEMENT_FEATURE;
+        let holder = (tribe_nation as u8) << HOLDER_SHIFT;
+        game.map.continents[square] = holder | game.map.continents[square] & VISIT_HOLDER_MASK;
+        let mut pool = VISIT_POOL.to_vec();
+        pool.push(0);
+        game.text_pool.heap = Heap::locked_over(pool);
+        game.text_pool.count = VISIT_POOL_TEXT_COUNT;
+        for (action, word) in game.data_words.actions.iter_mut().enumerate() {
+            *word = action as i16 % SEARCH_POOL_TEXT_COUNT;
+        }
+        if self.is_heresy_named {
+            game.data_words.actions[VISIT_DENOUNCE_ACTION] = VISIT_HERESY_TEXT;
+        }
+        woodcut_set(game, VISIT_WOODCUT, 1);
+    }
+}
+
+/// The menu's answer that denounces the mission there.
+const DENOUNCING_ANSWER: i16 = 5;
+
+/// Whether the game could make the visit: the village is one of the settlements there are,
+/// no other settlement before it stands on its square, and a person denounces only a
+/// mission there is, the one the menu offers.
+fn could_the_visit_happen(case: &AskCase) -> bool {
+    let (Some(visit), Some(heresy), Some(burn)) = (&case.visit, &case.heresy, &case.burn) else {
+        return true;
+    };
+    let is_counted = burn.settlement_count > TRADE_VILLAGE as i16;
+    let first_place = &heresy.places[0][..2];
+    let is_square_shared = first_place == [visit.x, visit.y];
+    let is_missing_mission_denounced = case.run.answer == DENOUNCING_ANSWER && visit.mission < 0;
+    is_counted && !is_square_shared && !is_missing_mission_denounced
 }
 
 /// Whether the village of a visit weighs its skills with weights that stay within 16 bits,
@@ -43159,6 +43347,9 @@ impl AskCase {
         if let Some(camp) = &self.camp {
             bytes.extend(camp.oracle_input());
         }
+        if let Some(visit) = &self.visit {
+            bytes.extend(visit.oracle_input());
+        }
         if let Some(meeting) = &self.meeting {
             bytes.extend(meeting.oracle_input());
         }
@@ -43448,6 +43639,9 @@ impl AskCase {
         }
         if let Some(camp) = &self.camp {
             camp.set_up(&mut game, self.letter_limit, self.kind);
+        }
+        if let Some(visit) = &self.visit {
+            visit.set_up(&mut game, self.letter_limit, self.kind);
         }
         if let Some(meeting) = &self.meeting {
             meeting.set_up(&mut game, self.letter_limit);
@@ -43933,6 +44127,9 @@ enum Asking {
     /// The unit given as the letters a box takes, a scout of the power given as the flags,
     /// speaks with the chief of the trade's village, which may run a popup and two more.
     Camping,
+    /// The unit given as the letters a box takes, of the power given as the flags, enters the
+    /// trade's village and does what is chosen there, which may run a popup and two more.
+    Visiting,
     /// The current colony's strength against an attack is counted over the stack's case and
     /// the strength's, which may run a popup for the colony's square.
     CountingStrength,
@@ -44296,7 +44493,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Denouncing
         | Asking::Extorting
         | Asking::Inciting
-        | Asking::Camping => dice.pick(&TRADE_UNITS),
+        | Asking::Camping
+        | Asking::Visiting => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
@@ -44326,7 +44524,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             | Asking::Denouncing
             | Asking::Extorting
             | Asking::Inciting
-            | Asking::Camping => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+            | Asking::Camping
+            | Asking::Visiting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::Menacing => random_menaced_flags(dice),
             Asking::Sighting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::PuttingDown
@@ -44357,6 +44556,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Extorting
                 | Asking::Inciting
                 | Asking::Camping
+                | Asking::Visiting
                 | Asking::MeetingWagons
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
@@ -44510,11 +44710,12 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Denouncing
         | Asking::Extorting
         | Asking::Inciting
-        | Asking::Camping => Some(random_trade_case(dice)),
+        | Asking::Camping
+        | Asking::Visiting => Some(random_trade_case(dice)),
         _ => None,
     };
     let learning = match asking {
-        Asking::Learning | Asking::Camping => Some(random_learning_case(dice)),
+        Asking::Learning | Asking::Camping | Asking::Visiting => Some(random_learning_case(dice)),
         _ => None,
     };
     let founding = match (asking, &trade) {
@@ -44523,31 +44724,36 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             | Asking::Denouncing
             | Asking::Extorting
             | Asking::Inciting
-            | Asking::Camping,
+            | Asking::Camping
+            | Asking::Visiting,
             Some(trade),
         ) => Some(random_founding_case(dice, trade.tribe, letter_limit)),
         _ => None,
     };
     let heresy = match (asking, &trade) {
-        (Asking::Denouncing, Some(_)) => Some(random_heresy_case(dice)),
+        (Asking::Denouncing | Asking::Visiting, Some(_)) => Some(random_heresy_case(dice)),
         _ => None,
     };
     let incitement = match asking {
-        Asking::Inciting => Some(random_incitement_case(dice)),
+        Asking::Inciting | Asking::Visiting => Some(random_incitement_case(dice)),
         _ => None,
     };
     let camp = match asking {
-        Asking::Camping => Some(random_camp_case(dice)),
+        Asking::Camping | Asking::Visiting => Some(random_camp_case(dice)),
         _ => None,
     };
     let extortion = match (asking, &founding) {
-        (Asking::Extorting, Some(founding)) => {
+        (Asking::Extorting | Asking::Visiting, Some(founding)) => {
             Some(random_extortion_case(dice, kind, &founding.colonies))
         }
         _ => None,
     };
     let meeting = match asking {
         Asking::MeetingWagons => Some(random_wagon_meeting(dice, letter_limit)),
+        _ => None,
+    };
+    let visit = match asking {
+        Asking::Visiting => Some(random_visit_case(dice)),
         _ => None,
     };
     let burn = match asking {
@@ -44561,7 +44767,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Denouncing
         | Asking::Extorting
         | Asking::Inciting
-        | Asking::Camping => trade
+        | Asking::Camping
+        | Asking::Visiting => trade
             .as_ref()
             .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
@@ -45024,6 +45231,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             modal_tasks,
             answering_task: modal_tasks + 1 + dice.roll(3) as usize,
             answer: match &incitement {
+                _ if asking == Asking::Visiting => dice.pick(&VISIT_MENU_ANSWERS),
                 Some(incitement) if !incitement.is_independence_declared() => {
                     dice.pick(&INCITE_MENU_ANSWERS)
                 }
@@ -45034,6 +45242,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                     dice.pick(&CHEAT_SHIP_OR_NATION_ANSWERS),
                     dice.pick(&CHEAT_UNIT_ANSWERS_ASKED_AGAIN),
                 ],
+                Asking::Visiting => [dice.pick(&INCITE_MENU_ANSWERS), dice.pick(&TRADE_ANSWERS)],
                 _ => [
                     dice.pick(answers),
                     match asking {
@@ -45140,6 +45349,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         extortion,
         incitement,
         camp,
+        visit,
         meeting,
         threat,
         village_turn,
@@ -45155,7 +45365,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
     }
-    let is_skill_drawn = matches!(asking, Asking::Learning | Asking::Camping);
+    if asking == Asking::Visiting && !could_the_visit_happen(&case) {
+        return random_ask_case(dice, asking);
+    }
+    let is_skill_drawn = matches!(
+        asking,
+        Asking::Learning | Asking::Camping | Asking::Visiting
+    );
     if is_skill_drawn && !are_skill_weights_drawn_within_the_table(&case) {
         return random_ask_case(dice, asking);
     }
@@ -46147,6 +46363,38 @@ fn tribe_camp_matches_the_original() {
         Asking::Camping,
         3000,
         0x2c4a,
+    );
+}
+
+/// A unit of each kind and power entering the trade's village, as a person choosing from
+/// the menu, with every answer, or as the computer, ships among them turned away, the
+/// village's square marked as the tribe's. The denunciation's line is formatted with
+/// `%s`: the game's own `%Fs`, Borland's far string, is left out, as the oracle's C library
+/// reads it as a number.
+#[test]
+fn tribe_village_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_village",
+        |game, system, controls, report, text, _, fonts| {
+            let village = game.settlements[TRADE_VILLAGE];
+            let (x, y) = (i16::from(village.x()), i16::from(village.y()));
+            let mut clock = ClockReporting { ticks: 0 };
+            let visit = tribe_village(
+                game,
+                system,
+                &mut clock,
+                controls,
+                report,
+                text.chosen,
+                x,
+                y,
+                fonts,
+            );
+            visit as i16
+        },
+        Asking::Visiting,
+        6000,
+        0x51f3,
     );
 }
 

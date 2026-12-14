@@ -278,13 +278,7 @@ fn season_the_scout(
     is_person: bool,
     fonts: PopupFonts,
 ) {
-    let level = i16::from(game.tribes[game.current.tribe_record].level());
-    let settlement_word = table_i16(
-        &game.data_tables.settlement_levels,
-        field_position::<SettlementLevel>(level, SETTLEMENT_WORD_OFFSET),
-        ROUTINE,
-    );
-    popup_say(game, 1, settlement_word);
+    popup_say(game, 1, settlement_word(game, ROUTINE));
     game.units.records[unit_index as usize].set_specialty(Specialty(SCOUT as i8));
     if !is_person {
         return;
@@ -415,4 +409,14 @@ fn show_boredom(
         let tribe = game.current.tribe_requested;
         popi(game, host, controls, report, b"CHIEFBORED", tribe, fonts);
     }
+}
+
+/// The word for one settlement of the current tribe's level, read as `reader`.
+pub(crate) fn settlement_word(game: &Game, reader: &str) -> i16 {
+    let level = i16::from(game.tribes[game.current.tribe_record].level());
+    table_i16(
+        &game.data_tables.settlement_levels,
+        field_position::<SettlementLevel>(level, SETTLEMENT_WORD_OFFSET),
+        reader,
+    )
 }
