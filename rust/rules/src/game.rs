@@ -111,6 +111,7 @@ const TURN_COUNTER_OFFSET: usize = 14;
 const BASE_SALES_OFFSET: usize = 106;
 const VIEW_MODE_OFFSET: usize = 16;
 const GAME_IN_PROGRESS_OFFSET: usize = 66;
+const HUMAN_TURN_ACTIVE_OFFSET: usize = 68;
 const END_OF_TURN_PENDING_OFFSET: usize = 70;
 const WAR_STARTED_OFFSET: usize = 72;
 const SELECTED_UNIT_OFFSET: usize = 18;
@@ -318,6 +319,23 @@ impl GameHeader {
     /// Whether the turn is to end once the computer players have moved.
     pub fn is_end_of_turn_pending(&self) -> bool {
         read_i16(&self.0, END_OF_TURN_PENDING_OFFSET) != 0
+    }
+
+    pub fn set_end_of_turn_pending(&mut self, is_pending: bool) {
+        write_i16(
+            &mut self.0,
+            END_OF_TURN_PENDING_OFFSET,
+            i16::from(is_pending),
+        );
+    }
+
+    /// Whether the person playing is giving orders in this turn.
+    pub fn is_human_turn_active(&self) -> bool {
+        read_i16(&self.0, HUMAN_TURN_ACTIVE_OFFSET) != 0
+    }
+
+    pub fn set_human_turn_active(&mut self, is_active: bool) {
+        write_i16(&mut self.0, HUMAN_TURN_ACTIVE_OFFSET, i16::from(is_active));
     }
 
     /// The level of difficulty, from 0 for the easiest.
@@ -657,6 +675,10 @@ pub struct Game {
     /// Whether the selected unit blinks on the map, so that it is drawn only on the blink's
     /// frame.
     pub is_unit_blinking: bool,
+    /// Whether the person playing has been handed the turn: the map waits for orders, or a
+    /// unit was clicked. A turn handed over ends by itself once no unit is left to move,
+    /// unless the game's options ask for the end of each turn to be confirmed.
+    pub is_turn_handed_to_player: bool,
     /// Which half of the blink the map is in, flipped while a human player gives orders. In
     /// the second half a blinking unit is hidden and the cursor is shown.
     pub is_second_blink_half: bool,
@@ -1070,6 +1092,7 @@ impl Game {
             is_press_on_selected_unit: false,
             is_pacific_woodcut_called: false,
             is_unit_blinking: false,
+            is_turn_handed_to_player: false,
             is_second_blink_half: false,
             map_pointer_state: 0,
             cursors: [Cursor::default(); CURSOR_COUNT],

@@ -753,3 +753,4 @@ redraw_active_unit_tile
 try_connect
 find_city
 unit_activate
+GameBrains_EndUnitTurn

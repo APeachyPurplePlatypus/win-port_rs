@@ -218,6 +218,7 @@ pub mod native_trade;
 pub mod native_world;
 pub mod nearest;
 pub mod neighbour_threats;
+pub mod next_unit;
 pub mod numbered_units;
 pub mod opening;
 pub mod opening_credits;

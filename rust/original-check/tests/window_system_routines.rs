@@ -286,6 +286,7 @@ use colonization_rules::nation_census::{collect_stats, SiegeTally};
 use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
 use colonization_rules::native_world::start_indians;
 use colonization_rules::neighbour_threats::menaced;
+use colonization_rules::next_unit::{game_brains_end_unit_turn, TurnEndWindows};
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
@@ -33961,6 +33962,7 @@ struct AskCase {
     drawn_map: Option<Rc<MapRegionCase>>,
     city_finding: Option<CityFindingCase>,
     unit_activation: Option<UnitActivationCase>,
+    unit_turn_end: Option<UnitTurnEndCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -44400,6 +44402,9 @@ impl AskCase {
         if let Some(activation) = &self.unit_activation {
             bytes.extend(activation.oracle_input());
         }
+        if let Some(ending) = &self.unit_turn_end {
+            bytes.extend(ending.oracle_input());
+        }
         bytes
     }
 
@@ -44710,6 +44715,9 @@ impl AskCase {
         }
         if let Some(activation) = &self.unit_activation {
             activation.set_up(&mut game);
+            if let Some(ending) = &self.unit_turn_end {
+                ending.set_up(&mut game, activation.unit);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -44741,7 +44749,11 @@ impl AskCase {
                 frame: region.drawn().frame().rect,
                 map_area: map_area_of(region),
                 menu: Menu {
-                    handle: self.city_finding.map_or(0, |finding| finding.menu_handle),
+                    handle: self
+                        .city_finding
+                        .map(|finding| finding.menu_handle)
+                        .or(self.unit_turn_end.map(|ending| ending.menu_handle))
+                        .unwrap_or(0),
                 },
             });
         });
@@ -45018,6 +45030,9 @@ impl AskCase {
         }
         if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
+        }
+        if self.unit_turn_end.is_some() {
+            bytes.extend(UnitTurnEndCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -46480,6 +46495,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         drawn_map: None,
         city_finding: None,
         unit_activation: None,
+        unit_turn_end: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
@@ -49403,6 +49419,177 @@ fn unit_activate_matches_the_original() {
                     game, system, &mut clock, controls, report, mini_map, unit, fonts,
                 );
             });
+            0
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `GameBrains_EndUnitTurn`, after `unit_activate`'s, whose unit is
+/// the one selected: the menu's handle, whether the move on is forced, the game's flags, the
+/// power whose turn it is, whether the turn was handed to the player, whether the selected
+/// unit blinks, whether the human turn is active and its end pending, the hint flags and the
+/// word every unit kind is named by, and every unit kind's moves. Every tutorial flag is set
+/// and the turn is the first.
+#[derive(Clone, Copy)]
+struct UnitTurnEndCase {
+    menu_handle: i16,
+    is_forced: i16,
+    game_flags: i16,
+    turn_nation: i16,
+    is_turn_handed: i16,
+    is_unit_blinking: i16,
+    is_human_turn_active: i16,
+    is_end_of_turn_pending: i16,
+    hint_flags: i16,
+    unit_kind_word: i16,
+    unit_kind_moves: i16,
+}
+
+/// Where the panel's window object is, as the test's own mark for it.
+const PANEL_OBJECT: WindowRef = WindowRef(0x5041_0026);
+/// Matches `oracle/groups/window_system.c`: the size of the panel's picture.
+const PANEL_WIDTH: i16 = 0x50;
+const PANEL_HEIGHT: i16 = 0x30;
+
+thread_local! {
+    static IS_TURN_END_FORCED: Cell<bool> = const { Cell::new(false) };
+    static IS_UNIT_MOVED_ON_TO_BUSY: Cell<bool> = const { Cell::new(false) };
+}
+
+impl UnitTurnEndCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        numbers_bytes(&[
+            self.menu_handle,
+            self.is_forced,
+            self.game_flags,
+            self.turn_nation,
+            self.is_turn_handed,
+            self.is_unit_blinking,
+            self.is_human_turn_active,
+            self.is_end_of_turn_pending,
+            self.hint_flags,
+            self.unit_kind_word,
+            self.unit_kind_moves,
+        ])
+    }
+
+    fn set_up(&self, game: &mut Game, selected_unit: i16) {
+        use colonization_rules::unit_type::{MOVES_OFFSET, NAME_OFFSET};
+
+        game.header.set_selected_unit(selected_unit);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_turn_nation(self.turn_nation);
+        game.header
+            .set_human_turn_active(self.is_human_turn_active != 0);
+        game.header
+            .set_end_of_turn_pending(self.is_end_of_turn_pending != 0);
+        game.header.set_hint_flags(self.hint_flags);
+        game.header.set_tutorial_flags(-1);
+        game.header.set_turn_counter(0);
+        for record in &mut game.unit_types {
+            record.0[NAME_OFFSET..][..2].copy_from_slice(&self.unit_kind_word.to_le_bytes());
+            record.0[MOVES_OFFSET] = self.unit_kind_moves as u8;
+        }
+        game.order_flags.fill(0);
+        game.is_turn_handed_to_player = self.is_turn_handed != 0;
+        game.is_unit_blinking = self.is_unit_blinking != 0;
+        IS_TURN_END_FORCED.with(|forced| forced.set(self.is_forced != 0));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let is_busy = IS_UNIT_MOVED_ON_TO_BUSY.with(Cell::get);
+        let mut bytes = numbers_bytes(&[
+            game.header.view_mode(),
+            i16::from(game.header.is_end_of_turn_pending()),
+            i16::from(game.header.is_human_turn_active()),
+            i16::from(game.is_unit_blinking),
+            i16::from(game.event_window == PANEL_OBJECT),
+            i16::from(game.header.selected_unit() >= 0 && is_busy),
+            game.header.hint_flags(),
+        ]);
+        bytes.extend(game.order_flags);
+        bytes
+    }
+}
+
+/// As `unit_activate`'s cases, with the unit activated the one selected, and the first unit
+/// at times in Europe on a trade route; the move on forced and not; the end of each turn confirmed and not; the turn handed to the player and not;
+/// in the tutorial and not, with the first hint shown and not.
+fn random_unit_turn_end_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const ORDERS: [u8; 9] = [0, 0, 1, 2, 3, 5, 6, 8, 9];
+    const ALL_HINTS_SHOWN: i16 = -1;
+    const FIRST_HINT: i16 = 0x0010;
+    const MOVES_USED_PLACE: usize = 5;
+    const EUROPE_COLUMN_BASE: u8 = 236;
+    let mut case = random_unit_activation_case(dice, region);
+    let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+    for unit in &mut activation.units {
+        unit[ORDERS_OFFSET] = dice.pick(&ORDERS);
+        unit[MOVES_USED_PLACE] = dice.pick(&[0, 0, 1, 3, 0xff]);
+    }
+    if dice.roll(6) == 0 {
+        let unit = &mut activation.units[0];
+        unit[0] = EUROPE_COLUMN_BASE + (unit[3] & 0x0f);
+        unit[ORDERS_OFFSET] = Orders::TRADE_ROUTE.0;
+    }
+    let owners = activation.units.map(|unit| i16::from(unit[3] & 0x0f));
+    case.unit_turn_end = Some(UnitTurnEndCase {
+        menu_handle: dice.pick(&[0x31, 0x77]),
+        is_forced: dice.pick(&[0, 1]),
+        game_flags: dice.pick(&[0, 0x0080, 0x0800, 0x0880]),
+        turn_nation: dice.pick(&[owners[0], owners[1], 0]),
+        is_turn_handed: dice.pick(&[0, 1]),
+        is_unit_blinking: dice.pick(&[0, 1]),
+        is_human_turn_active: dice.pick(&[0, 1]),
+        is_end_of_turn_pending: dice.pick(&[0, 1]),
+        hint_flags: dice.pick(&[ALL_HINTS_SHOWN, ALL_HINTS_SHOWN & !FIRST_HINT]),
+        unit_kind_word: dice.roll(8) as i16,
+        unit_kind_moves: dice.pick(&[1, 3, 3]),
+    });
+    case
+}
+
+/// Units that can be moved and cannot, selected and none, on `unit_activate`'s cases; the
+/// move on forced and not; the unit moved on to busy with its orders and not, and none; the
+/// end of each turn confirmed and not, the turn handed to the player and not; in the tutorial
+/// with its first hint shown and not, and outside it.
+///
+/// Left out: as for `unit_activate`; what the routine gives when no unit is left, which is
+/// read from before the unit table (B130), where the oracle's memory is not the original's.
+#[test]
+fn game_brains_end_unit_turn_matches_the_original() {
+    let mut dice = Dice(0x5f3a);
+    let cases: Vec<AskCase> = [0x5f3b, 0x5f3c]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_unit_turn_end_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("GameBrains_EndUnitTurn cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "GameBrains_EndUnitTurn",
+        |game, system, controls, report, _, _, fonts| {
+            let is_forced = IS_TURN_END_FORCED.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let mut panel_parts = main_screen_window(MAIN_PANEL_WINDOW);
+            panel_parts.port.width = PANEL_WIDTH;
+            panel_parts.port.height = PANEL_HEIGHT;
+            let panel = MainScreenWindow {
+                object: PANEL_OBJECT,
+                parts: &panel_parts,
+            };
+            let is_busy = with_the_map_asked_over(|mini_map, menu| {
+                let windows = TurnEndWindows {
+                    mini_map,
+                    menu,
+                    panel: &panel,
+                };
+                game_brains_end_unit_turn(
+                    game, system, &mut clock, controls, report, &windows, is_forced, fonts,
+                )
+            });
+            IS_UNIT_MOVED_ON_TO_BUSY.with(|busy| busy.set(is_busy));
             0
         },
         cases,
