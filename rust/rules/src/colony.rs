@@ -19,6 +19,7 @@ pub const AI_BLOCKADED_FLAG: u8 = 0x02;
 pub const STATUS_OFFSET: usize = 28;
 /// The status flag of a colony that ships can reach.
 const PORT_FLAG: u8 = 0x40;
+const TORIES_RISEN_FLAG: u8 = 0x01;
 pub const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.
 pub const JOBS_OFFSET: usize = 32;
@@ -114,6 +115,19 @@ impl Colony {
     /// Notes that ships can reach the colony.
     pub fn mark_as_port(&mut self) {
         self.0[STATUS_OFFSET] |= PORT_FLAG;
+    }
+
+    /// Whether the colony's Tories have risen as the crown's soldiers.
+    pub fn have_tories_risen(&self) -> bool {
+        self.0[STATUS_OFFSET] & TORIES_RISEN_FLAG != 0
+    }
+
+    pub fn set_tories_risen(&mut self, have_risen: bool) {
+        if have_risen {
+            self.0[STATUS_OFFSET] |= TORIES_RISEN_FLAG;
+        } else {
+            self.0[STATUS_OFFSET] &= !TORIES_RISEN_FLAG;
+        }
     }
 
     /// How many colonists work inside the colony.

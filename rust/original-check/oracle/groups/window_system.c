@@ -16651,6 +16651,7 @@ extern Font *g_popup_font_small;
     "SUCCESSION\0%STRING0, %STRING1: the %STRING3 yield to the %STRING2\n\0" \
     "MOBILIZE\0%STRING1 of %STRING0 join the Continental Army\n\0" \
     "MOBILIZE2\0%NUMBER0 %STRING1 of %STRING0 join the Continental Army\n\0" \
+    "TORYUPRISING\0Tories rise in %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -23241,6 +23242,62 @@ static int war_declared(void *name, int chosen, void *typed, int kind)
 
 static void run_europe_new_wars_cases(void) { run_popup_ask_cases(war_declared); }
 
+/* tory_unrest
+ * Run on a created unit's case, read first, as create_unit's runner reads it, the answer
+ * standing for the unit made being nought; the routine makes its own units. The text
+ * TORYUPRISING is among the texts served.
+ * case:   the created unit's case; the nation (16-bit); the level of difficulty (one byte);
+ *         the mother country (16-bit); each unit kind's attack (one byte each); the
+ *         generator's state (32-bit). The steps of the eight directions are the compass's.
+ * answer: the created unit's answer; the unit records after the one it writes, up to the
+ *         unit count and no more than UPRISING_UNITS_WRITTEN; the generator's state (32-bit).
+ */
+extern void tory_unrest(int nation);
+
+#define UPRISING_UNITS_WRITTEN 40
+
+struct uprising_case {
+    i16 nation;
+    unsigned char difficulty;
+    i16 mother_country;
+    unsigned char attacks[UNIT_KINDS];
+    u32 generator_state;
+} __attribute__((packed));
+
+static int tories_risen(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct uprising_case uprising;
+    int index;
+    int first_place;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_creation(&created);
+    if (!read_exactly(&uprising, sizeof uprising))
+        exit(1);
+    g_game.difficulty = uprising.difficulty;
+    g_game.mother_country_idx = uprising.mother_country;
+    for (index = 0; index < UNIT_KINDS; index++)
+        g_unit_types[index].attack = uprising.attacks[index];
+    generator_state = uprising.generator_state;
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    tory_unrest(uprising.nation);
+    write_the_creation(&created, 0);
+    first_place = created.unit_count < EXPLORE_UNITS ? EXPLORE_UNITS : created.unit_count;
+    for (index = first_place + 1; index <= first_place + UPRISING_UNITS_WRITTEN; index++)
+        if (index < g_game.unit_count && index < UNIT_TABLE_CAPACITY)
+            write_exactly(&g_units[index], sizeof g_units[0]);
+    write_exactly(&generator_state, 4);
+    return 0;
+}
+
+static void run_tory_unrest_cases(void) { run_popup_ask_cases(tories_risen); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -25593,6 +25650,7 @@ const struct oracle_runner window_system_runners[] = {
     { "intervention", run_intervention_cases },
     { "conquest", run_conquest_cases },
     { "revolution_mobilize", run_revolution_mobilize_cases },
+    { "tory_unrest", run_tory_unrest_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
     { "route_delete", run_route_delete_cases },

@@ -434,6 +434,7 @@ use colonization_rules::text_dialogs::{
     text_dialog_tribe, text_plain_step_1010_ed15, text_plain_step_1048_de5f, win_draw_text_default,
 };
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
+use colonization_rules::tory_uprising::tory_unrest;
 use colonization_rules::trade_route_background::report_win_trade_route2;
 use colonization_rules::treasure_delivery::free_galleon2;
 use colonization_rules::tribe::{self, pissed, set_anger, Tribe, TRIBE_COUNT};
@@ -1058,7 +1059,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 240] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 241] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1414,6 +1415,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 240] = [
         b"MOBILIZE2",
         b"%NUMBER0 %STRING1 of %STRING0 join the Continental Army\n\0",
     ),
+    (b"TORYUPRISING", b"Tories rise in %STRING0\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -33108,6 +33110,7 @@ struct AskCase {
     landing: Option<LandingCase>,
     purchase: Option<PurchaseCase>,
     war: Option<WarCase>,
+    uprising: Option<UprisingCase>,
     sound: Option<SoundCase>,
     music: Option<MusicCase>,
     europe_start: Option<EuropeStartCase>,
@@ -38900,6 +38903,125 @@ fn random_war_case(dice: &mut Dice) -> WarCase {
     }
 }
 
+/// The Tories' uprising, on a created unit's case whose colonies stand inside the map: the
+/// nation, the level of difficulty, the mother country, each unit kind's attack, and the
+/// generator's state.
+#[derive(Clone)]
+struct UprisingCase {
+    nation: i16,
+    difficulty: u8,
+    mother_country: i16,
+    attacks: [u8; UNIT_TYPE_COUNT],
+    generator_state: u32,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const UPRISING_UNITS_WRITTEN: usize = 40;
+const UPRISING_BELLS_FOR_FULL_SUPPORT_OFFSET: usize = colony::BELLS_OFFSET + 4;
+const UPRISING_RISEN_FLAG: u8 = 0x01;
+/// Nations rising: each power, more often, one past them, and -1, which matches colonies of
+/// nation 0xff.
+const UPRISING_NATIONS: [i16; 10] = [0, 0, 1, 1, 2, 2, 3, 3, 4, -1];
+/// Populations: none, below nought, a few and many. Populations whose score would outgrow
+/// sixteen bits are left out, which the oracle would not wrap.
+const UPRISING_POPULATIONS: [i8; 12] = [-2, 0, 1, 3, 5, 8, 12, 16, 20, 25, 30, 40];
+const UPRISING_ATTACKS: [u8; 7] = [0, 0, 0, 0, 1, 2, 4];
+const UPRISING_BELLS_FOR_FULL_SUPPORT: [i32; 5] = [0, -10, 1, 200, 1000];
+/// A colony's square: inside the map, so that every square beside it is on the map.
+const UPRISING_PLACES: u32 = EXPLORE_MAP_SIDE as u32 - 2;
+
+thread_local! {
+    static UPRISING_NATION: Cell<i16> = const { Cell::new(0) };
+}
+
+impl UprisingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.nation.to_le_bytes().to_vec();
+        bytes.push(self.difficulty);
+        bytes.extend(self.mother_country.to_le_bytes());
+        bytes.extend(self.attacks);
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_difficulty(self.difficulty);
+        game.header.set_mother_country(self.mother_country);
+        for (record, attack) in game.unit_types.iter_mut().zip(self.attacks) {
+            record.0[unit_type::ATTACK_OFFSET] = attack;
+        }
+        game.random.state = self.generator_state;
+        game.steps = StepTables {
+            column_steps: COMPASS_COLUMN_STEPS,
+            row_steps: COMPASS_ROW_STEPS,
+            ..StepTables::BLANK
+        };
+        UPRISING_NATION.with(|nation| nation.set(self.nation));
+    }
+
+    fn written(game: &Game, created: &CreateCase) -> Vec<u8> {
+        let first_place = (created.unit_count as usize).max(EXPLORE_UNITS);
+        let unit_count = game.header.unit_count() as usize;
+        let mut bytes = Vec::new();
+        let last_written = (first_place + UPRISING_UNITS_WRITTEN + 1)
+            .min(unit_count)
+            .min(UNIT_TABLE_CAPACITY);
+        for record in game
+            .units
+            .records
+            .iter()
+            .take(last_written)
+            .skip(first_place + 1)
+        {
+            bytes.extend(record.0);
+        }
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
+/// An uprising's case, with the exploration's colonies moved inside the map, named, and
+/// given populations and bells about every share of Tories, some of them the rising
+/// nation's and some marked as risen before.
+fn random_uprising_case(dice: &mut Dice, explored: &mut ExploreCase) -> UprisingCase {
+    let nation = dice.pick(&UPRISING_NATIONS);
+    explored.colony_count = dice.pick(&[1, 2, 4, 4]);
+    for record in &mut explored.colonies {
+        let (x, y) = (
+            1 + dice.roll(UPRISING_PLACES) as u8,
+            1 + dice.roll(UPRISING_PLACES) as u8,
+        );
+        record[colony::X_OFFSET] = x;
+        record[colony::Y_OFFSET] = y;
+        let square = usize::from(y) * EXPLORE_MAP_SIDE as usize + usize::from(x);
+        explored.planes[1][square] |= EXPLORE_SETTLEMENT_FEATURE;
+        record[colony::NAME_OFFSET..][..5].copy_from_slice(b"Tory\0");
+        record[colony::NATION_OFFSET] = if dice.roll(5) == 0 {
+            dice.roll(4) as u8
+        } else {
+            nation as u8
+        };
+        if dice.roll(6) == 0 {
+            record[colony::STATUS_OFFSET] |= UPRISING_RISEN_FLAG;
+        } else {
+            record[colony::STATUS_OFFSET] &= !UPRISING_RISEN_FLAG;
+        }
+        record[colony::POPULATION_OFFSET] = dice.pick(&UPRISING_POPULATIONS) as u8;
+        let full_support = dice.pick(&UPRISING_BELLS_FOR_FULL_SUPPORT);
+        let bells = dice.roll(full_support.max(1) as u32 * 6 / 5 + 1) as i32;
+        record[colony::BELLS_OFFSET..][..4].copy_from_slice(&bells.to_le_bytes());
+        record[UPRISING_BELLS_FOR_FULL_SUPPORT_OFFSET..][..4]
+            .copy_from_slice(&full_support.to_le_bytes());
+    }
+    UprisingCase {
+        nation,
+        difficulty: dice.roll(DIFFICULTY_LEVEL_COUNT as u32) as u8,
+        mother_country: dice.roll(4) as i16,
+        attacks: std::array::from_fn(|_| dice.pick(&UPRISING_ATTACKS)),
+        generator_state: dice.roll(0x10000) << 16 | dice.roll(0x10000),
+    }
+}
+
 /// The ticks the generator is restarted from: in half the cases ticks whose first roll
 /// lets the crown go to war, where the case brings it that far.
 fn war_ticks(dice: &mut Dice, war: &WarCase) -> i32 {
@@ -42190,6 +42312,9 @@ impl AskCase {
         if let Some(war) = &self.war {
             bytes.extend(war.oracle_input());
         }
+        if let Some(uprising) = &self.uprising {
+            bytes.extend(uprising.oracle_input());
+        }
         if let Some(sound) = &self.sound {
             bytes.extend(sound.oracle_input());
         }
@@ -42462,6 +42587,9 @@ impl AskCase {
         if let Some(war) = &self.war {
             war.set_up(&mut game);
         }
+        if let Some(uprising) = &self.uprising {
+            uprising.set_up(&mut game);
+        }
         if let Some(sound) = &self.sound {
             sound.set_up(&mut game);
         }
@@ -42717,6 +42845,9 @@ impl AskCase {
         }
         if let (Some(_), Some(created)) = (&self.war, &self.creation) {
             bytes.extend(WarCase::written(&game, created));
+        }
+        if let (Some(_), Some(created)) = (&self.uprising, &self.creation) {
+            bytes.extend(UprisingCase::written(&game, created));
         }
         if self.sound.is_some() {
             bytes.extend(SoundCase::written(&game, &system));
@@ -43056,6 +43187,8 @@ enum Asking {
     Landing,
     /// The crown goes to war, as the created unit's case and the war's lay out.
     DeclaringWar,
+    /// A colony's Tories rise, as the created unit's case and the uprising's lay out.
+    RisingTories,
     /// A unit is bought on a power's docks, as the created unit's case and the purchase's
     /// lay out.
     Purchasing,
@@ -43284,6 +43417,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Landing
         | Asking::Purchasing
         | Asking::DeclaringWar
+        | Asking::RisingTories
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
@@ -43386,6 +43520,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Landing
                 | Asking::Purchasing
                 | Asking::DeclaringWar
+                | Asking::RisingTories
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -43743,7 +43878,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ClaimingFields
         | Asking::MakingOnTheDocks
         | Asking::Purchasing
-        | Asking::DeclaringWar => Some(random_explore_case(dice)),
+        | Asking::DeclaringWar
+        | Asking::RisingTories => Some(random_explore_case(dice)),
         _ => None,
     };
     let mut creation = match asking {
@@ -43755,7 +43891,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::FoundingColony
         | Asking::MakingOnTheDocks
         | Asking::Purchasing
-        | Asking::DeclaringWar => Some(random_create_case(dice)),
+        | Asking::DeclaringWar
+        | Asking::RisingTories => Some(random_create_case(dice)),
         _ => None,
     };
     let mut job = match (asking, &mut exploration, &mut creation) {
@@ -43776,6 +43913,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             Some(created),
             Some(job),
         ) => Some(random_job_try_case(dice, explored, created, job)),
+        _ => None,
+    };
+    let uprising = match (asking, &mut exploration) {
+        (Asking::RisingTories, Some(explored)) => Some(random_uprising_case(dice, explored)),
         _ => None,
     };
     let colony_founding = match (asking, &mut exploration, &creation, &job) {
@@ -44057,6 +44198,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         landing,
         purchase,
         war,
+        uprising,
         sound,
         music,
         europe_start,
@@ -50028,6 +50170,26 @@ fn indian_make_peace_matches_the_original() {
         Asking::MakingPeace,
         4000,
         0x5c7d,
+    );
+}
+
+/// Uprisings over colonies of the rising nation and others, risen before or not, with
+/// every share of Tories, units of every owner beside them and in them, on maps of land and
+/// water, at each level of difficulty, landing as many loyalists as there is room for.
+#[test]
+fn tory_unrest_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tory_unrest",
+        |game, system, controls, report, _, _, fonts| {
+            let nation = UPRISING_NATION.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            tory_unrest(game, system, &mut clock, controls, report, nation, fonts);
+            CREATE_MADE.with(|made| made.set(0));
+            0
+        },
+        Asking::RisingTories,
+        3000,
+        0x7041,
     );
 }
 
