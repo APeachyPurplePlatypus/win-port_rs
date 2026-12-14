@@ -2,8 +2,9 @@
 //! waiting for them reach the system as in the original: the same call, for the same
 //! window, with the same values.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use colonization_rules::about_pictures::{init_letter_sprites, AboutPictures, LETTER_COUNT};
 use colonization_rules::advisor_reports::{
@@ -62,6 +63,7 @@ use colonization_rules::colony_connections::try_connect;
 use colonization_rules::colony_docks::colony_win_draw_colony_ships;
 use colonization_rules::colony_facts::get_production_cost;
 use colonization_rules::colony_fields::MAP_STATUS_COUNT;
+use colonization_rules::colony_finding::find_city;
 use colonization_rules::colony_founding::create_colony;
 use colonization_rules::colony_ground::colony_win_draw_atree;
 use colonization_rules::colony_icon::fort_draw;
@@ -1087,7 +1089,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 282] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 284] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1504,6 +1506,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 282] = [
     (b"NOPLOW", b"The land is plowed already\n\0"),
     (b"INDIANROAD", b"The %STRING0 claim this land\n@OPTIONS\nCancel the road\nPay %NUMBER1 gold\nBuild it anyway\n\0"),
     (b"INDIANFOREST", b"The %STRING0 claim this forest\n@OPTIONS\nCancel the clearing\nPay %NUMBER1 gold\nClear it anyway\n\0"),
+    (b"FINDCITY", b"Find which colony?\n@PROMPT\nName:\n\0"),
+    (b"NOCITY", b"No colony named %STRING0\n\0"),
     (
         b"TRIBES",
         b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
@@ -33952,6 +33956,9 @@ struct AskCase {
     outfit: Option<OutfitCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
+    /// The map the routine draws after asking, as `DrawMapRegion`'s cases give it.
+    drawn_map: Option<Rc<MapRegionCase>>,
+    city_finding: Option<CityFindingCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -44376,11 +44383,21 @@ impl AskCase {
         if let Some(outfit) = &self.outfit {
             bytes.extend(outfit.oracle_input());
         }
+        if let Some(region) = &self.drawn_map {
+            bytes.extend(region.drawn().bytes());
+            bytes.extend(region.more_input());
+        }
+        if let Some(finding) = &self.city_finding {
+            bytes.extend(finding.oracle_input());
+        }
         bytes
     }
 
     fn game(&self) -> Game {
-        let mut game = Game::blank();
+        let mut game = match &self.drawn_map {
+            Some(region) => game_with_the_map_drawn(region),
+            None => Game::blank(),
+        };
         game.main_window.window = MADE_CONTROLS_OWNER;
         game.popup_parent = MAIN_WINDOW_OBJECT;
         game.popup_figure = self.figure;
@@ -44678,6 +44695,9 @@ impl AskCase {
         if let Some(outfit) = &self.outfit {
             outfit.set_up(&mut game);
         }
+        if let Some(finding) = &self.city_finding {
+            finding.set_up(&mut game);
+        }
         if self.is_production_written {
             for building in &mut game.buildings {
                 building.0[GREATER_BUILDING_OFFSET] = NO_GREATER_BUILDING;
@@ -44701,6 +44721,17 @@ impl AskCase {
 
     fn asked(&self, ask: AskingRoutine) -> (i16, Game, NotingSystem) {
         let mut game = self.game();
+        MAP_ASKED_OVER.with(|map| {
+            *map.borrow_mut() = self.drawn_map.as_deref().map(|region| MapAskedOver {
+                port: region.drawn().port(),
+                screen: region.drawn().screen(),
+                frame: region.drawn().frame().rect,
+                map_area: map_area_of(region),
+                menu: Menu {
+                    handle: self.city_finding.map_or(0, |finding| finding.menu_handle),
+                },
+            });
+        });
         let mut system = self.system();
         if let Some(tax) = &self.tax {
             system.disc.track_count = tax.tracks();
@@ -44965,6 +44996,12 @@ impl AskCase {
         }
         if self.outfit.is_some() {
             bytes.extend(OutfitCase::written(&game, &system));
+        }
+        if self.drawn_map.is_some() {
+            bytes.extend(map_region_state(&game));
+        }
+        if self.city_finding.is_some() {
+            bytes.extend(CityFindingCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -46424,6 +46461,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         colony_click,
         outfit,
         is_production_written: asking == Asking::RefreshingColony,
+        drawn_map: None,
+        city_finding: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
@@ -46484,8 +46523,16 @@ fn assert_popups_asked_as_the_original(
     seed: u32,
 ) {
     let mut dice = Dice(seed);
-    let cases: Vec<AskCase> = (0..case_count)
+    let cases = (0..case_count)
         .map(|_| random_ask_case(&mut dice, asking))
+        .collect();
+    assert_asked_cases_as_the_original(routine, ask, cases);
+}
+
+/// As [`assert_popups_asked_as_the_original`], for cases already made.
+fn assert_asked_cases_as_the_original(routine: &str, ask: AskingRoutine, cases: Vec<AskCase>) {
+    let cases: Vec<AskCase> = cases
+        .into_iter()
         .flat_map(|case| case.in_stretches(ask))
         .collect();
     let oracle_input: Vec<u8> = cases.iter().flat_map(AskCase::oracle_input).collect();
@@ -48876,6 +48923,11 @@ fn set_up_map_region(case: &MapRegionCase, game: &mut Game) -> Rect {
     game.terrain_colours = case.terrain_colours;
     game.nation_colours = case.nation_colours;
     game.text_color = case.text_colour as u8;
+    map_area_of(case)
+}
+
+/// The area the small map of the case is drawn in.
+fn map_area_of(case: &MapRegionCase) -> Rect {
     let [left, top, right, bottom] = case.map_area;
     Rect {
         left,
@@ -48883,6 +48935,42 @@ fn set_up_map_region(case: &MapRegionCase, game: &mut Game) -> Rect {
         right,
         bottom,
     }
+}
+
+/// The game of a routine asked over a map: the drawn case's, with the map of `region`.
+fn game_with_the_map_drawn(region: &MapRegionCase) -> Game {
+    let mut game = region.drawn().game();
+    set_up_map_region(region, &mut game);
+    game
+}
+
+/// Where a routine asked over a map draws the small map, and the menu it is given.
+struct MapAskedOver {
+    port: Port,
+    screen: Screen,
+    frame: Rect,
+    map_area: Rect,
+    menu: Menu,
+}
+
+thread_local! {
+    /// The map of the case being asked, for the routines that draw it after asking.
+    static MAP_ASKED_OVER: RefCell<Option<MapAskedOver>> = const { RefCell::new(None) };
+}
+
+/// Runs `draw` with the small map and the menu of the case being asked over a map.
+fn with_the_map_asked_over<T>(draw: impl FnOnce(&MiniMapPicture, &Menu) -> T) -> T {
+    MAP_ASKED_OVER.with(|map| {
+        let map = map.borrow();
+        let map = map.as_ref().expect("a case asked over a map");
+        let mini_map = MiniMapPicture {
+            port: &map.port,
+            screen: &map.screen,
+            frame: &map.frame,
+            map_area: &map.map_area,
+        };
+        draw(&mini_map, &map.menu)
+    })
 }
 
 fn map_region_state(game: &Game) -> Vec<u8> {
@@ -49024,6 +49112,123 @@ fn game_brains_set_view_mode_matches_the_original() {
         .collect();
     eprintln!("GameBrains_SetViewMode cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("GameBrains_SetViewMode", &cases, set_view_mode_case);
+}
+
+/// Matches `oracle/groups/window_system.c`: the names a colony of `find_city`'s cases may
+/// have, the first five matching the text every control holds, ignoring case, or not.
+const FOUND_NAMES: [&[u8]; 6] = [
+    b"Typed in",
+    b"TYPED IN",
+    b"typed IN",
+    b"Typed",
+    b"Typed in!",
+    b"",
+];
+
+/// The rest of a case of `find_city`: the menu's handle, the selected unit, the view mode
+/// before, the half of the blink, the cursor, the squares of the first units, and which of
+/// [`FOUND_NAMES`] each colony has.
+#[derive(Clone, Copy)]
+struct CityFindingCase {
+    menu_handle: i16,
+    selected_unit: i16,
+    view_mode: i16,
+    is_second_blink_half: i16,
+    cursor: [i16; 2],
+    squares: [[u8; 2]; SET_VIEW_UNITS],
+    names: [u8; COLONY_SLOTS],
+}
+
+impl CityFindingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let [column, row] = self.cursor;
+        let mut bytes = numbers_bytes(&[
+            self.menu_handle,
+            self.selected_unit,
+            self.view_mode,
+            self.is_second_blink_half,
+            column,
+            row,
+        ]);
+        bytes.extend(self.squares.concat());
+        bytes.extend(self.names);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        use colonization_rules::colony::NAME_OFFSET;
+
+        game.header.set_selected_unit(self.selected_unit);
+        game.header.set_view_mode(self.view_mode);
+        game.is_second_blink_half = self.is_second_blink_half != 0;
+        let [column, row] = self.cursor;
+        game.cursor = MapCursor { column, row };
+        for (record, [column, row]) in game.units.records.iter_mut().zip(self.squares) {
+            record.set_position(column, row);
+        }
+        for (colony, name) in game.colonies.iter_mut().zip(self.names) {
+            let name = FOUND_NAMES[name as usize];
+            colony.0[NAME_OFFSET..][..name.len()].copy_from_slice(name);
+            colony.0[NAME_OFFSET + name.len()] = 0;
+        }
+        game.current.colony_record = 0;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[
+            game.header.view_mode(),
+            game.current.colony_record as i16,
+            game.view.center_column,
+            game.view.center_row,
+            game.cursor.column,
+            game.cursor.row,
+            i16::from(game.is_second_blink_half),
+        ])
+    }
+}
+
+fn random_city_finding_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    let mut region = region;
+    region.map.map.drawn.music_time = None;
+    AskCase {
+        drawn_map: Some(Rc::new(region)),
+        city_finding: Some(CityFindingCase {
+            menu_handle: dice.pick(&[0x31, 0x77]),
+            selected_unit: dice.pick(&[-1, 0, 2]),
+            view_mode: dice.pick(&[0, 1, 2]),
+            is_second_blink_half: dice.pick(&[0, 1]),
+            cursor: [dice.roll(7) as i16, dice.roll(7) as i16],
+            squares: [(); SET_VIEW_UNITS].map(|_| [dice.roll(7) as u8, dice.roll(7) as u8]),
+            names: [(); COLONY_SLOTS].map(|_| dice.roll(FOUND_NAMES.len() as u32) as u8),
+        }),
+        ..random_ask_case(dice, Asking::ForText)
+    }
+}
+
+/// Colonies named as the player types, ignoring case, and not, on `DrawMapRegion`'s maps,
+/// seen by the viewing player and not, the whole map shown and not, for each viewer; the
+/// popup answered and cancelled; the map in either half of the blink.
+///
+/// Left out: as for `DrawMapRegion`.
+#[test]
+fn find_city_matches_the_original() {
+    let mut dice = Dice(0x5f1d);
+    let cases: Vec<AskCase> = [0x5f1e, 0x5f1f]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_city_finding_case(&mut dice, region))
+        .collect();
+    eprintln!("find_city cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "find_city",
+        |game, system, controls, report, _, _, fonts| {
+            with_the_map_asked_over(|mini_map, menu| {
+                find_city(game, system, controls, report, mini_map, menu, fonts);
+            });
+            0
+        },
+        cases,
+    );
 }
 
 /// A case of `redraw_active_unit_tile`: as `DrawMapRegion`'s, whose region and first number

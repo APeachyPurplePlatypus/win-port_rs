@@ -45,6 +45,7 @@ pub mod colony_connections;
 pub mod colony_docks;
 pub mod colony_facts;
 pub mod colony_fields;
+pub mod colony_finding;
 pub mod colony_founding;
 pub mod colony_ground;
 pub mod colony_icon;
