@@ -25,6 +25,8 @@ const LOST_A_UNIT_FLAG: u8 = 0x01;
 const TAUGHT_FLAG: u8 = 0x02;
 /// The flag of the settlement a tribe's chief lives in.
 pub const CAPITAL_FLAG: u8 = 0x04;
+/// The flag of a settlement whose chief has spoken with a scout.
+const CHIEF_SPOKE_FLAG: u8 = 0x08;
 const PAID_TRIBUTE_FLAG: u8 = 0x10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +75,14 @@ impl Settlement {
 
     pub fn note_taught(&mut self) {
         self.0[FLAGS_OFFSET] |= TAUGHT_FLAG;
+    }
+
+    pub fn has_chief_spoken(&self) -> bool {
+        self.0[FLAGS_OFFSET] & CHIEF_SPOKE_FLAG != 0
+    }
+
+    pub fn note_chief_spoke(&mut self) {
+        self.0[FLAGS_OFFSET] |= CHIEF_SPOKE_FLAG;
     }
 
     pub fn has_paid_tribute(&self) -> bool {

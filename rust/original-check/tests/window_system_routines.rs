@@ -463,6 +463,7 @@ use colonization_rules::unit_table::UNIT_TABLE_CAPACITY;
 use colonization_rules::unit_type::{
     self, ATTACK_OFFSET, HOLDS_OFFSET, SIZE_OFFSET, UNIT_TYPE_COUNT,
 };
+use colonization_rules::village_chief::tribe_camp;
 use colonization_rules::village_extortion::tribe_extortion;
 use colonization_rules::village_icon::teepee_draw;
 use colonization_rules::village_incitement::tribe_incite;
@@ -1068,7 +1069,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 251] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 258] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1438,6 +1439,25 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 251] = [
     (b"CSHIP", b"Which ship?\nCaravel\nGalleon\n\0"),
     (b"FOREIGN", b"For whom?\nFirst\nSecond\n\0"),
     (b"FOREIGN2", b"For which side?\nRebels\nCrown\n\0"),
+    (
+        b"CHIEFHOWDY",
+        b"%STRING0 are taught here; %STRING1, %STRING2 and %STRING3 are wanted\n\0",
+    ),
+    (
+        b"CHIEFGUIDES",
+        b"The %STRING0 guide you through the %STRING1\n\0",
+    ),
+    (b"WELLSEASONED", b"Seasoned now\n\0"),
+    (b"CHIEFAREA", b"The %STRING0 tell of the lands\n\0"),
+    (
+        b"CHIEFGIFT",
+        b"The %STRING0 give the %STRING1 %NUMBER0 gold\n\0",
+    ),
+    (b"CHIEFKILL", b"The %STRING0 kill the scout\n\0"),
+    (
+        b"CHIEFBORED",
+        b"The %STRING0 are bored with the %STRING1\n\0",
+    ),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -33268,6 +33288,7 @@ struct AskCase {
     heresy: Option<HeresyCase>,
     extortion: Option<ExtortionCase>,
     incitement: Option<IncitementCase>,
+    camp: Option<CampCase>,
     meeting: Option<WagonMeeting>,
     threat: Option<MenaceCase>,
     village_turn: Option<VillageTurnCase>,
@@ -42392,6 +42413,154 @@ fn random_learning_case(dice: &mut Dice) -> LearningCase {
     }
 }
 
+/// A scout's visit to a chief, laid over the trade's, the learning's and the founding's
+/// cases: the scout's speciality, whether the chief has spoken already, the tribe's level
+/// and its anger at each power, the map's continents, each with whose units it shows, and
+/// sites; the other units' squares, on or near the map; and each unit's units above and
+/// below it, higher and lower in the table so that no stack runs in a circle, which the
+/// original would follow for ever; and the building each is built up into, higher in the
+/// table, for the same reason.
+#[derive(Clone)]
+struct CampCase {
+    specialty: i8,
+    has_chief_spoken: bool,
+    level: u8,
+    angers: [i16; EUROPEAN_NATION_COUNT as usize],
+    continents: [u8; TRADE_MAP_BYTES],
+    sites: [u8; TRADE_MAP_BYTES],
+    unit_places: [[u8; 2]; MISSION_UNITS],
+    unit_links: [[i16; 2]; MISSION_UNITS],
+    greater_buildings: [i8; EXPLORE_BUILDINGS],
+}
+
+/// Specialities: a seasoned scout, given more often, a farmer, a missionary and none.
+const CAMP_SPECIALTIES: [i8; 5] = [22, 22, 0, 24, -1];
+/// Angers: calm, and each side of the two the tribe weighs a scout's death by.
+const CAMP_ANGERS: [i16; 8] = [0, 10, 0x18, 0x19, 40, 0x4a, 0x4b, 100];
+/// Levels: the four a tribe has. Left out: levels past the table of their words, which the
+/// original reads from beside it.
+const CAMP_LEVELS: u32 = 4;
+/// Matches `oracle/groups/window_system.c`: the specialities whose expert is named.
+const CAMP_EXPERTS: usize = 28;
+/// Whose units each square shows: each power, a tribe, the last tribe, or nobody's. Left
+/// out: holders past the twelve nations, whose names the original reads from beside the
+/// table of them.
+const CAMP_HOLDERS: [u8; 7] = [0, 1, 2, 3, 4, 11, HOLDER_OF_NOBODY];
+const CAMP_OWNER_MASK: u8 = 0x0f;
+const CAMP_CHIEF_SPOKE: u8 = 0x08;
+
+fn random_camp_case(dice: &mut Dice) -> CampCase {
+    CampCase {
+        specialty: dice.pick(&CAMP_SPECIALTIES),
+        has_chief_spoken: dice.roll(3) == 0,
+        level: dice.roll(CAMP_LEVELS) as u8,
+        angers: std::array::from_fn(|_| dice.pick(&CAMP_ANGERS)),
+        continents: std::array::from_fn(|_| {
+            dice.pick(&CAMP_HOLDERS) << HOLDER_SHIFT | dice.roll(0x10) as u8
+        }),
+        sites: random_record_bytes(dice),
+        unit_places: std::array::from_fn(|_| {
+            [
+                dice.roll(TRADE_MAP_SIZE.width as u32 + 2) as u8,
+                dice.roll(TRADE_MAP_SIZE.height as u32 + 2) as u8,
+            ]
+        }),
+        unit_links: std::array::from_fn(|index| {
+            [
+                match dice.roll(2) {
+                    0 if index + 1 < MISSION_UNITS => {
+                        (index + 1 + dice.roll((MISSION_UNITS - index - 1) as u32) as usize) as i16
+                    }
+                    _ => -1,
+                },
+                match dice.roll(2) {
+                    0 if index > 0 => dice.roll(index as u32) as i16,
+                    _ => -1,
+                },
+            ]
+        }),
+        greater_buildings: std::array::from_fn(|building| {
+            let greater = building + 1 + dice.roll(EXPLORE_GREATER_BUILDING_STEPS) as usize;
+            if greater < EXPLORE_BUILDINGS && dice.roll(2) == 0 {
+                greater as i8
+            } else {
+                -1
+            }
+        }),
+    }
+}
+
+impl CampCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![
+            self.specialty as u8,
+            u8::from(self.has_chief_spoken),
+            self.level,
+        ];
+        bytes.extend(numbers_bytes(&self.angers));
+        bytes.extend(self.continents);
+        bytes.extend(self.sites);
+        bytes.extend(self.unit_places.concat());
+        for links in &self.unit_links {
+            bytes.extend(numbers_bytes(links));
+        }
+        bytes.extend(self.greater_buildings.map(|building| building as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, unit_index: i16, nation: i16) {
+        let units = game.units.records.iter_mut().zip(&self.unit_places);
+        for (index, ((unit, place), links)) in units.zip(&self.unit_links).enumerate() {
+            if index != unit_index as usize {
+                unit.0[..2].copy_from_slice(place);
+            }
+            put_i16(&mut unit.0, MISSION_UNIT_LINKS, links[0]);
+            put_i16(&mut unit.0, MISSION_UNIT_LINKS + 2, links[1]);
+        }
+        for (record, greater) in game.buildings.iter_mut().zip(self.greater_buildings) {
+            record.0[GREATER_BUILDING_OFFSET] = greater as u8;
+        }
+        let scout = &mut game.units.records[unit_index as usize];
+        scout.set_specialty(Specialty(self.specialty));
+        let owner = &mut scout.0[MISSION_UNIT_OWNER];
+        *owner = (*owner & !CAMP_OWNER_MASK) | (nation as u8 & CAMP_OWNER_MASK);
+        let flags = &mut game.settlements[TRADE_VILLAGE].0[settlement::FLAGS_OFFSET];
+        *flags &= !CAMP_CHIEF_SPOKE;
+        if self.has_chief_spoken {
+            *flags |= CAMP_CHIEF_SPOKE;
+        }
+        let tribe = game.current.tribe_requested;
+        game.tribes[game.current.tribe_record].0[tribe::LEVEL_OFFSET] = self.level;
+        for (power, anger) in (0..).zip(self.angers) {
+            tribe::set_anger(&mut game.tribes, tribe, power, anger, "the camp's case");
+        }
+        game.map.continents.copy_from_slice(&self.continents);
+        game.map.sites.copy_from_slice(&self.sites);
+        for (number, record) in game.specialties.iter_mut().take(CAMP_EXPERTS).enumerate() {
+            let expert = (number as i16 + 1) % 2;
+            put_i16(&mut record.0, SPECIALTY_EXPERT_NAME_OFFSET, expert);
+        }
+        for (level, record) in game.data_tables.settlement_levels.iter_mut().enumerate() {
+            for (word, offset) in [0, 2, 4].into_iter().enumerate() {
+                put_i16(&mut record.0, offset, (level * 3 + word) as i16);
+            }
+        }
+        game.is_pacific_woodcut_called = true;
+        game.view.center_column = TRADE_UNSET;
+        game.view.center_row = TRADE_UNSET;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.map.continents.clone();
+        bytes.extend(&game.map.sites);
+        bytes.extend(numbers_bytes(&[
+            game.view.center_column,
+            game.view.center_row,
+        ]));
+        bytes
+    }
+}
+
 /// Whether the village of a visit weighs its skills with weights that stay within 16 bits,
 /// leave none below nought and give the farmers at least one after the tribe's level has
 /// cut them, so that the draw ends inside the sixteen skills weighed, as `tribe_live` does
@@ -42987,6 +43156,9 @@ impl AskCase {
         if let Some(incitement) = &self.incitement {
             bytes.extend(incitement.oracle_input());
         }
+        if let Some(camp) = &self.camp {
+            bytes.extend(camp.oracle_input());
+        }
         if let Some(meeting) = &self.meeting {
             bytes.extend(meeting.oracle_input());
         }
@@ -43273,6 +43445,9 @@ impl AskCase {
         }
         if let Some(incitement) = &self.incitement {
             incitement.set_up(&mut game, self.letter_limit);
+        }
+        if let Some(camp) = &self.camp {
+            camp.set_up(&mut game, self.letter_limit, self.kind);
         }
         if let Some(meeting) = &self.meeting {
             meeting.set_up(&mut game, self.letter_limit);
@@ -43565,6 +43740,9 @@ impl AskCase {
         if let (Some(_), Some(trade)) = (&self.incitement, &self.trade) {
             bytes.extend(IncitementCase::written(&game, trade.tribe));
         }
+        if self.camp.is_some() {
+            bytes.extend(CampCase::written(&game));
+        }
         if self.meeting.is_some() {
             bytes.extend(WagonMeeting::written(&game));
         }
@@ -43752,6 +43930,9 @@ enum Asking {
     Denouncing,
     Extorting,
     Inciting,
+    /// The unit given as the letters a box takes, a scout of the power given as the flags,
+    /// speaks with the chief of the trade's village, which may run a popup and two more.
+    Camping,
     /// The current colony's strength against an attack is counted over the stack's case and
     /// the strength's, which may run a popup for the colony's square.
     CountingStrength,
@@ -44114,7 +44295,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Missioning
         | Asking::Denouncing
         | Asking::Extorting
-        | Asking::Inciting => dice.pick(&TRADE_UNITS),
+        | Asking::Inciting
+        | Asking::Camping => dice.pick(&TRADE_UNITS),
         Asking::PickingStop => dice.pick(&STOPS_CHOSEN),
         Asking::SettingColonyOptions => dice.pick(&COLONY_OPTIONS_GIVEN),
         Asking::SettingGameOptions => dice.pick(&GAME_FLAGS_SHOWN),
@@ -44143,7 +44325,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             | Asking::Missioning
             | Asking::Denouncing
             | Asking::Extorting
-            | Asking::Inciting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
+            | Asking::Inciting
+            | Asking::Camping => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::Menacing => random_menaced_flags(dice),
             Asking::Sighting => dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as i16,
             Asking::PuttingDown
@@ -44173,6 +44356,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Denouncing
                 | Asking::Extorting
                 | Asking::Inciting
+                | Asking::Camping
                 | Asking::MeetingWagons
                 | Asking::PickingStop
                 | Asking::ShowingOwnText
@@ -44325,16 +44509,21 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Missioning
         | Asking::Denouncing
         | Asking::Extorting
-        | Asking::Inciting => Some(random_trade_case(dice)),
+        | Asking::Inciting
+        | Asking::Camping => Some(random_trade_case(dice)),
         _ => None,
     };
     let learning = match asking {
-        Asking::Learning => Some(random_learning_case(dice)),
+        Asking::Learning | Asking::Camping => Some(random_learning_case(dice)),
         _ => None,
     };
     let founding = match (asking, &trade) {
         (
-            Asking::Missioning | Asking::Denouncing | Asking::Extorting | Asking::Inciting,
+            Asking::Missioning
+            | Asking::Denouncing
+            | Asking::Extorting
+            | Asking::Inciting
+            | Asking::Camping,
             Some(trade),
         ) => Some(random_founding_case(dice, trade.tribe, letter_limit)),
         _ => None,
@@ -44345,6 +44534,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     };
     let incitement = match asking {
         Asking::Inciting => Some(random_incitement_case(dice)),
+        _ => None,
+    };
+    let camp = match asking {
+        Asking::Camping => Some(random_camp_case(dice)),
         _ => None,
     };
     let extortion = match (asking, &founding) {
@@ -44367,7 +44560,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Missioning
         | Asking::Denouncing
         | Asking::Extorting
-        | Asking::Inciting => trade
+        | Asking::Inciting
+        | Asking::Camping => trade
             .as_ref()
             .map(|trade| random_burn_case(dice, trade.tribe, kind)),
         _ => None,
@@ -44945,6 +45139,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         heresy,
         extortion,
         incitement,
+        camp,
         meeting,
         threat,
         village_turn,
@@ -44960,7 +45155,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
     }
-    if asking == Asking::Learning && !are_skill_weights_drawn_within_the_table(&case) {
+    let is_skill_drawn = matches!(asking, Asking::Learning | Asking::Camping);
+    if is_skill_drawn && !are_skill_weights_drawn_within_the_table(&case) {
         return random_ask_case(dice, asking);
     }
     case
@@ -45923,6 +46119,34 @@ fn tribe_extortion_matches_the_original() {
         Asking::Extorting,
         3000,
         0x0e70,
+    );
+}
+
+/// A scout at the village of the trade's case, of each power, seasoned or not, met with
+/// every anger the tribe weighs, before and after the chief has spoken.
+#[test]
+fn tribe_camp_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "tribe_camp",
+        |game, system, controls, report, text, nation, fonts| {
+            let tribe_nation = game.current.tribe_requested + i16::from(EUROPEAN_NATION_COUNT);
+            let mut clock = ClockReporting { ticks: 0 };
+            let is_killed = tribe_camp(
+                game,
+                system,
+                &mut clock,
+                controls,
+                report,
+                text.chosen,
+                nation,
+                tribe_nation,
+                fonts,
+            );
+            i16::from(is_killed)
+        },
+        Asking::Camping,
+        3000,
+        0x2c4a,
     );
 }
 
