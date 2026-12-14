@@ -67,11 +67,7 @@ pub fn mini_win_highlight_active_unit(
 ) {
     *map_area = get_window_rect_1060_61dd(window);
     host.set_clip(port, map_area);
-    let viewer = if game.header.is_whole_map_shown() {
-        EVERY_SQUARE_SEEN
-    } else {
-        game.header.view_nation()
-    };
+    let viewer = mini_map_viewer(game);
     let map_size = game.map_size;
     let picture = MiniMapPicture {
         port,
@@ -95,6 +91,16 @@ pub fn mini_win_highlight_active_unit(
         fonts,
     );
     host.reset_clip(port);
+}
+
+/// The nation the small map is drawn as seen by, or -1 for every square seen while the
+/// whole map is shown.
+pub(crate) fn mini_map_viewer(game: &Game) -> i16 {
+    if game.header.is_whole_map_shown() {
+        EVERY_SQUARE_SEEN
+    } else {
+        game.header.view_nation()
+    }
 }
 
 /// The original's `MiniWin_HighlightActiveUnit_cell`: sweeps a part of the small map, from

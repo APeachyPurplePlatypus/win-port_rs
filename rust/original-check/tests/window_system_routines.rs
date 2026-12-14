@@ -262,7 +262,9 @@ use colonization_rules::mine_depletion::colony_depletion;
 use colonization_rules::mini_map_highlight::{
     mini_win_highlight_active_unit, mini_win_highlight_active_unit_cell, MiniMapPicture,
 };
-use colonization_rules::mini_map_picture::mini_win_blast_mini_region;
+use colonization_rules::mini_map_picture::{
+    mini_win_blast_mini_region, mini_win_draw, mini_win_update_terrain,
+};
 use colonization_rules::mini_window::{
     mini_win_left_mouse_click, mini_win_right_mouse_click, MiniMapLayout, MiniWindowParts,
 };
@@ -47827,7 +47829,7 @@ fn draw_whole_mini_map_case(
     system: &mut NotingSystem,
 ) -> ([i16; 2], Vec<u8>) {
     let mut map_area = set_up_mini_cell(case, game);
-    game.header.0[HEADER_VIEW_NATION_OFFSET..][..2].copy_from_slice(&case.viewer.to_le_bytes());
+    set_view_nation(game, case.viewer);
     let drawn = &case.drawn;
     mini_win_highlight_active_unit(
         game,
@@ -47970,13 +47972,10 @@ fn mini_blast_cases(seed: u32) -> Vec<MiniBlastCase> {
         .collect()
 }
 
-fn draw_mini_blast_case(
-    case: &MiniBlastCase,
-    game: &mut Game,
-    system: &mut NotingSystem,
-) -> ([i16; 2], Vec<u8>) {
-    let cell = &case.cell;
-    let map_area = set_up_mini_cell(cell, game);
+/// Sets the game up as the oracle's runner sets it up for the case, and gives the area the
+/// small map is drawn in.
+fn set_up_mini_blast(case: &MiniBlastCase, game: &mut Game) -> Rect {
+    let map_area = set_up_mini_cell(&case.cell, game);
     for ((record, kind), below) in game
         .units
         .records
@@ -47994,6 +47993,16 @@ fn draw_mini_blast_case(
     game.view.first_row = first_row;
     game.view.columns = columns;
     game.view.rows = rows;
+    map_area
+}
+
+fn draw_mini_blast_case(
+    case: &MiniBlastCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let cell = &case.cell;
+    let map_area = set_up_mini_blast(case, game);
     let drawn = &cell.drawn;
     let picture = MiniMapPicture {
         port: &drawn.port(),
@@ -48031,6 +48040,118 @@ fn mini_win_blast_mini_region_matches_the_original() {
         "MiniWin_BlastMiniRegion",
         &mini_blast_cases(0x3143),
         draw_mini_blast_case,
+    );
+}
+
+/// As for `MiniWin_BlastMiniRegion`, the whole map drawn as the viewing nation sees it.
+#[test]
+fn mini_win_draw_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "MiniWin_Draw",
+        &mini_blast_cases(0x3144),
+        |case, game, system| {
+            let mut map_area = set_up_mini_blast(case, game);
+            set_view_nation(game, case.cell.viewer);
+            let drawn = &case.cell.drawn;
+            mini_win_draw(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                &drawn.port(),
+                &drawn.screen(),
+                &drawn.frame(),
+                &mut map_area,
+                START_FONTS[0],
+            );
+            let mut answer = small_map_layout_bytes(game);
+            answer.extend(numbers_bytes(&[
+                map_area.left,
+                map_area.top,
+                map_area.right,
+                map_area.bottom,
+            ]));
+            (NO_NUMBERS, answer)
+        },
+    );
+}
+
+fn set_view_nation(game: &mut Game, nation: i16) {
+    game.header.0[HEADER_VIEW_NATION_OFFSET..][..2].copy_from_slice(&nation.to_le_bytes());
+}
+
+/// A case of `MiniWin_UpdateTerrain`: as `MiniWin_BlastMiniRegion`'s, and how the small map
+/// was laid out before.
+struct MiniUpdateCase {
+    blast: MiniBlastCase,
+    layout_before: [i16; 4],
+}
+
+impl DrawnCaseWithMore for MiniUpdateCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.blast.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.blast.more_input();
+        bytes.extend(numbers_bytes(&self.layout_before));
+        bytes
+    }
+}
+
+/// As for `MiniWin_BlastMiniRegion`, the sweep being the squares copied to the screen; the
+/// small map laid out before with its corner on both sides of the window's and squares of no
+/// size and of several.
+#[test]
+fn mini_win_update_terrain_matches_the_original() {
+    let mut dice = Dice(0x3145);
+    let cases: Vec<MiniUpdateCase> = mini_blast_cases(0x3146)
+        .into_iter()
+        .map(|blast| MiniUpdateCase {
+            blast,
+            layout_before: [
+                dice.roll(21) as i16 - 10,
+                dice.roll(21) as i16 - 10,
+                dice.roll(7) as i16,
+                dice.roll(7) as i16,
+            ],
+        })
+        .collect();
+    assert_drawn_with_more_as_the_original(
+        "MiniWin_UpdateTerrain",
+        &cases,
+        |case, game, system| {
+            let map_area = set_up_mini_blast(&case.blast, game);
+            set_view_nation(game, case.blast.cell.viewer);
+            let [origin_x, origin_y, square_width, square_height] = case.layout_before;
+            game.mini_map = MiniMapLayout {
+                origin_x,
+                origin_y,
+                square_width,
+                square_height,
+            };
+            let drawn = &case.blast.cell.drawn;
+            let picture = MiniMapPicture {
+                port: &drawn.port(),
+                screen: &drawn.screen(),
+                frame: &drawn.frame().rect,
+                map_area: &map_area,
+            };
+            let [first_column, first_row, columns, rows] = case.blast.cell.sweep;
+            mini_win_update_terrain(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                &picture,
+                first_column,
+                first_row,
+                columns,
+                rows,
+                START_FONTS[0],
+            );
+            (NO_NUMBERS, small_map_layout_bytes(game))
+        },
     );
 }
 

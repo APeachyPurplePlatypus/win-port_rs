@@ -3,19 +3,23 @@
 
 use crate::arithmetic::shift_left_in_sixteen_bits;
 use crate::control_chain::Controls;
+use crate::drawing::Port;
 use crate::game::{Game, TERRAIN_COLOUR_COUNT};
 use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::map_planes::position_of_square;
 use crate::map_searches::top_unit_in_square;
 use crate::mini_map_highlight::{
-    holder_colour, is_unit_seen, plane_byte, small_map_layout, MiniMapPicture, HOLDER_SHIFT,
-    SEEN_BY_FIRST_NATION, SETTLEMENT_FEATURE, UNIT_FEATURE,
+    holder_colour, is_unit_seen, mini_map_viewer, plane_byte, small_map_layout, MiniMapPicture,
+    HOLDER_SHIFT, SEEN_BY_FIRST_NATION, SETTLEMENT_FEATURE, UNIT_FEATURE,
 };
 use crate::popup_text::PopupFonts;
 use crate::screen_area::Rect;
 use crate::terrain::terrain_type;
 use crate::unit::UnitKind;
 use crate::window_classes::ReportWindowParts;
+use crate::window_object::{get_window_rect_1060_61dd, ChildWindow};
+use crate::window_ref::Screen;
+use crate::window_system::copy_rect_to_screen_1060_631c;
 
 const ROUTINE: &str = "MiniWin_BlastMiniRegion";
 
@@ -190,4 +194,91 @@ fn outline_the_main_view(game: &Game, host: &mut impl Drawing, picture: &MiniMap
         };
         host.draw_line(picture.port, &ends);
     }
+}
+
+/// The original's `MiniWin_Draw`: makes the small map's area the whole mini window and draws
+/// the whole map in it, kept inside that area.
+#[allow(clippy::too_many_arguments)]
+pub fn mini_win_draw(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    port: &Port,
+    screen: &Screen,
+    window: &ChildWindow,
+    map_area: &mut Rect,
+    fonts: PopupFonts,
+) {
+    *map_area = get_window_rect_1060_61dd(window);
+    host.set_clip(port, map_area);
+    let picture = MiniMapPicture {
+        port,
+        screen,
+        frame: &window.rect,
+        map_area,
+    };
+    blast_the_whole_map(game, host, controls, report, &picture, fonts);
+    host.reset_clip(port);
+}
+
+/// The original's `MiniWin_UpdateTerrain`: draws the whole small map again, then copies to
+/// the screen the part of the window that `columns` by `rows` squares from `x` and `y` took
+/// up in the small map as it was laid out before.
+#[allow(clippy::too_many_arguments)]
+pub fn mini_win_update_terrain(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    picture: &MiniMapPicture,
+    x: i16,
+    y: i16,
+    columns: i16,
+    rows: i16,
+    fonts: PopupFonts,
+) {
+    let layout = game.mini_map;
+    let left = x
+        .wrapping_mul(layout.square_width)
+        .wrapping_add(layout.origin_x)
+        .wrapping_add(picture.frame.left);
+    let top = y
+        .wrapping_mul(layout.square_height)
+        .wrapping_add(layout.origin_y)
+        .wrapping_add(picture.frame.top);
+    let area = Rect {
+        left,
+        top,
+        right: left.wrapping_add(columns.wrapping_mul(layout.square_width)),
+        bottom: top.wrapping_add(rows.wrapping_mul(layout.square_height)),
+    };
+    blast_the_whole_map(game, host, controls, report, picture, fonts);
+    copy_rect_to_screen_1060_631c(host, picture.port, picture.screen, Some(&area));
+}
+
+fn blast_the_whole_map(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    picture: &MiniMapPicture,
+    fonts: PopupFonts,
+) {
+    let map_size = game.map_size;
+    let viewer = mini_map_viewer(game);
+    mini_win_blast_mini_region(
+        game,
+        host,
+        controls,
+        report,
+        picture,
+        0,
+        0,
+        map_size.width,
+        map_size.height,
+        viewer,
+        false,
+        fonts,
+    );
 }
