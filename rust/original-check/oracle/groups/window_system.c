@@ -10022,6 +10022,37 @@ static void draw_move_dist(void)
 }
 static void run_move_dist_cases(void) { run_drawn_cases(draw_move_dist); }
 
+/* find_4
+ * case: the case of close_move, its start the unit's square; then whether sea blocks are
+ *       wanted (16-bit), and the coarse grids of land and of sea (COARSE_COLUMNS by
+ *       COARSE_ROWS bytes each, column by column)
+ * answer: whether a block was found, as the drawn result; then the moving nation and the
+ *         state close_move answers */
+#define COARSE_COLUMNS 15
+#define COARSE_ROWS 18
+
+extern int find_4(int x, int y, int want);
+
+static void draw_find_4(void)
+{
+    struct {
+        struct path_case route;
+        i16 wants_sea;
+        unsigned char land[COARSE_COLUMNS][COARSE_ROWS];
+        unsigned char sea[COARSE_COLUMNS][COARSE_ROWS];
+    } __attribute__((packed)) heading;
+
+    if (!read_exactly(&heading, sizeof heading))
+        exit(1);
+    set_up_path_case(&heading.route);
+    __builtin_memcpy(g_coarse_grid_land, heading.land, sizeof heading.land);
+    __builtin_memcpy(g_coarse_grid_sea, heading.sea, sizeof heading.sea);
+    drawn_result = find_4(heading.route.start[0], heading.route.start[1], heading.wants_sea);
+    write_i16(g_moving_nation);
+    write_path_state();
+}
+static void run_find_4_cases(void) { run_drawn_cases(draw_find_4); }
+
 /* collect_stats
  * case: the case of close_move; then the nation counted, the current colony, and the counts
  *       of units, colonies and settlements (16-bit each); STATS_UNITS unit records,
@@ -25625,6 +25656,7 @@ const struct oracle_runner window_system_runners[] = {
     { "close_move", run_close_move_cases },
     { "move_dist", run_move_dist_cases },
     { "collect_stats", run_collect_stats_cases },
+    { "find_4", run_find_4_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },

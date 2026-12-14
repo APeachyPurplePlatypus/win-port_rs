@@ -36,6 +36,7 @@ use colonization_rules::child_window_making::{
 };
 use colonization_rules::choice_presses::*;
 use colonization_rules::close_route::{close_move, move_dist};
+use colonization_rules::coarse_blocks::find_4;
 use colonization_rules::colonist::NAME_OFFSET as SPECIALTY_NAME_OFFSET;
 use colonization_rules::colonist::SCHOOL_OFFSET as SPECIALTY_SCHOOL_OFFSET;
 use colonization_rules::colonists_panel::colony_win_draw_colonists;
@@ -202,7 +203,7 @@ use colonization_rules::main_screen_layout::{
     WindowsDrawnAfresh,
 };
 use colonization_rules::make_list::colony_win_draw_make_list;
-use colonization_rules::map::{on_map, MapSize};
+use colonization_rules::map::{on_map, CoarseGrid, MapSize};
 use colonization_rules::map_building::build_map;
 use colonization_rules::map_clicks::{
     map_win_left_mouse_down, map_win_right_mouse_click, map_win_track_mouse, MapClickParts,
@@ -17892,6 +17893,98 @@ fn move_dist_case(
     let mut answer = game.path_search.moving_nation.to_le_bytes().to_vec();
     answer.extend(path_state(game));
     ([cost, 0], answer)
+}
+
+/// A unit looking for the coarse grid's block to head for, as in `find_4`'s runner: the map
+/// and route state of [`CloseMoveCase`], its start the unit's square, whether sea blocks are
+/// wanted, and the grids of land and sea blocks.
+struct HeadingCase {
+    route: CloseMoveCase,
+    wants_sea: i16,
+    land: CoarseGrid,
+    sea: CoarseGrid,
+}
+
+impl DrawnCaseWithMore for HeadingCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.route.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.more_input();
+        bytes.extend(self.wants_sea.to_le_bytes());
+        bytes.extend(self.land.as_flattened());
+        bytes.extend(self.sea.as_flattened());
+        bytes
+    }
+}
+
+fn find_4_case(
+    case: &HeadingCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let route = &case.route;
+    set_up_path_case(route, game);
+    game.coarse_land = case.land;
+    game.coarse_sea = case.sea;
+    let is_found = find_4(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        route.start[0],
+        route.start[1],
+        case.wants_sea,
+        START_FONTS[0],
+    );
+    let mut answer = game.path_search.moving_nation.to_le_bytes().to_vec();
+    answer.extend(path_state(game));
+    ([i16::from(is_found), 0], answer)
+}
+
+/// The highest column and row a unit may stand on: every block it looks into then has its
+/// squares on the map, where the original reads the planes past their end for a route from
+/// a square off the map.
+const HEADING_LAST_PLACE: u32 = 15;
+
+/// Units by land and by sea, and with a wish that is neither, on every square whose blocks
+/// lie on the map, with grids marking blocks now and then. Left out: the checks against the
+/// grid's last column and row, which a map of twenty squares by twenty cannot reach, and
+/// units whose own block is outside the grid.
+#[test]
+fn find_4_matches_the_original() {
+    let mut dice = Dice(0xf104);
+    let cases: Vec<HeadingCase> = (0..1500)
+        .map(|_| {
+            let mut route = random_close_move_case(&mut dice);
+            route.start = [
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+            ];
+            let marked = dice.pick(&[1, 2, 4]);
+            let grid = |dice: &mut Dice| -> CoarseGrid {
+                std::array::from_fn(|_| {
+                    std::array::from_fn(|_| {
+                        if dice.roll(marked) == 0 {
+                            dice.pick(&[1, 0x80, 0xff])
+                        } else {
+                            0
+                        }
+                    })
+                })
+            };
+            HeadingCase {
+                land: grid(&mut dice),
+                sea: grid(&mut dice),
+                route,
+                wants_sea: dice.pick(&[0, 0, 1, 1, 0x100]),
+            }
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, find_4_case))
+        .collect();
+    eprintln!("find_4 cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("find_4", &cases, find_4_case);
 }
 
 /// Whether the search starts on the map, or is not made: the original reads the planes past
