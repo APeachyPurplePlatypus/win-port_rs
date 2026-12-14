@@ -19958,6 +19958,35 @@ static int tribe_killed(void *name, int tribe, void *typed, int kind)
 
 static void run_kill_tribe_cases(void) { run_popup_ask_cases(tribe_killed); }
 
+/* CheatMenuBlow
+ * Run as kill_tribe's runner runs, the tribe picked from the popup, the map window empty, so
+ * that DrawMap draws no square. The tribes' names alternate between the second and the first
+ * of the pool's words, the powers' adjectives being the first.
+ * case:   delete_village's.
+ * answer: delete_village's. */
+extern void CheatMenuBlow(void);
+
+static int tribe_wiped_out(void *name, int chosen, void *typed, int kind)
+{
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_removal();
+    g_cur_settlement = 0;
+    g_cur_tribe = 0;
+    for (index = 0; index < TRIBE_RECORDS; index++)
+        g_tribe[index].name = (i16)((index + 1) % 2);
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    CheatMenuBlow();
+    write_the_removal();
+    return 0;
+}
+
+static void run_CheatMenuBlow_cases(void) { run_popup_ask_cases(tribe_wiped_out); }
+
 /* kill_offboard
  * Run as popup_ask's runner runs its routines, the nation given as the case's letters.
  * Each kind of ship is named by the search pool's text of its kind % OFFBOARD_SHIP_NAMES.
@@ -26060,6 +26089,7 @@ const struct oracle_runner window_system_runners[] = {
     { "test_routine", run_test_routine_cases },
     { "CheatMenuHuman", run_CheatMenuHuman_cases },
     { "CheatMenuColonist", run_CheatMenuColonist_cases },
+    { "CheatMenuBlow", run_CheatMenuBlow_cases },
     { "find_colony", run_find_colony_cases },
     { "top_unit_in_square", run_top_unit_in_square_cases },
     { "say_where", run_say_where_cases },
