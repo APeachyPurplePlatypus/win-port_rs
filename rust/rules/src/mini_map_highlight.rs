@@ -22,13 +22,13 @@ use crate::window_system::copy_rect_to_screen_1060_631c;
 const ROUTINE: &str = "MiniWin_HighlightActiveUnit_cell";
 
 /// A site byte's bit for the first nation that has seen the square; the next nations' follow.
-const SEEN_BY_FIRST_NATION: u16 = 0x10;
+pub(crate) const SEEN_BY_FIRST_NATION: u16 = 0x10;
 /// The same bits in a unit's owner byte, for the first nation that has seen the unit.
 const UNIT_SEEN_BY_FIRST_NATION: u16 = 0x10;
-const UNIT_FEATURE: u8 = 0x01;
-const SETTLEMENT_FEATURE: u8 = 0x02;
+pub(crate) const UNIT_FEATURE: u8 = 0x01;
+pub(crate) const SETTLEMENT_FEATURE: u8 = 0x02;
 /// The holder of a square is in the high four bits of its continent byte.
-const HOLDER_SHIFT: u8 = 4;
+pub(crate) const HOLDER_SHIFT: u8 = 4;
 const SPAIN: i16 = 2;
 /// The colours the active unit's square blinks in: Spain's, whose map colour is the usual
 /// one, and everyone else's.
@@ -123,7 +123,7 @@ pub fn mini_win_highlight_active_unit_cell(
     if game.header.is_end_of_turn_pending() {
         return;
     }
-    game.mini_map = small_map_layout(game, picture.frame);
+    game.mini_map = small_map_layout(game, picture.frame, ROUTINE);
     let layout = game.mini_map;
     let seen_by_viewer = if viewer >= 0 {
         shift_left_in_sixteen_bits(SEEN_BY_FIRST_NATION, viewer)
@@ -146,9 +146,9 @@ pub fn mini_win_highlight_active_unit_cell(
             let position = first_square
                 .wrapping_add(row.wrapping_mul(map_width) as u16)
                 .wrapping_add(column as u16);
-            let features = plane_byte(&game.map.features, position);
-            let square_holder = plane_byte(&game.map.continents, position) >> HOLDER_SHIFT;
-            let sites = plane_byte(&game.map.sites, position);
+            let features = plane_byte(&game.map.features, position, ROUTINE);
+            let square_holder = plane_byte(&game.map.continents, position, ROUTINE) >> HOLDER_SHIFT;
+            let sites = plane_byte(&game.map.sites, position, ROUTINE);
             let is_hidden = seen_by_viewer != 0 && seen_by_viewer & u16::from(sites) == 0;
             if !is_drawn_white && !is_hidden {
                 let is_holder_shown = features & SETTLEMENT_FEATURE != 0
@@ -169,7 +169,7 @@ pub fn mini_win_highlight_active_unit_cell(
             }
             if is_the_active_units_square(game, column, row) {
                 let colour = if !is_blink_on {
-                    holder_colour(game, holder)
+                    holder_colour(game, holder, ROUTINE)
                 } else if game.header.turn_nation() == SPAIN {
                     BLINK_COLOUR_FOR_SPAIN
                 } else {
@@ -194,12 +194,12 @@ pub fn mini_win_highlight_active_unit_cell(
 /// The size of the small map's squares, as many whole pixels as fit the window for each
 /// square of the map and at least one, and where the small map starts so that it is
 /// centred in the window.
-fn small_map_layout(game: &Game, frame: &Rect) -> MiniMapLayout {
+pub(crate) fn small_map_layout(game: &Game, frame: &Rect, routine: &str) -> MiniMapLayout {
     let width = rect_width_1060_63b5(frame);
     let height = rect_height_1060_63d4(frame);
     let map_size = game.map_size;
-    let square_width = max_int_1060_63f4(divided(width, map_size.width), 1);
-    let square_height = max_int_1060_63f4(divided(height, map_size.height), 1);
+    let square_width = max_int_1060_63f4(divided(width, map_size.width, routine), 1);
+    let square_height = max_int_1060_63f4(divided(height, map_size.height, routine), 1);
     let columns_shown = min_int_1060_641a(width.wrapping_div(square_width), map_size.width);
     let rows_shown = min_int_1060_641a(height.wrapping_div(square_height), map_size.height);
     let width_left = width.wrapping_sub(columns_shown.wrapping_mul(square_width));
@@ -213,16 +213,16 @@ fn small_map_layout(game: &Game, frame: &Rect) -> MiniMapLayout {
 }
 
 /// Panics for a map of no width or height, which the original divides by.
-fn divided(size: i16, squares: i16) -> i16 {
-    assert!(squares != 0, "{ROUTINE} divides by a map size of 0");
+fn divided(size: i16, squares: i16, routine: &str) -> i16 {
+    assert!(squares != 0, "{routine} divides by a map size of 0");
     size.wrapping_div(squares)
 }
 
-fn plane_byte(plane: &[u8], position: u16) -> u8 {
+pub(crate) fn plane_byte(plane: &[u8], position: u16, routine: &str) -> u8 {
     let position = usize::from(position);
     assert!(
         position < plane.len(),
-        "{ROUTINE} reads byte {position} of a map plane that holds {}",
+        "{routine} reads byte {position} of a map plane that holds {}",
         plane.len()
     );
     plane[position]
@@ -244,7 +244,12 @@ fn is_top_unit_seen(
     if top_unit < 0 {
         return false;
     }
-    let owner_and_flags = unit_byte(game, top_unit, OWNER_AND_FLAGS_OFFSET);
+    is_unit_seen(game, top_unit, viewer, ROUTINE)
+}
+
+/// Whether the viewer has seen the unit, or the whole map is shown.
+pub(crate) fn is_unit_seen(game: &Game, unit: i16, viewer: i16, routine: &str) -> bool {
+    let owner_and_flags = unit_byte(game, unit, OWNER_AND_FLAGS_OFFSET, routine);
     let seen_by_viewer = shift_left_in_sixteen_bits(UNIT_SEEN_BY_FIRST_NATION, viewer);
     seen_by_viewer & u16::from(owner_and_flags) != 0 || game.header.is_whole_map_shown()
 }
@@ -252,19 +257,19 @@ fn is_top_unit_seen(
 /// Whether the active unit's column and row are the sweep's own count of columns and rows.
 fn is_the_active_units_square(game: &Game, column: i16, row: i16) -> bool {
     let active_unit = game.header.selected_unit();
-    i16::from(unit_byte(game, active_unit, X_OFFSET)) == column
-        && i16::from(unit_byte(game, active_unit, Y_OFFSET)) == row
+    i16::from(unit_byte(game, active_unit, X_OFFSET, ROUTINE)) == column
+        && i16::from(unit_byte(game, active_unit, Y_OFFSET, ROUTINE)) == row
 }
 
-fn unit_byte(game: &Game, unit: i16, offset: usize) -> u8 {
+pub(crate) fn unit_byte(game: &Game, unit: i16, offset: usize, routine: &str) -> u8 {
     let position = field_position::<Unit>(unit, offset);
-    table_byte(&game.units.records, position, ROUTINE)
+    table_byte(&game.units.records, position, routine)
 }
 
 /// A power's map colour, or a tribe's.
 ///
 /// Panics for a holder past the tribes, whose colour the original reads past their table.
-fn holder_colour(game: &Game, holder: u8) -> i16 {
+pub(crate) fn holder_colour(game: &Game, holder: u8, routine: &str) -> i16 {
     let powers = usize::from(EUROPEAN_NATION_COUNT);
     let holder = usize::from(holder);
     if holder < powers {
@@ -273,7 +278,7 @@ fn holder_colour(game: &Game, holder: u8) -> i16 {
     let tribe = holder - powers;
     assert!(
         tribe < TRIBE_COUNT,
-        "{ROUTINE} reads the colour of holder {holder}, past the tribes' colours"
+        "{routine} reads the colour of holder {holder}, past the tribes' colours"
     );
     i16::from(game.data_tables.tribe_colours[tribe])
 }

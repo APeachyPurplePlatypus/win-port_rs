@@ -18278,6 +18278,50 @@ static void run_MiniWin_HighlightActiveUnit_cases(void)
     run_drawn_cases(draw_MiniWin_HighlightActiveUnit);
 }
 
+/* MiniWin_BlastMiniRegion
+ * As MiniWin_HighlightActiveUnit_cell's case, the blink not used; then each of the village's
+ * units' kind (one byte each) and the unit below it (16-bit each), the terrain colours (one
+ * byte each), the colour of the game's text, and the first column, the first row, the
+ * columns and the rows of the main window's view (16-bit each).
+ * answer: as MiniWin_HighlightActiveUnit_cell's */
+struct mini_blast_case {
+    unsigned char unit_kinds[VILLAGE_UNITS];
+    i16 units_below[VILLAGE_UNITS];
+    unsigned char terrain_colours[TERRAIN_COLOURS];
+    i16 text_colour;
+    i16 view[4];
+} __attribute__((packed));
+
+extern void MiniWin_BlastMiniRegion(MiniWin *w, int x, int y, int cols, int rows, int viewer,
+                                    int white);
+
+static void draw_MiniWin_BlastMiniRegion(void)
+{
+    MiniWin *mini = set_up_the_mini_cell();
+    struct mini_blast_case blast;
+    int index;
+
+    if (!read_exactly(&blast, sizeof blast))
+        exit(1);
+    for (index = 0; index < VILLAGE_UNITS; index++) {
+        g_units[index].type = blast.unit_kinds[index];
+        g_units[index].link2 = blast.units_below[index];
+    }
+    __builtin_memcpy(g_terrain_colour, blast.terrain_colours, TERRAIN_COLOURS);
+    g_text_colour = (unsigned char)blast.text_colour;
+    g_view_x0 = blast.view[0];
+    g_view_y0 = blast.view[1];
+    g_view_w = blast.view[2];
+    g_view_h = blast.view[3];
+    MiniWin_BlastMiniRegion(mini, mini_cell.sweep[0], mini_cell.sweep[1], mini_cell.sweep[2],
+                            mini_cell.sweep[3], mini_cell.viewer, mini_cell.white);
+    write_the_small_map_layout();
+}
+static void run_MiniWin_BlastMiniRegion_cases(void)
+{
+    run_drawn_cases(draw_MiniWin_BlastMiniRegion);
+}
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -26972,6 +27016,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },
     { "MiniWin_HighlightActiveUnit_cell", run_MiniWin_HighlightActiveUnit_cell_cases },
+    { "MiniWin_BlastMiniRegion", run_MiniWin_BlastMiniRegion_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
