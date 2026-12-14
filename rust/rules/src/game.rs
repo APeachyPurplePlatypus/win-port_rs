@@ -52,6 +52,7 @@ use crate::nation_words::{
 };
 use crate::native_trade::VillagePrices;
 use crate::orders_menu::ORDER_COUNT;
+use crate::path_search::PathSearch;
 use crate::pedia_entries::PEDIA_WORD_COUNT;
 use crate::pickup::{Pickup, PickupTable, PICKUP_COUNT};
 use crate::popup_labels::{DEFAULT_POPUP_LABELS, POPUP_LABEL_COUNT};
@@ -849,6 +850,8 @@ pub struct Game {
     pub europe_ship_highlight: i16,
     /// The debugging displays turned on from the cheat menu, one bit each.
     pub debug_flags: i16,
+    /// What the route searches are given and keep between calls.
+    pub path_search: PathSearch,
     /// The space after each portrait in the colony screen's row of people; it can be below
     /// nought.
     pub portrait_gap: i8,
@@ -1141,6 +1144,7 @@ impl Game {
             europe_selected_ship: 0,
             europe_ship_highlight: 0,
             debug_flags: 0,
+            path_search: PathSearch::BLANK,
             portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
             mood: 0,

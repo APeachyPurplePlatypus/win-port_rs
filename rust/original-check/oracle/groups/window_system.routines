@@ -727,3 +727,4 @@ DrawMap
 set_center
 possibly_center
 delete_colony
+close_move
