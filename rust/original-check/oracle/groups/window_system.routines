@@ -730,4 +730,5 @@ delete_colony
 close_move
 move_dist
 collect_stats
+find_4
 force_map

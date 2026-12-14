@@ -40,7 +40,7 @@ use crate::tribe_alarm::piss_off;
 use crate::unit::UnitKind;
 use crate::unit_chain::{any_ship_in_stack, next_unit};
 use crate::unit_facts::is_ship;
-use crate::unit_type::{unit_type_byte, NAME_OFFSET as KIND_NAME_OFFSET};
+use crate::unit_type::kind_name;
 use crate::window_classes::ReportWindowParts;
 use crate::window_system::mswait_ticks_1020_a9c5;
 
@@ -608,10 +608,7 @@ fn sink(
     fonts: PopupFonts,
 ) {
     let kind = unit_kind(game, unit);
-    let kind_name = i16::from_le_bytes([
-        unit_type_byte(&game.unit_types, kind, KIND_NAME_OFFSET, ROUTINE),
-        unit_type_byte(&game.unit_types, kind, KIND_NAME_OFFSET + 1, ROUTINE),
-    ]);
+    let kind_name = kind_name(&game.unit_types, kind, ROUTINE);
     popup_say(game, LOSS_SLOT, kind_name);
     if is_for_a_person {
         sound_play(game, host, SOUND_OF_AN_EXPLOSION);

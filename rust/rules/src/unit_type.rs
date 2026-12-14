@@ -63,6 +63,15 @@ pub fn unit_type_byte(
     table_byte(unit_types, position, reader)
 }
 
+/// The number of the stored text that names a unit kind. Panics, naming `reader`, for a
+/// kind past the table.
+pub fn kind_name(unit_types: &UnitTypeTable, kind: UnitKind, reader: &str) -> i16 {
+    i16::from_le_bytes([
+        unit_type_byte(unit_types, kind, NAME_OFFSET, reader),
+        unit_type_byte(unit_types, kind, NAME_OFFSET + 1, reader),
+    ])
+}
+
 pub const UNIT_TYPE_JOB_RECORD_BYTES: usize = 1;
 
 /// The job a unit kind's colonist does, as a signed byte; negative for a kind that is not a

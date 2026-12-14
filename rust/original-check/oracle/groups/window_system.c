@@ -10022,6 +10022,37 @@ static void draw_move_dist(void)
 }
 static void run_move_dist_cases(void) { run_drawn_cases(draw_move_dist); }
 
+/* find_4
+ * case: the case of close_move, its start the unit's square; then whether sea blocks are
+ *       wanted (16-bit), and the coarse grids of land and of sea (COARSE_COLUMNS by
+ *       COARSE_ROWS bytes each, column by column)
+ * answer: whether a block was found, as the drawn result; then the moving nation and the
+ *         state close_move answers */
+#define COARSE_COLUMNS 15
+#define COARSE_ROWS 18
+
+extern int find_4(int x, int y, int want);
+
+static void draw_find_4(void)
+{
+    struct {
+        struct path_case route;
+        i16 wants_sea;
+        unsigned char land[COARSE_COLUMNS][COARSE_ROWS];
+        unsigned char sea[COARSE_COLUMNS][COARSE_ROWS];
+    } __attribute__((packed)) heading;
+
+    if (!read_exactly(&heading, sizeof heading))
+        exit(1);
+    set_up_path_case(&heading.route);
+    __builtin_memcpy(g_coarse_grid_land, heading.land, sizeof heading.land);
+    __builtin_memcpy(g_coarse_grid_sea, heading.sea, sizeof heading.sea);
+    drawn_result = find_4(heading.route.start[0], heading.route.start[1], heading.wants_sea);
+    write_i16(g_moving_nation);
+    write_path_state();
+}
+static void run_find_4_cases(void) { run_drawn_cases(draw_find_4); }
+
 /* collect_stats
  * case: the case of close_move; then the nation counted, the current colony, and the counts
  *       of units, colonies and settlements (16-bit each); STATS_UNITS unit records,
@@ -16529,6 +16560,8 @@ extern Font *g_popup_font_small;
     "ALREADYSMITE\0Already at war with the %STRING0\n\0" \
     "INDIANWARFARE\0%STRING0 and %STRING1 against %STRING2 of %STRING3\n\0" \
     "SUCCESSION\0%STRING0, %STRING1: the %STRING3 yield to the %STRING2\n\0" \
+    "MOBILIZE\0%STRING1 of %STRING0 join the Continental Army\n\0" \
+    "MOBILIZE2\0%NUMBER0 %STRING1 of %STRING0 join the Continental Army\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18878,6 +18911,58 @@ static int conquest_made(void *name, int chosen, void *typed, int flags)
 }
 
 static void run_conquest_cases(void) { run_popup_ask_cases(conquest_made); }
+
+/* revolution_mobilize
+ * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
+ * The case goes on with raise_taxes's own case, then collect_stats's case with the tables and
+ * combat figures after it, and then the mobilization's:
+ * case:   the nation, passed as a character (16-bit), and the powers that have Simon
+ *         Bolivar (a byte, a bit each). The texts MOBILIZE and MOBILIZE2 are among
+ *         START_TEXTS; unit kind k is named by text k % 2. The map window is empty, so the
+ *         map drawn afresh shows no square.
+ * answer: before popup_ask's answer, what raise_taxes writes, then what collect_stats
+ *         writes, then STATS_UNITS unit records */
+extern void revolution_mobilize(char nation);
+
+#define FATHER_SIMON_BOLIVAR 18
+
+struct mobilization_case {
+    i16 nation;
+    unsigned char bolivar_powers;
+} __attribute__((packed));
+
+static int continentals_raised(void *name, int chosen, void *typed, int flags)
+{
+    struct tax_case tax;
+    struct stats_census census;
+    struct mobilization_case mobilization;
+    int nation;
+    int kind;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    if (!read_exactly(&tax, sizeof tax))
+        exit(1);
+    set_up_the_tax_case(&tax);
+    set_up_the_stats_census(&census);
+    if (!read_exactly(&mobilization, sizeof mobilization))
+        exit(1);
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++)
+        if (mobilization.bolivar_powers & (1 << nation))
+            g_nations[nation].father_bits[FATHER_SIMON_BOLIVAR >> 3] |= 1 << (FATHER_SIMON_BOLIVAR & 7);
+    for (kind = 0; kind < UNIT_KINDS; kind++)
+        g_unit_types[kind].name = kind % 2;
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    revolution_mobilize((char)mobilization.nation);
+    write_the_tax_case();
+    write_the_stats_census();
+    write_exactly(g_units, STATS_UNITS * sizeof g_units[0]);
+    return 0;
+}
+
+static void run_revolution_mobilize_cases(void) { run_popup_ask_cases(continentals_raised); }
 
 /* king_adjust_tax
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
@@ -25418,6 +25503,7 @@ const struct oracle_runner window_system_runners[] = {
     { "king_welcome", run_king_welcome_cases },
     { "intervention", run_intervention_cases },
     { "conquest", run_conquest_cases },
+    { "revolution_mobilize", run_revolution_mobilize_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
     { "route_delete", run_route_delete_cases },
@@ -25625,6 +25711,7 @@ const struct oracle_runner window_system_runners[] = {
     { "close_move", run_close_move_cases },
     { "move_dist", run_move_dist_cases },
     { "collect_stats", run_collect_stats_cases },
+    { "find_4", run_find_4_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },
