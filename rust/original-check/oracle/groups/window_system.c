@@ -17204,41 +17204,79 @@ _Static_assert(sizeof(MiniWin) <= sizeof drawn_window, "the mini window fits the
 extern void MiniWin_HighlightActiveUnit_cell(MiniWin *w, int x, int y, int cols, int rows,
                                              int viewer, int white, char blink);
 
-static void draw_MiniWin_HighlightActiveUnit_cell(void)
+static struct mini_cell_case mini_cell;
+
+static MiniWin *set_up_the_mini_cell(void)
 {
     MiniWin *mini = (MiniWin *)drawn_window;
-    struct mini_cell_case cell;
     int index;
 
     set_up_the_village();
-    if (!read_exactly(&cell, sizeof cell))
+    if (!read_exactly(&mini_cell, sizeof mini_cell))
         exit(1);
-    __builtin_memcpy(village_planes[3], cell.sites, VILLAGE_MAP_BYTES);
-    g_game.reveal_all = cell.reveal_all;
-    g_game.turn_nation = cell.turn_nation;
-    g_game.selected_unit = cell.active_unit;
-    g_game.end_of_turn_pending = cell.end_of_turn_pending;
+    __builtin_memcpy(village_planes[3], mini_cell.sites, VILLAGE_MAP_BYTES);
+    g_game.reveal_all = mini_cell.reveal_all;
+    g_game.turn_nation = mini_cell.turn_nation;
+    g_game.selected_unit = mini_cell.active_unit;
+    g_game.end_of_turn_pending = mini_cell.end_of_turn_pending;
     for (index = 0; index < VILLAGE_UNITS; index++)
-        g_units[index].flags = cell.unit_owners[index];
+        g_units[index].flags = mini_cell.unit_owners[index];
     for (index = 0; index < TRIBE_RECORDS; index++)
-        g_tribe_colour[index] = cell.tribe_colours[index];
+        g_tribe_colour[index] = mini_cell.tribe_colours[index];
     for (index = 0; index < 4; index++)
-        g_nation_colour[index] = cell.nation_colours[index];
-    mini->clip.left = cell.map_area[0];
-    mini->clip.top = cell.map_area[1];
-    mini->clip.right = cell.map_area[2];
-    mini->clip.bottom = cell.map_area[3];
+        g_nation_colour[index] = mini_cell.nation_colours[index];
+    mini->clip.left = mini_cell.map_area[0];
+    mini->clip.top = mini_cell.map_area[1];
+    mini->clip.right = mini_cell.map_area[2];
+    mini->clip.bottom = mini_cell.map_area[3];
     g_view_org_x = g_view_org_y = g_view_tile_w = g_view_tile_h = 0;
-    MiniWin_HighlightActiveUnit_cell(mini, cell.sweep[0], cell.sweep[1], cell.sweep[2],
-                                     cell.sweep[3], cell.viewer, cell.white, (char)cell.blink);
+    return mini;
+}
+
+static void write_the_small_map_layout(void)
+{
     write_i16(g_view_org_x);
     write_i16(g_view_org_y);
     write_i16(g_view_tile_w);
     write_i16(g_view_tile_h);
 }
+
+static void draw_MiniWin_HighlightActiveUnit_cell(void)
+{
+    MiniWin *mini = set_up_the_mini_cell();
+
+    MiniWin_HighlightActiveUnit_cell(mini, mini_cell.sweep[0], mini_cell.sweep[1],
+                                     mini_cell.sweep[2], mini_cell.sweep[3], mini_cell.viewer,
+                                     mini_cell.white, (char)mini_cell.blink);
+    write_the_small_map_layout();
+}
 static void run_MiniWin_HighlightActiveUnit_cell_cases(void)
 {
     run_drawn_cases(draw_MiniWin_HighlightActiveUnit_cell);
+}
+
+/* MiniWin_HighlightActiveUnit
+ * As MiniWin_HighlightActiveUnit_cell's case, the viewer being the viewing nation; the sweep
+ * and whether the squares are drawn white are not used.
+ * answer: before the drawn case's answer, as MiniWin_HighlightActiveUnit_cell's, then the
+ *         four edges of the area the small map is drawn in (16-bit each) */
+extern void MiniWin_HighlightActiveUnit(MiniWin *w, char blink);
+
+static void draw_MiniWin_HighlightActiveUnit(void)
+{
+    MiniWin *mini = set_up_the_mini_cell();
+
+    g_game.view_nation = mini_cell.viewer;
+    MiniWin_HighlightActiveUnit(mini, (char)mini_cell.blink);
+    write_the_small_map_layout();
+    write_i16(mini->clip.left);
+    write_i16(mini->clip.top);
+    write_i16(mini->clip.right);
+    write_i16(mini->clip.bottom);
+}
+static void run_MiniWin_HighlightActiveUnit_cases(void)
+{
+    run_drawn_cases(draw_MiniWin_HighlightActiveUnit);
 }
 
 /* menaced
@@ -24973,6 +25011,7 @@ const struct oracle_runner window_system_runners[] = {
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },
     { "MiniWin_HighlightActiveUnit_cell", run_MiniWin_HighlightActiveUnit_cell_cases },
+    { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },

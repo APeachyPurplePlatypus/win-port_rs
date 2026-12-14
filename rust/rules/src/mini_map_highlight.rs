@@ -15,6 +15,7 @@ use crate::screen_area::{rect_height_1060_63d4, rect_width_1060_63b5, Rect};
 use crate::tribe::TRIBE_COUNT;
 use crate::unit::{Unit, OWNER_AND_FLAGS_OFFSET, X_OFFSET, Y_OFFSET};
 use crate::window_classes::ReportWindowParts;
+use crate::window_object::{get_window_rect_1060_61dd, ChildWindow};
 use crate::window_ref::Screen;
 use crate::window_system::copy_rect_to_screen_1060_631c;
 
@@ -35,6 +36,8 @@ const BLINK_COLOUR_FOR_SPAIN: i16 = 0xf9;
 const BLINK_COLOUR: i16 = 0xff;
 /// The holder taken where the original reads a register it never set.
 const HOLDER_NEVER_NAMED: u8 = 0;
+/// The viewer that sees every square, when the whole map is shown.
+const EVERY_SQUARE_SEEN: i16 = -1;
 
 /// The parts of the mini window that drawing on its small map needs.
 pub struct MiniMapPicture<'a> {
@@ -44,6 +47,54 @@ pub struct MiniMapPicture<'a> {
     pub frame: &'a Rect,
     /// The area of the window the small map is drawn in.
     pub map_area: &'a Rect,
+}
+
+/// The original's `MiniWin_HighlightActiveUnit`: makes the small map's area the whole mini
+/// window and shows the active unit on it, sweeping the whole map as the viewing nation
+/// sees it, or as no one does when the whole map is shown.
+#[allow(clippy::too_many_arguments)]
+pub fn mini_win_highlight_active_unit(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    port: &Port,
+    screen: &Screen,
+    window: &ChildWindow,
+    map_area: &mut Rect,
+    is_blink_on: bool,
+    fonts: PopupFonts,
+) {
+    *map_area = get_window_rect_1060_61dd(window);
+    host.set_clip(port, map_area);
+    let viewer = if game.header.is_whole_map_shown() {
+        EVERY_SQUARE_SEEN
+    } else {
+        game.header.view_nation()
+    };
+    let map_size = game.map_size;
+    let picture = MiniMapPicture {
+        port,
+        screen,
+        frame: &window.rect,
+        map_area,
+    };
+    mini_win_highlight_active_unit_cell(
+        game,
+        host,
+        controls,
+        report,
+        &picture,
+        0,
+        0,
+        map_size.width,
+        map_size.height,
+        viewer,
+        false,
+        is_blink_on,
+        fonts,
+    );
+    host.reset_clip(port);
 }
 
 /// The original's `MiniWin_HighlightActiveUnit_cell`: sweeps a part of the small map, from
