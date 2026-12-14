@@ -28,6 +28,7 @@ use colonization_rules::cargo_dumping::orders_overboard;
 use colonization_rules::carried_goods_row::info_cargo;
 use colonization_rules::cheat_menu::{memory_check, test_routine};
 use colonization_rules::cheat_players::cheat_menu_human;
+use colonization_rules::cheat_units::cheat_menu_colonist;
 use colonization_rules::child_window::{
     map_win_tile_size, map_win_win_pos2_map_pos, MapWindow, OwnMessage, PointedSquare,
 };
@@ -1066,7 +1067,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 246] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 251] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1431,6 +1432,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 246] = [
         b"Who leads?\nFirst\nSecond\nThird\nFourth\nNobody\n\0",
     ),
     (b"SETAUTO", b"Play on alone?\nYes\nNo\n\0"),
+    (b"CREATE", b"Make what?\nColonist\nPioneer\nSoldier\n\0"),
+    (b"CREATE2", b"Make what, now?\nColonist\nArmy\n\0"),
+    (b"CSHIP", b"Which ship?\nCaravel\nGalleon\n\0"),
+    (b"FOREIGN", b"For whom?\nFirst\nSecond\n\0"),
+    (b"FOREIGN2", b"For which side?\nRebels\nCrown\n\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -33230,6 +33236,7 @@ struct AskCase {
     foreign: Option<ForeignCase>,
     exploration: Option<ExploreCase>,
     creation: Option<CreateCase>,
+    cheat_unit: Option<CheatUnitCase>,
     job: Option<JobCase>,
     job_try: Option<JobTryCase>,
     colony_founding: Option<ColonyFoundingCase>,
@@ -37602,6 +37609,91 @@ impl CreateCase {
         }
         bytes.extend(CREATE_MADE.with(Cell::get).to_le_bytes());
         bytes
+    }
+}
+
+/// The game flags, the player's power, the crown and the settlements a unit made by the
+/// cheat menu is made among; the cursor's square and the power on turn are the created
+/// unit's case's square and nation.
+#[derive(Clone)]
+struct CheatUnitCase {
+    game_flags: i16,
+    player_nation: i16,
+    mother_country: i16,
+    settlement_count: i16,
+    settlements: [[u8; 3]; CHEAT_SETTLEMENTS],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CHEAT_SETTLEMENTS: usize = 2;
+/// Answers to which unit to make: none, each unit, past the last, and cancelled.
+const CHEAT_UNIT_ANSWERS: [i16; 17] = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+/// The same asked again, when another nation was chosen.
+///
+/// Left out: another change of nation, which would ask again for as long as the answers
+/// repeat.
+const CHEAT_UNIT_ANSWERS_ASKED_AGAIN: [i16; 16] =
+    [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15];
+/// Answers to which ship, or which nation: cancelled, none, and each ship and the nations
+/// up to the second tribe.
+///
+/// Left out: ships past the last unit kind, whose holds the port stops at, and nations past
+/// the tribes, whose count of units the port stops at.
+const CHEAT_SHIP_OR_NATION_ANSWERS: [i16; 8] = [-1, 0, 1, 2, 3, 4, 5, 6];
+const CHEAT_GAME_FLAGS: [i16; 3] = [0, 1, 0x7f];
+const CHEAT_POWERS: [i16; 5] = [0, 1, 2, 3, 4];
+/// Settlements' owners: tribes, and powers, whose tribe is the first.
+const CHEAT_SETTLEMENT_OWNERS: [u8; 5] = [4, 5, 11, 0, 2];
+
+fn random_cheat_unit_case(dice: &mut Dice) -> CheatUnitCase {
+    CheatUnitCase {
+        game_flags: dice.pick(&CHEAT_GAME_FLAGS),
+        player_nation: dice.pick(&CHEAT_POWERS),
+        mother_country: dice.pick(&CHEAT_POWERS),
+        settlement_count: dice.roll(CHEAT_SETTLEMENTS as u32 + 1) as i16,
+        settlements: [(); CHEAT_SETTLEMENTS].map(|_| {
+            [
+                dice.roll(EXPLORE_MAP_SIDE as u32) as u8,
+                dice.roll(EXPLORE_MAP_SIDE as u32) as u8,
+                dice.pick(&CHEAT_SETTLEMENT_OWNERS),
+            ]
+        }),
+    }
+}
+
+impl CheatUnitCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.game_flags,
+            self.player_nation,
+            self.mother_country,
+            self.settlement_count,
+        ]);
+        bytes.extend(self.settlements.concat());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, creation: &CreateCase) {
+        let [_, turn_nation, x, y] = creation.arguments;
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_turn_nation(turn_nation);
+        game.header.set_player_nation(self.player_nation);
+        game.header.set_mother_country(self.mother_country);
+        game.header.set_settlement_count(self.settlement_count);
+        game.cursor.column = x;
+        game.cursor.row = y;
+        for (record, [x, y, owner]) in game.settlements.iter_mut().zip(self.settlements) {
+            record.0[settlement::X_OFFSET] = x;
+            record.0[settlement::Y_OFFSET] = y;
+            record.0[settlement::OWNER_OFFSET] = owner;
+        }
+        CREATE_MADE.with(|made| made.set(0));
+    }
+
+    /// The bytes of unit -1: the last of the colony table (B129).
+    fn written(game: &Game) -> Vec<u8> {
+        let last_colony = &game.colonies[colony::COLONY_TABLE_CAPACITY - 1];
+        last_colony.0[colony::COLONY_RECORD_BYTES - UNIT_BYTES..].to_vec()
     }
 }
 
@@ -42772,6 +42864,9 @@ impl AskCase {
         if let Some(creation) = &self.creation {
             bytes.extend(creation.oracle_input());
         }
+        if let Some(cheat_unit) = &self.cheat_unit {
+            bytes.extend(cheat_unit.oracle_input());
+        }
         if let Some(job) = &self.job {
             bytes.extend(job.oracle_input());
         }
@@ -43056,6 +43151,9 @@ impl AskCase {
         if let Some(creation) = &self.creation {
             creation.set_up(&mut game);
         }
+        if let (Some(cheat_unit), Some(creation)) = (&self.cheat_unit, &self.creation) {
+            cheat_unit.set_up(&mut game, creation);
+        }
         if let Some(job) = &self.job {
             job.set_up(&mut game);
         }
@@ -43326,6 +43424,9 @@ impl AskCase {
         }
         if let Some(creation) = &self.creation {
             bytes.extend(creation.written(&game));
+        }
+        if self.cheat_unit.is_some() {
+            bytes.extend(CheatUnitCase::written(&game));
         }
         if self.job.is_some() {
             bytes.extend(JobCase::written(&game));
@@ -43671,6 +43772,9 @@ enum Asking {
     /// The cheat menu hands a power to the human player, or the game to autoplay, as the
     /// powers' controls, the nations leading and the flags given lay out.
     HandingToHuman,
+    /// The cheat menu makes a unit on the cursor's square, as the created unit's case and
+    /// the cheat's lay out.
+    MakingByCheat,
     /// A tribe burns a power's missions, as the missions' case and the two nations' treaties
     /// lay out.
     BurningMission,
@@ -43927,6 +44031,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Welcoming
         | Asking::TestingTheWar
         | Asking::HandingToHuman
+        | Asking::MakingByCheat
         | Asking::PickingUpInvalid
         | Asking::DeletingRoute
         | Asking::OrderingToPort
@@ -44042,6 +44147,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Welcoming
                 | Asking::TestingTheWar
                 | Asking::HandingToHuman
+                | Asking::MakingByCheat
                 | Asking::DeletingRoute
                 | Asking::OrderingToPort
                 | Asking::Overboarding
@@ -44428,7 +44534,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::DeclaringWar
         | Asking::RisingTories
         | Asking::Constructing
-        | Asking::Depleting => Some(random_explore_case(dice)),
+        | Asking::Depleting
+        | Asking::MakingByCheat => Some(random_explore_case(dice)),
         _ => None,
     };
     let mut creation = match asking {
@@ -44442,7 +44549,12 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Purchasing
         | Asking::DeclaringWar
         | Asking::RisingTories
-        | Asking::Constructing => Some(random_create_case(dice)),
+        | Asking::Constructing
+        | Asking::MakingByCheat => Some(random_create_case(dice)),
+        _ => None,
+    };
+    let cheat_unit = match asking {
+        Asking::MakingByCheat => Some(random_cheat_unit_case(dice)),
         _ => None,
     };
     let mut job = match (asking, &mut exploration, &mut creation) {
@@ -44668,6 +44780,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
         Asking::HandingToHuman => &HUMAN_PLAYER_ANSWERS,
+        Asking::MakingByCheat => &CHEAT_UNIT_ANSWERS,
         Asking::Inciting => &INCITE_ANSWERS,
         _ => &ASK_ANSWERS,
     };
@@ -44685,13 +44798,19 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 }
                 _ => dice.pick(answers),
             },
-            later_answers: [
-                dice.pick(answers),
-                match asking {
-                    Asking::Trading | Asking::MeetingWagons => dice.pick(answers),
-                    _ => CANCELLED,
-                },
-            ],
+            later_answers: match asking {
+                Asking::MakingByCheat => [
+                    dice.pick(&CHEAT_SHIP_OR_NATION_ANSWERS),
+                    dice.pick(&CHEAT_UNIT_ANSWERS_ASKED_AGAIN),
+                ],
+                _ => [
+                    dice.pick(answers),
+                    match asking {
+                        Asking::Trading | Asking::MeetingWagons => dice.pick(answers),
+                        _ => CANCELLED,
+                    },
+                ],
+            },
             empty_texts: dice.roll(4) as u16,
             flipped_checks,
             ticks: match asking {
@@ -44749,6 +44868,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         foreign,
         exploration,
         creation,
+        cheat_unit,
         job,
         job_try,
         colony_founding,
@@ -48811,6 +48931,23 @@ fn create_unit_matches_the_original() {
         Asking::Creating,
         4000,
         0x5c79,
+    );
+}
+
+/// Each unit the cheat menu makes, for the power on turn and for a nation chosen, before and
+/// after independence, with settlements near the cursor and none, on the created unit's cases.
+#[test]
+fn cheat_menu_colonist_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "CheatMenuColonist",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            cheat_menu_colonist(game, system, &mut clock, controls, report, fonts);
+            0
+        },
+        Asking::MakingByCheat,
+        3000,
+        0x5c7a,
     );
 }
 

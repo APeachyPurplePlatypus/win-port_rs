@@ -16692,6 +16692,11 @@ extern Font *g_popup_font_small;
     "DEPLETION\0The mine near %STRING0 is worked out\n\0" \
     "SETHUMAN\0Who leads?\nFirst\nSecond\nThird\nFourth\nNobody\n\0" \
     "SETAUTO\0Play on alone?\nYes\nNo\n\0" \
+    "CREATE\0Make what?\nColonist\nPioneer\nSoldier\n\0" \
+    "CREATE2\0Make what, now?\nColonist\nArmy\n\0" \
+    "CSHIP\0Which ship?\nCaravel\nGalleon\n\0" \
+    "FOREIGN\0For whom?\nFirst\nSecond\n\0" \
+    "FOREIGN2\0For which side?\nRebels\nCrown\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -21324,6 +21329,69 @@ static int unit_created(void *name, int chosen, void *typed, int kind)
 }
 
 static void run_create_unit_cases(void) { run_popup_ask_cases(unit_created); }
+
+/* CheatMenuColonist
+ * Run on a created unit's case, read first, as create_unit's runner reads it, its nation
+ * the power on turn and its column and row the cursor's, the map window empty, so that
+ * DrawMap draws no square. The case goes on with the cheat's own case:
+ * case:   the game's flags, the player's power, the crown and the settlement count (16-bit
+ *         each); for each of CHEAT_SETTLEMENTS settlements, its column, row and owner (one
+ *         byte each).
+ * answer: the created unit's answer, the unit made given as 0; the bytes of unit -1, before
+ *         the unit table, cleared before the routine runs (B129). The original's are the
+ *         last of the colony table; the oracle's are put back afterwards. */
+extern void CheatMenuColonist(void);
+
+#define CHEAT_SETTLEMENTS 2
+
+struct cheat_unit_case {
+    i16 game_flags;
+    i16 player_nation;
+    i16 mother_country;
+    i16 settlement_count;
+    unsigned char settlements[CHEAT_SETTLEMENTS][3];
+} __attribute__((packed));
+
+static unsigned char bytes_before_the_units[sizeof(Unit)];
+
+static int unit_made_by_cheat(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct cheat_unit_case cheat;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_creation(&created);
+    if (!read_exactly(&cheat, sizeof cheat))
+        exit(1);
+    g_game.game_flags = cheat.game_flags;
+    g_game.turn_nation = created.arguments[1];
+    g_cursor_x = created.arguments[2];
+    g_cursor_y = created.arguments[3];
+    g_game.player_nation = cheat.player_nation;
+    g_game.mother_country_idx = cheat.mother_country;
+    g_game.settlement_count = cheat.settlement_count;
+    for (index = 0; index < CHEAT_SETTLEMENTS; index++) {
+        g_settlements[index].x = cheat.settlements[index][0];
+        g_settlements[index].y = cheat.settlements[index][1];
+        g_settlements[index].owner = cheat.settlements[index][2];
+    }
+    __builtin_memset(&g_map_window, 0, sizeof g_map_window);
+    __builtin_memcpy(bytes_before_the_units, (unsigned char *)g_units - sizeof(Unit),
+                     sizeof bytes_before_the_units);
+    __builtin_memset((unsigned char *)g_units - sizeof(Unit), 0, sizeof(Unit));
+    CheatMenuColonist();
+    write_the_creation(&created, 0);
+    write_exactly((unsigned char *)g_units - sizeof(Unit), sizeof(Unit));
+    __builtin_memcpy((unsigned char *)g_units - sizeof(Unit), bytes_before_the_units,
+                     sizeof bytes_before_the_units);
+    return 0;
+}
+
+static void run_CheatMenuColonist_cases(void) { run_popup_ask_cases(unit_made_by_cheat); }
 
 /* set_job
  * Run on a created unit's case, read first, as create_unit's runner reads it, the routine's
@@ -25991,6 +26059,7 @@ const struct oracle_runner window_system_runners[] = {
     { "memory_check", run_memory_check_cases },
     { "test_routine", run_test_routine_cases },
     { "CheatMenuHuman", run_CheatMenuHuman_cases },
+    { "CheatMenuColonist", run_CheatMenuColonist_cases },
     { "find_colony", run_find_colony_cases },
     { "top_unit_in_square", run_top_unit_in_square_cases },
     { "say_where", run_say_where_cases },
