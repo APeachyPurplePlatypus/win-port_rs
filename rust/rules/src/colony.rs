@@ -235,6 +235,14 @@ impl Colony {
         read_i16(&self.0, STOCK_OFFSET + goods * GOODS_AMOUNT_BYTES)
     }
 
+    pub fn set_stock(&mut self, goods: usize, amount: i16) {
+        write_i16(
+            &mut self.0,
+            STOCK_OFFSET + goods * GOODS_AMOUNT_BYTES,
+            amount,
+        );
+    }
+
     /// The liberty bells the colony has gathered.
     pub fn bells(&self) -> i32 {
         read_i32(&self.0, BELLS_OFFSET)

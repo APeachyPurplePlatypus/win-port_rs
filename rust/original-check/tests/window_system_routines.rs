@@ -309,7 +309,7 @@ use colonization_rules::picture_highlight::{
     draw_sprite_square, key_click, redraw_sprite_square, sprite_click,
 };
 use colonization_rules::picture_preloading::preload_pictures;
-use colonization_rules::pioneer_work::perform_orders_road;
+use colonization_rules::pioneer_work::{perform_orders_clear, perform_orders_road};
 use colonization_rules::placement_handlers::{
     col_child_draw_all, col_child_min_button, col_child_on_move, col_child_on_size,
     main_win_on_move, main_win_on_size,
@@ -40339,11 +40339,20 @@ const WORK_TERRAIN_RECORDS: usize = 29;
 /// Kinds of terrain worked on: every kind to the sea lane, on high ground or not.
 const WORK_TERRAIN_KINDS: u32 = 27;
 const WORK_HIGH_GROUND: u8 = 0x20;
-/// Features of the square worked on: none, a road, a settlement, both, and others.
-const WORK_FEATURES: [u8; 6] = [0, 0, 0x08, 0x02, 0x0a, 0x10];
+/// Features of the square worked on: none, a road, a settlement, both, plowed, and others.
+const WORK_FEATURES: [u8; 8] = [0, 0, 0x08, 0x02, 0x0a, 0x10, 0x40, 0x48];
 /// Counts of turns worked before, past and short of every terrain's work turns.
 const WORK_COUNTERS: [u8; 6] = [0, 1, 2, 3, 7, 0xff];
 const WORK_TURNS: [u8; 7] = [0, 1, 2, 4, 6, 8, 0xff];
+/// Warehouses: none, one and an expansion.
+const WORK_WAREHOUSE_LEVELS: u32 = 3;
+const WORK_LUMBER: usize = 5;
+/// Yields of lumber of a forest, small enough that a warehouse has room for some.
+const WORK_LUMBER_YIELDS: u32 = 7;
+/// Lumber in store, from none to past the most an expanded warehouse holds.
+const WORK_LUMBER_STOCKS: u32 = 400;
+/// Names of colonies, each with its terminator: an empty one and a long one.
+const WORK_COLONY_NAMES: [&[u8]; 3] = [b"Jamestown\0", b"\0", b"Fort Saint Augustine\0"];
 /// Alarms of the tribes at the powers, from calm to past the highest.
 const WORK_ALARMS: u32 = 110;
 /// Tools carried: none, too few for another job after this one, and enough.
@@ -40412,6 +40421,7 @@ impl PioneerWorkCase {
             bytes.extend(record.0);
         }
         bytes.extend(game.random.state.to_le_bytes());
+        bytes.extend(game.current.colony_requested.to_le_bytes());
         bytes
     }
 }
@@ -40430,10 +40440,16 @@ fn random_pioneer_work_case(dice: &mut Dice, explored: &mut ExploreCase) -> Pion
     let high_ground = dice.pick(&[0, WORK_HIGH_GROUND]);
     explored.planes[0][square] = dice.roll(WORK_TERRAIN_KINDS) as u8 | high_ground;
     let features = &mut explored.planes[1][square];
-    *features = *features & !(0x0a | 0x10) | dice.pick(&WORK_FEATURES);
+    *features = *features & !(0x0a | 0x10 | 0x40) | dice.pick(&WORK_FEATURES);
     let land = explored.planes[2][square] & 0x0f;
     for colony in &mut explored.colonies {
         colony[colony::NATION_OFFSET] = dice.roll(4) as u8;
+        colony[colony::WAREHOUSE_LEVEL_OFFSET] = dice.roll(WORK_WAREHOUSE_LEVELS) as u8;
+        let lumber = colony::STOCK_OFFSET + WORK_LUMBER * 2;
+        let stock = dice.roll(WORK_LUMBER_STOCKS) as i16;
+        colony[lumber..lumber + 2].copy_from_slice(&stock.to_le_bytes());
+        let name = dice.pick(&WORK_COLONY_NAMES);
+        colony[colony::NAME_OFFSET..][..name.len()].copy_from_slice(name);
     }
     let settlements = std::array::from_fn(|_| {
         let mut record: [u8; settlement::SETTLEMENT_RECORD_BYTES] =
@@ -40455,6 +40471,7 @@ fn random_pioneer_work_case(dice: &mut Dice, explored: &mut ExploreCase) -> Pion
         let mut record: [u8; TERRAIN_FACTS_RECORD_BYTES] =
             std::array::from_fn(|_| dice.roll(0x100) as u8);
         record[WORK_TURNS_OFFSET] = dice.pick(&WORK_TURNS);
+        record[TERRAIN_YIELDS_OFFSET + WORK_LUMBER] = dice.roll(WORK_LUMBER_YIELDS) as u8;
         record
     });
     let turn_nation = dice.roll(6) as i16;
@@ -45045,6 +45062,8 @@ enum Asking {
     Constructing,
     /// A pioneer works on a road, as the exploration's case and the work's lay out.
     BuildingRoad,
+    /// A pioneer clears a forest or plows, as the exploration's case and the work's lay out.
+    Clearing,
     /// Mines around a colony are worked out, as the exploration's case and the depletion's
     /// lay out.
     Depleting,
@@ -45283,6 +45302,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Constructing
         | Asking::Depleting
         | Asking::BuildingRoad
+        | Asking::Clearing
         | Asking::MakingPeace
         | Asking::ChoosingCargo
         | Asking::ShowingOwnText
@@ -45398,6 +45418,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Constructing
                 | Asking::Depleting
                 | Asking::BuildingRoad
+                | Asking::Clearing
                 | Asking::MakingPeace
                 | Asking::KillingOffboard
                 | Asking::PurgingSquare
@@ -45777,6 +45798,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Constructing
         | Asking::Depleting
         | Asking::BuildingRoad
+        | Asking::Clearing
         | Asking::MakingByCheat => Some(random_explore_case(dice)),
         _ => None,
     };
@@ -45832,7 +45854,9 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let pioneer_work = match (asking, &mut exploration) {
-        (Asking::BuildingRoad, Some(explored)) => Some(random_pioneer_work_case(dice, explored)),
+        (Asking::BuildingRoad | Asking::Clearing, Some(explored)) => {
+            Some(random_pioneer_work_case(dice, explored))
+        }
         _ => None,
     };
     let colony_founding = match (asking, &mut exploration, &creation, &job) {
@@ -46024,6 +46048,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Constructing
         | Asking::Depleting
         | Asking::BuildingRoad
+        | Asking::Clearing
         | Asking::Announcing => &TRY_ANSWERS,
         Asking::PickingMusic => &MUSIC_ANSWERS,
         Asking::LeavingGame => &LEAVE_ANSWERS,
@@ -53292,6 +53317,36 @@ fn perform_orders_road_matches_the_original() {
         Asking::BuildingRoad,
         3000,
         0x40ad,
+    );
+}
+
+/// A pioneer's turn of work clearing or plowing, on every kind of terrain, done and not, on
+/// squares plowed already and not; by hardy pioneers and others, with tools to spare and
+/// without; near colonies of its power and others, with and without a lumber mill and room
+/// in their warehouses, and near settlements of every tribe on its land and off it.
+///
+/// Left out: the player watching the nation on turn, for whom the square is centred and
+/// redrawn on the map; pioneers of the tribes; lumber stocks past what sixteen bits hold
+/// once the warehouse's room is taken from them, where the oracle's wider int would
+/// disagree.
+#[test]
+fn perform_orders_clear_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "perform_orders_clear",
+        |game, system, controls, report, _, _, fonts| {
+            let mini_map = MiniMapPicture {
+                port: &Port::default(),
+                screen: &Screen::default(),
+                frame: &Rect::default(),
+                map_area: &Rect::default(),
+            };
+            let unit = PIONEER_WORK_UNIT.with(Cell::get);
+            perform_orders_clear(game, system, controls, report, &mini_map, unit, fonts);
+            0
+        },
+        Asking::Clearing,
+        3000,
+        0x40ae,
     );
 }
 

@@ -1,22 +1,30 @@
-//! A pioneer's turn of work on the square it stands on: building a road.
+//! A pioneer's turn of work on the square it stands on: building a road, clearing a forest
+//! or plowing.
 
+use std::ops::Range;
+
+use crate::arithmetic::{max_int_1028_e350, min_int_1028_e376};
+use crate::colony;
+use crate::colony_facts::{get_warehouse, has_building};
 use crate::control_chain::Controls;
 use crate::game::Game;
 use crate::host::{
     Drawing, Handlers, MessageBoard, Resources, SystemControls, TickClock, WindowSystem,
 };
 use crate::map_planes::{
-    feature_get, feature_loc, is_colony, land_region_at, terrain_at, ROAD_FEATURE,
+    feature_get, feature_loc, is_colony, land_region_at, map_loc, terrain_at, ROAD_FEATURE,
     SETTLEMENT_FEATURE,
 };
 use crate::map_redraw::{draw_map_region, possibly_center};
+use crate::message_arguments::{set_name_slot_1028_e412, set_text_arg_i_1028_e3ee};
 use crate::mini_map_highlight::MiniMapPicture;
 use crate::nation::{european_controls, is_played_by_human, EUROPEAN_NATION_COUNT};
 use crate::nearest::{find_close_colony, find_close_village};
 use crate::pioneer::use_tools;
 use crate::popup_text::PopupFonts;
 use crate::record::{field_position, table_byte};
-use crate::terrain::{TerrainFacts, WORK_TURNS_OFFSET};
+use crate::terrain::{TerrainFacts, WORK_TURNS_OFFSET, YIELDS_OFFSET};
+use crate::text::terminated_text;
 use crate::text_dialogs::popm;
 use crate::tribe_alarm::piss_off;
 use crate::tribe_reach::tribe_radius;
@@ -44,6 +52,33 @@ const ROAD_ALARM: i16 = 3;
 const NEAR: i16 = 2;
 const NEXT_TO: i16 = 1;
 
+const CLEAR_ROUTINE: &str = "perform_orders_clear";
+
+/// The forests: two bands of eight kinds, the second ending where the arctic starts.
+const FORESTS: Range<i16> = 8..24;
+/// Each forest's terrain lies this far above the open land it is cleared to, in either band.
+const FOREST_ABOVE_ITS_CLEARING: u8 = 8;
+const OCEAN: i16 = 25;
+const SEA_LANE: i16 = 26;
+const PLOWED_FEATURE: u8 = 0x40;
+/// Clearing or plowing takes this many turns more than the terrain's work turns.
+const CLEARING_EXTRA_TURNS: i16 = 2;
+/// The farthest a colony may be from a cleared forest to get its lumber.
+const LUMBER_REACH: i16 = 3;
+const LUMBER: usize = 5;
+const LUMBER_YIELD_OFFSET: usize = YIELDS_OFFSET + LUMBER;
+const LUMBER_MILL: i16 = 36;
+/// The yield of lumber a colony without a lumber mill gets from any forest.
+const LUMBER_WITHOUT_MILL: i16 = 1;
+const LUMBER_PER_YIELD: i16 = 20;
+const CLEARCUT_TEXT: &[u8] = b"CLEARCUT";
+const CLEARCUT_FIGURE: i16 = 5;
+const LUMBER_NUMBER: i16 = 0;
+const COLONY_NAME_SLOT: i16 = 0;
+/// The alarm clearing a forest raises in a tribe whose land it stood on, before the
+/// difficulty.
+const CLEARING_ALARM: i16 = 5;
+
 /// The original's `perform_orders_road`: a turn of the unit's work on a road on its square.
 /// Once the terrain's work turns are done (half for a hardy pioneer), the road is built:
 /// the power's colony nearest the square gets hammers, the square is redrawn where the
@@ -70,7 +105,8 @@ pub fn perform_orders_road(
         return;
     }
     end_unit_turn(game, unit_index);
-    if !is_work_finished(game, unit_index, work_turns(game, terrain, ROAD_ROUTINE)) {
+    let turns = i16::from(work_turns(game, terrain, ROAD_ROUTINE));
+    if !is_work_finished(game, unit_index, turns) {
         return;
     }
     if game.header.colony_count() != 0 {
@@ -103,6 +139,139 @@ pub fn perform_orders_road(
     );
 }
 
+/// The original's `perform_orders_clear`: a turn of the unit's work clearing the forest on
+/// its square, or plowing it where there is none. Once the terrain's work turns and two
+/// more are done (half for a hardy pioneer), a forest gives lumber to the power's colony
+/// nearby and turns into its open land, and open land is plowed; the square is redrawn
+/// where the player watches the nation on turn, the work costs tools, and a tribe whose
+/// land the forest stood on may be alarmed. A square plowed already, or water, only loses
+/// the unit's orders.
+#[allow(clippy::too_many_arguments)]
+pub fn perform_orders_clear(
+    game: &mut Game,
+    host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    mini_map: &MiniMapPicture,
+    unit_index: i16,
+    fonts: PopupFonts,
+) {
+    let unit = unit_record(game, unit_index, CLEAR_ROUTINE);
+    let (x, y) = (i16::from(unit.x()), i16::from(unit.y()));
+    let nation = unit.owner_nation();
+    let region = land_region_at(game, x, y);
+    let terrain = terrain_at(game, x, y);
+    let is_forest = FORESTS.contains(&terrain);
+    if !is_forest && !can_be_plowed(game, x, y, terrain) {
+        unit_record_mut(game, unit_index).set_orders(Orders::NONE);
+        return;
+    }
+    end_unit_turn(game, unit_index);
+    let turns = i16::from(work_turns(game, terrain, CLEAR_ROUTINE)) + CLEARING_EXTRA_TURNS;
+    if !is_work_finished(game, unit_index, turns) {
+        return;
+    }
+    let square = (x, y);
+    if is_forest && game.header.colony_count() != 0 {
+        give_the_lumber(
+            game, host, controls, report, square, unit_index, terrain, fonts,
+        );
+    }
+    if is_turn_watched(game) {
+        possibly_center(game, host, controls, report, square, square, true, fonts);
+    }
+    if is_forest {
+        let terrain_byte = map_loc(game, x, y);
+        *terrain_byte = terrain_byte.wrapping_sub(FOREST_ABOVE_ITS_CLEARING);
+    } else {
+        *feature_loc(game, x, y) |= PLOWED_FEATURE;
+    }
+    use_tools_and_tell(game, host, controls, report, unit_index, fonts);
+    if is_turn_watched(game) {
+        redraw_around(game, host, controls, report, mini_map, square, fonts);
+    }
+    if is_forest {
+        alarm_the_tribe_whose_land_it_is(
+            game,
+            host,
+            controls,
+            report,
+            square,
+            region,
+            nation,
+            CLEARING_ALARM,
+            fonts,
+            CLEAR_ROUTINE,
+        );
+    }
+}
+
+/// Whether open land can be plowed: it is not plowed already, and not water.
+fn can_be_plowed(game: &Game, x: i16, y: i16, terrain: i16) -> bool {
+    feature_get(game, x, y) & PLOWED_FEATURE == 0 && terrain != OCEAN && terrain != SEA_LANE
+}
+
+/// Gives the lumber of a cleared forest to the unit's power's colony nearest it, when that
+/// is close enough, as much as its warehouse has room for, and tells a human player how
+/// much came.
+#[allow(clippy::too_many_arguments)]
+fn give_the_lumber(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    (x, y): (i16, i16),
+    unit_index: i16,
+    terrain: i16,
+    fonts: PopupFonts,
+) {
+    let unit = unit_record(game, unit_index, CLEAR_ROUTINE);
+    let colony = find_close_colony(game, x, y, i16::from(unit.owner_nation()), ANY);
+    if colony < 0 || game.nearest_distance > LUMBER_REACH {
+        return;
+    }
+    let is_hardy = unit.specialty() == Specialty::PIONEER;
+    let lumber = lumber_cleared(game, terrain, is_hardy);
+    let record = &game.colonies[game.current.colony_record];
+    let stock = record.stock(LUMBER);
+    let room = get_warehouse(game).wrapping_sub(stock);
+    let given = max_int_1028_e350(0, min_int_1028_e376(lumber, room));
+    let colony_name = terminated_text(&record.0, colony::NAME_OFFSET, CLEAR_ROUTINE).to_vec();
+    let controls_of_powers = european_controls(&game.nation_texts);
+    if given != 0 && is_played_by_human(unit.owner_nation(), &controls_of_powers) {
+        set_text_arg_i_1028_e3ee(&mut game.message_arguments, LUMBER_NUMBER, given);
+        set_name_slot_1028_e412(&mut game.message_arguments, COLONY_NAME_SLOT, &colony_name);
+        popm(
+            game,
+            host,
+            controls,
+            report,
+            CLEARCUT_TEXT,
+            CLEARCUT_FIGURE,
+            fonts,
+        );
+    }
+    let record = &mut game.colonies[game.current.colony_record];
+    record.set_stock(LUMBER, stock.wrapping_add(given));
+}
+
+/// The lumber a forest gives the current colony: its yield, one more where the colony's
+/// square has a road, but one alone without a lumber mill; twenty times that, doubled for
+/// a hardy pioneer.
+fn lumber_cleared(game: &Game, terrain: i16, is_hardy: bool) -> i16 {
+    let position = field_position::<TerrainFacts>(terrain, LUMBER_YIELD_OFFSET);
+    let mut yield_of_lumber = i16::from(table_byte(&game.terrain_facts, position, CLEAR_ROUTINE));
+    let record = &game.colonies[game.current.colony_record];
+    let colony_square = feature_get(game, i16::from(record.x()), i16::from(record.y()));
+    if colony_square & (SETTLEMENT_FEATURE | ROAD_FEATURE) != 0 {
+        yield_of_lumber += 1;
+    }
+    if has_building(game, LUMBER_MILL) == 0 {
+        yield_of_lumber = LUMBER_WITHOUT_MILL;
+    }
+    (yield_of_lumber * LUMBER_PER_YIELD) << u32::from(is_hardy)
+}
+
 fn unit_record(game: &Game, unit_index: i16, routine: &str) -> Unit {
     *game
         .units
@@ -122,8 +291,9 @@ fn work_turns(game: &Game, terrain: i16, routine: &str) -> u8 {
 }
 
 /// Counts a turn of the unit's work and, once it has worked `turns` (half that for a hardy
-/// pioneer), clears its count and its orders and gives whether the work is finished.
-fn is_work_finished(game: &mut Game, unit_index: i16, turns: u8) -> bool {
+/// pioneer), clears its count and its orders and gives whether the work is finished. The
+/// turns are compared as a byte, as the original does.
+fn is_work_finished(game: &mut Game, unit_index: i16, turns: i16) -> bool {
     let unit = unit_record_mut(game, unit_index);
     let worked = unit.counter().wrapping_add(1);
     unit.set_counter(worked);
@@ -132,7 +302,7 @@ fn is_work_finished(game: &mut Game, unit_index: i16, turns: u8) -> bool {
     } else {
         turns
     };
-    if worked < needed {
+    if worked < needed as u8 {
         return false;
     }
     unit.set_counter(0);

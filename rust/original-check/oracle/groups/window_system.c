@@ -24400,7 +24400,7 @@ static int mines_depleted(void *name, int chosen, void *typed, int kind)
 
 static void run_colony_depletion_cases(void) { run_popup_ask_cases(mines_depleted); }
 
-/* perform_orders_road
+/* perform_orders_road, perform_orders_clear
  * Run on an exploration's case, read first, as its runners read it, with the whole map
  * shown to nobody, so that the work is never redrawn: the case of PIONEER_WORK_CASE below
  * follows. Every tribe is named by the search pool's second text and its adjective the
@@ -24410,8 +24410,10 @@ static void run_colony_depletion_cases(void) { run_popup_ask_cases(mines_deplete
  *         the terrain's records; the nation on turn, the viewing nation, the level of
  *         difficulty and the selected unit (16-bit each); the generator's state (32-bit).
  * answer: the exploration's answer; the terrain and feature planes; every byte of the
- *         settlements, the tribes and the powers; the generator's state (32-bit). */
+ *         settlements, the tribes and the powers; the generator's state (32-bit); the
+ *         current colony (16-bit). */
 extern void perform_orders_road(int u);
+extern void perform_orders_clear(int u);
 
 #define WORK_SETTLEMENTS 4
 #define WORK_TRIBES 8
@@ -24462,6 +24464,7 @@ static void set_up_the_pioneer_work(void)
     g_game.reveal_all = 0;
     g_game.game_flags = 0;
     generator_state = pioneer_work.generator_state;
+    g_cur_colony_idx = 0;
 }
 
 static void write_the_pioneer_work(void)
@@ -24475,6 +24478,7 @@ static void write_the_pioneer_work(void)
     write_exactly(g_tribes, sizeof pioneer_work.tribes);
     write_exactly(g_nations, sizeof pioneer_work.nations);
     write_exactly(&state, 4);
+    write_i16(g_cur_colony_idx);
 }
 
 /* use_tools shows its one message through the shared stand-in for popm, which only counts it.
@@ -24503,6 +24507,20 @@ static int road_worked(void *name, int chosen, void *typed, int kind)
 }
 
 static void run_perform_orders_road_cases(void) { run_popup_ask_cases(road_worked); }
+
+static int clearing_worked(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_pioneer_work();
+    perform_orders_clear(pioneer_work.unit);
+    write_the_pioneer_work();
+    return 0;
+}
+
+static void run_perform_orders_clear_cases(void) { run_popup_ask_cases(clearing_worked); }
 
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
@@ -27419,6 +27437,7 @@ const struct oracle_runner window_system_runners[] = {
     { "UpdateTerrainRegion", run_UpdateTerrainRegion_cases },
     { "DrawMapRegion", run_DrawMapRegion_cases },
     { "perform_orders_road", run_perform_orders_road_cases },
+    { "perform_orders_clear", run_perform_orders_clear_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
