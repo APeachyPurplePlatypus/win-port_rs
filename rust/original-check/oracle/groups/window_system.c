@@ -17159,6 +17159,20 @@ static void draw_DrawVillagesRegion(void)
 }
 static void run_DrawVillagesRegion_cases(void) { run_drawn_cases(draw_DrawVillagesRegion); }
 
+/* draw_settlements_view: as DrawVillagesRegion, over the part of the map the main window
+ * shows, of the region's columns and rows; the region's first column and row are not used. */
+extern void draw_settlements_view(void);
+
+static void draw_draw_settlements_view(void)
+{
+    set_up_the_villages();
+    g_view_w = villages_given.region[2];
+    g_view_h = villages_given.region[3];
+    draw_settlements_view();
+    write_the_settlements_angers();
+}
+static void run_draw_settlements_view_cases(void) { run_drawn_cases(draw_draw_settlements_view); }
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -24889,6 +24903,7 @@ const struct oracle_runner window_system_runners[] = {
     { "TeepeeDraw", run_TeepeeDraw_cases },
     { "DrawVillages", run_DrawVillages_cases },
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
+    { "draw_settlements_view", run_draw_settlements_view_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },

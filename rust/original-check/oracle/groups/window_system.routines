@@ -720,3 +720,4 @@ create_colony
 ColonyHammerBuy
 DrawVillages
 DrawVillagesRegion
+draw_settlements_view

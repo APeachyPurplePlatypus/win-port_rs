@@ -224,7 +224,9 @@ use colonization_rules::map_unit_picture::{
     generate_active_unit, generate_unit, generate_unit_stack, generate_units, generate_units_region,
 };
 use colonization_rules::map_view::MapCursor;
-use colonization_rules::map_villages::{draw_villages, draw_villages_region};
+use colonization_rules::map_villages::{
+    draw_settlements_view, draw_villages, draw_villages_region,
+};
 use colonization_rules::map_window::{
     map_draw_unit_marks, map_win_draw_cursor, map_win_piece_icon_draw, map_win_recenter,
     map_win_reposition, map_win_set_zoom, map_win_show_map, map_win_show_map_all,
@@ -43627,6 +43629,28 @@ fn draw_villages_region_matches_the_original() {
                 first_row,
                 columns,
                 rows,
+                START_FONTS[0],
+            );
+            ([0, 0], settlements_angers(game))
+        },
+    );
+}
+
+/// As `DrawVillagesRegion`'s cases, over the whole view, as many columns and rows as the
+/// region's.
+#[test]
+fn draw_settlements_view_matches_the_original() {
+    assert_drawn_with_more_as_the_original(
+        "draw_settlements_view",
+        &villages_cases(0x7113),
+        |case, game, system| {
+            set_up_drawn_villages(case, game);
+            [game.view.columns, game.view.rows] = [case.region[2], case.region[3]];
+            draw_settlements_view(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
                 START_FONTS[0],
             );
             ([0, 0], settlements_angers(game))
