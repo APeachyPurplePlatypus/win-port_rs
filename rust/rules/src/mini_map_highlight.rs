@@ -1,0 +1,228 @@
+//! Showing the active unit on the small map, by filling its square with a colour that blinks.
+
+use crate::arithmetic::{max_int_1060_63f4, min_int_1060_641a, shift_left_in_sixteen_bits};
+use crate::control_chain::Controls;
+use crate::drawing::Port;
+use crate::game::Game;
+use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
+use crate::map_planes::position_of_square;
+use crate::map_searches::top_unit_in_square;
+use crate::mini_window::MiniMapLayout;
+use crate::nation::EUROPEAN_NATION_COUNT;
+use crate::popup_text::PopupFonts;
+use crate::record::{field_position, table_byte};
+use crate::screen_area::{rect_height_1060_63d4, rect_width_1060_63b5, Rect};
+use crate::tribe::TRIBE_COUNT;
+use crate::unit::{Unit, OWNER_AND_FLAGS_OFFSET, X_OFFSET, Y_OFFSET};
+use crate::window_classes::ReportWindowParts;
+use crate::window_ref::Screen;
+use crate::window_system::copy_rect_to_screen_1060_631c;
+
+const ROUTINE: &str = "MiniWin_HighlightActiveUnit_cell";
+
+/// A site byte's bit for the first nation that has seen the square; the next nations' follow.
+const SEEN_BY_FIRST_NATION: u16 = 0x10;
+/// The same bits in a unit's owner byte, for the first nation that has seen the unit.
+const UNIT_SEEN_BY_FIRST_NATION: u16 = 0x10;
+const UNIT_FEATURE: u8 = 0x01;
+const SETTLEMENT_FEATURE: u8 = 0x02;
+/// The holder of a square is in the high four bits of its continent byte.
+const HOLDER_SHIFT: u8 = 4;
+const SPAIN: i16 = 2;
+/// The colours the active unit's square blinks in: Spain's, whose map colour is the usual
+/// one, and everyone else's.
+const BLINK_COLOUR_FOR_SPAIN: i16 = 0xf9;
+const BLINK_COLOUR: i16 = 0xff;
+/// The holder taken where the original reads a register it never set.
+const HOLDER_NEVER_NAMED: u8 = 0;
+
+/// The parts of the mini window that drawing on its small map needs.
+pub struct MiniMapPicture<'a> {
+    pub port: &'a Port,
+    pub screen: &'a Screen,
+    /// The window's own rectangle, whose size sets the size of the small map's squares.
+    pub frame: &'a Rect,
+    /// The area of the window the small map is drawn in.
+    pub map_area: &'a Rect,
+}
+
+/// The original's `MiniWin_HighlightActiveUnit_cell`: sweeps a part of the small map, from
+/// `x` and `y` for `columns` by `rows` squares, row by row, looking at each square's holder
+/// as the small map's colours would; at the square whose place in the sweep is the active
+/// unit's column and row, fills that square with the blink colour, or with the colour of the
+/// holder last seen, copies it to the screen and stops. Nothing is done while the turn is
+/// to end. Searching a square that shows units for its top unit can tell the player of
+/// units the map shows and the unit table lacks.
+#[allow(clippy::too_many_arguments)]
+pub fn mini_win_highlight_active_unit_cell(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    picture: &MiniMapPicture,
+    x: i16,
+    y: i16,
+    columns: i16,
+    rows: i16,
+    viewer: i16,
+    is_drawn_white: bool,
+    is_blink_on: bool,
+    fonts: PopupFonts,
+) {
+    if game.header.is_end_of_turn_pending() {
+        return;
+    }
+    game.mini_map = small_map_layout(game, picture.frame);
+    let layout = game.mini_map;
+    let seen_by_viewer = if viewer >= 0 {
+        shift_left_in_sixteen_bits(SEEN_BY_FIRST_NATION, viewer)
+    } else {
+        0
+    };
+    let first_square = position_of_square(game.map_size, x, y);
+    let map_width = game.map_size.width;
+    let mut square = Rect {
+        left: layout.origin_x,
+        top: layout.origin_y,
+        right: layout.origin_x.wrapping_add(layout.square_width),
+        bottom: layout.origin_y.wrapping_add(layout.square_height),
+    }
+    .offset_by(picture.map_area.left, picture.map_area.top);
+    // BUG(1995) B124: the holder starts as a register the original never sets.
+    let mut holder = HOLDER_NEVER_NAMED;
+    for row in 0..rows {
+        for column in 0..columns {
+            let position = first_square
+                .wrapping_add(row.wrapping_mul(map_width) as u16)
+                .wrapping_add(column as u16);
+            let features = plane_byte(&game.map.features, position);
+            let square_holder = plane_byte(&game.map.continents, position) >> HOLDER_SHIFT;
+            let sites = plane_byte(&game.map.sites, position);
+            let is_hidden = seen_by_viewer != 0 && seen_by_viewer & u16::from(sites) == 0;
+            if !is_drawn_white && !is_hidden {
+                let is_holder_shown = features & SETTLEMENT_FEATURE != 0
+                    || features & UNIT_FEATURE != 0
+                        && is_top_unit_seen(
+                            game,
+                            host,
+                            controls,
+                            report,
+                            x.wrapping_add(column),
+                            y.wrapping_add(row),
+                            viewer,
+                            fonts,
+                        );
+                if is_holder_shown {
+                    holder = square_holder;
+                }
+            }
+            if is_the_active_units_square(game, column, row) {
+                let colour = if !is_blink_on {
+                    holder_colour(game, holder)
+                } else if game.header.turn_nation() == SPAIN {
+                    BLINK_COLOUR_FOR_SPAIN
+                } else {
+                    BLINK_COLOUR
+                };
+                host.fill_area(picture.port, &square, colour);
+                copy_rect_to_screen_1060_631c(host, picture.port, picture.screen, Some(&square));
+                return;
+            }
+            square = square.offset_by(layout.square_width, 0);
+        }
+        square = square.offset_by(0, layout.square_height);
+        square.left = picture.map_area.left.wrapping_add(layout.origin_x);
+        square.right = picture
+            .map_area
+            .left
+            .wrapping_add(layout.square_width)
+            .wrapping_add(layout.origin_x);
+    }
+}
+
+/// The size of the small map's squares, as many whole pixels as fit the window for each
+/// square of the map and at least one, and where the small map starts so that it is
+/// centred in the window.
+fn small_map_layout(game: &Game, frame: &Rect) -> MiniMapLayout {
+    let width = rect_width_1060_63b5(frame);
+    let height = rect_height_1060_63d4(frame);
+    let map_size = game.map_size;
+    let square_width = max_int_1060_63f4(divided(width, map_size.width), 1);
+    let square_height = max_int_1060_63f4(divided(height, map_size.height), 1);
+    let columns_shown = min_int_1060_641a(width.wrapping_div(square_width), map_size.width);
+    let rows_shown = min_int_1060_641a(height.wrapping_div(square_height), map_size.height);
+    let width_left = width.wrapping_sub(columns_shown.wrapping_mul(square_width));
+    let height_left = height.wrapping_sub(rows_shown.wrapping_mul(square_height));
+    MiniMapLayout {
+        origin_x: width_left >> 1,
+        origin_y: height_left >> 1,
+        square_width,
+        square_height,
+    }
+}
+
+/// Panics for a map of no width or height, which the original divides by.
+fn divided(size: i16, squares: i16) -> i16 {
+    assert!(squares != 0, "{ROUTINE} divides by a map size of 0");
+    size.wrapping_div(squares)
+}
+
+fn plane_byte(plane: &[u8], position: u16) -> u8 {
+    let position = usize::from(position);
+    assert!(
+        position < plane.len(),
+        "{ROUTINE} reads byte {position} of a map plane that holds {}",
+        plane.len()
+    );
+    plane[position]
+}
+
+/// Whether the square has a top unit that the viewer has seen, or the whole map is shown.
+#[allow(clippy::too_many_arguments)]
+fn is_top_unit_seen(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    x: i16,
+    y: i16,
+    viewer: i16,
+    fonts: PopupFonts,
+) -> bool {
+    let top_unit = top_unit_in_square(game, host, controls, report, x, y, fonts);
+    if top_unit < 0 {
+        return false;
+    }
+    let owner_and_flags = unit_byte(game, top_unit, OWNER_AND_FLAGS_OFFSET);
+    let seen_by_viewer = shift_left_in_sixteen_bits(UNIT_SEEN_BY_FIRST_NATION, viewer);
+    seen_by_viewer & u16::from(owner_and_flags) != 0 || game.header.is_whole_map_shown()
+}
+
+/// Whether the active unit's column and row are the sweep's own count of columns and rows.
+fn is_the_active_units_square(game: &Game, column: i16, row: i16) -> bool {
+    let active_unit = game.header.selected_unit();
+    i16::from(unit_byte(game, active_unit, X_OFFSET)) == column
+        && i16::from(unit_byte(game, active_unit, Y_OFFSET)) == row
+}
+
+fn unit_byte(game: &Game, unit: i16, offset: usize) -> u8 {
+    let position = field_position::<Unit>(unit, offset);
+    table_byte(&game.units.records, position, ROUTINE)
+}
+
+/// A power's map colour, or a tribe's.
+///
+/// Panics for a holder past the tribes, whose colour the original reads past their table.
+fn holder_colour(game: &Game, holder: u8) -> i16 {
+    let powers = usize::from(EUROPEAN_NATION_COUNT);
+    let holder = usize::from(holder);
+    if holder < powers {
+        return i16::from(game.nation_colours[holder]);
+    }
+    let tribe = holder - powers;
+    assert!(
+        tribe < TRIBE_COUNT,
+        "{ROUTINE} reads the colour of holder {holder}, past the tribes' colours"
+    );
+    i16::from(game.data_tables.tribe_colours[tribe])
+}

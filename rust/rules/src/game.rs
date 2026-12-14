@@ -107,6 +107,7 @@ const TURN_COUNTER_OFFSET: usize = 14;
 const BASE_SALES_OFFSET: usize = 106;
 const VIEW_MODE_OFFSET: usize = 16;
 const GAME_IN_PROGRESS_OFFSET: usize = 66;
+const END_OF_TURN_PENDING_OFFSET: usize = 70;
 const WAR_STARTED_OFFSET: usize = 72;
 const SELECTED_UNIT_OFFSET: usize = 18;
 const TURN_NATION_OFFSET: usize = 20;
@@ -298,6 +299,11 @@ impl GameHeader {
     /// Whether the whole map is shown to every nation.
     pub fn is_whole_map_shown(&self) -> bool {
         read_i16(&self.0, IS_WHOLE_MAP_SHOWN_OFFSET) != 0
+    }
+
+    /// Whether the turn is to end once the computer players have moved.
+    pub fn is_end_of_turn_pending(&self) -> bool {
+        read_i16(&self.0, END_OF_TURN_PENDING_OFFSET) != 0
     }
 
     /// The level of difficulty, from 0 for the easiest.
