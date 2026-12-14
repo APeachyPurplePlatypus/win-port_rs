@@ -106,7 +106,10 @@ fn colony_name(game: &Game, colony: usize) -> Vec<u8> {
     terminated_text(&record.0, NAME_OFFSET, ROUTINE).to_vec()
 }
 
-fn play_the_mood_of_war(game: &mut Game, host: &mut (impl CdPlayer + SoundPlayer + TickClock)) {
+pub(crate) fn play_the_mood_of_war(
+    game: &mut Game,
+    host: &mut (impl CdPlayer + SoundPlayer + TickClock),
+) {
     let shared = RefCell::new(host);
     force_mood(
         game,

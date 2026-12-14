@@ -394,6 +394,7 @@ use colonization_rules::stack_placing::{
 use colonization_rules::stop_orders::route_order;
 use colonization_rules::stop_picking::dest_get;
 use colonization_rules::stop_setting::route_name;
+use colonization_rules::succession::conquest;
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
     SUPER_WIN_LEFT_MOUSE_DOWN, SUPER_WIN_RIGHT_MOUSE_DOWN,
@@ -1053,7 +1054,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 237] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 238] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1396,6 +1397,10 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 237] = [
     (
         b"INDIANWARFARE",
         b"%STRING0 and %STRING1 against %STRING2 of %STRING3\n\0",
+    ),
+    (
+        b"SUCCESSION",
+        b"%STRING0, %STRING1: the %STRING3 yield to the %STRING2\n\0",
     ),
 ];
 
@@ -17592,6 +17597,7 @@ const PATH_WINDOW_SQUARES: usize = 16 * 16;
 const PATH_REACH: i16 = 8;
 
 /// A short-range route searched by `close_move`, as in its runner.
+#[derive(Clone)]
 struct CloseMoveCase {
     planes: [[u8; PATH_MAP_SQUARES]; 4],
     scenery_seed: i16,
@@ -17942,6 +17948,7 @@ const STATS_TABLE_BYTES: usize = 12 * STATS_NATION_BYTES
 /// One power counted by `collect_stats`, as in its runner: the map and route state of
 /// [`CloseMoveCase`], the units, colonies and settlements, the kinds' figures the count
 /// reads, and every table it fills as it stands beforehand.
+#[derive(Clone)]
 struct CollectStatsCase {
     route: CloseMoveCase,
     nation: i16,
@@ -18147,6 +18154,11 @@ fn collect_stats_case(
         case.nation,
         START_FONTS[0],
     );
+    ([0, 0], stats_census_written(game))
+}
+
+/// What `collect_stats`'s runner writes after the count.
+fn stats_census_written(game: &Game) -> Vec<u8> {
     let mut answer = stats_tables(game);
     let siege = game.siege;
     for number in [
@@ -18188,7 +18200,7 @@ fn collect_stats_case(
         answer.extend(number.to_le_bytes());
     }
     answer.extend(path_state(game));
-    ([0, 0], answer)
+    answer
 }
 
 /// A square inside the map's border that no colony or settlement already stands on.
@@ -32671,6 +32683,7 @@ struct AskCase {
     market: Option<MarketCase>,
     tax: Option<TaxCase>,
     intervention: Option<InterventionCase>,
+    conquest: Option<ConquestCase>,
     king_tax: Option<KingTaxCase>,
     demand: Option<DemandCase>,
     welcome: Option<WelcomeCase>,
@@ -35152,6 +35165,111 @@ fn random_intervention_case(dice: &mut Dice) -> InterventionCase {
         mother_country: dice.roll(4) as i16,
         game_flags: dice.pick(&GAME_FLAGS_GIVEN),
         populations: std::array::from_fn(|_| dice.pick(&INTERVENTION_POPULATIONS)),
+    }
+}
+
+/// The succession's own case, laid over the tax's case and `collect_stats`'s: the powers'
+/// units, colonies, settlements and squares, who plays, the mother country, the selected unit
+/// and who controls each power.
+#[derive(Clone)]
+struct ConquestCase {
+    census: Box<CollectStatsCase>,
+    player_nation: i16,
+    mother_country: i16,
+    selected_unit: i16,
+    controls: [i8; 4],
+}
+
+impl ConquestCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.census.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.player_nation,
+            self.mother_country,
+            self.selected_unit,
+        ]));
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        set_up_collect_stats_case(&self.census, game);
+        game.nation_adjectives = std::array::from_fn(|power| (power as i16 + 1) % 2);
+        game.header.set_player_nation(self.player_nation);
+        game.header.set_mother_country(self.mother_country);
+        game.header.set_selected_unit(self.selected_unit);
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control));
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = stats_census_written(game);
+        bytes.extend(numbers_bytes(&[
+            game.header.unit_count(),
+            game.header.colony_count(),
+            game.header.settlement_count(),
+        ]));
+        for unit in &game.units.records[..STATS_UNITS] {
+            bytes.extend(unit.0);
+        }
+        for colony in &game.colonies[..STATS_COLONIES] {
+            bytes.extend(colony.0);
+        }
+        for settlement in &game.settlements[..STATS_SETTLEMENTS] {
+            bytes.extend(settlement.0);
+        }
+        bytes.extend(&game.map.continents);
+        bytes.extend(&game.map.sites);
+        bytes.extend(
+            game.nation_texts[..4]
+                .iter()
+                .map(|nation_text| nation_text.control().0 as u8),
+        );
+        bytes.extend(numbers_bytes(&[
+            game.header.mother_country(),
+            game.header.selected_unit(),
+        ]));
+        bytes
+    }
+}
+
+/// Players among the four powers and outside them, whose low byte is all the succession
+/// compares.
+const SUCCESSION_PLAYERS: [i16; 6] = [0, 1, 2, 3, 0x102, -1];
+const SUCCESSION_SELECTED_UNITS: [i16; 5] = [0, 1, 5, 29, -1];
+/// Missions of each power and none, with and without the high nibble's bits.
+const SUCCESSION_MISSIONS: [u8; 8] = [0x00, 0x01, 0x02, 0x03, 0x13, 0xa1, 0xff, 0x0f];
+
+/// Left out: games where no power but the loser is left for a computer player, where the
+/// port stops; at least two powers are not played by a person.
+fn random_conquest_case(dice: &mut Dice) -> ConquestCase {
+    let mut census = random_collect_stats_case(dice);
+    for colony in &mut census.colonies {
+        let bells = dice.pick(&[0, 1, 0x1234_5678, -1]);
+        colony[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&i32::to_le_bytes(bells));
+    }
+    for settlement in &mut census.settlements {
+        settlement[settlement::MISSION_OFFSET] = dice.pick(&SUCCESSION_MISSIONS);
+    }
+    for colony in &census.colonies {
+        if dice.roll(2) == 0 {
+            let square =
+                usize::from(colony[1]) * PATH_MAP_COLUMNS as usize + usize::from(colony[0]);
+            let continent = &mut census.route.planes[2][square];
+            *continent = (dice.roll(16) as u8) << 4 | (*continent & 0x0f);
+        }
+    }
+    let mut controls: [i8; 4] = std::array::from_fn(|_| dice.pick(&[0, 1, 1, 2]));
+    while controls.iter().filter(|&&control| control != 0).count() < 2 {
+        controls[dice.roll(4) as usize] = 1;
+    }
+    ConquestCase {
+        census: Box::new(census),
+        player_nation: dice.pick(&SUCCESSION_PLAYERS),
+        mother_country: dice.roll(4) as i16,
+        selected_unit: dice.pick(&SUCCESSION_SELECTED_UNITS),
+        controls,
     }
 }
 
@@ -41462,6 +41580,9 @@ impl AskCase {
         if let Some(intervention) = &self.intervention {
             bytes.extend(intervention.oracle_input());
         }
+        if let Some(conquest) = &self.conquest {
+            bytes.extend(conquest.oracle_input());
+        }
         if let Some(king_tax) = &self.king_tax {
             bytes.extend(king_tax.oracle_input());
         }
@@ -41729,6 +41850,9 @@ impl AskCase {
         }
         if let Some(intervention) = &self.intervention {
             intervention.set_up(&mut game);
+        }
+        if let Some(conquest) = &self.conquest {
+            conquest.set_up(&mut game);
         }
         if let Some(king_tax) = &self.king_tax {
             king_tax.set_up(&mut game);
@@ -42023,6 +42147,9 @@ impl AskCase {
         }
         if self.intervention.is_some() || self.cheat_test.is_some() {
             bytes.extend(game.header.game_flags().to_le_bytes());
+        }
+        if self.conquest.is_some() {
+            bytes.extend(ConquestCase::written(&game));
         }
         if self.edict.is_some() {
             bytes.extend(EdictCase::written(&game));
@@ -42332,6 +42459,9 @@ enum Asking {
     /// A foreign power declares for the rebels, as the tax's case and the intervention's
     /// give the game, which runs a popup once.
     Intervening,
+    /// A power leaves the game and another takes over what it had, as the tax's case and
+    /// the succession's give the game, which runs a popup once.
+    Conquering,
     /// The crown fills its war chest for the power given as the letters a box takes, and
     /// may buy a unit, which runs a popup once.
     Buying,
@@ -42630,6 +42760,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::Menacing => random_menaced_square(dice),
         Asking::Sighting => dice.roll(VILLAGE_COLONIES as u32) as i16,
         Asking::Intervening
+        | Asking::Conquering
         | Asking::AdjustingTax
         | Asking::DemandingTaxes
         | Asking::Welcoming
@@ -42968,12 +43099,17 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
     let mut tax = match asking {
         Asking::ChangingTaxes
         | Asking::Intervening
+        | Asking::Conquering
         | Asking::AdjustingTax
         | Asking::DemandingTaxes => Some(random_tax_case(dice)),
         _ => None,
     };
     let intervention = match asking {
         Asking::Intervening => Some(random_intervention_case(dice)),
+        _ => None,
+    };
+    let conquest = match asking {
+        Asking::Conquering => Some(random_conquest_case(dice)),
         _ => None,
     };
     let king_tax = match asking {
@@ -43394,6 +43530,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         market,
         tax,
         intervention,
+        conquest,
         king_tax,
         demand,
         welcome,
@@ -45511,6 +45648,23 @@ fn intervention_matches_the_original() {
         Asking::Intervening,
         3000,
         0x5ea0,
+    );
+}
+
+/// Successions over the powers' units, colonies, settlements and squares as `collect_stats`'s
+/// cases make them, each power played by a person, a computer or nobody, and players among
+/// the four powers and outside them.
+#[test]
+fn conquest_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "conquest",
+        |game, system, controls, report, _, _, fonts| {
+            conquest(game, system, controls, report, fonts);
+            0
+        },
+        Asking::Conquering,
+        1000,
+        0xc0c4,
     );
 }
 
