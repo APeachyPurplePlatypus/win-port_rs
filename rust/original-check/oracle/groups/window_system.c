@@ -9810,6 +9810,26 @@ static void draw_force_map(void)
 }
 static void run_force_map_cases(void) { run_drawn_cases(draw_force_map); }
 
+/* set_map_view_mode
+ * case: as set_center's, its cursor the square brought into view; then the zoom asked for
+ * (16-bit)
+ * answer: as set_center's, then the zoom (16-bit) */
+extern void set_map_view_mode(int mode);
+
+static void draw_set_map_view_mode(void)
+{
+    struct centring_case centring;
+    i16 zoom;
+
+    set_up_centring(&centring);
+    if (!read_exactly(&zoom, sizeof zoom))
+        exit(1);
+    set_map_view_mode(zoom);
+    write_centring();
+    write_i16(g_zoom);
+}
+static void run_set_map_view_mode_cases(void) { run_drawn_cases(draw_set_map_view_mode); }
+
 /* delete_colony
  * As DrawMap. Then come: the colony deleted; the powers' counts of colonies (a byte each);
  * the nation on turn; the count of trade routes; every route's record; the count of units;
@@ -10312,6 +10332,82 @@ static void draw_collect_stats(void)
     write_the_stats_census();
 }
 static void run_collect_stats_cases(void) { run_drawn_cases(draw_collect_stats); }
+
+/* plan_strategy
+ * case: collect_stats's case; then the turn, the difficulty and the game's flags (16-bit
+ *       each); each kind's plan bits (a byte each, kind by kind); each power's sixteen treaty
+ *       bytes; the tribe records; the region states, the plans, the goods' values, the tribes'
+ *       strengths by region (bytes, power or tribe by power or tribe); the regions' sizes and
+ *       the colonies with cargo (16-bit each); the cargo pickups as they stand
+ * answer: as collect_stats's; then the unit and colony records, the plans, the cargo pickups,
+ *         the region states, the sketch, the colonies with cargo, the region unit tallies,
+ *         the rival presence, and the regions marked for attack and for settling */
+#define PLAN_TREATY_BYTES 16
+#define PLAN_TRIBES 8
+#define PLAN_SKETCH_BYTES 0x10e
+#define PLAN_PICKUPS 16
+#define PLANS_OF_A_POWER 64
+
+extern void plan_strategy(int nation);
+
+struct plan_world {
+    i16 turn;
+    i16 difficulty;
+    i16 game_flags;
+    unsigned char plan_bits[UNIT_KINDS];
+    unsigned char treaties[EUROPEAN_NATIONS][PLAN_TREATY_BYTES];
+    Tribe tribes[PLAN_TRIBES];
+    unsigned char region_states[EUROPEAN_NATIONS][STATS_REGIONS];
+    Plan plans[EUROPEAN_NATIONS][PLANS_OF_A_POWER];
+    unsigned char goods_values[EUROPEAN_NATIONS][16];
+    unsigned char tribe_regions[PLAN_TRIBES][STATS_REGIONS];
+    i16 region_sizes[STATS_REGIONS];
+    i16 colonies_with_cargo[EUROPEAN_NATIONS];
+    Pickup pickups[PLAN_PICKUPS];
+} __attribute__((packed));
+
+static void draw_plan_strategy(void)
+{
+    struct stats_census census;
+    struct plan_world world;
+    int index;
+
+    set_up_the_stats_census(&census);
+    if (!read_exactly(&world, sizeof world))
+        exit(1);
+    g_game.turn_counter = world.turn;
+    g_game.difficulty = world.difficulty;
+    g_game.game_flags = world.game_flags;
+    for (index = 0; index < UNIT_KINDS; index++)
+        g_unit_types[index].bits = world.plan_bits[index];
+    for (index = 0; index < EUROPEAN_NATIONS; index++)
+        __builtin_memcpy((unsigned char *)&g_nations[index] + NATION_TREATIES,
+                         world.treaties[index], PLAN_TREATY_BYTES);
+    __builtin_memcpy(g_tribes, world.tribes, sizeof world.tribes);
+    __builtin_memcpy(g_region_state, world.region_states, sizeof world.region_states);
+    __builtin_memcpy(g_plans, world.plans, sizeof world.plans);
+    __builtin_memcpy(g_goods_value, world.goods_values, sizeof world.goods_values);
+    __builtin_memcpy(g_tribe_region, world.tribe_regions, sizeof world.tribe_regions);
+    __builtin_memcpy(g_region_size, world.region_sizes, sizeof world.region_sizes);
+    for (index = 0; index < EUROPEAN_NATIONS; index++)
+        g_colony_tally[index] = world.colonies_with_cargo[index];
+    __builtin_memcpy(g_cargo_pickups, world.pickups, sizeof world.pickups);
+    plan_strategy(census.nation);
+    write_the_stats_census();
+    write_exactly(g_units, STATS_UNITS * sizeof(Unit));
+    write_exactly(g_colonies, STATS_COLONIES * sizeof(Colony));
+    write_exactly(g_plans, sizeof world.plans);
+    write_exactly(g_cargo_pickups, PLAN_PICKUPS * sizeof(Pickup));
+    write_exactly(g_region_state, sizeof world.region_states);
+    write_exactly(g_sketch, PLAN_SKETCH_BYTES);
+    for (index = 0; index < EUROPEAN_NATIONS; index++)
+        write_i16(g_colony_tally[index]);
+    write_exactly(g_region_unit_tally, STATS_REGIONS);
+    write_exactly(g_region_pop, STATS_REGIONS);
+    write_i16(g_land_claim);
+    write_i16(g_sea_claim);
+}
+static void run_plan_strategy_cases(void) { run_drawn_cases(draw_plan_strategy); }
 
 /* A child window's caption is set over the title it had.
  * numbers: as ColChild_DrawTitleBar's; which caption
@@ -26640,10 +26736,12 @@ const struct oracle_runner window_system_runners[] = {
     { "set_center", run_set_center_cases },
     { "possibly_center", run_possibly_center_cases },
     { "force_map", run_force_map_cases },
+    { "set_map_view_mode", run_set_map_view_mode_cases },
     { "delete_colony", run_delete_colony_cases },
     { "close_move", run_close_move_cases },
     { "move_dist", run_move_dist_cases },
     { "collect_stats", run_collect_stats_cases },
+    { "plan_strategy", run_plan_strategy_cases },
     { "compute_moves", run_compute_moves_cases },
     { "find_4", run_find_4_cases },
     { "far_move", run_far_move_cases },

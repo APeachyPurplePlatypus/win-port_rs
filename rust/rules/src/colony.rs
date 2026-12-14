@@ -1,6 +1,6 @@
 //! One colony record and the table of colonies.
 
-use crate::record::{read_i32, write_i16, write_i32, Record};
+use crate::record::{read_i16, read_i32, write_i16, write_i32, Record};
 
 pub const COLONY_RECORD_BYTES: usize = 202;
 pub const COLONY_TABLE_CAPACITY: usize = 48;
@@ -16,11 +16,14 @@ pub const AI_FLAGS_OFFSET: usize = 27;
 pub const AI_BESIEGED_FLAG: u8 = 0x01;
 /// The flag of a colony with enemy frigates near.
 pub const AI_BLOCKADED_FLAG: u8 = 0x02;
+/// The flag of a colony whose land the computer has yet to improve.
+pub const AI_LAND_UNIMPROVED_FLAG: u8 = 0x80;
 pub const STATUS_OFFSET: usize = 28;
 /// The status flag of a colony that ships can reach.
 const PORT_FLAG: u8 = 0x40;
 const TORIES_RISEN_FLAG: u8 = 0x01;
 const CONSTRUCTION_DONE_FLAG: u8 = 0x80;
+const DEFENDERS_WANTED_AGAINST_THREATS_OFFSET: usize = 30;
 pub const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.
 pub const JOBS_OFFSET: usize = 32;
@@ -35,6 +38,10 @@ pub const WORKPLACE_COUNT: usize = 20;
 pub const BUILDING_BITS_OFFSET: usize = 132;
 /// Two bytes of bits, one bit for each kind of goods the custom house sells.
 pub const CUSTOM_HOUSE_GOODS_OFFSET: usize = 138;
+const DEFENDERS_WANTED_OFFSET: usize = 142;
+const TURNS_SINCE_SHIP_OFFSET: usize = 143;
+/// One bit for each kind of goods whose stock changed.
+const CHANGED_GOODS_OFFSET: usize = 144;
 /// The hammers put into what the colony is building.
 pub const HAMMERS_OFFSET: usize = 146;
 pub const CONSTRUCTION_ITEM_OFFSET: usize = 148;
@@ -44,6 +51,7 @@ pub const CAPITOL_LEVEL_OFFSET: usize = 150;
 /// One byte per European power, non-zero for a power that has seen the colony.
 /// One 16-bit amount per kind of goods.
 pub const STOCK_OFFSET: usize = 154;
+const GOODS_AMOUNT_BYTES: usize = 2;
 pub const POPULATION_SEEN_OFFSET: usize = 186;
 /// One byte for each European power: how far it last saw the colony's first line of
 /// buildings built up.
@@ -182,6 +190,38 @@ impl Colony {
 
     pub fn set_wanted_goods(&mut self, goods: i8) {
         self.0[WANTED_GOODS_OFFSET] = goods as u8;
+    }
+
+    /// How many more defenders the computer wants in the colony.
+    pub fn defenders_wanted(&self) -> i8 {
+        self.0[DEFENDERS_WANTED_OFFSET] as i8
+    }
+
+    pub fn set_defenders_wanted(&mut self, defenders: i8) {
+        self.0[DEFENDERS_WANTED_OFFSET] = defenders as u8;
+    }
+
+    /// How many of the wanted defenders are wanted against a threat nearby.
+    pub fn defenders_wanted_against_threats(&self) -> u8 {
+        self.0[DEFENDERS_WANTED_AGAINST_THREATS_OFFSET]
+    }
+
+    pub fn set_defenders_wanted_against_threats(&mut self, defenders: u8) {
+        self.0[DEFENDERS_WANTED_AGAINST_THREATS_OFFSET] = defenders;
+    }
+
+    pub fn turns_since_ship(&self) -> i8 {
+        self.0[TURNS_SINCE_SHIP_OFFSET] as i8
+    }
+
+    /// One bit for each kind of goods whose stock changed, numbered from the low bit.
+    pub fn changed_goods(&self) -> i16 {
+        read_i16(&self.0, CHANGED_GOODS_OFFSET)
+    }
+
+    /// How much of a kind of goods the colony holds.
+    pub fn stock(&self, goods: usize) -> i16 {
+        read_i16(&self.0, STOCK_OFFSET + goods * GOODS_AMOUNT_BYTES)
     }
 
     /// The liberty bells the colony has gathered.

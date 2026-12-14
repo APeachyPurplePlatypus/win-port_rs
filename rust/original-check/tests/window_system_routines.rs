@@ -226,7 +226,9 @@ use colonization_rules::map_pictures::{
     generate_terrain_tile, MapArt, MapDrawing, OVERLAYS_PER_SQUARE, OVERLAY_SPRITE_COUNT,
 };
 use colonization_rules::map_planes::{is_colony, MapPlanes, OCEAN, SEA_LANE, UNIT_FEATURE};
-use colonization_rules::map_redraw::{draw_map, force_map, possibly_center, set_center};
+use colonization_rules::map_redraw::{
+    draw_map, force_map, possibly_center, set_center, set_map_view_mode,
+};
 use colonization_rules::map_region::{
     generate_terrain_map, generate_terrain_map_region, redraw_map_in_mode,
 };
@@ -296,6 +298,7 @@ use colonization_rules::pedia_window::{
     pedia_win_done, pedia_win_init, pedia_win_init_default, pedia_win_on_okclick, NewPediaWindow,
     PediaWindowParts, PEDIA_WIN_ON_OKCLICK,
 };
+use colonization_rules::pickup::{PICKUP_COUNT, PICKUP_RECORD_BYTES};
 use colonization_rules::picture_highlight::{
     draw_sprite_square, key_click, redraw_sprite_square, sprite_click,
 };
@@ -407,6 +410,7 @@ use colonization_rules::stack_placing::{
 use colonization_rules::stop_orders::route_order;
 use colonization_rules::stop_picking::dest_get;
 use colonization_rules::stop_setting::route_name;
+use colonization_rules::strategy_planning::plan_strategy;
 use colonization_rules::succession::conquest;
 use colonization_rules::super_window::{
     super_win_execute, super_win_go_away, super_win_init, SUPER_WIN_KEY_DOWN,
@@ -17642,6 +17646,84 @@ fn force_map_matches_the_original() {
     assert_drawn_with_more_as_the_original("force_map", &cases, force_map_case);
 }
 
+/// The map zoomed by `set_map_view_mode`, as in its runner: the case of [`SetCenterCase`],
+/// whose cursor is the square brought into view, then the zoom asked for.
+struct MapViewModeCase {
+    centring: SetCenterCase,
+    zoom: i16,
+}
+
+impl DrawnCaseWithMore for MapViewModeCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.centring.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.centring.more_input();
+        bytes.extend(self.zoom.to_le_bytes());
+        bytes
+    }
+}
+
+fn set_map_view_mode_case(
+    case: &MapViewModeCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_centring(&case.centring, game);
+    set_map_view_mode(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        case.zoom,
+        START_FONTS[0],
+    );
+    let mut answer = centring_state(game);
+    answer.extend(game.map_zoom.to_le_bytes());
+    (NO_NUMBERS, answer)
+}
+
+/// Every zoom there is, each side of the nearest and the farthest and the ends of a word, with
+/// the cursor on every side of the view and at the margin from each edge, on the map as
+/// `set_center`'s cases give it.
+#[test]
+fn set_map_view_mode_matches_the_original() {
+    const ZOOMS: [i16; 8] = [-0x8000, -1, 0, 1, 2, 3, 4, 0x7fff];
+    let mut dice = Dice(0x200a);
+    let cases: Vec<MapViewModeCase> = draw_map_cases(0x3b2, 0xd4b2)
+        .into_iter()
+        .map(|map| {
+            let first_shown = [dice.roll(5) as i16, dice.roll(5) as i16];
+            let last_shown = [dice.roll(7) as i16 - 1, dice.roll(7) as i16 - 1];
+            let view = [first_shown[0], first_shown[1], last_shown[0], last_shown[1]];
+            let mut centring = random_centring_case(&mut dice, map, view);
+            let mut near_edges = |first_shown: i16, last_shown: i16| {
+                let anywhere = dice.roll(15) as i16 - 5;
+                dice.pick(&[
+                    first_shown + 3,
+                    first_shown + 4,
+                    last_shown - 4,
+                    last_shown - 3,
+                    anywhere,
+                ])
+            };
+            centring.cursor = [
+                near_edges(first_shown[0], last_shown[0]),
+                near_edges(first_shown[1], last_shown[1]),
+            ];
+            MapViewModeCase {
+                centring,
+                zoom: dice.pick(&ZOOMS),
+            }
+        })
+        .filter(|case| !is_unit_on_unrecorded_colony(&case.centring))
+        .filter(|case| is_drawn_in_calls_compared(case, set_map_view_mode_case))
+        .collect();
+    eprintln!("set_map_view_mode cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("set_map_view_mode", &cases, set_map_view_mode_case);
+}
+
 fn force_map_case(
     case: &SetCenterCase,
     game: &mut Game,
@@ -18942,6 +19024,371 @@ fn collect_stats_matches_the_original() {
         .collect();
     eprintln!("collect_stats cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("collect_stats", &cases, collect_stats_case);
+}
+
+const PLAN_TREATY_BYTES: usize = 16;
+const PLAN_TRIBES: usize = 8;
+const PLAN_RECORD_BYTES: usize = 4;
+const PLAN_RECORDS: usize = 4 * 64;
+const PLAN_GOODS: usize = 16;
+const PLAN_TALLIES_OFFSET: usize = 12 * STATS_NATION_BYTES;
+const PLAN_REGION_TABLES_OFFSET: usize = STATS_TABLE_BYTES - 6 * STATS_NATION_BYTES * STATS_REGIONS;
+const COLONY_STATUS_OFFSET: usize = 28;
+const COLONY_THREAT_DEFENDERS_OFFSET: usize = 30;
+const COLONY_WANTED_DEFENDERS_OFFSET: usize = 142;
+const COLONY_TURNS_SINCE_SHIP_OFFSET: usize = 143;
+const COLONY_CHANGED_GOODS_OFFSET: usize = 144;
+const COLONY_WAREHOUSE_OFFSET: usize = 149;
+const COLONY_STOCK_OFFSET: usize = 154;
+const SETTLEMENT_SIZE_OFFSET: usize = 4;
+const SETTLEMENT_MISSION_OFFSET: usize = 5;
+const FIRST_WATER_KIND: u8 = 25;
+const TERRAIN_KIND_MASK: u8 = 0x1f;
+
+/// What `plan_strategy`'s runner reads after `collect_stats`'s world: the turn, the
+/// difficulty and the game's flags, the plans each unit kind takes on, the treaties and the
+/// tribes, and every table the planning reads or adds to.
+#[derive(Clone)]
+struct PlanStrategyCase {
+    census: CollectStatsCase,
+    turn: i16,
+    difficulty: i16,
+    game_flags: i16,
+    plan_bits: [u8; UNIT_TYPE_COUNT],
+    treaties: [[u8; PLAN_TREATY_BYTES]; 4],
+    tribes: [[u8; tribe::TRIBE_RECORD_BYTES]; PLAN_TRIBES],
+    region_states: [[u8; STATS_REGIONS]; 4],
+    plans: [[u8; PLAN_RECORD_BYTES]; PLAN_RECORDS],
+    goods_values: [[u8; PLAN_GOODS]; 4],
+    tribe_regions: [[u8; STATS_REGIONS]; PLAN_TRIBES],
+    region_sizes: [i16; STATS_REGIONS],
+    colonies_with_cargo: [i16; 4],
+    pickups: [[u8; PICKUP_RECORD_BYTES]; PICKUP_COUNT],
+}
+
+impl DrawnCaseWithMore for PlanStrategyCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.census.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.census.more_input();
+        for number in [self.turn, self.difficulty, self.game_flags] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.plan_bits);
+        bytes.extend(self.treaties.iter().flatten());
+        bytes.extend(self.tribes.iter().flatten());
+        bytes.extend(self.region_states.iter().flatten());
+        bytes.extend(self.plans.iter().flatten());
+        bytes.extend(self.goods_values.iter().flatten());
+        bytes.extend(self.tribe_regions.iter().flatten());
+        bytes.extend(self.region_sizes.iter().flat_map(|size| size.to_le_bytes()));
+        bytes.extend(
+            self.colonies_with_cargo
+                .iter()
+                .flat_map(|count| count.to_le_bytes()),
+        );
+        bytes.extend(self.pickups.iter().flatten());
+        bytes
+    }
+}
+
+fn set_up_plan_strategy_case(case: &PlanStrategyCase, game: &mut Game) {
+    set_up_collect_stats_case(&case.census, game);
+    game.header.set_turn_counter(case.turn);
+    game.header.set_difficulty(case.difficulty as u8);
+    game.header.set_game_flags(case.game_flags);
+    for (record, bits) in game.unit_types.iter_mut().zip(case.plan_bits) {
+        record.0[unit_type::FLAGS_OFFSET] = bits;
+    }
+    for (record, treaties) in game.nations.iter_mut().zip(case.treaties) {
+        record.0[colonization_rules::nation::TREATIES_OFFSET..][..PLAN_TREATY_BYTES]
+            .copy_from_slice(&treaties);
+    }
+    for (record, bytes) in game.tribes.iter_mut().zip(case.tribes) {
+        *record = Tribe(bytes);
+    }
+    game.region_states = case.region_states;
+    for (record, bytes) in game.plans.iter_mut().zip(case.plans) {
+        record.0 = bytes;
+    }
+    game.goods_values = case.goods_values;
+    game.tribe_region_strengths = case.tribe_regions;
+    game.regions.sizes = case.region_sizes;
+    game.colonies_with_cargo = case.colonies_with_cargo;
+    for (record, bytes) in game.pickups.iter_mut().zip(case.pickups) {
+        record.0 = bytes;
+    }
+}
+
+fn plan_strategy_case(
+    case: &PlanStrategyCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    set_up_plan_strategy_case(case, game);
+    plan_strategy(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        case.census.nation,
+        START_FONTS[0],
+    );
+    let mut answer = stats_census_written(game);
+    answer.extend(
+        game.units.records[..STATS_UNITS]
+            .iter()
+            .flat_map(|unit| unit.0),
+    );
+    answer.extend(
+        game.colonies[..STATS_COLONIES]
+            .iter()
+            .flat_map(|colony| colony.0),
+    );
+    answer.extend(game.plans.iter().flat_map(|plan| plan.0));
+    answer.extend(game.pickups.iter().flat_map(|pickup| pickup.0));
+    answer.extend(game.region_states.iter().flatten());
+    answer.extend(game.sketch.0.iter().flatten().map(|&marks| marks as u8));
+    answer.extend(
+        game.colonies_with_cargo
+            .iter()
+            .flat_map(|count| count.to_le_bytes()),
+    );
+    answer.extend(game.region_unit_tallies);
+    answer.extend(game.rival_presence);
+    answer.extend(game.regions_marked_for_attack.to_le_bytes());
+    answer.extend(game.regions_marked_for_settling.to_le_bytes());
+    ([0, 0], answer)
+}
+
+fn plan_square_index((x, y): (u8, u8)) -> usize {
+    usize::from(y) * PATH_MAP_COLUMNS as usize + usize::from(x)
+}
+
+/// Numbers the bodies of land and water afresh, so land lies on bodies other than the open
+/// ocean and the planning sees several, and puts the colonies and settlements on land.
+fn spread_plan_regions(dice: &mut Dice, case: &mut CollectStatsCase) {
+    let planes = &mut case.route.planes;
+    for square in 0..PATH_MAP_SQUARES {
+        let is_water = planes[0][square] & TERRAIN_KIND_MASK >= FIRST_WATER_KIND;
+        let region = if is_water {
+            dice.pick(&[1, 1, 1, 4])
+        } else {
+            dice.pick(&[0, 2, 3, 3, 5, 9, 15])
+        };
+        planes[2][square] = (planes[2][square] & 0xf0) | region;
+    }
+    let cities = case
+        .colonies
+        .iter()
+        .map(|colony| (colony[0], colony[1]))
+        .chain(case.settlements.iter().map(|place| (place[0], place[1])));
+    for square in cities.collect::<Vec<_>>() {
+        let at = plan_square_index(square);
+        let terrain = &mut case.route.planes[0][at];
+        if *terrain & TERRAIN_KIND_MASK >= FIRST_WATER_KIND {
+            *terrain =
+                (*terrain & !TERRAIN_KIND_MASK) | dice.roll(u32::from(FIRST_WATER_KIND)) as u8;
+            case.route.planes[2][at] &= 0xf0;
+            case.route.planes[2][at] |= dice.pick(&[0, 2, 3, 5]);
+        }
+    }
+}
+
+/// Gives the colonies the stores, wishes and flags the planning reads.
+fn fill_plan_colonies(dice: &mut Dice, case: &mut CollectStatsCase) {
+    for colony in &mut case.colonies {
+        colony[COLONY_STATUS_OFFSET] = dice.pick(&[0, 0x40, 0x40, 0x41, 0xc0]);
+        colony[COLONY_THREAT_DEFENDERS_OFFSET] = dice.pick(&[0, 0, 1, 3]);
+        colony[COLONY_WANTED_DEFENDERS_OFFSET] = dice.pick(&[0, 0, 1, 2, 3, 6, 0xff]);
+        colony[COLONY_TURNS_SINCE_SHIP_OFFSET] = dice.pick(&[0, 5, 0xfd, 100]);
+        let changed = dice.roll(0x10000) as u16;
+        colony[COLONY_CHANGED_GOODS_OFFSET..][..2].copy_from_slice(&changed.to_le_bytes());
+        colony[COLONY_WAREHOUSE_OFFSET] = dice.pick(&[0, 1, 2]);
+        for goods in 0..PLAN_GOODS {
+            let amount: i16 = dice.pick(&[
+                -5, 0, 0, 24, 50, 74, 75, 99, 100, 101, 124, 175, 200, 274, 300, 301, 8000, 16383,
+            ]);
+            colony[COLONY_STOCK_OFFSET + 2 * goods..][..2].copy_from_slice(&amount.to_le_bytes());
+        }
+    }
+}
+
+/// Gives every unit a settlement for a home, as a threat's top unit is judged by it, more
+/// kinds of orders and missions, and any condition flags; and marks each square with units
+/// as its owner's.
+fn fill_plan_units(dice: &mut Dice, case: &mut CollectStatsCase) {
+    let count = case.unit_count as usize;
+    for (index, unit) in case.units.iter_mut().enumerate() {
+        unit[4] = dice.roll(0x100) as u8;
+        unit[6] = dice.roll(STATS_SETTLEMENTS as u32) as u8;
+        unit[7] = dice.pick(&[0, 0, 0x41, 0x47, 0x31, 0x74, 0x69, 0x3f, 0xff]);
+        unit[8] = dice.pick(&[0, 0, 1, 2, 3, 5, 6, 0xa, 0xb, 0xc]);
+        let square = (unit[0], unit[1]);
+        let is_on_the_planes = usize::from(square.0) < PATH_MAP_COLUMNS as usize
+            && usize::from(square.1) < PATH_MAP_ROWS as usize;
+        if index < count && is_on_the_planes {
+            let at = plan_square_index(square);
+            let owner = unit[3] & 0x0f;
+            case.route.planes[2][at] = owner << 4 | (case.route.planes[2][at] & 0x0f);
+        }
+    }
+}
+
+fn fill_plan_settlements(dice: &mut Dice, case: &mut CollectStatsCase) {
+    for settlement in &mut case.settlements {
+        settlement[SETTLEMENT_SIZE_OFFSET] = dice.pick(&[0, 1, 3, 10, 0xff]);
+        settlement[SETTLEMENT_MISSION_OFFSET] = dice.pick(&[0xff, 0xff, 0, 2]);
+        for nation in 0..4 {
+            let anger: i16 = dice.pick(&[0, 50, 74, 75, 100, -1]);
+            settlement[SETTLEMENT_ANGER_OFFSET + 2 * nation..][..2]
+                .copy_from_slice(&anger.to_le_bytes());
+        }
+    }
+}
+
+/// Puts about a third of the units on the colonies' squares as soldiers, dragoons, artillery
+/// or pioneers, veterans or not and often of the colony's owner, so that colonies wanting
+/// defenders or offering cargo find some; then stacks the units again.
+fn garrison_plan_colonies(dice: &mut Dice, case: &mut CollectStatsCase) {
+    let colony_count = case.colony_count as u32;
+    if colony_count == 0 {
+        return;
+    }
+    for unit in &mut case.units {
+        if dice.roll(3) != 0 {
+            continue;
+        }
+        let colony = case.colonies[dice.roll(colony_count) as usize];
+        unit[0] = colony[0];
+        unit[1] = colony[1];
+        unit[2] = dice.pick(&[1, 1, 4, 4, 11, 2]);
+        unit[SPECIALTY_OFFSET] = dice.pick(&[21, 21, 0, 0xff]);
+        if dice.roll(2) == 0 {
+            unit[3] = (unit[3] & 0xf0) | colony[26];
+        }
+    }
+    for features in case.route.planes[1].iter_mut() {
+        *features &= !0x01;
+    }
+    stack_stats_units(case);
+}
+
+/// Makes the counts of units and colonies on each body of land, the populations, the
+/// strengths and the powers' tallies of unit kinds small in most cases, so that the
+/// comparisons with them go both ways.
+fn shrink_plan_counts(dice: &mut Dice, case: &mut CollectStatsCase) {
+    if dice.roll(4) == 0 {
+        return;
+    }
+    let tallies = &mut case.tables[PLAN_TALLIES_OFFSET..][..TALLIED_KINDS * STATS_NATION_BYTES];
+    for tally in tallies {
+        *tally = dice.pick(&[0, 0, 1, 2, 3]);
+    }
+    let table = STATS_NATION_BYTES * STATS_REGIONS;
+    let regions = &mut case.tables[PLAN_REGION_TABLES_OFFSET..];
+    for count in &mut regions[..2 * table] {
+        *count = dice.pick(&[0, 0, 0, 1, 1, 2, 3, 4]);
+    }
+    for population in &mut regions[2 * table..3 * table] {
+        *population = dice.pick(&[0, 0, 3, 7, 8, 9, 20]);
+    }
+    for strength in &mut regions[3 * table..4 * table] {
+        *strength = dice.pick(&[0, 0, 1, 2, 5, 9]);
+    }
+}
+
+/// Each power's prices, small in half the cases so that a colony's cargo is not always
+/// worth the most there is.
+fn random_plan_prices(dice: &mut Dice) -> [[u8; PLAN_GOODS]; 4] {
+    std::array::from_fn(|_| {
+        let is_cheap = dice.roll(2) == 0;
+        std::array::from_fn(|_| {
+            if is_cheap {
+                dice.pick(&[0, 0, 1, 2])
+            } else {
+                dice.roll(0x100) as u8
+            }
+        })
+    })
+}
+
+fn random_plan(dice: &mut Dice) -> [u8; PLAN_RECORD_BYTES] {
+    let place = |dice: &mut Dice| dice.pick(&[0, 1, 4, 9, 13, 18, 19, 0xff, 25]);
+    [
+        place(dice),
+        place(dice),
+        dice.pick(&[0xff, 0xff, 0, 1, 2, 3, 4, 5, 6, 7, 15]),
+        dice.pick(&[0, 1, 2, 3, 5, 9, 20, 100]),
+    ]
+}
+
+fn random_plan_tribe(dice: &mut Dice) -> [u8; tribe::TRIBE_RECORD_BYTES] {
+    let mut record: [u8; tribe::TRIBE_RECORD_BYTES] =
+        std::array::from_fn(|_| dice.roll(0x100) as u8);
+    for nation in 0..4 {
+        let anger: i16 = dice.pick(&[0, 50, 74, 75, 100, -1]);
+        record[TRIBE_ANGER_OFFSET + 2 * nation..][..2].copy_from_slice(&anger.to_le_bytes());
+    }
+    record
+}
+
+fn random_plan_strategy_case(dice: &mut Dice) -> PlanStrategyCase {
+    let mut census = random_collect_stats_case(dice);
+    garrison_plan_colonies(dice, &mut census);
+    shrink_plan_counts(dice, &mut census);
+    spread_plan_regions(dice, &mut census);
+    fill_plan_colonies(dice, &mut census);
+    fill_plan_units(dice, &mut census);
+    fill_plan_settlements(dice, &mut census);
+    PlanStrategyCase {
+        census,
+        turn: dice.pick(&[
+            0, 1, 36, 45, 49, 50, 60, 90, 100, 149, 150, 180, 181, 201, 300, 1000,
+        ]),
+        difficulty: dice.roll(5) as i16,
+        game_flags: dice.pick(&[0, 0, 1, 0x11]),
+        plan_bits: std::array::from_fn(|_| dice.pick(&[0, 0xff, 0x93, 0x13, 0x80, 0x02])),
+        treaties: std::array::from_fn(|_| {
+            std::array::from_fn(|_| {
+                dice.pick(&[
+                    0, 0x02, 0x20, 0x40, 0x48, 0x60, 0x28, 0x22, 0x01, 0x21, 0x41, 0x49, 0x61, 0x03,
+                ])
+            })
+        }),
+        tribes: std::array::from_fn(|_| random_plan_tribe(dice)),
+        region_states: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&[0, 0, 3, 4, 6]))
+        }),
+        plans: std::array::from_fn(|_| random_plan(dice)),
+        goods_values: random_plan_prices(dice),
+        tribe_regions: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&[0, 0, 1, 5, 200]))
+        }),
+        region_sizes: std::array::from_fn(|_| {
+            dice.pick(&[0, 10, 15, 16, 20, 40, 60, 63, 64, 80, 100, 120, 320])
+        }),
+        colonies_with_cargo: std::array::from_fn(|_| dice.pick(&[0, 1, 24])),
+        pickups: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(0x100) as u8)),
+    }
+}
+
+/// A power's planning on the maps of `collect_stats`'s check, with the colonies' stores and
+/// wishes, the settlements' sizes and missions, the plans already made, the treaties, the
+/// tribes' anger and every table the planning reads drawn at random. Colonies and settlements
+/// stand on land, and every unit's home is a settlement, so that no read leaves its table.
+/// Stores stay below 16384, so doubling one stays inside 16 bits.
+#[test]
+fn plan_strategy_matches_the_original() {
+    let mut dice = Dice(0x5747);
+    let cases: Vec<PlanStrategyCase> = (0..6000)
+        .map(|_| random_plan_strategy_case(&mut dice))
+        .filter(|case| is_drawn_in_calls_compared(case, plan_strategy_case))
+        .collect();
+    eprintln!("plan_strategy cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("plan_strategy", &cases, plan_strategy_case);
 }
 
 #[test]
