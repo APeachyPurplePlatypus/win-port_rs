@@ -5144,47 +5144,54 @@ __attribute__((weak)) void SetGlobalSpriteScale(int numerator, int denominator)
     note->numbers[1] = denominator;
 }
 
-static void run_drawn_cases(void (*draw)(void))
+/* Puts the case just read into the drawn window, the game's fonts and the rest of what a
+ * drawn case gives, but for the system's answer and the width of a letter. */
+static void set_up_the_drawn_window(void)
 {
     ColChild *child = (ColChild *)drawn_window;
     GRPort *port = (GRPort *)drawn_window;
 
+    __builtin_memset(drawn_window, UNTOUCHED_BYTE, sizeof drawn_window);
+    child->rect.left = drawn.inside[0];
+    child->rect.top = drawn.inside[1];
+    child->rect.right = drawn.inside[2];
+    child->rect.bottom = drawn.inside[3];
+    port->win = (void *)drawn.surface;
+    port->w = drawn.port_width;
+    ((DialogWin *)(drawn_window + PORT_DIALOG_BASE))->win = (void *)drawn.window;
+    g_font_small.hfont = drawn.font_handle;
+    g_font_small.height = drawn.font_height;
+    g_heading_font.hfont = drawn.font_handle + 1;
+    g_heading_font.height = drawn.font_height;
+    g_report_font.hfont = drawn.font_handle + 2;
+    g_report_font.height = drawn.font_height;
+    g_info_font_small.hfont = drawn.font_handle + 3;
+    g_info_font_small.height = drawn.font_height;
+    g_info_font_large.hfont = drawn.font_handle + 4;
+    g_info_font_large.height = drawn.font_height;
+    g_font_tiny.hfont = drawn.font_handle + 5;
+    g_font_tiny.height = drawn.font_height;
+    g_report_font_small.hfont = drawn.font_handle + 6;
+    g_report_font_small.height = drawn.font_height;
+    g_title_font.hfont = drawn.font_handle + 7;
+    g_title_font.height = drawn.font_height;
+    g_number_font.hfont = drawn.font_handle + 8;
+    g_number_font.height = drawn.font_height;
+    g_draw_color = (unsigned char)drawn.fill_color;
+    music_time_known = drawn.time_known;
+    music_minutes = drawn.minutes;
+    music_seconds = drawn.seconds;
+    set_europe(2);
+}
+
+static void run_drawn_cases(void (*draw)(void))
+{
     store_two_letter_texts();
     copy_to_port_listener = note_copy_to_port;
     while (read_exactly(&drawn, sizeof drawn)) {
-        __builtin_memset(drawn_window, UNTOUCHED_BYTE, sizeof drawn_window);
-        child->rect.left = drawn.inside[0];
-        child->rect.top = drawn.inside[1];
-        child->rect.right = drawn.inside[2];
-        child->rect.bottom = drawn.inside[3];
-        port->win = (void *)drawn.surface;
-        port->w = drawn.port_width;
-        ((DialogWin *)(drawn_window + PORT_DIALOG_BASE))->win = (void *)drawn.window;
-        g_font_small.hfont = drawn.font_handle;
-        g_font_small.height = drawn.font_height;
-        g_heading_font.hfont = drawn.font_handle + 1;
-        g_heading_font.height = drawn.font_height;
-        g_report_font.hfont = drawn.font_handle + 2;
-        g_report_font.height = drawn.font_height;
-        g_info_font_small.hfont = drawn.font_handle + 3;
-        g_info_font_small.height = drawn.font_height;
-        g_info_font_large.hfont = drawn.font_handle + 4;
-        g_info_font_large.height = drawn.font_height;
-        g_font_tiny.hfont = drawn.font_handle + 5;
-        g_font_tiny.height = drawn.font_height;
-        g_report_font_small.hfont = drawn.font_handle + 6;
-        g_report_font_small.height = drawn.font_height;
-        g_title_font.hfont = drawn.font_handle + 7;
-        g_title_font.height = drawn.font_height;
-        g_number_font.hfont = drawn.font_handle + 8;
-        g_number_font.height = drawn.font_height;
-        g_draw_color = (unsigned char)drawn.fill_color;
+        set_up_the_drawn_window();
         given.system_answer = (far_ref)drawn.text_length;
         width_of_a_letter = drawn.letter_width;
-        music_time_known = drawn.time_known;
-        music_minutes = drawn.minutes;
-        music_seconds = drawn.seconds;
-        set_europe(2);
         __builtin_memset(noted, 0, sizeof noted);
         calls_made = 0;
         drawn_result = 0;
@@ -17032,6 +17039,8 @@ extern Font *g_popup_font_small;
     "NOPLOW\0The land is plowed already\n\0" \
     "INDIANROAD\0The %STRING0 claim this land\n@OPTIONS\nCancel the road\nPay %NUMBER1 gold\nBuild it anyway\n\0" \
     "INDIANFOREST\0The %STRING0 claim this forest\n@OPTIONS\nCancel the clearing\nPay %NUMBER1 gold\nClear it anyway\n\0" \
+    "FINDCITY\0Find which colony?\n@PROMPT\nName:\n\0" \
+    "NOCITY\0No colony named %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -18676,6 +18685,154 @@ static void run_redraw_active_unit_tile_cases(void)
 {
     run_drawn_cases(draw_redraw_active_unit_tile);
 }
+
+/* MapWin_SlideIcon
+ * As DrawMapRegion, whose region and numbers[0] are not used. Then come: the records of
+ * unit 0, on the square it slides from, and unit 1; the count of units, the flags the
+ * picture is drawn with, the square it slides to, the game's flags, the cursor's square, the
+ * view mode and the half of the blink (16-bit each). The map window slid on is the game's
+ * own.
+ * answer: as DrawMapRegion's, then the square the map is centred on, the cursor's and the
+ * half of the blink (16-bit each) */
+struct slide_case {
+    Unit unit;
+    Unit carrier;
+    i16 unit_count;
+    i16 flags;
+    i16 to[2];
+    i16 game_flags;
+    i16 cursor[2];
+    i16 view_mode;
+    i16 cycle_flag;
+} __attribute__((packed));
+
+extern void MapWin_SlideIcon(MapWin *w, int u, int flags, int other, int x1, int y1, int x2,
+                             int y2);
+
+/* The C port paces each step of a slide; the 1995 game did not. */
+__attribute__((weak)) void port_slide_step(void) {}
+
+static void draw_MapWin_SlideIcon(void)
+{
+    struct map_region_case region;
+    struct slide_case given;
+
+    set_up_the_map_region(&region);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_units[0] = given.unit;
+    g_units[1] = given.carrier;
+    g_game.unit_count = given.unit_count;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_game.game_flags = given.game_flags;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    MapWin_SlideIcon(&g_map_window, 0, given.flags, -1, given.unit.x, given.unit.y,
+                     given.to[0], given.to[1]);
+    write_the_map_region();
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+}
+static void run_MapWin_SlideIcon_cases(void) { run_drawn_cases(draw_MapWin_SlideIcon); }
+
+/* find_city
+ * Run as popup_ask's runner runs it, the case's text, letters, typed text and flags unused.
+ * The case goes on with a drawn case and DrawMapRegion's, whose region and numbers[0] are not
+ * used; then: the menu's handle, the selected unit, the view mode before, which half of the
+ * blink the map is in and the cursor's column and row (16-bit each); the column and row of
+ * each of the first SET_VIEW_UNITS units and which of found_names each colony slot is
+ * called (one byte each).
+ * answer: before popup_ask's answer, as DrawMapRegion's, then the view mode, the colony
+ * made current, the map's centre, the cursor's column and row and the half of the blink
+ * (16-bit each) */
+extern void find_city(void);
+
+static const char *const found_names[] = {"Typed in", "TYPED IN", "typed IN", "Typed",
+                                          "Typed in!", ""};
+
+struct city_finding_case {
+    i16 menu_handle;
+    i16 selected_unit;
+    i16 view_mode;
+    i16 cycle_flag;
+    i16 cursor[2];
+    unsigned char squares[SET_VIEW_UNITS][2];
+    unsigned char names[COLONY_SLOTS];
+} __attribute__((packed));
+
+/* The run-time library's comparison ignoring case, as the C port's host gives it: letters
+ * folded to small ones, bytes compared as unsigned. */
+__attribute__((weak)) int STRICMP(char *one, char *other)
+{
+    for (;;) {
+        int one_byte = (unsigned char)*one++;
+        int other_byte = (unsigned char)*other++;
+
+        if (one_byte >= 'A' && one_byte <= 'Z')
+            one_byte += 'a' - 'A';
+        if (other_byte >= 'A' && other_byte <= 'Z')
+            other_byte += 'a' - 'A';
+        if (one_byte != other_byte || one_byte == 0)
+            return one_byte - other_byte;
+    }
+}
+
+/* Reads a drawn case and puts it in place, with the map, for a routine asked over the map. */
+static void set_up_the_map_asked_over(struct map_region_case *region)
+{
+    if (!read_exactly(&drawn, sizeof drawn))
+        exit(1);
+    set_up_the_drawn_window();
+    store_two_letter_texts();
+    number_the_row_pictures();
+    set_up_the_map_region(region);
+}
+
+static int city_found(void *name, int chosen, void *typed, int kind)
+{
+    struct map_region_case region;
+    struct city_finding_case given;
+    int slot;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_map_asked_over(&region);
+    if (!read_exactly(&given, sizeof given))
+        exit(1);
+    g_menu_owner.hmenu = given.menu_handle;
+    g_game.selected_unit = given.selected_unit;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    for (slot = 0; slot < SET_VIEW_UNITS; slot++) {
+        g_units[slot].x = given.squares[slot][0];
+        g_units[slot].y = given.squares[slot][1];
+    }
+    for (slot = 0; slot < COLONY_SLOTS; slot++)
+        __builtin_strcpy(g_colonies[slot].name, found_names[given.names[slot]]);
+    g_cur_colony_rec = g_colonies;
+    copy_to_port_listener = note_copy_to_port;
+    find_city();
+    copy_to_port_listener = 0;
+    write_the_map_region();
+    write_i16(g_game.view_mode);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+    return 0;
+}
+
+static void run_find_city_cases(void) { run_popup_ask_cases(city_found); }
 
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
@@ -27618,6 +27775,8 @@ const struct oracle_runner window_system_runners[] = {
     { "try_connect", run_try_connect_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
+    { "MapWin_SlideIcon", run_MapWin_SlideIcon_cases },
+    { "find_city", run_find_city_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
