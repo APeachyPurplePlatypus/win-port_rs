@@ -17058,6 +17058,107 @@ static void draw_TeepeeDraw(void)
 }
 static void run_TeepeeDraw_cases(void) { run_drawn_cases(draw_TeepeeDraw); }
 
+/* DrawVillages and DrawVillagesRegion
+ * Draw the settlements of the village's case, read after the drawn case, as TeepeeDraw's
+ * runner draws one. The village's case goes on with the villages' own case:
+ * case:    the sites plane (VILLAGE_MAP_BYTES bytes); the settlements there are; the view's
+ *          first and last column, first and last row, and its squares' width and height; the
+ *          view nation; whether the whole map is shown; the debug flags; the map's zoom; the
+ *          map window's zoom; the text colour; the part of the map drawn, as DrawVillagesRegion
+ *          takes it; each tribe's alarm at each power (16-bit each from the settlements there
+ *          are); each tribe's colour and each power's; each settlement's flags (one byte each);
+ *          each settlement's anger at each power (16-bit each).
+ * The map's port is MAP_PORT_SURFACE's.
+ * answer:  before the drawn case's answer, each settlement's anger at each power (16-bit
+ *          each). */
+struct villages_case {
+    unsigned char sites[VILLAGE_MAP_BYTES];
+    i16 settlement_count;
+    i16 view[4];
+    i16 square_width;
+    i16 square_height;
+    i16 view_nation;
+    i16 reveal_all;
+    i16 debug_flags;
+    i16 zoom;
+    i16 map_window_zoom;
+    i16 text_colour;
+    i16 region[4];
+    i16 tribe_alarms[TRIBE_RECORDS][4];
+    unsigned char tribe_colours[TRIBE_RECORDS];
+    unsigned char nation_colours[4];
+    unsigned char flags[VILLAGE_SETTLEMENTS];
+    i16 angers[VILLAGE_SETTLEMENTS][4];
+} __attribute__((packed));
+
+extern void DrawVillages(GRPort *port);
+extern void DrawVillagesRegion(int x0, int y0, int w, int h);
+
+static struct villages_case villages_given;
+
+static void set_up_the_villages(void)
+{
+    int index;
+    int power;
+
+    set_up_the_village();
+    if (!read_exactly(&villages_given, sizeof villages_given))
+        exit(1);
+    __builtin_memcpy(village_planes[3], villages_given.sites, VILLAGE_MAP_BYTES);
+    g_game.settlement_count = villages_given.settlement_count;
+    g_view_x0 = villages_given.view[0];
+    g_view_x1 = villages_given.view[1];
+    g_view_y0 = villages_given.view[2];
+    g_view_y1 = villages_given.view[3];
+    g_tile_w = villages_given.square_width;
+    g_tile_h = villages_given.square_height;
+    g_game.view_nation = villages_given.view_nation;
+    g_game.reveal_all = villages_given.reveal_all;
+    g_debug_flags = villages_given.debug_flags;
+    g_zoom = villages_given.zoom;
+    g_map_window.zoom = villages_given.map_window_zoom;
+    g_text_colour = (unsigned char)villages_given.text_colour;
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        for (power = 0; power < 4; power++)
+            g_tribes[index].anger[power] = villages_given.tribe_alarms[index][power];
+        g_tribe_colour[index] = villages_given.tribe_colours[index];
+    }
+    for (power = 0; power < 4; power++)
+        g_nation_colour[power] = villages_given.nation_colours[power];
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++) {
+        g_settlements[index].flags = villages_given.flags[index];
+        for (power = 0; power < 4; power++)
+            g_settlements[index].anger[power] = villages_given.angers[index][power];
+    }
+    __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+    g_map_port.win = (void *)MAP_PORT_SURFACE;
+}
+
+static void write_the_settlements_angers(void)
+{
+    int index;
+
+    for (index = 0; index < VILLAGE_SETTLEMENTS; index++)
+        write_exactly(g_settlements[index].anger, sizeof g_settlements[index].anger);
+}
+
+static void draw_DrawVillages(void)
+{
+    set_up_the_villages();
+    DrawVillages((GRPort *)drawn_window);
+    write_the_settlements_angers();
+}
+static void run_DrawVillages_cases(void) { run_drawn_cases(draw_DrawVillages); }
+
+static void draw_DrawVillagesRegion(void)
+{
+    set_up_the_villages();
+    DrawVillagesRegion(villages_given.region[0], villages_given.region[1],
+                       villages_given.region[2], villages_given.region[3]);
+    write_the_settlements_angers();
+}
+static void run_DrawVillagesRegion_cases(void) { run_drawn_cases(draw_DrawVillagesRegion); }
+
 /* menaced
  * Run as village_anger's runner runs it, the square given as the case's letters, its column
  * in the low byte and its row in the high byte, and the nation as the flags' low byte, signed,
@@ -24786,6 +24887,8 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },
     { "TeepeeDraw", run_TeepeeDraw_cases },
+    { "DrawVillages", run_DrawVillages_cases },
+    { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
     { "win_set_caption_1008_cf0f", run_win_set_caption_1008_cf0f_cases },
