@@ -10053,6 +10053,48 @@ static void draw_find_4(void)
 }
 static void run_find_4_cases(void) { run_drawn_cases(draw_find_4); }
 
+/* far_move
+ * case: the case of close_move, its start the unit's square and its target the square
+ *       sought; then whether the far route is shown for debugging and the start's block
+ *       kept from an earlier search (16-bit each, the block two), and the coarse grids of
+ *       land and of sea and the depths of an earlier search (COARSE_COLUMNS by COARSE_ROWS
+ *       bytes each, column by column)
+ * answer: whether the start's block is joined to the target's, as the drawn result; then
+ *         the start's block kept and whether a route was shown (16-bit each), the depths,
+ *         the moving nation and the state close_move answers */
+extern int far_move(int sx, int sy, int tx, int ty);
+
+static void draw_far_move(void)
+{
+    struct {
+        struct path_case route;
+        i16 is_far_route_shown;
+        i16 far_start[2];
+        unsigned char land[COARSE_COLUMNS][COARSE_ROWS];
+        unsigned char sea[COARSE_COLUMNS][COARSE_ROWS];
+        unsigned char depths[COARSE_COLUMNS][COARSE_ROWS];
+    } __attribute__((packed)) long_route;
+
+    if (!read_exactly(&long_route, sizeof long_route))
+        exit(1);
+    set_up_path_case(&long_route.route);
+    g_path_debug = long_route.is_far_route_shown;
+    g_far_start_x = long_route.far_start[0];
+    g_far_start_y = long_route.far_start[1];
+    __builtin_memcpy(g_coarse_grid_land, long_route.land, sizeof long_route.land);
+    __builtin_memcpy(g_coarse_grid_sea, long_route.sea, sizeof long_route.sea);
+    __builtin_memcpy(g_grid_depth, long_route.depths, sizeof long_route.depths);
+    drawn_result = far_move(long_route.route.start[0], long_route.route.start[1], long_route.route.target[0],
+                            long_route.route.target[1]);
+    write_i16(g_far_start_x);
+    write_i16(g_far_start_y);
+    write_i16(g_path_shown);
+    write_exactly(g_grid_depth, sizeof g_grid_depth);
+    write_i16(g_moving_nation);
+    write_path_state();
+}
+static void run_far_move_cases(void) { run_drawn_cases(draw_far_move); }
+
 /* compute_moves
  * case: the case of close_move, whose planes give the units and whose route state is set;
  *       then the terrain, feature, continent and site planes of a map of SURVEY_MAP_COLUMNS
@@ -25760,6 +25802,7 @@ const struct oracle_runner window_system_runners[] = {
     { "collect_stats", run_collect_stats_cases },
     { "compute_moves", run_compute_moves_cases },
     { "find_4", run_find_4_cases },
+    { "far_move", run_far_move_cases },
     { "MapWin_RevealHiddenTerrain", run_MapWin_RevealHiddenTerrain_cases },
     { "SuperWin_GoAway", run_SuperWin_GoAway_cases },
     { "load_game_file", run_load_game_file_cases },

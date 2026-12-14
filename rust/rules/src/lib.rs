@@ -118,6 +118,7 @@ pub mod expansion;
 pub mod exploration;
 pub mod fancy_text;
 pub mod far_pointer;
+pub mod far_route;
 pub mod fathers;
 pub mod field_assignment;
 pub mod field_status;

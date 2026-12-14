@@ -148,6 +148,7 @@ use colonization_rules::fancy_text::{
     draw_text_resource, draw_wrapped_text, parse_fancy_text_and_show,
 };
 use colonization_rules::far_pointer::FarPointer;
+use colonization_rules::far_route::far_move;
 use colonization_rules::fathers::{self, FATHER_COUNT};
 use colonization_rules::field_assignment::{
     preassign_colonist_to_field, preassign_colonists_to_fields,
@@ -17995,6 +17996,141 @@ fn find_4_matches_the_original() {
         .collect();
     eprintln!("find_4 cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("find_4", &cases, find_4_case);
+}
+
+/// A long-range route, as in `far_move`'s runner: the map and route state of
+/// [`CloseMoveCase`], its start the unit's square and its target the square sought, whether
+/// the far route is shown for debugging, the start's block kept from an earlier search, the
+/// grids of land and sea joins, and the depths an earlier search left.
+struct FarRouteCase {
+    route: CloseMoveCase,
+    is_far_route_shown: i16,
+    far_start: [i16; 2],
+    land: CoarseGrid,
+    sea: CoarseGrid,
+    depths: CoarseGrid,
+}
+
+impl DrawnCaseWithMore for FarRouteCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.route.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.route.more_input();
+        for number in [
+            self.is_far_route_shown,
+            self.far_start[0],
+            self.far_start[1],
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.land.as_flattened());
+        bytes.extend(self.sea.as_flattened());
+        bytes.extend(self.depths.as_flattened());
+        bytes
+    }
+}
+
+fn far_move_case(
+    case: &FarRouteCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    let route = &case.route;
+    set_up_path_case(route, game);
+    let path = &mut game.path_search;
+    path.is_far_route_shown = case.is_far_route_shown != 0;
+    [path.far_start_column, path.far_start_row] = case.far_start;
+    path.block_depths = case.depths;
+    game.coarse_land = case.land;
+    game.coarse_sea = case.sea;
+    let is_found = far_move(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        (route.start[0], route.start[1]),
+        (route.target[0], route.target[1]),
+        START_FONTS[0],
+    );
+    let path = &game.path_search;
+    let mut answer = Vec::new();
+    for number in [
+        path.far_start_column,
+        path.far_start_row,
+        i16::from(path.is_shown),
+    ] {
+        answer.extend(number.to_le_bytes());
+    }
+    answer.extend(path.block_depths.as_flattened());
+    answer.extend(path.moving_nation.to_le_bytes());
+    answer.extend(path_state(game));
+    ([i16::from(is_found), 0], answer)
+}
+
+/// A grid of joins: each block joined to each neighbour inside the grid now and then, both
+/// ways as `compute_moves` joins them, with a join one way only here and there.
+fn joined_grid(dice: &mut Dice) -> CoarseGrid {
+    let joins_in_eight = dice.pick(&[1, 3, 5, 7]);
+    let mut grid: CoarseGrid = [[0; 18]; 15];
+    for column in 0..15i16 {
+        for row in 0..18i16 {
+            for direction in 0..8usize {
+                let neighbour = (
+                    column + i16::from(COMPASS_COLUMN_STEPS[direction]),
+                    row + i16::from(COMPASS_ROW_STEPS[direction]),
+                );
+                let is_inside = (0..15).contains(&neighbour.0) && (0..18).contains(&neighbour.1);
+                if !is_inside || direction >= 4 && dice.roll(16) != 0 {
+                    continue;
+                }
+                if dice.roll(8) >= joins_in_eight {
+                    continue;
+                }
+                grid[column as usize][row as usize] |= 1 << direction;
+                if dice.roll(16) != 0 {
+                    let way_back = (direction + 4) & 7;
+                    grid[neighbour.0 as usize][neighbour.1 as usize] |= 1 << way_back;
+                }
+            }
+        }
+    }
+    grid
+}
+
+/// Units by land and by sea from every square whose blocks lie on the map to targets
+/// there, over grids joined sparsely or densely, shown for debugging now and then. Left out:
+/// joins that lead out of the grid, which `compute_moves` never makes and which would send
+/// the search past the end of its tables, and units whose own block is outside the grid.
+#[test]
+fn far_move_matches_the_original() {
+    let mut dice = Dice(0xfa12);
+    let cases: Vec<FarRouteCase> = (0..1500)
+        .map(|_| {
+            let mut route = random_close_move_case(&mut dice);
+            route.start = [
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+            ];
+            route.target = [
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+                dice.roll(HEADING_LAST_PLACE + 1) as i16,
+            ];
+            route.debug_flags = dice.pick(&[0, 0, 0, 0x10, 0x20, 0x20]);
+            FarRouteCase {
+                is_far_route_shown: dice.pick(&[0, 0, 0, 0, 0, 1]),
+                far_start: [dice.roll(15) as i16, dice.roll(18) as i16],
+                land: joined_grid(&mut dice),
+                sea: joined_grid(&mut dice),
+                depths: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(4) as u8)),
+                route,
+            }
+        })
+        .filter(|case| is_drawn_in_calls_compared(case, far_move_case))
+        .collect();
+    eprintln!("far_move cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("far_move", &cases, far_move_case);
 }
 
 /// Matches `oracle/groups/window_system.c`: the size of the map the game makes.
