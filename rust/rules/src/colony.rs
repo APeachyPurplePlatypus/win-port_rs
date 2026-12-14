@@ -1,6 +1,6 @@
 //! One colony record and the table of colonies.
 
-use crate::record::{read_i32, write_i32, Record};
+use crate::record::{read_i32, write_i16, write_i32, Record};
 
 pub const COLONY_RECORD_BYTES: usize = 202;
 pub const COLONY_TABLE_CAPACITY: usize = 48;
@@ -20,6 +20,7 @@ pub const STATUS_OFFSET: usize = 28;
 /// The status flag of a colony that ships can reach.
 const PORT_FLAG: u8 = 0x40;
 const TORIES_RISEN_FLAG: u8 = 0x01;
+const CONSTRUCTION_DONE_FLAG: u8 = 0x80;
 pub const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.
 pub const JOBS_OFFSET: usize = 32;
@@ -130,6 +131,11 @@ impl Colony {
         }
     }
 
+    /// Notes that the colony finished what it was building this turn.
+    pub fn mark_construction_done(&mut self) {
+        self.0[STATUS_OFFSET] |= CONSTRUCTION_DONE_FLAG;
+    }
+
     /// How many colonists work inside the colony.
     pub fn population(&self) -> i8 {
         self.0[POPULATION_OFFSET] as i8
@@ -148,12 +154,25 @@ impl Colony {
         self.0[CONSTRUCTION_ITEM_OFFSET] = item;
     }
 
+    /// The hammers put into what the colony is building.
+    pub fn set_hammers(&mut self, hammers: i16) {
+        write_i16(&mut self.0, HAMMERS_OFFSET, hammers);
+    }
+
     pub fn warehouse_level(&self) -> u8 {
         self.0[WAREHOUSE_LEVEL_OFFSET]
     }
 
+    pub fn set_warehouse_level(&mut self, level: u8) {
+        self.0[WAREHOUSE_LEVEL_OFFSET] = level;
+    }
+
     pub fn capitol_level(&self) -> u8 {
         self.0[CAPITOL_LEVEL_OFFSET]
+    }
+
+    pub fn set_capitol_level(&mut self, level: u8) {
+        self.0[CAPITOL_LEVEL_OFFSET] = level;
     }
 
     /// The kind of goods the colony asks ships to bring, negative for none.

@@ -16652,6 +16652,8 @@ extern Font *g_popup_font_small;
     "MOBILIZE\0%STRING1 of %STRING0 join the Continental Army\n\0" \
     "MOBILIZE2\0%NUMBER0 %STRING1 of %STRING0 join the Continental Army\n\0" \
     "TORYUPRISING\0Tories rise in %STRING0\n\0" \
+    "BUILT\0%STRING1 built in %STRING0\n\0" \
+    "NOMOREWAREHOUSE\0No more storage in %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -23298,6 +23300,126 @@ static int tories_risen(void *name, int chosen, void *typed, int kind)
 
 static void run_tory_unrest_cases(void) { run_popup_ask_cases(tories_risen); }
 
+/* produce_something
+ * Run on a created unit's case, read first, as create_unit's runner reads it, the answer
+ * standing for the unit made being nought. The current colony is one of the exploration's,
+ * as the generator laid it out. Building b is named by the search pool's text b modulo
+ * COMPLETION_NAMES, and so is unit kind k by text k modulo COMPLETION_NAMES; the buildings'
+ * families and kinds are laid out in the order of the places; the places of each kind are
+ * the 1995 program's, and every place and line is clear before the case. The map's view
+ * shows the whole map, so that the colony's news never moves it. The texts BUILT and
+ * NOMOREWAREHOUSE are among the texts served.
+ * case:   the created unit's case; the colony (16-bit); whether it is the player's (a
+ *         byte); whether its screen is open (16-bit); whether the player zoomed to it
+ *         before, the colony mode (a byte each); the number colonies are reseeded from
+ *         (32-bit); each power's artillery credit (a byte each); the music as raise_taxes's
+ *         case lays it out (eleven 16-bit numbers); the generator's state (32-bit).
+ * answer: the created unit's answer; the colony's record; each power's artillery credit
+ *         (a byte each); the building brought in next (16-bit); whether the player zoomed
+ *         to the colony and the colony mode (a byte each); the kind of each place, the
+ *         place of each line and the building at each place; the music as raise_taxes's
+ *         runner writes it; the generator's state (32-bit).
+ */
+extern void produce_something(void);
+
+#define COMPLETION_NAMES 3
+#define COMPLETION_BUILDINGS 42
+#define COMPLETION_SITE_KINDS 16
+#define COMPLETION_SITES 15
+#define COMPLETION_KIND_BANDS 5
+#define COMPLETION_NO_NEW_BUILDING (-1)
+#define COMPLETION_MUSIC_NUMBERS 11
+
+static const unsigned char completion_first_site_of_kind[COMPLETION_KIND_BANDS] = { 0, 7, 11, 13, 14 };
+static const unsigned char completion_site_count_of_kind[COMPLETION_KIND_BANDS] = { 7, 4, 2, 1, 1 };
+
+struct completion_case {
+    i16 colony;
+    signed char is_players;
+    i16 is_window_open;
+    unsigned char has_zoomed;
+    unsigned char colony_mode;
+    i32 seed_base;
+    unsigned char credits[4];
+    i16 music[COMPLETION_MUSIC_NUMBERS];
+    u32 generator_state;
+} __attribute__((packed));
+
+static signed char kind_of_completion_place(int place)
+{
+    if (place <= 6)
+        return 0;
+    if (place <= 10)
+        return 1;
+    if (place <= 12)
+        return 2;
+    return place == 13 ? 3 : 4;
+}
+
+static int construction_completed(void *name, int chosen, void *typed, int kind)
+{
+    struct create_case created;
+    struct completion_case completion;
+    struct tax_case music;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_creation(&created);
+    if (!read_exactly(&completion, sizeof completion))
+        exit(1);
+    serve_the_search_pool();
+    g_misc_words[MISC_CONTINUE_TURN] = 1;
+    g_misc_words[MISC_ZOOM_TO_COLONY] = 0;
+    for (index = 0; index < COMPLETION_BUILDINGS; index++) {
+        g_buildings[index].name = index % COMPLETION_NAMES;
+        g_buildings[index].family = (signed char)(index * COMPLETION_SITES / COMPLETION_BUILDINGS);
+        g_buildings[index].kind = kind_of_completion_place(g_buildings[index].family);
+    }
+    for (index = 0; index < UNIT_KINDS; index++)
+        g_unit_types[index].name = index % COMPLETION_NAMES;
+    __builtin_memset(g_site_kind, 0, COMPLETION_SITE_KINDS);
+    __builtin_memset(g_site_slot, 0, COMPLETION_SITES);
+    __builtin_memset(g_site_building, 0, COMPLETION_SITES);
+    __builtin_memcpy(g_kind_base, completion_first_site_of_kind, COMPLETION_KIND_BANDS);
+    __builtin_memcpy(g_kind_count, completion_site_count_of_kind, COMPLETION_KIND_BANDS);
+    g_seed_base = completion.seed_base;
+    g_cur_colony_idx = completion.colony;
+    g_cur_colony_rec = &g_colonies[completion.colony];
+    g_cur_colony_is_players = completion.is_players;
+    g_colony_window_open = completion.is_window_open;
+    g_msg_seen = (char)completion.has_zoomed;
+    g_colony_mode = completion.colony_mode;
+    g_new_building = COMPLETION_NO_NEW_BUILDING;
+    g_view_x0 = 0;
+    g_view_y0 = 0;
+    g_view_x1 = EXPLORE_MAP_SIDE;
+    g_view_y1 = EXPLORE_MAP_SIDE;
+    for (index = 0; index < 4; index++)
+        g_nations[index].artillery_credit = completion.credits[index];
+    __builtin_memcpy(&music.music, completion.music, sizeof completion.music);
+    set_up_the_music(&music);
+    generator_state = completion.generator_state;
+    produce_something();
+    write_the_creation(&created, 0);
+    write_exactly(g_cur_colony_rec, sizeof *g_cur_colony_rec);
+    for (index = 0; index < 4; index++)
+        write_exactly(&g_nations[index].artillery_credit, 1);
+    write_i16(g_new_building);
+    write_exactly(&g_msg_seen, 1);
+    write_exactly(&g_colony_mode, 1);
+    write_exactly(g_site_kind, COMPLETION_SITE_KINDS);
+    write_exactly(g_site_slot, COMPLETION_SITES);
+    write_exactly(g_site_building, COMPLETION_SITES);
+    write_the_music();
+    write_exactly(&generator_state, 4);
+    return 0;
+}
+
+static void run_produce_something_cases(void) { run_popup_ask_cases(construction_completed); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -25651,6 +25773,7 @@ const struct oracle_runner window_system_runners[] = {
     { "conquest", run_conquest_cases },
     { "revolution_mobilize", run_revolution_mobilize_cases },
     { "tory_unrest", run_tory_unrest_cases },
+    { "produce_something", run_produce_something_cases },
     { "royal_edicts", run_royal_edicts_cases },
     { "route_get", run_route_get_cases },
     { "route_delete", run_route_delete_cases },
