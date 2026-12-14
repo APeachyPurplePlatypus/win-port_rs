@@ -63,6 +63,7 @@ pub mod congress_hall;
 pub mod congress_report;
 pub mod construction;
 pub mod construction_menu;
+pub mod construction_purchase;
 pub mod control;
 pub mod control_chain;
 pub mod control_copies;

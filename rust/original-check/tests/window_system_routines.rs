@@ -75,6 +75,7 @@ use colonization_rules::combat_strength::{get_combat, CombatSides};
 use colonization_rules::congress_hall::{show_fathers, show_floor, FatherSeats};
 use colonization_rules::congress_report::{report_win_reports_continental, SHOW_FLOOR};
 use colonization_rules::construction_menu::colony_win_build_list_add;
+use colonization_rules::construction_purchase::colony_win_colony_hammer_buy;
 use colonization_rules::control::{
     ctl_get_scroll_range, ctl_get_text, ctl_move, ctl_sel_text, listbox_get_text_1050_8d5d,
     msset_eblimit, msset_sbvalue, obj_forward_and_count, set_bar_page, Button, CheckBox, Control,
@@ -653,6 +654,7 @@ enum SystemCall {
     SetGamePaletteColor,
     LoadGamePalette,
     DisableLowMemoryCheck,
+    ResetTimer,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1038,7 +1040,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 235] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 237] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1200,6 +1202,11 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 235] = [
     (b"LEARNSLOW", b"The %STRING0 are slow\n\0"),
     (b"LEARNLATER", b"Later\n\0"),
     (b"LEARNDONE", b"Now a %STRING1\n\0"),
+    (
+        b"BUYME1",
+        b"Complete %STRING0 for %NUMBER0 of %NUMBER1?\n@OPTIONS\nNever mind.\nComplete it.\n\0",
+    ),
+    (b"BUYME0", b"Complete %STRING0 for %NUMBER0 of %NUMBER1\n\0"),
     (
         b"INTERVENTION",
         b"%STRING0 joins %STRING1, %STRING2, at %STRING3: %STRING4\n\0",
@@ -2123,6 +2130,10 @@ impl WindowSystem for NotingSystem {
 
     fn disable_low_memory_check(&mut self) {
         self.note(SystemCall::DisableLowMemoryCheck, WindowRef::NONE);
+    }
+
+    fn reset_timer(&mut self, timer: i16) {
+        self.note(SystemCall::ResetTimer, WindowRef::NONE).numbers[0] = timer;
     }
 }
 
@@ -46885,6 +46896,226 @@ fn colony_custom_house_matches_the_original() {
         system.calls.truncate(NOTED_CALLS);
         (numbers, more_answer)
     });
+}
+
+/// `colony_change_mode`'s case on the game's colony window, with the window's timer, whether
+/// a purchase is under way, what the window's colony builds, its hammers and stock of tools,
+/// its power's price for tools, the task at which the offer's first loop is ended, the
+/// offer being answered at the next, the answer, the tools a building item costs in tens,
+/// and the power's gold.
+#[derive(Clone, Copy)]
+struct HammerBuyCase<'a> {
+    mode: ColonyModeCase<'a>,
+    timer: i16,
+    busy: i16,
+    item: i16,
+    hammers: i16,
+    tools: i16,
+    tools_price: i16,
+    popup_task: i16,
+    answer: i16,
+    building_tools_in_tens: i16,
+    gold: i32,
+}
+
+impl DrawnCaseWithMore for HammerBuyCase<'_> {
+    fn drawn(&self) -> &DrawnCase {
+        self.mode.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.mode.more_input();
+        bytes.extend(numbers_bytes(&[
+            self.timer,
+            self.busy,
+            self.item,
+            self.hammers,
+            self.tools,
+            self.tools_price,
+            self.popup_task,
+            self.answer,
+            self.building_tools_in_tens,
+        ]));
+        bytes.extend(self.gold.to_le_bytes());
+        bytes
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const BUY_TOOLS: usize = 14;
+/// Put in place of the current colony before a purchase, which makes the window's current.
+const NO_CURRENT_COLONY: i16 = -1;
+const BUY_BONUS_HAMMERS_OFFSET: usize = 152;
+
+/// Answers the title weighted by place and the colony asked for, then, as the more answer,
+/// the window's timer, whether a purchase is under way, the current colony, the colony's
+/// hammers, bonus hammers and tools, the power's gold, the message's first two numbers and
+/// the first name slot.
+fn draw_hammer_buy_case(
+    case: &HammerBuyCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    use colonization_rules::building;
+    use colonization_rules::colony::{
+        CONSTRUCTION_ITEM_OFFSET, HAMMERS_OFFSET, NATION_OFFSET, STOCK_OFFSET,
+    };
+    use colonization_rules::colony_facts::BUILDING_COUNT;
+    use colonization_rules::message_arguments::NAME_SLOT_BYTES;
+    use colonization_rules::nation::{GOLD_OFFSET, PRICES_OFFSET};
+
+    let tools_at = STOCK_OFFSET + 2 * BUY_TOOLS;
+    let mut timer = case.timer;
+    let mut colony = 0;
+    answer_the_lesson_at(case.popup_task as usize, game, system);
+    if let Some(run) = system.popup_run.as_mut() {
+        run.answer = case.answer;
+    }
+    let numbers =
+        run_on_colony_mode_case(&case.mode, game, system, |game, system, parts, title, _| {
+            colony = parts.window.colony as usize;
+            game.current.colony_requested = NO_CURRENT_COLONY;
+            game.is_buying_construction = case.busy != 0;
+            let record = &mut game.colonies[colony].0;
+            record[CONSTRUCTION_ITEM_OFFSET] = case.item as u8;
+            record[HAMMERS_OFFSET..][..2].copy_from_slice(&case.hammers.to_le_bytes());
+            record[tools_at..][..2].copy_from_slice(&case.tools.to_le_bytes());
+            let nation = &mut game.nations[usize::from(record[NATION_OFFSET])].0;
+            nation[PRICES_OFFSET + BUY_TOOLS] = case.tools_price as u8;
+            nation[GOLD_OFFSET..][..4].copy_from_slice(&case.gold.to_le_bytes());
+            if (0..BUILDING_COUNT).contains(&case.item) {
+                game.buildings[case.item as usize].0[building::TOOLS_OFFSET] =
+                    case.building_tools_in_tens as u8;
+            }
+            colony_win_colony_hammer_buy(
+                game,
+                system,
+                &mut Controls::default(),
+                &report_window_showing(-1),
+                parts,
+                title,
+                &mut timer,
+                START_FONTS[0],
+            );
+        });
+    let record = &game.colonies[colony].0;
+    let word = |offset: usize| [record[offset], record[offset + 1]];
+    let mut more_answer = numbers_bytes(&[
+        timer,
+        i16::from(game.is_buying_construction),
+        game.current.colony_requested,
+    ]);
+    more_answer.extend(word(HAMMERS_OFFSET));
+    more_answer.extend(word(BUY_BONUS_HAMMERS_OFFSET));
+    more_answer.extend(word(tools_at));
+    let nation = &game.nations[usize::from(record[NATION_OFFSET])].0;
+    more_answer.extend(&nation[GOLD_OFFSET..][..4]);
+    for number in &game.message_arguments.numbers[..2] {
+        more_answer.extend(number.to_le_bytes());
+    }
+    more_answer.extend(&game.message_arguments.names[..NAME_SLOT_BYTES]);
+    (numbers, more_answer)
+}
+
+/// `colony_change_mode`'s maps, a third of them, each colony building nothing, buildings
+/// and units at each end of their lists and past them, with no hammers, some and all, tools
+/// short and not, the treasury able to pay and not, a purchase under way and not, a timer
+/// running and not, and the offer taken, declined or answered past its options; every call
+/// of each compared in turn.
+///
+/// Left out: prices past 16 bits, where the oracle's 32-bit `int` and the game's 16-bit one
+/// part; tools dearer than 20 keep them inside.
+/// The calls a purchase makes on the system and the price it names, 0 where it offers none.
+fn hammer_buy_calls_and_price(case: &HammerBuyCase) -> (usize, i32) {
+    let mut game = case.drawn().game();
+    let mut system = case.drawn().system();
+    draw_hammer_buy_case(case, &mut game, &mut system);
+    (system.calls.len(), game.message_arguments.numbers[0])
+}
+
+/// The case once for each stretch of its calls.
+fn push_each_stretch_of_hammer_buy<'a>(
+    cases: &mut Vec<HammerBuyCase<'a>>,
+    case: HammerBuyCase<'a>,
+) {
+    let (calls, _) = hammer_buy_calls_and_price(&case);
+    for first_call_noted in (0..=calls).step_by(NOTED_CALLS) {
+        cases.push(HammerBuyCase {
+            mode: ColonyModeCase {
+                first_call_noted: first_call_noted as i16,
+                ..case.mode
+            },
+            ..case
+        });
+    }
+}
+
+#[test]
+fn colony_win_colony_hammer_buy_matches_the_original() {
+    const ITEMS: [i16; 10] = [-1, -128, 0, 5, 0x2c, 0x2d, 0x2e, 0x33, 0x34, 0x7f];
+    const HAMMERS: [i16; 7] = [0, 0, 1, 39, 40, 200, -5];
+    const TOOLS: [i16; 6] = [0, 1, 19, 20, 100, -3];
+    const TOOLS_PRICES: [i16; 6] = [-3, 0, 1, 2, 10, 20];
+    const GOLD: [i32; 7] = [0, 1, 50, 999, 5000, -1, 999_999];
+    let maps: Vec<ColonyMapCase> = colony_mode_maps().into_iter().step_by(3).collect();
+    let mut dice = Dice(0xb0e7);
+    let mut cases = Vec::new();
+    let modes: Vec<ColonyModeCase> = colony_mode_cases(&maps)
+        .into_iter()
+        .filter(|mode| mode.first_call_noted == 0)
+        .collect();
+    for &mode in &modes {
+        let mut case = HammerBuyCase {
+            mode,
+            timer: dice.pick(&[-2, -1, 0, 7]),
+            busy: dice.pick(&[0, 0, 0, 1]),
+            item: dice.pick(&ITEMS),
+            hammers: dice.pick(&HAMMERS),
+            tools: dice.pick(&TOOLS),
+            tools_price: dice.pick(&TOOLS_PRICES),
+            popup_task: dice.pick(&[1, 1, 2]),
+            answer: dice.pick(&[0, 1, 2, 2, 3]),
+            building_tools_in_tens: dice.pick(&[0, 0, 1, 5, -1]),
+            gold: dice.pick(&GOLD),
+        };
+        let (_, price) = hammer_buy_calls_and_price(&case);
+        case.gold = match dice.pick(&[0, 0, 1, 2]) {
+            1 => price,
+            2 => price - 1,
+            _ => case.gold,
+        };
+        push_each_stretch_of_hammer_buy(&mut cases, case);
+    }
+    for item in ITEMS {
+        push_each_stretch_of_hammer_buy(
+            &mut cases,
+            HammerBuyCase {
+                mode: modes[0],
+                timer: -1,
+                busy: 0,
+                item,
+                hammers: 1,
+                tools: 0,
+                tools_price: 1,
+                popup_task: 1,
+                answer: 2,
+                building_tools_in_tens: 2,
+                gold: 999_999,
+            },
+        );
+    }
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    assert_drawn_with_more_as_the_original(
+        "ColonyWin_colony_hammer_buy",
+        &cases,
+        |case, game, system| {
+            let (numbers, more_answer) = draw_hammer_buy_case(case, game, system);
+            let first_call_noted = (case.mode.first_call_noted as usize).min(system.calls.len());
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            (numbers, more_answer)
+        },
+    );
 }
 
 #[test]
