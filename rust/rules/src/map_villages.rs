@@ -103,6 +103,29 @@ pub fn draw_villages_region(
     }
 }
 
+/// The original's `draw_settlements_view`: draws the native villages in all of the part of
+/// the map the main window shows, as `draw_villages_region` does.
+pub fn draw_settlements_view(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    let view = game.view;
+    draw_villages_region(
+        game,
+        host,
+        controls,
+        report,
+        view.first_column,
+        view.first_row,
+        view.columns,
+        view.rows,
+        fonts,
+    );
+}
+
 fn settlement_square(game: &Game, settlement: i16, routine: &str) -> (i16, i16) {
     let byte = |offset| {
         let position = field_position::<Settlement>(settlement, offset);
