@@ -18905,6 +18905,48 @@ static void run_ReportWin_OnLaborClick_cases(void)
     run_labor_report_clicks(draw_ReportWin_OnLaborClick);
 }
 
+/* ReportWin_ReportsLabor
+ * Draws the drawn window as the labour report of the case's power, the case read after the
+ * drawn case as for ReportWin_DoExtendedLaborReport, and notes a stretch of the calls at a
+ * time from the call drawn.more[0] on. The map and the first founding father are not used.
+ * answer before the drawn answer: each row's left, then each row's top, then each row's
+ * count afterwards; whether a left click on the report calls ReportWin_OnLaborClick and
+ * whether a move of the mouse over it calls ReportWin_OnLaborMouseMove (16-bit each). */
+extern void ReportWin_ReportsLabor(ReportWin *o, int nation);
+extern void ReportWin_OnLaborMouseMove(void);
+
+static void draw_ReportWin_ReportsLabor(void)
+{
+    ReportWin *report = (ReportWin *)drawn_window;
+    EventTable *table = (EventTable *)((char *)report + PORT_EVENT_TABLE);
+    int number;
+
+    if (!read_exactly(&labor, sizeof labor))
+        exit(1);
+    put_the_labor_report(report);
+    put_the_labor_colonies();
+    put_the_labor_units();
+    for (number = 0; number < LABOR_SPECIALITIES; number++)
+        g_spec_recs[number].expert = LABOR_EXPERT_WORDS + number;
+    for (number = 0; number < LABOR_UNIT_KINDS; number++)
+        g_unit_type_class[number] = labor.jobs[number];
+    number_the_misc_words();
+    noting_a_stretch = 1;
+    first_call_noted = drawn.more[0];
+    calls_passed_over = 0;
+    ReportWin_ReportsLabor(report, labor.nation);
+    noting_a_stretch = 0;
+    for (number = 0; number < LABOR_ROWS; number++)
+        write_i16((i16)report->cell_x[number]);
+    for (number = 0; number < LABOR_ROWS; number++)
+        write_i16((i16)report->cell_y[number]);
+    for (number = 0; number < LABOR_ROWS; number++)
+        write_i16((i16)report->counts[number]);
+    write_i16(table->on_lclick == (void *)ReportWin_OnLaborClick);
+    write_i16(table->on_mousemove == (void *)ReportWin_OnLaborMouseMove);
+}
+static void run_ReportWin_ReportsLabor_cases(void) { run_drawn_cases(draw_ReportWin_ReportsLabor); }
+
 /* DrawVillages and DrawVillagesRegion
  * Draw the settlements of the village's case, read after the drawn case, as TeepeeDraw's
  * runner draws one. The village's case goes on with the villages' own case:
@@ -30211,6 +30253,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_ReportsForeign", run_ReportWin_ReportsForeign_cases },
     { "ReportWin_DoExtendedLaborReport", run_ReportWin_DoExtendedLaborReport_cases },
     { "ReportWin_OnLaborClick", run_ReportWin_OnLaborClick_cases },
+    { "ReportWin_ReportsLabor", run_ReportWin_ReportsLabor_cases },
     { "DrawVillages", run_DrawVillages_cases },
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },

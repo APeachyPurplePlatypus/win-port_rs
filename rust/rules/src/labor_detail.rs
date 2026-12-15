@@ -67,7 +67,7 @@ const FRAME_DARK: i16 = 0x12;
 const INSET_INSIDE_THE_FRAME: i16 = 3;
 const RAISED_OUTSIDE_THE_INSET: i16 = 6;
 
-const MISC_LABOR_ADVISOR_REPORT: usize = 49;
+pub(crate) const MISC_LABOR_ADVISOR_REPORT: usize = 49;
 const MISC_OFF_MAPBOARD_EUROPE: usize = 53;
 
 const TITLE_COLOR: u8 = 0xc;
