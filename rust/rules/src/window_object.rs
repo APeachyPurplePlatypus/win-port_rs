@@ -90,6 +90,22 @@ pub struct ReportWindow {
     pub previous: Button,
     pub next: Button,
     pub made_buttons: ReportButtons,
+    /// The power the report is about.
+    pub nation: i16,
+    pub labor_rows: LaborRows,
+}
+
+/// How many rows the labour report has: one for each speciality and one for the docks'
+/// colonists.
+pub const LABOR_ROW_COUNT: usize = 29;
+
+/// The labour report's rows: where each is drawn, by its left and top, and how many
+/// colonists it counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaborRows {
+    pub lefts: [i16; LABOR_ROW_COUNT],
+    pub tops: [i16; LABOR_ROW_COUNT],
+    pub counts: [i16; LABOR_ROW_COUNT],
 }
 
 /// What a report window shows when it shows no report.

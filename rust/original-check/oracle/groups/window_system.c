@@ -180,6 +180,7 @@ enum system_call {
     LOAD_GAME_PALETTE,
     DISABLE_LOW_MEMORY_CHECK,
     RESET_TIMER,
+    DRAW_INSET_RECT,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -5626,6 +5627,11 @@ static void run_ReportWin_ReportsIndian_cases(void) { run_drawn_cases(draw_Repor
 __attribute__((weak)) void GRPort_DrawRaisedRect(GRPort *port, RECT *area)
 {
     note_area(note_call(DRAW_RAISED_RECT, port->win), area);
+}
+
+__attribute__((weak)) void GRPort_DrawInsetRect(GRPort *port, RECT *area)
+{
+    note_area(note_call(DRAW_INSET_RECT, port->win), area);
 }
 
 /* What the report window's two buttons are pressed through. */
@@ -18661,6 +18667,169 @@ static void run_ReportWin_ReportsForeign_cases(void)
     run_drawn_cases(draw_ReportWin_ReportsForeign);
 }
 
+/* ReportWin_DoExtendedLaborReport
+ * Clicks the drawn window, taken as a labour report, at the column drawn.numbers[0] and the
+ * row drawn.numbers[1], and notes a stretch of the calls at a time as
+ * ReportWin_ReportsForeign's runner does, from the call drawn.more[0] on. Misc words are
+ * numbered as number_the_misc_words does; speciality s's expert name is text
+ * LABOR_EXPERT_WORDS + s. The case goes on after the drawn case with:
+ * case:    the report's power; each row's left, top and count; the map's width and height
+ *          (16-bit each); the feature and the continent byte of each of LABOR_MAP_BYTES
+ *          squares, row by row; the first founding father's category and first weight;
+ *          each unit kind's job (one byte each); how many colonies the game counts
+ *          (16-bit); for each of LABOR_COLONIES colonies its column, row, nation and
+ *          population, its name (LABOR_NAME_BYTES bytes, the rest noughts) and the
+ *          specialities of its first LABOR_PEOPLE people (one byte each); how many units
+ *          the game counts (16-bit); for each of LABOR_UNITS units its column, row, owner
+ *          and flags, kind and speciality (one byte each).
+ * answer:  noughts for the drawn case's two numbers. */
+#define LABOR_ROWS 29
+#define LABOR_MAP_BYTES 0x40
+#define LABOR_COLONIES 48
+#define LABOR_NAME_BYTES 4
+#define LABOR_PEOPLE 8
+#define LABOR_UNITS 24
+#define LABOR_UNIT_KINDS 24
+#define LABOR_SPECIALITIES 28
+#define LABOR_EXPERT_WORDS 30
+
+struct labor_colony {
+    unsigned char x;
+    unsigned char y;
+    unsigned char nation;
+    signed char population;
+    char name[LABOR_NAME_BYTES];
+    unsigned char specialities[LABOR_PEOPLE];
+} __attribute__((packed));
+
+struct labor_unit {
+    unsigned char x;
+    unsigned char y;
+    unsigned char flags;
+    unsigned char kind;
+    signed char speciality;
+} __attribute__((packed));
+
+struct labor_detail_case {
+    i16 nation;
+    i16 lefts[LABOR_ROWS];
+    i16 tops[LABOR_ROWS];
+    i16 counts[LABOR_ROWS];
+    i16 width;
+    i16 height;
+    unsigned char features[LABOR_MAP_BYTES];
+    unsigned char continents[LABOR_MAP_BYTES];
+    unsigned char father_category;
+    unsigned char father_weight;
+    signed char jobs[LABOR_UNIT_KINDS];
+    i16 colony_count;
+    struct labor_colony colonies[LABOR_COLONIES];
+    i16 unit_count;
+    struct labor_unit units[LABOR_UNITS];
+} __attribute__((packed));
+
+static struct labor_detail_case labor;
+static unsigned char labor_planes[4][LABOR_MAP_BYTES];
+
+extern void ReportWin_DoExtendedLaborReport(ReportWin *o, int mx, int my);
+
+static void put_the_labor_report(ReportWin *report)
+{
+    int row;
+
+    report->nation = labor.nation;
+    for (row = 0; row < LABOR_ROWS; row++) {
+        report->cell_x[row] = labor.lefts[row];
+        report->cell_y[row] = labor.tops[row];
+        report->counts[row] = labor.counts[row];
+    }
+}
+
+static void put_the_labor_map(void)
+{
+    __builtin_memset(labor_planes, 0, sizeof labor_planes);
+    __builtin_memcpy(labor_planes[1], labor.features, LABOR_MAP_BYTES);
+    __builtin_memcpy(labor_planes[2], labor.continents, LABOR_MAP_BYTES);
+    g_plane0 = labor_planes[0];
+    g_plane1 = labor_planes[1];
+    g_plane2 = labor_planes[2];
+    g_plane3 = labor_planes[3];
+    g_map_size.w = labor.width;
+    g_map_size.h = labor.height;
+}
+
+static void put_the_labor_colonies(void)
+{
+    int colony;
+
+    __builtin_memset(g_colonies, 0, LABOR_COLONIES * sizeof g_colonies[0]);
+    g_game.colony_count = labor.colony_count;
+    for (colony = 0; colony < LABOR_COLONIES; colony++) {
+        Colony *record = &g_colonies[colony];
+        const struct labor_colony *given = &labor.colonies[colony];
+
+        record->x = given->x;
+        record->y = given->y;
+        record->nation = given->nation;
+        record->pop = given->population;
+        __builtin_memcpy(record->name, given->name, LABOR_NAME_BYTES);
+        __builtin_memcpy(record->spec, given->specialities, LABOR_PEOPLE);
+    }
+}
+
+static void put_the_labor_units(void)
+{
+    int unit;
+
+    __builtin_memset(g_units, 0, LABOR_UNITS * sizeof g_units[0]);
+    g_game.unit_count = labor.unit_count;
+    for (unit = 0; unit < LABOR_UNITS; unit++) {
+        g_units[unit].x = labor.units[unit].x;
+        g_units[unit].y = labor.units[unit].y;
+        g_units[unit].flags = labor.units[unit].flags;
+        g_units[unit].type = labor.units[unit].kind;
+        g_units[unit].spec = labor.units[unit].speciality;
+    }
+}
+
+static void draw_ReportWin_DoExtendedLaborReport(void)
+{
+    int number;
+
+    if (!read_exactly(&labor, sizeof labor))
+        exit(1);
+    put_the_labor_report((ReportWin *)drawn_window);
+    put_the_labor_map();
+    put_the_labor_colonies();
+    put_the_labor_units();
+    for (number = 0; number < LABOR_SPECIALITIES; number++)
+        g_spec_recs[number].expert = LABOR_EXPERT_WORDS + number;
+    g_fathers[0].cat = labor.father_category;
+    g_fathers[0].weight[0] = labor.father_weight;
+    for (number = 0; number < LABOR_UNIT_KINDS; number++)
+        g_unit_type_class[number] = labor.jobs[number];
+    number_the_misc_words();
+    adopted_dialog_part = 0;
+    noting_a_stretch = 1;
+    first_call_noted = drawn.more[0];
+    calls_passed_over = 0;
+    ReportWin_DoExtendedLaborReport((ReportWin *)drawn_window, drawn.numbers[0],
+                                    drawn.numbers[1]);
+    noting_a_stretch = 0;
+    drawn_result = 0;
+    second_drawn_result = 0;
+}
+
+static void run_ReportWin_DoExtendedLaborReport_cases(void)
+{
+    adopting_a_stack_window = 1;
+    made_ports_take_their_size = 1;
+    run_drawn_cases(draw_ReportWin_DoExtendedLaborReport);
+    made_ports_take_their_size = 0;
+    adopting_a_stack_window = 0;
+    adopted_dialog_part = 0;
+}
+
 /* DrawVillages and DrawVillagesRegion
  * Draw the settlements of the village's case, read after the drawn case, as TeepeeDraw's
  * runner draws one. The village's case goes on with the villages' own case:
@@ -29741,6 +29910,7 @@ const struct oracle_runner window_system_runners[] = {
     { "TeepeeDraw", run_TeepeeDraw_cases },
     { "combat_analysis", run_combat_analysis_cases },
     { "ReportWin_ReportsForeign", run_ReportWin_ReportsForeign_cases },
+    { "ReportWin_DoExtendedLaborReport", run_ReportWin_DoExtendedLaborReport_cases },
     { "DrawVillages", run_DrawVillages_cases },
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },

@@ -291,3 +291,4 @@ orders_clear
 MapWin_SlideIcon
 orders_activate
 AboutWin_UpdateCredits
+ReportWin_DoExtendedLaborReport
