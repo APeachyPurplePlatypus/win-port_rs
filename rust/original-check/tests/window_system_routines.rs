@@ -386,6 +386,7 @@ use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::regions::REGION_COUNT;
 use colonization_rules::report_closing::*;
+use colonization_rules::revolution::revolution;
 use colonization_rules::route::{self, set_dest, set_route};
 use colonization_rules::route_box::route_box_parse;
 use colonization_rules::route_deleting::route_delete;
@@ -887,6 +888,9 @@ struct PopupRun {
     tasks_before_this_time: usize,
     /// How many of the copies of a box's text to come give an empty text.
     empty_texts: u16,
+    /// Whether a game window's wait, ended as a popup's is, starts the next round, as the
+    /// oracle's runner of revolution has it for the declaration's window.
+    is_a_game_window_wait_a_round: bool,
 }
 
 impl PopupRun {
@@ -1095,7 +1099,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 288] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 289] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1521,6 +1525,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 288] = [
         b"MERCENARIES",
         b"%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0",
     ),
+    (b"INDEPENDENCE", b"%STRING0 signs the Declaration\n\0"),
     (
         b"TRIBES",
         b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
@@ -1602,6 +1607,17 @@ impl NotingSystem {
             .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
             .count()
     }
+
+    fn start_a_round_after_a_game_window_wait(&mut self, window: &impl ModalWindow) {
+        let tasks_handled = self.tasks_handled();
+        let Some(run) = self.popup_run.as_mut() else {
+            return;
+        };
+        let is_a_game_window = std::any::type_name_of_val(window).ends_with("GameWindowParts");
+        if run.is_a_game_window_wait_a_round && is_a_game_window {
+            run.tasks_before_this_time = tasks_handled;
+        }
+    }
 }
 
 /// What the handler of the oracle's runner of `Popup_exec` does: answers the popup, and
@@ -1660,6 +1676,7 @@ impl WindowSystem for NotingSystem {
         if self.tasks_handled() == tasks_ending_the_loop {
             event_win_end_modal(game, window.events());
             game.is_modal_done = true;
+            self.start_a_round_after_a_game_window_wait(window);
         }
         self.answer as i16
     }
@@ -33978,6 +33995,7 @@ struct AskCase {
     unit_rules: Option<UnitRulesCase>,
     allied_landing: Option<AlliedLandingCase>,
     mercenary_offer: Option<MercenaryOfferCase>,
+    revolution: Option<RevolutionCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -36499,6 +36517,134 @@ fn random_conquest_case(dice: &mut Dice) -> ConquestCase {
         selected_unit: dice.pick(&SUCCESSION_SELECTED_UNITS),
         controls,
     }
+}
+
+/// Matches the runner of revolution in `oracle/groups/window_system.c`.
+const LEADER_NAMES: [&[u8]; 4] = [b"Peter Minuit", b"Hernan Cortes", b"A", b""];
+const REVOLUTION_PHASE_BEFORE: i16 = 5;
+const FIRST_POWER_COLOUR: u8 = 10;
+/// Where `collect_stats`'s tables hold the powers' military power, after nine tables of a
+/// byte for each power, and their tallies of units, after the military power and the attack
+/// in the field.
+const STATS_MILITARY_POWERS_AT: usize = 9 * STATS_NATION_BYTES;
+const STATS_UNIT_TALLIES_AT: usize = STATS_MILITARY_POWERS_AT + 3 * STATS_NATION_BYTES;
+/// Ships the intervening power may have, from none, which leaves room on its fleet for
+/// fewer cavalry and artillery than it would send, to many.
+const INTERVENING_SHIPS: [u8; 6] = [0, 0, 1, 3, 40, 0xff];
+const SITE_PLANE: usize = 3;
+const SITE_LOW_BITS: u8 = 0x0f;
+
+/// The declaration's own case, laid over the succession's: the power named to intervene
+/// before, the difficulty, the year and the powers' leaders' names.
+#[derive(Clone, Copy)]
+struct RevolutionCase {
+    intervention_nation: i16,
+    difficulty: i16,
+    year: i16,
+    leaders: [u8; 4],
+}
+
+impl RevolutionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.intervention_nation, self.difficulty, self.year]);
+        bytes.extend(self.leaders);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header
+            .set_intervention_nation(self.intervention_nation);
+        game.header.set_difficulty(self.difficulty as u8);
+        game.header.set_year(self.year);
+        for (power, (nation_text, leader)) in
+            game.nation_texts.iter_mut().zip(self.leaders).enumerate()
+        {
+            let name = LEADER_NAMES[usize::from(leader)];
+            nation_text.0[..name.len()].copy_from_slice(name);
+            nation_text.0[name.len()] = 0;
+            game.nation_colours[power] = FIRST_POWER_COLOUR + power as u8;
+        }
+        game.brains.phase = REVOLUTION_PHASE_BEFORE;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes: Vec<u8> = game.nations[..4]
+            .iter()
+            .flat_map(|nation| nation.0)
+            .collect();
+        let (hundreds, rest) = game.header.declaration_year();
+        bytes.extend([hundreds as u8, rest as u8]);
+        bytes.extend(numbers_bytes(&[
+            game.header.game_flags(),
+            game.header.intervention_nation(),
+            game.header.mercenary_nation(),
+        ]));
+        bytes.extend(numbers_bytes(&game.header.intervention_forces()));
+        bytes.extend(game.nation_colours);
+        bytes.extend(game.brains.phase.to_le_bytes());
+        bytes
+    }
+}
+
+/// A succession's case with the player among the four powers, and the mother country
+/// either still to be chosen by the succession or another power. Left out: a military power
+/// of 0xffff, which the 16-bit original adds one to as 0 and the oracle as 0x10000.
+fn random_revolution_case(dice: &mut Dice) -> AskCase {
+    let mut case = random_ask_case(dice, Asking::Conquering);
+    let succession = case.conquest.as_mut().expect("a succession's case");
+    succession.player_nation = dice.roll(4) as i16;
+    succession.mother_country = if dice.one_in(2) {
+        -1
+    } else {
+        (succession.player_nation + 1 + dice.roll(3) as i16) % 4
+    };
+    let military_powers =
+        &mut succession.census.tables[STATS_MILITARY_POWERS_AT..][..2 * STATS_NATION_BYTES];
+    for power in military_powers.chunks_mut(2) {
+        if power == [0xff, 0xff] {
+            power[0] = 0xfe;
+        }
+    }
+    for power in 0..4 {
+        for kind in [UnitKind::PRIVATEER, UnitKind::FRIGATE] {
+            let tally = STATS_UNIT_TALLIES_AT + power * TALLIED_KINDS + usize::from(kind.0);
+            succession.census.tables[tally] = dice.pick(&INTERVENING_SHIPS);
+        }
+    }
+    for site in succession.census.route.planes[SITE_PLANE].iter_mut() {
+        if dice.one_in(3) {
+            *site |= dice.roll(u32::from(SITE_LOW_BITS) + 1) as u8;
+        }
+    }
+    case.run.is_a_game_window_wait_a_round = true;
+    case.revolution = Some(RevolutionCase {
+        intervention_nation: dice.pick(&[-1, -1, -1, 0, 1, 2, 3]),
+        difficulty: dice.pick(&[0, 1, 2, 3, 4, 4, 9, 0xff]),
+        year: dice.pick(&[1492, 1600, 1699, 1700, 1776, 1850, 0, 99, -5, -1776]),
+        leaders: std::array::from_fn(|_| dice.roll(LEADER_NAMES.len() as u32) as u8),
+    });
+    case
+}
+
+/// Declarations over the successions' cases, with the succession fought first and without,
+/// rivals ranked in every order, an intervening power named before and not, every level of
+/// difficulty and some past it, fleets too small for the force and large enough, squares
+/// with every low bit the crown's number clears, years before and after 1700 and below
+/// nought, and leaders' names short, long and empty.
+#[test]
+fn revolution_matches_the_original() {
+    let mut dice = Dice(0x7a1d);
+    let cases = (0..600)
+        .map(|_| random_revolution_case(&mut dice))
+        .collect();
+    assert_asked_cases_as_the_original(
+        "revolution",
+        |game, system, controls, report, _, _, fonts| {
+            revolution(game, system, controls, report, fonts);
+            0
+        },
+        cases,
+    );
 }
 
 /// The mobilization's own case, laid over the tax's case and `collect_stats`'s: the power's
@@ -44181,6 +44327,9 @@ impl AskCase {
         if let Some(conquest) = &self.conquest {
             bytes.extend(conquest.oracle_input());
         }
+        if let Some(declared) = &self.revolution {
+            bytes.extend(declared.oracle_input());
+        }
         if let Some(mobilization) = &self.mobilization {
             bytes.extend(mobilization.oracle_input());
         }
@@ -44509,6 +44658,9 @@ impl AskCase {
         }
         if let Some(conquest) = &self.conquest {
             conquest.set_up(&mut game);
+        }
+        if let Some(declared) = &self.revolution {
+            declared.set_up(&mut game);
         }
         if let Some(mobilization) = &self.mobilization {
             mobilization.set_up(&mut game);
@@ -44878,6 +45030,9 @@ impl AskCase {
         }
         if self.conquest.is_some() {
             bytes.extend(ConquestCase::written(&game));
+        }
+        if self.revolution.is_some() {
+            bytes.extend(RevolutionCase::written(&game));
         }
         if self.mobilization.is_some() {
             bytes.extend(MobilizationCase::written(&game));
@@ -46546,6 +46701,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         unit_rules: None,
         allied_landing: None,
         mercenary_offer: None,
+        revolution: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);

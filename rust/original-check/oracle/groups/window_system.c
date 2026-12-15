@@ -17045,6 +17045,7 @@ extern Font *g_popup_font_small;
     "INTERVENE\0The %STRING1 land near %STRING0\n\0" \
     "MERCS\0%STRING1 mercenaries land near %STRING0\n\0" \
     "MERCENARIES\0%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0" \
+    "INDEPENDENCE\0%STRING0 signs the Declaration\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -19869,17 +19870,14 @@ struct conquest_case {
     signed char controls[EUROPEAN_NATIONS];
 } __attribute__((packed));
 
-static int conquest_made(void *name, int chosen, void *typed, int flags)
+/* Sets up the census and the succession as conquest's case gives them. */
+static void set_up_the_succession(void)
 {
     struct tax_case tax;
     struct stats_census census;
     struct conquest_case succession;
     int nation;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)flags;
     if (!read_exactly(&tax, sizeof tax))
         exit(1);
     set_up_the_tax_case(&tax);
@@ -19894,7 +19892,12 @@ static int conquest_made(void *name, int chosen, void *typed, int flags)
         g_nation_adjective[nation] = (nation + 1) % 2;
     }
     __builtin_memset(&g_map_window, 0, sizeof g_map_window);
-    conquest();
+}
+
+static void write_the_succession(void)
+{
+    int nation;
+
     write_the_tax_case();
     write_the_stats_census();
     write_i16(g_game.unit_count);
@@ -19909,10 +19912,118 @@ static int conquest_made(void *name, int chosen, void *typed, int flags)
         write_exactly(&g_nation_text[nation].control, 1);
     write_i16(g_game.mother_country_idx);
     write_i16(g_game.selected_unit);
+}
+
+static int conquest_made(void *name, int chosen, void *typed, int flags)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    set_up_the_succession();
+    conquest();
+    write_the_succession();
     return 0;
 }
 
 static void run_conquest_cases(void) { run_popup_ask_cases(conquest_made); }
+
+/* revolution
+ * Run as conquest's runner runs it, on the same case, which goes on with the intervening
+ * power, the difficulty and the year (16-bit each), and which of leader_names each power's
+ * leader is named (a byte each). Each power is drawn in colour 10 and its number, and the
+ * turn's phase is REVOLUTION_PHASE_BEFORE. The texts SUCCESSION, the seizures' and
+ * INDEPENDENCE are among START_TEXTS, shown with the original popm
+ * (window_system.redirected_routines). Capitals and small letters are classed as for
+ * declaration_of_independence, and while the declaration is signed its window is adopted as
+ * the stack's super window, its wait ending after the case's modal tasks counted from the
+ * round's start, as a popup's does, and starting the next round.
+ * answer: before popup_ask's answer, what conquest writes, then the four powers' records,
+ *         the hundreds and the rest of the year of the declaration (a byte each), the game's
+ *         flags, the intervening power, the mercenaries' power and the intervention's force
+ *         (16-bit each), each power's colour (a byte each) and the turn's phase (16-bit) */
+#define REVOLUTION_PHASE_BEFORE 5
+#define FIRST_POWER_COLOUR 10
+
+extern void revolution(void);
+
+struct revolution_case {
+    i16 intervention_nation;
+    i16 difficulty;
+    i16 year;
+    unsigned char leaders[EUROPEAN_NATIONS];
+} __attribute__((packed));
+
+static const char *const leader_names[] = {"Peter Minuit", "Hernan Cortes", "A", ""};
+static int signing_the_declaration_now;
+
+/* Where revolution calls declaration_of_independence (window_system.redirected_routines). */
+__attribute__((weak)) void signing_the_declaration(void)
+{
+    adopting_a_stack_super_window = 1;
+    adopted_super_window = 0;
+    signing_the_declaration_now = 1;
+    declaration_of_independence();
+    signing_the_declaration_now = 0;
+    adopted_super_window = 0;
+    adopting_a_stack_super_window = 0;
+}
+
+static void answer_the_popup_or_end_the_signing(struct noted_call *note)
+{
+    if (!signing_the_declaration_now) {
+        answer_the_asked_popup(note);
+        return;
+    }
+    note->long_number = modal_window_mark();
+    tasks_handled++;
+    if (tasks_handled - asking_round_started_at != ask_given.modal_tasks)
+        return;
+    EventWin_EndModal((EventWin *)(adopted_super_window + PORT_DIALOG_BASE));
+    g_modal_done = 1;
+    asking_round_started_at = tasks_handled;
+}
+
+static int revolution_declared(void *name, int chosen, void *typed, int flags)
+{
+    struct revolution_case declared;
+    int nation;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    set_up_the_succession();
+    if (!read_exactly(&declared, sizeof declared))
+        exit(1);
+    g_game.intervention_nation = declared.intervention_nation;
+    g_game.difficulty = (unsigned char)declared.difficulty;
+    g_game.year = declared.year;
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++) {
+        __builtin_strcpy(g_nation_text[nation].leader, leader_names[declared.leaders[nation]]);
+        g_nation_colour[nation] = (unsigned char)(FIRST_POWER_COLOUR + nation);
+    }
+    g_game_brains.phase = REVOLUTION_PHASE_BEFORE;
+    g_modal_win = 0;
+    class_the_letters();
+    do_task_listener = answer_the_popup_or_end_the_signing;
+    revolution();
+    do_task_listener = answer_the_asked_popup;
+    write_the_succession();
+    write_exactly(g_nations, EUROPEAN_NATIONS * sizeof g_nations[0]);
+    write_exactly(&g_game.year_hi, 1);
+    write_exactly(&g_game.year_lo, 1);
+    write_i16(g_game.game_flags);
+    write_i16(g_game.intervention_nation);
+    write_i16(g_game.merc_nation);
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++)
+        write_i16(g_game.force[nation]);
+    write_exactly(g_nation_colour, EUROPEAN_NATIONS);
+    write_i16(g_game_brains.phase);
+    return 0;
+}
+
+static void run_revolution_cases(void) { run_popup_ask_cases(revolution_declared); }
 
 /* revolution_mobilize
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
@@ -27994,6 +28105,7 @@ const struct oracle_runner window_system_runners[] = {
     { "king_welcome", run_king_welcome_cases },
     { "intervention", run_intervention_cases },
     { "conquest", run_conquest_cases },
+    { "revolution", run_revolution_cases },
     { "revolution_mobilize", run_revolution_mobilize_cases },
     { "tory_unrest", run_tory_unrest_cases },
     { "produce_something", run_produce_something_cases },
