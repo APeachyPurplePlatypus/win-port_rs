@@ -129,6 +129,7 @@ const DECLARATION_REST_OFFSET: usize = 40;
 const REBEL_SENTIMENT_OFFSET: usize = 80;
 const MOTHER_COUNTRY_OFFSET: usize = 82;
 const INTERVENTION_NATION_OFFSET: usize = 84;
+const MERCENARY_NATION_OFFSET: usize = 86;
 const ROYAL_FORCES_OFFSET: usize = 90;
 const INTERVENTION_FORCES_OFFSET: usize = 98;
 /// The kinds of unit a force is counted in: regulars, cavalry, men-of-war and artillery.
@@ -443,6 +444,15 @@ impl GameHeader {
         write_i16(&mut self.0, INTERVENTION_NATION_OFFSET, nation);
     }
 
+    /// The power whose mercenaries are offered to the rebels.
+    pub fn mercenary_nation(&self) -> i16 {
+        read_i16(&self.0, MERCENARY_NATION_OFFSET)
+    }
+
+    pub fn set_mercenary_nation(&mut self, nation: i16) {
+        write_i16(&mut self.0, MERCENARY_NATION_OFFSET, nation);
+    }
+
     /// The Crown's expeditionary force still to come, by kind of unit.
     pub fn royal_forces(&self) -> [i16; FORCE_KINDS] {
         forces_at(&self.0, ROYAL_FORCES_OFFSET)
@@ -457,6 +467,12 @@ impl GameHeader {
     /// The force the foreign power sends to the rebels' aid, by kind of unit.
     pub fn intervention_forces(&self) -> [i16; FORCE_KINDS] {
         forces_at(&self.0, INTERVENTION_FORCES_OFFSET)
+    }
+
+    pub fn set_intervention_forces(&mut self, forces: [i16; FORCE_KINDS]) {
+        for (kind, count) in forces.into_iter().enumerate() {
+            write_i16(&mut self.0, INTERVENTION_FORCES_OFFSET + 2 * kind, count);
+        }
     }
 }
 
@@ -911,6 +927,8 @@ pub struct Game {
     /// nought.
     pub portrait_gap: i8,
     pub message_arguments: MessageArguments,
+    /// The mercenaries offered to the rebels, by kind of unit as a force is counted.
+    pub mercenaries_offered: [i16; FORCE_KINDS],
     /// The group of tunes the music is playing from.
     pub mood: i16,
     /// The group of tunes to play from once the tune that is playing ends.
@@ -1214,6 +1232,7 @@ impl Game {
             path_search: PathSearch::BLANK,
             portrait_gap: 0,
             message_arguments: MessageArguments::BLANK,
+            mercenaries_offered: [0; FORCE_KINDS],
             mood: 0,
             next_mood: 0,
             previous_mood: 0,

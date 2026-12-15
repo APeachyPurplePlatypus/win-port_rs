@@ -11,6 +11,7 @@ use colonization_rules::advisor_reports::{
     report_win_econ_report2, report_win_econ_report3, report_win_reports_religious,
     report_win_trade_route1,
 };
+use colonization_rules::allied_landing::{allied_invasion, LandingWindows};
 use colonization_rules::backdrop_window::{hide_owner_window, win_hide_1050_6e73, BackdropWindow};
 use colonization_rules::battle_losses::{special_kill, special_kill_stack};
 use colonization_rules::bordered_window::{
@@ -1093,7 +1094,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 285] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 287] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1513,6 +1514,8 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 285] = [
     (b"FINDCITY", b"Find which colony?\n@PROMPT\nName:\n\0"),
     (b"NOCITY", b"No colony named %STRING0\n\0"),
     (b"DEADCONVERTS", b"Converts lose faith\n\0"),
+    (b"INTERVENE", b"The %STRING1 land near %STRING0\n\0"),
+    (b"MERCS", b"%STRING1 mercenaries land near %STRING0\n\0"),
     (
         b"TRIBES",
         b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
@@ -33968,6 +33971,7 @@ struct AskCase {
     unit_turn_end: Option<UnitTurnEndCase>,
     unit_picking: Option<UnitPickingCase>,
     unit_rules: Option<UnitRulesCase>,
+    allied_landing: Option<AlliedLandingCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -44416,6 +44420,9 @@ impl AskCase {
         if let Some(ruling) = &self.unit_rules {
             bytes.extend(ruling.oracle_input());
         }
+        if let Some(landing) = &self.allied_landing {
+            bytes.extend(landing.oracle_input());
+        }
         bytes
     }
 
@@ -44735,6 +44742,9 @@ impl AskCase {
             if let Some(ruling) = &self.unit_rules {
                 ruling.set_up(&mut game);
             }
+            if let Some(landing) = &self.allied_landing {
+                landing.set_up(&mut game, activation.unit);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -45047,6 +45057,8 @@ impl AskCase {
         }
         if self.unit_rules.is_some() {
             bytes.extend(UnitRulesCase::written(&game));
+        } else if self.allied_landing.is_some() {
+            bytes.extend(AlliedLandingCase::written(&game));
         } else if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
         }
@@ -46517,6 +46529,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         unit_turn_end: None,
         unit_picking: None,
         unit_rules: None,
+        allied_landing: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
@@ -49761,6 +49774,295 @@ fn unit_rules_matches_the_original() {
             with_the_map_asked_over(|mini_map, _| {
                 let kept = unit_rules(game, system, controls, report, mini_map, unit, fonts);
                 UNIT_RULES_ANSWER.with(|answer| answer.set(kept));
+            });
+            0
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `allied_invasion`, after `unit_activate`'s: whether the landing is
+/// of mercenaries, the player, the crown, the intervening power and the mercenaries' power,
+/// the game's flags, the intervention force, the mercenaries offered, each power's count of
+/// units and adjective, the generator's state and the mood.
+#[derive(Clone, Copy)]
+struct AlliedLandingCase {
+    mercenaries: i16,
+    player_nation: i16,
+    mother_country: i16,
+    intervention_nation: i16,
+    mercenary_nation: i16,
+    game_flags: i16,
+    forces: [i16; FORCE_KINDS],
+    offered: [i16; FORCE_KINDS],
+    unit_counts: [u8; 4],
+    adjectives: [i16; 4],
+    generator_state: u32,
+    mood: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`: the units the case writes, enough for the ship
+/// and the largest landing after the two units given.
+const ALLIED_UNITS_WRITTEN: usize = 12;
+
+thread_local! {
+    static MERCENARIES_LANDING: Cell<i16> = const { Cell::new(0) };
+}
+
+impl AlliedLandingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.mercenaries,
+            self.player_nation,
+            self.mother_country,
+            self.intervention_nation,
+            self.mercenary_nation,
+            self.game_flags,
+        ]);
+        bytes.extend(numbers_bytes(&self.forces));
+        bytes.extend(numbers_bytes(&self.offered));
+        bytes.extend(self.unit_counts);
+        bytes.extend(numbers_bytes(&self.adjectives));
+        bytes.extend(self.generator_state.to_le_bytes());
+        bytes.extend(self.mood.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game, selected_unit: i16) {
+        game.header.set_selected_unit(selected_unit);
+        game.header.set_player_nation(self.player_nation);
+        game.header.set_mother_country(self.mother_country);
+        game.header
+            .set_intervention_nation(self.intervention_nation);
+        game.header.set_mercenary_nation(self.mercenary_nation);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_intervention_forces(self.forces);
+        game.mercenaries_offered = self.offered;
+        game.standings.unit_counts[..4].copy_from_slice(&self.unit_counts);
+        game.nation_adjectives = self.adjectives;
+        game.random.state = self.generator_state;
+        game.mood = self.mood;
+        game.steps.column_steps = COMPASS_COLUMN_STEPS;
+        game.steps.row_steps = COMPASS_ROW_STEPS;
+        MERCENARIES_LANDING.with(|mercenaries| mercenaries.set(self.mercenaries));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for plane in [
+            &game.map.terrain,
+            &game.map.features,
+            &game.map.continents,
+            &game.map.sites,
+        ] {
+            bytes.extend(plane);
+        }
+        for record in &game.units.records[..ALLIED_UNITS_WRITTEN] {
+            bytes.extend(record.0);
+        }
+        bytes.extend(numbers_bytes(&[
+            game.header.unit_count(),
+            game.header.selected_unit(),
+            game.current.colony_record as i16,
+            game.view.center_column,
+            game.view.center_row,
+            game.cursor.column,
+            game.cursor.row,
+            i16::from(game.is_second_blink_half),
+            game.mood,
+        ]));
+        bytes.extend(numbers_bytes(&game.header.intervention_forces()));
+        bytes.extend(&game.standings.unit_counts[..4]);
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
+    }
+}
+
+/// The square of the drawn map at a column and row.
+fn drawn_square(column: u8, row: u8) -> usize {
+    usize::from(row) * DRAWN_MAP_COLUMNS as usize + usize::from(column)
+}
+
+/// A square of the drawn map beside `centre`, or anywhere on it one time in four.
+fn square_beside(dice: &mut Dice, centre: [u8; 2]) -> [u8; 2] {
+    if dice.roll(4) == 0 {
+        return [
+            dice.roll(DRAWN_MAP_COLUMNS as u32) as u8,
+            dice.roll(DRAWN_MAP_ROWS as u32) as u8,
+        ];
+    }
+    let direction = dice.roll(8) as usize;
+    [
+        centre[0].wrapping_add_signed(COMPASS_COLUMN_STEPS[direction]),
+        centre[1].wrapping_add_signed(COMPASS_ROW_STEPS[direction]),
+    ]
+}
+
+/// `unit_activate`'s case over a map of open sea, other water and land of two regions, with
+/// colonies of the player's and others', with the landing flag and without, of populations
+/// below nought, nought and above; the two units beside the first colony, owned by the crown,
+/// the player and others, men-of-war and not; intervention forces and mercenaries offered of
+/// every size a ship-load tells apart, and counts of units at and past the most a power may
+/// make.
+fn random_allied_landing_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const OPEN_SEA: u8 = 1;
+    const OTHER_WATER: u8 = 2;
+    const COLONY_REGION: u8 = 3;
+    const OTHER_LAND: u8 = 4;
+    const TERRAIN_KIND: u8 = 0x1f;
+    const OCEAN: u8 = 25;
+    const SEA_LANE: u8 = 26;
+    const LAND_KINDS: [u8; 4] = [1, 4, 9, 12];
+    const MAN_O_WAR: u8 = 18;
+    const LANDING_FLAG: u8 = 0x40;
+    const FIRST_COLONY_PLACES: [u8; 4] = [1, 2, 3, 4];
+
+    let mut case = random_unit_activation_case(dice, region);
+    let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+    let region = Rc::get_mut(case.drawn_map.as_mut().expect("a map")).expect("the case's own map");
+    let player = dice.roll(4) as u8;
+    let any_power = dice.roll(4) as u8;
+    let mother_country = dice.pick(&[player, any_power]);
+    let another_power = dice.roll(4) as u8;
+
+    let [terrain, features, continents, _] = &mut region.map.map.planes;
+    for square in 0..DRAWN_MAP_SQUARES {
+        let is_water = dice.roll(2) == 0;
+        let kind = if is_water {
+            dice.pick(&[OCEAN, OCEAN, SEA_LANE])
+        } else {
+            dice.pick(&LAND_KINDS)
+        };
+        terrain[square] = terrain[square] & !TERRAIN_KIND | kind;
+        let body = if is_water {
+            dice.pick(&[OPEN_SEA, OPEN_SEA, OTHER_WATER])
+        } else {
+            dice.pick(&[COLONY_REGION, COLONY_REGION, OTHER_LAND])
+        };
+        continents[square] = continents[square] & 0xf0 | body;
+        features[square] &= !(SETTLEMENT_FEATURE | UNIT_FEATURE);
+    }
+
+    let colonies = &mut region.map.colonies;
+    let colony_count = dice.pick(&[0, 1, 1, 2, 3, COLONY_SLOTS as i16]);
+    region.map.colony_count = colony_count;
+    let mut colony_squares: Vec<[u8; 2]> = Vec::new();
+    for (slot, colony) in colonies[..colony_count as usize].iter_mut().enumerate() {
+        let place = loop {
+            let place = if slot == 0 {
+                [
+                    dice.pick(&FIRST_COLONY_PLACES),
+                    dice.pick(&FIRST_COLONY_PLACES),
+                ]
+            } else {
+                [
+                    dice.roll(DRAWN_MAP_COLUMNS as u32) as u8,
+                    dice.roll(DRAWN_MAP_ROWS as u32) as u8,
+                ]
+            };
+            if !colony_squares.contains(&place) {
+                break place;
+            }
+        };
+        colony_squares.push(place);
+        let owner = dice.pick(&[player, player, player, another_power]);
+        let colony = &mut colony.0;
+        [colony[0], colony[1], colony[2]] = [place[0], place[1], owner];
+        colony[3] = dice.pick(&[LANDING_FLAG, LANDING_FLAG, LANDING_FLAG, 0, 0x44, 0xc0]);
+        colony[4] = dice.pick(&[-3i8, 0, 1, 2, 5, 9]) as u8;
+        let square = drawn_square(place[0], place[1]);
+        terrain[square] = terrain[square] & !TERRAIN_KIND | dice.pick(&LAND_KINDS);
+        continents[square] = owner << 4 | COLONY_REGION;
+        features[square] |= SETTLEMENT_FEATURE;
+    }
+
+    let first_colony = colony_squares.first().copied().unwrap_or([2, 2]);
+    let is_carried = activation.units[0][24..26] == 1i16.to_le_bytes();
+    let mut unit_squares: Vec<[u8; 2]> = Vec::new();
+    for (unit_number, unit) in activation.units.iter_mut().enumerate() {
+        let place = if unit_number == 1 && is_carried {
+            unit_squares[0]
+        } else {
+            loop {
+                let place = square_beside(dice, first_colony);
+                let is_free = !colony_squares.contains(&place) && !unit_squares.contains(&place);
+                if is_free {
+                    break place;
+                }
+            }
+        };
+        unit_squares.push(place);
+        [unit[0], unit[1]] = place;
+        unit[3] = unit[3] & 0xf0 | dice.pick(&[mother_country, player, another_power, 9]);
+        if dice.roll(2) == 0 {
+            unit[2] = MAN_O_WAR;
+        }
+    }
+    let top_units = if is_carried {
+        [1].as_slice()
+    } else {
+        [0, 1].as_slice()
+    };
+    for &top in top_units {
+        let unit = &activation.units[top];
+        let square = drawn_square(unit[0], unit[1]);
+        features[square] |= UNIT_FEATURE;
+        continents[square] = continents[square] & 0x0f | (unit[3] & 0x0f) << 4;
+    }
+
+    let mercenaries = dice.roll(2) as i16;
+    case.sound = Some(SoundCase {
+        settings: std::array::from_fn(|_| dice.pick(&SOUND_SETTINGS_GIVEN)),
+        game_disc: dice.roll(2) as i16,
+    });
+    case.allied_landing = Some(AlliedLandingCase {
+        mercenaries,
+        player_nation: i16::from(player),
+        mother_country: i16::from(mother_country),
+        intervention_nation: dice.roll(4) as i16,
+        mercenary_nation: dice.roll(4) as i16,
+        game_flags: dice.pick(&[0, 1, 0x0081]),
+        forces: std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3, 7, -1])),
+        offered: std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3])),
+        unit_counts: std::array::from_fn(|_| dice.pick(&[0, 3, 0xc6, 0xc7, 0xc8, 0xc9])),
+        adjectives: std::array::from_fn(|_| dice.roll(8) as i16),
+        generator_state: dice.roll(0x10000) | dice.roll(0x10000) << 16,
+        mood: dice.pick(&[0, 1, 3]),
+    });
+    case
+}
+
+/// Intervention forces and mercenaries landing beside the player's colonies picked by
+/// population, from squares of open sea and other water, beside land of the colony's
+/// region and others', with colonies and without; squares held by the crown's men-of-war, by
+/// the player's units and by others'; no colony to land beside and no square to land from;
+/// ship-loads of each size, the units made failing at the most a power may have; for powers
+/// played by a person and by the computer, before independence and after.
+///
+/// Left out: as for `unit_activate`; more than ten colonies with the landing flag, which the
+/// colony table of the map cases does not hold.
+#[test]
+fn allied_invasion_matches_the_original() {
+    let mut dice = Dice(0x5f8a);
+    let cases: Vec<AskCase> = [0x5f8b, 0x5f8c]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_allied_landing_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("allied_invasion cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "allied_invasion",
+        |game, system, controls, report, _, _, fonts| {
+            let mercenaries = MERCENARIES_LANDING.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            with_the_map_asked_over(|mini_map, _| {
+                let windows = LandingWindows {
+                    report,
+                    mini_map,
+                    fonts,
+                };
+                allied_invasion(game, system, &mut clock, controls, &windows, mercenaries);
             });
             0
         },

@@ -17042,6 +17042,8 @@ extern Font *g_popup_font_small;
     "FINDCITY\0Find which colony?\n@PROMPT\nName:\n\0" \
     "NOCITY\0No colony named %STRING0\n\0" \
     "DEADCONVERTS\0Converts lose faith\n\0" \
+    "INTERVENE\0The %STRING1 land near %STRING0\n\0" \
+    "MERCS\0%STRING1 mercenaries land near %STRING0\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22429,6 +22431,122 @@ static int unit_ruled(void *name, int chosen, void *typed, int kind)
 }
 
 static void run_unit_rules_cases(void) { run_popup_ask_cases(unit_ruled); }
+
+/* allied_invasion
+ * Run as game_menu_sound's runner reads the sound's case, then as unit_activate's runner
+ * runs it, on the same case, whose unit is the one selected; the case goes on with whether
+ * mercenaries land, the player's power, the mother country, the intervening power, the
+ * mercenaries' power and the game's flags (16-bit each); the intervention force and the
+ * mercenaries offered (16-bit each, by kind); each power's count of units (one byte each);
+ * each power's adjective (16-bit each); the generator's state (32-bit); and the mood
+ * (16-bit). The places after the first two, up to ALLIED_UNITS_WRITTEN, hold nought, the
+ * current colony is the first, and the steps to the eight neighbours are the compass's. The
+ * texts INTERVENE and MERCS are among the texts served, and
+ * allied_invasion shows them with the original popm (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as game_menu_sound's, then as DrawMapRegion's, then the
+ * drawn map, the first ALLIED_UNITS_WRITTEN units' records, how many units there are, the
+ * selected unit, the current colony, the map's centre, the cursor's column and row, the half
+ * of the blink and the mood (16-bit each), the intervention force (16-bit each), each power's
+ * count of units (one byte each) and the generator's state (32-bit) */
+extern void allied_invasion(int mercenaries);
+__attribute__((weak)) int g_merc[EXPLORE_POWERS];
+#define ALLIED_UNITS_WRITTEN 12
+
+struct allied_landing_case {
+    i16 mercenaries;
+    i16 player_nation;
+    i16 mother_country;
+    i16 intervention_nation;
+    i16 mercenary_nation;
+    i16 game_flags;
+    i16 forces[EXPLORE_POWERS];
+    i16 offered[EXPLORE_POWERS];
+    unsigned char unit_counts[EXPLORE_POWERS];
+    i16 adjectives[EXPLORE_POWERS];
+    u32 generator_state;
+    i16 mood;
+} __attribute__((packed));
+
+static int allied_landed(void *name, int chosen, void *typed, int kind)
+{
+    struct sound_case sound;
+    struct map_region_case region;
+    struct unit_activation_case given;
+    struct allied_landing_case landing;
+    int power;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&sound, sizeof sound))
+        exit(1);
+    set_up_the_map_asked_over(&region);
+    if (!read_exactly(&given, sizeof given) || !read_exactly(&landing, sizeof landing))
+        exit(1);
+    g_sound_music = sound.music;
+    g_sound_event_music = sound.event_music;
+    g_sound_effects = sound.effects;
+    g_cd_is_game_disc = sound.game_disc;
+    player_calls_made = 0;
+    __builtin_memset(g_units, 0, ALLIED_UNITS_WRITTEN * sizeof(Unit));
+    __builtin_memcpy(g_units, given.units, sizeof given.units);
+    g_game.unit_count = given.unit_count;
+    g_game.selected_unit = given.unit;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    for (power = 0; power < EXPLORE_POWERS; power++) {
+        g_nation_text[power].control = given.controls[power];
+        __builtin_memcpy((unsigned char *)&g_nations[power] + EXPLORE_FATHER_BITS,
+                         given.fathers[power], EXPLORE_FATHER_BYTES);
+        g_game.force[power] = landing.forces[power];
+        g_merc[power] = landing.offered[power];
+        g_nation_adjective[power] = landing.adjectives[power];
+    }
+    for (power = 0; power < EXPLORE_BUILDINGS; power++)
+        g_buildings[power].next_level = given.greater_buildings[power];
+    g_hint6_shown = 1;
+    __builtin_memcpy(g_nation_unit_count, landing.unit_counts, EXPLORE_POWERS);
+    g_game.player_nation = landing.player_nation;
+    g_game.mother_country_idx = landing.mother_country;
+    g_game.intervention_nation = landing.intervention_nation;
+    g_game.merc_nation = landing.mercenary_nation;
+    g_game.game_flags = landing.game_flags;
+    generator_state = landing.generator_state;
+    g_mood = landing.mood;
+    g_cur_colony_rec = g_colonies;
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    copy_to_port_listener = note_copy_to_port;
+    allied_invasion(landing.mercenaries);
+    copy_to_port_listener = 0;
+    write_i16(g_sound_music);
+    write_i16(g_sound_event_music);
+    write_i16(g_sound_effects);
+    write_i16(g_cd_is_game_disc);
+    write_i16(player_calls_made);
+    write_the_map_region();
+    write_exactly(drawn_map, sizeof drawn_map);
+    write_exactly(g_units, ALLIED_UNITS_WRITTEN * sizeof(Unit));
+    write_i16(g_game.unit_count);
+    write_i16(g_game.selected_unit);
+    write_i16((i16)(g_cur_colony_rec - g_colonies));
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+    write_i16((i16)g_mood);
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        write_i16(g_game.force[power]);
+    write_exactly(g_nation_unit_count, EXPLORE_POWERS);
+    write_exactly(&generator_state, 4);
+    return 0;
+}
+
+static void run_allied_invasion_cases(void) { run_popup_ask_cases(allied_landed); }
 
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
@@ -28126,6 +28244,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_activate", run_orders_activate_cases },
     { "GameBrains_UnitActivate", run_GameBrains_UnitActivate_cases },
     { "unit_rules", run_unit_rules_cases },
+    { "allied_invasion", run_allied_invasion_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
