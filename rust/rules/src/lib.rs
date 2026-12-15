@@ -69,6 +69,7 @@ pub mod colony_strength;
 pub mod colony_unit_orders;
 pub mod colony_yield;
 pub mod color_tables;
+pub mod combat_analysis;
 pub mod combat_strength;
 pub mod congress_hall;
 pub mod congress_report;

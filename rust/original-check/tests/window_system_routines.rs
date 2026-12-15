@@ -44274,6 +44274,7 @@ fn random_defence_case(dice: &mut Dice) -> DefenceCase {
         view_nation: dice.roll(u32::from(EUROPEAN_NATION_COUNT) + 1) as i16,
         combat: CombatSides {
             flags: std::array::from_fn(|_| dice.roll(0x10000) as i16),
+            second_flags: [0; 2],
             base_strengths: std::array::from_fn(|_| dice.pick(&NOTES_GIVEN)),
             unused_terrain_defence: dice.pick(&NOTES_GIVEN),
             defending_settlement: dice.pick(&NOTES_GIVEN),
@@ -48271,6 +48272,386 @@ fn teepee_draw_matches_the_original() {
         })
         .collect();
     assert_drawn_with_more_as_the_original("TeepeeDraw", &cases, draw_teepee_case);
+}
+
+/// The check of `combat_analysis`, whose runner sets up the village's, the teepee's and
+/// `PieceDraw`'s cases before its own.
+mod combat_analysis_check {
+    use super::*;
+    use colonization_rules::combat_analysis::{combat_analysis, AnalysisWindows, Battle};
+    use colonization_rules::combat_strength::{
+        BOMBARDS_FLAG, REBEL_UNREST_FLAG, SPECIALIST_FLAG, TORY_UNREST_FLAG,
+    };
+    use colonization_rules::ground_defence::{IN_COLONY_FLAG, ON_SETTLEMENT_FLAG};
+
+    /// Matches `struct combat_case` in `oracle/groups/window_system.c`.
+    struct CombatCase {
+        teepee: TeepeeCase,
+        flags: [i16; 2],
+        second_flags: [i16; 2],
+        strengths: [i16; 2],
+        specialities: [i8; 2],
+        battle: Battle,
+        colony_statuses: [u8; VILLAGE_COLONIES],
+        colony_bells: [[i32; 2]; VILLAGE_COLONIES],
+        terrain_defences: [u8; COMBAT_TERRAINS],
+        stockade_line: [i8; STOCKADE_LINE],
+        debug_flags: i16,
+        palette: u16,
+    }
+
+    impl DrawnCaseWithMore for CombatCase {
+        fn drawn(&self) -> &DrawnCase {
+            &self.teepee.drawn
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let battle = &self.battle;
+            let mut bytes = self.teepee.more_input();
+            bytes.extend(numbers_bytes(&self.flags));
+            bytes.extend(numbers_bytes(&self.second_flags));
+            bytes.extend(numbers_bytes(&self.strengths));
+            bytes.extend(self.specialities.map(|speciality| speciality as u8));
+            bytes.extend(numbers_bytes(&[
+                battle.x,
+                battle.y,
+                battle.colony,
+                battle.settlement,
+                battle.attack,
+                battle.defence,
+                battle.roll,
+            ]));
+            bytes.extend(self.colony_statuses);
+            for bells in self.colony_bells {
+                bytes.extend(bells.iter().flat_map(|figure| figure.to_le_bytes()));
+            }
+            bytes.extend(self.terrain_defences);
+            bytes.extend(self.stockade_line.map(|greater| greater as u8));
+            bytes.extend(self.debug_flags.to_le_bytes());
+            bytes.extend(self.palette.to_le_bytes());
+            bytes
+        }
+    }
+
+    /// Matches `oracle/groups/window_system.c`.
+    const COMBAT_TERRAINS: usize = 29;
+    /// The stockade, the fort and the fortress: the line the colony's defence is named by.
+    const STOCKADE_LINE: usize = 3;
+    /// The colony and the tribe current before the analysis, other than a new game's.
+    const COLONY_BEFORE_THE_ANALYSIS: i16 = 2;
+    const TRIBE_BEFORE_THE_ANALYSIS: i16 = 1;
+    const COMBAT_KIND_WORDS: i16 = 1;
+    const COMBAT_SPECIALITY_WORDS: i16 = 9;
+    const COMBAT_BUILDING_WORDS: i16 = 17;
+    const COMBAT_GOODS_WORDS: i16 = 33;
+    const COMBAT_LEVEL_WORDS: i16 = 47;
+    const LEVEL_SETTLEMENT_WORD_OFFSET: usize = 2;
+    const COMBAT_CASE_WRITER: &str = "the combat case";
+
+    fn number_the_combat_words(game: &mut Game) {
+        number_the_misc_words(game);
+        for (kind, record) in (0..).zip(game.unit_types.iter_mut()) {
+            let word: i16 = (COMBAT_KIND_WORDS + kind) % STORED_TEXTS;
+            record.0[unit_type::NAME_OFFSET..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+        for (speciality, record) in (0..).zip(game.specialties.iter_mut()) {
+            let word: i16 = (COMBAT_SPECIALITY_WORDS + speciality) % STORED_TEXTS;
+            record.0[SPECIALTY_NAME_OFFSET..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+        for (building, record) in (0..).zip(game.buildings.iter_mut()) {
+            let word: i16 = (COMBAT_BUILDING_WORDS + building) % STORED_TEXTS;
+            record.0[colonization_rules::building::NAME_OFFSET..][..2]
+                .copy_from_slice(&word.to_le_bytes());
+        }
+        for (goods, word) in (0..).zip(game.goods_name_words.iter_mut().take(16)) {
+            *word = (COMBAT_GOODS_WORDS + goods) % STORED_TEXTS;
+        }
+        let levels = game.data_tables.settlement_levels.iter_mut();
+        for (level, record) in (0..).zip(levels) {
+            let word: i16 = (COMBAT_LEVEL_WORDS + level) % STORED_TEXTS;
+            record.0[LEVEL_SETTLEMENT_WORD_OFFSET..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+    }
+
+    fn put_the_teepee_case(game: &mut Game, teepee: &TeepeeCase, settlement: i16) {
+        if let Some(record) = usize::try_from(settlement)
+            .ok()
+            .and_then(|settlement| game.settlements.get_mut(settlement))
+            .filter(|_| (settlement as usize) < VILLAGE_SETTLEMENTS)
+        {
+            record.0[settlement::FLAGS_OFFSET] = teepee.flags;
+            record.0[settlement::ANGER_OFFSET..][..2 * teepee.angers.len()]
+                .copy_from_slice(&numbers_bytes(&teepee.angers));
+        }
+        game.nation_colours = teepee.nation_colours;
+        for (tribe, alarms) in teepee.tribe_alarms.iter().enumerate() {
+            for (power, alarm) in alarms.iter().enumerate() {
+                set_anger(
+                    &mut game.tribes,
+                    tribe as i16,
+                    power as i16,
+                    *alarm,
+                    COMBAT_CASE_WRITER,
+                );
+            }
+        }
+        game.data_tables.tribe_colours = teepee.tribe_colours;
+    }
+
+    fn draw_combat_case(
+        case: &CombatCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        let teepee = &case.teepee;
+        let two_letter_texts = game.text_pool.clone();
+        teepee.village.set_up(game);
+        put_piece_case_into(game, system, &teepee.drawn);
+        put_the_teepee_case(game, teepee, case.battle.settlement);
+        game.text_pool = two_letter_texts;
+        game.combat.flags = case.flags;
+        game.combat.second_flags = case.second_flags;
+        game.combat.base_strengths = case.strengths;
+        for (unit, speciality) in game.units.records.iter_mut().zip(case.specialities) {
+            unit.0[colonization_rules::unit::SPECIALTY_OFFSET] = speciality as u8;
+        }
+        let colonies = game.colonies.iter_mut().zip(case.colony_statuses);
+        for ((record, status), bells) in colonies.zip(case.colony_bells) {
+            record.0[colony::STATUS_OFFSET] = status;
+            record.set_bells(bells[0]);
+            record.set_bells_for_full_support(bells[1]);
+        }
+        for (record, defence) in game.terrain_facts.iter_mut().zip(case.terrain_defences) {
+            record.0[TERRAIN_DEFENCE_OFFSET] = defence;
+        }
+        for (record, greater) in game.buildings.iter_mut().zip(case.stockade_line) {
+            record.0[GREATER_BUILDING_OFFSET] = greater as u8;
+        }
+        game.debug_flags = case.debug_flags;
+        game.debug_options = case.debug_flags;
+        game.game_palette = colors_of_palette(case.palette);
+        set_colony(game, COLONY_BEFORE_THE_ANALYSIS);
+        set_tribe(game, TRIBE_BEFORE_THE_ANALYSIS);
+        number_the_combat_words(game);
+        let mut background_tile = [Sprite::EMPTY];
+        number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
+        game.background_tile = background_tile[0];
+        game.main_window = Screen {
+            window: WindowRef(teepee.drawn.window),
+            ..Screen::default()
+        };
+        let mut window = game_window_of_all_bytes(0);
+        window.port.window = GAME_WINDOW_SURFACE;
+        let mut controls = Controls::default();
+        let report = report_window_showing(-1);
+        let mut windows = AnalysisWindows {
+            controls: &mut controls,
+            report: &report,
+            fonts: START_FONTS[0],
+            window: &mut window,
+            object: INITIALISED_SCREEN_AT,
+        };
+        combat_analysis(game, system, &mut windows, &case.battle);
+        (
+            [game.current.colony_requested, game.combat.flags[1]],
+            Vec::new(),
+        )
+    }
+
+    const KINDS_FIGHTING: [i16; 8] = [0, 1, 1, 4, 4, 11, 13, 18];
+    const SPECIALITIES_GIVEN: [i8; 8] = [-1, 0, 5, 19, 21, 21, 27, 28];
+    const STRENGTHS_GIVEN: [i16; 6] = [0, 1, 2, 3, 5, -1];
+    const BATTLE_NUMBERS: [i16; 7] = [0, 1, 7, 13, 100, 9000, -40];
+    const STATUSES_GIVEN: [u8; 4] = [0, 0x40, 0xff, 0xbf];
+    const BELLS_GIVEN: [i32; 6] = [0, 50, 100, 199, 200, 1000];
+    const BELLS_NEEDED_GIVEN: [i32; 5] = [0, -1, 100, 200, 400];
+
+    /// Each bonus and penalty of the sixteen flags and the four second flags on its own and
+    /// together, each side's unit named by its kind and by its speciality, on squares with a
+    /// colony that is a port and one that is not and without one, with a settlement and
+    /// without, the cheat menu shown and not, and each count of tasks before the window is
+    /// sent away.
+    ///
+    /// Left out: cases whose calls are more than are compared; a colony's entry where none is
+    /// defended or where the square searched holds none, a settlement's where none is
+    /// defended, Tory unrest off a colony's square and rebel unrest where no colony is
+    /// defended, for which the original reads a record before its table or the colony an
+    /// earlier battle left current; tribe levels past the level table and a stockade's line
+    /// that comes back on itself, which the original reads past or never leaves; colonies
+    /// on the map's edge, which `find_colony` does not find; squares the map shows a colony
+    /// on that no colony is recorded on, which show a popup; units of the village a square's
+    /// flag does not count, which TeepeeDraw's check leaves out.
+    #[test]
+    fn combat_analysis_matches_the_original() {
+        const CASES_WANTED: usize = 1500;
+        let mut dice = Dice(0x5fc1);
+        let mut cases = Vec::new();
+        let windows = drawn_windows();
+        while cases.len() < CASES_WANTED {
+            let window = windows[cases.len() % windows.len()];
+            let case = random_combat_case(&mut dice, &window);
+            if is_drawn_in_calls_compared(&case, draw_combat_case) {
+                cases.push(case);
+            }
+        }
+        assert_drawn_with_more_as_the_original("combat_analysis", &cases, draw_combat_case);
+    }
+
+    /// Flags each square a unit is counted on, the two fighting being on the square fought
+    /// over, so that no square's flag counts a unit that is not there.
+    fn flag_the_squares_of_the_units(village: &mut VillageCase, x: i16, y: i16) {
+        const FIGHTING_UNITS: usize = 2;
+        for feature in &mut village.planes[1] {
+            *feature &= !UNIT_FEATURE;
+        }
+        let width = i16::from(village.map_size.width as u8);
+        let height = i16::from(village.map_size.height as u8);
+        let counted = usize::try_from(village.unit_count).unwrap_or(0);
+        for (index, unit) in village.units.iter().enumerate().take(counted) {
+            let (column, row) = if index < FIGHTING_UNITS {
+                (x, y)
+            } else {
+                (i16::from(unit.x), i16::from(unit.y))
+            };
+            if column < width && row < height {
+                village.planes[1][(row * width + column) as usize] |= UNIT_FEATURE;
+            }
+        }
+    }
+
+    fn random_flags(dice: &mut Dice, bits: u32, chance: u32) -> i16 {
+        (0..bits).fold(0u16, |flags, bit| {
+            if dice.roll(chance) == 0 {
+                flags | 1 << bit
+            } else {
+                flags
+            }
+        }) as i16
+    }
+
+    /// The tribe levels the settlement words are given for; a level past them names a word past
+    /// the table, where the port stops.
+    const COMBAT_TRIBE_LEVELS: u32 = 4;
+
+    fn random_combat_case(dice: &mut Dice, window: &DrawnCase) -> CombatCase {
+        let mut teepee = random_teepee_case(dice, window);
+        let village = &mut teepee.village;
+        for level in &mut village.tribe_levels {
+            *level = dice.roll(COMBAT_TRIBE_LEVELS) as u8;
+        }
+        let width = village.map_size.width;
+        let height = village.map_size.height;
+        let recorded = usize::try_from(village.colony_count)
+            .unwrap_or(0)
+            .min(VILLAGE_COLONIES);
+        let is_colony_square = recorded > 0 && dice.roll(3) != 0;
+        let (x, y, colony) = if is_colony_square {
+            let index = dice.roll(recorded as u32) as usize;
+            let given = village.colonies[index];
+            let (x, y) = (
+                1 + i16::from(given.x) % (width - 1),
+                1 + i16::from(given.y) % (height - 1),
+            );
+            village.colonies[index].x = x as u8;
+            village.colonies[index].y = y as u8;
+            let square = (y * width + x) as usize;
+            village.planes[1][square] |= SETTLEMENT_FEATURE;
+            village.planes[2][square] = (given.nation << 4) | (village.planes[2][square] & 0x0f);
+            let colony = dice.pick(&[index as i16, index as i16, 0, 3]);
+            (x, y, colony)
+        } else {
+            let (x, y) = (
+                dice.roll(width as u32) as i16,
+                dice.roll(height as u32) as i16,
+            );
+            village.planes[1][(y * width + x) as usize] &= !SETTLEMENT_FEATURE;
+            (x, y, dice.pick(&[-1, -1, 0, 2]))
+        };
+        let settlement = dice.pick(&[-1, 0, 1]);
+        flag_the_squares_of_the_units(village, x, y);
+
+        let owner = |dice: &mut Dice| dice.roll(12) as i16 | dice.pick(&[0, 0, 0x10, 0xa0]);
+        let numbers = [
+            byte_pair(dice.pick(&KINDS_FIGHTING), owner(dice)),
+            byte_pair(dice.roll(13) as i16, dice.pick(&[0, -1])),
+            0,
+            0,
+            byte_pair(dice.pick(&[0, 1, 3, 6, 9, 0xd0]), dice.pick(&[0, 1, 5])),
+            byte_pair(x, y),
+        ];
+        let more = [
+            byte_pair(dice.pick(&[0, 0x80, 0xff]), dice.pick(&[0, 1, 2, 5])),
+            dice.pick(&[0, 1, 3, -1]),
+            byte_pair(dice.pick(&[0, 1]), dice.pick(&[0, 1, 2])),
+            dice.pick(&[0, 0x2000, 0x2001, 0x20]),
+            0,
+            1,
+            1,
+            byte_pair(dice.pick(&KINDS_FIGHTING), dice.pick(&[0, 1, 2])),
+            owner(dice),
+            byte_pair(width, height),
+        ];
+        teepee.drawn = DrawnCase {
+            numbers,
+            more,
+            text_length: dice.pick(&[1, 2, 3]),
+            ..*window
+        };
+
+        let mut flags = [0; 2].map(|_| random_flags(dice, 16, 4));
+        let mut second_flags = [0; 2].map(|_| random_flags(dice, 5, 3));
+        for side_flags in &mut second_flags {
+            if !is_colony_square {
+                *side_flags &= !TORY_UNREST_FLAG;
+            }
+            if colony < 0 {
+                *side_flags &= !REBEL_UNREST_FLAG;
+            }
+        }
+        let is_square_searched = flags.iter().any(|side| side & BOMBARDS_FLAG != 0)
+            || second_flags.iter().any(|side| side & TORY_UNREST_FLAG != 0);
+        let is_colony_drawn = colony >= 0 && (is_colony_square || !is_square_searched);
+        for side_flags in &mut flags {
+            if !is_colony_drawn {
+                *side_flags &= !IN_COLONY_FLAG;
+            }
+            if settlement < 0 {
+                *side_flags &= !ON_SETTLEMENT_FLAG;
+            }
+        }
+        let mut specialities = [0; 2].map(|_| dice.pick(&SPECIALITIES_GIVEN));
+        for (speciality, side_flags) in specialities.iter_mut().zip(flags) {
+            if side_flags & SPECIALIST_FLAG != 0 && *speciality < 0 {
+                *speciality = 21;
+            }
+        }
+        CombatCase {
+            teepee,
+            flags,
+            second_flags,
+            strengths: [0; 2].map(|_| dice.pick(&STRENGTHS_GIVEN)),
+            specialities,
+            battle: Battle {
+                attacker: 0,
+                defender: 1,
+                x,
+                y,
+                colony,
+                settlement,
+                attack: dice.pick(&BATTLE_NUMBERS),
+                defence: dice.pick(&BATTLE_NUMBERS),
+                roll: dice.pick(&BATTLE_NUMBERS),
+            },
+            colony_statuses: std::array::from_fn(|_| dice.pick(&STATUSES_GIVEN)),
+            colony_bells: std::array::from_fn(|_| {
+                [dice.pick(&BELLS_GIVEN), dice.pick(&BELLS_NEEDED_GIVEN)]
+            }),
+            terrain_defences: std::array::from_fn(|_| dice.pick(&[0, 0, 1, 2, 3])),
+            stockade_line: [dice.pick(&[1, 1, -1]), dice.pick(&[2, 2, -1]), -1],
+            debug_flags: dice.pick(&[0, 1, 0xff]),
+            palette: dice.pick(&[0, 0x0b21]),
+        }
+    }
 }
 
 /// Matches `struct villages_case` in `oracle/groups/window_system.c`: the settlements of a

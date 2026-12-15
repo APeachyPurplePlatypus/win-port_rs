@@ -18166,6 +18166,165 @@ static void draw_TeepeeDraw(void)
 }
 static void run_TeepeeDraw_cases(void) { run_drawn_cases(draw_TeepeeDraw); }
 
+/* combat_analysis
+ * Analyses a battle between unit 0 and unit 1 in the bordered window g_win, which is at
+ * INITIALISED_SCREEN_AT, starts all noughts but for its port's surface, GAME_WINDOW_SURFACE,
+ * and is made by the system's answer. The units are set up as for
+ * PieceDraw over the village's case, which is read after the drawn case and goes on with the
+ * teepee's case, given to the settlement of the battle where there is one, then with:
+ * case:    each side's flags, second flags and base strength (16-bit each); each side's
+ *          speciality (one byte each); the square fought over, the colony and the settlement
+ *          defended, the attack, the defence and the roll (16-bit each); each colony's status
+ *          (one byte) and its bells and the bells for its full support (32-bit each); each
+ *          terrain's defence (one byte each); the building each of the stockade's line is
+ *          built up into (one byte each); the debug flags and the game's palette (16-bit each)
+ * numbers: as for PieceDraw, but none is read here
+ * more:    as for PieceDraw
+ * The texts are the two-letter texts again once the village's case is put, so that each word
+ * drawn differs. The current colony is COMBAT_COLONY_BEFORE and the current tribe
+ * COMBAT_TRIBE_BEFORE before the analysis.
+ * Words are numbered: each misc word by number_the_misc_words, each kind's and each
+ * speciality's and each building's name from COMBAT_KIND_WORDS, COMBAT_SPECIALITY_WORDS and
+ * COMBAT_BUILDING_WORDS on, each goods' name from COMBAT_GOODS_WORDS on and each level's
+ * settlement word from COMBAT_LEVEL_WORDS on, all below STORED_TEXTS. Each task is noted
+ * with the game's modal window; the task the system's answer counts ends the window's loop.
+ * answer:  the current colony asked for and the defender's flags, as the drawn case's two
+ *          numbers. */
+#define COMBAT_COLONIES 4
+#define COMBAT_TERRAINS 29
+#define COMBAT_UNIT_KINDS 24
+#define COMBAT_SPECIALITIES 28
+#define COMBAT_BUILDINGS 42
+#define COMBAT_GOODS 16
+#define COMBAT_LEVELS 5
+#define COMBAT_STOCKADE_LINE 3
+#define COMBAT_COLONY_BEFORE 2
+#define COMBAT_TRIBE_BEFORE 1
+#define COMBAT_KIND_WORDS 1
+#define COMBAT_SPECIALITY_WORDS 9
+#define COMBAT_BUILDING_WORDS 17
+#define COMBAT_GOODS_WORDS 33
+#define COMBAT_LEVEL_WORDS 47
+
+struct combat_case {
+    struct teepee_case teepee;
+    i16 flags[2];
+    i16 second_flags[2];
+    i16 strengths[2];
+    signed char specialities[2];
+    i16 battle[7];
+    unsigned char colony_statuses[COMBAT_COLONIES];
+    i32 colony_bells[COMBAT_COLONIES][2];
+    unsigned char terrain_defences[COMBAT_TERRAINS];
+    signed char stockade_line[COMBAT_STOCKADE_LINE];
+    i16 debug_flags;
+    u16 palette;
+} __attribute__((packed));
+
+__attribute__((weak)) GameWin g_win;
+extern int g_combat_flags2[2];
+extern int g_combat_str[2];
+extern void set_colony(int colony);
+extern void set_tribe(int tribe);
+extern void combat_analysis(int u0, int u1, int unused_a, int unused_b, int x, int y,
+                            int nation0, int nation1, int colony, int settlement, int n0,
+                            int n1, int n2);
+
+static void end_the_analysis_after_the_tasks_asked(struct noted_call *note)
+{
+    note->long_number = modal_window_mark();
+    if (++tasks_handled != (int)given.system_answer)
+        return;
+    EventWin_EndModal((EventWin *)((char *)&g_win + PORT_DIALOG_BASE));
+    g_modal_done = 1;
+}
+
+static void number_the_combat_words(void)
+{
+    int index;
+
+    number_the_misc_words();
+    for (index = 0; index < COMBAT_UNIT_KINDS; index++)
+        g_unit_types[index].name = (i16)((COMBAT_KIND_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < COMBAT_SPECIALITIES; index++)
+        g_spec_recs[index].name = (i16)((COMBAT_SPECIALITY_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < COMBAT_BUILDINGS; index++)
+        g_buildings[index].name = (i16)((COMBAT_BUILDING_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < COMBAT_GOODS; index++)
+        g_goods_name_word[index] = (i16)((COMBAT_GOODS_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < COMBAT_LEVELS; index++)
+        g_level[index].settlement = (i16)((COMBAT_LEVEL_WORDS + index) % STORED_TEXTS);
+}
+
+static void put_the_teepee_case(const struct teepee_case *teepee, int settlement)
+{
+    int index;
+    int power;
+
+    if (settlement >= 0 && settlement < VILLAGE_SETTLEMENTS) {
+        g_settlements[settlement].flags = teepee->flags;
+        for (power = 0; power < 4; power++)
+            g_settlements[settlement].anger[power] = teepee->angers[power];
+    }
+    for (power = 0; power < 4; power++)
+        g_nation_colour[power] = teepee->nation_colours[power];
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        for (power = 0; power < 4; power++)
+            g_tribes[index].anger[power] = teepee->tribe_alarms[index][power];
+        g_tribe_colour[index] = teepee->tribe_colours[index];
+    }
+}
+
+static void draw_combat_analysis(void)
+{
+    struct combat_case combat;
+    int index;
+
+    set_up_the_village();
+    if (!read_exactly(&combat, sizeof combat))
+        exit(1);
+    put_piece_case();
+    put_the_teepee_case(&combat.teepee, combat.battle[3]);
+    store_two_letter_texts();
+    for (index = 0; index < 2; index++) {
+        g_combat_flags[index] = combat.flags[index];
+        g_combat_flags2[index] = combat.second_flags[index];
+        g_combat_str[index] = combat.strengths[index];
+        g_units[index].spec = combat.specialities[index];
+    }
+    for (index = 0; index < COMBAT_COLONIES; index++) {
+        g_colonies[index].status = combat.colony_statuses[index];
+        g_colonies[index].bells = combat.colony_bells[index][0];
+        g_colonies[index].bells_cap = combat.colony_bells[index][1];
+    }
+    for (index = 0; index < COMBAT_TERRAINS; index++)
+        g_terrain_rows[index].defence = combat.terrain_defences[index];
+    for (index = 0; index < COMBAT_STOCKADE_LINE; index++)
+        g_buildings[index].next_level = combat.stockade_line[index];
+    g_debug_flags = combat.debug_flags;
+    g_game_palette.hpal = combat.palette;
+    set_colony(COMBAT_COLONY_BEFORE);
+    set_tribe(COMBAT_TRIBE_BEFORE);
+    number_the_combat_words();
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    fill_with_pattern(&g_main_win, sizeof g_main_win, 51);
+    ((Screen *)&g_main_win)->win = (void *)drawn.window;
+    __builtin_memset(&g_win, 0, sizeof g_win);
+    ((GRPort *)&g_win)->win = (void *)GAME_WINDOW_SURFACE;
+    game_window_initialised = (char *)&g_win;
+    object_initialised = (char *)&g_win + PORT_DIALOG_BASE;
+    tasks_handled = 0;
+    do_task_listener = end_the_analysis_after_the_tasks_asked;
+    combat_analysis(0, 1, 0, 0, combat.battle[0], combat.battle[1], 0, 0, combat.battle[2],
+                    combat.battle[3], combat.battle[4], combat.battle[5], combat.battle[6]);
+    do_task_listener = 0;
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = (i16)g_combat_flags[1];
+}
+static void run_combat_analysis_cases(void) { run_drawn_cases(draw_combat_analysis); }
+
 /* DrawVillages and DrawVillagesRegion
  * Draw the settlements of the village's case, read after the drawn case, as TeepeeDraw's
  * runner draws one. The village's case goes on with the villages' own case:
@@ -28915,6 +29074,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ColChild_DrawNonClient", run_ColChild_DrawNonClient_cases },
     { "FortDraw", run_FortDraw_cases },
     { "TeepeeDraw", run_TeepeeDraw_cases },
+    { "combat_analysis", run_combat_analysis_cases },
     { "DrawVillages", run_DrawVillages_cases },
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },

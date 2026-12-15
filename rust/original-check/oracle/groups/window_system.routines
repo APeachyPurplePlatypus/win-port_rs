@@ -402,6 +402,17 @@ button_click
 map_draw_unit_marks
 InfoCargo
 PieceDraw
+combat_analysis
+job_name
+job_index
+plus_string
+percent_string
+colon_string
+minus_string
+colony_rebel
+has_building
+best_building
+get_colony_defense
 PieceInit
 PieceDraw_noport
 win_set_caption_1008_cf0f
