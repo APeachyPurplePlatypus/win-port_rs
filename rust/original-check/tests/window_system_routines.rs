@@ -295,6 +295,7 @@ use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
 use colonization_rules::native_visit::negotiate_tribe;
 use colonization_rules::native_world::start_indians;
 use colonization_rules::neighbour_threats::menaced;
+use colonization_rules::new_game_options::get_game_options;
 use colonization_rules::next_unit::{game_brains_end_unit_turn, orders_wait, TurnEndWindows};
 use colonization_rules::numbered_units::{nth_cargo_vessel, nth_europe_vessel, nth_land_unit};
 use colonization_rules::opening::*;
@@ -900,6 +901,28 @@ struct PopupRun {
     /// Whether a game window's wait, ended as a popup's is, starts the next round, as the
     /// oracle's runner of revolution has it for the declaration's window.
     is_a_game_window_wait_a_round: bool,
+    /// How the dialogs that set a game up and the pages after them are answered, around
+    /// the popup, as the oracle's runner of get_game_options has it.
+    new_game: Option<NewGameRun>,
+}
+
+/// Matches the oracle's runner of get_game_options: each wait counts its tasks afresh from
+/// the last task of the wait before it; the two dialogs that set a game up have a box
+/// pressed at their first task where one is given, the mouse looked at once there, and a
+/// button clicked at their answering task; each of the two pages is sent away at its task.
+#[derive(Clone, Copy, Debug, Default)]
+struct NewGameRun {
+    choices: [NewGameChoice; 2],
+    page_tasks: [usize; 2],
+    waits_answered: usize,
+    tasks_before_this_wait: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct NewGameChoice {
+    button: i16,
+    answering_task: usize,
+    pressed_at: Option<(i16, i16)>,
 }
 
 impl PopupRun {
@@ -1108,7 +1131,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 330] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 339] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1620,6 +1643,21 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 330] = [
     (b"HA", b"35,20\n45,25\n50,35\n0,0\n"),
     (b"IA", b"8,40\n9,45\n16,22\n0,0\n"),
     (b"JA", b"28,8\n33,12\n22,18\n24,26\n0,0\n"),
+    (b"LEADERNAME", b"Who leads the colonists?\n@PROMPT\nName:\n\0"),
+    (b"NATION0A", b"The {English} crown sends you\0"),
+    (b"NATION0B", b"Settle the {coast} and trade\0"),
+    (b"NATION1A", b"The {French} crown sends you\0"),
+    (b"NATION1B", b"Befriend the natives^ and trade\0"),
+    (
+        b"NATION2A",
+        b"The {Spanish} crown sends you to the New World to conquer its lands and convert its peoples\0",
+    ),
+    (
+        b"NATION2B",
+        b"Conquer and convert the peoples of the New World for the glory of the crown and the faith\0",
+    ),
+    (b"NATION3A", b"The {Dutch} merchants send you\0"),
+    (b"NATION3B", b"\0"),
 ];
 
 fn served_text(resource: u32) -> &'static [u8] {
@@ -1678,6 +1716,26 @@ impl NotingSystem {
         let noted = self.note(call, window);
         noted.title[..first_letters.len()].copy_from_slice(first_letters);
         noted
+    }
+
+    fn new_game_run(&self) -> Option<NewGameRun> {
+        self.popup_run.and_then(|run| run.new_game)
+    }
+
+    /// Ends the wait of the dialog or page answered at `tasks_handled`: the next wait, and
+    /// the popup's round, count their tasks from there.
+    fn end_a_new_game_wait(&mut self, tasks_handled: usize) {
+        let run = self
+            .popup_run
+            .as_mut()
+            .expect("a new game's dialogs are answered inside a popup's run");
+        run.tasks_before_this_time = tasks_handled;
+        let new_game = run
+            .new_game
+            .as_mut()
+            .expect("a new game's dialogs are answered as its runner answers them");
+        new_game.waits_answered += 1;
+        new_game.tasks_before_this_wait = tasks_handled;
     }
 
     /// How many tasks have been noted.
@@ -1782,6 +1840,9 @@ impl WindowSystem for NotingSystem {
             run.times_answered += 1;
             run.tasks_before_this_time = tasks_handled;
         }
+        if let Some(new_game) = &mut run.new_game {
+            new_game.tasks_before_this_wait = tasks_handled;
+        }
         self.answer as i16
     }
 
@@ -1805,11 +1866,15 @@ impl WindowSystem for NotingSystem {
             backdrop_sends_away,
             i16::from(closing_sends_away),
         ];
-        let tasks_handled = self
-            .calls
-            .iter()
-            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
-            .count();
+        let tasks_handled = self.tasks_handled();
+        if let Some(new_game) = self.new_game_run() {
+            let page = new_game.waits_answered - new_game.choices.len();
+            if tasks_handled - new_game.tasks_before_this_wait == new_game.page_tasks[page] {
+                set_done_flag_1008_b362(game);
+                self.end_a_new_game_wait(tasks_handled);
+            }
+            return self.answer as i16;
+        }
         if tasks_handled == self.answer as usize {
             if closing_sends_away {
                 work_buffer_dismiss_handler(game);
@@ -1833,11 +1898,25 @@ impl WindowSystem for NotingSystem {
         ];
         self.note(SystemCall::DoTask, WindowRef::NONE).numbers =
             handlers.map(choice_handler_number);
-        let tasks_handled = self
-            .calls
-            .iter()
-            .filter(|noted| noted.call as u8 == SystemCall::DoTask as u8)
-            .count();
+        let tasks_handled = self.tasks_handled();
+        if let Some(new_game) = self.new_game_run() {
+            let choice = new_game.choices[new_game.waits_answered];
+            let task = tasks_handled - new_game.tasks_before_this_wait;
+            if let (1, Some((x, y))) = (task, choice.pressed_at) {
+                self.mouse_looks = Some(VecDeque::from([(x, y)]));
+                let handled_before = set_event_window(game, CHOICE_DIALOG_PART);
+                dialog.press_at(game, self, x, y);
+                set_event_window(game, handled_before);
+                self.mouse_looks = None;
+            }
+            if task == choice.answering_task {
+                let handled_before = set_event_window(game, CHOICE_DIALOG_PART);
+                dialog.click_button(game, choice.button);
+                set_event_window(game, handled_before);
+                self.end_a_new_game_wait(tasks_handled);
+            }
+            return self.answer as i16;
+        }
         if tasks_handled == self.answer as usize {
             let handled_before = set_event_window(game, CHOICE_DIALOG_PART);
             dialog.click_button(game, self.clicked_button);
@@ -34086,6 +34165,7 @@ struct AskCase {
     rebel_turn: Option<RebelTurnCase>,
     revolution: Option<RevolutionCase>,
     liberty: Option<LibertyCase>,
+    new_game: Option<NewGameCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -36788,6 +36868,206 @@ fn liberty_declared_matches_the_original() {
         |game, system, controls, report, _, _, fonts| {
             liberty_declared(game, system, controls, report, fonts);
             0
+        },
+        cases,
+    );
+}
+
+/// Matches the runner of get_game_options in `oracle/groups/window_system.c`: the byte a
+/// power's text record is filled with before its leader, once-flags and control are set,
+/// and the fonts the pages and the dialogs are written in.
+const NEW_GAME_TEXT_PATTERN: u8 = 0x3c;
+const NEW_GAME_SMALL_FONT: Font = Font {
+    handle: 0x71,
+    height: 9,
+};
+const NEW_GAME_HEADING_FONT: Font = Font {
+    handle: 0x72,
+    height: 9,
+};
+const NEW_GAME_REPORT_FONT: Font = Font {
+    handle: 0x73,
+    height: 11,
+};
+const ACCEPT_BUTTON: i16 = 0x64;
+/// The size of the pictures the pages are drawn over.
+const NEW_GAME_PICTURE_SIZE: (i16, i16) = (640, 480);
+/// Widths of a letter among them 10 and 5, which fill each page's text area, 530 and 500
+/// wide, exactly at a letter of the Spanish pages, so that the area's right edge shows.
+const NEW_GAME_LETTER_WIDTHS: [i16; 4] = [0, 7, 10, 5];
+const NEW_GAME_BUTTONS: [i16; 6] = [
+    ACCEPT_BUTTON,
+    ACCEPT_BUTTON,
+    ACCEPT_BUTTON,
+    ACCEPT_BUTTON,
+    0x65,
+    0x66,
+];
+
+/// The routine's own case, laid over a popup's: the debugging mode, the level of
+/// difficulty, the nation and the game's flags before; the backdrop, if one is open; how the
+/// two dialogs and the two pages are answered; each power's leader, of `LEADER_NAMES`, its
+/// gold, once-flags and control; the colour of frames and the seed of the random numbers.
+#[derive(Clone, Copy)]
+struct NewGameCase {
+    debug_mode: i8,
+    difficulty: u8,
+    nation: i16,
+    game_flags: i16,
+    backdrop_window: Option<u32>,
+    choices: [NewGameChoice; 2],
+    page_tasks: [usize; 2],
+    leaders: [u8; 4],
+    gold: [i32; 4],
+    once_flags: [u8; 4],
+    controls: [i8; 4],
+    draw_color: u8,
+    seed: u16,
+}
+
+impl NewGameCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = vec![self.debug_mode as u8, self.difficulty];
+        bytes.extend(numbers_bytes(&[self.nation, self.game_flags]));
+        bytes.push(u8::from(self.backdrop_window.is_some()));
+        bytes.extend(self.backdrop_window.unwrap_or(0).to_le_bytes());
+        for choice in self.choices {
+            let (is_pressed, (x, y)) = match choice.pressed_at {
+                Some(place) => (1, place),
+                None => (0, (0, 0)),
+            };
+            bytes.extend(numbers_bytes(&[
+                choice.button,
+                choice.answering_task as i16,
+                is_pressed,
+                x,
+                y,
+            ]));
+        }
+        bytes.extend(numbers_bytes(&self.page_tasks.map(|task| task as i16)));
+        bytes.extend(self.leaders);
+        for gold in self.gold {
+            bytes.extend(gold.to_le_bytes());
+        }
+        bytes.extend(self.once_flags);
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.push(self.draw_color);
+        bytes.extend(self.seed.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        use colonization_rules::nation::{CONTROL_OFFSET, ONCE_FLAGS_OFFSET};
+        game.text_pool = DrawnCase::PLAIN.game().text_pool;
+        give_the_powers_their_texts(game);
+        give_the_levels_their_texts(game);
+        game.debug_mode = self.debug_mode;
+        game.header.set_difficulty(self.difficulty);
+        game.header.set_player_nation(self.nation);
+        game.header.set_game_flags(self.game_flags);
+        if let Some(window) = self.backdrop_window {
+            game.backdrop_window = BACKDROP_OBJECT;
+            game.backdrop = Some(EventWindowParts {
+                screen: Screen {
+                    window: WindowRef(window),
+                    ..Screen::default()
+                },
+                table: EventTable::EMPTY,
+                events: EventWindow::NOT_RUNNING,
+            });
+        }
+        for power in 0..4 {
+            let record = &mut game.nation_texts[power].0;
+            record.fill(NEW_GAME_TEXT_PATTERN);
+            let leader = LEADER_NAMES[usize::from(self.leaders[power])];
+            record[..leader.len()].copy_from_slice(leader);
+            record[leader.len()] = 0;
+            record[ONCE_FLAGS_OFFSET] = self.once_flags[power];
+            record[CONTROL_OFFSET] = self.controls[power] as u8;
+            let gold = &mut game.nations[power].0[nation::GOLD_OFFSET..][..4];
+            gold.copy_from_slice(&self.gold[power].to_le_bytes());
+        }
+        game.fonts.small = NEW_GAME_SMALL_FONT;
+        game.fonts.heading = NEW_GAME_HEADING_FONT;
+        game.fonts.report = NEW_GAME_REPORT_FONT;
+        game.draw_color = self.draw_color;
+        game.is_dialog_done = true;
+        game.random = RandomGenerator::seeded_with(self.seed);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            i16::from(game.header.difficulty()),
+            game.header.player_nation(),
+            game.header.game_flags(),
+        ]);
+        for power in 0..4 {
+            bytes.extend(game.nation_texts[power].0);
+            bytes.extend(&game.nations[power].0[nation::GOLD_OFFSET..][..4]);
+        }
+        bytes
+    }
+}
+
+/// A press in a dialog that sets a game up: on each box and outside them all, or none.
+fn random_press(dice: &mut Dice, places: &[(i16, i16)]) -> Option<(i16, i16)> {
+    if dice.one_in(4) {
+        None
+    } else {
+        Some(dice.pick(places))
+    }
+}
+
+/// A popup's case asking for text, with the routine's own case over it.
+fn random_new_game_case(dice: &mut Dice) -> AskCase {
+    let mut case = random_ask_case(dice, Asking::ForText);
+    case.letter_width = dice.pick(&NEW_GAME_LETTER_WIDTHS);
+    let choices =
+        [DIFFICULTY_PLACES.as_slice(), NATIONS_PLACES.as_slice()].map(|places| NewGameChoice {
+            button: dice.pick(&NEW_GAME_BUTTONS),
+            answering_task: 1 + dice.roll(3) as usize,
+            pressed_at: random_press(dice, places),
+        });
+    let page_tasks = [1 + dice.roll(3) as usize, 1 + dice.roll(3) as usize];
+    case.run.new_game = Some(NewGameRun {
+        choices,
+        page_tasks,
+        ..NewGameRun::default()
+    });
+    case.new_game = Some(NewGameCase {
+        debug_mode: dice.pick(&[0, 0, 0, 1, -1]),
+        difficulty: dice.pick(&[0, 1, 2, 3, 4, 9]),
+        nation: dice.pick(&[0, 1, 2, 3, 7]),
+        game_flags: dice.pick(&[0, 0x80, 0x1234, -1]),
+        backdrop_window: dice.one_in(2).then(|| dice.pick(&WINDOWS)),
+        choices,
+        page_tasks,
+        leaders: std::array::from_fn(|_| dice.roll(LEADER_NAMES.len() as u32) as u8),
+        gold: std::array::from_fn(|_| dice.pick(&[0, 1, 1000, -5, 0x7fff_ffff])),
+        once_flags: std::array::from_fn(|_| dice.pick(&[0, 0x80, 0xff])),
+        controls: std::array::from_fn(|_| dice.pick(&[0, 1, 2, -1])),
+        draw_color: dice.pick(&[0, 7, 0xa3, 0xff]),
+        seed: dice.roll(0x10000) as u16,
+    });
+    case
+}
+
+/// The dialogs asked, each with a box pressed and not, on every box and outside them, and
+/// answered with every button; the leader's popup answered, cancelled and asked again where
+/// the name it offers is empty; both pages over the backdrop and the main window; and the
+/// debugging mode, which asks nothing and picks the nation at random; pages whose lines fill
+/// the text area exactly.
+///
+/// Left out: a nation past the four powers, which neither the nations' dialog nor the
+/// random numbers give. The text area's bottom edge is passed on but never read.
+#[test]
+fn get_game_options_matches_the_original() {
+    let mut dice = Dice(0x6a3e);
+    let cases = (0..1500).map(|_| random_new_game_case(&mut dice)).collect();
+    assert_asked_cases_as_the_original(
+        "get_game_options",
+        |game, system, controls, report, _, _, fonts| {
+            get_game_options(game, system, controls, report, fonts)
         },
         cases,
     );
@@ -45514,6 +45794,9 @@ impl AskCase {
         if let Some(plan) = &self.colony_plan {
             bytes.extend(plan.oracle_input());
         }
+        if let Some(new_game) = &self.new_game {
+            bytes.extend(new_game.oracle_input());
+        }
         bytes
     }
 
@@ -45598,6 +45881,9 @@ impl AskCase {
         if let Some(liberty) = &self.liberty {
             game.header.set_game_flags(liberty.game_flags);
             game.header.set_rebel_sentiment(liberty.rebel_sentiment);
+        }
+        if let Some(new_game) = &self.new_game {
+            new_game.set_up(&mut game);
         }
         if let Some(mobilization) = &self.mobilization {
             mobilization.set_up(&mut game);
@@ -45910,6 +46196,9 @@ impl AskCase {
         if let Some(completion) = &self.completion {
             system.disc.track_count = completion.tracks();
         }
+        if self.new_game.is_some() {
+            system.pair = NEW_GAME_PICTURE_SIZE;
+        }
         let typed = usize::try_from(self.typed)
             .ok()
             .map(|typed| TYPED_TEXTS[typed]);
@@ -46201,6 +46490,9 @@ impl AskCase {
         }
         if self.colony_plan.is_some() {
             bytes.extend(ColonyPlanCase::written(&game));
+        }
+        if self.new_game.is_some() {
+            bytes.extend(NewGameCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -47675,6 +47967,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         rebel_turn: None,
         revolution: None,
         liberty: None,
+        new_game: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);

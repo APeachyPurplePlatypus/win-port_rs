@@ -800,8 +800,13 @@ static far_ref where_object_is(void *object)
     return NOT_THE_INITIALISED_SCREEN;
 }
 
+/* A runner may watch each window object the system is handed, before it is noted. */
+static void (*attach_listener)(void *object);
+
 __attribute__((weak)) void set_hwnd_object(void *object, MSWin *window)
 {
+    if (attach_listener)
+        attach_listener(object);
     if (asking_a_stack_popup && where_object_is(object) == NOT_THE_INITIALISED_SCREEN)
         asked_dialog_part = object;
     note_call(ATTACH_OBJECT, window)->long_number = where_object_is(object);
@@ -17320,6 +17325,15 @@ extern Font *g_popup_font_small;
     "NONETOOTORY\0No colonist backs independence\n\0" \
     "TOOTORY\0Only %NUMBER0 in a hundred back independence\n\0" \
     "DECLARE\0Declare for the %STRING0?\n@OPTIONS\nNo.\nNot yet.\nDeclare.\n\0" \
+    "LEADERNAME\0Who leads the colonists?\n@PROMPT\nName:\n\0" \
+    "NATION0A\0The {English} crown sends you\0" \
+    "NATION0B\0Settle the {coast} and trade\0" \
+    "NATION1A\0The {French} crown sends you\0" \
+    "NATION1B\0Befriend the natives^ and trade\0" \
+    "NATION2A\0The {Spanish} crown sends you to the New World to conquer its lands and convert its peoples\0" \
+    "NATION2B\0Conquer and convert the peoples of the New World for the glory of the crown and the faith\0" \
+    "NATION3A\0The {Dutch} merchants send you\0" \
+    "NATION3B\0\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -20770,6 +20784,228 @@ static int liberty_asked_for(void *name, int chosen, void *typed, int flags)
 }
 
 static void run_liberty_declared_cases(void) { run_popup_ask_cases(liberty_asked_for); }
+
+/* get_game_options
+ * Run as popup_ask's runner runs its routines, the case's text, letters and kind unused.
+ * LEADERNAME and NATION0A to NATION3B are among START_TEXTS; the popup's answers are those
+ * of LEADERNAME. Its dialogs are answered in turn, each counting its tasks afresh: the
+ * dialog of the level of difficulty and that of the nations each have a box pressed at their
+ * first task where the case asks, the mouse looked at once there, and their button clicked
+ * at the task the case gives; each window the system is handed after one of them is
+ * answered, and the first, is adopted as the stack window, and any other is the popup's.
+ * Each page of the introduction is sent away at the task the case gives. The pictures loaded
+ * are 640 by 480.
+ * case:   the debugging mode and the level of difficulty before (a byte each); the player's
+ *         nation and the game's flags before; whether a backdrop is open (a byte) and its
+ *         window (32-bit); then for each of the two dialogs the button clicked, the task it
+ *         is clicked at, whether a box is pressed and where (16-bit each); the tasks each page
+ *         waits (16-bit each); the leader each power is named after, of leader_names (a byte
+ *         each); each power's gold (32-bit each), once-flags and control (a byte each); the
+ *         colour of frames (a byte); the seed of the random numbers (16-bit)
+ * answer: before popup_ask's answer, the level of difficulty, the player's nation and the
+ *         game's flags (16-bit each), each power's text record and its gold (32-bit) */
+extern int get_game_options(void);
+extern void SetDifficulty_LeftMouseClick(int x, int y);
+
+#define NEW_GAME_CHOICE_DIALOGS 2
+#define NEW_GAME_PAGES 2
+#define NEW_GAME_PICTURE_WIDTH 640
+#define NEW_GAME_PICTURE_HEIGHT 480
+
+struct new_game_choice {
+    i16 button;
+    i16 answering_task;
+    i16 is_pressed;
+    i16 pressed_at[2];
+} __attribute__((packed));
+
+struct new_game_case {
+    signed char debug_mode;
+    unsigned char difficulty;
+    i16 nation;
+    i16 game_flags;
+    signed char has_backdrop;
+    far_ref backdrop_window;
+    struct new_game_choice choices[NEW_GAME_CHOICE_DIALOGS];
+    i16 page_tasks[NEW_GAME_PAGES];
+    unsigned char leaders[EUROPEAN_NATION_COUNT];
+    i32 gold[EUROPEAN_NATION_COUNT];
+    unsigned char once_flags[EUROPEAN_NATION_COUNT];
+    signed char controls[EUROPEAN_NATION_COUNT];
+    unsigned char draw_color;
+    u16 seed;
+} __attribute__((packed));
+
+static struct new_game_case new_game_given;
+static int new_game_waits_answered;
+static int new_game_tasks_before;
+static int adopting_the_next_stack_window;
+static EventWin new_game_backdrop;
+
+static const int new_game_accept_offsets[NEW_GAME_CHOICE_DIALOGS] = {
+    PORT_SIZEOF_GAMEWIN + DIFFICULTY_LEVELS * (int)sizeof(RECT) + 2 * 2,
+    PORT_SIZEOF_GAMEWIN + EUROPEAN_NATION_COUNT * (int)sizeof(RECT) + 2 * 2,
+};
+
+/* A window object the system is handed while the next stack window is awaited. */
+static void adopt_a_new_game_window(void *object)
+{
+    if (!adopting_the_next_stack_window || where_object_is(object) != NOT_THE_INITIALISED_SCREEN)
+        return;
+    adopted_dialog_part = object;
+    adopting_the_next_stack_window = 0;
+}
+
+static void end_a_new_game_wait(void)
+{
+    new_game_waits_answered++;
+    new_game_tasks_before = tasks_handled;
+    asking_round_started_at = tasks_handled;
+    adopting_the_next_stack_window = 1;
+}
+
+static void press_a_new_game_box(const struct new_game_choice *choice, char *dialog_part)
+{
+    EventTable *table = (EventTable *)(dialog_part + PORT_SCREEN_DSIZE);
+    void (*press)(int x, int y) = (void (*)(int, int))table->on_lbutton_down;
+    void *handled_before = g_current_window;
+
+    mouse_script = choice->pressed_at;
+    mouse_looks_left = 1;
+    g_current_window = dialog_part;
+    press(choice->pressed_at[0], choice->pressed_at[1]);
+    g_current_window = handled_before;
+    mouse_script = 0;
+}
+
+static void answer_a_new_game_choice(struct noted_call *note, int dialog)
+{
+    const struct new_game_choice *choice = &new_game_given.choices[dialog];
+    char *dialog_part = choice_dialog_in_use() + PORT_DIALOG_BASE;
+    EventTable *table = (EventTable *)(dialog_part + PORT_SCREEN_DSIZE);
+    int task;
+
+    choice_accept_offset = new_game_accept_offsets[dialog];
+    note->numbers[0] = choice_handler_number(table->on_lbutton_down);
+    note->numbers[1] = choice_handler_number((void *)choice_accept()->action);
+    note->numbers[2] = choice_handler_number((void *)choice_cancel()->action);
+    task = ++tasks_handled - new_game_tasks_before;
+    if (task == 1 && choice->is_pressed)
+        press_a_new_game_box(choice, dialog_part);
+    if (task == choice->answering_task) {
+        void *handled_before = g_current_window;
+
+        g_current_window = dialog_part;
+        choice_accept()->action(choice->button);
+        g_current_window = handled_before;
+        end_a_new_game_wait();
+    }
+}
+
+static void send_a_new_game_page_away(struct noted_call *note, int page)
+{
+    note->numbers[0] = sends_away_on_click_or_key(adopted_dialog_part);
+    if (g_backdrop_win != 0)
+        note->numbers[1] = sends_away_on_click_or_key(g_backdrop_win);
+    if (++tasks_handled - new_game_tasks_before == new_game_given.page_tasks[page]) {
+        g_done_flag = 1;
+        end_a_new_game_wait();
+    }
+}
+
+/* The dialogs come in the order the routine shows them: the two choices, the popup, and
+ * the two pages. */
+static void answer_the_new_game_dialogs(struct noted_call *note)
+{
+    if (g_cur_dialog != 0) {
+        answer_the_asked_popup(note);
+        new_game_tasks_before = tasks_handled;
+        return;
+    }
+    if (new_game_waits_answered < NEW_GAME_CHOICE_DIALOGS) {
+        answer_a_new_game_choice(note, new_game_waits_answered);
+        return;
+    }
+    send_a_new_game_page_away(note, new_game_waits_answered - NEW_GAME_CHOICE_DIALOGS);
+}
+
+static void set_up_the_new_game(void)
+{
+    int power;
+
+    if (!read_exactly(&new_game_given, sizeof new_game_given))
+        exit(1);
+    store_two_letter_texts();
+    give_the_powers_their_texts();
+    give_the_levels_their_texts();
+    g_debug_mode = new_game_given.debug_mode;
+    g_game.difficulty = new_game_given.difficulty;
+    g_game.player_nation = new_game_given.nation;
+    g_game.game_flags = new_game_given.game_flags;
+    fill_with_pattern(&new_game_backdrop, sizeof new_game_backdrop, 48);
+    ((Screen *)&new_game_backdrop)->win = (void *)new_game_given.backdrop_window;
+    g_backdrop_win = new_game_given.has_backdrop ? &new_game_backdrop : 0;
+    for (power = 0; power < EUROPEAN_NATION_COUNT; power++) {
+        __builtin_memset(&g_nation_text[power], 0x3c, sizeof g_nation_text[power]);
+        __builtin_strcpy(g_nation_text[power].leader, leader_names[new_game_given.leaders[power]]);
+        g_nation_text[power].once_flags = new_game_given.once_flags[power];
+        g_nation_text[power].control = new_game_given.controls[power];
+        g_nations[power].gold = new_game_given.gold[power];
+    }
+    g_font_small.hfont = 0x71;
+    g_font_small.height = 9;
+    g_heading_font.hfont = 0x72;
+    g_heading_font.height = 9;
+    g_report_font.hfont = 0x73;
+    g_report_font.height = 11;
+    g_draw_color = new_game_given.draw_color;
+    picture_given.width = NEW_GAME_PICTURE_WIDTH;
+    picture_given.height = NEW_GAME_PICTURE_HEIGHT;
+    g_done_flag = 7;
+    srand_rtl(new_game_given.seed);
+    new_game_waits_answered = 0;
+    new_game_tasks_before = 0;
+    adopting_a_stack_window = 1;
+    adopted_dialog_part = 0;
+    adopting_the_next_stack_window = 1;
+    attach_listener = adopt_a_new_game_window;
+    do_task_listener = answer_the_new_game_dialogs;
+}
+
+static void write_the_new_game(void)
+{
+    int power;
+
+    write_i16(g_game.difficulty);
+    write_i16(g_game.player_nation);
+    write_i16(g_game.game_flags);
+    for (power = 0; power < EUROPEAN_NATION_COUNT; power++) {
+        write_exactly(&g_nation_text[power], sizeof g_nation_text[power]);
+        write_exactly(&g_nations[power].gold, sizeof(i32));
+    }
+}
+
+static int new_game_asked_for(void *name, int chosen, void *typed, int kind)
+{
+    int answer;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_new_game();
+    answer = get_game_options();
+    do_task_listener = answer_the_asked_popup;
+    attach_listener = 0;
+    adopting_a_stack_window = 0;
+    adopted_dialog_part = 0;
+    g_backdrop_win = 0;
+    g_debug_mode = 0;
+    write_the_new_game();
+    return answer;
+}
+
+static void run_get_game_options_cases(void) { run_popup_ask_cases(new_game_asked_for); }
 
 /* revolution_mobilize
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
@@ -29612,6 +29848,7 @@ const struct oracle_runner window_system_runners[] = {
     { "conquest", run_conquest_cases },
     { "revolution", run_revolution_cases },
     { "liberty_declared", run_liberty_declared_cases },
+    { "get_game_options", run_get_game_options_cases },
     { "revolution_mobilize", run_revolution_mobilize_cases },
     { "tory_unrest", run_tory_unrest_cases },
     { "produce_something", run_produce_something_cases },
