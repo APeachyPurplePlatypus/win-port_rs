@@ -383,6 +383,7 @@ use colonization_rules::production_panel::colony_win_draw_production;
 use colonization_rules::promotions::try_to_improve;
 use colonization_rules::purchase;
 use colonization_rules::random::{rand_range, RandomGenerator};
+use colonization_rules::rebel_sentiment::rebel_check;
 use colonization_rules::record::write_i16;
 use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
@@ -1102,7 +1103,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 303] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 306] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1548,6 +1549,18 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 303] = [
     (
         b"INDIANWAGONS",
         b"The %STRING1 ask the %STRING0 for %NUMBER0 %STRING2\n@OPTIONS\nNo.\nGive.\n\0",
+    ),
+    (
+        b"REBELUP",
+        b"Rebels of %STRING0 rise to %NUMBER0 in a hundred\n\0",
+    ),
+    (
+        b"REBELUP50",
+        b"Rebels of %STRING0 are now %NUMBER0 in a hundred\n\0",
+    ),
+    (
+        b"REBELDOWN",
+        b"Rebels of %STRING0 fall to %NUMBER0 in a hundred\n\0",
     ),
     (
         b"MERCENARIES",
@@ -34036,6 +34049,7 @@ struct AskCase {
     king_invasion: Option<KingInvasionCase>,
     tribe_visit: Option<TribeVisitCase>,
     war_turn: Option<WarTurnCase>,
+    rebel_turn: Option<RebelTurnCase>,
     revolution: Option<RevolutionCase>,
     liberty: Option<LibertyCase>,
 }
@@ -44694,6 +44708,9 @@ impl AskCase {
         if let Some(turn) = &self.war_turn {
             bytes.extend(turn.oracle_input());
         }
+        if let Some(rebels) = &self.rebel_turn {
+            bytes.extend(rebels.oracle_input());
+        }
         bytes
     }
 
@@ -45035,6 +45052,9 @@ impl AskCase {
             if let Some(turn) = &self.war_turn {
                 turn.set_up(&mut game);
             }
+            if let Some(rebels) = &self.rebel_turn {
+                rebels.set_up(&mut game);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -45363,6 +45383,9 @@ impl AskCase {
             }
             if self.war_turn.is_some() {
                 bytes.extend(WarTurnCase::written(&game));
+            }
+            if self.rebel_turn.is_some() {
+                bytes.extend(RebelTurnCase::written(&game));
             }
         } else if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
@@ -46839,6 +46862,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         king_invasion: None,
         tribe_visit: None,
         war_turn: None,
+        rebel_turn: None,
         revolution: None,
         liberty: None,
     };
@@ -50943,6 +50967,7 @@ fn random_tribe_visit_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
     const MET: u8 = 0x20;
     const PEACE: u8 = 0x40;
     const STOCKS: [i16; 10] = [0, 10, 25, 26, 74, 75, 100, 150, 290, 300];
+    const FOOD_STOCKS: [i16; 9] = [0, 10, 25, 25, 26, 74, 75, 150, 300];
     const LEVELS: [u8; 4] = [0, 1, 2, 2];
     const TURNS: [i16; 4] = [0, 19, 20, 120];
     // The flag that keeps a unit to itself, alone and among others.
@@ -51090,7 +51115,7 @@ fn random_tribe_visit_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
         let any_tribe_nation = 4 + dice.roll(TRIBE_COUNT as u32) as u8;
         bytes[settlement::OWNER_OFFSET] = dice.pick(&[tribe_nation as u8, any_tribe_nation]);
         bytes[settlement::FLAGS_OFFSET] = dice.pick(&[0, 0, CAPITAL]);
-        bytes[settlement::SIZE_OFFSET] = dice.roll(6) as u8;
+        bytes[settlement::SIZE_OFFSET] = dice.pick(&[0, 0, 0, 1, 2, 3, 4, 5]);
         let mission_power = dice.pick(&[nation as u8, any_power as u8]);
         bytes[settlement::MISSION_OFFSET] =
             dice.pick(&[NO_MISSION, mission_power, mission_power | EXPERT_MISSION]);
@@ -51102,6 +51127,9 @@ fn random_tribe_visit_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
     });
     let mut stocks: [[i16; GOODS_KIND_COUNT]; COLONY_SLOTS] =
         std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&STOCKS)));
+    for colony_stocks in &mut stocks {
+        colony_stocks[FOOD] = dice.pick(&FOOD_STOCKS);
+    }
     // BUG(1995) B132: a village of the last tribe refused its begging raises its tribe's
     // alarm past the tribe table, which the port refuses; no colony of those cases has food
     // to beg for.
@@ -51321,6 +51349,167 @@ fn revolution_check_matches_the_original() {
                     fonts,
                 };
                 revolution_check(game, system, &mut clock, controls, &windows, nation);
+            });
+            0
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `rebel_check`, after `revolution_check`'s: the year, the rebel
+/// step, and each power's war chest, bells total, free colonists and population.
+#[derive(Clone, Copy, Debug)]
+struct RebelTurnCase {
+    year: i16,
+    rebel_step: i16,
+    war_chests: [i32; 4],
+    bells_totals: [i16; 4],
+    free_colonists: [u8; 4],
+    populations: [u8; 4],
+    controls: [i8; 4],
+    woodcuts_seen: [u8; 4],
+    rebel_sentiment: i16,
+    supports: [u8; 4],
+    colony_counts: [u8; 4],
+    ship_counts: [u8; 4],
+}
+
+impl RebelTurnCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.year, self.rebel_step]);
+        for chest in self.war_chests {
+            bytes.extend(chest.to_le_bytes());
+        }
+        bytes.extend(numbers_bytes(&self.bells_totals));
+        bytes.extend(self.free_colonists);
+        bytes.extend(self.populations);
+        bytes.extend(self.controls.map(|control| control as u8));
+        bytes.extend(self.woodcuts_seen);
+        bytes.extend(self.rebel_sentiment.to_le_bytes());
+        bytes.extend(self.supports);
+        bytes.extend(self.colony_counts);
+        bytes.extend(self.ship_counts);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_year(self.year);
+        game.header.set_rebel_step(self.rebel_step);
+        for (nation, record) in game.nations.iter_mut().take(4).enumerate() {
+            record.0[nation::ROYAL_GOLD_OFFSET..][..4]
+                .copy_from_slice(&self.war_chests[nation].to_le_bytes());
+            record.0[nation::BELLS_TOTAL_OFFSET..][..2]
+                .copy_from_slice(&self.bells_totals[nation].to_le_bytes());
+        }
+        game.standings.free_colonists = self.free_colonists;
+        game.standings.populations = self.populations;
+        for (nation_text, control) in game.nation_texts.iter_mut().zip(self.controls) {
+            nation_text.set_control(NationControl(control));
+        }
+        game.header.0[WOODCUTS_SEEN_OFFSET..][..4].copy_from_slice(&self.woodcuts_seen);
+        game.header.set_rebel_sentiment(self.rebel_sentiment);
+        for (record, support) in game.nations.iter_mut().zip(self.supports) {
+            record.0[nation::SUPPORT_OFFSET] = support;
+        }
+        game.standings.colony_counts = self.colony_counts;
+        game.standings.ship_counts = self.ship_counts;
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            game.header.rebel_sentiment(),
+            game.header.rebel_step(),
+            game.header.mother_country(),
+        ]);
+        for record in game.nations.iter().take(4) {
+            bytes.push(record.0[nation::SUPPORT_OFFSET]);
+            bytes.extend(&record.0[nation::ROYAL_GOLD_OFFSET..][..4]);
+            bytes.extend(&record.0[nation::BELLS_TOTAL_OFFSET..][..2]);
+        }
+        bytes
+    }
+}
+
+/// `revolution_check`'s case, before independence as often as after; the turn the
+/// player's, the crown's or another power's; with no power out of the game yet and with
+/// one; war chests short of a purchase and enough for one; the step told before below,
+/// at and above the sentiment; populations of three colonists and of four.
+fn random_rebel_turn_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const INDEPENDENCE_DECLARED: i16 = 0x0001;
+    const NO_POWER_OUT: i16 = -1;
+    const YEARS: [i16; 5] = [1492, 1599, 1600, 1700, 1750];
+    const WAR_CHESTS: [i32; 6] = [0, 1700, 1780, 1790, 1800, 5000];
+    const STEPS: [i16; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, -1];
+    const POPULATIONS: [u8; 4] = [0, 3, 4, 20];
+    let mut case = random_war_turn_case(dice, region);
+    let landing = case
+        .allied_landing
+        .as_mut()
+        .expect("allied_invasion's case");
+    if dice.roll(2) == 0 {
+        landing.game_flags &= !INDEPENDENCE_DECLARED;
+    }
+    if dice.roll(3) == 0 {
+        landing.mother_country = NO_POWER_OUT;
+    }
+    let player = landing.player_nation;
+    let another_person = if dice.roll(4) == 0 {
+        dice.roll(4) as i16
+    } else {
+        NO_POWER_OUT
+    };
+    case.rebel_turn = Some(RebelTurnCase {
+        year: dice.pick(&YEARS),
+        rebel_step: dice.pick(&STEPS),
+        war_chests: std::array::from_fn(|_| dice.pick(&WAR_CHESTS)),
+        bells_totals: std::array::from_fn(|_| dice.pick(&[0, 7, 300])),
+        free_colonists: std::array::from_fn(|_| dice.roll(4) as u8),
+        populations: std::array::from_fn(|_| dice.pick(&POPULATIONS)),
+        controls: std::array::from_fn(|power| {
+            if power as i16 == player || power as i16 == another_person {
+                NationControl::HUMAN.0
+            } else {
+                NationControl::COMPUTER.0
+            }
+        }),
+        woodcuts_seen: std::array::from_fn(|_| dice.pick(&[0, 0, 1, 0x80, 0xff])),
+        rebel_sentiment: dice.roll(101) as i16,
+        supports: std::array::from_fn(|_| dice.roll(101) as u8),
+        colony_counts: std::array::from_fn(|_| dice.roll(4) as u8),
+        ship_counts: std::array::from_fn(|_| dice.roll(3) as u8),
+    });
+    case
+}
+
+/// After independence, the war's turn for the player and the crown and none for others;
+/// before it, the crown's edicts to the player, the sentiment kept for every power and for
+/// the player as the game's, the War of Spanish Succession at half or more with no power
+/// out of the game yet, and each step of ten percent up, past half and down told to a
+/// power of four colonists or more.
+///
+/// Left out: as for `revolution_check`.
+#[test]
+fn rebel_check_matches_the_original() {
+    let mut dice = Dice(0x5fea);
+    let cases: Vec<AskCase> = [0x5feb, 0x5fec, 0x5fed, 0x5fee, 0x5fef, 0x5ff0]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_rebel_turn_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("rebel_check cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "rebel_check",
+        |game, system, controls, report, _, _, fonts| {
+            let nation = WAR_TURN_NATION.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            with_the_map_asked_over(|mini_map, _| {
+                let windows = LandingWindows {
+                    report,
+                    mini_map,
+                    fonts,
+                };
+                rebel_check(game, system, &mut clock, controls, &windows, nation);
             });
             0
         },
