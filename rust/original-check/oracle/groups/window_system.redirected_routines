@@ -33,6 +33,7 @@ orders_road popm original_popm
 orders_clear popm original_popm
 unit_rules popm original_popm
 allied_invasion popm original_popm
+king_invasion popm original_popm
 buy_mercs popm original_popm
 revolution popm original_popm
 revolution declaration_of_independence signing_the_declaration

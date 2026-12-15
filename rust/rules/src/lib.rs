@@ -291,6 +291,7 @@ pub mod route_box;
 pub mod route_deleting;
 pub mod route_picking;
 pub mod row_wipe;
+pub mod royal_landing;
 pub mod saved_game;
 pub mod saved_game_loading;
 pub mod score_report;

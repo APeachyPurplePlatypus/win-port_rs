@@ -392,6 +392,7 @@ use colonization_rules::route_box::route_box_parse;
 use colonization_rules::route_deleting::route_delete;
 use colonization_rules::route_picking::route_get;
 use colonization_rules::row_wipe::{do_fizzle, wipe_rows, Wipe, WipePass};
+use colonization_rules::royal_landing::king_invasion;
 use colonization_rules::saved_game::{save_game, SAVE_MAGIC, SAVE_MAGIC_END, SAVE_VERSION};
 use colonization_rules::saved_game_loading::load_game_file;
 use colonization_rules::score_report::report_win_score;
@@ -1099,7 +1100,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 293] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 294] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1521,6 +1522,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 293] = [
     (b"DEADCONVERTS", b"Converts lose faith\n\0"),
     (b"INTERVENE", b"The %STRING1 land near %STRING0\n\0"),
     (b"MERCS", b"%STRING1 mercenaries land near %STRING0\n\0"),
+    (b"INVASION", b"The crown's troops land near %STRING0\n\0"),
     (
         b"MERCENARIES",
         b"%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0",
@@ -34005,6 +34007,7 @@ struct AskCase {
     unit_rules: Option<UnitRulesCase>,
     allied_landing: Option<AlliedLandingCase>,
     mercenary_offer: Option<MercenaryOfferCase>,
+    king_invasion: Option<KingInvasionCase>,
     revolution: Option<RevolutionCase>,
     liberty: Option<LibertyCase>,
 }
@@ -44654,6 +44657,9 @@ impl AskCase {
         if let Some(offer) = &self.mercenary_offer {
             bytes.extend(offer.oracle_input());
         }
+        if let Some(invasion) = &self.king_invasion {
+            bytes.extend(invasion.oracle_input());
+        }
         bytes
     }
 
@@ -44986,6 +44992,9 @@ impl AskCase {
             if let Some(offer) = &self.mercenary_offer {
                 offer.set_up(&mut game);
             }
+            if let Some(invasion) = &self.king_invasion {
+                invasion.set_up(&mut game);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -45305,6 +45314,9 @@ impl AskCase {
             bytes.extend(AlliedLandingCase::written(&game));
             if self.mercenary_offer.is_some() {
                 bytes.extend(MercenaryOfferCase::written(&game));
+            }
+            if self.king_invasion.is_some() {
+                bytes.extend(numbers_bytes(&game.header.royal_forces()));
             }
         } else if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
@@ -46778,6 +46790,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         unit_rules: None,
         allied_landing: None,
         mercenary_offer: None,
+        king_invasion: None,
         revolution: None,
         liberty: None,
     };
@@ -50450,6 +50463,256 @@ fn buy_mercs_matches_the_original() {
                     fonts,
                 };
                 buy_mercs(game, system, &mut clock, controls, &windows);
+            });
+            0
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `king_invasion`, after `allied_invasion`'s: the rebels' power, the
+/// crown's force, each power's tally of men-of-war, the hold of a man-of-war, each kind's
+/// attack, the bells, bells for full support and muskets of the colonies given, and the last
+/// bytes of the colony table, which the original reads as unit -1 (B10).
+#[derive(Clone, Copy)]
+struct KingInvasionCase {
+    nation: i16,
+    forces: [i16; FORCE_KINDS],
+    man_o_war_tallies: [u8; 4],
+    man_o_war_holds: u8,
+    attacks: [u8; UNIT_TYPE_COUNT],
+    bells: [i32; COLONY_SLOTS],
+    bells_needed: [i32; COLONY_SLOTS],
+    muskets: [i16; COLONY_SLOTS],
+    last_colony_bytes: [u8; UNIT_BYTES],
+}
+
+thread_local! {
+    static INVADED_NATION: Cell<i16> = const { Cell::new(0) };
+}
+
+/// Matches `oracle/groups/window_system.c`: where a colony keeps its muskets.
+const COLONY_MUSKETS_AT: usize = colony::STOCK_OFFSET + 2 * 15;
+const COLONY_BELLS_NEEDED_AT: usize = colony::BELLS_OFFSET + 4;
+/// Matches `oracle/groups/window_system.c`: every kind moves, so a unit whose turn is ended
+/// is told from one made.
+fn king_moves_of(kind: usize) -> u8 {
+    1 + (kind % 3) as u8
+}
+
+/// The oracle keeps unit kind 23 from its picture on where the original keeps unit -1, so
+/// the bytes the case gives unit -1 are that kind's in the oracle.
+const KING_KIND_BEFORE_THE_UNITS: usize = 23;
+
+impl KingInvasionCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.nation]);
+        bytes.extend(numbers_bytes(&self.forces));
+        bytes.extend(self.man_o_war_tallies);
+        bytes.push(self.man_o_war_holds);
+        bytes.extend(self.attacks);
+        bytes.extend(self.bells.iter().flat_map(|bells| bells.to_le_bytes()));
+        bytes.extend(
+            self.bells_needed
+                .iter()
+                .flat_map(|bells| bells.to_le_bytes()),
+        );
+        bytes.extend(numbers_bytes(&self.muskets));
+        bytes.extend(self.last_colony_bytes);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_royal_forces(self.forces);
+        for (tallies, men_o_war) in game
+            .standings
+            .unit_tallies
+            .iter_mut()
+            .zip(self.man_o_war_tallies)
+        {
+            tallies[usize::from(UnitKind::MAN_O_WAR.0)] = men_o_war;
+        }
+        for (kind, (record, attack)) in game.unit_types.iter_mut().zip(self.attacks).enumerate() {
+            record.0[ATTACK_OFFSET] = attack;
+            record.0[unit_type::MOVES_OFFSET] = king_moves_of(kind);
+        }
+        game.unit_types[usize::from(UnitKind::MAN_O_WAR.0)].0[HOLDS_OFFSET] = self.man_o_war_holds;
+        for (slot, record) in game.colonies[..COLONY_SLOTS].iter_mut().enumerate() {
+            record.0[colony::BELLS_OFFSET..][..4].copy_from_slice(&self.bells[slot].to_le_bytes());
+            record.0[COLONY_BELLS_NEEDED_AT..][..4]
+                .copy_from_slice(&self.bells_needed[slot].to_le_bytes());
+            record.0[COLONY_MUSKETS_AT..][..2].copy_from_slice(&self.muskets[slot].to_le_bytes());
+        }
+        let last_colony = &mut game.colonies[colony::COLONY_TABLE_CAPACITY - 1];
+        last_colony.0[colony::COLONY_RECORD_BYTES - UNIT_BYTES..]
+            .copy_from_slice(&self.last_colony_bytes);
+        let kind_before_the_units = &mut game.unit_types[KING_KIND_BEFORE_THE_UNITS].0;
+        let overwritten = kind_before_the_units.len() - unit_type::ICON_OFFSET;
+        kind_before_the_units[unit_type::ICON_OFFSET..]
+            .copy_from_slice(&self.last_colony_bytes[..overwritten]);
+        INVADED_NATION.with(|nation| nation.set(self.nation));
+    }
+}
+
+/// `allied_invasion`'s case with the crown's force of every size a wave tells apart, ships
+/// alone and none, a man-of-war at sea and not; holds of every size up to the units
+/// written; armed kinds and unarmed; colonies backing independence wholly, partly and not,
+/// with muskets and without, and pairs of them weighed alike; and unit -1 owned by the crown
+/// and by others.
+fn random_king_invasion_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const FORCES: [i16; 9] = [0, 1, 2, 3, 4, 6, 9, 20, -1];
+    const MEN_O_WAR: [i16; 8] = [0, 1, 1, 2, 3, 5, 9, -1];
+    const HOLDS: [u8; 7] = [0, 1, 2, 3, 4, 6, 6];
+    const ATTACKS: [u8; 5] = [0, 0, 1, 2, 4];
+    // Shares of a quarter, with populations of one to three, often weigh colonies alike.
+    const BELLS: [i32; 8] = [0, 100, 200, 300, 400, 50, 1000, -5];
+    const BELLS_NEEDED: [i32; 6] = [400, 400, 400, 200, 0, -1];
+    const POPULATIONS: [u8; 3] = [1, 2, 3];
+    const MUSKETS: [i16; 7] = [0, 49, 50, 150, 1000, -100, 1500];
+    const OWNER_BYTE: usize = 2;
+    const STATUS_BYTE: usize = 3;
+    const POPULATION_BYTE: usize = 4;
+    const INVASION_COLONY_FLAG: u8 = 0x40;
+    const BOLIVAR_BYTE: usize = 2;
+    const BOLIVAR_BIT: u8 = 1 << 2;
+    const UNIT_OWNER_BYTE: usize = 3;
+    const QUARTER_SHARES: [i32; 5] = [0, 100, 200, 300, 400];
+    const BELLS_FOR_ALL: i32 = 400;
+    // Two colonies weighed alike, as bells and population: the first by tolerance and
+    // size, the second by size against the first's defender.
+    const CONTESTS: [[(i32, u8); 2]; 2] = [[(100, 1), (300, 2)], [(200, 2), (200, 1)]];
+    const DEFENDED_CONTEST: usize = 1;
+    let mut case = random_allied_landing_case(dice, region);
+    let is_carried = case
+        .unit_activation
+        .as_ref()
+        .expect("unit_activate's case")
+        .units[0][24..26]
+        == 1i16.to_le_bytes();
+    let region = Rc::get_mut(case.drawn_map.as_mut().expect("a map")).expect("the case's own map");
+    for colony in &mut region.map.colonies {
+        if dice.roll(3) != 0 {
+            colony.0[POPULATION_BYTE] = dice.pick(&POPULATIONS);
+        }
+    }
+    let is_weighed_alike = dice.roll(3) == 0;
+    if is_weighed_alike {
+        let rebels = case
+            .allied_landing
+            .as_ref()
+            .expect("allied_invasion's case")
+            .player_nation;
+        for colony in &mut region.map.colonies {
+            colony.0[OWNER_BYTE] = rebels as u8;
+            colony.0[STATUS_BYTE] |= INVASION_COLONY_FLAG;
+            colony.0[POPULATION_BYTE] = dice.pick(&[1, 2]);
+        }
+    }
+    let contest = (is_weighed_alike && region.map.colony_count >= 2 && dice.roll(2) == 0)
+        .then(|| dice.roll(CONTESTS.len() as u32) as usize);
+    if let Some(contest) = contest {
+        for (slot, colony) in region.map.colonies.iter_mut().enumerate() {
+            match CONTESTS[contest].get(slot) {
+                Some(&(_, population)) => colony.0[POPULATION_BYTE] = population,
+                None => colony.0[STATUS_BYTE] &= !INVASION_COLONY_FLAG,
+            }
+        }
+    }
+    let first_colony = region.map.colonies[0].0;
+    let is_defender_wanted = contest == Some(DEFENDED_CONTEST) || dice.roll(3) == 0;
+    let is_defender_put_in = region.map.colony_count > 0 && !is_carried && is_defender_wanted;
+    if is_defender_put_in {
+        let [_, features, _, _] = &mut region.map.map.planes;
+        features[drawn_square(first_colony[0], first_colony[1])] |= UNIT_FEATURE;
+        let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+        [activation.units[1][0], activation.units[1][1]] = [first_colony[0], first_colony[1]];
+    }
+    if is_weighed_alike {
+        let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+        for fathers in &mut activation.fathers {
+            fathers[BOLIVAR_BYTE] &= !BOLIVAR_BIT;
+        }
+    }
+    let landing = case
+        .allied_landing
+        .as_ref()
+        .expect("allied_invasion's case");
+    let rebels = landing.player_nation;
+    let crown = landing.mother_country;
+    let mut forces: [i16; FORCE_KINDS] = std::array::from_fn(|_| dice.pick(&FORCES));
+    forces[2] = dice.pick(&MEN_O_WAR);
+    if dice.roll(8) == 0 {
+        forces = [0, 0, forces[2], 0];
+    }
+    let mut last_colony_bytes: [u8; UNIT_BYTES] = std::array::from_fn(|_| dice.roll(0x100) as u8);
+    let any_power = dice.roll(4) as i16;
+    let unit_owner = dice.pick(&[crown, crown, any_power]) as u8;
+    last_colony_bytes[UNIT_OWNER_BYTE] = last_colony_bytes[UNIT_OWNER_BYTE] & 0xf0 | unit_owner;
+    let another_power = dice.roll(4) as i16;
+    let nation = if is_weighed_alike {
+        rebels
+    } else {
+        dice.pick(&[rebels, rebels, rebels, another_power])
+    };
+    let (bells, bells_needed) = if is_weighed_alike {
+        let mut bells: [i32; COLONY_SLOTS] = std::array::from_fn(|_| dice.pick(&QUARTER_SHARES));
+        if let Some(contest) = contest {
+            for (slot, &(contested_bells, _)) in CONTESTS[contest].iter().enumerate() {
+                bells[slot] = contested_bells;
+            }
+        }
+        (bells, [BELLS_FOR_ALL; COLONY_SLOTS])
+    } else {
+        (
+            std::array::from_fn(|_| dice.pick(&BELLS)),
+            std::array::from_fn(|_| dice.pick(&BELLS_NEEDED)),
+        )
+    };
+    case.king_invasion = Some(KingInvasionCase {
+        nation,
+        forces,
+        man_o_war_tallies: std::array::from_fn(|_| dice.pick(&[0, 0, 1, 3])),
+        man_o_war_holds: dice.pick(&HOLDS),
+        attacks: std::array::from_fn(|_| dice.pick(&ATTACKS)),
+        bells,
+        bells_needed,
+        muskets: std::array::from_fn(|_| dice.pick(&MUSKETS)),
+        last_colony_bytes,
+    });
+    case
+}
+
+/// Waves of the crown's force against the rebels' colonies weighed by tolerance, size and
+/// defenders, passed over when too strong; anchoring beside free land of the colony's region,
+/// beside other powers' men-of-war and with nowhere to anchor; troops landing on the
+/// crown's squares and assaulting the fewest defenders, until the units made fail; forces
+/// disbanded, kept and granted a ship; and the defence read from unit -1 (B10).
+///
+/// Left out: as for `allied_invasion`; more than ten colonies of the rebels, which the
+/// cases' maps do not hold, so that the colonies past the tenth are not weighed is not
+/// checked.
+#[test]
+fn king_invasion_matches_the_original() {
+    let mut dice = Dice(0x5fba);
+    let cases: Vec<AskCase> = [0x5fbb, 0x5fbc, 0x5fbd, 0x5fbe]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_king_invasion_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("king_invasion cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "king_invasion",
+        |game, system, controls, report, _, _, fonts| {
+            let nation = INVADED_NATION.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            with_the_map_asked_over(|mini_map, _| {
+                let windows = LandingWindows {
+                    report,
+                    mini_map,
+                    fonts,
+                };
+                king_invasion(game, system, &mut clock, controls, &windows, nation);
             });
             0
         },

@@ -17044,6 +17044,7 @@ extern Font *g_popup_font_small;
     "DEADCONVERTS\0Converts lose faith\n\0" \
     "INTERVENE\0The %STRING1 land near %STRING0\n\0" \
     "MERCS\0%STRING1 mercenaries land near %STRING0\n\0" \
+    "INVASION\0The crown's troops land near %STRING0\n\0" \
     "MERCENARIES\0%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0" \
     "INDEPENDENCE\0%STRING0 signs the Declaration\n\0" \
     "ALREADYREVOLUTION\0Independence is declared\n\0" \
@@ -22744,6 +22745,91 @@ static int allied_landed(void *name, int chosen, void *typed, int kind)
 }
 
 static void run_allied_invasion_cases(void) { run_popup_ask_cases(allied_landed); }
+
+/* king_invasion
+ * Run as allied_invasion's runner runs it, on the same case, which goes on with the rebels'
+ * power and the crown's force (16-bit each, by kind); each power's tally of men-of-war and
+ * the hold of a man-of-war (one byte each); each kind's attack (one byte each); the bells
+ * and the bells for full support of each of KING_COLONY_SLOTS colonies (32-bit each) and
+ * their muskets (16-bit each); and the last bytes of the colony table, as many as a unit
+ * record has. The unit types are otherwise
+ * nought. Those last bytes are also put before the unit table while the routine runs, where
+ * the original has them, and the oracle's own bytes there are put back afterwards (B10).
+ * INVASION is among the texts served, shown with the original popm
+ * (window_system.redirected_routines).
+ * answer: as allied_invasion's, then the crown's force (16-bit each) */
+extern void king_invasion(int nation);
+
+#define KING_COLONY_CAPACITY 48
+#define KING_UNIT_KINDS 24
+#define KING_MAN_O_WAR 18
+#define KING_COLONY_SLOTS 6
+#define KING_COLONY_MUSKETS_AT 184
+#define KING_COLONY_BELLS_AT 194
+#define KING_COLONY_BELLS_NEEDED_AT 198
+
+struct king_invasion_case {
+    i16 nation;
+    i16 forces[EXPLORE_POWERS];
+    unsigned char man_o_war_tallies[EXPLORE_POWERS];
+    unsigned char man_o_war_holds;
+    unsigned char attacks[KING_UNIT_KINDS];
+    i32 bells[KING_COLONY_SLOTS];
+    i32 bells_needed[KING_COLONY_SLOTS];
+    i16 muskets[KING_COLONY_SLOTS];
+    unsigned char last_colony_bytes[sizeof(Unit)];
+} __attribute__((packed));
+
+/* Every kind moves, so a unit whose turn is ended is told from one made: one to three. */
+#define KING_MOVES_OF(kind) (1 + (kind) % 3)
+
+static unsigned char oracle_bytes_before_the_units[sizeof(Unit)];
+
+static int king_invaded(void *name, int chosen, void *typed, int kind)
+{
+    struct king_invasion_case invasion;
+    unsigned char *last_colony_end = (unsigned char *)&g_colonies[KING_COLONY_CAPACITY];
+    unsigned char *before_the_units = (unsigned char *)g_units - sizeof(Unit);
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    if (!read_exactly(&invasion, sizeof invasion))
+        exit(1);
+    for (index = 0; index < EXPLORE_POWERS; index++) {
+        g_game.royal_forces[index] = invasion.forces[index];
+        g_unit_tally[index][KING_MAN_O_WAR] = invasion.man_o_war_tallies[index];
+    }
+    __builtin_memset(g_unit_types, 0, KING_UNIT_KINDS * sizeof(UnitType));
+    for (index = 0; index < KING_UNIT_KINDS; index++) {
+        g_unit_types[index].attack = invasion.attacks[index];
+        g_unit_types[index].moves = KING_MOVES_OF(index);
+    }
+    g_unit_types[KING_MAN_O_WAR].holds = invasion.man_o_war_holds;
+    for (index = 0; index < KING_COLONY_SLOTS; index++) {
+        unsigned char *colony = (unsigned char *)&g_colonies[index];
+
+        __builtin_memcpy(colony + KING_COLONY_BELLS_AT, &invasion.bells[index], 4);
+        __builtin_memcpy(colony + KING_COLONY_BELLS_NEEDED_AT, &invasion.bells_needed[index], 4);
+        __builtin_memcpy(colony + KING_COLONY_MUSKETS_AT, &invasion.muskets[index], 2);
+    }
+    __builtin_memcpy(last_colony_end - sizeof(Unit), invasion.last_colony_bytes, sizeof(Unit));
+    __builtin_memcpy(oracle_bytes_before_the_units, before_the_units, sizeof(Unit));
+    __builtin_memcpy(before_the_units, invasion.last_colony_bytes, sizeof(Unit));
+    copy_to_port_listener = note_copy_to_port;
+    king_invasion(invasion.nation);
+    copy_to_port_listener = 0;
+    __builtin_memcpy(before_the_units, oracle_bytes_before_the_units, sizeof(Unit));
+    write_the_landing();
+    for (index = 0; index < EXPLORE_POWERS; index++)
+        write_i16(g_game.royal_forces[index]);
+    return 0;
+}
+
+static void run_king_invasion_cases(void) { run_popup_ask_cases(king_invaded); }
 
 /* buy_mercs
  * Run as allied_invasion's runner runs it, on the same case, which goes on with the
@@ -28498,6 +28584,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GameBrains_UnitActivate", run_GameBrains_UnitActivate_cases },
     { "unit_rules", run_unit_rules_cases },
     { "allied_invasion", run_allied_invasion_cases },
+    { "king_invasion", run_king_invasion_cases },
     { "buy_mercs", run_buy_mercs_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
