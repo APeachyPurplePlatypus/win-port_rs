@@ -169,6 +169,7 @@ pub mod job_moves;
 pub mod job_objections;
 pub mod job_setting;
 pub mod king_room;
+pub mod labor_detail;
 pub mod land_claims;
 pub mod land_taking;
 pub mod landfall;

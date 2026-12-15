@@ -717,6 +717,7 @@ enum SystemCall {
     LoadGamePalette,
     DisableLowMemoryCheck,
     ResetTimer,
+    DrawInsetRect,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -2492,6 +2493,10 @@ impl Drawing for NotingSystem {
 
     fn draw_raised_rect(&mut self, port: &Port, area: &Rect) {
         self.note(SystemCall::DrawRaisedRect, port.window).area = Some(*area);
+    }
+
+    fn draw_inset_rect(&mut self, port: &Port, area: &Rect) {
+        self.note(SystemCall::DrawInsetRect, port.window).area = Some(*area);
     }
 
     fn set_clip(&mut self, port: &Port, area: &Rect) {
@@ -59249,5 +59254,379 @@ mod credits_check {
             ported_results.extend(case.ported_results().0);
         }
         assert_matches_original("AboutWin_UpdateCredits", &oracle_input, &ported_results);
+    }
+}
+
+/// Matches `struct labor_detail_case` in `oracle/groups/window_system.c`: what a click on the
+/// labour report gives beyond the drawn case.
+mod labor_detail_check {
+    use super::*;
+    use colonization_rules::colonist::EXPERT_NAME_OFFSET;
+    use colonization_rules::colony::{
+        NAME_OFFSET as COLONY_NAME_OFFSET, NATION_OFFSET as COLONY_NATION_OFFSET,
+        POPULATION_OFFSET, SPECIALTIES_OFFSET, X_OFFSET as COLONY_X_OFFSET,
+        Y_OFFSET as COLONY_Y_OFFSET,
+    };
+    use colonization_rules::fathers::{CATEGORY_OFFSET, WEIGHTS_OFFSET};
+    use colonization_rules::labor_detail::report_win_do_extended_labor_report;
+    use colonization_rules::window_object::{LaborRows, LABOR_ROW_COUNT};
+
+    const MAP_BYTES: usize = 0x40;
+    const COLONIES: usize = 48;
+    const NAME_BYTES: usize = 4;
+    const PEOPLE: usize = 8;
+    const UNITS: usize = 24;
+    const KINDS: usize = 24;
+    const EXPERT_WORDS: i16 = 30;
+    const SETTLEMENT_FEATURE: u8 = 0x02;
+    const PLAIN_COLONIST_ROW: usize = 19;
+    const DOCKS_COLONIST: i8 = 28;
+
+    #[derive(Clone, Copy)]
+    struct LaborColony {
+        x: u8,
+        y: u8,
+        nation: u8,
+        population: i8,
+        name: [u8; NAME_BYTES],
+        specialities: [u8; PEOPLE],
+    }
+
+    #[derive(Clone, Copy)]
+    struct LaborUnit {
+        x: u8,
+        y: u8,
+        flags: u8,
+        kind: u8,
+        speciality: i8,
+    }
+
+    #[derive(Clone)]
+    struct LaborCase {
+        drawn: DrawnCase,
+        nation: i16,
+        lefts: [i16; LABOR_ROW_COUNT],
+        tops: [i16; LABOR_ROW_COUNT],
+        counts: [i16; LABOR_ROW_COUNT],
+        width: i16,
+        height: i16,
+        features: [u8; MAP_BYTES],
+        continents: [u8; MAP_BYTES],
+        father_category: u8,
+        father_weight: u8,
+        jobs: [i8; KINDS],
+        colony_count: i16,
+        colonies: [LaborColony; COLONIES],
+        unit_count: i16,
+        units: [LaborUnit; UNITS],
+    }
+
+    impl DrawnCaseWithMore for LaborCase {
+        fn drawn(&self) -> &DrawnCase {
+            &self.drawn
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let mut bytes = numbers_bytes(&[self.nation]);
+            bytes.extend(numbers_bytes(&self.lefts));
+            bytes.extend(numbers_bytes(&self.tops));
+            bytes.extend(numbers_bytes(&self.counts));
+            bytes.extend(numbers_bytes(&[self.width, self.height]));
+            bytes.extend(self.features);
+            bytes.extend(self.continents);
+            bytes.extend([self.father_category, self.father_weight]);
+            bytes.extend(self.jobs.map(|job| job as u8));
+            bytes.extend(numbers_bytes(&[self.colony_count]));
+            for colony in &self.colonies {
+                bytes.extend([colony.x, colony.y, colony.nation, colony.population as u8]);
+                bytes.extend(colony.name);
+                bytes.extend(colony.specialities);
+            }
+            bytes.extend(numbers_bytes(&[self.unit_count]));
+            for unit in &self.units {
+                bytes.extend([unit.x, unit.y, unit.flags, unit.kind, unit.speciality as u8]);
+            }
+            bytes
+        }
+    }
+
+    fn put_the_labor_case(game: &mut Game, case: &LaborCase) {
+        game.map_size = MapSize {
+            width: case.width,
+            height: case.height,
+        };
+        game.map.features = case.features.to_vec();
+        game.map.continents = case.continents.to_vec();
+        game.header.set_colony_count(case.colony_count);
+        for (record, colony) in game.colonies.iter_mut().zip(&case.colonies) {
+            let bytes = &mut record.0;
+            bytes[COLONY_X_OFFSET] = colony.x;
+            bytes[COLONY_Y_OFFSET] = colony.y;
+            bytes[COLONY_NATION_OFFSET] = colony.nation;
+            bytes[POPULATION_OFFSET] = colony.population as u8;
+            bytes[COLONY_NAME_OFFSET..][..NAME_BYTES].copy_from_slice(&colony.name);
+            bytes[SPECIALTIES_OFFSET..][..PEOPLE].copy_from_slice(&colony.specialities);
+        }
+        game.header.set_unit_count(case.unit_count);
+        for (record, unit) in game.units.records.iter_mut().zip(&case.units) {
+            record.0[0] = unit.x;
+            record.0[1] = unit.y;
+            record.set_kind(UnitKind(unit.kind));
+            record.set_owner_and_flags(unit.flags);
+            record.set_specialty(colonization_rules::unit::Specialty(unit.speciality));
+        }
+        for (number, specialty) in game.specialties.iter_mut().enumerate() {
+            specialty.0[EXPERT_NAME_OFFSET..][..2]
+                .copy_from_slice(&(EXPERT_WORDS + number as i16).to_le_bytes());
+        }
+        game.fathers[0].0[CATEGORY_OFFSET] = case.father_category;
+        game.fathers[0].0[WEIGHTS_OFFSET] = case.father_weight;
+        for (job, given) in game.unit_type_jobs.iter_mut().zip(case.jobs) {
+            job.0[0] = given as u8;
+        }
+        number_the_misc_words(game);
+    }
+
+    fn click_the_labor_report(
+        case: &LaborCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        system.made_ports_take_their_size = true;
+        put_the_labor_case(game, case);
+        let mut window = ReportWindowParts {
+            child: child_window_of_all_bytes(0).0,
+            close_button: filled_image_button(0),
+            report: ReportWindow {
+                nation: case.nation,
+                labor_rows: LaborRows {
+                    lefts: case.lefts,
+                    tops: case.tops,
+                    counts: case.counts,
+                },
+                ..ReportWindow::default()
+            },
+        };
+        window.child.window.port = case.drawn.port();
+        window.child.window.screen = case.drawn.screen();
+        window.child.frame = case.drawn.frame();
+        let mut controls = Controls::default();
+        let [mouse_x, mouse_y, ..] = case.drawn.numbers;
+        report_win_do_extended_labor_report(
+            game,
+            system,
+            &mut controls,
+            &window,
+            mouse_x,
+            mouse_y,
+            START_FONTS[0],
+        );
+        ([0, 0], Vec::new())
+    }
+
+    /// Places a row is drawn at, some of them overlapping.
+    const ROW_PLACES: [(i16, i16); 6] = [
+        (0x10, 0x20),
+        (0xe2, 0x20),
+        (0x10, 0x45),
+        (0x1b4, 0x45),
+        (0x40, 0x30),
+        (0x268, 0x1b0),
+    ];
+    /// Where the report draws a row: three across, one under the other.
+    fn laid_out_place(row: usize) -> (i16, i16) {
+        const COLUMN_WIDTH: i16 = 0xd2;
+        const ROW_HEIGHT: i16 = 0x25;
+        let (column, line) = ((row % 3) as i16, (row / 3) as i16);
+        (0x10 + column * COLUMN_WIDTH, 0x20 + line * ROW_HEIGHT)
+    }
+
+    /// Where the mouse is from a row's left and top: on each edge and just inside it.
+    const ACROSS_A_ROW: [i16; 5] = [0, 1, 0x67, 0xcd, 0xce];
+    const DOWN_A_ROW: [i16; 5] = [-1, 0, 0x10, 0x23, 0x24];
+
+    fn random_colony(dice: &mut Dice, case: &LaborCase, trade: u8) -> LaborColony {
+        let x = dice.roll(case.width as u32) as u8;
+        let y = dice.roll(case.height as u32) as u8;
+        let others = [case.nation as u8, case.nation as u8, 1, 3, 0xff];
+        let populations = [0, 1, 3, 8, 12, -1];
+        let specialities = [trade, trade, 28, 19, 0, 27, 0xff];
+        let name_length = dice.roll(NAME_BYTES as u32) as usize;
+        LaborColony {
+            x,
+            y,
+            nation: dice.pick(&others),
+            population: dice.pick(&populations),
+            name: std::array::from_fn(|place| {
+                if place < name_length {
+                    b'a' + dice.roll(26) as u8
+                } else {
+                    0
+                }
+            }),
+            specialities: std::array::from_fn(|_| dice.pick(&specialities)),
+        }
+    }
+
+    fn random_unit(dice: &mut Dice, case: &LaborCase, trade: i8) -> LaborUnit {
+        let columns = [0, 1, case.width as u8 - 1, case.width as u8, 0xff];
+        let rows = [0, 1, case.height as u8 - 1, case.height as u8];
+        let owner = dice.pick(&[case.nation as u8, case.nation as u8, 2, 4]);
+        LaborUnit {
+            x: if dice.roll(2) == 0 {
+                dice.pick(&columns)
+            } else {
+                dice.roll(case.width as u32) as u8
+            },
+            y: if dice.roll(2) == 0 {
+                dice.pick(&rows)
+            } else {
+                dice.roll(case.height as u32) as u8
+            },
+            flags: owner | dice.pick(&[0, 0x10, 0xf0]),
+            kind: dice.roll(KINDS as u32) as u8,
+            speciality: dice.pick(&[trade, trade, trade, 19, 28, 0, -1]),
+        }
+    }
+
+    fn random_labor_case(dice: &mut Dice, window: &DrawnCase, clicked: usize) -> LaborCase {
+        const NATIONS: [i16; 4] = [0, 1, 3, 0x103];
+        const SIZES: [(i16, i16); 3] = [(8, 8), (6, 10), (10, 6)];
+        const FEATURES: [u8; 4] = [0, 1, 0x10, 0xfd];
+        const CONTINENTS: [u8; 7] = [0, 0x10, 0x20, 0x30, 0x40, 0x50, 0xf3];
+        const CATEGORIES: [u8; 5] = [3, 40, 63, 65, 200];
+        const WEIGHTS: [u8; 3] = [0, 1, 0x7f];
+        const JOBS: [i8; 3] = [-1, 0, 3];
+        const COLONY_COUNTS: [i16; 7] = [0, 3, 12, 31, 40, 48, 48];
+        const UNIT_COUNTS: [i16; 3] = [0, 5, 24];
+        const ROW_COUNTS: [i16; 5] = [0, 1, -1, 99, 32767];
+
+        let (width, height) = dice.pick(&SIZES);
+        let is_laid_out = dice.roll(2) == 0;
+        let places: [(i16, i16); LABOR_ROW_COUNT] = std::array::from_fn(|row| {
+            if is_laid_out {
+                laid_out_place(row)
+            } else {
+                dice.pick(&ROW_PLACES)
+            }
+        });
+        let (left, top) = places[clicked];
+        let mouse = if dice.roll(8) == 0 {
+            (0x10, 0x10)
+        } else {
+            (
+                left.wrapping_add(dice.pick(&ACROSS_A_ROW)),
+                top.wrapping_add(dice.pick(&DOWN_A_ROW)),
+            )
+        };
+        let trade = if clicked == PLAIN_COLONIST_ROW {
+            DOCKS_COLONIST
+        } else {
+            clicked as i8
+        };
+        let numbers = [mouse.0, mouse.1, 0, 0, 0, 0];
+        let mut case = LaborCase {
+            drawn: DrawnCase {
+                numbers,
+                text_length: dice.pick(&[1, 7]),
+                ..*window
+            },
+            nation: dice.pick(&NATIONS),
+            lefts: places.map(|(left, _)| left),
+            tops: places.map(|(_, top)| top),
+            counts: std::array::from_fn(|_| dice.pick(&ROW_COUNTS)),
+            width,
+            height,
+            features: std::array::from_fn(|_| dice.pick(&FEATURES)),
+            continents: std::array::from_fn(|_| dice.pick(&CONTINENTS)),
+            father_category: dice.pick(&CATEGORIES),
+            father_weight: dice.pick(&WEIGHTS),
+            jobs: std::array::from_fn(|_| dice.pick(&JOBS)),
+            colony_count: dice.pick(&COLONY_COUNTS),
+            colonies: [LaborColony {
+                x: 0,
+                y: 0,
+                nation: 0,
+                population: 0,
+                name: [0; NAME_BYTES],
+                specialities: [0; PEOPLE],
+            }; COLONIES],
+            unit_count: dice.pick(&UNIT_COUNTS),
+            units: [LaborUnit {
+                x: 0,
+                y: 0,
+                flags: 0,
+                kind: 0,
+                speciality: 0,
+            }; UNITS],
+        };
+        let is_crowded = dice.roll(4) == 0;
+        for colony in 0..COLONIES {
+            case.colonies[colony] = random_colony(dice, &case, trade as u8);
+            if is_crowded {
+                case.colonies[colony].nation = case.nation as u8;
+                case.colonies[colony].population = PEOPLE as i8;
+            }
+        }
+        for unit in 0..UNITS {
+            case.units[unit] = random_unit(dice, &case, trade);
+        }
+        mark_the_colonies_on_the_map(&mut case);
+        case
+    }
+
+    /// Marks a settlement on every square a colony counted is on, so that the map shows
+    /// none that the records do not hold.
+    fn mark_the_colonies_on_the_map(case: &mut LaborCase) {
+        for colony in &case.colonies[..case.colony_count as usize] {
+            let square = colony.x as usize + colony.y as usize * case.width as usize;
+            case.features[square] |= SETTLEMENT_FEATURE;
+        }
+    }
+
+    /// A click on each row, the last of overlapping rows, on every edge of a row and inside
+    /// it, and away from all of them; the plain colonists' row, which counts the docks'
+    /// number, and the docks' row named past the specialities' table (B142) with words of
+    /// the first founding father inside and past the texts; colonies and units of the
+    /// report's power and of others, of the row's trade and of others, at sea, outside
+    /// colonies and in them, colonies on squares of European and native owners; up to 48
+    /// colonies, so that the list ends after ten lines (B23); populations of nought, below
+    /// nought and past the people given. Each case is compared a stretch of calls at a
+    /// time.
+    ///
+    /// Left out: a square the map shows a European colony on that no colony counted is on,
+    /// which `find_colony` reports through a dialog its own check covers; colony and unit
+    /// counts past the tables.
+    #[test]
+    fn report_win_do_extended_labor_report_matches_the_original() {
+        const CASES_WANTED: usize = 1500;
+        let mut dice = Dice(0x1abe);
+        let windows = drawn_windows();
+        let mut cases = Vec::new();
+        for number in 0..CASES_WANTED {
+            let mut case = random_labor_case(
+                &mut dice,
+                &windows[number % windows.len()],
+                number % LABOR_ROW_COUNT,
+            );
+            let mut game = case.drawn.game();
+            let mut system = case.drawn.system();
+            click_the_labor_report(&case, &mut game, &mut system);
+            for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+                case.drawn.more[0] = first_call_noted as i16;
+                cases.push(case.clone());
+            }
+        }
+        assert_drawn_with_more_as_the_original(
+            "ReportWin_DoExtendedLaborReport",
+            &cases,
+            |case, game, system| {
+                let answer = click_the_labor_report(case, game, system);
+                let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
+                system.calls.drain(..first_call_noted);
+                system.calls.truncate(NOTED_CALLS);
+                answer
+            },
+        );
     }
 }
