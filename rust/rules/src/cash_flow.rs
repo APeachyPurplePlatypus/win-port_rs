@@ -37,6 +37,7 @@ impl CashFlow {
 pub const BUILD_NEED_RECORD_BYTES: usize = 4;
 pub const BUILD_NEED_COUNT: usize = 6;
 const NEEDED_BUILDING_OFFSET: usize = 0;
+const NEED_EXPERT_OFFSET: usize = 1;
 const NEED_GOODS_OFFSET: usize = 2;
 
 /// A line of buildings the computer builds up as a colony makes more of a kind of goods.
@@ -53,6 +54,21 @@ impl Record for BuildNeed {
 
 impl BuildNeed {
     pub const BLANK: BuildNeed = BuildNeed([0; BUILD_NEED_RECORD_BYTES]);
+
+    /// The first building of the line.
+    pub fn building(&self) -> u8 {
+        self.0[NEEDED_BUILDING_OFFSET]
+    }
+
+    /// The speciality of the expert who works the line's buildings.
+    pub fn expert_job(&self) -> u8 {
+        self.0[NEED_EXPERT_OFFSET]
+    }
+
+    /// The kind of goods the line's buildings make.
+    pub fn goods(&self) -> u8 {
+        self.0[NEED_GOODS_OFFSET]
+    }
 }
 
 pub type BuildNeedTable = [BuildNeed; BUILD_NEED_COUNT];

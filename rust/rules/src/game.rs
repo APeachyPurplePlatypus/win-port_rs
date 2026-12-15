@@ -892,6 +892,9 @@ pub struct Game {
     pub best_job_amount: i16,
     pub best_job_score: i16,
     pub paired_jobs: PairedJobTable,
+    /// The speciality a computer's colony prefers to put on its land. The game never
+    /// changes it from the value the program starts with.
+    pub wanted_specialty: i16,
     /// How far away the place last found by `find_close_colony` or `find_close_village` is.
     pub nearest_distance: i16,
     /// The ocean square last found by `water_access`.
@@ -1233,6 +1236,7 @@ impl Game {
             best_job_amount: 0,
             best_job_score: 0,
             paired_jobs: [0; PAIRED_JOB_COUNT],
+            wanted_specialty: 0,
             nearest_distance: 0,
             ocean_x: 0,
             ocean_y: 0,

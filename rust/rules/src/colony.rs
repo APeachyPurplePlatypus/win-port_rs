@@ -23,6 +23,8 @@ pub const STATUS_OFFSET: usize = 28;
 const PORT_FLAG: u8 = 0x40;
 const TORIES_RISEN_FLAG: u8 = 0x01;
 const CONSTRUCTION_DONE_FLAG: u8 = 0x80;
+/// Flags the computer's plan for the colony keeps from one turn to the next.
+pub const AI_PLAN_FLAGS_OFFSET: usize = 29;
 const DEFENDERS_WANTED_AGAINST_THREATS_OFFSET: usize = 30;
 pub const POPULATION_OFFSET: usize = 31;
 /// One byte per colonist working inside the colony: the job.
@@ -119,6 +121,18 @@ impl Colony {
         self.0[STATUS_OFFSET]
     }
 
+    pub fn set_status(&mut self, status: u8) {
+        self.0[STATUS_OFFSET] = status;
+    }
+
+    pub fn ai_plan_flags(&self) -> u8 {
+        self.0[AI_PLAN_FLAGS_OFFSET]
+    }
+
+    pub fn set_ai_plan_flags(&mut self, flags: u8) {
+        self.0[AI_PLAN_FLAGS_OFFSET] = flags;
+    }
+
     /// Whether ships can reach the colony.
     pub fn is_port(&self) -> bool {
         self.0[STATUS_OFFSET] & PORT_FLAG != 0
@@ -200,6 +214,10 @@ impl Colony {
         self.0[AI_IDLE_TURNS_OFFSET] as i8
     }
 
+    pub fn set_ai_idle_turns(&mut self, turns: i8) {
+        self.0[AI_IDLE_TURNS_OFFSET] = turns as u8;
+    }
+
     /// The kind of goods the colony asks ships to bring, negative for none.
     pub fn wanted_goods(&self) -> i8 {
         self.0[WANTED_GOODS_OFFSET] as i8
@@ -229,6 +247,10 @@ impl Colony {
 
     pub fn turns_since_ship(&self) -> i8 {
         self.0[TURNS_SINCE_SHIP_OFFSET] as i8
+    }
+
+    pub fn set_turns_since_ship(&mut self, turns: i8) {
+        self.0[TURNS_SINCE_SHIP_OFFSET] = turns as u8;
     }
 
     /// One bit for each kind of goods whose stock changed, numbered from the low bit.
