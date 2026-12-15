@@ -2935,6 +2935,14 @@ __attribute__((weak)) void Sprite_Extract_mask(Sprite *sprite, void *from, unsig
     note->long_number = (unsigned short)height | (far_ref)transparent << 16;
 }
 
+/* The original's Sprite_Extract_key_rect cuts an area out, and is noted as the above. */
+__attribute__((weak)) void Sprite_Extract_key_rect(Sprite *sprite, void *from,
+                                                   unsigned char transparent, RECT *area)
+{
+    Sprite_Extract_mask(sprite, from, transparent, area->left, area->top,
+                        area->right - area->left, area->bottom - area->top);
+}
+
 /* The original's Sprite_Extract leaves out the colour 0xff, and is noted as the above. */
 __attribute__((weak)) void Sprite_Extract(Sprite *sprite, GRPort *from, int x, int y, int width,
                                           int height)
@@ -3476,15 +3484,25 @@ static struct {
     i16 height;
 } picture_given;
 
+/* A runner may give pictures sizes of their own, by their numbers. */
+#define MOST_SIZED_PICTURES 2
+static struct {
+    i16 picture;
+    i16 width;
+    i16 height;
+} sized_pictures[MOST_SIZED_PICTURES];
+static int sized_picture_count;
+
 /* The system loads a picture into a drawing port: noted with the picture, the first colour
  * and how many colours, and whether the colours go where the window's are kept (one) or
  * are the game's palette (two). The port
- * gets the size of the case's picture, the surface PICTURE_SURFACE, and the pixels and the
- * rows of the system's picture. */
+ * gets the size a runner gives the picture, or else the case's picture's, the surface
+ * PICTURE_SURFACE, and the pixels and the rows of the system's picture. */
 __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int first_color,
                                              int color_count, struct logpal *colors)
 {
     struct noted_call *note = note_call(LOAD_PICTURE, 0);
+    int sized;
 
     note->numbers[0] = picture;
     note->numbers[1] = first_color;
@@ -3492,6 +3510,12 @@ __attribute__((weak)) int GRPort_LoadPicture(GRPort *port, int picture, int firs
     note->long_number = (void *)colors == SET_UP_COLORS ? 1 : (void *)colors == (void *)&g_game_palette ? 2 : 0;
     port->w = picture_given.width;
     port->h = picture_given.height;
+    for (sized = 0; sized < sized_picture_count; sized++) {
+        if (sized_pictures[sized].picture == picture) {
+            port->w = sized_pictures[sized].width;
+            port->h = sized_pictures[sized].height;
+        }
+    }
     port->win = PICTURE_SURFACE;
     port->bits = PICTURE_PIXELS;
     port->rows = PICTURE_ROWS;
@@ -9463,8 +9487,16 @@ static int (*picture_height_of)(int resource);
 /* A picture loaded from the program's resources: noted, and marked with its resource as a
  * picture is numbered by the left edge of its bounds. It has no memory of its own, so its
  * destructor lets nothing go. */
+/* A runner may say that the pictures from this number on are not among the program's
+ * resources: as in the original, loading one then leaves the picture as it is. */
+static int first_missing_picture;
+
 __attribute__((weak)) void Sprite_Init(Sprite *sprite, int resource)
 {
+    if (first_missing_picture != 0 && resource >= first_missing_picture) {
+        note_call(INIT_SPRITE, 0)->numbers[0] = resource;
+        return;
+    }
     __builtin_memset(sprite, 0, sizeof *sprite);
     sprite->bounds.left = resource;
     if (picture_width_of)
@@ -14315,6 +14347,237 @@ static void run_AboutWin_UpdateCredits_cases(void)
         write_exactly(noted, sizeof noted);
     }
     copy_to_port_listener = 0;
+}
+
+/* AboutWin_DoCredits
+ * As AboutWin_UpdateCredits, on the same window, whose backdrop's window is
+ * ABOUT_BACKDROP_WINDOW, whose keys go to AboutWin_Keys and whose saved colours count up from
+ * the case's first. Each task handled is noted as a dialog's is, and from the case's task on
+ * each presses a key.
+ * case:   as AboutWin_UpdateCredits's, then the task the first key is pressed at and the
+ *         first saved colour (16-bit each)
+ * answer: the step after (16-bit), when the credits started and when the last step was shown
+ *         (32-bit each), the portraits shown after (25, 16-bit each), the game's random
+ *         numbers after (32-bit), how many calls were noted (one byte) and the calls */
+#define ABOUT_BACKDROP_WINDOW 0x1060a500
+
+extern void AboutWin_DoCredits(AboutWin *o);
+extern void AboutWin_Keys(void);
+
+static struct {
+    i16 first_key_task;
+    i16 first_saved_color;
+} __attribute__((packed)) key_given;
+
+static AboutWin credited_about;
+
+static i16 sends_away_on_click_or_key(void *window);
+
+static void press_a_key_from_the_task_asked(struct noted_call *note)
+{
+    note->numbers[0] = sends_away_on_click_or_key((char *)&credited_about + PORT_DIALOG_BASE);
+    if (++tasks_handled >= key_given.first_key_task)
+        AboutWin_Keys();
+}
+
+static void put_the_backdrop_and_the_saved_colours(AboutWin *about)
+{
+    EventTable *table = (EventTable *)((char *)about + PORT_DIALOG_BASE + PORT_SCREEN_DSIZE);
+    unsigned int color;
+
+    ((Screen *)about->win)->win = (void *)ABOUT_BACKDROP_WINDOW;
+    table->on_keydown = (void *)AboutWin_Keys;
+    for (color = 0; color < sizeof about->palette; color++)
+        about->palette[color] = (unsigned char)(key_given.first_saved_color + color);
+}
+
+static void run_AboutWin_DoCredits_cases(void)
+{
+    int seat;
+    i16 step_after;
+
+    for (seat = 0; seat < FATHER_SEATS; seat++) {
+        g_father_x[seat] = 24 * seat;
+        g_father_y[seat] = 40 + 12 * seat;
+    }
+    g_font_small.hfont = CREDITS_FONT_HANDLE;
+    copy_to_port_listener = note_copy_to_port;
+    do_task_listener = press_a_key_from_the_task_asked;
+    while (read_exactly(&credits_given, sizeof credits_given)) {
+        if (!read_exactly(&key_given, sizeof key_given))
+            exit(1);
+        put_the_about_window(&credited_about);
+        put_the_backdrop_and_the_saved_colours(&credited_about);
+        put_the_credit_tables();
+        g_about_step = credits_given.step;
+        g_about_done = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = (u32)credits_given.ticks;
+        ticks_to_report = credits_given.ticks;
+        generator_state = credits_given.random;
+        tasks_handled = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        noting_a_stretch = 1;
+        first_call_noted = credits_given.first_call_noted;
+        calls_passed_over = 0;
+        AboutWin_DoCredits(&credited_about);
+        noting_a_stretch = 0;
+        step_after = (i16)g_about_step;
+        write_exactly(&step_after, 2);
+        write_exactly(&credited_about.start, 4);
+        write_exactly(&credited_about.last, 4);
+        write_exactly(credited_about.shown, sizeof credited_about.shown);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    do_task_listener = 0;
+    copy_to_port_listener = 0;
+}
+
+/* AboutWin::AboutWin
+ * The window about the game made over the runner's object, every byte of it UNTOUCHED_BYTE
+ * first, with the system's windows made as for SuperWin_Init's. The page's picture and the
+ * tile's are the sizes the case gives; the letters past the 21 the window holds are not
+ * among the program's pictures, as in the shipped game.
+ * case:   the window the system makes and the game's random numbers (32-bit each); the
+ *         desktop's edges, the handle of the game's palette, the page's and the tile's
+ *         width and height, and the step of the credits (16-bit each); whether the credits
+ *         are done (one byte)
+ * answer: the step and whether the credits are done (16-bit, one byte); the game's random
+ *         numbers after (32-bit); the colour table's palette and seed (16-bit each); the
+ *         colours kept (ABOUT_COLOR_BYTES bytes); for the window of the page and then the
+ *         black window: its window and style (32-bit, 16-bit), whether it draws with the
+ *         game's colours, whether a click of the left button and a key reach AboutWin_Mouse
+ *         and AboutWin_Keys (one byte each), and how many other bytes of its table are not
+ *         nought (16-bit); for the window's own port, the page, its background and its
+ *         overlay: its width, height (16-bit each) and surface (32-bit); the whole page, its
+ *         top strip and its bottom strip; the logo, the 21 letters and the tile: their
+ *         bounds, area, hot spot, scale (16-bit each), key (one byte) and handle (16-bit);
+ *         the portraits shown (25, 16-bit each); how many calls were made on the system (one
+ *         byte) and the calls */
+#define ABOUT_COLOR_BYTES 0x2c4
+#define ABOUT_PAGE_PICTURE 0x2ee
+#define ABOUT_TILE_PICTURE_NUMBER 0xcb
+#define FIRST_MISSING_LETTER 2021
+#define ABOUT_LETTERS 0x15
+
+extern void make_about_window(void *window) __asm__("_ZN8AboutWinC1Ev");
+extern void AboutWin_Mouse(void);
+
+static void write_about_part_answer(Screen *screen, EventTable *table)
+{
+    void **slots = (void **)table;
+    int slot;
+    int other_bytes = 0;
+
+    write_exactly(&screen->win, sizeof(far_ref));
+    write_i16(screen->style);
+    write_flag(screen->ctable == (void *)&g_game_palette);
+    write_flag(table->on_lbutton_down == (void *)AboutWin_Mouse);
+    write_flag(table->on_keydown == (void *)AboutWin_Keys);
+    table->on_lbutton_down = table->on_keydown = 0;
+    for (slot = 0; slot < (int)(sizeof(EventTable) / sizeof(void *)); slot++)
+        other_bytes += slots[slot] != 0 ? (int)sizeof(far_ref) : 0;
+    write_i16(other_bytes);
+}
+
+static void write_about_port(GRPort *port)
+{
+    write_i16(port->w);
+    write_i16(port->h);
+    write_exactly(&port->win, sizeof(far_ref));
+}
+
+static void write_about_picture(Sprite *picture)
+{
+    write_area(&picture->bounds);
+    write_area(&picture->area);
+    write_i16(picture->hx);
+    write_i16(picture->hy);
+    write_i16(picture->scale_x);
+    write_i16(picture->scale_y);
+    write_exactly(&picture->key, 1);
+    write_i16(picture->handle);
+}
+
+static void run_AboutWin_ctor_cases(void)
+{
+    static AboutWin made_about;
+    struct {
+        far_ref window_made;
+        u32 random;
+        i16 desktop[4];
+        u16 palette;
+        i16 page_size[2];
+        i16 tile_size[2];
+        i16 step;
+        signed char done;
+    } __attribute__((packed)) made_given;
+    char *dialog_part = (char *)&made_about + PORT_DIALOG_BASE;
+    CTable *colors = (CTable *)made_about.table;
+    unsigned char done;
+    i16 step;
+    int letter;
+
+    game_window_initialised = (char *)&made_about;
+    object_initialised = dialog_part;
+    super_backdrop_initialised = made_about.win;
+    copy_to_port_listener = note_copy_to_port;
+    first_missing_picture = FIRST_MISSING_LETTER;
+    sized_picture_count = 2;
+    sized_pictures[0].picture = ABOUT_PAGE_PICTURE;
+    sized_pictures[1].picture = ABOUT_TILE_PICTURE_NUMBER;
+    while (read_exactly(&made_given, sizeof made_given)) {
+        __builtin_memset(&made_about, UNTOUCHED_BYTE, sizeof made_about);
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = made_given.window_made;
+        __builtin_memcpy(given.desktop, made_given.desktop, sizeof given.desktop);
+        generator_state = made_given.random;
+        g_game_palette.hpal = made_given.palette;
+        sized_pictures[0].width = made_given.page_size[0];
+        sized_pictures[0].height = made_given.page_size[1];
+        sized_pictures[1].width = made_given.tile_size[0];
+        sized_pictures[1].height = made_given.tile_size[1];
+        g_about_step = made_given.step;
+        g_about_done = made_given.done;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        make_about_window(&made_about);
+        step = (i16)g_about_step;
+        done = g_about_done != 0;
+        write_i16(step);
+        write_exactly(&done, 1);
+        write_exactly(&generator_state, 4);
+        write_i16((i16)colors->hpal);
+        write_i16(colors->seed);
+        write_exactly(made_about.palette, ABOUT_COLOR_BYTES);
+        write_about_part_answer((Screen *)dialog_part,
+                                (EventTable *)(dialog_part + PORT_SCREEN_DSIZE));
+        write_about_part_answer((Screen *)made_about.win,
+                                (EventTable *)(made_about.win + PORT_SCREEN_DSIZE));
+        write_about_port((GRPort *)&made_about);
+        write_about_port((GRPort *)made_about.pic);
+        write_about_port((GRPort *)made_about.page);
+        write_about_port((GRPort *)made_about.overlay);
+        write_area(&made_about.full);
+        write_area(&made_about.top_strip);
+        write_area(&made_about.bottom_strip);
+        write_about_picture((Sprite *)made_about.logo);
+        for (letter = 0; letter < ABOUT_LETTERS; letter++)
+            write_about_picture((Sprite *)made_about.letters[letter]);
+        write_about_picture((Sprite *)made_about.tile);
+        write_exactly(made_about.shown, sizeof made_about.shown);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    sized_picture_count = 0;
+    first_missing_picture = 0;
+    copy_to_port_listener = 0;
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+    super_backdrop_initialised = 0;
 }
 
 /* show_ship
@@ -30832,6 +31095,8 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "AboutWin_UpdateCredits", run_AboutWin_UpdateCredits_cases },
+    { "AboutWin_DoCredits", run_AboutWin_DoCredits_cases },
+    { "AboutWin_ctor", run_AboutWin_ctor_cases },
     { "ShowFloor", run_ShowFloor_cases },
     { "declaration_of_independence", run_declaration_of_independence_cases },
     { "show_ship", run_show_ship_cases },

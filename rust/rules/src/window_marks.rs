@@ -108,11 +108,17 @@ fn hurry_about_window(game: &mut Game) {
     }
 }
 
+/// Where the original keeps [`about_win_keys`], as a window names its handlers.
+pub const ABOUT_WIN_KEYS: Handler = Handler(0x1060_7f10);
+
 /// The original's `AboutWin_Keys`: a key pressed in the window about the game skips to
 /// the end of its pictures, or sends the window away once they are all but shown.
 pub fn about_win_keys(game: &mut Game) {
     hurry_about_window(game);
 }
+
+/// Where the original keeps [`about_win_mouse`], as a window names its handlers.
+pub const ABOUT_WIN_MOUSE: Handler = Handler(0x1060_7eed);
 
 /// The original's `AboutWin_Mouse`: a click in the window about the game skips to the end
 /// of its pictures, or sends the window away once they are all but shown.

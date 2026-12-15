@@ -3,6 +3,7 @@
 //! page with the game's logo and its copyright line.
 
 use crate::about_pictures::{AboutPictures, LETTER_COUNT};
+use crate::control_chain::Controls;
 use crate::drawing::{
     port_height_1060_86e2, port_width_1060_86c9, sprite_height_1060_8842, sprite_width_1060_881f,
     Port, Sprite,
@@ -12,8 +13,13 @@ use crate::game::Game;
 use crate::host::{Drawing, TickClock, WindowSystem};
 use crate::row_wipe::{do_fizzle, Wipe};
 use crate::screen_area::{rect_width_1060_8865, Rect};
-use crate::window_making::GameWindowParts;
-use crate::window_system::msget_ticks_1060_87d0;
+use crate::window_classes::{FIRST_GAME_COLOR, GAME_COLOR_BYTES, GAME_COLOR_COUNT};
+use crate::window_making::{EventWindowParts, GameWindowParts};
+use crate::window_ref::ColorTable;
+use crate::window_system::{
+    msdo_all_tasks_1060_86b6, msget_ticks_1060_87d0, mshide_window_of_1060_87fe,
+    show_window_1060_87b1,
+};
 
 const ROUTINE: &str = "AboutWin_UpdateCredits";
 
@@ -72,6 +78,12 @@ impl CreditSteps {
 #[derive(Debug)]
 pub struct AboutWindowParts {
     pub window: GameWindowParts,
+    /// The black window over the whole screen that the window about the game stands on.
+    pub backdrop: EventWindowParts,
+    /// The colour table the original makes with the window.
+    pub colors: ColorTable,
+    /// The game's colours as they were before the window changed them.
+    pub saved_colors: [u8; GAME_COLOR_BYTES],
     /// The page as it is drawn, before it is brought onto the window.
     pub page: Port,
     /// The background the page is drawn on.
@@ -88,6 +100,32 @@ pub struct AboutWindowParts {
     pub last: i32,
     /// [`SHOWN`] for each father whose portrait the credits have brought in.
     pub shown: [i16; FATHER_COUNT],
+}
+
+/// The original's `AboutWin_DoCredits`: shows the window about the game and runs its
+/// credits until a key or a click has sent it away, then hides it, puts the game's colours
+/// back and hides the backdrop.
+pub fn about_win_do_credits(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + TickClock),
+    controls: &Controls,
+    about: &mut AboutWindowParts,
+) {
+    let window = &about.window;
+    show_window_1060_87b1(host, controls, &window.screen, &window.dialog);
+    msdo_all_tasks_1060_86b6(host);
+    let now = msget_ticks_1060_87d0(host);
+    about.last = now;
+    about.start = now;
+    while !game.is_about_done {
+        about_win_update_credits(game, host, about);
+        host.do_dialog_task(game, &about.window.table);
+    }
+    mshide_window_of_1060_87fe(host, &about.window.screen);
+    host.fill_game_palette(FIRST_GAME_COLOR, GAME_COLOR_COUNT, &about.saved_colors);
+    msdo_all_tasks_1060_86b6(host);
+    mshide_window_of_1060_87fe(host, &about.backdrop.screen);
+    msdo_all_tasks_1060_86b6(host);
 }
 
 /// The original's `AboutWin_UpdateCredits`: once a second has passed since the last step,
