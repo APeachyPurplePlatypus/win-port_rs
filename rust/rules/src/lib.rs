@@ -156,6 +156,7 @@ pub mod icon_drag;
 pub mod icon_row;
 pub mod immigration;
 pub mod independence;
+pub mod independence_war;
 pub mod indian_advisor_report;
 pub mod indicators;
 pub mod intervention;

@@ -27,9 +27,17 @@ const ARTILLERY: usize = 3;
 const FEWEST_REGULARS: i16 = 1;
 const MOST_REGULARS: i16 = 3;
 
+/// In wartime an offer is made on one turn in this many and one.
+const TURNS_BETWEEN_WARTIME_OFFERS: i16 = 2;
+/// In wartime at least two regulars are offered, and one more for each two levels of
+/// difficulty below the highest.
+const FEWEST_WARTIME_REGULARS: i16 = 2;
+const HIGHEST_DIFFICULTY: i16 = 4;
+
 /// Each soldier costs eight hundred, up to six hundred more by chance and two hundred more
 /// for each level of difficulty; cavalry and artillery cost twice that.
 const LEAST_PRICE_OF_A_SOLDIER: i16 = 800;
+const LEAST_WARTIME_PRICE_OF_A_SOLDIER: i16 = 600;
 const MOST_HUNDREDS_ADDED_BY_CHANCE: i16 = 6;
 const PRICE_OF_A_HUNDRED: i16 = 100;
 const PRICE_OF_A_LEVEL_OF_DIFFICULTY: i16 = 200;
@@ -72,15 +80,50 @@ pub fn buy_mercs(
         return;
     }
     game.mercenaries_offered = soldiers_offered(game);
-    let price = price_of_the_offer(game);
-    let offer_line = line_naming_the_offer(game);
+    let price = price_of_the_offer(game, LEAST_PRICE_OF_A_SOLDIER);
+    // The regulars offered are named as dragoons, as the original names them.
+    let offer_line = line_naming_the_offer(game, UnitKind::DRAGOONS);
+    put_the_offer(game, host, clock, controls, windows, price, &offer_line);
+}
+
+/// The rebels' offer of mercenaries during the War of Independence, one turn in three: two
+/// regulars or more, more at the lower levels of difficulty, and a cavalry or an artillery,
+/// from the power that last offered, at six hundred a soldier before chance and difficulty.
+pub(crate) fn offer_wartime_mercenaries(
+    game: &mut Game,
+    host: &mut impl LandingHost,
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    windows: &LandingWindows,
+) {
+    if rand_range(&mut game.random, 0, TURNS_BETWEEN_WARTIME_OFFERS) != 0 {
+        return;
+    }
+    game.mercenaries_offered = wartime_soldiers_offered(game);
+    let price = price_of_the_offer(game, LEAST_WARTIME_PRICE_OF_A_SOLDIER);
+    let offer_line = line_naming_the_offer(game, UnitKind::REGULARS);
+    put_the_offer(game, host, clock, controls, windows, price, &offer_line);
+}
+
+/// When the treasury holds the price, asks the player to pay for the soldiers offered, and
+/// paid for, lands them.
+fn put_the_offer(
+    game: &mut Game,
+    host: &mut impl LandingHost,
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    windows: &LandingWindows,
+    price: i16,
+    offer_line: &[u8],
+) {
     let gold = current_treasury(game);
     if i32::from(price) > gold {
         return;
     }
+    let offering_power = game.header.mercenary_nation();
     popup_country(game, NATION_SLOT, CAPITAL_KEPT, offering_power);
     set_text_arg_i_1038_86cc(&mut game.message_arguments, PRICE_ARGUMENT, price);
-    let offer_text = terminated_text(&offer_line, 0, ROUTINE);
+    let offer_text = terminated_text(offer_line, 0, ROUTINE);
     set_name_slot_1038_8775(&mut game.message_arguments, OFFER_SLOT, offer_text);
     let answer = popm(
         game,
@@ -120,13 +163,28 @@ fn soldiers_offered(game: &mut Game) -> [i16; FORCE_KINDS] {
     soldiers
 }
 
-fn price_of_the_offer(game: &mut Game) -> i16 {
+/// Two regulars or more, and a cavalry or an artillery.
+fn wartime_soldiers_offered(game: &mut Game) -> [i16; FORCE_KINDS] {
+    let mut soldiers = [0; FORCE_KINDS];
+    let difficulty = i16::from(game.header.difficulty());
+    let most_regulars =
+        (HIGHEST_DIFFICULTY.wrapping_sub(difficulty) >> 1).wrapping_add(FEWEST_WARTIME_REGULARS);
+    soldiers[REGULARS] = rand_range(&mut game.random, FEWEST_WARTIME_REGULARS, most_regulars);
+    if rand_range(&mut game.random, 0, 1) != 0 {
+        soldiers[CAVALRY] = 1;
+    } else {
+        soldiers[ARTILLERY] = 1;
+    }
+    soldiers
+}
+
+fn price_of_the_offer(game: &mut Game, least_price_of_a_soldier: i16) -> i16 {
     let hundreds_by_chance = rand_range(&mut game.random, 0, MOST_HUNDREDS_ADDED_BY_CHANCE);
     let difficulty = i16::from(game.header.difficulty());
     let price_of_a_soldier = hundreds_by_chance
         .wrapping_mul(PRICE_OF_A_HUNDRED)
         .wrapping_add(difficulty.wrapping_mul(PRICE_OF_A_LEVEL_OF_DIFFICULTY))
-        .wrapping_add(LEAST_PRICE_OF_A_SOLDIER);
+        .wrapping_add(least_price_of_a_soldier);
     let soldiers = game.mercenaries_offered;
     let shares = soldiers[CAVALRY]
         .wrapping_add(soldiers[ARTILLERY])
@@ -135,18 +193,14 @@ fn price_of_the_offer(game: &mut Game) -> i16 {
     shares.wrapping_mul(price_of_a_soldier)
 }
 
-/// The soldiers offered as the player reads them, such as "2 Dragoons, 2 Artillery".
-fn line_naming_the_offer(game: &Game) -> [u8; OFFER_LINE_BYTES] {
-    // The regulars offered are named as dragoons, as the original names them.
+/// The soldiers offered as the player reads them, such as "2 Dragoons, 2 Artillery", with
+/// the regulars named as units of `regulars_kind`.
+fn line_naming_the_offer(game: &Game, regulars_kind: UnitKind) -> [u8; OFFER_LINE_BYTES] {
     let soldiers = game.mercenaries_offered;
     let mut line = [0; OFFER_LINE_BYTES];
     say_number(&mut line, soldiers[REGULARS]);
     space_string(&mut line);
-    say_string(
-        &mut line,
-        &game.text_pool,
-        kind_name(game, UnitKind::DRAGOONS),
-    );
+    say_string(&mut line, &game.text_pool, kind_name(game, regulars_kind));
     if soldiers[CAVALRY] != 0 {
         comma_string(&mut line);
         say_string(

@@ -198,6 +198,7 @@ use colonization_rules::icon_drag::{
     DRAG_ON_MOUSE_MOVE, DRAG_ON_MOUSE_UP,
 };
 use colonization_rules::icon_row::IconRowPlace;
+use colonization_rules::independence_war::revolution_check;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::intervention::intervention;
 use colonization_rules::job_moves::try_to_set_job;
@@ -34034,6 +34035,7 @@ struct AskCase {
     mercenary_offer: Option<MercenaryOfferCase>,
     king_invasion: Option<KingInvasionCase>,
     tribe_visit: Option<TribeVisitCase>,
+    war_turn: Option<WarTurnCase>,
     revolution: Option<RevolutionCase>,
     liberty: Option<LibertyCase>,
 }
@@ -44689,6 +44691,9 @@ impl AskCase {
         if let Some(visit) = &self.tribe_visit {
             bytes.extend(visit.oracle_input());
         }
+        if let Some(turn) = &self.war_turn {
+            bytes.extend(turn.oracle_input());
+        }
         bytes
     }
 
@@ -45027,6 +45032,9 @@ impl AskCase {
             if let Some(visit) = &self.tribe_visit {
                 visit.set_up(&mut game);
             }
+            if let Some(turn) = &self.war_turn {
+                turn.set_up(&mut game);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -45352,6 +45360,9 @@ impl AskCase {
             }
             if self.tribe_visit.is_some() {
                 bytes.extend(TribeVisitCase::written(&game));
+            }
+            if self.war_turn.is_some() {
+                bytes.extend(WarTurnCase::written(&game));
             }
         } else if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
@@ -46827,6 +46838,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         mercenary_offer: None,
         king_invasion: None,
         tribe_visit: None,
+        war_turn: None,
         revolution: None,
         liberty: None,
     };
@@ -51169,6 +51181,148 @@ fn negotiate_tribe_matches_the_original() {
                 )
             });
             i16::from(has_acted)
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `revolution_check`, after `allied_invasion`'s, `buy_mercs`'s and
+/// `king_invasion`'s: the nation whose turn it is, each power's flags and the name of
+/// regulars.
+#[derive(Clone, Copy)]
+struct WarTurnCase {
+    nation: i16,
+    flags: [u8; 4],
+    regulars_name: i16,
+}
+
+thread_local! {
+    static WAR_TURN_NATION: Cell<i16> = const { Cell::new(0) };
+}
+
+impl WarTurnCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.nation]);
+        bytes.extend(self.flags);
+        bytes.extend(numbers_bytes(&[self.regulars_name]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        use colonization_rules::nation::FLAGS_OFFSET;
+        use colonization_rules::unit_type::NAME_OFFSET;
+
+        for (record, flags) in game.nations.iter_mut().zip(self.flags) {
+            record.0[FLAGS_OFFSET] = flags;
+        }
+        game.unit_types[usize::from(UnitKind::REGULARS.0)].0[NAME_OFFSET..][..2]
+            .copy_from_slice(&self.regulars_name.to_le_bytes());
+        WAR_TURN_NATION.with(|nation| nation.set(self.nation));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        use colonization_rules::nation::FLAGS_OFFSET;
+
+        game.nations[..4]
+            .iter()
+            .map(|record| record.0[FLAGS_OFFSET])
+            .collect()
+    }
+}
+
+/// `king_invasion`'s case after independence, often with nothing left of the crown's
+/// force but ships, the intervening power declared or not with men-of-war or none, and
+/// `buy_mercs`'s offer as wartime's; the turn the crown's, the player's or another power's,
+/// with the Continental Army raised or not.
+fn random_war_turn_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const INDEPENDENCE_DECLARED: i16 = 0x0001;
+    const INTERVENTION_DECLARED: i16 = 0x0002;
+    const MEN_O_WAR: usize = 2;
+    const INTERVENTION_SHIPS: [i16; 4] = [0, 1, 2, -1];
+    const FLAGS: [u8; 6] = [0, 0x08, 0x08, 0x0c, 0xf7, 0xff];
+    // Prices of six hundred to two thousand a soldier, for up to six shares.
+    const GOLD: [i32; 8] = [0, 1199, 1200, 3000, 6000, 12000, 20000, -5];
+    const NAMES: [i16; 4] = [0, 1, 2, 5];
+    const TREATIES: [u8; 4] = [0, 0x40, 0x60, 0x20];
+    // The offer's popup has options and no check boxes.
+    const NO_CHECK_BOXES_FLIPPED: u16 = 0;
+    // Kind 23's picture is one of the bytes the case puts before the unit table (B10).
+    const KIND_WITH_A_PICTURE_GIVEN: u8 = 22;
+    const KIND_BYTE: usize = 2;
+    let mut case = random_king_invasion_case(dice, region);
+    case.run.flipped_checks = NO_CHECK_BOXES_FLIPPED;
+    let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+    for unit in &mut activation.units {
+        unit[KIND_BYTE] = unit[KIND_BYTE].min(KIND_WITH_A_PICTURE_GIVEN);
+    }
+    let invasion = case.king_invasion.as_mut().expect("king_invasion's case");
+    if dice.roll(3) == 0 {
+        invasion.forces = [0, 0, invasion.forces[MEN_O_WAR], 0];
+    }
+    let landing = case
+        .allied_landing
+        .as_mut()
+        .expect("allied_invasion's case");
+    landing.mercenaries = 0;
+    landing.game_flags |= INDEPENDENCE_DECLARED;
+    landing.game_flags &= !INTERVENTION_DECLARED;
+    if dice.roll(2) == 0 {
+        landing.game_flags |= INTERVENTION_DECLARED;
+    }
+    landing.forces[MEN_O_WAR] = dice.pick(&INTERVENTION_SHIPS);
+    let [player, crown] = [landing.player_nation, landing.mother_country];
+    let any_power = dice.roll(4) as i16;
+    let nation = dice.pick(&[crown, crown, player, player, player, any_power]);
+    // The treasury given is the current power's, which the turn's nation becomes.
+    case.mercenary_offer = Some(MercenaryOfferCase {
+        difficulty: dice.roll(5) as i16,
+        current_nation: nation,
+        gold: dice.pick(&GOLD),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&TREATIES))),
+        kind_names: std::array::from_fn(|_| dice.pick(&NAMES)),
+    });
+    case.war_turn = Some(WarTurnCase {
+        nation,
+        flags: std::array::from_fn(|_| dice.pick(&FLAGS)),
+        regulars_name: dice.pick(&NAMES),
+    });
+    case
+}
+
+/// The crown's turns, with the Continental Army raised and not, landing a wave while any
+/// regulars, cavalry or artillery are left and raising the Tories with none; the rebels'
+/// turns, raising the Continental Army the first time, landing the intervening power's
+/// force once it has declared and kept a man-of-war, and otherwise offering mercenaries
+/// one turn in three, of every size, at every level of difficulty, to treasuries that hold
+/// the price and do not, paid for and refused.
+///
+/// Left out: as for `allied_invasion` and `king_invasion`; turns before independence, on
+/// which the original never calls it, so the crown's edicts it makes are never more than
+/// making the crown the current power, which it already is.
+#[test]
+fn revolution_check_matches_the_original() {
+    let mut dice = Dice(0x5fda);
+    let cases: Vec<AskCase> = [0x5fdb, 0x5fdc, 0x5fdd, 0x5fde]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_war_turn_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("revolution_check cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "revolution_check",
+        |game, system, controls, report, _, _, fonts| {
+            let nation = WAR_TURN_NATION.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            with_the_map_asked_over(|mini_map, _| {
+                let windows = LandingWindows {
+                    report,
+                    mini_map,
+                    fonts,
+                };
+                revolution_check(game, system, &mut clock, controls, &windows, nation);
+            });
+            0
         },
         cases,
     );
