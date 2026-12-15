@@ -49543,8 +49543,8 @@ mod combat_analysis_check {
     /// The stockade, the fort and the fortress: the line the colony's defence is named by.
     const STOCKADE_LINE: usize = 3;
     /// The colony and the tribe current before the analysis, other than a new game's.
-    const COLONY_BEFORE_THE_ANALYSIS: i16 = 2;
-    const TRIBE_BEFORE_THE_ANALYSIS: i16 = 1;
+    pub(super) const COLONY_BEFORE_THE_ANALYSIS: i16 = 2;
+    pub(super) const TRIBE_BEFORE_THE_ANALYSIS: i16 = 1;
     const COMBAT_KIND_WORDS: i16 = 1;
     const COMBAT_SPECIALITY_WORDS: i16 = 9;
     const COMBAT_BUILDING_WORDS: i16 = 17;
@@ -49578,7 +49578,7 @@ mod combat_analysis_check {
         }
     }
 
-    fn put_the_teepee_case(game: &mut Game, teepee: &TeepeeCase, settlement: i16) {
+    pub(super) fn put_the_teepee_case(game: &mut Game, teepee: &TeepeeCase, settlement: i16) {
         if let Some(record) = usize::try_from(settlement)
             .ok()
             .and_then(|settlement| game.settlements.get_mut(settlement))
@@ -49704,7 +49704,7 @@ mod combat_analysis_check {
 
     /// Flags each square a unit is counted on, the two fighting being on the square fought
     /// over, so that no square's flag counts a unit that is not there.
-    fn flag_the_squares_of_the_units(village: &mut VillageCase, x: i16, y: i16) {
+    pub(super) fn flag_the_squares_of_the_units(village: &mut VillageCase, x: i16, y: i16) {
         const FIGHTING_UNITS: usize = 2;
         for feature in &mut village.planes[1] {
             *feature &= !UNIT_FEATURE;
@@ -49856,6 +49856,758 @@ mod combat_analysis_check {
             debug_flags: dice.pick(&[0, 1, 0xff]),
             palette: dice.pick(&[0, 0x0b21]),
         }
+    }
+}
+
+/// The check of `StatWin_Stats`, whose runner sets up the village's case, then `PieceDraw`'s
+/// and the teepee's, before its own.
+mod stat_win_stats_check {
+    use super::combat_analysis_check::{
+        flag_the_squares_of_the_units, put_the_teepee_case, COLONY_BEFORE_THE_ANALYSIS,
+        TRIBE_BEFORE_THE_ANALYSIS,
+    };
+    use super::*;
+    use colonization_rules::information_panel::{
+        stat_win_stats, update_stats, InformationPanel, INFORMATION_WINDOW_OBJECT,
+    };
+    use colonization_rules::nation::{COUNTRY_OFFSET, GOLD_OFFSET, TAX_OFFSET};
+    use colonization_rules::popup_text::PopupFonts;
+    use colonization_rules::unit::{
+        CARGO_COUNT_OFFSET, CARGO_OFFSET, HOLD_OFFSET, SPECIALTY_OFFSET,
+    };
+    use colonization_rules::unit_type::{HOLDS_OFFSET, MOVES_OFFSET, NAME_OFFSET};
+    use colonization_rules::window_caption::TitledWindow;
+
+    /// Matches `oracle/groups/window_system.c`.
+    const PANEL_PICTURE_SURFACE: WindowRef = WindowRef(0x7171);
+    const PANEL_PORT_HEIGHT: i16 = 200;
+    const PANEL_TILE_SIZE: i16 = 16;
+    const PANEL_NAME_BYTES: usize = 12;
+    const PANEL_UNIT_KINDS: usize = 24;
+    const PANEL_TERRAINS: usize = 29;
+    const PANEL_GOODS: usize = 16;
+    const POWERS: usize = 4;
+    const CARGO_BYTES: usize = 3;
+    const HOLD_BYTES: usize = 6;
+    const SEASON_WORDS: i16 = 50;
+    const TITLE_WORDS: i16 = 52;
+    const LABEL_WORDS: i16 = 62;
+    const ABBREVIATION_WORDS: i16 = 3;
+    const ORDER_WORDS: i16 = 7;
+    const GOODS_WORDS: i16 = 20;
+    const RESOURCE_WORDS: i16 = 40;
+    const LEVEL_WORDS: i16 = 54;
+    const TRIBE_NAME_WORDS: i16 = 1;
+    const TRIBE_ADJECTIVE_WORDS: i16 = 9;
+    const ADJECTIVE_WORDS: i16 = 12;
+    const KIND_WORDS: i16 = 30;
+    const SPECIALITY_WORDS: i16 = 16;
+    const FEATURE_WORDS: i16 = 44;
+    const LEVEL_SETTLEMENT_WORD_OFFSET: usize = 2;
+    const TRIBE_NAME_OFFSET: usize = 0;
+    const HEADER_SEASON_OFFSET: usize = 12;
+    const HEADER_VIEW_OVERRIDE_OFFSET: usize = 36;
+    const COUNTRY_FIRST_LETTER: u8 = b'P';
+
+    #[derive(Clone, Copy)]
+    struct PanelUnit {
+        moves_used: u8,
+        orders: u8,
+        destination: [u8; 2],
+        cargo_count: u8,
+        cargo: [u8; CARGO_BYTES],
+        hold: [u8; HOLD_BYTES],
+        specialty: i8,
+    }
+
+    #[derive(Clone, Copy)]
+    struct PanelColony {
+        name: [u8; PANEL_NAME_BYTES],
+        status: u8,
+        wanted_goods: i8,
+        seen: [u8; POWERS],
+        stock: [i16; PANEL_GOODS],
+    }
+
+    /// Matches `struct panel_case` in `oracle/groups/window_system.c`.
+    struct PanelCase {
+        teepee: TeepeeCase,
+        teepee_settlement: i16,
+        cursor: [i16; 2],
+        view_override: i16,
+        view_mode: i16,
+        selected_unit: i16,
+        season: i16,
+        year: i16,
+        end_of_turn_pending: i16,
+        player_nation: i16,
+        mother_country: i16,
+        debug_flags: i16,
+        blink_half: i16,
+        shown_before_writing: i16,
+        scenery_seed: i16,
+        desktop_width: i16,
+        zoom: i16,
+        settlement_count: i16,
+        sites: [u8; VILLAGE_MAP_BYTES],
+        units: [PanelUnit; VILLAGE_UNITS],
+        kind_moves: [u8; PANEL_UNIT_KINDS],
+        kind_holds: [u8; PANEL_UNIT_KINDS],
+        kind_jobs: [i8; PANEL_UNIT_KINDS],
+        golds: [i32; POWERS],
+        taxes: [i8; POWERS],
+        colonies: [PanelColony; VILLAGE_COLONIES],
+        goods_values: [[u8; PANEL_GOODS]; POWERS],
+        tribe_flags: [u8; TRIBE_COUNT],
+    }
+
+    impl DrawnCaseWithMore for PanelCase {
+        fn drawn(&self) -> &DrawnCase {
+            &self.teepee.drawn
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let mut bytes = self.teepee.more_input();
+            bytes.extend(numbers_bytes(&[
+                self.teepee_settlement,
+                self.cursor[0],
+                self.cursor[1],
+                self.view_override,
+                self.view_mode,
+                self.selected_unit,
+                self.season,
+                self.year,
+                self.end_of_turn_pending,
+                self.player_nation,
+                self.mother_country,
+                self.debug_flags,
+                self.blink_half,
+                self.shown_before_writing,
+                self.scenery_seed,
+                self.desktop_width,
+                self.zoom,
+                self.settlement_count,
+            ]));
+            bytes.extend(self.sites);
+            for unit in &self.units {
+                bytes.extend([unit.moves_used, unit.orders]);
+                bytes.extend(unit.destination);
+                bytes.push(unit.cargo_count);
+                bytes.extend(unit.cargo);
+                bytes.extend(unit.hold);
+                bytes.push(unit.specialty as u8);
+            }
+            bytes.extend(self.kind_moves);
+            bytes.extend(self.kind_holds);
+            bytes.extend(self.kind_jobs.map(|job| job as u8));
+            bytes.extend(self.golds.iter().flat_map(|gold| gold.to_le_bytes()));
+            bytes.extend(self.taxes.map(|tax| tax as u8));
+            for colony in &self.colonies {
+                bytes.extend(colony.name);
+                bytes.extend([colony.status, colony.wanted_goods as u8]);
+                bytes.extend(colony.seen);
+                bytes.extend(numbers_bytes(&colony.stock));
+            }
+            bytes.extend(self.goods_values.concat());
+            bytes.extend(self.tribe_flags);
+            bytes
+        }
+    }
+
+    fn word_after(first_word: i16, place: usize) -> i16 {
+        (first_word + place as i16) % STORED_TEXTS
+    }
+
+    fn number_in_order(words: &mut [i16], first_word: i16) {
+        for (place, word) in words.iter_mut().enumerate() {
+            *word = word_after(first_word, place);
+        }
+    }
+
+    fn number_the_panel_words(game: &mut Game) {
+        number_the_misc_words(game);
+        let words = &mut game.data_words;
+        number_in_order(&mut words.seasons, SEASON_WORDS);
+        number_in_order(&mut words.colony_titles, TITLE_WORDS);
+        number_in_order(&mut words.info_labels, LABEL_WORDS);
+        number_in_order(&mut words.nation_abbreviations, ABBREVIATION_WORDS);
+        number_in_order(&mut words.orders, ORDER_WORDS);
+        number_in_order(&mut game.nation_adjectives, ADJECTIVE_WORDS);
+        number_in_order(&mut game.goods_name_words, GOODS_WORDS);
+        number_in_order(&mut game.resource_names, RESOURCE_WORDS);
+        number_in_order(&mut game.feature_words, FEATURE_WORDS);
+        for (power, text) in game.nation_texts.iter_mut().enumerate() {
+            let country_bytes = text.country().len();
+            let country = &mut text.0[COUNTRY_OFFSET..];
+            country[..country_bytes].fill(0);
+            country[0] = COUNTRY_FIRST_LETTER + power as u8;
+            country[1] = b'l';
+        }
+        let levels = game.data_tables.settlement_levels.iter_mut();
+        for (level, record) in levels.enumerate() {
+            let word = word_after(LEVEL_WORDS, level);
+            write_i16(&mut record.0, LEVEL_SETTLEMENT_WORD_OFFSET, word);
+        }
+        for (tribe, words) in game.tribe_words.iter_mut().enumerate() {
+            write_i16(
+                &mut words.0,
+                TRIBE_NAME_OFFSET,
+                word_after(TRIBE_NAME_WORDS, tribe),
+            );
+            let adjective = word_after(TRIBE_ADJECTIVE_WORDS, tribe);
+            write_i16(&mut words.0, TRIBE_ADJECTIVE_OFFSET, adjective);
+        }
+        for (kind, record) in game.unit_types.iter_mut().enumerate() {
+            write_i16(&mut record.0, NAME_OFFSET, word_after(KIND_WORDS, kind));
+        }
+        for (speciality, record) in game.specialties.iter_mut().enumerate() {
+            let word = word_after(SPECIALITY_WORDS, speciality);
+            write_i16(&mut record.0, SPECIALTY_NAME_OFFSET, word);
+        }
+        for (terrain, facts) in game.terrain_facts.iter_mut().enumerate() {
+            write_i16(&mut facts.0, TERRAIN_NAME_OFFSET, word_after(0, terrain));
+        }
+    }
+
+    impl PanelCase {
+        fn put_units(&self, game: &mut Game) {
+            for (record, given) in game.units.records.iter_mut().zip(&self.units) {
+                record.set_moves_used(given.moves_used);
+                record.set_orders(Orders(given.orders));
+                record.set_destination(given.destination[0], given.destination[1]);
+                record.0[CARGO_COUNT_OFFSET] = given.cargo_count;
+                record.0[CARGO_OFFSET..][..CARGO_BYTES].copy_from_slice(&given.cargo);
+                record.0[HOLD_OFFSET..][..HOLD_BYTES].copy_from_slice(&given.hold);
+                record.0[SPECIALTY_OFFSET] = given.specialty as u8;
+            }
+            for kind in 0..PANEL_UNIT_KINDS {
+                game.unit_types[kind].0[MOVES_OFFSET] = self.kind_moves[kind];
+                game.unit_types[kind].0[HOLDS_OFFSET] = self.kind_holds[kind];
+                game.unit_type_jobs[kind].0[0] = self.kind_jobs[kind] as u8;
+            }
+        }
+
+        fn put_colonies(&self, game: &mut Game) {
+            for (record, given) in game.colonies.iter_mut().zip(&self.colonies) {
+                record.0[colony::NAME_OFFSET..][..PANEL_NAME_BYTES].copy_from_slice(&given.name);
+                record.0[colony::STATUS_OFFSET] = given.status;
+                record.set_wanted_goods(given.wanted_goods);
+                record.0[colony::POPULATION_SEEN_OFFSET..][..POWERS].copy_from_slice(&given.seen);
+                for (goods, amount) in given.stock.iter().enumerate() {
+                    record.set_stock(goods, *amount);
+                }
+            }
+        }
+
+        fn put_game(&self, game: &mut Game, system: &mut NotingSystem) {
+            game.cursor.column = self.cursor[0];
+            game.cursor.row = self.cursor[1];
+            let header = &mut game.header;
+            write_i16(
+                &mut header.0,
+                HEADER_VIEW_OVERRIDE_OFFSET,
+                self.view_override,
+            );
+            header.set_view_mode(self.view_mode);
+            header.set_selected_unit(self.selected_unit);
+            write_i16(&mut header.0, HEADER_SEASON_OFFSET, self.season);
+            header.set_year(self.year);
+            let pending = self.end_of_turn_pending;
+            write_i16(&mut header.0, HEADER_END_OF_TURN_PENDING_OFFSET, pending);
+            header.set_player_nation(self.player_nation);
+            header.set_mother_country(self.mother_country);
+            header.set_settlement_count(self.settlement_count);
+            game.debug_flags = self.debug_flags;
+            game.debug_options = self.debug_flags;
+            game.is_second_blink_half = self.blink_half != 0;
+            game.is_panel_shown_before_writing = self.shown_before_writing != 0;
+            game.scenery_seed = self.scenery_seed;
+            system.desktop = desktop_of_width(self.desktop_width);
+            game.map_zoom = self.zoom;
+            game.map.sites = self.sites.to_vec();
+            let panel_terrain_bonuses = game.terrain_bonuses.iter_mut().take(PANEL_TERRAINS);
+            for (terrain, bonus) in panel_terrain_bonuses.enumerate() {
+                *bonus = terrain as i16 % RESOURCE_KINDS;
+            }
+            for (power, record) in game.nations.iter_mut().enumerate() {
+                record.0[GOLD_OFFSET..][..4].copy_from_slice(&self.golds[power].to_le_bytes());
+                record.0[TAX_OFFSET] = self.taxes[power] as u8;
+            }
+            game.goods_values = self.goods_values;
+            for (record, flags) in game.tribes.iter_mut().zip(self.tribe_flags) {
+                record.0[tribe::FLAGS_OFFSET] = flags;
+            }
+        }
+    }
+
+    fn draw_panel_case(
+        case: &PanelCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        redraw_panel_case(
+            case,
+            game,
+            system,
+            |game, system, controls, report, panel, fonts| {
+                stat_win_stats(game, system, controls, report, panel, fonts)
+            },
+        )
+    }
+
+    /// A panel case repainted, with the scale pictures are drawn at as it starts.
+    struct RepaintCase {
+        panel: PanelCase,
+        scale: (i16, i16),
+    }
+
+    impl DrawnCaseWithMore for RepaintCase {
+        fn drawn(&self) -> &DrawnCase {
+            self.panel.drawn()
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let mut bytes = self.panel.more_input();
+            bytes.extend(numbers_bytes(&[self.scale.0, self.scale.1]));
+            bytes
+        }
+    }
+
+    fn draw_repaint_case(
+        case: &RepaintCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        let redraw = |game: &mut Game,
+                      system: &mut NotingSystem,
+                      controls: &mut Controls,
+                      report: &ReportWindowParts,
+                      panel: InformationPanel,
+                      fonts: PopupFonts| {
+            system.pair = case.scale;
+            game.event_window = INFORMATION_WINDOW_OBJECT;
+            update_stats(game, system, controls, report, panel, fonts)
+        };
+        redraw_panel_case(&case.panel, game, system, redraw)
+    }
+
+    fn redraw_panel_case(
+        case: &PanelCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+        redraw: impl FnOnce(
+            &mut Game,
+            &mut NotingSystem,
+            &mut Controls,
+            &ReportWindowParts,
+            InformationPanel,
+            PopupFonts,
+        ),
+    ) -> ([i16; 2], Vec<u8>) {
+        let teepee = &case.teepee;
+        let two_letter_texts = game.text_pool.clone();
+        teepee.village.set_up(game);
+        put_piece_case_into(game, system, &teepee.drawn);
+        put_the_teepee_case(game, teepee, case.teepee_settlement);
+        game.text_pool = two_letter_texts;
+        number_the_panel_words(game);
+        case.put_units(game);
+        case.put_colonies(game);
+        case.put_game(game, system);
+        let mut background_tile = [Sprite::EMPTY];
+        number_pictures(&mut background_tile, BACKGROUND_TILE_PICTURE);
+        game.background_tile = background_tile[0];
+        set_colony(game, COLONY_BEFORE_THE_ANALYSIS);
+        set_tribe(game, TRIBE_BEFORE_THE_ANALYSIS);
+
+        let port = Port {
+            height: PANEL_PORT_HEIGHT,
+            ..teepee.drawn.port()
+        };
+        let child = ChildWindow {
+            tile_width: PANEL_TILE_SIZE,
+            tile_height: PANEL_TILE_SIZE,
+            message_timer: -1,
+            ..teepee.drawn.frame()
+        };
+        let picture = Port {
+            window: PANEL_PICTURE_SURFACE,
+            ..Port::default()
+        };
+        let mut title = [0; TITLE_BYTES_OF_A_CHILD];
+        let panel = InformationPanel {
+            window: TitledWindow {
+                port: &port,
+                screen: &teepee.drawn.screen(),
+                child: &child,
+                title: &mut title,
+            },
+            picture: &picture,
+        };
+        let mut controls = Controls::default();
+        let report = report_window_showing(-1);
+        redraw(game, system, &mut controls, &report, panel, START_FONTS[0]);
+        (
+            [game.current.colony_requested, weighted_title(&title) as i16],
+            game.current.tribe_nation.to_le_bytes().to_vec(),
+        )
+    }
+
+    /// The selected unit's and the stack's lines of every kind of unit, each kind of orders
+    /// with and without a destination, on squares with a colony, a settlement, units and
+    /// nothing, seen and not, with rivers of each size and without, with resources and a
+    /// depleted one; colonies with every goods, one or two, horses alone, and goods worth
+    /// nothing; panels of several sizes; each view mode, the whole map shown and not, the cheat menu
+    /// shown and not, independence declared and not; goods rows that fit and that shrink;
+    /// the debug option for anger; the turn waiting to end, in each half of the blink.
+    ///
+    /// Left out: cases whose calls are more than are compared; view nations past the four
+    /// powers, whose gold the original reads past its table; selected units while the map is
+    /// moved on that are no unit of the table, and selected units, carriers and units sent
+    /// somewhere of a tribe, whose words and goods values the port refuses to read past the
+    /// powers'; squares the map shows a colony or units on that the records do not, and
+    /// stacks that reach units past those counted, which show a popup; units on a colony or
+    /// settlement of another nation, which the game never puts there and whose moving marks
+    /// the square as theirs; goods values that take a load's worth past 16 bits; tribe levels past
+    /// the level table; specialities that name no job, whose name `say_special` reads from
+    /// before its table.
+    #[test]
+    fn stat_win_stats_matches_the_original() {
+        const CASES_WANTED: usize = 4000;
+        let mut dice = Dice(0x57a7);
+        let mut cases = Vec::new();
+        let windows = drawn_windows();
+        while cases.len() < CASES_WANTED {
+            let window = windows[cases.len() % windows.len()];
+            let case = random_panel_case(&mut dice, &window);
+            if is_drawn_in_calls_compared(&case, draw_panel_case) {
+                cases.push(case);
+            }
+        }
+        assert_drawn_with_more_as_the_original("StatWin_Stats", &cases, draw_panel_case);
+    }
+
+    /// The information window's object is where `import/addresses.json` says the original
+    /// keeps it.
+    #[test]
+    fn the_information_window_is_where_the_original_keeps_it() {
+        const ADDRESSES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../import/addresses.json");
+        const ENTRY: &str = "\"g_info_win_dlg\": [";
+        let addresses = std::fs::read_to_string(ADDRESSES)
+            .unwrap_or_else(|error| panic!("could not read {ADDRESSES}: {error}"));
+        let entry = addresses
+            .split(ENTRY)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{ADDRESSES} has no {ENTRY}"));
+        let segment_and_place: Vec<u32> = entry
+            .split(']')
+            .next()
+            .unwrap_or_default()
+            .split(',')
+            .map(|number| number.trim().parse().expect("a number"))
+            .collect();
+        let [segment, place] = segment_and_place[..] else {
+            panic!("{ENTRY} holds {segment_and_place:?}, not a segment and a place");
+        };
+        assert_eq!(
+            INFORMATION_WINDOW_OBJECT,
+            WindowRef((segment << 16) | place)
+        );
+    }
+
+    /// Panels as `stat_win_stats_matches_the_original` draws them, each at a scale of its
+    /// own, the whole size among them. Left out: what that test leaves out.
+    #[test]
+    fn update_stats_matches_the_original() {
+        const CASES_WANTED: usize = 500;
+        const SCALES: [(i16, i16); 4] = [(1, 1), (3, 8), (8, 4), (-2, 5)];
+        let mut dice = Dice(0x5ca1);
+        let mut cases = Vec::new();
+        let windows = drawn_windows();
+        while cases.len() < CASES_WANTED {
+            let window = windows[cases.len() % windows.len()];
+            let case = RepaintCase {
+                panel: random_panel_case(&mut dice, &window),
+                scale: SCALES[cases.len() % SCALES.len()],
+            };
+            if is_drawn_in_calls_compared(&case, draw_repaint_case) {
+                cases.push(case);
+            }
+        }
+        assert_drawn_with_more_as_the_original("UpdateStats", &cases, draw_repaint_case);
+    }
+
+    const PANEL_TRIBE_LEVELS: u32 = 4;
+    /// No river, a minor river and a major one, as the bits of a terrain byte.
+    const RIVERS_GIVEN: [u8; 4] = [0, 0, 0x40, 0xc0];
+    const HIGHEST_GOODS_VALUE: u32 = 8;
+    /// Orders that go somewhere, the planned move's among them, and orders that do not.
+    const ORDERS_TO_GO_SOMEWHERE: [Orders; 4] = [
+        Orders::TRADE_ROUTE,
+        Orders::GO_TO,
+        Orders::MISSION,
+        Orders(12),
+    ];
+    const ORDERS_TO_STAY: [Orders; 5] = [
+        Orders::NONE,
+        Orders::SENTRY,
+        Orders::FORTIFY,
+        Orders::FORTIFIED,
+        Orders::PLOW,
+    ];
+    const SPECIALITIES_GIVEN: [i8; 8] = [0, 1, 5, 19, 21, 23, 27, 28];
+    const STOCKS_GIVEN: [i16; 11] = [-5, 0, 0, 1, 50, 99, 100, 149, 150, 151, 300];
+    const HORSES_GIVEN: [i16; 4] = [50, 149, 150, 151];
+    const HORSES: usize = 8;
+    const PANEL_WIDTHS: [i16; 5] = [40, 60, 120, 300, 588];
+    const PANEL_HEIGHTS: [i16; 5] = [60, 100, 150, 230, 388];
+    const TERRAIN_KIND_BITS: u8 = 0x1f;
+    /// The terrain whose bonus resource, as the runner numbers them, is the one that is
+    /// depleted, and the feature that marks it so.
+    const TERRAIN_OF_A_DEPLETABLE_RESOURCE: u8 = 12;
+    const DEPLETED_FEATURE_GIVEN: u8 = 0x04;
+    const DESKTOP_WIDTHS_GIVEN: [i16; 3] = [640, 800, 1024];
+    const EUROPEAN_NIBBLES: u8 = 0x0f;
+    /// The units `PieceDraw`'s case puts in place of the village's, which stack only on each
+    /// other.
+    const PIECE_UNITS: usize = 2;
+
+    fn random_panel_case(dice: &mut Dice, window: &DrawnCase) -> PanelCase {
+        let mut teepee = random_teepee_case(dice, window);
+        let village = &mut teepee.village;
+        for level in &mut village.tribe_levels {
+            *level = dice.roll(PANEL_TRIBE_LEVELS) as u8;
+        }
+        let width = village.map_size.width;
+        let height = village.map_size.height;
+        let on_the_map = |x: u8, y: u8| i16::from(x) < width && i16::from(y) < height;
+        let square_of = |x: u8, y: u8| (i16::from(y) * width + i16::from(x)) as usize;
+        for feature in &mut village.planes[1] {
+            *feature &= !SETTLEMENT_FEATURE;
+        }
+        let counted_colonies = usize::try_from(village.colony_count)
+            .unwrap_or(0)
+            .min(VILLAGE_COLONIES);
+        for colony in &village.colonies[..counted_colonies] {
+            if on_the_map(colony.x, colony.y) {
+                let square = square_of(colony.x, colony.y);
+                village.planes[1][square] |= SETTLEMENT_FEATURE;
+                village.planes[2][square] = colony.nation << 4 | (village.planes[2][square] & 0x0f);
+            }
+        }
+        for settlement in &village.settlements {
+            if on_the_map(settlement.x, settlement.y) {
+                let square = square_of(settlement.x, settlement.y);
+                village.planes[1][square] |= SETTLEMENT_FEATURE;
+                village.planes[2][square] =
+                    settlement.owner << 4 | (village.planes[2][square] & 0x0f);
+            }
+        }
+        let random_square = |dice: &mut Dice| {
+            (
+                dice.roll(width as u32) as u8,
+                dice.roll(height as u32) as u8,
+            )
+        };
+        let settlement = village.settlements[dice.roll(VILLAGE_SETTLEMENTS as u32) as usize];
+        let colony = village.colonies[dice.roll(counted_colonies.max(1) as u32) as usize];
+        let (cursor_x, cursor_y) = match dice.roll(3) {
+            0 if on_the_map(settlement.x, settlement.y) => (settlement.x, settlement.y),
+            1 if on_the_map(colony.x, colony.y) => (colony.x, colony.y),
+            _ => random_square(dice),
+        };
+        let cursor_square = square_of(cursor_x, cursor_y);
+        village.planes[0][cursor_square] |= dice.pick(&RIVERS_GIVEN);
+        if dice.roll(4) == 0 {
+            let terrain = &mut village.planes[0][cursor_square];
+            *terrain = *terrain & !TERRAIN_KIND_BITS | TERRAIN_OF_A_DEPLETABLE_RESOURCE;
+        }
+        village.planes[1][cursor_square] |= dice.pick(&[0, 0, DEPLETED_FEATURE_GIVEN]);
+        let (piece_x, piece_y) = match dice.roll(2) {
+            0 => (cursor_x, cursor_y),
+            _ => random_square(dice),
+        };
+        flag_the_squares_of_the_units(village, i16::from(piece_x), i16::from(piece_y));
+        let first_unit_of_the_village = &mut village.units[PIECE_UNITS];
+        if first_unit_of_the_village.above < PIECE_UNITS as i16 {
+            first_unit_of_the_village.above = NO_FRAME;
+        }
+        let counted_units = usize::try_from(village.unit_count).unwrap_or(0);
+        for unit in &mut village.units {
+            if unit.below >= counted_units as i16 {
+                unit.below = NO_FRAME;
+            }
+        }
+        let second_unit_places: &[i16] = match counted_units >= PIECE_UNITS {
+            true => &[0, 1, 2],
+            false => &[0],
+        };
+
+        let view_nation = dice.roll(POWERS as u32) as i16;
+        let owner =
+            |dice: &mut Dice| dice.pick(&[0, 1, 2, 3, 4, 9]) | dice.pick(&[0, 0, 0x10, 0x20, 0xa0]);
+        let numbers = [
+            byte_pair(dice.roll(PANEL_UNIT_KINDS as u32 - 1) as i16, owner(dice)),
+            byte_pair(0, dice.pick(&[0, -1])),
+            0,
+            0,
+            byte_pair(0, dice.pick(&[0, 1, 5])),
+            byte_pair(i16::from(piece_x), i16::from(piece_y)),
+        ];
+        let more = [
+            byte_pair(dice.pick(&[0, 0x80, 0xff]), dice.pick(&[0, 1, 2, 5])),
+            view_nation,
+            byte_pair(dice.pick(&[0, 0, 1]), dice.pick(&[0, 1, 2])),
+            dice.pick(&[0, 0x2000, 0x2001, 0x0001, 0x20]),
+            0,
+            1,
+            1,
+            byte_pair(
+                dice.roll(PANEL_UNIT_KINDS as u32 - 1) as i16,
+                dice.pick(second_unit_places),
+            ),
+            owner(dice),
+            byte_pair(width, height),
+        ];
+        let [left, top, ..] = window.inside;
+        let panel_width = dice.pick(&PANEL_WIDTHS);
+        let panel_height = dice.pick(&PANEL_HEIGHTS);
+        teepee.drawn = DrawnCase {
+            numbers,
+            more,
+            inside: [left, top, left + panel_width, top + panel_height],
+            ..*window
+        };
+
+        let village = &mut teepee.village;
+        let mut unit_owners: [u8; VILLAGE_UNITS] = std::array::from_fn(|index| match index {
+            0 => high_byte(numbers[0]) as u8,
+            1 => more[8] as u8,
+            _ => village.units[index].owner,
+        });
+        for (index, owner) in unit_owners.iter_mut().enumerate() {
+            let (x, y) = match index < PIECE_UNITS {
+                true => (piece_x, piece_y),
+                false => (village.units[index].x, village.units[index].y),
+            };
+            if on_the_map(x, y) && village.planes[1][square_of(x, y)] & SETTLEMENT_FEATURE != 0 {
+                let holder = village.planes[2][square_of(x, y)] >> 4;
+                *owner = *owner & !EUROPEAN_NIBBLES | holder;
+            }
+        }
+        for (index, given) in village.units.iter_mut().enumerate().skip(PIECE_UNITS) {
+            given.owner = unit_owners[index];
+        }
+        teepee.drawn.numbers[0] = byte_pair(low_byte(numbers[0]), i16::from(unit_owners[0]));
+        teepee.drawn.more[8] = i16::from(unit_owners[1]);
+
+        let units_of_a_power: Vec<i16> = (0..VILLAGE_UNITS as i16)
+            .filter(|&index| unit_owners[index as usize] & EUROPEAN_NIBBLES < POWERS as u8)
+            .collect();
+        let view_mode = match units_of_a_power.is_empty() {
+            true => 1,
+            false => dice.pick(&[0, 0, 1]),
+        };
+        let selected_unit = match view_mode {
+            0 => dice.pick(&units_of_a_power),
+            _ => dice.pick(&[-1, 0, 3]),
+        };
+        let units =
+            std::array::from_fn(|index| random_panel_unit(dice, unit_owners[index], width, height));
+
+        let sites = std::array::from_fn(|_| dice.roll(0x100) as u8);
+        let teepee_settlement = dice.pick(&[0, 1, -1]);
+        PanelCase {
+            teepee,
+            teepee_settlement,
+            cursor: [i16::from(cursor_x), i16::from(cursor_y)],
+            view_override: dice.pick(&[-1, -1, 0, 2]),
+            view_mode,
+            selected_unit,
+            season: dice.roll(2) as i16,
+            year: dice.pick(&[1492, 1600, 1850]),
+            end_of_turn_pending: dice.pick(&[0, 0, 1]),
+            player_nation: dice.roll(POWERS as u32) as i16,
+            mother_country: dice.roll(POWERS as u32) as i16,
+            debug_flags: dice.pick(&[0, 1, 0xff]),
+            blink_half: dice.pick(&[0, 1]),
+            shown_before_writing: dice.pick(&[0, 1]),
+            scenery_seed: dice.roll(0x100) as i16,
+            desktop_width: dice.pick(&DESKTOP_WIDTHS_GIVEN),
+            zoom: dice.pick(&[0, 1, 2, 3]),
+            settlement_count: dice.pick(&[2, 2, 1, 0]),
+            sites,
+            units,
+            kind_moves: std::array::from_fn(|_| dice.pick(&[0, 1, 3, 4, 6, 12])),
+            kind_holds: std::array::from_fn(|_| dice.pick(&[0, 0, 2, 6])),
+            kind_jobs: std::array::from_fn(|_| dice.pick(&[-1, -1, 0, 3])),
+            golds: std::array::from_fn(|_| dice.pick(&[0, 7, 1000, 99999, -1])),
+            taxes: std::array::from_fn(|_| dice.pick(&[0, 7, 70, -3])),
+            colonies: std::array::from_fn(|index| random_panel_colony(dice, index)),
+            goods_values: std::array::from_fn(|_| match dice.roll(4) {
+                0 => [0; PANEL_GOODS],
+                _ => std::array::from_fn(|_| dice.roll(HIGHEST_GOODS_VALUE) as u8),
+            }),
+            tribe_flags: std::array::from_fn(|_| dice.pick(&[0, 0, 0x80, 0xff])),
+        }
+    }
+
+    /// Orders that send a unit somewhere only for a power's units, and cargo only on them.
+    fn random_panel_unit(dice: &mut Dice, owner: u8, width: i16, height: i16) -> PanelUnit {
+        let is_a_powers = owner & EUROPEAN_NIBBLES < POWERS as u8;
+        let orders = match is_a_powers && dice.roll(2) == 0 {
+            true => dice.pick(&ORDERS_TO_GO_SOMEWHERE),
+            false => dice.pick(&ORDERS_TO_STAY),
+        };
+        let slot_count = dice.roll(7) as u8;
+        let cargo = CarriedGoods::roll(dice, slot_count);
+        let destination = match dice.roll(3) {
+            0 => [
+                dice.roll(width as u32) as u8,
+                dice.roll(height as u32) as u8,
+            ],
+            1 => [width as u8 + 3, 1],
+            _ => [dice.roll(0x100) as u8, dice.roll(0x100) as u8],
+        };
+        PanelUnit {
+            moves_used: dice.pick(&[0, 1, 2, 3, 5, 0xff]),
+            orders: orders.0,
+            destination,
+            cargo_count: if is_a_powers { cargo.slot_count } else { 0 },
+            cargo: cargo.goods_bytes,
+            hold: cargo.amounts,
+            specialty: dice.pick(&SPECIALITIES_GIVEN),
+        }
+    }
+
+    fn random_panel_colony(dice: &mut Dice, index: usize) -> PanelColony {
+        let mut name = [0; PANEL_NAME_BYTES];
+        let length = 1 + dice.roll(PANEL_NAME_BYTES as u32 - 1) as usize;
+        for (place, letter) in name[..length].iter_mut().enumerate() {
+            *letter = b'A' + ((index * 5 + place) % 26) as u8;
+        }
+        PanelColony {
+            name,
+            status: dice.pick(&[0, 0x40, 0xff]),
+            wanted_goods: dice.pick(&[-1, 0, 5, 15]),
+            seen: std::array::from_fn(|_| dice.pick(&[0, 0, 3])),
+            stock: random_stock(dice),
+        }
+    }
+
+    /// Stocks of every goods; of one or two goods and none of the rest; or of horses alone.
+    fn random_stock(dice: &mut Dice) -> [i16; PANEL_GOODS] {
+        let mut stock = [0; PANEL_GOODS];
+        match dice.roll(3) {
+            0 => stock = std::array::from_fn(|_| dice.pick(&STOCKS_GIVEN)),
+            1 => {
+                for _ in 0..1 + dice.roll(2) {
+                    stock[dice.roll(PANEL_GOODS as u32) as usize] = dice.pick(&STOCKS_GIVEN);
+                }
+            }
+            _ => stock[HORSES] = dice.pick(&HORSES_GIVEN),
+        }
+        stock
     }
 }
 

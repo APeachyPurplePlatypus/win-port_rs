@@ -124,6 +124,7 @@ const UNIT_COUNT_OFFSET: usize = 28;
 const COLONY_COUNT_OFFSET: usize = 30;
 const TRADE_ROUTE_COUNT_OFFSET: usize = 32;
 const IS_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
+const VIEW_OVERRIDE_OFFSET: usize = 36;
 const DIFFICULTY_OFFSET: usize = 38;
 const DECLARATION_HUNDREDS_OFFSET: usize = 39;
 const DECLARATION_REST_OFFSET: usize = 40;
@@ -317,6 +318,11 @@ impl GameHeader {
     /// Whether the whole map is shown to every nation.
     pub fn is_whole_map_shown(&self) -> bool {
         read_i16(&self.0, IS_WHOLE_MAP_SHOWN_OFFSET) != 0
+    }
+
+    /// The power whose view each turn takes in place of the player's own, -1 for none.
+    pub fn view_override(&self) -> i16 {
+        read_i16(&self.0, VIEW_OVERRIDE_OFFSET)
     }
 
     /// Whether the turn is to end once the computer players have moved.
@@ -729,6 +735,9 @@ pub struct Game {
     /// Which half of the blink the map is in, flipped while a human player gives orders. In
     /// the second half a blinking unit is hidden and the cursor is shown.
     pub is_second_blink_half: bool,
+    /// Whether the information panel's frame is shown before the panel is written on. No
+    /// routine of the 1995 program is known to raise it.
+    pub is_panel_shown_before_writing: bool,
     /// Which pointer the map window shows, so that it is set only when it changes.
     pub map_pointer_state: i16,
     /// The game's own mouse pointers, loaded when it starts.
@@ -1147,6 +1156,7 @@ impl Game {
             is_unit_blinking: false,
             is_turn_handed_to_player: false,
             is_second_blink_half: false,
+            is_panel_shown_before_writing: false,
             map_pointer_state: 0,
             cursors: [Cursor::default(); CURSOR_COUNT],
             is_europe_modal: false,

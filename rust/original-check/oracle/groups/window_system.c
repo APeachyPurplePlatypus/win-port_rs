@@ -18662,6 +18662,298 @@ static void draw_combat_analysis(void)
 }
 static void run_combat_analysis_cases(void) { run_drawn_cases(draw_combat_analysis); }
 
+/* StatWin_Stats
+ * Redraws the information panel, the drawn window being the panel's StatWin, whose own area
+ * is the case's inside and whose frame is copied from PANEL_PICTURE_SURFACE. The village's
+ * case is read after the drawn case and the panel's after the village's; the piece is then
+ * put as PieceDraw's runner puts it, which gives the view nation, whether the whole map is
+ * shown and the game's flags. Text n is two letters, as store_two_letter_texts makes it, and
+ * the panel's tables of words are numbered as number_the_panel_words numbers them. Terrain
+ * kind t has the bonus resource t modulo RESOURCE_KINDS. The window's port is
+ * PANEL_PORT_HEIGHT high and its title bar cut in squares of PANEL_TILE_SIZE, with no
+ * message and an empty title.
+ * case:   the teepee's case and the settlement it is put on (16-bit); the cursor's column and
+ *         row; the view override, the view mode, the selected unit, the season, the year,
+ *         whether the turn is to end, the player's nation, the mother country, the debug
+ *         flags, the blink's half, whether the panel is shown before it is written on, the
+ *         scenery seed, the desktop's width, the map's zoom and the settlements counted
+ *         (16-bit each); each square's
+ *         site byte (VILLAGE_MAP_BYTES); for each of VILLAGE_UNITS units its moves used,
+ *         orders, destination's column and row, cargo count, three cargo bytes, six hold
+ *         bytes and its speciality (one byte each); each unit kind's moves, holds and job
+ *         (one byte each); each power's gold (32-bit) and tax (one byte); for each of
+ *         VILLAGE_COLONIES colonies its name (PANEL_NAME_BYTES), status, goods it asks for
+ *         and the population each power saw (one byte each), and its stock of each goods
+ *         (16-bit each); each power's value of each goods and each tribe's flags (one byte
+ *         each).
+ * The colony and the tribe current before are the combat analysis's.
+ * answer: before the drawn case's answer, the current tribe's nation (16-bit). The answer's
+ *         numbers are the colony last asked for and the panel's title, weighed as
+ *         set_window_caption's runner weighs it. */
+#define PANEL_PICTURE_SURFACE 0x7171
+#define PANEL_PORT_HEIGHT 200
+#define PANEL_NAME_BYTES 12
+#define PANEL_UNIT_KINDS 24
+#define PANEL_SPECIALITIES 28
+#define PANEL_TERRAINS 29
+#define PANEL_GOODS 16
+#define PANEL_POWERS 4
+#define PANEL_TILE_SIZE 16
+#define PANEL_SEASON_WORDS 50
+#define PANEL_TITLE_WORDS 52
+#define PANEL_LABEL_WORDS 62
+#define PANEL_ABBREVIATION_WORDS 3
+#define PANEL_ORDER_WORDS 7
+#define PANEL_GOODS_WORDS 20
+#define PANEL_RESOURCE_WORDS 40
+#define PANEL_LEVEL_WORDS 54
+#define PANEL_TRIBE_NAME_WORDS 1
+#define PANEL_TRIBE_ADJECTIVE_WORDS 9
+#define PANEL_ADJECTIVE_WORDS 12
+#define PANEL_KIND_WORDS 30
+#define PANEL_SPECIALITY_WORDS 16
+#define PANEL_FEATURE_WORDS 44
+#define PANEL_FEATURES 5
+#define PANEL_SEASONS 2
+#define PANEL_TITLES 10
+#define PANEL_ORDERS 13
+#define PANEL_GOODS_NAMES 20
+#define PANEL_RESOURCES 14
+
+struct panel_unit {
+    unsigned char moves_used;
+    unsigned char orders;
+    unsigned char dest_x;
+    unsigned char dest_y;
+    unsigned char cargo_count;
+    unsigned char cargo[3];
+    unsigned char hold[6];
+    signed char spec;
+} __attribute__((packed));
+
+struct panel_colony {
+    char name[PANEL_NAME_BYTES];
+    unsigned char status;
+    signed char wanted_goods;
+    unsigned char seen[PANEL_POWERS];
+    i16 stock[PANEL_GOODS];
+} __attribute__((packed));
+
+struct panel_case {
+    struct teepee_case teepee;
+    i16 teepee_settlement;
+    i16 cursor[2];
+    i16 view_override;
+    i16 view_mode;
+    i16 selected_unit;
+    i16 season;
+    i16 year;
+    i16 end_of_turn_pending;
+    i16 player_nation;
+    i16 mother_country;
+    i16 debug_flags;
+    i16 cycle_flag;
+    i16 shown_before_writing;
+    i16 scenery_seed;
+    i16 desktop_width;
+    i16 zoom;
+    i16 settlement_count;
+    unsigned char sites[VILLAGE_MAP_BYTES];
+    struct panel_unit units[VILLAGE_UNITS];
+    unsigned char kind_moves[PANEL_UNIT_KINDS];
+    unsigned char kind_holds[PANEL_UNIT_KINDS];
+    signed char kind_jobs[PANEL_UNIT_KINDS];
+    i32 golds[PANEL_POWERS];
+    signed char taxes[PANEL_POWERS];
+    struct panel_colony colonies[VILLAGE_COLONIES];
+    unsigned char goods_values[PANEL_POWERS][PANEL_GOODS];
+    unsigned char tribe_flags[TRIBE_RECORDS];
+} __attribute__((packed));
+
+extern int StatWin_Stats(void *window);
+
+static void number_the_panel_words(void)
+{
+    int index;
+
+    number_the_misc_words();
+    for (index = 0; index < PANEL_SEASONS; index++)
+        g_season_word[index] = (PANEL_SEASON_WORDS + index) % STORED_TEXTS;
+    for (index = 0; index < PANEL_TITLES; index++)
+        g_ctitle_word[index] = (i16)((PANEL_TITLE_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < PANEL_POWERS; index++) {
+        g_info_label[index] = (i16)((PANEL_LABEL_WORDS + index) % STORED_TEXTS);
+        g_nation_abbrev[index] = (i16)((PANEL_ABBREVIATION_WORDS + index) % STORED_TEXTS);
+        g_nation_adjective[index] = (i16)((PANEL_ADJECTIVE_WORDS + index) % STORED_TEXTS);
+        __builtin_memset(g_nation_text[index].country, 0, sizeof g_nation_text[index].country);
+        g_nation_text[index].country[0] = (char)('P' + index);
+        g_nation_text[index].country[1] = 'l';
+    }
+    for (index = 0; index < PANEL_ORDERS; index++)
+        g_order_word[index] = (i16)((PANEL_ORDER_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < PANEL_GOODS_NAMES; index++)
+        g_goods_name_word[index] = (i16)((PANEL_GOODS_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < PANEL_RESOURCES; index++)
+        g_resource_name[index] = (i16)((PANEL_RESOURCE_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < COMBAT_LEVELS; index++)
+        g_level[index].settlement = (i16)((PANEL_LEVEL_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < TRIBE_RECORDS; index++) {
+        g_tribe[index].name = (i16)((PANEL_TRIBE_NAME_WORDS + index) % STORED_TEXTS);
+        g_tribe[index].adjective = (i16)((PANEL_TRIBE_ADJECTIVE_WORDS + index) % STORED_TEXTS);
+    }
+    for (index = 0; index < PANEL_UNIT_KINDS; index++)
+        g_unit_types[index].name = (i16)((PANEL_KIND_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < PANEL_SPECIALITIES; index++)
+        g_spec_recs[index].name = (i16)((PANEL_SPECIALITY_WORDS + index) % STORED_TEXTS);
+    for (index = 0; index < PANEL_TERRAINS; index++)
+        g_terrain_rows[index].name = (unsigned short)(index % STORED_TEXTS);
+    for (index = 0; index < PANEL_FEATURES; index++)
+        g_feature_words[index] = (i16)((PANEL_FEATURE_WORDS + index) % STORED_TEXTS);
+}
+
+static void put_the_panel_units(const struct panel_case *panel)
+{
+    int index;
+
+    for (index = 0; index < VILLAGE_UNITS; index++) {
+        const struct panel_unit *given_unit = &panel->units[index];
+        Unit *unit = &g_units[index];
+
+        unit->moves_used = given_unit->moves_used;
+        unit->orders = given_unit->orders;
+        unit->dest_x = given_unit->dest_x;
+        unit->dest_y = given_unit->dest_y;
+        unit->cargo_count = given_unit->cargo_count;
+        __builtin_memcpy(unit->cargo, given_unit->cargo, sizeof unit->cargo);
+        __builtin_memcpy(&unit->hold, given_unit->hold, sizeof given_unit->hold);
+        unit->spec = given_unit->spec;
+    }
+    for (index = 0; index < PANEL_UNIT_KINDS; index++) {
+        g_unit_types[index].moves = panel->kind_moves[index];
+        g_unit_types[index].holds = panel->kind_holds[index];
+        g_unit_type_class[index] = panel->kind_jobs[index];
+    }
+}
+
+static void put_the_panel_colonies(const struct panel_case *panel)
+{
+    int index;
+
+    for (index = 0; index < VILLAGE_COLONIES; index++) {
+        const struct panel_colony *given_colony = &panel->colonies[index];
+        Colony *colony = &g_colonies[index];
+
+        __builtin_memcpy(colony->name, given_colony->name, PANEL_NAME_BYTES);
+        colony->status = given_colony->status;
+        colony->wanted_goods = given_colony->wanted_goods;
+        __builtin_memcpy(colony->hist_pop, given_colony->seen, PANEL_POWERS);
+        __builtin_memcpy(colony->stock, given_colony->stock, sizeof colony->stock);
+    }
+}
+
+static void put_the_panel_game(const struct panel_case *panel)
+{
+    int index;
+
+    g_cursor_x = panel->cursor[0];
+    g_cursor_y = panel->cursor[1];
+    g_game.view_override = panel->view_override;
+    g_game.view_mode = panel->view_mode;
+    g_game.selected_unit = panel->selected_unit;
+    g_game.season = panel->season;
+    g_game.year = panel->year;
+    g_game.end_of_turn_pending = panel->end_of_turn_pending;
+    g_game.player_nation = panel->player_nation;
+    g_game.mother_country_idx = panel->mother_country;
+    g_debug_flags = panel->debug_flags;
+    g_cycle_flag = panel->cycle_flag;
+    g_266a = panel->shown_before_writing;
+    g_scenery_seed = panel->scenery_seed;
+    give_desktop_of_width(panel->desktop_width);
+    g_zoom = panel->zoom;
+    g_game.settlement_count = panel->settlement_count;
+    g_tile_w = PANEL_TILE_SIZE;
+    g_tile_h = PANEL_TILE_SIZE;
+    __builtin_memset(&g_map_port, 0, sizeof g_map_port);
+    g_map_port.win = (void *)MAP_PORT_SURFACE;
+    __builtin_memcpy(village_planes[3], panel->sites, VILLAGE_MAP_BYTES);
+    for (index = 0; index < PANEL_TERRAINS; index++)
+        g_terrain_bonus[index] = index % RESOURCE_KINDS;
+    for (index = 0; index < PANEL_POWERS; index++) {
+        g_nations[index].gold = panel->golds[index];
+        g_nations[index].tax = panel->taxes[index];
+        __builtin_memcpy(g_goods_value[index], panel->goods_values[index], PANEL_GOODS);
+    }
+    for (index = 0; index < TRIBE_RECORDS; index++)
+        g_tribes[index].flags = panel->tribe_flags[index];
+}
+
+static void put_the_panel_window(void)
+{
+    ColChild *child = (ColChild *)drawn_window;
+    GRPort *picture = (GRPort *)(drawn_window + PORT_SIZEOF_COLCHILD);
+
+    ((GRPort *)drawn_window)->h = PANEL_PORT_HEIGHT;
+    child->tile_w = PANEL_TILE_SIZE;
+    child->tile_h = PANEL_TILE_SIZE;
+    child->msg_timer = -1;
+    __builtin_memset(child->title, 0, sizeof child->title);
+    __builtin_memset(picture, 0, sizeof *picture);
+    picture->win = (void *)PANEL_PICTURE_SURFACE;
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+}
+
+static void put_the_panel_case(void)
+{
+    struct panel_case panel;
+
+    set_up_the_village();
+    if (!read_exactly(&panel, sizeof panel))
+        exit(1);
+    put_piece_case();
+    put_the_teepee_case(&panel.teepee, panel.teepee_settlement);
+    store_two_letter_texts();
+    number_the_panel_words();
+    put_the_panel_units(&panel);
+    put_the_panel_colonies(&panel);
+    put_the_panel_game(&panel);
+    put_the_panel_window();
+    set_colony(COMBAT_COLONY_BEFORE);
+    set_tribe(COMBAT_TRIBE_BEFORE);
+}
+
+static void write_the_panel_answer(void)
+{
+    write_i16((i16)g_cur_tribe_nation);
+    drawn_result = (i16)g_cur_colony_idx;
+    second_drawn_result = weighted_title((ColChild *)drawn_window);
+}
+
+static void draw_StatWin_Stats(void)
+{
+    put_the_panel_case();
+    StatWin_Stats(drawn_window);
+    write_the_panel_answer();
+}
+static void run_StatWin_Stats_cases(void) { run_drawn_cases(draw_StatWin_Stats); }
+
+/* UpdateStats
+ * As StatWin_Stats, with the drawn window the window whose event is handled. The case goes
+ * on with the scale pictures are drawn at, which the system answers (16-bit each).
+ * answer: as StatWin_Stats's. */
+extern void UpdateStats(void);
+
+static void draw_UpdateStats(void)
+{
+    put_the_panel_case();
+    if (!read_exactly(given.pair, sizeof given.pair))
+        exit(1);
+    g_current_window = dialog_part_of(drawn_window);
+    UpdateStats();
+    write_the_panel_answer();
+}
+static void run_UpdateStats_cases(void) { run_drawn_cases(draw_UpdateStats); }
+
 /* ReportWin_ReportsForeign
  * Draws the foreign affairs report on the drawn window for the power drawn.numbers[0], a
  * stretch of its calls at a time as ReportWin_EconReport2's runner does, from the call
@@ -30293,6 +30585,8 @@ const struct oracle_runner window_system_runners[] = {
     { "FortDraw", run_FortDraw_cases },
     { "TeepeeDraw", run_TeepeeDraw_cases },
     { "combat_analysis", run_combat_analysis_cases },
+    { "StatWin_Stats", run_StatWin_Stats_cases },
+    { "UpdateStats", run_UpdateStats_cases },
     { "ReportWin_ReportsForeign", run_ReportWin_ReportsForeign_cases },
     { "ReportWin_DoExtendedLaborReport", run_ReportWin_DoExtendedLaborReport_cases },
     { "ReportWin_OnLaborClick", run_ReportWin_OnLaborClick_cases },

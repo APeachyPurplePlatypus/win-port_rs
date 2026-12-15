@@ -163,6 +163,7 @@ pub mod independence;
 pub mod independence_war;
 pub mod indian_advisor_report;
 pub mod indicators;
+pub mod information_panel;
 pub mod intervention;
 pub mod job_choice;
 pub mod job_moves;
