@@ -224,6 +224,7 @@ use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
     WindowsDrawnAfresh,
 };
+use colonization_rules::main_window_object::{main_win_ctor, MainWindowControls, MainWindowObject};
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::{on_map, CoarseGrid, MapSize};
 use colonization_rules::map_building::build_map;
@@ -28288,39 +28289,56 @@ fn europe_win_ctor_matches_the_original() {
     let mut ported_results = Vec::new();
     for byte in BYTES_BEFORE_MAKING {
         oracle_input.push(byte);
-        let (child, minimize) = child_window_of_all_bytes(byte);
-        let mut controls = EuropeWindowControls {
-            minimize,
-            region: filled_control(byte),
-            recruit: filled_control(byte),
-            train: filled_control(byte),
-            purchase: filled_control(byte),
-            image: filled_control(byte),
-        };
-        let mut window = EuropeWindowParts {
-            child,
-            recruit_button: filled_button(byte),
-            train_button: filled_button(byte),
-            purchase_button: filled_button(byte),
-            image_button: filled_image_button(byte),
-            picture: filled_port(byte),
-        };
+        let (mut window, mut controls) = europe_window_of_all_bytes(byte);
         europe_win_ctor(&mut window, &mut controls);
-        ported_results.extend(child_window_bytes(&window.child, &controls.minimize, byte));
-        ported_results.extend(control_bytes(&controls.region));
-        ported_results.extend([byte; REGION_ROUTINE_BYTES]);
-        ported_results.extend(button_bytes(&controls.recruit, &window.recruit_button));
-        ported_results.extend(button_bytes(&controls.train, &window.train_button));
-        ported_results.extend(button_bytes(&controls.purchase, &window.purchase_button));
-        ported_results.extend(image_button_bytes(
-            &controls.image,
-            &window.image_button,
-            byte,
-        ));
-        ported_results.extend(port_bytes(&window.picture));
-        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(made_europe_window_bytes(&window, &controls, byte));
     }
     assert_matches_original("EuropeWin_ctor", &oracle_input, &ported_results);
+}
+
+/// The Europe window's object and its controls, every byte of which is `byte`.
+fn europe_window_of_all_bytes(byte: u8) -> (EuropeWindowParts, EuropeWindowControls<Control>) {
+    let (child, minimize) = child_window_of_all_bytes(byte);
+    let controls = EuropeWindowControls {
+        minimize,
+        region: filled_control(byte),
+        recruit: filled_control(byte),
+        train: filled_control(byte),
+        purchase: filled_control(byte),
+        image: filled_control(byte),
+    };
+    let window = EuropeWindowParts {
+        child,
+        recruit_button: filled_button(byte),
+        train_button: filled_button(byte),
+        purchase_button: filled_button(byte),
+        image_button: filled_image_button(byte),
+        picture: filled_port(byte),
+    };
+    (window, controls)
+}
+
+/// A made Europe window's parts as the oracle writes them, where every byte of the object
+/// was `byte` before it was made.
+fn made_europe_window_bytes(
+    window: &EuropeWindowParts,
+    controls: &EuropeWindowControls<Control>,
+    byte: u8,
+) -> Vec<u8> {
+    let mut bytes = child_window_bytes(&window.child, &controls.minimize, byte);
+    bytes.extend(control_bytes(&controls.region));
+    bytes.extend([byte; REGION_ROUTINE_BYTES]);
+    bytes.extend(button_bytes(&controls.recruit, &window.recruit_button));
+    bytes.extend(button_bytes(&controls.train, &window.train_button));
+    bytes.extend(button_bytes(&controls.purchase, &window.purchase_button));
+    bytes.extend(image_button_bytes(
+        &controls.image,
+        &window.image_button,
+        byte,
+    ));
+    bytes.extend(port_bytes(&window.picture));
+    bytes.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    bytes
 }
 
 /// Where a region's five routines are, which its making leaves alone.
@@ -28333,43 +28351,60 @@ fn colony_win_ctor_matches_the_original() {
     let mut ported_results = Vec::new();
     for byte in BYTES_BEFORE_MAKING {
         oracle_input.push(byte);
-        let (child, minimize) = child_window_of_all_bytes(byte);
-        let mut controls = ColonyWindowControls {
-            minimize,
-            region: filled_control(byte),
-            panel_buttons: [filled_control(byte); COLONY_PANEL_BUTTONS],
-            buy: filled_control(byte),
-            change: filled_control(byte),
-            exit: filled_control(byte),
-        };
-        let mut window = ColonyWindowParts {
-            child,
-            background: filled_port(byte),
-            terrain: filled_port(byte),
-            panel_buttons: [filled_image_button(byte); COLONY_PANEL_BUTTONS],
-            buy_button: filled_button(byte),
-            change_button: filled_button(byte),
-            exit_button: filled_image_button(byte),
-        };
+        let (mut window, mut controls) = colony_window_of_all_bytes(byte);
         colony_win_ctor(&mut window, &mut controls);
-        ported_results.extend(child_window_bytes(&window.child, &controls.minimize, byte));
-        ported_results.extend(control_bytes(&controls.region));
-        ported_results.extend([byte; REGION_ROUTINE_BYTES]);
-        ported_results.extend(port_bytes(&window.background));
-        ported_results.extend(port_bytes(&window.terrain));
-        for (control, button) in controls.panel_buttons.iter().zip(&window.panel_buttons) {
-            ported_results.extend(image_button_bytes(control, button, byte));
-        }
-        ported_results.extend(button_bytes(&controls.buy, &window.buy_button));
-        ported_results.extend(button_bytes(&controls.change, &window.change_button));
-        ported_results.extend(image_button_bytes(
-            &controls.exit,
-            &window.exit_button,
-            byte,
-        ));
-        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(made_colony_window_bytes(&window, &controls, byte));
     }
     assert_matches_original("ColonyWin_ctor", &oracle_input, &ported_results);
+}
+
+/// The colony window's object and its controls, every byte of which is `byte`.
+fn colony_window_of_all_bytes(byte: u8) -> (ColonyWindowParts, ColonyWindowControls<Control>) {
+    let (child, minimize) = child_window_of_all_bytes(byte);
+    let controls = ColonyWindowControls {
+        minimize,
+        region: filled_control(byte),
+        panel_buttons: [filled_control(byte); COLONY_PANEL_BUTTONS],
+        buy: filled_control(byte),
+        change: filled_control(byte),
+        exit: filled_control(byte),
+    };
+    let window = ColonyWindowParts {
+        child,
+        background: filled_port(byte),
+        terrain: filled_port(byte),
+        panel_buttons: [filled_image_button(byte); COLONY_PANEL_BUTTONS],
+        buy_button: filled_button(byte),
+        change_button: filled_button(byte),
+        exit_button: filled_image_button(byte),
+    };
+    (window, controls)
+}
+
+/// A made colony window's parts as the oracle writes them, where every byte of the object
+/// was `byte` before it was made.
+fn made_colony_window_bytes(
+    window: &ColonyWindowParts,
+    controls: &ColonyWindowControls<Control>,
+    byte: u8,
+) -> Vec<u8> {
+    let mut bytes = child_window_bytes(&window.child, &controls.minimize, byte);
+    bytes.extend(control_bytes(&controls.region));
+    bytes.extend([byte; REGION_ROUTINE_BYTES]);
+    bytes.extend(port_bytes(&window.background));
+    bytes.extend(port_bytes(&window.terrain));
+    for (control, button) in controls.panel_buttons.iter().zip(&window.panel_buttons) {
+        bytes.extend(image_button_bytes(control, button, byte));
+    }
+    bytes.extend(button_bytes(&controls.buy, &window.buy_button));
+    bytes.extend(button_bytes(&controls.change, &window.change_button));
+    bytes.extend(image_button_bytes(
+        &controls.exit,
+        &window.exit_button,
+        byte,
+    ));
+    bytes.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    bytes
 }
 
 /// Every byte of the object the same before, as for a child window object.
@@ -28616,23 +28651,47 @@ fn report_win_ctor_matches_the_original() {
     let mut ported_results = Vec::new();
     for byte in BYTES_BEFORE_MAKING {
         oracle_input.push(byte);
-        let (child, mut minimize_control) = child_window_of_all_bytes(byte);
-        let mut close_control = filled_control(byte);
-        let mut window = ReportWindowParts {
-            child,
-            close_button: filled_image_button(byte),
-            report: ReportWindow::default(),
-        };
+        let (mut window, mut minimize_control, mut close_control) =
+            report_window_of_all_bytes(byte);
         report_win_ctor(&mut window, &mut minimize_control, &mut close_control);
-        ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));
-        ported_results.extend(image_button_bytes(
+        ported_results.extend(made_report_window_bytes(
+            &window,
+            &minimize_control,
             &close_control,
-            &window.close_button,
             byte,
         ));
-        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
     }
     assert_matches_original("ReportWin_ctor", &oracle_input, &ported_results);
+}
+
+/// A report window's object and its controls, every byte of which is `byte`, but for the
+/// report the port keeps apart.
+fn report_window_of_all_bytes(byte: u8) -> (ReportWindowParts, Control, Control) {
+    let (child, minimize_control) = child_window_of_all_bytes(byte);
+    let window = ReportWindowParts {
+        child,
+        close_button: filled_image_button(byte),
+        report: ReportWindow::default(),
+    };
+    (window, minimize_control, filled_control(byte))
+}
+
+/// A made report window's parts as the oracle writes them, where every byte of the object
+/// was `byte` before it was made.
+fn made_report_window_bytes(
+    window: &ReportWindowParts,
+    minimize_control: &Control,
+    close_control: &Control,
+    byte: u8,
+) -> Vec<u8> {
+    let mut bytes = child_window_bytes(&window.child, minimize_control, byte);
+    bytes.extend(image_button_bytes(
+        close_control,
+        &window.close_button,
+        byte,
+    ));
+    bytes.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    bytes
 }
 
 type RunOnLogWindow = fn(&mut LogWindow);
@@ -28677,64 +28736,83 @@ fn pedia_win_ctor_matches_the_original() {
     let mut ported_results = Vec::new();
     for byte in BYTES_BEFORE_MAKING {
         oracle_input.push(byte);
-        let word = i16::from_le_bytes([byte; 2]);
-        let (child, minimize) = child_window_of_all_bytes(byte);
-        let mut controls = PediaWindowControls {
-            minimize,
-            close: filled_control(byte),
-            scroll_bar: filled_control(byte),
-        };
-        let mut entries = PediaEntries::new();
-        entries.chosen = word;
-        entries.count = word;
-        entries.page = word;
-        entries.wanted = word;
-        let mut window = PediaWindowObject {
-            child,
-            close_button: filled_image_button(byte),
-            scroll_bar: filled_scroll_bar(byte),
-            list_port: filled_port(byte),
-            entries,
-            window: PediaWindow {
-                kind: word,
-                category: word,
-                scroll_bar_made: byte as i8,
-                modal: byte as i8,
-                initialised: byte as i8,
-            },
-        };
+        let (mut window, mut controls) = pedia_window_of_all_bytes(byte);
         pedia_win_ctor(&mut window, &mut controls);
-        ported_results.extend(child_window_bytes(&window.child, &controls.minimize, byte));
-        ported_results.extend(image_button_bytes(
-            &controls.close,
-            &window.close_button,
-            byte,
-        ));
-        ported_results.extend(scroll_bar_bytes(&controls.scroll_bar, &window.scroll_bar));
-        ported_results.extend(port_bytes(&window.list_port));
-        ported_results.extend(empty_list_bytes(&window.entries.list));
-        let page_count = word;
-        for number in [
-            window.window.kind,
-            window.entries.chosen,
-            window.entries.count,
-            page_count,
-            window.entries.page,
-            window.entries.wanted,
-        ] {
-            ported_results.extend(number.to_le_bytes());
-        }
-        let scroll_bar_built = byte;
-        let last_byte = byte;
-        ported_results.extend([
-            scroll_bar_built,
-            window.window.modal as u8,
-            window.window.initialised as u8,
-            last_byte,
-        ]);
-        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(made_pedia_window_bytes(&window, &controls, byte));
     }
     assert_matches_original("PediaWin_ctor", &oracle_input, &ported_results);
+}
+
+/// The encyclopedia window's object and its controls, every byte of which is `byte`, but
+/// for the list of entries, which the port holds empty.
+fn pedia_window_of_all_bytes(byte: u8) -> (PediaWindowObject, PediaWindowControls<Control>) {
+    let word = i16::from_le_bytes([byte; 2]);
+    let (child, minimize) = child_window_of_all_bytes(byte);
+    let controls = PediaWindowControls {
+        minimize,
+        close: filled_control(byte),
+        scroll_bar: filled_control(byte),
+    };
+    let mut entries = PediaEntries::new();
+    entries.chosen = word;
+    entries.count = word;
+    entries.page = word;
+    entries.wanted = word;
+    let window = PediaWindowObject {
+        child,
+        close_button: filled_image_button(byte),
+        scroll_bar: filled_scroll_bar(byte),
+        list_port: filled_port(byte),
+        entries,
+        window: PediaWindow {
+            kind: word,
+            category: word,
+            scroll_bar_made: byte as i8,
+            modal: byte as i8,
+            initialised: byte as i8,
+        },
+    };
+    (window, controls)
+}
+
+/// A made encyclopedia window's parts as the oracle writes them, where every byte of the
+/// object was `byte` before it was made.
+fn made_pedia_window_bytes(
+    window: &PediaWindowObject,
+    controls: &PediaWindowControls<Control>,
+    byte: u8,
+) -> Vec<u8> {
+    let word = i16::from_le_bytes([byte; 2]);
+    let mut bytes = child_window_bytes(&window.child, &controls.minimize, byte);
+    bytes.extend(image_button_bytes(
+        &controls.close,
+        &window.close_button,
+        byte,
+    ));
+    bytes.extend(scroll_bar_bytes(&controls.scroll_bar, &window.scroll_bar));
+    bytes.extend(port_bytes(&window.list_port));
+    bytes.extend(empty_list_bytes(&window.entries.list));
+    let page_count = word;
+    for number in [
+        window.window.kind,
+        window.entries.chosen,
+        window.entries.count,
+        page_count,
+        window.entries.page,
+        window.entries.wanted,
+    ] {
+        bytes.extend(number.to_le_bytes());
+    }
+    let scroll_bar_built = byte;
+    let last_byte = byte;
+    bytes.extend([
+        scroll_bar_built,
+        window.window.modal as u8,
+        window.window.initialised as u8,
+        last_byte,
+    ]);
+    bytes.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    bytes
 }
 
 /// Every byte of the object the same before, as for a child window object.
@@ -28744,17 +28822,35 @@ fn stat_win_ctor_matches_the_original() {
     let mut ported_results = Vec::new();
     for byte in BYTES_BEFORE_MAKING {
         oracle_input.push(byte);
-        let (child, mut minimize_control) = child_window_of_all_bytes(byte);
-        let mut window = StatWindowParts {
-            child,
-            picture: filled_port(byte),
-        };
+        let (mut window, mut minimize_control) = stat_window_of_all_bytes(byte);
         stat_win_ctor(&mut window, &mut minimize_control);
-        ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));
-        ported_results.extend(port_bytes(&window.picture));
-        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(made_stat_window_bytes(&window, &minimize_control, byte));
     }
     assert_matches_original("StatWin_ctor", &oracle_input, &ported_results);
+}
+
+/// The information panel's object and the control of its button that makes it small,
+/// every byte of which is `byte`.
+fn stat_window_of_all_bytes(byte: u8) -> (StatWindowParts, Control) {
+    let (child, minimize_control) = child_window_of_all_bytes(byte);
+    let window = StatWindowParts {
+        child,
+        picture: filled_port(byte),
+    };
+    (window, minimize_control)
+}
+
+/// A made information panel's parts as the oracle writes them, where every byte of the
+/// object was `byte` before it was made.
+fn made_stat_window_bytes(
+    window: &StatWindowParts,
+    minimize_control: &Control,
+    byte: u8,
+) -> Vec<u8> {
+    let mut bytes = child_window_bytes(&window.child, minimize_control, byte);
+    bytes.extend(port_bytes(&window.picture));
+    bytes.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    bytes
 }
 
 /// Every byte of the object the same before, as for a child window object.
@@ -28764,19 +28860,140 @@ fn mini_win_ctor_matches_the_original() {
     let mut ported_results = Vec::new();
     for byte in BYTES_BEFORE_MAKING {
         oracle_input.push(byte);
-        let (child, mut minimize_control) = child_window_of_all_bytes(byte);
-        let mut window = MiniWindowObject {
-            child,
-            menu: Menu {
-                handle: i16::from_le_bytes([byte; 2]),
-            },
-        };
+        let (mut window, mut minimize_control) = mini_window_of_all_bytes(byte);
         mini_win_ctor(&mut window, &mut minimize_control);
-        ported_results.extend(child_window_bytes(&window.child, &minimize_control, byte));
-        ported_results.extend(window.menu.handle.to_le_bytes());
-        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(made_mini_window_bytes(&window, &minimize_control, byte));
     }
     assert_matches_original("MiniWin_ctor", &oracle_input, &ported_results);
+}
+
+/// The small map's object and the control of its button that makes it small, every byte
+/// of which is `byte`.
+fn mini_window_of_all_bytes(byte: u8) -> (MiniWindowObject, Control) {
+    let (child, minimize_control) = child_window_of_all_bytes(byte);
+    let window = MiniWindowObject {
+        child,
+        menu: Menu {
+            handle: i16::from_le_bytes([byte; 2]),
+        },
+    };
+    (window, minimize_control)
+}
+
+/// A made small map's parts as the oracle writes them, where every byte of the object was
+/// `byte` before it was made.
+fn made_mini_window_bytes(
+    window: &MiniWindowObject,
+    minimize_control: &Control,
+    byte: u8,
+) -> Vec<u8> {
+    let mut bytes = child_window_bytes(&window.child, minimize_control, byte);
+    bytes.extend(window.menu.handle.to_le_bytes());
+    bytes.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+    bytes
+}
+
+/// Every byte of the object the same before, as for its event window's parts and each of
+/// its child windows.
+#[test]
+fn main_win_ctor_matches_the_original() {
+    const UNKEPT_EVENT_WINDOW_BYTES_CHANGED: i16 = 0;
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    for byte in BYTES_BEFORE_MAKING {
+        oracle_input.push(byte);
+        let (mut window, mut controls) = main_window_of_all_bytes(byte);
+        main_win_ctor(&mut window, &mut controls);
+        ported_results.extend(event_window_bytes(
+            &window.screen,
+            &window.table,
+            &window.events,
+        ));
+        ported_results.extend(UNKEPT_EVENT_WINDOW_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(window.menu.handle.to_le_bytes());
+        ported_results.extend(child_window_bytes(
+            &window.map,
+            &controls.map_minimize,
+            byte,
+        ));
+        ported_results.extend(OTHER_CHILD_WINDOW_BYTES_CHANGED.to_le_bytes());
+        ported_results.extend(made_mini_window_bytes(
+            &window.mini,
+            &controls.mini_minimize,
+            byte,
+        ));
+        ported_results.extend(made_stat_window_bytes(
+            &window.stat,
+            &controls.stat_minimize,
+            byte,
+        ));
+        ported_results.extend(made_report_window_bytes(
+            &window.report,
+            &controls.report_minimize,
+            &controls.report_close,
+            byte,
+        ));
+        ported_results.extend(made_colony_window_bytes(
+            &window.colony,
+            &controls.colony,
+            byte,
+        ));
+        ported_results.extend(made_europe_window_bytes(
+            &window.europe,
+            &controls.europe,
+            byte,
+        ));
+        ported_results.extend(made_pedia_window_bytes(
+            &window.pedia,
+            &controls.pedia,
+            byte,
+        ));
+    }
+    assert_matches_original("MainWin_ctor", &oracle_input, &ported_results);
+}
+
+/// The main window object and its child windows' controls, every byte of which is `byte`,
+/// as each child window's own check fills it.
+fn main_window_of_all_bytes(byte: u8) -> (MainWindowObject, MainWindowControls<Control>) {
+    let DialogWindowParts {
+        screen,
+        table,
+        events,
+        ..
+    } = DialogWindowParts::all_bytes(byte);
+    let (map, map_minimize) = child_window_of_all_bytes(byte);
+    let (mini, mini_minimize) = mini_window_of_all_bytes(byte);
+    let (stat, stat_minimize) = stat_window_of_all_bytes(byte);
+    let (report, report_minimize, report_close) = report_window_of_all_bytes(byte);
+    let (colony, colony_controls) = colony_window_of_all_bytes(byte);
+    let (europe, europe_controls) = europe_window_of_all_bytes(byte);
+    let (pedia, pedia_controls) = pedia_window_of_all_bytes(byte);
+    let window = MainWindowObject {
+        screen,
+        table,
+        events,
+        menu: Menu {
+            handle: i16::from_le_bytes([byte; 2]),
+        },
+        map,
+        mini,
+        stat,
+        report,
+        colony,
+        europe,
+        pedia,
+    };
+    let controls = MainWindowControls {
+        map_minimize,
+        mini_minimize,
+        stat_minimize,
+        report_minimize,
+        report_close,
+        colony: colony_controls,
+        europe: europe_controls,
+        pedia: pedia_controls,
+    };
+    (window, controls)
 }
 
 /// Every byte of the object the same before, as for a game window object.

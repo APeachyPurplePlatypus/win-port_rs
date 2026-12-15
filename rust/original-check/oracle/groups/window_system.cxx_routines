@@ -303,3 +303,4 @@ AboutWin_ctor
 AboutWin_dtor
 AboutBox
 animate_unit_move
+MainWin_ctor

@@ -184,6 +184,7 @@ pub mod line_reading;
 pub mod list_window;
 pub mod lost_converts;
 pub mod main_screen_layout;
+pub mod main_window_object;
 pub mod make_list;
 pub mod map;
 pub mod map_building;

@@ -16885,6 +16885,73 @@ CHILD_WINDOW_MAKING_RUNNER(PediaWin_ctor, pedia_window_object, make_pedia_window
                            PEDIA_WINDOW_BYTES - PEDIA_WINDOW_CLOSE_BUTTON,
                            write_pedia_window_parts)
 
+/* MainWin_ctor: making the main window object, every byte of which held the same byte
+ * before.
+ * case:   that byte
+ * answer: the event window's parts as EventWin_ctor_1008_d500's runner writes them, without
+ *         the dialog window's, and how many bytes of the fields the port does not keep
+ *         changed (16-bit); the menu; then each child window in the order the object holds
+ *         them, as its own class's making runner writes it */
+#define MAIN_WINDOW_BYTES 0x3b0c
+#define MAIN_WINDOW_MENU 0x8c
+#define MAIN_WINDOW_MAP 0x8e
+#define MAIN_WINDOW_MINI 0x816
+#define MAIN_WINDOW_STAT 0xf9c
+#define MAIN_WINDOW_REPORT 0x173c
+#define MAIN_WINDOW_COLONY 0x1ff4
+#define MAIN_WINDOW_EUROPE 0x2a08
+#define MAIN_WINDOW_PEDIA 0x32b2
+static unsigned char main_window_object[MAIN_WINDOW_BYTES] __attribute__((aligned(4)));
+extern void make_main_window(void *window) __asm__("_ZN7MainWinC1Ev");
+
+/* Writes a made child window held in a bigger object, as CHILD_WINDOW_MAKING_RUNNER does. */
+static void write_made_child_window(const unsigned char *child, int child_bytes,
+                                    unsigned char before, int added_start, int added_bytes,
+                                    void (*write_added)(const void *, int))
+{
+    write_child_window_parts((const ColChild *)child, before);
+    write_added(child + added_start, added_bytes);
+    write_other_child_window_bytes_changed(child, child_bytes, before, added_start,
+                                           added_bytes);
+}
+
+static void run_MainWin_ctor_cases(void)
+{
+    const unsigned char *object = main_window_object;
+    DialogWin *window = (DialogWin *)main_window_object;
+    unsigned char before;
+
+    while (read_exactly(&before, 1)) {
+        __builtin_memset(main_window_object, before, sizeof main_window_object);
+        make_main_window(main_window_object);
+        write_event_window_parts(window);
+        write_i16(event_window_unkept_bytes_changed(window, before));
+        write_exactly(object + MAIN_WINDOW_MENU, sizeof(MenuClass));
+        write_made_child_window(object + MAIN_WINDOW_MAP, sizeof map_window_object, before,
+                                sizeof map_window_object, 0, write_nothing);
+        write_made_child_window(object + MAIN_WINDOW_MINI, sizeof mini_window_object, before,
+                                __builtin_offsetof(MiniWin, menu),
+                                sizeof mini_window_object.menu, write_exactly);
+        write_made_child_window(object + MAIN_WINDOW_STAT, STAT_WINDOW_BYTES, before,
+                                STAT_WINDOW_PICTURE, sizeof(GRPort), write_picture);
+        write_made_child_window(object + MAIN_WINDOW_REPORT, REPORT_WINDOW_BYTES, before,
+                                REPORT_WINDOW_CLOSE_BUTTON, sizeof(SImageButton),
+                                write_report_window_parts);
+        write_made_child_window(object + MAIN_WINDOW_COLONY, COLONY_WINDOW_BYTES, before,
+                                COLONY_WINDOW_REGION,
+                                COLONY_WINDOW_FLAGS - COLONY_WINDOW_REGION,
+                                write_colony_window_parts);
+        write_made_child_window(object + MAIN_WINDOW_EUROPE, EUROPE_WINDOW_BYTES, before,
+                                EUROPE_WINDOW_REGION,
+                                EUROPE_WINDOW_BYTES - EUROPE_WINDOW_REGION,
+                                write_europe_window_parts);
+        write_made_child_window(object + MAIN_WINDOW_PEDIA, PEDIA_WINDOW_BYTES, before,
+                                PEDIA_WINDOW_CLOSE_BUTTON,
+                                PEDIA_WINDOW_BYTES - PEDIA_WINDOW_CLOSE_BUTTON,
+                                write_pedia_window_parts);
+    }
+}
+
 static void run_PediaWin_dtor_cases(void)
 {
     ColChild *child = (ColChild *)pedia_window_object;
@@ -30402,6 +30469,7 @@ const struct oracle_runner window_system_runners[] = {
     { "StatWin_ctor", run_StatWin_ctor_cases },
     { "StatWin_dtor", run_StatWin_dtor_cases },
     { "Customize_ctor", run_Customize_ctor_cases },
+    { "MainWin_ctor", run_MainWin_ctor_cases },
     { "EuropeWin_ctor", run_EuropeWin_ctor_cases },
     { "EuropeWin_dtor", run_EuropeWin_dtor_cases },
     { "ColonyWin_ctor", run_ColonyWin_ctor_cases },
