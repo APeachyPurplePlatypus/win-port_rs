@@ -294,6 +294,7 @@ AboutWin_UpdateCredits
 ReportWin_DoExtendedLaborReport
 get_game_options
 ReportWin_OnLaborClick
+ReportWin_OnTradeRouteClick
 Opening_Play
 Opening_dtor
 StatWin_Stats

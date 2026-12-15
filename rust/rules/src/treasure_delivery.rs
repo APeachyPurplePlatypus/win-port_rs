@@ -94,7 +94,7 @@ fn is_offer_taken(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     has_cortes: bool,
     fonts: PopupFonts,
@@ -131,7 +131,7 @@ pub fn free_galleon2(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     nation: i16,
     fonts: PopupFonts,

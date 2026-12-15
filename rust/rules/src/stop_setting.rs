@@ -25,7 +25,7 @@ pub fn route_name(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let stop_count = i16::from(table_byte(&game.routes, stop_count_position(game), ROUTINE));
@@ -41,7 +41,7 @@ fn add_a_stop(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     stop_count: i16,
     fonts: PopupFonts,
 ) {
@@ -73,7 +73,7 @@ fn change_the_stop(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     stop_count: i16,
     fonts: PopupFonts,
 ) {

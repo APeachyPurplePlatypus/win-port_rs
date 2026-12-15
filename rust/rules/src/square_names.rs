@@ -39,7 +39,7 @@ pub fn say_where(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     line: &mut [u8],
     square: Square,
     asker: Asker,

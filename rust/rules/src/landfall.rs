@@ -39,7 +39,7 @@ pub fn land_ho(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     woodcut(game, host, clock, controls, DISCOVERY_OF_THE_NEW_WORLD);

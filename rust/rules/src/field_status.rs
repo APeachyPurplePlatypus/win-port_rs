@@ -47,7 +47,7 @@ pub fn colony_field_status(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     column: i16,
     row: i16,
     fonts: PopupFonts,
@@ -104,7 +104,7 @@ fn is_held_by_another_power(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony: &Colony,
     x: i16,
     y: i16,
@@ -203,7 +203,7 @@ pub fn colony_field_table(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     if !game.current.are_grid_marks_done {

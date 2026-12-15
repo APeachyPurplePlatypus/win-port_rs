@@ -125,7 +125,7 @@ pub fn preassign_colonist_to_field(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colonist: i16,
     want: i16,
     fonts: PopupFonts,
@@ -257,7 +257,7 @@ fn armed_units_in_colony(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let colony = current_colony(game);
@@ -504,7 +504,7 @@ pub fn preassign_colonists_to_fields(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let is_on_a_field = people_on_fields(&current_colony(game));

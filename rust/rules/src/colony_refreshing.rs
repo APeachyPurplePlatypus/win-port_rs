@@ -14,7 +14,7 @@ pub fn compute_colony_dynamic(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     reset_colony_units(game, host, controls, report, fonts);

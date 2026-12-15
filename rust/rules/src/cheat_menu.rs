@@ -27,7 +27,7 @@ pub fn memory_check(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     ask_text_resource(game, host, controls, report, MEMORY_TEXT, fonts);
@@ -40,7 +40,7 @@ pub fn test_routine(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let flags = game.header.game_flags() & !WAR_OF_INDEPENDENCE_FLAGS;

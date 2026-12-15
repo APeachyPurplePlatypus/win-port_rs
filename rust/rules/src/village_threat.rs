@@ -62,7 +62,7 @@ pub fn village_anger(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     settlement_index: i16,
     fonts: PopupFonts,
 ) -> Threat {
@@ -104,7 +104,7 @@ fn forces_around(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     x: i16,
     y: i16,
     fonts: PopupFonts,

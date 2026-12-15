@@ -41,7 +41,7 @@ pub fn king_adjust_tax(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let difficulty = i16::from(game.header.difficulty());

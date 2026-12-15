@@ -36,7 +36,7 @@ pub fn unit_rules(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     unit_index: i16,
     fonts: PopupFonts,

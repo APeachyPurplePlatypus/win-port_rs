@@ -57,7 +57,7 @@ pub fn orders_activate(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     windows: &TurnEndWindows,
     x: i16,
     y: i16,
@@ -75,7 +75,7 @@ pub fn orders_activate(
     if let Some(unit) = picked {
         give_orders_to(game, host, clock, controls, report, windows, unit, fonts);
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     picked.is_some()
 }
 
@@ -85,7 +85,7 @@ fn pick_unit(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     x: i16,
     y: i16,
@@ -189,7 +189,7 @@ fn give_orders_to(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     windows: &TurnEndWindows,
     unit: i16,
     fonts: PopupFonts,
@@ -263,7 +263,7 @@ pub fn game_brains_unit_activate(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     windows: &TurnEndWindows,
     x: i16,
     y: i16,

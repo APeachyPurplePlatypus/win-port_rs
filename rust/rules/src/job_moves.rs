@@ -107,7 +107,7 @@ pub fn try_to_set_job(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony_screen: &mut Screen,
     colonist: i16,
     job: i16,
@@ -133,7 +133,7 @@ pub fn try_to_set_job(
     }
     game.pending_land_use.is_noted = 0;
     win_enable_1010_e4d4(host, colony_screen);
-    popup_dtor(game, host, controls, &mut claim_popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut claim_popup, fonts.normal);
     if is_moved {
         MOVED
     } else {
@@ -147,7 +147,7 @@ fn is_allowed_by_the_advisor(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colonist: i16,
     job: i16,
     fonts: PopupFonts,
@@ -218,7 +218,7 @@ fn is_allowed_by_the_tribe(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     claim_popup: &mut Popup,
     fonts: PopupFonts,
 ) -> bool {
@@ -246,6 +246,7 @@ fn is_allowed_by_the_tribe(
         game,
         host,
         controls,
+        report,
         claim_popup,
         CLAIM_TEXT,
         PLAIN_POPUP,
@@ -302,7 +303,7 @@ fn pay_for_the_land(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     price: i16,
     column: usize,
@@ -332,7 +333,7 @@ fn move_colonist(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colonist: i16,
     job: i16,
     old_job: i16,
@@ -368,7 +369,7 @@ fn show_the_stockade_tutorial(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let header = &game.header;

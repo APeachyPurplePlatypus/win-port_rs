@@ -40,7 +40,7 @@ pub fn siege_check(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> Siege {
     let colony = &game.colonies[game.current.colony_record];
@@ -109,7 +109,7 @@ pub fn siege_check_2(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     power: i16,
     fonts: PopupFonts,
 ) -> PowerBeside {

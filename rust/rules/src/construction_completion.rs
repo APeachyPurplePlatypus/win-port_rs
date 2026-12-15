@@ -65,7 +65,7 @@ pub fn produce_something(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let item = current_construction_item(game);
@@ -100,7 +100,7 @@ fn put_up_building(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     building: i16,
     fonts: PopupFonts,
 ) -> Outcome {
@@ -154,7 +154,7 @@ fn make_unit(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     kind: i16,
     fonts: PopupFonts,
 ) {
@@ -187,7 +187,7 @@ fn announce_construction(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     item: i16,
     fonts: PopupFonts,
 ) {
@@ -224,7 +224,7 @@ fn tell_of_construction(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     message: &[u8],
     sound: i16,
     fonts: PopupFonts,

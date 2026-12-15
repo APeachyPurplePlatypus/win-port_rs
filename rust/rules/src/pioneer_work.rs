@@ -119,7 +119,7 @@ pub fn orders_road(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     fonts: PopupFonts,
 ) {
@@ -162,7 +162,7 @@ pub fn orders_road(
             perform_orders_road(game, host, controls, report, mini_map, unit_index, fonts);
         }
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 /// The original's `orders_clear`: gives the selected unit the order to clear the forest on
@@ -174,7 +174,7 @@ pub fn orders_clear(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     fonts: PopupFonts,
 ) {
@@ -219,7 +219,7 @@ pub fn orders_clear(
             perform_orders_clear(game, host, controls, report, mini_map, unit_index, fonts);
         }
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 /// The nearest settlement on the square's land, when it is not a colony's, its tribe's reach
@@ -264,7 +264,7 @@ fn is_work_paid_for(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     asking: &PaymentAsked,
     settlement: i16,
@@ -283,6 +283,7 @@ fn is_work_paid_for(
         game,
         host,
         controls,
+        report,
         popup,
         asking.text,
         PLAIN_DIALOG,
@@ -330,7 +331,7 @@ pub fn perform_orders_road(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     unit_index: i16,
     fonts: PopupFonts,
@@ -391,7 +392,7 @@ pub fn perform_orders_clear(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     unit_index: i16,
     fonts: PopupFonts,
@@ -459,7 +460,7 @@ fn give_the_lumber(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     (x, y): (i16, i16),
     unit_index: i16,
     terrain: i16,
@@ -570,7 +571,7 @@ fn redraw_around(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     (x, y): (i16, i16),
     fonts: PopupFonts,
@@ -595,7 +596,7 @@ fn use_tools_and_tell(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     fonts: PopupFonts,
 ) {
@@ -643,7 +644,7 @@ fn alarm_the_tribe_whose_land_it_is(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     (x, y): (i16, i16),
     region: i16,
     nation: u8,

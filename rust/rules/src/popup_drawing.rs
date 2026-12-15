@@ -22,6 +22,7 @@ use crate::popup_window::{popup_make_window, WINDOW_KEPT};
 use crate::poured_text::popup_string_pour_draw;
 use crate::screen_area::{rect_height_1050_83da, Rect};
 use crate::text::terminated_text;
+use crate::window_classes::ReportWindowParts;
 use crate::window_system::{
     copy_all_to_screen_1050_843b, msdo_all_tasks_1050_8be7, msget_line_height_1050_834b,
     msget_text_length_1050_8391, msshow_control_1050_8459, show_window_1050_8bc8, sradio_set_show,
@@ -55,12 +56,13 @@ pub fn popup_draw(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls),
     controls: &mut Controls,
+    report: &ReportWindowParts,
     popup: &mut Popup,
 ) {
     if popup_compute_size(game, host, popup) != SIZED {
         return;
     }
-    let window_made = popup_make_window(game, host, popup);
+    let window_made = popup_make_window(game, host, report, popup);
     popup_make_controls(game, host, controls, popup);
     popup_fill_area(game, popup, host);
     popup_do_colors(host, popup, 0, 0);
@@ -94,10 +96,11 @@ pub fn port_update(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls),
     controls: &mut Controls,
+    report: &ReportWindowParts,
     popup: Option<&mut Popup>,
 ) {
     if let Some(popup) = popup {
-        popup_draw(game, host, controls, popup);
+        popup_draw(game, host, controls, report, popup);
     }
 }
 

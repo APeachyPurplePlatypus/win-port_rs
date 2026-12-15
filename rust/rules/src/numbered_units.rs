@@ -23,7 +23,7 @@ pub fn nth_cargo_vessel(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     vessel_number: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -44,7 +44,7 @@ pub fn nth_europe_vessel(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     vessel_number: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -63,7 +63,7 @@ pub fn nth_land_unit(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_number: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -87,7 +87,7 @@ fn nth_unit_in_stack(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     stack: StackSearch,
     fonts: PopupFonts,
 ) -> i16 {

@@ -301,17 +301,17 @@ struct Hands<'call, 'pictures, H> {
     host: &'call mut H,
     clock: &'call mut dyn TickClock,
     controls: &'call mut Controls,
-    windows: &'call LandingWindows<'pictures>,
+    windows: &'call mut LandingWindows<'pictures>,
 }
 
 impl<H: LandingHost> Hands<'_, '_, H> {
     fn top_unit(&mut self, game: &mut Game, (x, y): (i16, i16)) -> i16 {
-        let (report, fonts) = (self.windows.report, self.windows.fonts);
+        let (report, fonts) = (&mut *self.windows.report, self.windows.fonts);
         top_unit_in_square(game, self.host, self.controls, report, x, y, fonts)
     }
 
     fn set_job(&mut self, game: &mut Game, person: i16, job: i16) {
-        let (report, fonts) = (self.windows.report, self.windows.fonts);
+        let (report, fonts) = (&mut *self.windows.report, self.windows.fonts);
         set_job(
             game,
             self.host,
@@ -326,7 +326,7 @@ impl<H: LandingHost> Hands<'_, '_, H> {
 
     /// Whether the colonist was put to work on a field, or only weighed there.
     fn preassign(&mut self, game: &mut Game, colonist: i16, want: i16) -> bool {
-        let (report, fonts) = (self.windows.report, self.windows.fonts);
+        let (report, fonts) = (&mut *self.windows.report, self.windows.fonts);
         let failure = preassign_colonist_to_field(
             game,
             self.host,
@@ -341,12 +341,12 @@ impl<H: LandingHost> Hands<'_, '_, H> {
     }
 
     fn pick_up(&mut self, game: &mut Game, colonist: i16) {
-        let (report, fonts) = (self.windows.report, self.windows.fonts);
+        let (report, fonts) = (&mut *self.windows.report, self.windows.fonts);
         pick_up_colonist(game, self.host, self.controls, report, colonist, fonts);
     }
 
     fn recount_units(&mut self, game: &mut Game) {
-        let (report, fonts) = (self.windows.report, self.windows.fonts);
+        let (report, fonts) = (&mut *self.windows.report, self.windows.fonts);
         reset_colony_units(game, self.host, self.controls, report, fonts);
     }
 }
@@ -398,7 +398,7 @@ pub fn colony_plan(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     colony: i16,
 ) {
     let mut hands = Hands {
@@ -431,7 +431,7 @@ pub fn foreign_colony(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     colony: i16,
 ) {
     colony_plan(game, host, clock, controls, windows, colony);
@@ -642,7 +642,7 @@ fn survey_the_colony<H: LandingHost>(game: &mut Game, hands: &mut Hands<H>, colo
 
     set_colony(game, colony);
     current_colony_mut(game).0[CUSTOM_HOUSE_GOODS_OFFSET..][..CUSTOM_HOUSE_GOODS_BYTES].fill(0);
-    let (report, fonts) = (hands.windows.report, hands.windows.fonts);
+    let (report, fonts) = (&mut *hands.windows.report, hands.windows.fonts);
     colony_indian_table(game, hands.host, hands.controls, report, fonts);
     compute_colony_parameters(game, hands.host, hands.clock, hands.controls, report, fonts);
     let warehouse_capacity = get_warehouse(game);
@@ -1309,7 +1309,7 @@ fn bank_spare_muskets(game: &mut Game, plan: &Plan) {
 /// seventh turn, or one field cleared, plowed or given a road on the other turns.
 fn improve_the_land<H: LandingHost>(game: &mut Game, hands: &mut Hands<H>, plan: &mut Plan) {
     game.current.are_grid_marks_done = false;
-    let (report, fonts) = (hands.windows.report, hands.windows.fonts);
+    let (report, fonts) = (&mut *hands.windows.report, hands.windows.fonts);
     colony_field_table(game, hands.host, hands.controls, report, fonts);
     let turn = game.header.turn_counter();
     let is_tool_purchase_turn = turn % TURNS_BETWEEN_TOOL_PURCHASES == 0;
@@ -1382,7 +1382,7 @@ fn work_the_best_field<H: LandingHost>(game: &mut Game, hands: &mut Hands<H>, pl
     } else {
         field_work_wanted(game, field, square, terrain)
     };
-    let (report, fonts) = (hands.windows.report, hands.windows.fonts);
+    let (report, fonts) = (&mut *hands.windows.report, hands.windows.fonts);
     let mini_map = hands.windows.mini_map;
     match work {
         Some(FieldWork::Clear) => perform_orders_clear(
@@ -1418,7 +1418,7 @@ fn make_the_pioneer<H: LandingHost>(
 ) -> i16 {
     let icon = unit_type_byte(&game.unit_types, UnitKind::PIONEERS, ICON_OFFSET, ROUTINE);
     let owner = colony_owner(game);
-    let (report, fonts) = (hands.windows.report, hands.windows.fonts);
+    let (report, fonts) = (&mut *hands.windows.report, hands.windows.fonts);
     let pioneer = make_fake_unit(
         game,
         hands.host,
@@ -2699,7 +2699,7 @@ fn buy_a_food_expert<H: LandingHost>(game: &mut Game, hands: &mut Hands<H>) {
     // BUG(1995) B16: the price paid is the one at the colonist's number.
     let price = specialty_price(game, pick);
     pay(game, i32::from(price));
-    let (report, fonts) = (hands.windows.report, hands.windows.fonts);
+    let (report, fonts) = (&mut *hands.windows.report, hands.windows.fonts);
     raise_taxes(
         game,
         hands.host,

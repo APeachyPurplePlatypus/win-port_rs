@@ -78,7 +78,7 @@ pub fn colony_win_draw_colony_units(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony_screen: &ScreenPicture,
     window: &ColonyWindow,
     fonts: PopupFonts,

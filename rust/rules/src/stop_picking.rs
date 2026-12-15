@@ -36,7 +36,7 @@ pub fn dest_get(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     current_stop: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -52,12 +52,21 @@ pub fn dest_get(
         true => SEA_ROUTE_TEXT,
         false => LAND_ROUTE_TEXT,
     };
-    show_plain_dialog_1028_e43b(game, host, controls, &mut popup, title, PLAIN_DIALOG, fonts);
+    show_plain_dialog_1028_e43b(
+        game,
+        host,
+        controls,
+        report,
+        &mut popup,
+        title,
+        PLAIN_DIALOG,
+        fonts,
+    );
     popup.flags |= HAS_A_CANCEL_BUTTON;
     list_stops(game, host, &mut popup, current_stop);
     let answer = popup_run_thunk_1028_e46b(game, host, controls, &mut popup, report);
     report_error_1028_e4db(ANSWER_NOTE, i32::from(answer));
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     match answer > 0 {
         true => answer - ID_ABOVE_STOP,
         false => NO_STOP_PICKED,

@@ -39,7 +39,7 @@ pub fn find_city(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     menu_owner: &Menu,
     fonts: PopupFonts,

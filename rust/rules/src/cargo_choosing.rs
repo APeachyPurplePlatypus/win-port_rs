@@ -28,7 +28,7 @@ pub fn choose_cargo(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     title: &[u8],
     fonts: PopupFonts,
 ) -> i16 {
@@ -40,7 +40,16 @@ pub fn choose_cargo(
         fonts.normal,
         &game.control_look,
     );
-    show_plain_dialog_1028_e43b(game, host, controls, &mut popup, title, PLAIN_DIALOG, fonts);
+    show_plain_dialog_1028_e43b(
+        game,
+        host,
+        controls,
+        report,
+        &mut popup,
+        title,
+        PLAIN_DIALOG,
+        fonts,
+    );
     popup.flags |= HAS_A_CANCEL_BUTTON;
     let font = popup.font;
     for goods in 0..GOODS_COUNT {
@@ -48,7 +57,7 @@ pub fn choose_cargo(
         popup_item(host, &mut popup, &font, name, goods + ID_ABOVE_GOODS);
     }
     let answer = popup_run_thunk_1028_e46b(game, host, controls, &mut popup, report);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     answer
         .wrapping_sub(ANSWER_ABOVE_ID)
         .wrapping_sub(ID_ABOVE_GOODS)

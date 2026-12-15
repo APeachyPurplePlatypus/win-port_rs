@@ -53,7 +53,7 @@ pub fn route_get(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     kind: i16,
     route: i16,
     title: &[u8],
@@ -69,7 +69,7 @@ pub fn route_get(
     );
     let asked = RouteAsked { kind, route, title };
     let picked = pick_route(game, host, controls, report, &mut popup, asked, fonts);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     picked
 }
 
@@ -85,7 +85,7 @@ fn pick_route(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     asked: RouteAsked,
     fonts: PopupFonts,
@@ -98,6 +98,7 @@ fn pick_route(
         game,
         host,
         controls,
+        report,
         popup,
         asked.title,
         PLAIN_DIALOG,
@@ -175,7 +176,7 @@ fn tell_of_no_route_of_the_kind(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     kind: i16,
     fonts: PopupFonts,
 ) {

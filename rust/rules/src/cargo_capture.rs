@@ -43,7 +43,7 @@ pub fn capture_cargo(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     loser: i16,
     winner: i16,
     fonts: PopupFonts,
@@ -59,7 +59,7 @@ pub fn capture_cargo(
     let slot = slot_to_take(
         game, host, controls, &mut popup, report, loser, winner, fonts,
     );
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     slot
 }
 
@@ -69,7 +69,7 @@ fn slot_to_take(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     loser: i16,
     winner: i16,
     fonts: PopupFonts,
@@ -96,7 +96,7 @@ fn slot_a_person_picks(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     loser: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -104,6 +104,7 @@ fn slot_a_person_picks(
         game,
         host,
         controls,
+        report,
         popup,
         PICK_A_CARGO,
         PLAIN_DIALOG,

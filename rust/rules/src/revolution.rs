@@ -88,7 +88,7 @@ pub fn liberty_declared(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let refusal = if game.header.is_independence_declared() {
@@ -149,7 +149,7 @@ pub fn revolution(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let player = game.header.player_nation();

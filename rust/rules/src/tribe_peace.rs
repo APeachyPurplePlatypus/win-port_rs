@@ -28,7 +28,7 @@ pub fn indian_make_peace(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     tribe: i16,
     fonts: PopupFonts,

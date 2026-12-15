@@ -50,7 +50,7 @@ pub fn king_grant_funds(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     parts: EuropeScreenParts,
     fonts: PopupFonts,
 ) {

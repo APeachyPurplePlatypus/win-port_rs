@@ -98,7 +98,7 @@ fn tune_of_item(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     item: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -124,7 +124,7 @@ pub fn game_menu_music(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let mut popup = Popup::default();
@@ -140,6 +140,7 @@ pub fn game_menu_music(
         game,
         host,
         controls,
+        report,
         &mut popup,
         MUSIC_MENU_TEXT,
         item_playing - 1,
@@ -156,5 +157,5 @@ pub fn game_menu_music(
             sound_play(game, host, tune as u16);
         }
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }

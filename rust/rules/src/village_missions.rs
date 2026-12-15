@@ -69,7 +69,7 @@ pub fn tribe_mission(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     nation: i16,
     named: i16,
@@ -152,7 +152,7 @@ fn tell_of_the_mission(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     named: i16,
     mood: i16,
@@ -250,7 +250,7 @@ pub fn tribe_heresy(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     nation: i16,
     tribe_nation: u8,
@@ -346,7 +346,7 @@ fn weigh_the_tribe(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     tribe_nation: u8,
     holder: i16,
     denouncer: i16,

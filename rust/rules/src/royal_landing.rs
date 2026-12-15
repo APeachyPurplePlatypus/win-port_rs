@@ -93,7 +93,7 @@ pub fn king_invasion(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
 ) {
     let forces = game.header.royal_forces();
@@ -139,7 +139,7 @@ fn land_a_wave(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
 ) -> bool {
     let Some(target) = choose_target(game, host, controls, windows, nation) else {
@@ -168,7 +168,7 @@ fn choose_target(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
 ) -> Option<Target> {
     let mut colonies = [0i16; MOST_COLONIES_WEIGHED];
@@ -257,7 +257,7 @@ fn weigh_the_colonies(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     colonies: &mut [i16; MOST_COLONIES_WEIGHED],
     weights: &mut [i16; MOST_COLONIES_WEIGHED],
@@ -302,7 +302,7 @@ fn defences_left(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     colonies: &[i16],
     last_unit_seen: i16,
 ) -> [i16; MOST_COLONIES_WEIGHED] {
@@ -363,7 +363,7 @@ fn choose_anchorage(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     colony: Square,
     region: i16,
 ) -> Option<Square> {
@@ -392,7 +392,7 @@ fn anchorage_score(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     square: Square,
     region: i16,
 ) -> Option<i16> {
@@ -424,7 +424,7 @@ fn is_a_rival_man_o_war_on(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     square: Square,
 ) -> bool {
     let top = top_unit_in_square(
@@ -456,11 +456,11 @@ fn anchor_the_ship(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     anchorage: Square,
     nation: i16,
 ) -> bool {
-    let report = windows.report;
+    let report = &mut *windows.report;
     let fonts = windows.fonts;
     purge_square(
         game,
@@ -507,7 +507,7 @@ fn announce_the_invasion(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
 ) {
     let colony_name = current_colony_name(game);
     set_name_slot_1038_8775(&mut game.message_arguments, COLONY_SLOT, &colony_name);
@@ -549,7 +549,7 @@ fn land_the_troops(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     target: Target,
     anchorage: Square,
     region: i16,
@@ -605,7 +605,7 @@ fn sweep(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     landing: &mut Landing,
 ) -> bool {
     let mut has_placed = false;
@@ -667,7 +667,7 @@ fn kind_landed_on(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     square: Square,
     landing: &mut Landing,
 ) -> Option<(usize, bool)> {
@@ -721,13 +721,13 @@ fn put_ashore(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     landing: &Landing,
     kind: usize,
     square: Square,
     is_contested: bool,
 ) -> bool {
-    let report = windows.report;
+    let report = &mut *windows.report;
     let fonts = windows.fonts;
     let crown = game.header.mother_country();
     let unit_kind = type_of_army(game, kind as i16, crown);

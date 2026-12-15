@@ -64,7 +64,7 @@ pub fn ask_port(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     current: i16,
     mark_here: i16,
@@ -86,7 +86,7 @@ pub fn ask_port(
         is_extra_offered: offer_extra != 0,
     };
     let answer = page_through_ports(game, host, controls, report, &mut popup, asked, fonts);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     answer.wrapping_sub(ANSWER_ABOVE_ID)
 }
 
@@ -114,7 +114,7 @@ fn page_through_ports(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     asked: PortAsked,
     fonts: PopupFonts,
@@ -145,6 +145,7 @@ fn page_through_ports(
             game,
             host,
             controls,
+            report,
             popup,
             title_for(game, asked.unit_index),
             PLAIN_DIALOG,

@@ -102,7 +102,7 @@ pub fn raise_taxes(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     key: &[u8],
     change: i16,
     fonts: PopupFonts,
@@ -116,7 +116,7 @@ pub fn raise_taxes(
         &game.control_look,
     );
     change_taxes(game, host, controls, report, &mut popup, key, change, fonts);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -130,7 +130,7 @@ fn change_taxes(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     key: &[u8],
     change: i16,
@@ -290,7 +290,7 @@ fn announce_change(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     key: &[u8],
     change: i16,
     fonts: PopupFonts,
@@ -332,7 +332,7 @@ fn offer_to_dump_goods(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     offer: Offer,
     fonts: PopupFonts,
@@ -349,7 +349,16 @@ fn offer_to_dump_goods(
         colony_and_goods,
     );
     game.popup_tribe = KING_TRIBE;
-    show_plain_dialog_1048_dde3(game, host, controls, popup, key, PLAIN_DIALOG, fonts);
+    show_plain_dialog_1048_dde3(
+        game,
+        host,
+        controls,
+        report,
+        popup,
+        key,
+        PLAIN_DIALOG,
+        fonts,
+    );
     text_open(&mut game.text_reader, host, Some(TAX_OPTIONS_TEXT));
     let pay = text_get(&mut game.text_reader).to_vec();
     let font = popup.font;
@@ -382,7 +391,7 @@ fn dump_goods(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony: i16,
     goods: usize,
     change: i16,

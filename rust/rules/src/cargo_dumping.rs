@@ -56,7 +56,7 @@ fn ask_slot_to_throw(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     fonts: PopupFonts,
 ) -> Option<i16> {
@@ -65,7 +65,16 @@ fn ask_slot_to_throw(
         return None;
     }
     game.popup_figure = FIRST_FIGURE;
-    show_plain_dialog_1008_cd53(game, host, controls, popup, OVERBOARD, PLAIN_DIALOG, fonts);
+    show_plain_dialog_1008_cd53(
+        game,
+        host,
+        controls,
+        report,
+        popup,
+        OVERBOARD,
+        PLAIN_DIALOG,
+        fonts,
+    );
     let font = popup.font;
     let nothing = strings(&game.text_pool, game.misc_words[MISC_NOTHING]);
     popup_item(host, popup, &font, nothing, NOTHING_ITEM);
@@ -84,7 +93,7 @@ pub fn orders_overboard(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let unit = game.header.selected_unit();
@@ -101,5 +110,5 @@ pub fn orders_overboard(
         unload_cargo(game, unit, slot);
     }
     game.popup_figure = NO_PORTRAIT;
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }

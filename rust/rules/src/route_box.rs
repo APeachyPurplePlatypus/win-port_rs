@@ -27,7 +27,7 @@ pub fn route_box_parse(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     x: i16,
     y: i16,
     fonts: PopupFonts,

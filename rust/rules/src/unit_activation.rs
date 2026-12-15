@@ -36,7 +36,7 @@ pub fn unit_activate(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mini_map: &MiniMapPicture,
     unit: i16,
     fonts: PopupFonts,

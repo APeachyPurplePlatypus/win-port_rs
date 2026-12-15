@@ -43,7 +43,7 @@ pub fn colony_depletion(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     for row in 0..COLONY_MAP_ROWS {
@@ -86,7 +86,7 @@ fn announce_depletion(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     square: (i16, i16),
     fonts: PopupFonts,
 ) {

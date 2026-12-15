@@ -52,7 +52,7 @@ pub fn intervention(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let named_colony = largest_named_colony(game);

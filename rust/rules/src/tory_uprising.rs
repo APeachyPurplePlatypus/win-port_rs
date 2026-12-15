@@ -63,7 +63,7 @@ pub fn tory_unrest(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     fonts: PopupFonts,
 ) {
@@ -101,7 +101,7 @@ fn choose_colony(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     odds: i16,
     fonts: PopupFonts,
@@ -136,7 +136,7 @@ fn score_colony(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     odds: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -199,7 +199,7 @@ fn land_loyalists(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mut landing: Landing,
     fonts: PopupFonts,
 ) -> bool {
@@ -256,7 +256,7 @@ fn announce_uprising(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let (x, y) = current_colony_square(game);

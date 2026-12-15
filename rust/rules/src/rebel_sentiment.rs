@@ -47,10 +47,10 @@ pub fn rebel_check(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
 ) {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let (report, fonts) = (&mut *windows.report, windows.fonts);
     let is_independence_declared = game.header.is_independence_declared();
     let is_crown_at_war = is_independence_declared && game.header.mother_country() == nation;
     let is_player = game.header.player_nation() == nation || is_crown_at_war;

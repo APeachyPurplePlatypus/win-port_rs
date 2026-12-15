@@ -66,7 +66,7 @@ pub fn buy_mercs(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
 ) {
     if game.header.is_independence_declared() {
         return;
@@ -94,7 +94,7 @@ pub(crate) fn offer_wartime_mercenaries(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
 ) {
     if rand_range(&mut game.random, 0, TURNS_BETWEEN_WARTIME_OFFERS) != 0 {
         return;
@@ -112,7 +112,7 @@ fn put_the_offer(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     price: i16,
     offer_line: &[u8],
 ) {

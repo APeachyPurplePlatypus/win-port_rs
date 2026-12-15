@@ -59,7 +59,7 @@ pub fn compute_moves(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     game.path_search.is_every_step_flat = true;
@@ -99,7 +99,7 @@ fn joined_blocks(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     wants_sea: i16,
     last_taken: &mut SquaresTaken,
     fonts: PopupFonts,
@@ -142,7 +142,7 @@ impl Block {
         game: &mut Game,
         host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
         controls: &mut Controls,
-        report: &ReportWindowParts,
+        report: &mut ReportWindowParts,
         last_taken: &mut SquaresTaken,
         fonts: PopupFonts,
     ) -> [bool; DIRECTIONS_JOINED] {

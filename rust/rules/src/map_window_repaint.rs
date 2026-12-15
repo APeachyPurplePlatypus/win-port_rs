@@ -25,7 +25,7 @@ pub fn map_win_redraw_map(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     small_map: &MainScreenWindow,
     fonts: PopupFonts,
 ) {

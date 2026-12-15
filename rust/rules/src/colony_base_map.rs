@@ -34,7 +34,7 @@ pub fn colony_win_generate_colony_base_map(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     window: &ColonyWindow,
     terrain: &mut Port,
     fonts: PopupFonts,

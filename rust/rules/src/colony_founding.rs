@@ -101,7 +101,7 @@ pub fn create_colony(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     x: i16,
     y: i16,
@@ -194,7 +194,7 @@ fn bring_in_first_colonist(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony: i16,
     unit: i16,
     fonts: PopupFonts,
@@ -238,7 +238,7 @@ fn show_to_coronados_powers(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     for power in 0..i16::from(EUROPEAN_NATION_COUNT) {

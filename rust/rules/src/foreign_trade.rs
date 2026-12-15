@@ -78,7 +78,7 @@ pub fn foreign_cargo(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -91,7 +91,7 @@ pub fn foreign_cargo(
         &game.control_look,
     );
     trade(game, host, controls, &mut popup, report, unit, fonts);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     TRADE_HANDLED
 }
 
@@ -107,7 +107,7 @@ fn trade(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     fonts: PopupFonts,
 ) {
@@ -134,7 +134,7 @@ fn may_trade(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     traders: &Traders,
     fonts: PopupFonts,
 ) -> bool {
@@ -170,7 +170,7 @@ fn slot_to_trade(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     fonts: PopupFonts,
 ) -> Option<i16> {
@@ -182,6 +182,7 @@ fn slot_to_trade(
         game,
         host,
         controls,
+        report,
         popup,
         b"TRADEWHICH",
         PLAIN_DIALOG,
@@ -211,7 +212,7 @@ fn offer_a_deal(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     traders: &Traders,
     slot: i16,
     fonts: PopupFonts,

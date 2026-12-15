@@ -88,7 +88,7 @@ pub fn cheat_menu_colonist(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     if game.header.unit_count() >= MOST_UNITS {
@@ -140,7 +140,7 @@ impl UnitMaker {
                   + SoundPlayer),
         clock: &mut dyn TickClock,
         controls: &mut Controls,
-        report: &ReportWindowParts,
+        report: &mut ReportWindowParts,
         choice: i16,
         fonts: PopupFonts,
     ) -> i16 {
@@ -254,7 +254,7 @@ fn asked_nation(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     game.popup_figure = NATION_FIGURE;
@@ -295,7 +295,7 @@ fn make_on_the_cursor(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     kind: i16,
     nation: i16,
     fonts: PopupFonts,

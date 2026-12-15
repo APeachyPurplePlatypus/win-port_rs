@@ -91,7 +91,7 @@ pub fn teepee_draw(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     port: &Port,
     settlement_index: i16,
     x: i16,

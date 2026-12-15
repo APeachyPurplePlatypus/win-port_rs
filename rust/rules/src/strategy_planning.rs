@@ -141,7 +141,7 @@ type TribeSizes = [[i16; REGION_COUNT]; TRIBE_COUNT];
 struct Messages<'parts, H> {
     host: &'parts mut H,
     controls: &'parts mut Controls,
-    report: &'parts ReportWindowParts,
+    report: &'parts mut ReportWindowParts,
     fonts: PopupFonts,
 }
 
@@ -182,7 +182,7 @@ pub fn plan_strategy(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     fonts: PopupFonts,
 ) {

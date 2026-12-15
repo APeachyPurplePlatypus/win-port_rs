@@ -58,7 +58,7 @@ pub fn job_change_legal(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colonist: i16,
     job: i16,
     fonts: PopupFonts,
@@ -99,7 +99,7 @@ fn leaving_objection(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     job: i16,
     fonts: PopupFonts,
 ) -> i16 {
