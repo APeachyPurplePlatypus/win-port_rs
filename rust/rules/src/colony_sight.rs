@@ -27,7 +27,7 @@ pub fn coronado_colony(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony_index: i16,
     nation: i16,
     fonts: PopupFonts,

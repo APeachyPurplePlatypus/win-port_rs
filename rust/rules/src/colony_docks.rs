@@ -98,7 +98,7 @@ pub fn colony_win_draw_colony_ships(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony_screen: &ScreenPicture,
     screen: &Screen,
     window: &ColonyWindow,
@@ -151,7 +151,7 @@ fn chosen_carrier(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let chosen = game.selected_carrier;
@@ -201,7 +201,7 @@ fn draw_carriers(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     port: &Port,
     frame: &Rect,
     fonts: PopupFonts,

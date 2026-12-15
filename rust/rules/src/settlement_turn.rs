@@ -77,7 +77,7 @@ pub fn indian_village(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     settlement: i16,
     fonts: PopupFonts,
 ) {
@@ -195,7 +195,7 @@ fn train_a_brave(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     settlement: i16,
     fonts: PopupFonts,
 ) {
@@ -349,7 +349,7 @@ fn change_alarm(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     power: i16,
     change: i16,
     fonts: PopupFonts,

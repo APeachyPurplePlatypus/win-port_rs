@@ -74,7 +74,7 @@ pub fn popup_exec(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     text: Option<&mut [u8]>,
 ) -> i16 {
     let destination = match text {
@@ -100,15 +100,15 @@ pub(crate) fn run_popup(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     destination: TypedTextDestination,
 ) -> i16 {
     if game.popup_is_current {
         return 0;
     }
-    win_disable_1050_8c93(host, popup_owner_screen_mut(game, ROUTINE));
+    win_disable_1050_8c93(host, popup_owner_screen_mut(game, report, ROUTINE));
     let kept_colours = hide_report_window(game, host, report);
-    popup_draw(game, host, controls, popup);
+    popup_draw(game, host, controls, report, popup);
     if popup.flags & DRAWN_ONLY_FLAG == 0 {
         if game.popup_tribe == KING_TRIBE {
             animate_king(host, popup);
@@ -123,7 +123,7 @@ pub(crate) fn run_popup(
         game.popup_figure = NO_PORTRAIT;
         game.popup_nation = NO_PORTRAIT;
     }
-    win_enable_1050_82e1(host, popup_owner_screen_mut(game, ROUTINE));
+    win_enable_1050_82e1(host, popup_owner_screen_mut(game, report, ROUTINE));
     restore_report_window(host, controls, report, kept_colours);
     popup.result
 }
@@ -133,7 +133,7 @@ pub(crate) fn run_popup(
 fn hide_report_window(
     game: &Game,
     host: &mut (impl Drawing + WindowSystem),
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> Option<[u8; KEPT_COLOUR_BYTES]> {
     let shown = get_w_77a(&report.report);
     if shown == NO_REPORT || shown == TRADE_ROUTES_REPORT {
@@ -155,7 +155,7 @@ fn hide_report_window(
 fn restore_report_window(
     host: &mut (impl Drawing + WindowSystem),
     controls: &Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     kept_colours: Option<[u8; KEPT_COLOUR_BYTES]>,
 ) {
     if get_w_77a(&report.report) == NO_REPORT {
@@ -337,7 +337,7 @@ pub fn popup_run_thunk_1008_cd83(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
@@ -349,7 +349,7 @@ pub fn popup_run_thunk_1010_e4b1(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
@@ -361,7 +361,7 @@ pub fn popup_run_thunk_1018_b44f(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
@@ -373,7 +373,7 @@ pub fn popup_run_thunk_1020_a903(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
@@ -385,7 +385,7 @@ pub fn popup_run_thunk_1028_e46b(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
@@ -397,7 +397,7 @@ pub fn popup_run_thunk_1030_ebe7(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
@@ -409,7 +409,7 @@ pub fn popup_run_thunk_1048_de13(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }
@@ -421,7 +421,7 @@ pub fn popup_run_default(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     popup_exec(game, host, controls, popup, report, None)
 }

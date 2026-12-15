@@ -140,7 +140,7 @@ pub struct Battle {
 /// What the analysis draws with and through.
 pub struct AnalysisWindows<'parts> {
     pub controls: &'parts mut Controls,
-    pub report: &'parts ReportWindowParts,
+    pub report: &'parts mut ReportWindowParts,
     pub fonts: PopupFonts,
     /// The bordered window the analysis is shown in, and where the original keeps it.
     pub window: &'parts mut GameWindowParts,

@@ -7,10 +7,13 @@ use crate::host::{Drawing, WindowSystem};
 use crate::popup::Popup;
 use crate::screen_area::{rect_height_1050_832b, rect_width_1050_830c, ScreenBox};
 use crate::text::terminated_text;
+use crate::window_classes::ReportWindowParts;
 use crate::window_making::game_win_init;
 use crate::window_making_copies::game_win_ctor_1050_84a8;
 use crate::window_object::{set_relayout_handler_1050_857d, WindowMaking};
-use crate::window_ref::{popup_owner_get, Screen, WindowRef, MAIN_WINDOW_OBJECT};
+use crate::window_ref::{
+    popup_owner_get, Screen, WindowRef, MAIN_WINDOW_OBJECT, REPORT_WINDOW_DIALOG,
+};
 use crate::window_system::win_center_1050_851f;
 
 const ROUTINE: &str = "Popup_make_window";
@@ -41,6 +44,7 @@ const LARGEST_DESKTOP_LEFT_IN_PLACE: (i16, i16) = (0x280, 0x1e0);
 pub fn popup_make_window(
     game: &Game,
     host: &mut (impl WindowSystem + Drawing),
+    report: &ReportWindowParts,
     popup: &mut Popup,
 ) -> i16 {
     if popup.window_object.is_some() {
@@ -70,7 +74,7 @@ pub fn popup_make_window(
         &making,
         GAME_PALETTE_AT,
         &game.game_palette,
-        &popup_owner_screen(game),
+        &popup_owner_screen(game, report),
     );
     let (widest, highest) = LARGEST_DESKTOP_LEFT_IN_PLACE;
     if rect_width_1050_830c(&desktop) > widest || rect_height_1050_832b(&desktop) > highest {
@@ -85,12 +89,15 @@ pub fn popup_make_window(
 enum PopupOwner {
     MainWindow,
     Backdrop,
+    ReportWindow,
 }
 
-/// Which window object popups open over: the main window, or the backdrop while it is open.
+/// Which window object popups open over: the main window, the backdrop while it is open, or
+/// the report window.
 fn popup_owner(game: &Game, routine: &str) -> PopupOwner {
     match popup_owner_get(game) {
         MAIN_WINDOW_OBJECT => PopupOwner::MainWindow,
+        REPORT_WINDOW_DIALOG => PopupOwner::ReportWindow,
         BACKDROP_OBJECT if game.backdrop.is_some() => PopupOwner::Backdrop,
         BACKDROP_OBJECT => panic!("{routine} finds popups opening over the backdrop, which is not open"),
         other => panic!(
@@ -100,21 +107,24 @@ fn popup_owner(game: &Game, routine: &str) -> PopupOwner {
     }
 }
 
-fn popup_owner_screen(game: &Game) -> Screen {
+fn popup_owner_screen(game: &Game, report: &ReportWindowParts) -> Screen {
     match popup_owner(game, ROUTINE) {
         PopupOwner::MainWindow => game.main_window,
         PopupOwner::Backdrop => game.backdrop.as_ref().expect(BACKDROP_IS_OPEN).screen,
+        PopupOwner::ReportWindow => report.child.window.screen,
     }
 }
 
 /// The window object popups open over, to be changed by `routine`.
-pub(crate) fn popup_owner_screen_mut<'game>(
-    game: &'game mut Game,
+pub(crate) fn popup_owner_screen_mut<'windows>(
+    game: &'windows mut Game,
+    report: &'windows mut ReportWindowParts,
     routine: &str,
-) -> &'game mut Screen {
+) -> &'windows mut Screen {
     match popup_owner(game, routine) {
         PopupOwner::MainWindow => &mut game.main_window,
         PopupOwner::Backdrop => &mut game.backdrop.as_mut().expect(BACKDROP_IS_OPEN).screen,
+        PopupOwner::ReportWindow => &mut report.child.window.screen,
     }
 }
 

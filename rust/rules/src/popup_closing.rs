@@ -14,6 +14,7 @@ use crate::host::{Drawing, SystemControls, WindowSystem};
 use crate::popup::Popup;
 use crate::popup_clearing::popup_clear;
 use crate::popup_window::popup_owner_screen_mut;
+use crate::window_classes::ReportWindowParts;
 use crate::window_making_copies::game_win_dtor_1050_8044;
 use crate::window_object::DialogWindow;
 use crate::window_system::win_enable_1050_82e1;
@@ -126,13 +127,14 @@ pub fn popup_dtor(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     popup_font: Font,
 ) {
     popup_close(game, host, controls, popup);
     heap_destroy(&mut popup.arena);
     popup_clear(host, popup, popup_font, &game.control_look);
-    win_enable_1050_82e1(host, popup_owner_screen_mut(game, "Popup_dtor"));
+    win_enable_1050_82e1(host, popup_owner_screen_mut(game, report, "Popup_dtor"));
     host.dispose_sprite(&mut popup.tile);
     host.dispose_sprite(&mut popup.portrait);
     host.dispose_port(&mut popup.saved);

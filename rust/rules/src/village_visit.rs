@@ -174,7 +174,7 @@ pub fn tribe_village(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     x: i16,
     y: i16,
@@ -230,7 +230,7 @@ pub fn tribe_village(
         }
         outcome
     };
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     outcome
 }
 
@@ -265,7 +265,7 @@ fn is_turned_away(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     visit: Visit,
     fonts: PopupFonts,
 ) -> bool {
@@ -358,7 +358,7 @@ fn action_chosen(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     visit: Visit,
     fonts: PopupFonts,
@@ -370,7 +370,16 @@ fn action_chosen(
     if visit.alarm >= ALARM_OF_ILL_WILL {
         play_the_tribes_music(game, host, clock);
     }
-    show_plain_dialog_1030_ebb7(game, host, controls, popup, &greeting, PLAIN_DIALOG, fonts);
+    show_plain_dialog_1030_ebb7(
+        game,
+        host,
+        controls,
+        report,
+        popup,
+        &greeting,
+        PLAIN_DIALOG,
+        fonts,
+    );
     for (action, line) in menu(game, visit) {
         let font = popup.font;
         popup_item(host, popup, &font, &line, action as i16);
@@ -510,7 +519,7 @@ fn act(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     visit: Visit,
     action: Action,
     fonts: PopupFonts,

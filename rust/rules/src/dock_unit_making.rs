@@ -42,7 +42,7 @@ pub fn unit_from_docks(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     calling: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -123,7 +123,7 @@ pub fn try_to_purchase(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     purchase: i16,
     _unread_price: i16,
     fonts: PopupFonts,

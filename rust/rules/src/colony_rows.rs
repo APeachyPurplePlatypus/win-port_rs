@@ -154,7 +154,7 @@ pub fn colony_win_draw_fort(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     window_port: &Port,
     frame: &Rect,
     window: &ColonyWindow,

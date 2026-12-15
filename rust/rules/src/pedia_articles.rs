@@ -1434,7 +1434,7 @@ pub fn pedia_win_do_unit_article(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     port: &Port,
     frame: &ChildWindow,
     entries: &mut PediaEntries,

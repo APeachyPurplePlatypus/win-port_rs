@@ -98,7 +98,7 @@ pub fn europe_new_taxes(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let nation = current_power(game);

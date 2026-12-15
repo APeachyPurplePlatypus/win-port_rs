@@ -71,10 +71,10 @@ pub fn game_menu_options(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
-    let mut popup = start_options_popup(game, host, controls, GAME_OPTIONS_TEXT, fonts);
+    let mut popup = start_options_popup(game, host, controls, report, GAME_OPTIONS_TEXT, fonts);
     let flags_before = game.header.game_flags() as u16;
     for (check_box, flag_box) in (0..).zip(FLAG_OF_EACH_BOX) {
         let is_checked = flag_box.is_checked(flags_before);
@@ -89,7 +89,7 @@ pub fn game_menu_options(
         }
     }
     game.header.set_game_flags(flags as i16);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 /// A sound setting a check box shows, and the hint flag the game keeps it in as well.
@@ -127,10 +127,10 @@ pub fn game_menu_sound(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
-    let mut popup = start_options_popup(game, host, controls, SOUND_OPTIONS_TEXT, fonts);
+    let mut popup = start_options_popup(game, host, controls, report, SOUND_OPTIONS_TEXT, fonts);
     for (check_box, sound_box) in (0..).zip(&SOUND_BOXES) {
         popup_set_check(&mut popup, check_box, *(sound_box.setting)(game));
     }
@@ -154,7 +154,7 @@ pub fn game_menu_sound(
     if is_any_sound_off {
         sound_play(game, host, STOP_MUSIC);
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 /// The original's `game_menu_debug`: shows the seven debugging displays as check boxes,
@@ -163,10 +163,10 @@ pub fn game_menu_debug(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
-    let mut popup = start_options_popup(game, host, controls, DEBUG_OPTIONS_TEXT, fonts);
+    let mut popup = start_options_popup(game, host, controls, report, DEBUG_OPTIONS_TEXT, fonts);
     for display in 0..DEBUG_DISPLAYS {
         popup_set_check(&mut popup, display, (1 << display) & game.debug_flags);
     }
@@ -177,13 +177,14 @@ pub fn game_menu_debug(
             game.debug_flags |= 1 << display;
         }
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 fn start_options_popup(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     text: &[u8],
     fonts: PopupFonts,
 ) -> Popup {
@@ -195,6 +196,6 @@ fn start_options_popup(
         fonts.normal,
         &game.control_look,
     );
-    show_text_dialog_1048_e35c(game, host, controls, &mut popup, text, fonts);
+    show_text_dialog_1048_e35c(game, host, controls, report, &mut popup, text, fonts);
     popup
 }

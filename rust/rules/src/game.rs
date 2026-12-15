@@ -750,6 +750,9 @@ pub struct Game {
     /// Whether a popup is the one its controls' routines act on, which the original keeps
     /// as a pointer to it. No other popup runs while one is.
     pub popup_is_current: bool,
+    /// Not nought while a click on the trade routes report is handled, so that a click
+    /// while its popups wait is let go.
+    pub trade_click_busy: i16,
     /// The game's own table of colours, which the system's palette for it is made for when
     /// the game starts.
     pub game_palette: ColorTable,
@@ -1162,6 +1165,7 @@ impl Game {
             is_europe_modal: false,
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
+            trade_click_busy: 0,
             popup_is_current: false,
             game_palette: ColorTable::default(),
             backdrop_window: WindowRef::NONE,

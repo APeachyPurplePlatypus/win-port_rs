@@ -35,7 +35,7 @@ pub fn compute_colony_base_parameters(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     colony_field_table(game, host, controls, report, fonts);
@@ -61,7 +61,7 @@ pub fn compute_colony_parameters(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     compute_colony_base_parameters(game, host, clock, controls, report, fonts);
@@ -82,7 +82,7 @@ pub fn colony_panels_reset(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     const UNREAD: i16 = 0;

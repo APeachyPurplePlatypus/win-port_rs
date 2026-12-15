@@ -27,7 +27,7 @@ pub fn draw_villages(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     port: &Port,
     fonts: PopupFonts,
 ) {
@@ -62,7 +62,7 @@ pub fn draw_villages_region(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     first_column: i16,
     first_row: i16,
     columns: i16,
@@ -109,7 +109,7 @@ pub fn draw_settlements_view(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let view = game.view;

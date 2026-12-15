@@ -37,7 +37,7 @@ pub fn popup_ask(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     text: PopupText,
     fonts: PopupFonts,
 ) -> i16 {
@@ -58,7 +58,7 @@ pub fn popup_ask_nocancel(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     text: PopupText,
     fonts: PopupFonts,
 ) -> i16 {
@@ -80,7 +80,7 @@ pub fn popup_ask_number(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     number: i16,
     fonts: PopupFonts,
@@ -106,7 +106,7 @@ pub fn run_text_dialog(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     chosen: i16,
     place: PopupPlace,
@@ -128,10 +128,13 @@ pub fn run_text_dialog(
         typed: None,
     };
     let mut answer = chosen;
-    if popup_start(game, host, controls, &mut popup, text, place, kind, fonts) == POPUP_STARTED {
+    if popup_start(
+        game, host, controls, report, &mut popup, text, place, kind, fonts,
+    ) == POPUP_STARTED
+    {
         answer = run_dialog(game, host, controls, &mut popup, report);
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     answer
 }
 
@@ -140,7 +143,7 @@ fn run_dialog(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
 ) -> i16 {
     let has_check_boxes = popup.flags & CHECK_BOX_FLAG != 0;
     if has_check_boxes {
@@ -175,7 +178,7 @@ fn ask(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     text: PopupText,
     fonts: PopupFonts,
     cancelling: Cancelling,
@@ -190,7 +193,7 @@ fn ask(
         &game.control_look,
     );
     let mut answer = 0;
-    let mut is_started = start(game, host, controls, &mut popup, text, fonts);
+    let mut is_started = start(game, host, controls, report, &mut popup, text, fonts);
     while is_started {
         if cancelling == Cancelling::Refused {
             popup.flags &= !HAS_A_CANCEL_BUTTON;
@@ -200,10 +203,10 @@ fn ask(
         if answer == CANCELLED || !is_first_name_slot_empty(game) {
             break;
         }
-        is_started = start(game, host, controls, &mut popup, text, fonts);
+        is_started = start(game, host, controls, report, &mut popup, text, fonts);
         framing.restore(game);
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     answer
 }
 
@@ -211,6 +214,7 @@ fn start(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     text: PopupText,
     fonts: PopupFonts,
@@ -220,6 +224,7 @@ fn start(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         place,

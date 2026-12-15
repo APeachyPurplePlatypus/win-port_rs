@@ -67,7 +67,7 @@ pub fn tribe_incite(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     nation: i16,
     tribe_nation: i16,
@@ -110,7 +110,7 @@ pub fn tribe_incite(
             fonts,
         );
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 fn price_of_war(game: &mut Game, unit_index: i16, nation: i16, tribe_nation: i16) -> i32 {
@@ -172,7 +172,7 @@ fn agreed_target(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     nation: i16,
     tribe_nation: i16,
@@ -222,7 +222,7 @@ fn chosen_target(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     nation: i16,
     tribe_nation: i16,
@@ -234,6 +234,7 @@ fn chosen_target(
         game,
         host,
         controls,
+        report,
         popup,
         CHOOSING_TARGET,
         PLAIN_DIALOG,
@@ -277,7 +278,7 @@ fn declare_the_war(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     tribe_nation: i16,
     target: i16,

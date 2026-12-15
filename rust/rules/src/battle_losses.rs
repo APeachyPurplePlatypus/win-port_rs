@@ -120,7 +120,7 @@ pub fn special_kill_stack(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     winner: i16,
     show: bool,
@@ -163,7 +163,7 @@ pub fn special_kill(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     loser: i16,
     winner: i16,
     show: bool,
@@ -311,7 +311,7 @@ fn capture(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fight: &Fight,
     fonts: PopupFonts,
 ) {
@@ -363,7 +363,7 @@ fn is_demoted_or_damaged(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fight: &Fight,
     fonts: PopupFonts,
 ) -> bool {
@@ -440,7 +440,7 @@ fn board(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fight: &Fight,
     fonts: PopupFonts,
 ) {
@@ -474,7 +474,7 @@ fn announce_the_capture(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fight: &Fight,
     goods: i16,
     fonts: PopupFonts,
@@ -658,7 +658,7 @@ fn send_for_repair(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fight: &Fight,
     fonts: PopupFonts,
 ) -> bool {
@@ -780,7 +780,7 @@ fn lose(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fight: &Fight,
     is_naval: bool,
     fonts: PopupFonts,
@@ -811,7 +811,7 @@ fn tell_of_the_sinking(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fight: &Fight,
     fonts: PopupFonts,
 ) {

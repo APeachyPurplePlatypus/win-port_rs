@@ -119,7 +119,7 @@ pub fn report_win_do_extended_labor_report(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     mouse_x: i16,
     mouse_y: i16,
     fonts: PopupFonts,
@@ -200,7 +200,7 @@ fn show_the_row(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     window: &mut GameWindowParts,
     picture: &mut Port,
     row: i16,
@@ -235,7 +235,7 @@ fn trade_counted_for(row: i16) -> i16 {
 fn open_the_window(
     game: &Game,
     host: &mut (impl Drawing + WindowSystem),
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     window: &mut GameWindowParts,
 ) {
     let colors = game.game_palette;
@@ -313,7 +313,7 @@ fn tally_the_trade(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     trade: i16,
     fonts: PopupFonts,
 ) -> Tally {

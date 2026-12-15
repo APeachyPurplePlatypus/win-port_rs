@@ -78,7 +78,7 @@ pub fn collect_stats(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     fonts: PopupFonts,
 ) {
@@ -157,7 +157,7 @@ fn count_unit(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     power: usize,
     unit_index: i16,
     fonts: PopupFonts,
@@ -239,7 +239,7 @@ fn give_home_colony_if_missing(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     fonts: PopupFonts,
 ) {
@@ -307,7 +307,7 @@ fn count_colony(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     power: usize,
     fonts: PopupFonts,
 ) {
@@ -360,7 +360,7 @@ fn mark_threatening_ships(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     power: usize,
     fonts: PopupFonts,
 ) {
@@ -387,7 +387,7 @@ fn mark_ships_in_stack(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     top: i16,
     square: Square,
     fonts: PopupFonts,

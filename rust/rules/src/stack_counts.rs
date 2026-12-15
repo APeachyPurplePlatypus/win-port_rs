@@ -26,7 +26,7 @@ pub fn reset_colony_units(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     game.colony_square_colonists = 0;
@@ -61,7 +61,7 @@ pub fn reset_europe_units(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     game.europe_land_units = 0;
@@ -93,7 +93,7 @@ pub fn num_cargo_vessels(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> CargoVessels {
     let mut vessels = CargoVessels {
@@ -121,7 +121,7 @@ pub fn compute_europe_parameters(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let vessels = num_cargo_vessels(game, host, controls, report, fonts);
@@ -138,7 +138,7 @@ pub fn colony_cargo_units(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let colony = &game.colonies[game.current.colony_record];

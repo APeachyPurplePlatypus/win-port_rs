@@ -45,7 +45,7 @@ pub fn colony_custom_house(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     parts: ColonyScreenParts,
     title: TitledWindow,
     colony_window: ColonyWindowObject,
@@ -63,7 +63,15 @@ pub fn colony_custom_house(
     set_check_color_off_1010_e43e(game, CHECK_COLOR_DISABLED);
     set_colony(game, game.custom_house_colony);
     win_disable_1010_e459(host, colony_window.screen);
-    show_plain_step_1010_e484(game, host, controls, &mut popup, CUSTOM_HOUSE_TEXT, fonts);
+    show_plain_step_1010_e484(
+        game,
+        host,
+        controls,
+        report,
+        &mut popup,
+        CUSTOM_HOUSE_TEXT,
+        fonts,
+    );
     for goods in 0..GOODS_KINDS {
         let name = strings(&game.text_pool, game.goods_name_words[goods as usize]).to_vec();
         let font = popup.font;
@@ -80,5 +88,5 @@ pub fn colony_custom_house(
     win_enable_1010_e4d4(host, colony_window.screen);
     win_show_and_focus_1010_e4ff(host, controls, colony_window.screen, colony_window.dialog);
     colony_change_mode(game, host, controls, report, parts, title, fonts);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }

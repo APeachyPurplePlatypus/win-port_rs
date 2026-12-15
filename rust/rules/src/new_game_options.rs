@@ -132,7 +132,7 @@ pub fn get_game_options(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let mut window = new_window();
@@ -148,7 +148,7 @@ fn choose_the_options(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
     window: &mut GameWindowParts,
 ) -> i16 {
@@ -196,7 +196,7 @@ fn introduce_the_nation(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
     window: &mut GameWindowParts,
 ) -> i16 {
@@ -289,7 +289,7 @@ fn ask_the_leaders_name(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let nation = game.header.player_nation();

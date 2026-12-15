@@ -59,7 +59,7 @@ pub fn create_unit(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     kind: i16,
     nation: i16,
     x: i16,

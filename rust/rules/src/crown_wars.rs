@@ -89,7 +89,7 @@ pub fn europe_new_wars(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let nation = game.current.nation;
@@ -215,7 +215,7 @@ fn announce_the_war(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     enemy: i16,
     gold: i16,
@@ -255,7 +255,7 @@ fn give_soldiers(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     soldiers: i16,
     fonts: PopupFonts,

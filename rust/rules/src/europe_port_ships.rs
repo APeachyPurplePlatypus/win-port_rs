@@ -67,7 +67,7 @@ pub fn europe_win_draw_europe_ships(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     view: &EuropeView,
     europe_screen: &ScreenPicture,
     screen: &Screen,
@@ -114,7 +114,7 @@ fn chosen_ship(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let chosen = game.europe_selected_ship;
@@ -175,7 +175,7 @@ fn draw_ships(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     view: &EuropeView,
     fonts: PopupFonts,
 ) {

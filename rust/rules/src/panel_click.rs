@@ -44,7 +44,7 @@ pub fn stat_win_left_mouse_click(
               + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     windows: &TurnEndWindows,
     clicked: ClickedPanel,
     x: i16,

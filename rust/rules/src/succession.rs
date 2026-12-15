@@ -65,7 +65,7 @@ pub fn conquest(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let succession = choose_succession(game);
@@ -126,7 +126,7 @@ fn announce_succession(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     succession: Succession,
     fonts: PopupFonts,
 ) {

@@ -30,7 +30,7 @@ pub fn generate_unit_stack(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     active: i16,
     blink: i16,
@@ -81,7 +81,7 @@ pub fn generate_active_unit(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     blink: i16,
     fonts: PopupFonts,
 ) {
@@ -113,7 +113,7 @@ pub fn generate_unit(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     fonts: PopupFonts,
 ) {
@@ -176,7 +176,7 @@ pub fn generate_units(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let view = game.view;
@@ -202,7 +202,7 @@ pub fn generate_units_region(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     first_column: i16,
     first_row: i16,
     columns: i16,

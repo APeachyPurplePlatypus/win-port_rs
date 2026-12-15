@@ -37,7 +37,7 @@ pub fn revolution_check(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
 ) {
     set_europe(game, nation);
@@ -77,7 +77,7 @@ fn wage_the_crowns_war(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     crown: i16,
 ) {
     let player = game.header.player_nation();

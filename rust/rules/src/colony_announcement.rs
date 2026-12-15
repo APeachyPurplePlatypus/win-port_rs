@@ -54,7 +54,7 @@ pub fn possible_popup(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     message: &[u8],
     ask: i16,
     remember: i16,
@@ -89,7 +89,7 @@ pub fn possible_popup(
         game.colony_mode = remember as u8;
     }
     game.popup_figure = NO_FIGURE;
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
     is_zoomed_to
 }
 
@@ -106,7 +106,7 @@ fn tell_of_the_colony(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     message: &[u8],
     ask: i16,
@@ -127,7 +127,16 @@ fn tell_of_the_colony(
     let name = terminated_text(&colony.0, NAME_OFFSET, ROUTINE);
     set_name_slot_1018_b3f6(&mut game.message_arguments, COLONY_NAME_SLOT, name);
     game.popup_figure = figure;
-    show_plain_dialog_1018_b41f(game, host, controls, popup, message, PLAIN_DIALOG, fonts);
+    show_plain_dialog_1018_b41f(
+        game,
+        host,
+        controls,
+        report,
+        popup,
+        message,
+        PLAIN_DIALOG,
+        fonts,
+    );
     if ask != 0 && !game.is_colony_window_open {
         add_word_item(game, host, popup, MISC_CONTINUE_TURN, CONTINUE_TURN_ITEM);
         add_word_item(game, host, popup, MISC_ZOOM_TO_COLONY, ZOOM_TO_COLONY_ITEM);

@@ -43,7 +43,7 @@ pub fn set_field(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     column: i16,
     row: i16,
     colonist: i8,
@@ -88,7 +88,7 @@ pub fn pick_up_colonist(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colonist: i16,
     fonts: PopupFonts,
 ) {
@@ -151,7 +151,7 @@ pub fn pick_up_invalid_colonists(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     for row in 0..COLONY_MAP_SIDE {

@@ -30,7 +30,7 @@ pub fn game_colony_options(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let mut popup = Popup::default();
@@ -41,7 +41,15 @@ pub fn game_colony_options(
         fonts.normal,
         &game.control_look,
     );
-    show_text_dialog_1048_e35c(game, host, controls, &mut popup, OPTIONS_TEXT, fonts);
+    show_text_dialog_1048_e35c(
+        game,
+        host,
+        controls,
+        report,
+        &mut popup,
+        OPTIONS_TEXT,
+        fonts,
+    );
     let options_before = game.header.colony_options();
     for (check_box, option) in (0..).zip(OPTION_OF_EACH_BOX) {
         let is_on = options_before & option == 0;
@@ -55,5 +63,5 @@ pub fn game_colony_options(
         }
     }
     game.header.set_colony_options(options);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }

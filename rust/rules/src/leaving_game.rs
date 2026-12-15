@@ -21,7 +21,7 @@ pub fn main_win_can_close(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let answer = ask_text_resource(game, host, controls, report, LEAVE_QUESTION, fonts);

@@ -27,7 +27,7 @@ pub fn cheat_menu_blow(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let mut popup = Popup::default();
@@ -53,7 +53,7 @@ pub fn cheat_menu_blow(
         }
     }
     draw_map(game, host, controls, report, true, fonts);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 /// Lists the tribes left by name, and gives the popup's answer.
@@ -62,7 +62,7 @@ fn ask_tribe_to_wipe_out(
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
     popup: &mut Popup,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     popup_setup_plain_1048_e387(game, host, controls, popup, fonts.normal);

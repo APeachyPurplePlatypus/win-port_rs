@@ -485,6 +485,7 @@ use colonization_rules::text_dialogs::{
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::tory_uprising::tory_unrest;
 use colonization_rules::trade_route_background::report_win_trade_route2;
+use colonization_rules::trade_route_click::report_win_on_trade_route_click;
 use colonization_rules::treasure_delivery::free_galleon2;
 use colonization_rules::tribe::{self, anger_position, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
@@ -1151,7 +1152,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 339] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 340] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1299,6 +1300,7 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 339] = [
         b"Fill in\n@OPTIONS\nOne:\nTwo:\nThree:\nFour:\nFive:\n\0",
     ),
     (b"POPNAME", b"Name the colony\n@PROMPT\nName:\n\0"),
+    (b"TRADENAME", b"Name the route\n@PROMPT\nName:\n\0"),
     (b"COLONYFLAG", b"The map shows a colony here.\n\0"),
     (b"UNITFLAG", b"The map shows units here.\n\0"),
     (b"TAXOPTIONS", b"Pay the %NUMBER0 more\nDump %STRING3 at %NUMBER1%%\n\0"),
@@ -8522,7 +8524,7 @@ fn check_menu_items_of(case: &CheckMenuCase) -> Vec<u8> {
 
     let mut system = quiet_system();
     let mut controls = Controls::default();
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let menu = Menu {
         handle: case.handle,
     };
@@ -8530,7 +8532,7 @@ fn check_menu_items_of(case: &CheckMenuCase) -> Vec<u8> {
         &mut game,
         &mut system,
         &mut controls,
-        &report,
+        &mut report,
         &menu,
         START_FONTS[0],
     );
@@ -13013,7 +13015,7 @@ fn colony_win_draw_fort_matches_the_original() {
             game,
             system,
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             &case.port(),
             &case.frame().rect,
             &window,
@@ -13183,7 +13185,7 @@ fn draw_building_site_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &drawn.port(),
         &drawn.frame().rect,
         &ColonyWindow { colony, panel: 0 },
@@ -13392,7 +13394,7 @@ fn draw_building_sites_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &colony_screen,
         &drawn.screen(),
         &ColonyWindow {
@@ -13707,7 +13709,7 @@ fn draw_miscellaneous_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &colony_screen,
         &case.screen(),
         &ColonyWindow { colony, panel: 0 },
@@ -17612,7 +17614,7 @@ fn draw_map_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         case.map.drawn.numbers[0] != 0,
         START_FONTS[0],
     );
@@ -17708,7 +17710,7 @@ fn redraw_map_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &MainScreenWindow {
             object: SMALL_MAP_OBJECT,
             parts: &small_map,
@@ -17822,7 +17824,7 @@ fn set_center_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         x,
         y,
         case.is_cursor_moved != 0,
@@ -17937,7 +17939,7 @@ fn possibly_center_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         (x1, y1),
         (x2, y2),
         centring.is_cursor_moved != 0,
@@ -18057,7 +18059,7 @@ fn set_map_view_mode_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         case.zoom,
         START_FONTS[0],
     );
@@ -18117,7 +18119,7 @@ fn force_map_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         x,
         y,
         START_FONTS[0],
@@ -18184,7 +18186,7 @@ fn delete_colony_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         case.colony,
         START_FONTS[0],
     );
@@ -18429,7 +18431,7 @@ fn close_move_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         case.start[0],
         case.start[1],
         case.limit,
@@ -18556,7 +18558,7 @@ fn move_dist_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         (route.start[0], route.start[1]),
         (route.target[0], route.target[1]),
         case.is_by_sea,
@@ -18605,7 +18607,7 @@ fn find_4_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         route.start[0],
         route.start[1],
         case.wants_sea,
@@ -18711,7 +18713,7 @@ fn far_move_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         (route.start[0], route.start[1]),
         (route.target[0], route.target[1]),
         START_FONTS[0],
@@ -18846,7 +18848,7 @@ fn compute_moves_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         START_FONTS[0],
     );
     let mut answer = game.coarse_land.as_flattened().to_vec();
@@ -19191,7 +19193,7 @@ fn collect_stats_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         case.nation,
         START_FONTS[0],
     );
@@ -19514,7 +19516,7 @@ fn plan_strategy_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         case.census.nation,
         START_FONTS[0],
     );
@@ -21460,13 +21462,13 @@ fn draw_unit_stack_case(
 ) -> ([i16; 2], Vec<u8>) {
     set_up_unit_stack_case(case, game, system);
     let [active, blink, ..] = case.stack;
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
     generate_unit_stack(
         game,
         system,
         &mut controls,
-        &report,
+        &mut report,
         0,
         active,
         blink,
@@ -21485,9 +21487,16 @@ fn draw_active_unit_case(
     let [is_blinking, blink, ..] = case.stack;
     game.header.set_selected_unit(0);
     game.is_unit_blinking = is_blinking != 0;
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
-    generate_active_unit(game, system, &mut controls, &report, blink, START_FONTS[0]);
+    generate_active_unit(
+        game,
+        system,
+        &mut controls,
+        &mut report,
+        blink,
+        START_FONTS[0],
+    );
     (NO_NUMBERS, Vec::new())
 }
 
@@ -21623,13 +21632,13 @@ fn draw_unit_case(
     system: &mut NotingSystem,
 ) -> ([i16; 2], Vec<u8>) {
     set_up_unit_case(case, game, system);
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
     generate_unit(
         game,
         system,
         &mut controls,
-        &report,
+        &mut report,
         case.unit[0],
         START_FONTS[0],
     );
@@ -21739,14 +21748,14 @@ fn draw_units_region_case(
     system: &mut NotingSystem,
 ) -> ([i16; 2], Vec<u8>) {
     set_up_units_region_case(case, game, system);
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
     let [column, row, columns, rows] = case.rectangle;
     generate_units_region(
         game,
         system,
         &mut controls,
-        &report,
+        &mut report,
         column,
         row,
         columns,
@@ -21812,9 +21821,9 @@ fn draw_units_view_case(
 ) -> ([i16; 2], Vec<u8>) {
     set_up_units_region_case(&case.region, game, system);
     [game.view.columns, game.view.rows] = case.size;
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
-    generate_units(game, system, &mut controls, &report, START_FONTS[0]);
+    generate_units(game, system, &mut controls, &mut report, START_FONTS[0]);
     (NO_NUMBERS, Vec::new())
 }
 
@@ -21889,9 +21898,9 @@ fn draw_cursor_update_case(
     game.is_second_blink_half = case.is_second_blink_half != 0;
     let [column, row] = case.cursor;
     game.cursor = MapCursor { column, row };
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
-    game_brains_cursor_update(game, system, &mut controls, &report, START_FONTS[0]);
+    game_brains_cursor_update(game, system, &mut controls, &mut report, START_FONTS[0]);
     let cursor = [game.cursor.column, game.cursor.row];
     (cursor, Vec::new())
 }
@@ -26179,13 +26188,13 @@ fn draw_dock_units_case(
         picture: &picture,
         shown_at: &frame.rect,
     };
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
     europe_win_draw_units(
         game,
         system,
         &mut controls,
-        &report,
+        &mut report,
         &view,
         &europe_screen,
         &drawn.screen(),
@@ -26370,7 +26379,7 @@ fn draw_colony_ships_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &colony_screen,
         &drawn.screen(),
         &window,
@@ -26622,7 +26631,7 @@ fn draw_europe_ships_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &view,
         &europe_screen,
         &drawn.screen(),
@@ -26765,7 +26774,7 @@ fn draw_europe_mode_case(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts.title,
                 parts.view,
                 parts.picture,
@@ -26781,7 +26790,7 @@ type WholeEuropeDrawing = fn(
     &mut Game,
     &mut NotingSystem,
     &mut Controls,
-    &ReportWindowParts,
+    &mut ReportWindowParts,
     TitledWindow,
     &EuropeView,
     &ScreenPicture,
@@ -26821,7 +26830,7 @@ fn draw_the_whole_europe_with(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts.title,
                 parts.view,
                 parts.picture,
@@ -26931,7 +26940,7 @@ type EuropeKeyRoutine = fn(
     &mut Game,
     &mut NotingSystem,
     &mut Controls,
-    &ReportWindowParts,
+    &mut ReportWindowParts,
     EuropeScreenParts,
     PopupFonts,
     i16,
@@ -27209,7 +27218,7 @@ fn draw_europe_key_case(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts,
                 START_FONTS[0],
                 key,
@@ -27347,7 +27356,7 @@ fn draw_colony_units_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &colony_screen,
         &ColonyWindow { colony, panel: 0 },
         START_FONTS[0],
@@ -27398,7 +27407,7 @@ type VoyagePanelRoutine = fn(
     &mut Game,
     &mut NotingSystem,
     &mut Controls,
-    &ReportWindowParts,
+    &mut ReportWindowParts,
     &EuropeView,
     &ScreenPicture,
     &Screen,
@@ -27527,7 +27536,7 @@ fn draw_voyage_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &view,
         &europe_screen,
         &drawn.screen(),
@@ -28816,7 +28825,7 @@ fn report_win_ctor_matches_the_original() {
             report_window_of_all_bytes(byte);
         report_win_ctor(&mut window, &mut minimize_control, &mut close_control);
         ported_results.extend(made_report_window_bytes(
-            &window,
+            &mut window,
             &minimize_control,
             &close_control,
             byte,
@@ -28840,7 +28849,7 @@ fn report_window_of_all_bytes(byte: u8) -> (ReportWindowParts, Control, Control)
 /// A made report window's parts as the oracle writes them, where every byte of the object
 /// was `byte` before it was made.
 fn made_report_window_bytes(
-    window: &ReportWindowParts,
+    window: &mut ReportWindowParts,
     minimize_control: &Control,
     close_control: &Control,
     byte: u8,
@@ -29089,7 +29098,7 @@ fn main_win_ctor_matches_the_original() {
             byte,
         ));
         ported_results.extend(made_report_window_bytes(
-            &window.report,
+            &mut window.report,
             &controls.report_minimize,
             &controls.report_close,
             byte,
@@ -33653,7 +33662,7 @@ impl MakeWindowCase {
             popup.window_height,
         ) = self.place;
         system.calls.clear();
-        let given = popup_make_window(&game, &mut system, &mut popup);
+        let given = popup_make_window(&game, &mut system, &report_window_showing(-1), &mut popup);
         let is_made = given == WINDOW_MADE;
         let window = &popup.window;
         let mut bytes = numbers_bytes(&[
@@ -33954,7 +33963,7 @@ impl MakeControlsCase {
 
     fn ported_answer(&self) -> Vec<u8> {
         let (mut game, mut system, mut popup, _) = self.sized();
-        popup_make_window(&game, &mut system, &mut popup);
+        popup_make_window(&game, &mut system, &report_window_showing(-1), &mut popup);
         let look = &mut game.control_look;
         look.control_font = FONT_BEFORE_MAKING;
         look.button_font = FONT_BEFORE_MAKING;
@@ -34093,7 +34102,7 @@ impl CloseCase {
         let (mut game, mut system, mut popup, _) = self.made.sized();
         let mut controls = Controls::default();
         if !matches!(self.closing, Closing::BeforeShown) {
-            popup_make_window(&game, &mut system, &mut popup);
+            popup_make_window(&game, &mut system, &report_window_showing(-1), &mut popup);
             popup_make_controls(&mut game, &mut system, &mut controls, &mut popup);
             number_control_windows(&mut controls, &popup);
         }
@@ -34197,7 +34206,7 @@ impl InitCase {
         let (mut game, mut system, mut popup, _) = self.made.sized();
         let mut controls = Controls::default();
         if self.shown {
-            popup_make_window(&game, &mut system, &mut popup);
+            popup_make_window(&game, &mut system, &report_window_showing(-1), &mut popup);
             popup_make_controls(&mut game, &mut system, &mut controls, &mut popup);
             number_control_windows(&mut controls, &popup);
             popup.flags |= DRAWN_FLAG;
@@ -34263,7 +34272,14 @@ impl InitCase {
     fn destroyed_answer(&self) -> Vec<u8> {
         let (mut game, mut system, mut controls, mut popup) = self.given();
         game.main_window.disabled = 1;
-        popup_dtor(&mut game, &mut system, &mut controls, &mut popup, self.font);
+        popup_dtor(
+            &mut game,
+            &mut system,
+            &mut controls,
+            &mut report_window_showing(-1),
+            &mut popup,
+            self.font,
+        );
         let mut bytes = self.started_popup_bytes(&game, &popup, None);
         let arena = &popup.arena;
         bytes.extend([
@@ -34422,8 +34438,17 @@ struct StartCase {
     plain_start: Option<PlainPopupStart>,
 }
 
-type PlainPopupStart =
-    fn(&mut Game, &mut NotingSystem, &mut Controls, &mut Popup, &[u8], i16, i16, PopupFonts) -> i16;
+type PlainPopupStart = fn(
+    &mut Game,
+    &mut NotingSystem,
+    &mut Controls,
+    &mut ReportWindowParts,
+    &mut Popup,
+    &[u8],
+    i16,
+    i16,
+    PopupFonts,
+) -> i16;
 
 impl StartCase {
     fn oracle_input(&self) -> Vec<u8> {
@@ -34483,11 +34508,13 @@ impl StartCase {
             typed,
         };
         let mut controls = Controls::default();
+        let mut report = report_window_showing(-1);
         let started = match self.plain_start {
             Some(start) => start(
                 &mut game,
                 &mut system,
                 &mut controls,
+                &mut report,
                 &mut popup,
                 text.name,
                 text.chosen,
@@ -34498,6 +34525,7 @@ impl StartCase {
                 &mut game,
                 &mut system,
                 &mut controls,
+                &mut report,
                 &mut popup,
                 text,
                 self.place,
@@ -34639,7 +34667,7 @@ type AskingRoutine = fn(
     &mut Game,
     &mut NotingSystem,
     &mut Controls,
-    &ReportWindowParts,
+    &mut ReportWindowParts,
     PopupText,
     i16,
     PopupFonts,
@@ -34714,6 +34742,7 @@ struct AskCase {
     stop_naming: Option<StopNaming>,
     cargo_order: Option<CargoOrderCase>,
     route_box: Option<Box<RouteBoxCase>>,
+    trade_route_click: Option<Box<TradeRouteClickCase>>,
     overboard: Option<OverboardCase>,
     capture: Option<CaptureCase>,
     kill: Option<KillCase>,
@@ -43006,6 +43035,159 @@ impl RouteBoxCase {
     }
 }
 
+/// A click on the trade routes report, laid over the ports' case: a click on the route
+/// editor's panel as `route_box_parse`'s, its column and row unused; whether a click is
+/// being handled already; the report's rectangle; the column and row clicked; the height of
+/// the game's small font; and whether the report has a routine that lays it out.
+#[derive(Clone)]
+struct TradeRouteClickCase {
+    route_box: RouteBoxCase,
+    busy: i16,
+    click: TradeRouteClick,
+    small_font_height: i16,
+}
+
+/// What the report window is given before it is clicked, and where it is clicked.
+#[derive(Clone, Copy, Default)]
+struct TradeRouteClick {
+    area: Rect,
+    x: i16,
+    y: i16,
+    has_relayout: bool,
+}
+
+thread_local! {
+    static TRADE_ROUTE_CLICK: Cell<TradeRouteClick> = Cell::new(TradeRouteClick::default());
+    static REPORT_DISABLED_AFTER_CLICK: Cell<i8> = const { Cell::new(0) };
+}
+
+/// Matches `rust/rules/src/trade_route_click.rs`: the rows of the panel of stops.
+const TRADE_REPORT_STOP_ROWS: std::ops::Range<i16> = 0x69..0x195;
+/// Reports from empty to as wide as the panel of stops is clicked in `route_box_parse`'s
+/// cases, and from empty to past the last row of stops. A report 0x1a rows high ends on the
+/// line that names the route when the small font is empty, and one 200 high among the stops.
+const TRADE_REPORT_WIDTHS: [i16; 4] = [0, 300, 640, 700];
+const TRADE_REPORT_HEIGHTS: [i16; 5] = [0, 0x1a, 200, 420, 480];
+/// How far outside the report a click may land.
+const TRADE_REPORT_MARGIN: i16 = 8;
+/// Rows clicked near the top, where the line that names the route is.
+const TRADE_REPORT_TOP_ROWS: u32 = 0x78;
+const TRADE_CLICK_BUSY_FLAGS: [i16; 7] = [0, 0, 0, 0, 0, 1, 7];
+const SMALL_FONT_HEIGHTS: [i16; 5] = [0, 9, 11, 20, 40];
+
+fn random_trade_route_click(dice: &mut Dice) -> TradeRouteClickCase {
+    let width = dice.pick(&TRADE_REPORT_WIDTHS);
+    let height = dice.pick(&TRADE_REPORT_HEIGHTS);
+    let left = dice.roll(200) as i16;
+    let top = dice.roll(120) as i16;
+    let area = Rect {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+    let x =
+        left - TRADE_REPORT_MARGIN + dice.roll((width + 2 * TRADE_REPORT_MARGIN + 1) as u32) as i16;
+    let y = match dice.roll(3) {
+        0 => top - TRADE_REPORT_MARGIN + dice.roll(TRADE_REPORT_TOP_ROWS) as i16,
+        1 => dice.pick(&[top - 1, top, top + height, top + height + 1]),
+        _ => {
+            top - TRADE_REPORT_MARGIN
+                + dice.roll((height + 2 * TRADE_REPORT_MARGIN + 1) as u32) as i16
+        }
+    };
+    TradeRouteClickCase {
+        route_box: random_route_box(dice),
+        busy: dice.pick(&TRADE_CLICK_BUSY_FLAGS),
+        click: TradeRouteClick {
+            area,
+            x,
+            y,
+            has_relayout: dice.roll(2) == 0,
+        },
+        small_font_height: dice.pick(&SMALL_FONT_HEIGHTS),
+    }
+}
+
+impl TradeRouteClickCase {
+    /// The answers the popups the click may run can give: those of `route_box_parse`'s
+    /// popups for a click on the panel of stops, and those of the popup that asks for the
+    /// route's name otherwise.
+    fn answers(&self) -> &'static [i16] {
+        let TradeRouteClick { area, x, y, .. } = self.click;
+        let is_inside = in_rect(&area, x, y);
+        if self.busy == 0 && is_inside && TRADE_REPORT_STOP_ROWS.contains(&(y - area.top)) {
+            if x - area.left < ROUTE_BOX_STRIPS_LEFT {
+                return &PORT_ANSWERS;
+            }
+            return &CARGO_ORDER_ANSWERS;
+        }
+        &ASK_ANSWERS
+    }
+
+    fn oracle_input(&self) -> Vec<u8> {
+        let TradeRouteClick {
+            area,
+            x,
+            y,
+            has_relayout,
+        } = self.click;
+        let mut bytes = self.route_box.oracle_input();
+        bytes.extend(numbers_bytes(&[
+            self.busy,
+            area.left,
+            area.top,
+            area.right,
+            area.bottom,
+            x,
+            y,
+            self.small_font_height,
+            i16::from(has_relayout),
+        ]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        self.route_box.set_up(game);
+        set_route(game, self.route_box.naming.stop);
+        game.trade_click_busy = self.busy;
+        game.fonts.small.height = self.small_font_height;
+        game.event_window = REPORT_WINDOW_DIALOG;
+        TRADE_ROUTE_CLICK.with(|click| click.set(self.click));
+    }
+
+    /// Gives the report window what the case gives it, and clicks it.
+    fn click(
+        game: &mut Game,
+        system: &mut NotingSystem,
+        controls: &mut Controls,
+        report: &mut ReportWindowParts,
+        fonts: PopupFonts,
+    ) {
+        let click = TRADE_ROUTE_CLICK.with(Cell::get);
+        report.child.frame.rect = click.area;
+        report.child.window.game.relayout = if click.has_relayout {
+            RELAYOUT_HANDLER
+        } else {
+            Handler::NONE
+        };
+        report_win_on_trade_route_click(game, system, controls, report, click.x, click.y, fonts);
+        REPORT_DISABLED_AFTER_CLICK
+            .with(|disabled| disabled.set(report.child.window.screen.disabled));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = RouteBoxCase::written(game);
+        bytes.extend(numbers_bytes(&[
+            game.trade_click_busy,
+            i16::from(game.popup_parent == MAIN_WINDOW_OBJECT),
+            i16::from(game.event_window == REPORT_WINDOW_DIALOG),
+        ]));
+        bytes.push(REPORT_DISABLED_AFTER_CLICK.with(Cell::get) as u8);
+        bytes
+    }
+}
+
 /// Two powers negotiating on the fortification's small map: the two powers, the game's
 /// flags, the count of turns, the player's power and the strongest; each power's colonists
 /// in colonies and colonists, military power, leader's bytes, flags and treaties with the
@@ -46220,6 +46402,9 @@ impl AskCase {
         if let Some(click) = &self.route_box {
             bytes.extend(click.oracle_input());
         }
+        if let Some(click) = &self.trade_route_click {
+            bytes.extend(click.oracle_input());
+        }
         if let Some(overboard) = &self.overboard {
             bytes.extend(overboard.oracle_input());
         }
@@ -46578,6 +46763,9 @@ impl AskCase {
         if let Some(click) = &self.route_box {
             click.set_up(&mut game);
         }
+        if let Some(click) = &self.trade_route_click {
+            click.set_up(&mut game);
+        }
         if let Some(overboard) = &self.overboard {
             overboard.set_up(&mut game);
         }
@@ -46834,12 +47022,12 @@ impl AskCase {
             chosen: self.letter_limit,
             typed,
         };
-        let report = report_window_showing(-1);
+        let mut report = report_window_showing(-1);
         let answer = ask(
             &mut game,
             &mut system,
             &mut Controls::default(),
-            &report,
+            &mut report,
             text,
             self.kind,
             self.fonts,
@@ -47045,6 +47233,9 @@ impl AskCase {
         }
         if self.route_box.is_some() {
             bytes.extend(RouteBoxCase::written(&game));
+        }
+        if self.trade_route_click.is_some() {
+            bytes.extend(TradeRouteClickCase::written(&game));
         }
         if let Some(trade) = &self.trade {
             bytes.extend(trade.written(&game, self.letter_limit));
@@ -47396,6 +47587,9 @@ enum Asking {
     /// The route editor's panel of stops is clicked, as the ports' case and the click's lay
     /// out.
     ParsingRouteBox,
+    /// The trade routes report is clicked, as the ports' case and the report's click lay
+    /// out.
+    ClickingTradeRoutes,
     /// A power names its land, as the landing's case lays out.
     Landing,
     /// The crown goes to war, as the created unit's case and the war's lay out.
@@ -47648,6 +47842,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::Negotiating
         | Asking::NamingStop
         | Asking::ParsingRouteBox
+        | Asking::ClickingTradeRoutes
         | Asking::OrderingCargo
         | Asking::Landing
         | Asking::Purchasing
@@ -47767,6 +47962,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                 | Asking::Negotiating
                 | Asking::NamingStop
                 | Asking::ParsingRouteBox
+                | Asking::ClickingTradeRoutes
                 | Asking::OrderingCargo
                 | Asking::Landing
                 | Asking::Purchasing
@@ -48289,6 +48485,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ParsingRouteBox => Some(Box::new(random_route_box(dice))),
         _ => None,
     };
+    let trade_route_click = match asking {
+        Asking::ClickingTradeRoutes => Some(Box::new(random_trade_route_click(dice))),
+        _ => None,
+    };
     let port_order = match asking {
         Asking::OrderingToPort => Some(PortOrder {
             game_flags: dice.pick(&PORT_ORDER_FLAGS),
@@ -48361,6 +48561,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::OrderingToPort
         | Asking::NamingStop
         | Asking::ParsingRouteBox
+        | Asking::ClickingTradeRoutes
         | Asking::OrderingCargo => Some(random_port_asking(dice)),
         _ => None,
     };
@@ -48418,6 +48619,10 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         Asking::ParsingRouteBox => match &route_box {
             Some(click) if click.is_on_the_colony() => &PORT_ANSWERS,
             _ => &CARGO_ORDER_ANSWERS,
+        },
+        Asking::ClickingTradeRoutes => match &trade_route_click {
+            Some(click) => click.answers(),
+            None => &ASK_ANSWERS,
         },
         Asking::TryingJob
         | Asking::AddingToColony
@@ -48518,6 +48723,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         stop_naming,
         cargo_order,
         route_box,
+        trade_route_click,
         overboard,
         capture,
         kill,
@@ -48624,7 +48830,7 @@ const LARGEST_STRENGTH_SCORED: i16 = 0xff;
 fn are_defence_scores_within_16_bits(case: &AskCase) -> bool {
     let mut game = case.game();
     let mut system = case.system();
-    let report = report_window_showing(-1);
+    let mut report = report_window_showing(-1);
     let mut controls = Controls::default();
     let mut unit = top_unit(&game.units, case.letter_limit);
     while unit >= 0 {
@@ -48632,7 +48838,7 @@ fn are_defence_scores_within_16_bits(case: &AskCase) -> bool {
             &mut game,
             &mut system,
             &mut controls,
-            &report,
+            &mut report,
             unit,
             case.kind,
             case.fonts,
@@ -49970,7 +50176,7 @@ fn draw_teepee_case(
         game,
         system,
         &mut controls,
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &case.drawn.port(),
         settlement,
         case.drawn.inside[0],
@@ -50173,10 +50379,10 @@ mod combat_analysis_check {
         let mut window = game_window_of_all_bytes(0);
         window.port.window = GAME_WINDOW_SURFACE;
         let mut controls = Controls::default();
-        let report = report_window_showing(-1);
+        let mut report = report_window_showing(-1);
         let mut windows = AnalysisWindows {
             controls: &mut controls,
-            report: &report,
+            report: &mut report,
             fonts: START_FONTS[0],
             window: &mut window,
             object: INITIALISED_SCREEN_AT,
@@ -50707,7 +50913,7 @@ mod stat_win_stats_check {
         let redraw = |game: &mut Game,
                       system: &mut NotingSystem,
                       controls: &mut Controls,
-                      report: &ReportWindowParts,
+                      report: &mut ReportWindowParts,
                       panel: InformationPanel,
                       fonts: PopupFonts| {
             system.pair = case.scale;
@@ -50725,7 +50931,7 @@ mod stat_win_stats_check {
             &mut Game,
             &mut NotingSystem,
             &mut Controls,
-            &ReportWindowParts,
+            &mut ReportWindowParts,
             InformationPanel,
             PopupFonts,
         ),
@@ -50771,8 +50977,15 @@ mod stat_win_stats_check {
             picture: &picture,
         };
         let mut controls = Controls::default();
-        let report = report_window_showing(-1);
-        redraw(game, system, &mut controls, &report, panel, START_FONTS[0]);
+        let mut report = report_window_showing(-1);
+        redraw(
+            game,
+            system,
+            &mut controls,
+            &mut report,
+            panel,
+            START_FONTS[0],
+        );
         (
             [game.current.colony_requested, weighted_title(&title) as i16],
             game.current.tribe_nation.to_le_bytes().to_vec(),
@@ -50922,7 +51135,7 @@ mod stat_win_stats_check {
         let redraw = |game: &mut Game,
                       system: &mut NotingSystem,
                       controls: &mut Controls,
-                      report: &ReportWindowParts,
+                      report: &mut ReportWindowParts,
                       panel: InformationPanel,
                       fonts: PopupFonts| {
             game.header.set_selected_unit(NO_UNIT);
@@ -51580,7 +51793,7 @@ mod unit_article_check {
             game,
             system,
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             &case.drawn.port(),
             &case.drawn.frame(),
             &mut entries,
@@ -51841,7 +52054,7 @@ fn draw_villages_matches_the_original() {
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 &case.drawn.port(),
                 START_FONTS[0],
             );
@@ -51865,7 +52078,7 @@ fn draw_villages_region_matches_the_original() {
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 first_column,
                 first_row,
                 columns,
@@ -51891,7 +52104,7 @@ fn draw_settlements_view_matches_the_original() {
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 START_FONTS[0],
             );
             ([0, 0], settlements_angers(game))
@@ -52101,7 +52314,7 @@ fn draw_mini_cell_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &picture,
         first_column,
         first_row,
@@ -52127,7 +52340,7 @@ fn draw_whole_mini_map_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &drawn.port(),
         &drawn.screen(),
         &drawn.frame(),
@@ -52307,7 +52520,7 @@ fn draw_mini_blast_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &picture,
         first_column,
         first_row,
@@ -52349,7 +52562,7 @@ fn mini_win_draw_matches_the_original() {
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 &drawn.port(),
                 &drawn.screen(),
                 &drawn.frame(),
@@ -52383,7 +52596,7 @@ fn mini_win_mini_update_matches_the_original() {
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 &drawn.port(),
                 &drawn.screen(),
                 &drawn.frame(),
@@ -52479,7 +52692,7 @@ fn mini_win_update_terrain_matches_the_original() {
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 &picture,
                 first_column,
                 first_row,
@@ -52594,7 +52807,7 @@ fn update_terrain_region_matches_the_original() {
             game,
             system,
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             &mini_map,
             first_column,
             first_row,
@@ -52792,7 +53005,7 @@ fn draw_map_region_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &mini_map,
         column,
         row,
@@ -52875,7 +53088,7 @@ fn set_view_mode_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &mini_map,
         &Menu {
             handle: case.menu_handle,
@@ -53785,12 +53998,19 @@ fn allied_invasion_matches_the_original() {
             let mercenaries = MERCENARIES_LANDING.with(Cell::get);
             let mut clock = ClockReporting { ticks: 0 };
             with_the_map_asked_over(|mini_map, _| {
-                let windows = LandingWindows {
+                let mut windows = LandingWindows {
                     report,
                     mini_map,
                     fonts,
                 };
-                allied_invasion(game, system, &mut clock, controls, &windows, mercenaries);
+                allied_invasion(
+                    game,
+                    system,
+                    &mut clock,
+                    controls,
+                    &mut windows,
+                    mercenaries,
+                );
             });
             0
         },
@@ -53922,12 +54142,12 @@ fn buy_mercs_matches_the_original() {
         |game, system, controls, report, _, _, fonts| {
             let mut clock = ClockReporting { ticks: 0 };
             with_the_map_asked_over(|mini_map, _| {
-                let windows = LandingWindows {
+                let mut windows = LandingWindows {
                     report,
                     mini_map,
                     fonts,
                 };
-                buy_mercs(game, system, &mut clock, controls, &windows);
+                buy_mercs(game, system, &mut clock, controls, &mut windows);
             });
             0
         },
@@ -54172,12 +54392,12 @@ fn king_invasion_matches_the_original() {
             let nation = INVADED_NATION.with(Cell::get);
             let mut clock = ClockReporting { ticks: 0 };
             with_the_map_asked_over(|mini_map, _| {
-                let windows = LandingWindows {
+                let mut windows = LandingWindows {
                     report,
                     mini_map,
                     fonts,
                 };
-                king_invasion(game, system, &mut clock, controls, &windows, nation);
+                king_invasion(game, system, &mut clock, controls, &mut windows, nation);
             });
             0
         },
@@ -54584,7 +54804,7 @@ fn negotiate_tribe_matches_the_original() {
             let [nation, tribe_nation, unit, direction] = VISIT_CALL.with(Cell::get);
             let mut clock = ClockReporting { ticks: 0 };
             let has_acted = with_the_map_asked_over(|mini_map, _| {
-                let windows = LandingWindows {
+                let mut windows = LandingWindows {
                     report,
                     mini_map,
                     fonts,
@@ -54594,7 +54814,7 @@ fn negotiate_tribe_matches_the_original() {
                     system,
                     &mut clock,
                     controls,
-                    &windows,
+                    &mut windows,
                     nation,
                     tribe_nation,
                     unit,
@@ -54736,12 +54956,12 @@ fn revolution_check_matches_the_original() {
             let nation = WAR_TURN_NATION.with(Cell::get);
             let mut clock = ClockReporting { ticks: 0 };
             with_the_map_asked_over(|mini_map, _| {
-                let windows = LandingWindows {
+                let mut windows = LandingWindows {
                     report,
                     mini_map,
                     fonts,
                 };
-                revolution_check(game, system, &mut clock, controls, &windows, nation);
+                revolution_check(game, system, &mut clock, controls, &mut windows, nation);
             });
             0
         },
@@ -54897,12 +55117,12 @@ fn rebel_check_matches_the_original() {
             let nation = WAR_TURN_NATION.with(Cell::get);
             let mut clock = ClockReporting { ticks: 0 };
             with_the_map_asked_over(|mini_map, _| {
-                let windows = LandingWindows {
+                let mut windows = LandingWindows {
                     report,
                     mini_map,
                     fonts,
                 };
-                rebel_check(game, system, &mut clock, controls, &windows, nation);
+                rebel_check(game, system, &mut clock, controls, &mut windows, nation);
             });
             0
         },
@@ -55017,7 +55237,7 @@ type UnitTurnEnder = fn(
     &mut NotingSystem,
     &mut ClockReporting,
     &mut Controls,
-    &ReportWindowParts,
+    &mut ReportWindowParts,
     &TurnEndWindows,
     PopupFonts,
 ) -> i16;
@@ -55226,7 +55446,7 @@ fn active_unit_tile_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &mini_map,
         case.blink,
         START_FONTS[0],
@@ -55349,7 +55569,7 @@ fn slide_icon_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &mini_map,
         0,
         case.flags,
@@ -55556,7 +55776,7 @@ fn animate_unit_move_making_every_call(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &mini_map,
         0,
         slide.flags,
@@ -56899,81 +57119,95 @@ fn text_dialogs_started_match_the_original() {
     let starts: [(&str, PlainPopupStart); 13] = [
         (
             "show_plain_dialog_1008_cd53",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                show_plain_dialog_1008_cd53(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                show_plain_dialog_1008_cd53(
+                    game, system, controls, report, popup, name, kind, fonts,
+                )
             },
         ),
         (
             "show_plain_dialog_1010_ec06",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                show_plain_dialog_1010_ec06(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                show_plain_dialog_1010_ec06(
+                    game, system, controls, report, popup, name, kind, fonts,
+                )
             },
         ),
         (
             "show_plain_dialog_1018_b41f",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                show_plain_dialog_1018_b41f(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                show_plain_dialog_1018_b41f(
+                    game, system, controls, report, popup, name, kind, fonts,
+                )
             },
         ),
         (
             "show_plain_dialog_1020_a8d3",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                show_plain_dialog_1020_a8d3(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                show_plain_dialog_1020_a8d3(
+                    game, system, controls, report, popup, name, kind, fonts,
+                )
             },
         ),
         (
             "show_plain_dialog_1028_e43b",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                show_plain_dialog_1028_e43b(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                show_plain_dialog_1028_e43b(
+                    game, system, controls, report, popup, name, kind, fonts,
+                )
             },
         ),
         (
             "show_plain_dialog_1030_ebb7",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                show_plain_dialog_1030_ebb7(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                show_plain_dialog_1030_ebb7(
+                    game, system, controls, report, popup, name, kind, fonts,
+                )
             },
         ),
         (
             "show_plain_dialog_1048_dde3",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                show_plain_dialog_1048_dde3(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                show_plain_dialog_1048_dde3(
+                    game, system, controls, report, popup, name, kind, fonts,
+                )
             },
         ),
         (
             "text_plain_step_1010_ed15",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                text_plain_step_1010_ed15(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                text_plain_step_1010_ed15(game, system, controls, report, popup, name, kind, fonts)
             },
         ),
         (
             "text_plain_step_1048_de5f",
-            |game, system, controls, popup, name, _, kind, fonts| {
-                text_plain_step_1048_de5f(game, system, controls, popup, name, kind, fonts)
+            |game, system, controls, report, popup, name, _, kind, fonts| {
+                text_plain_step_1048_de5f(game, system, controls, report, popup, name, kind, fonts)
             },
         ),
         (
             "show_plain_step_1010_e484",
-            |game, system, controls, popup, name, _, _, fonts| {
-                show_plain_step_1010_e484(game, system, controls, popup, name, fonts)
+            |game, system, controls, report, popup, name, _, _, fonts| {
+                show_plain_step_1010_e484(game, system, controls, report, popup, name, fonts)
             },
         ),
         (
             "show_plain_step_1048_e8e4",
-            |game, system, controls, popup, name, _, _, fonts| {
-                show_plain_step_1048_e8e4(game, system, controls, popup, name, fonts)
+            |game, system, controls, report, popup, name, _, _, fonts| {
+                show_plain_step_1048_e8e4(game, system, controls, report, popup, name, fonts)
             },
         ),
         (
             "show_text_dialog_1048_e35c",
-            |game, system, controls, popup, name, _, _, fonts| {
-                show_text_dialog_1048_e35c(game, system, controls, popup, name, fonts)
+            |game, system, controls, report, popup, name, _, _, fonts| {
+                show_text_dialog_1048_e35c(game, system, controls, report, popup, name, fonts)
             },
         ),
         (
             "win_draw_text_default",
-            |game, system, controls, popup, name, chosen, kind, fonts| {
+            |game, system, controls, report, popup, name, chosen, kind, fonts| {
                 popup.flags = kind & !DRAWN_FLAG;
-                win_draw_text_default(game, system, controls, popup, name, chosen, fonts);
+                win_draw_text_default(game, system, controls, report, popup, name, chosen, fonts);
                 0
             },
         ),
@@ -57032,13 +57266,14 @@ impl DrawPopupCase {
         ] = self.colours;
         system.focus_noted_by_id = true;
         let mut controls = Controls::default();
+        let report = report_window_showing(-1);
         for drawing in 1..=self.drawings {
             system.calls.clear();
             if drawing == self.drawings && self.is_last_by_port_update {
                 let current = game.popup_is_current.then_some(&mut popup);
-                port_update(&mut game, &mut system, &mut controls, current);
+                port_update(&mut game, &mut system, &mut controls, &report, current);
             } else {
-                popup_draw(&mut game, &mut system, &mut controls, &mut popup);
+                popup_draw(&mut game, &mut system, &mut controls, &report, &mut popup);
             }
         }
         (game, system, popup)
@@ -57224,7 +57459,7 @@ struct ExecPopupCase {
 }
 
 type PopupRunThunk =
-    fn(&mut Game, &mut NotingSystem, &mut Controls, &mut Popup, &ReportWindowParts) -> i16;
+    fn(&mut Game, &mut NotingSystem, &mut Controls, &mut Popup, &mut ReportWindowParts) -> i16;
 
 /// Matches `oracle/groups/window_system.c`: how many items a case's answer gives the flags
 /// of, how long the text copied into is, and the byte it and the name slots start as.
@@ -57269,18 +57504,24 @@ impl ExecPopupCase {
         game.message_arguments.names.fill(EXEC_FILL);
         popup.flags |= self.added_flags;
         popup.result = self.answer_before;
-        let report = report_window_showing(self.report);
+        let mut report = report_window_showing(self.report);
         let mut text = [EXEC_FILL; EXEC_TEXT_BYTES];
         let mut controls = Controls::default();
         system.calls.clear();
         let answer = match self.thunk {
-            Some(thunk) => thunk(&mut game, &mut system, &mut controls, &mut popup, &report),
+            Some(thunk) => thunk(
+                &mut game,
+                &mut system,
+                &mut controls,
+                &mut popup,
+                &mut report,
+            ),
             None => popup_exec(
                 &mut game,
                 &mut system,
                 &mut controls,
                 &mut popup,
-                &report,
+                &mut report,
                 self.has_text.then_some(&mut text[..]),
             ),
         };
@@ -57566,7 +57807,7 @@ fn a_ship_beaten_with_no_winner_reads_the_last_colonys_cloth_as_the_winners_kind
             &mut game,
             &mut system,
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             LOSER,
             -1,
             false,
@@ -57636,7 +57877,7 @@ fn the_tax_on_a_hold_sold_abroad_wraps_at_16_bits() {
         &mut game,
         &mut system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         FOREIGN_UNIT as i16,
         case.fonts,
     );
@@ -57794,7 +58035,7 @@ fn exploring_beside_the_pacific_calls_for_its_woodcut_once() {
             &mut system,
             &mut ClockReporting { ticks: 0 },
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             SQUARE.0,
             SQUARE.1,
             NATION,
@@ -58553,7 +58794,7 @@ fn draw_colony_map_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &drawn.port(),
         &drawn.frame().rect,
         &terrain_port(),
@@ -58716,7 +58957,7 @@ fn colony_base_map_case(
         game,
         system,
         &mut Controls::default(),
-        &report_window_showing(-1),
+        &mut report_window_showing(-1),
         &window,
         &mut terrain_port(),
         START_FONTS[0],
@@ -58953,7 +59194,7 @@ fn draw_the_whole_colony(
             system,
             &mut ClockReporting { ticks: 0 },
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             &picture,
             &mut terrain_port(),
             parts.window,
@@ -59063,7 +59304,7 @@ fn draw_colony_mode_case(
             game,
             system,
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             parts,
             title,
             START_FONTS[0],
@@ -59199,7 +59440,7 @@ fn draw_colony_selected_case(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts,
                 title,
                 &mut colony_window,
@@ -59354,7 +59595,7 @@ fn draw_boycott_case(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts,
                 START_FONTS[0],
                 case.goods,
@@ -59508,7 +59749,7 @@ fn draw_grant_case(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts,
                 START_FONTS[0],
             );
@@ -59640,7 +59881,7 @@ fn draw_custom_house_case(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts,
                 title,
                 ColonyWindowObject {
@@ -59756,7 +59997,7 @@ type PurchaseRoutine = fn(
     &mut Game,
     &mut NotingSystem,
     &mut Controls,
-    &ReportWindowParts,
+    &mut ReportWindowParts,
     ColonyScreenParts,
     TitledWindow,
     &mut i16,
@@ -59814,7 +60055,7 @@ fn draw_hammer_buy_case(
                 game,
                 system,
                 &mut Controls::default(),
-                &report_window_showing(-1),
+                &mut report_window_showing(-1),
                 parts,
                 title,
                 &mut timer,
@@ -59996,7 +60237,7 @@ fn draw_misc_button_case(
             game,
             system,
             &mut Controls::default(),
-            &report_window_showing(-1),
+            &mut report_window_showing(-1),
             parts,
             &mut timer,
             &mut shown,
@@ -60301,14 +60542,14 @@ const COLONY_PLAN_SEEDS: [u32; 3] = [0x6c01, 0x1234, 0xbeef];
 const COLONY_PLAN_CASES: usize = 2000;
 
 type ColonyPlanning =
-    fn(&mut Game, &mut NotingSystem, &mut dyn TickClock, &mut Controls, &LandingWindows, i16);
+    fn(&mut Game, &mut NotingSystem, &mut dyn TickClock, &mut Controls, &mut LandingWindows, i16);
 
 fn plan_the_colony_with(
     planning: ColonyPlanning,
     game: &mut Game,
     system: &mut NotingSystem,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let colony = COLONY_PLANNED.with(Cell::get);
@@ -60320,12 +60561,12 @@ fn plan_the_colony_with(
         frame: &Rect::default(),
         map_area: &Rect::default(),
     };
-    let windows = LandingWindows {
+    let mut windows = LandingWindows {
         report,
         mini_map: &mini_map,
         fonts,
     };
-    planning(game, system, &mut clock, controls, &windows, colony);
+    planning(game, system, &mut clock, controls, &mut windows, colony);
     0
 }
 
@@ -60509,6 +60750,24 @@ fn route_box_parse_matches_the_original() {
         Asking::ParsingRouteBox,
         4000,
         0x5d04,
+    );
+}
+
+/// A click on the trade routes report, inside and outside it, on its panel of stops, on the
+/// line that names the route and elsewhere, while a click is or is not handled already. The
+/// popups run over the report window. Left out: a click handled while the report is not the
+/// window whose event is handled, which the original reads through whatever that window is.
+#[test]
+fn report_win_on_trade_route_click_matches_the_original() {
+    assert_popups_asked_as_the_original(
+        "ReportWin_OnTradeRouteClick",
+        |game, system, controls, report, _, _, fonts| {
+            TradeRouteClickCase::click(game, system, controls, report, fonts);
+            0
+        },
+        Asking::ClickingTradeRoutes,
+        4000,
+        0x5d08,
     );
 }
 
@@ -61055,7 +61314,7 @@ fn start_indians_matches_the_original() {
     }
     let mut oracle_input = Vec::new();
     let mut ported_results = Vec::new();
-    let report = ReportWindowParts {
+    let mut report = ReportWindowParts {
         child: child_window_of_all_bytes(0).0,
         close_button: filled_image_button(0),
         report: ReportWindow::default(),
@@ -61073,7 +61332,7 @@ fn start_indians_matches_the_original() {
             &mut system,
             &mut ClockReporting { ticks: 0 },
             &mut Controls::default(),
-            &report,
+            &mut report,
             fonts,
         );
         ported_results.extend(start_indians_answer(&game, &system));

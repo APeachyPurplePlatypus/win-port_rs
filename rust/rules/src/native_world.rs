@@ -98,7 +98,7 @@ pub fn start_indians(
     host: &mut (impl OpeningHost + SystemControls + CdPlayer + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     random_activate(&mut game.random, host);
@@ -420,7 +420,7 @@ fn place_brave(
     host: &mut (impl OpeningHost + SystemControls + CdPlayer + SoundPlayer),
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     settlement_index: i16,
     fonts: PopupFonts,
 ) {

@@ -27,7 +27,7 @@ pub fn cheat_menu_human(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     game.popup_figure = ASKING_FIGURE;

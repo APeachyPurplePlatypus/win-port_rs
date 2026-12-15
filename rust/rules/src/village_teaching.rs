@@ -114,7 +114,7 @@ pub fn tribe_live(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     nation: i16,
     tribe_nation: i16,
@@ -261,7 +261,7 @@ fn visit_village(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     visit: &Visit,
     fonts: PopupFonts,
 ) -> Option<Outcome> {

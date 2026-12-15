@@ -175,7 +175,7 @@ pub fn negotiate_tribe(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     unit_index: i16,
@@ -230,12 +230,12 @@ fn meet_the_power(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     unit_index: i16,
 ) {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let (report, fonts) = (&mut *windows.report, windows.fonts);
     treaty_on(
         &mut game.nations,
         &mut game.tribes,
@@ -302,7 +302,7 @@ fn call_on_the_power(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     unit_index: i16,
@@ -395,11 +395,11 @@ fn find_the_call(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     unit_index: i16,
     direction: i16,
 ) -> Option<Call> {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let (report, fonts) = (&mut *windows.report, windows.fonts);
     let unit = game.units.records[unit_index as usize];
     let from = (i16::from(unit.x()), i16::from(unit.y()));
     let to = step(game, from, direction);
@@ -486,7 +486,7 @@ fn show_the_arrival(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     call: &Call,
 ) {
     slide_the_mover(game, host, controls, windows, call);
@@ -501,10 +501,10 @@ fn slide_the_mover(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     call: &Call,
 ) {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let (report, fonts) = (&mut *windows.report, windows.fonts);
     set_center(
         game, host, controls, report, call.to.0, call.to.1, false, fonts,
     );
@@ -549,14 +549,14 @@ fn beg_for_food(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     call: &Call,
     feeling: &Feeling,
     hunger: i16,
 ) -> Begging {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let fonts = windows.fonts;
     set_colony(game, call.colony);
     let colony_record = game.current.colony_record;
     let food = game.colonies[colony_record].stock(FOOD);
@@ -575,7 +575,15 @@ fn beg_for_food(
     set_text_arg_i_1030_eb46(&mut game.message_arguments, SECOND_NUMBER, food);
     let answer = if is_played_by_a_person(&game.nation_texts, nation, ROUTINE) {
         show_the_caller(game, host, controls, windows, call);
-        popi(game, host, controls, report, b"INDIANBEGFOOD", tribe, fonts)
+        popi(
+            game,
+            host,
+            controls,
+            windows.report,
+            b"INDIANBEGFOOD",
+            tribe,
+            fonts,
+        )
     } else if nation == SPAIN {
         HANDED_OVER
     } else {
@@ -590,7 +598,16 @@ fn beg_for_food(
             calming = calming.wrapping_mul(CAPITAL_FACTOR);
         }
         let calming = calming_down_to_kept_alarm(game, nation, calming);
-        piss_off(game, host, controls, report, tribe, nation, calming, fonts);
+        piss_off(
+            game,
+            host,
+            controls,
+            windows.report,
+            tribe,
+            nation,
+            calming,
+            fonts,
+        );
         return Begging::Given;
     }
     let anger = village_anger(game, nation);
@@ -608,7 +625,7 @@ fn beg_for_food(
         game,
         host,
         controls,
-        report,
+        windows.report,
         tribe,
         tribe_nation,
         alarm_rise,
@@ -640,7 +657,7 @@ fn give_a_gift(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     call: &Call,
@@ -691,10 +708,10 @@ fn give_a_convert(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
 ) -> bool {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let (report, fonts) = (&mut *windows.report, windows.fonts);
     if is_played_by_a_person(&game.nation_texts, nation, ROUTINE) {
         let colony_name = current_colony_name(game);
         set_name_slot(&mut game.message_arguments, FIRST_NAME, &colony_name);
@@ -734,7 +751,7 @@ fn give_food(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     call: &Call,
     food: i16,
@@ -767,7 +784,7 @@ fn give_goods(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     call: &Call,
     room: i16,
@@ -832,7 +849,7 @@ fn make_a_demand(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     mut call: Call,
@@ -886,7 +903,7 @@ fn comment(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
 ) {
@@ -965,13 +982,13 @@ fn demand_of_the_colony(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     call: &Call,
     demand: Demand,
 ) {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let fonts = windows.fonts;
     let tribe = game.current.tribe_requested;
     set_tribe_mood(game, nation, MOOD_DEMANDED);
     let mut amount = demand.amount;
@@ -988,13 +1005,29 @@ fn demand_of_the_colony(
     let answer = if is_played_by_a_person(&game.nation_texts, nation, ROUTINE) {
         force_mood(game, host, clock, tribe_tune(tribe));
         show_the_caller(game, host, controls, windows, call);
-        popi(game, host, controls, report, b"INDIANCITY", tribe, fonts)
+        popi(
+            game,
+            host,
+            controls,
+            windows.report,
+            b"INDIANCITY",
+            tribe,
+            fonts,
+        )
     } else {
         let mut answer = GIVEN;
         if demand.goods == MUSKETS {
             answer = HANDED_OVER;
         }
-        let top = top_unit_in_square(game, host, controls, report, call.to.0, call.to.1, fonts);
+        let top = top_unit_in_square(
+            game,
+            host,
+            controls,
+            windows.report,
+            call.to.0,
+            call.to.1,
+            fonts,
+        );
         if stack_check(game, top, DEFENDERS_TALLY) != 0 {
             answer = HANDED_OVER;
         }
@@ -1007,7 +1040,16 @@ fn demand_of_the_colony(
     set_village_anger(game, nation, 0);
     let calming = 0i16.wrapping_sub(demand.worth.wrapping_mul(CALMING_PER_VALUE) / PERCENT);
     let calming = calming_down_to_kept_alarm(game, nation, calming);
-    piss_off(game, host, controls, report, tribe, nation, calming, fonts);
+    piss_off(
+        game,
+        host,
+        controls,
+        windows.report,
+        tribe,
+        nation,
+        calming,
+        fonts,
+    );
     let colony_record = game.current.colony_record;
     let stock = game.colonies[colony_record].stock(demand.goods);
     game.colonies[colony_record].set_stock(demand.goods, stock.wrapping_sub(amount));
@@ -1049,12 +1091,12 @@ fn demand_of_the_wagon_train(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     nation: i16,
     tribe_nation: i16,
     call: &Call,
 ) {
-    let (report, fonts) = (windows.report, windows.fonts);
+    let fonts = windows.fonts;
     let tribe = game.current.tribe_requested;
     set_tribe_mood(game, nation, MOOD_DEMANDED);
     let goods = get_cargo(&game.units, call.wagon, 0);
@@ -1068,7 +1110,15 @@ fn demand_of_the_wagon_train(
         force_mood(game, host, clock, tribe_tune(tribe));
         slide_the_mover(game, host, controls, windows, call);
         show_the_caller(game, host, controls, windows, call);
-        popi(game, host, controls, report, b"INDIANWAGONS", tribe, fonts)
+        popi(
+            game,
+            host,
+            controls,
+            windows.report,
+            b"INDIANWAGONS",
+            tribe,
+            fonts,
+        )
     } else {
         HANDED_OVER
     };
@@ -1080,7 +1130,16 @@ fn demand_of_the_wagon_train(
     let value = wagon_goods_value(game, nation, goods);
     let calming =
         0i16.wrapping_sub(value.wrapping_mul(amount).wrapping_mul(CALMING_PER_VALUE) / PERCENT);
-    piss_off(game, host, controls, report, tribe, nation, calming, fonts);
+    piss_off(
+        game,
+        host,
+        controls,
+        windows.report,
+        tribe,
+        nation,
+        calming,
+        fonts,
+    );
     unload_cargo(game, call.wagon, 0);
 }
 
@@ -1117,7 +1176,7 @@ fn show_the_caller(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     call: &Call,
 ) {
     let unit = game.units.records[call.native as usize];

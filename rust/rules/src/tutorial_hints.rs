@@ -97,7 +97,7 @@ pub fn check_tut(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let unit = selected_unit(game, ROUTINE);
@@ -127,7 +127,7 @@ struct Hints<'a, H> {
     game: &'a mut Game,
     host: &'a mut H,
     controls: &'a mut Controls,
-    report: &'a ReportWindowParts,
+    report: &'a mut ReportWindowParts,
     fonts: PopupFonts,
     unit: Unit,
 }

@@ -80,7 +80,7 @@ pub fn colony_win_colony_click_units(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     colony_window: ColonyWindowObject,
     fonts: PopupFonts,
 ) {
@@ -105,14 +105,14 @@ pub fn colony_win_colony_click_units(
     win_disable_1010_e459(host, &mut game.main_window);
     win_enable_1010_e4d4(host, colony_window.screen);
     win_show_and_focus_1010_e4ff(host, controls, colony_window.screen, colony_window.dialog);
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 fn ask_for_orders(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     unit_index: i16,
     fonts: PopupFonts,
@@ -128,7 +128,7 @@ fn ask_for_orders(
         SPECIALTY_NAME_SLOT,
         terminated_text(&specialty_name, 0, ROUTINE),
     );
-    show_plain_step_1010_e484(game, host, controls, popup, ORDERS_TEXT, fonts);
+    show_plain_step_1010_e484(game, host, controls, report, popup, ORDERS_TEXT, fonts);
     popup.flags |= UNIT_MENU_FLAG;
     // The original gives up where this answers anything but nought, which it never does.
     text_open(&mut game.text_reader, host, Some(OPTIONS_TEXT));
@@ -196,7 +196,7 @@ fn carry_out(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     answer: i16,
     fonts: PopupFonts,

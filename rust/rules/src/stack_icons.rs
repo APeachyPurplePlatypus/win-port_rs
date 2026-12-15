@@ -63,7 +63,7 @@ pub fn stack_icon(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     own: i16,
     alone: i16,

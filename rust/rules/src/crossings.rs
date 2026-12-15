@@ -18,7 +18,7 @@ pub fn transit_class(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     from: i16,
     to: i16,
     fonts: PopupFonts,

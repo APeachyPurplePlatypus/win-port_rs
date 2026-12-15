@@ -133,7 +133,7 @@ pub fn europe_click_unit(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let mut popup = Popup::default();
@@ -178,7 +178,7 @@ pub fn europe_click_unit(
             );
         }
     }
-    popup_dtor(game, host, controls, &mut popup, fonts.normal);
+    popup_dtor(game, host, controls, report, &mut popup, fonts.normal);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -186,7 +186,7 @@ fn ask_for_a_line(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     unit_index: i16,
     outfitting: &Outfitting,
@@ -198,6 +198,7 @@ fn ask_for_a_line(
         game,
         host,
         controls,
+        report,
         popup,
         HEADING_TEXT,
         PLAIN_HEADING,
@@ -310,7 +311,7 @@ fn carry_out(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit_index: i16,
     line: Line,
     outfitting: &Outfitting,

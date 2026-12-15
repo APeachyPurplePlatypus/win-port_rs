@@ -29,7 +29,7 @@ pub fn tribe_hostile(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     unit: i16,
     settlement: i16,
     nation: i16,

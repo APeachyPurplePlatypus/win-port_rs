@@ -28,7 +28,7 @@ pub fn delete_village(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     settlement: i16,
     fonts: PopupFonts,
 ) {
@@ -117,7 +117,7 @@ fn announce_extinction(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     game.tribes[game.current.tribe_record].mark_destroyed();

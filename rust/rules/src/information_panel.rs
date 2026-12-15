@@ -212,7 +212,7 @@ pub struct InformationPanel<'parts> {
 /// records disagree.
 struct Asking<'parts> {
     controls: &'parts mut Controls,
-    report: &'parts ReportWindowParts,
+    report: &'parts mut ReportWindowParts,
     fonts: PopupFonts,
 }
 
@@ -276,7 +276,7 @@ pub fn stat_win_stats(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     panel: InformationPanel,
     fonts: PopupFonts,
 ) {
@@ -335,7 +335,7 @@ pub fn update_stats(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     panel: InformationPanel,
     fonts: PopupFonts,
 ) {
@@ -658,7 +658,7 @@ fn say_destination(
         nation: i16::from(record.owner_nation()),
         names_sea_lanes: true,
     };
-    let (controls, report, fonts) = (&mut *asking.controls, asking.report, asking.fonts);
+    let (controls, report, fonts) = (&mut *asking.controls, &mut *asking.report, asking.fonts);
     say_where(
         game,
         host,
@@ -815,7 +815,7 @@ fn write_the_colony(
     pen: &mut Pen,
     cursor: Square,
 ) {
-    let (controls, report, fonts) = (&mut *asking.controls, asking.report, asking.fonts);
+    let (controls, report, fonts) = (&mut *asking.controls, &mut *asking.report, asking.fonts);
     let colony = find_colony(game, host, controls, report, cursor.x, cursor.y, fonts);
     if colony < 0 || !can_see(game, colony, game.header.view_nation()) {
         return;
@@ -1119,7 +1119,7 @@ fn write_the_settlement(
     let owner = game.settlements[settlement as usize].owner();
     let tribe = i16::from(owner).wrapping_sub(i16::from(EUROPEAN_NATION_COUNT));
     let (x, y) = (pen.left(pen.column), pen.top(pen.row));
-    let (controls, report, fonts) = (&mut *asking.controls, asking.report, asking.fonts);
+    let (controls, report, fonts) = (&mut *asking.controls, &mut *asking.report, asking.fonts);
     teepee_draw(
         game,
         host,
@@ -1158,7 +1158,7 @@ fn write_the_settlement(
     if mission >= 0 {
         pen.write_line(host, &mission_line(game, mission));
     }
-    let (controls, report, fonts) = (&mut *asking.controls, asking.report, asking.fonts);
+    let (controls, report, fonts) = (&mut *asking.controls, &mut *asking.report, asking.fonts);
     let alarming_power = village_anger(game, host, controls, report, settlement, fonts).power;
     if alarming_power >= 0 {
         let mut line = [TERMINATOR; LINE_BYTES];

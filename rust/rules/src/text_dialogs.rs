@@ -34,7 +34,7 @@ macro_rules! runs_once_as_chosen_and_flagged {
             game: &mut Game,
             host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
             controls: &mut Controls,
-            report: &ReportWindowParts,
+            report: &mut ReportWindowParts,
             name: &[u8],
             chosen: i16,
             kind: i16,
@@ -60,7 +60,7 @@ macro_rules! runs_once_as_flagged {
             game: &mut Game,
             host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
             controls: &mut Controls,
-            report: &ReportWindowParts,
+            report: &mut ReportWindowParts,
             name: &[u8],
             kind: i16,
             fonts: PopupFonts,
@@ -81,7 +81,7 @@ macro_rules! runs_once {
             game: &mut Game,
             host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
             controls: &mut Controls,
-            report: &ReportWindowParts,
+            report: &mut ReportWindowParts,
             name: &[u8],
             fonts: PopupFonts,
         ) -> i16 {
@@ -99,16 +99,18 @@ macro_rules! starts_as_flagged {
             "text, with the first item chosen and the flags given, as [`",
             stringify!($next), "`] does. Gives what it gives."
         )]
+        #[allow(clippy::too_many_arguments)]
         pub fn $routine(
             game: &mut Game,
             host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
             controls: &mut Controls,
+            report: &mut ReportWindowParts,
             popup: &mut Popup,
             name: &[u8],
             kind: i16,
             fonts: PopupFonts,
         ) -> i16 {
-            $next(game, host, controls, popup, name, FIRST_ITEM_CHOSEN, kind, fonts)
+            $next(game, host, controls, report, popup, name, FIRST_ITEM_CHOSEN, kind, fonts)
         }
     };
 }
@@ -125,11 +127,12 @@ macro_rules! starts {
             game: &mut Game,
             host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
             controls: &mut Controls,
+            report: &mut ReportWindowParts,
             popup: &mut Popup,
             name: &[u8],
             fonts: PopupFonts,
         ) -> i16 {
-            $next(game, host, controls, popup, name, $($kind,)? fonts)
+            $next(game, host, controls, report, popup, name, $($kind,)? fonts)
         }
     };
 }
@@ -291,17 +294,21 @@ starts! {
 
 /// The original's `win_draw_text_default`: starts the popup afresh from the text, with the
 /// item given chosen and the popup's own flags.
+#[allow(clippy::too_many_arguments)]
 pub fn win_draw_text_default(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
     fonts: PopupFonts,
 ) {
     let kind = popup.flags;
-    text_dialog_plain_1048_e7f3(game, host, controls, popup, name, chosen, kind, fonts);
+    text_dialog_plain_1048_e7f3(
+        game, host, controls, report, popup, name, chosen, kind, fonts,
+    );
 }
 
 /// The original's `game_text_dialog`: runs the popup the text describes once, with the item
@@ -310,7 +317,7 @@ pub fn game_text_dialog(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     chosen: i16,
     fonts: PopupFonts,
@@ -324,7 +331,7 @@ pub fn text_dialog_sel_b0(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     nation: i16,
     fonts: PopupFonts,
@@ -340,7 +347,7 @@ pub fn text_dialog_dude(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     chosen: i16,
     figure: i16,
@@ -357,7 +364,7 @@ pub fn text_dialog_nation(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     chosen: i16,
     nation: i16,
@@ -374,7 +381,7 @@ pub fn text_dialog_tribe(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     chosen: i16,
     tribe: i16,
@@ -390,7 +397,7 @@ pub fn popm(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     figure: i16,
     fonts: PopupFonts,
@@ -405,7 +412,7 @@ pub fn popi(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     tribe: i16,
     fonts: PopupFonts,
@@ -420,7 +427,7 @@ pub fn popk(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     fonts: PopupFonts,
 ) -> i16 {
@@ -433,7 +440,7 @@ pub fn ask_text_resource(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     name: &[u8],
     fonts: PopupFonts,
 ) -> i16 {

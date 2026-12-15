@@ -20,7 +20,7 @@ pub fn game_brains_cursor_update(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let is_giving_orders = game.header.view_mode() == GIVING_ORDERS;

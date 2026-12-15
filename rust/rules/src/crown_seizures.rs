@@ -45,7 +45,7 @@ pub fn kill_offboard(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i16,
     fonts: PopupFonts,
 ) {
@@ -75,7 +75,7 @@ pub fn purge_square(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     x: u8,
     y: u8,
     fonts: PopupFonts,

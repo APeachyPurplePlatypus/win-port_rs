@@ -18030,6 +18030,7 @@ extern Font *g_popup_font_small;
     "NATION2B\0Conquer and convert the peoples of the New World for the glory of the crown and the faith\0" \
     "NATION3A\0The {Dutch} merchants send you\0" \
     "NATION3B\0\0" \
+    "TRADENAME\0Name the route\n@PROMPT\nName:\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -27415,6 +27416,75 @@ static int route_box_clicked(void *name, int chosen, void *typed, int kind)
 
 static void run_route_box_parse_cases(void) { run_popup_ask_cases(route_box_clicked); }
 
+/* ReportWin_OnTradeRouteClick
+ * Run as route_box_parse's runner runs it, the report window being the window whose event is
+ * handled and the stop the case names current. The click's case goes on with the report's
+ * own:
+ * case:   route_box_parse's case, its column and row unused; whether a click is being
+ *         handled already; the report's rectangle (16-bit each); the column and row clicked;
+ *         the height of the game's small font; whether the report has a routine that lays
+ *         it out (16-bit each).
+ * answer: before popup_ask's answer, what route_box_parse's runner writes; then whether a
+ *         click is being handled, whether popups open over the main window and whether the
+ *         report window is the window whose event is handled (16-bit each), and whether the
+ *         report window takes no input (a byte). */
+extern void ReportWin_OnTradeRouteClick(int x, int y);
+
+struct trade_route_click_case {
+    struct route_box_case box;
+    i16 busy;
+    i16 area[4];
+    i16 x;
+    i16 y;
+    i16 small_font_height;
+    i16 has_relayout;
+} __attribute__((packed));
+
+static int trade_routes_clicked(void *name, int chosen, void *typed, int kind)
+{
+    struct port_asking_case ports;
+    struct trade_route_click_case click;
+    ColChild *report = (ColChild *)&g_report_window;
+    DialogWin *dialog = dialog_part_of(&g_report_window);
+    int goods;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    if (!read_exactly(&ports, sizeof ports) || !read_exactly(&click, sizeof click))
+        exit(1);
+    set_up_the_ports(&ports);
+    set_up_the_stop_naming(&click.box.naming);
+    set_route(click.box.naming.stop);
+    for (goods = 0; goods < CARGO_GOODS; goods++)
+        g_goods_name_word[goods] = (i16)(goods % CARGO_NAME_TEXTS);
+    for (goods = 0; goods < ORDERED_GOODS; goods++) {
+        __builtin_memset(&g_icon_sprites[FIRST_GOODS_ICON + goods], 0, sizeof g_icon_sprites[0]);
+        g_icon_sprites[FIRST_GOODS_ICON + goods].area.right = click.box.icon_widths[goods];
+    }
+    __builtin_memset(g_name_slots[0], 0, ORDER_NAME_SLOT_BYTES);
+    g_trade_click_busy = click.busy;
+    report->rect.left = click.area[0];
+    report->rect.top = click.area[1];
+    report->rect.right = click.area[2];
+    report->rect.bottom = click.area[3];
+    ((GameWin *)report->gamewin)->relayout = click.has_relayout ? (void *)lay_out_again : 0;
+    g_font_small.height = click.small_font_height;
+    g_current_window = dialog;
+    ReportWin_OnTradeRouteClick(click.x, click.y);
+    write_the_stop_naming();
+    write_exactly(g_name_slots[0], ORDER_NAME_SLOT_BYTES);
+    write_i16((i16)g_trade_click_busy);
+    write_i16(g_popup_owner == (EventWin *)&g_main_win);
+    write_i16(g_current_window == (void *)dialog);
+    write_exactly(&((Screen *)dialog)->disabled, 1);
+    g_current_window = 0;
+    return 0;
+}
+
+static void run_ReportWin_OnTradeRouteClick_cases(void) { run_popup_ask_cases(trade_routes_clicked); }
+
 /* land_ho
  * Run as popup_ask's runner runs it, the routine's answer nought.
  * case:   the power whose turn it is and the game's flags (16-bit each); the powers' texts;
@@ -31103,6 +31173,7 @@ const struct oracle_runner window_system_runners[] = {
     { "route_name", run_route_name_cases },
     { "route_order", run_route_order_cases },
     { "route_box_parse", run_route_box_parse_cases },
+    { "ReportWin_OnTradeRouteClick", run_ReportWin_OnTradeRouteClick_cases },
     { "indian_village", run_indian_village_cases },
     { "MainWin_CanClose", run_main_win_can_close_cases },
     { "land_ho", run_land_ho_cases },

@@ -16,7 +16,7 @@ pub fn kill_tribe(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     tribe: i16,
     fonts: PopupFonts,
 ) {

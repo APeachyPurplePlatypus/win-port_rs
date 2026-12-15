@@ -87,7 +87,7 @@ impl<T> LandingHost for T where
 
 /// What the landing draws on and with, apart from the game.
 pub struct LandingWindows<'a> {
-    pub report: &'a ReportWindowParts,
+    pub report: &'a mut ReportWindowParts,
     pub mini_map: &'a MiniMapPicture<'a>,
     pub fonts: PopupFonts,
 }
@@ -105,7 +105,7 @@ pub fn allied_invasion(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     mercenaries: i16,
 ) {
     let is_mercenaries = mercenaries != 0;
@@ -120,7 +120,7 @@ pub fn allied_invasion(
     if !is_mercenaries {
         take_from_the_intervention_force(game, MEN_O_WAR);
     }
-    let report = windows.report;
+    let report = &mut *windows.report;
     let fonts = windows.fonts;
     let ship = create_unit(
         game,
@@ -197,7 +197,7 @@ fn choose_landing(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     player: i16,
 ) -> Option<Square> {
     let colony = current_colony_square(game);
@@ -226,7 +226,7 @@ fn landing_score(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     square: Square,
     region: i16,
     player: i16,
@@ -258,7 +258,7 @@ fn royal_men_o_war_on(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     square: Square,
 ) -> i16 {
     let top = top_unit_in_square(
@@ -293,7 +293,7 @@ fn announce_the_landing(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     is_mercenaries: bool,
 ) {
     let colony_name = current_colony_name(game);
@@ -326,7 +326,7 @@ fn land_the_troops(
     host: &mut impl LandingHost,
     clock: &mut dyn TickClock,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     landing: Square,
     is_mercenaries: bool,
 ) {
@@ -380,7 +380,7 @@ fn bring_ashore(
     game: &mut Game,
     host: &mut impl LandingHost,
     controls: &mut Controls,
-    windows: &LandingWindows,
+    windows: &mut LandingWindows,
     soldier: i16,
     landing: Square,
     player: i16,

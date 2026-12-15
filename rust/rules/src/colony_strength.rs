@@ -31,7 +31,7 @@ pub fn get_strength(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) -> i16 {
     let muskets = stock_of_current_colony(game, MUSKETS, ROUTINE);

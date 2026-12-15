@@ -55,7 +55,7 @@ pub fn orders_fortify(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     fonts: PopupFonts,
 ) {
     let unit = game.header.selected_unit();

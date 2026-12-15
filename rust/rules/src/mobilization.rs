@@ -51,7 +51,7 @@ pub fn revolution_mobilize(
               + CdPlayer
               + SoundPlayer),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     nation: i8,
     fonts: PopupFonts,
 ) {
@@ -88,7 +88,7 @@ fn raise_continentals(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     quota: i16,
     fonts: PopupFonts,
 ) -> i16 {
@@ -131,7 +131,7 @@ fn announce_raised(
     game: &mut Game,
     host: &mut (impl Drawing + Handlers + WindowSystem + SystemControls + TickClock + Resources),
     controls: &mut Controls,
-    report: &ReportWindowParts,
+    report: &mut ReportWindowParts,
     raised: i16,
     fonts: PopupFonts,
 ) {

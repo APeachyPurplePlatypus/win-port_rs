@@ -23,6 +23,7 @@ use crate::system_resources::{
 use crate::text::{append_text, terminated_text, TERMINATOR};
 use crate::text_edit::atol_1050_8de2;
 use crate::text_reader::TEXT_KIND;
+use crate::window_classes::ReportWindowParts;
 use crate::window_system::win_disable_1050_8c93;
 
 const ROUTINE: &str = "Popup_start";
@@ -108,13 +109,14 @@ pub fn popup_start(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     text: PopupText,
     place: PopupPlace,
     kind: i16,
     fonts: PopupFonts,
 ) -> i16 {
-    win_disable_1050_8c93(host, popup_owner_screen_mut(game, ROUTINE));
+    win_disable_1050_8c93(host, popup_owner_screen_mut(game, report, ROUTINE));
     let mut name = [TERMINATOR; RESOURCE_NAME_BYTES];
     append_text(&mut name, text.name, ROUTINE);
     let resource = resource_find_1050_8d9c(host, &TEXT_KIND, &mut name);
@@ -164,6 +166,7 @@ pub fn text_dialog_plain_1008_db4e(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
@@ -179,6 +182,7 @@ pub fn text_dialog_plain_1008_db4e(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         PopupPlace::default(),
@@ -195,6 +199,7 @@ pub fn text_dialog_plain_1010_ef3c(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
@@ -210,6 +215,7 @@ pub fn text_dialog_plain_1010_ef3c(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         PopupPlace::default(),
@@ -226,6 +232,7 @@ pub fn text_dialog_plain_1018_b4bd(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
@@ -241,6 +248,7 @@ pub fn text_dialog_plain_1018_b4bd(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         PopupPlace::default(),
@@ -257,6 +265,7 @@ pub fn text_dialog_plain_1020_ad27(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
@@ -272,6 +281,7 @@ pub fn text_dialog_plain_1020_ad27(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         PopupPlace::default(),
@@ -288,6 +298,7 @@ pub fn text_dialog_plain_1028_e509(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
@@ -303,6 +314,7 @@ pub fn text_dialog_plain_1028_e509(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         PopupPlace::default(),
@@ -319,6 +331,7 @@ pub fn text_dialog_plain_1030_ef1a(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
@@ -334,6 +347,7 @@ pub fn text_dialog_plain_1030_ef1a(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         PopupPlace::default(),
@@ -350,6 +364,7 @@ pub fn text_dialog_plain_1048_e7f3(
     game: &mut Game,
     host: &mut (impl Drawing + WindowSystem + SystemControls + Resources),
     controls: &mut Controls,
+    report: &mut ReportWindowParts,
     popup: &mut Popup,
     name: &[u8],
     chosen: i16,
@@ -365,6 +380,7 @@ pub fn text_dialog_plain_1048_e7f3(
         game,
         host,
         controls,
+        report,
         popup,
         text,
         PopupPlace::default(),
