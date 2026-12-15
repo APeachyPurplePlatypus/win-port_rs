@@ -30244,6 +30244,7 @@ struct boarding_case {
 
 extern void stack_ship(int ship);
 extern int find_orphan_cargo_units(int unit);
+extern void stack_units(int unit);
 
 #define BOARDING_RUNNER(routine, call)                                                     \
     static int routine##_asked(void *name, int number, void *typed, int kind)              \
@@ -30275,6 +30276,133 @@ extern int find_orphan_cargo_units(int unit);
 
 BOARDING_RUNNER(stack_ship, (stack_ship(number), 0))
 BOARDING_RUNNER(find_orphan_cargo_units, find_orphan_cargo_units(number))
+BOARDING_RUNNER(stack_units, (stack_units(number), 0))
+
+/* set_course_for_new_world
+ * Run as stack_ship's runner runs it, the unit given being the ship, every unit's owner one
+ * of the four powers. The boarding case goes on with:
+ * case:   each power's ships and land units in Europe (one byte each) and its fathers
+ *         (COURSE_FATHER_BYTES each); each of SEARCHED_RECORDS units' destination column
+ *         (one byte).
+ * answer: after what stack_ship's runner writes, each power's land units in Europe (one
+ *         byte each) and the random numbers' state (32-bit). */
+#define COURSE_POWERS 4
+#define COURSE_FATHER_BYTES 4
+
+struct course_case {
+    unsigned char ship_counts[COURSE_POWERS];
+    unsigned char land_units[COURSE_POWERS];
+    unsigned char father_bits[COURSE_POWERS][COURSE_FATHER_BYTES];
+    unsigned char destination_columns[SEARCHED_RECORDS];
+} __attribute__((packed));
+
+extern void set_course_for_new_world(int ship);
+
+static int course_set(void *name, int number, void *typed, int kind)
+{
+    struct put_down_case put;
+    struct boarding_case boarding;
+    struct course_case course;
+    int x;
+    int y;
+    int index;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_put_down(&put, 0, number, kind, &x, &y);
+    if (!read_exactly(&boarding, sizeof boarding) || !read_exactly(&course, sizeof course))
+        exit(1);
+    for (index = 0; index < SEARCHED_RECORDS; index++) {
+        g_units[index].orders = boarding.orders[index];
+        g_units[index].cargo_count = boarding.cargo_counts[index];
+        g_units[index].flags = boarding.owners[index];
+        g_units[index].dest_x = course.destination_columns[index];
+    }
+    g_boarding_in_progress = boarding.boarding_before;
+    for (index = 0; index < COURSE_POWERS; index++) {
+        g_nation_ship_count[index] = course.ship_counts[index];
+        g_europe_land_units[index] = course.land_units[index];
+        __builtin_memcpy(g_nations[index].father_bits, course.father_bits[index],
+                         COURSE_FATHER_BYTES);
+    }
+    set_course_for_new_world(number);
+    write_what_was_put_down();
+    write_i16(g_boarding_in_progress);
+    write_exactly(g_europe_land_units, COURSE_POWERS);
+    write_generator_state();
+    return 0;
+}
+static void run_set_course_for_new_world_cases(void) { run_popup_ask_cases(course_set); }
+
+/* move_is_legal
+ * Run as stack_ship's runner runs it, the unit given being the one stepping. The boarding
+ * case goes on with:
+ * case:   the square stepped to (16-bit each) and its terrain, feature and continent bytes,
+ *         where it is on the map (one byte each); each of SEARCHED_RECORDS units' moves used
+ *         and its kind's moves (one byte each), the later units' kinds' moves kept where
+ *         kinds are shared; the unit whose kind is too big to go ashore, or below nought, and
+ *         the move reason before (16-bit each). The unit the move reason names is
+ *         MOVE_REASON_UNIT_BEFORE before.
+ * answer: after what stack_ship's runner writes, the move reason and the unit it names
+ *         (16-bit each). */
+#define MOVE_REASON_UNIT_BEFORE 0x55
+#define SIZE_OF_THE_IMMOBILE 99
+
+struct step_case {
+    i16 x;
+    i16 y;
+    unsigned char terrain;
+    unsigned char features;
+    unsigned char continent;
+    unsigned char moves_used[SEARCHED_RECORDS];
+    unsigned char kind_moves[SEARCHED_RECORDS];
+    i16 immobile;
+    i16 reason_before;
+} __attribute__((packed));
+
+extern int move_is_legal(int unit, int x, int y);
+
+static int step_judged(void *name, int number, void *typed, int kind)
+{
+    struct put_down_case put;
+    struct boarding_case boarding;
+    struct step_case step;
+    int x;
+    int y;
+    int index;
+    int answer;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_put_down(&put, 0, number, kind, &x, &y);
+    if (!read_exactly(&boarding, sizeof boarding) || !read_exactly(&step, sizeof step))
+        exit(1);
+    for (index = 0; index < SEARCHED_RECORDS; index++) {
+        g_units[index].orders = boarding.orders[index];
+        g_units[index].cargo_count = boarding.cargo_counts[index];
+        g_units[index].flags = boarding.owners[index];
+        g_units[index].moves_used = step.moves_used[index];
+        g_unit_types[g_units[index].type].moves = step.kind_moves[index];
+    }
+    if (step.immobile >= 0)
+        g_unit_types[g_units[step.immobile].type].size = SIZE_OF_THE_IMMOBILE;
+    if (step.x >= 0 && step.x < g_map_size.w && step.y >= 0 && step.y < g_map_size.h) {
+        index = step.y * g_map_size.w + step.x;
+        search_planes[0][index] = step.terrain;
+        search_planes[SEARCH_FEATURE_PLANE][index] = step.features;
+        search_planes[SEARCH_CONTINENT_PLANE][index] = step.continent;
+    }
+    g_boarding_in_progress = boarding.boarding_before;
+    g_move_reason = step.reason_before;
+    g_move_reason_unit = MOVE_REASON_UNIT_BEFORE;
+    answer = move_is_legal(number, step.x, step.y);
+    write_what_was_put_down();
+    write_i16(g_boarding_in_progress);
+    write_i16(g_move_reason);
+    write_i16(g_move_reason_unit);
+    return answer;
+}
+static void run_move_is_legal_cases(void) { run_popup_ask_cases(step_judged); }
 
 /* transit_class
  * Run as put_down_unit's runner runs it on the current power's square in Europe, which is
@@ -31317,6 +31445,9 @@ const struct oracle_runner window_system_runners[] = {
     { "europe_click_unit", run_europe_click_unit_cases },
     { "stack_ship", run_stack_ship_cases },
     { "find_orphan_cargo_units", run_find_orphan_cargo_units_cases },
+    { "stack_units", run_stack_units_cases },
+    { "set_course_for_new_world", run_set_course_for_new_world_cases },
+    { "move_is_legal", run_move_is_legal_cases },
     { "tribe_mission", run_tribe_mission_cases },
     { "tribe_heresy", run_tribe_heresy_cases },
     { "tribe_extortion", run_tribe_extortion_cases },

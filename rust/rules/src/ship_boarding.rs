@@ -18,6 +18,7 @@ use crate::window_classes::ReportWindowParts;
 
 const STACK_SHIP: &str = "stack_ship";
 const FIND_ORPHAN_CARGO_UNITS: &str = "find_orphan_cargo_units";
+const STACK_UNITS: &str = "stack_units";
 
 /// The square off the map where a ship and the units it takes aboard are stacked together.
 const BOARDING_SQUARE: Square = Square { x: -2, y: -2 };
@@ -214,4 +215,24 @@ fn unit_record<'a>(game: &'a Game, unit: i16, routine: &str) -> &'a Unit {
         .ok()
         .and_then(|index| game.units.records.get(index))
         .unwrap_or_else(|| panic!("{routine} reads unit {unit}, outside the unit table"))
+}
+
+/// The original's `stack_units`: a ship takes aboard the units of its square through
+/// [`stack_ship`]; any other unit is put on the boarding square. Nothing for no unit.
+pub fn stack_units(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &mut ReportWindowParts,
+    unit: i16,
+    fonts: PopupFonts,
+) {
+    if unit < 0 {
+        return;
+    }
+    if is_ship(unit_record(game, unit, STACK_UNITS).kind()) {
+        stack_ship(game, host, controls, report, unit, fonts);
+    } else {
+        relocate_unit(game, host, controls, report, unit, BOARDING_SQUARE, fonts);
+    }
 }

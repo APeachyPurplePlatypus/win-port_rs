@@ -756,6 +756,10 @@ pub struct Game {
     /// Not nought while units are put aboard a ship, so that the ships found on its square
     /// meanwhile are not sorted again.
     pub boarding_in_progress: i16,
+    /// Why the last step `move_is_legal` judged was refused, when the game has something
+    /// to say about it, and the unit that could go ashore when that is the reason.
+    pub move_reason: i16,
+    pub move_reason_unit: i16,
     /// The game's own table of colours, which the system's palette for it is made for when
     /// the game starts.
     pub game_palette: ColorTable,
@@ -1170,6 +1174,8 @@ impl Game {
             popup_parent: WindowRef::NONE,
             trade_click_busy: 0,
             boarding_in_progress: 0,
+            move_reason: 0,
+            move_reason_unit: 0,
             popup_is_current: false,
             game_palette: ColorTable::default(),
             backdrop_window: WindowRef::NONE,
