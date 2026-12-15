@@ -1,9 +1,10 @@
-//! Making the window about the game: a black window over the whole desktop, and over it the
-//! window of the credits' page, with the pictures the credits are drawn from.
+//! Making the window about the game, and letting go of it: a black window over the whole
+//! desktop, and over it the window of the credits' page, with the pictures the credits are
+//! drawn from.
 
 use crate::about_credits::AboutWindowParts;
 use crate::about_pictures::{init_letter_sprites, AboutPictures};
-use crate::color_tables::ctable_ctor;
+use crate::color_tables::{ctable_ctor, ctable_dtor};
 use crate::desktop_backdrop::GAME_PALETTE_AT;
 use crate::drawing::{port_height_1060_86e2, port_width_1060_86c9, Port, Sprite};
 use crate::event_table::{set_on_keydown_1060_867d, set_on_lbutton_down_1060_8644, EventTable};
@@ -14,7 +15,10 @@ use crate::port_making::grport_ctor;
 use crate::screen_area::{Rect, ScreenBox};
 use crate::window_classes::{FIRST_GAME_COLOR, GAME_COLOR_BYTES, GAME_COLOR_COUNT};
 use crate::window_making::{event_win_init, game_win_init, part_of, EventWindowParts};
-use crate::window_making_copies::{event_win_ctor_1060_6a56, game_win_ctor_1060_69df};
+use crate::window_making_copies::{
+    event_win_ctor_1060_6a56, event_win_dtor_1060_6fec, game_win_ctor_1060_69df,
+    game_win_dtor_1060_7043,
+};
 use crate::window_marks::{ABOUT_WIN_KEYS, ABOUT_WIN_MOUSE};
 use crate::window_object::WindowMaking;
 use crate::window_ref::{EventWindow, Screen, WindowRef};
@@ -89,6 +93,24 @@ pub fn about_win_ctor(
     game.is_about_done = false;
     host.dispose_port(&mut cut_from);
     about
+}
+
+/// The original's `AboutWin::~AboutWin`: lets go of the window's pictures, its ports and its
+/// colour table, then closes the black window and the page's window, each part in the
+/// reverse of the order it was made in.
+pub fn about_win_dtor(host: &mut (impl Drawing + WindowSystem), about: &mut AboutWindowParts) {
+    host.dispose_sprite(&mut about.tile);
+    for letter in about.pictures.letters.iter_mut().rev() {
+        host.dispose_sprite(letter);
+    }
+    host.dispose_sprite(&mut about.pictures.logo);
+    for port in [&mut about.overlay, &mut about.background, &mut about.page] {
+        host.dispose_port(port);
+    }
+    ctable_dtor(host, &about.colors);
+    let backdrop = &mut about.backdrop;
+    event_win_dtor_1060_6fec(host, &mut backdrop.screen, &mut backdrop.table);
+    game_win_dtor_1060_7043(host, &mut about.window);
 }
 
 /// The window object as its parts' own constructors leave it, before its body runs.

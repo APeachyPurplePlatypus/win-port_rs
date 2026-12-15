@@ -42,3 +42,5 @@ liberty_declared popm original_popm
 GenerateTerrainMapRegion MSHUnlock seam_unlock_not_counted
 revolution_check popm original_popm
 rebel_check popm original_popm
+ResourceFile_ctor_1008_cf5a MSOpenResFile open_noted_resource_file
+ResourceFile_dtor_1008_cfa3 close_resource_dll close_noted_resource_file

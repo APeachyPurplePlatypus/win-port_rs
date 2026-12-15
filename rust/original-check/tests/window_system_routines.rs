@@ -233,7 +233,7 @@ use colonization_rules::map_clicks::{
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_cursor_update::game_brains_cursor_update;
-use colonization_rules::map_icon_slide::map_win_slide_icon;
+use colonization_rules::map_icon_slide::{animate_unit_move, map_win_slide_icon};
 use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, elevate, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
@@ -726,6 +726,8 @@ enum SystemCall {
     ResetTimer,
     DrawInsetRect,
     StartTimer,
+    OpenResourceFile,
+    CloseResourceFile,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1706,12 +1708,16 @@ impl Resources for NotingSystem {
         into.copy_from_slice(&served_text(held_at.0)[..into.len()]);
     }
 
-    fn open_resource_file(&mut self, _: &[u8]) -> i16 {
-        unreachable!("no routine checked here opens a file of resources")
+    /// Matches the oracle's `open_noted_resource_file`: the file opens with
+    /// `RESOURCE_FILE_OPENED`.
+    fn open_resource_file(&mut self, name: &[u8]) -> i16 {
+        self.note_text(SystemCall::OpenResourceFile, WindowRef::NONE, name);
+        RESOURCE_FILE_OPENED
     }
 
-    fn close_resource_file(&mut self, _: i16) {
-        unreachable!("no routine checked here closes a file of resources")
+    fn close_resource_file(&mut self, file: i16) {
+        self.note(SystemCall::CloseResourceFile, WindowRef::NONE)
+            .long_number = u32::from(file as u16);
     }
 }
 
@@ -22339,6 +22345,9 @@ fn seats_of_the_runner(fathers: [u8; FATHER_COUNT]) -> FatherSeats {
         tops: std::array::from_fn(|seat| 40 + 12 * seat as i16),
     }
 }
+
+/// Matches the oracle's `ABOUT_RESOURCE_FILE`: the handle a file of resources opens with.
+const RESOURCE_FILE_OPENED: i16 = 0x0b0d;
 
 /// Matches `oracle/groups/window_system.c`.
 const SIZED_PORT_ROWS: FarPointer = FarPointer(0x1060_3700);
@@ -54995,6 +55004,166 @@ fn map_win_slide_icon_matches_the_original() {
     assert_drawn_with_more_as_the_original("MapWin_SlideIcon", &cases, slide_icon_case);
 }
 
+/// A case of `animate_unit_move`: as `MapWin_SlideIcon`'s, then the other unit drawn, or -1
+/// for none, and the first of the calls noted. A case's stretches share its slide.
+struct AnimateCase {
+    slide: Rc<SlideIconCase>,
+    other_unit: i16,
+    first_call_noted: i16,
+}
+
+impl DrawnCaseWithMore for AnimateCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.slide.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.slide.more_input();
+        bytes.extend(numbers_bytes(&[self.other_unit, self.first_call_noted]));
+        bytes
+    }
+}
+
+fn animate_case(
+    case: &AnimateCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    animate_unit_move_making_every_call(case, game, system);
+    let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
+    system.calls.drain(..first_call_noted);
+    system.calls.truncate(NOTED_CALLS);
+    let mut answer = map_region_state(game);
+    answer.extend(numbers_bytes(&[
+        game.view.center_column,
+        game.view.center_row,
+        game.cursor.column,
+        game.cursor.row,
+        i16::from(game.is_second_blink_half),
+    ]));
+    (NO_NUMBERS, answer)
+}
+
+fn animate_unit_move_making_every_call(
+    case: &AnimateCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) {
+    let slide = &case.slide;
+    let map_area = set_up_map_region(&slide.region, game);
+    game.units.records[0] = Unit(slide.unit);
+    game.units.records[1] = Unit(slide.carrier);
+    game.header.set_unit_count(slide.unit_count);
+    game.header.set_game_flags(slide.game_flags);
+    game.header.set_view_mode(slide.view_mode);
+    game.is_second_blink_half = slide.is_second_blink_half != 0;
+    let [column, row] = slide.cursor;
+    game.cursor = MapCursor { column, row };
+    let drawn = case.drawn();
+    let mini_map = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    let [to_column, to_row] = slide.to;
+    animate_unit_move(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &mini_map,
+        0,
+        slide.flags,
+        case.other_unit,
+        slide.from(),
+        (to_column, to_row),
+        START_FONTS[0],
+    );
+}
+
+/// Whether the box `animate_unit_move` shows the slide in, which the original gives in dots
+/// where squares of the map belong, stays inside 16 bits once taken for squares, with room
+/// to spare for the map window's frame.
+fn is_animation_shown_in_sixteen_bits(case: &AnimateCase) -> bool {
+    const ROOM_FOR_THE_FRAME: i32 = 0x400;
+    let mut game = case.drawn().game();
+    let mut system = case.drawn().system();
+    animate_unit_move_making_every_call(case, &mut game, &mut system);
+    let view = game.view;
+    let square_size = i32::from(map_win_tile_size(&game.map_window.map));
+    let (from, to) = (case.slide.from(), case.slide.to);
+    let spanned = |first: i16, last: i16| if first == last { 1 } else { 2 };
+    let first_column = i32::from(from.0.min(to[0]));
+    let first_row = i32::from(from.1.min(to[1]));
+    let left = (first_column - i32::from(view.first_column)) * square_size + 10;
+    let top = (first_row - i32::from(view.first_row)) * square_size + 0x20;
+    let width = spanned(from.0, to[0]) * square_size;
+    let height = spanned(from.1, to[1]) * square_size;
+    let in_dots = |square: i32, first_shown: i16, dots_a_square: i16| {
+        (square - i32::from(first_shown)) * i32::from(dots_a_square)
+    };
+    let fits = |dots: i32| dots.abs() + ROOM_FOR_THE_FRAME <= i32::from(i16::MAX);
+    [
+        (left - 1, top - 1, width + 1, height + 1),
+        (left, top, width, height),
+    ]
+    .into_iter()
+    .all(|(column, row, columns, rows)| {
+        let x = in_dots(column, view.first_column, view.square_width);
+        let y = in_dots(row, view.first_row, view.square_height);
+        let shown_width = columns * i32::from(view.square_width);
+        let shown_height = rows * i32::from(view.square_height);
+        fits(x) && fits(y) && fits(x + shown_width) && fits(y + shown_height)
+    })
+}
+
+/// The flags `animate_unit_move` is given: those the game draws a slid picture with, each
+/// with and without the flag that has the other unit drawn again.
+const ANIMATED_FLAGS: [i16; 8] = [0, 0x10, 0x40, 0x50, 0x80, 0x90, 0xc0, 0xd0];
+
+/// A unit's picture animated as `MapWin_SlideIcon`'s cases slide it, with each flag the game
+/// draws one with, and without another unit and with unit 1 as the other unit, on the same
+/// square or another. Each case is compared a stretch of calls at a time.
+///
+/// Left out: as for `MapWin_SlideIcon`; a slide whose place in dots, taken for squares of the
+/// map, comes to more than 16 bits hold on the map window, where the 1995 program wraps.
+#[test]
+fn animate_unit_move_matches_the_original() {
+    let mut dice = Dice(0x51e3);
+    let cases: Vec<AnimateCase> = [0x51e4, 0x51e5, 0x51e6, 0x51e7]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| {
+            let mut slide = random_slide_icon_case(&mut dice, region);
+            slide.flags = dice.pick(&ANIMATED_FLAGS);
+            AnimateCase {
+                slide: Rc::new(slide),
+                other_unit: dice.pick(&[-1, 1]),
+                first_call_noted: 0,
+            }
+        })
+        .filter(|case| !is_slid_unit_on_unrecorded_colony(&case.slide))
+        .filter(|case| !is_map_window_as_large_as_the_map(case.drawn()))
+        .filter(is_animation_shown_in_sixteen_bits)
+        .flat_map(|case| {
+            let mut game = case.drawn().game();
+            let mut system = case.drawn().system();
+            animate_unit_move_making_every_call(&case, &mut game, &mut system);
+            (0..=system.calls.len())
+                .step_by(NOTED_CALLS)
+                .map(move |first_call| AnimateCase {
+                    slide: Rc::clone(&case.slide),
+                    first_call_noted: first_call as i16,
+                    ..case
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    eprintln!("animate_unit_move cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("animate_unit_move", &cases, animate_case);
+}
+
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the
 /// game is noted to end.
 const QUIT_NOTED: i16 = 0x10;
@@ -60795,7 +60964,9 @@ fn sized_picture(picture: i16) -> Option<(i16, i16)> {
 /// Matches the runner of AboutWin::AboutWin in `oracle/groups/window_system.c`.
 mod about_making_check {
     use super::*;
-    use colonization_rules::about_window_making::about_win_ctor;
+    use colonization_rules::about_box::about_box;
+    use colonization_rules::about_credits::CreditSteps;
+    use colonization_rules::about_window_making::{about_win_ctor, about_win_dtor};
     use colonization_rules::event_table::{
         set_on_keydown_1060_867d, set_on_lbutton_down_1060_8644,
     };
@@ -60960,6 +61131,173 @@ mod about_making_check {
             }
         }
         assert_matches_original("AboutWin_ctor", &oracle_input, &ported_results);
+    }
+
+    /// Each window made, random states and palettes, and the page, the background and the
+    /// overlay on surfaces of their own, with none, and on the same one.
+    #[test]
+    fn about_win_dtor_matches_the_original() {
+        const RANDOM_STATES: [u32; 2] = [0x56da_ebe3, 0];
+        const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+        const SURFACES: [[u32; 3]; 3] = [
+            [0x1060_a200, 0x1060_a300, 0x1060_a400],
+            [0, 0, 0],
+            [0x0b0c_0007, 0x0b0c_0007, 0xffff_ffff],
+        ];
+
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        let mut variant = 0;
+        for window_made in ANSWERS {
+            for random in RANDOM_STATES {
+                for surfaces in SURFACES {
+                    variant += 1;
+                    let palette = cycled(&PALETTES, variant);
+                    oracle_input.extend(window_made.to_le_bytes());
+                    oracle_input.extend(random.to_le_bytes());
+                    oracle_input.extend(palette.to_le_bytes());
+                    oracle_input.extend(surfaces.iter().flat_map(|surface| surface.to_le_bytes()));
+
+                    let mut system = noting_system(window_made);
+                    let mut game = Game::blank();
+                    game.random.state = random;
+                    game.game_palette = colors_of_palette(palette);
+                    let mut about = about_win_ctor(&mut game, &mut system, INITIALISED_SCREEN_AT);
+                    for (port, surface) in
+                        [&mut about.page, &mut about.background, &mut about.overlay]
+                            .into_iter()
+                            .zip(surfaces)
+                    {
+                        port.window = WindowRef(surface);
+                    }
+                    system.calls.clear();
+                    about_win_dtor(&mut system, &mut about);
+                    extend_with_calls(&mut ported_results, &system);
+                }
+            }
+        }
+        assert_matches_original("AboutWin_dtor", &oracle_input, &ported_results);
+    }
+
+    const CREDITS_FONT_HANDLE: i16 = 0x0e0e;
+
+    #[derive(Clone, Copy)]
+    struct BoxCase {
+        window_made: u32,
+        random: u32,
+        desktop: Rect,
+        palette: u16,
+        page_size: (i16, i16),
+        tile_size: (i16, i16),
+        scale: (i16, i16),
+        first_key_task: i16,
+        first_call_noted: i16,
+    }
+
+    impl BoxCase {
+        fn oracle_input(&self) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            bytes.extend(self.window_made.to_le_bytes());
+            bytes.extend(self.random.to_le_bytes());
+            extend_with_edges(&mut bytes, self.desktop);
+            bytes.extend(self.palette.to_le_bytes());
+            for number in [
+                self.page_size.0,
+                self.page_size.1,
+                self.tile_size.0,
+                self.tile_size.1,
+                self.scale.0,
+                self.scale.1,
+                self.first_key_task,
+                self.first_call_noted,
+            ] {
+                bytes.extend(number.to_le_bytes());
+            }
+            bytes
+        }
+
+        /// The calls the routine makes, the case's stretch of them only, and what it
+        /// leaves behind.
+        fn ported_results(&self) -> (Vec<u8>, usize) {
+            let mut system = noting_system(self.window_made);
+            system.desktop = self.desktop;
+            system.pair = self.scale;
+            let mut game = Game::blank();
+            game.random.state = self.random;
+            game.game_palette = colors_of_palette(self.palette);
+            game.credit_steps = CreditSteps::BLANK;
+            game.father_seats = seats_of_the_runner(std::array::from_fn(|seat| seat as u8));
+            game.fonts.small.handle = CREDITS_FONT_HANDLE;
+            SIZED_PICTURES.with(|sized| {
+                *sized.borrow_mut() = vec![
+                    (PAGE_PICTURE, self.page_size),
+                    (TILE_PICTURE, self.tile_size),
+                ];
+            });
+            FIRST_ABOUT_KEY_TASK.with(|task| task.set(self.first_key_task as usize));
+            about_box(&mut game, &mut system, &Controls::default());
+            FIRST_ABOUT_KEY_TASK.with(|task| task.set(usize::MAX));
+            SIZED_PICTURES.with(|sized| sized.borrow_mut().clear());
+            let calls_made = system.calls.len();
+            let first_call_noted = (self.first_call_noted as usize).min(calls_made);
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            let mut bytes = Vec::new();
+            bytes.extend(game.about_step.to_le_bytes());
+            bytes.push(u8::from(game.is_about_done));
+            bytes.extend(game.random.state.to_le_bytes());
+            extend_with_calls(&mut bytes, &system);
+            (bytes, calls_made)
+        }
+    }
+
+    /// The box with each window made, which is also the clock, the first key pressed at the
+    /// first task, the second or the third, desktops, palettes, pages, tiles and scales of
+    /// several sizes. The calls are compared a stretch at a time.
+    ///
+    /// Left out: tables of the credits other than nought, which
+    /// `about_win_update_credits_matches_the_original` covers.
+    #[test]
+    fn about_box_matches_the_original() {
+        const RANDOM_STATES: [u32; 2] = [0x56da_ebe3, 0];
+        const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+        const SIZES: [(i16, i16); 3] = [(0x280, 0x1e0), (0x10, 0x20), (0, 0)];
+        const SCALES: [(i16, i16); 3] = [(1, 1), (2, 3), (-1, i16::MAX)];
+
+        let mut cases = Vec::new();
+        let mut variant = 0;
+        for window_made in ANSWERS {
+            for first_key_task in 1..=3 {
+                for desktop in DESKTOPS {
+                    variant += 1;
+                    let case = BoxCase {
+                        window_made,
+                        random: cycled(&RANDOM_STATES, variant),
+                        desktop,
+                        palette: cycled(&PALETTES, variant),
+                        page_size: cycled(&SIZES, variant / 2),
+                        tile_size: cycled(&SIZES, variant / 3),
+                        scale: cycled(&SCALES, variant),
+                        first_key_task,
+                        first_call_noted: 0,
+                    };
+                    let (_, calls_made) = case.ported_results();
+                    for first_call_noted in (0..=calls_made).step_by(NOTED_CALLS) {
+                        cases.push(BoxCase {
+                            first_call_noted: first_call_noted as i16,
+                            ..case
+                        });
+                    }
+                }
+            }
+        }
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for case in &cases {
+            oracle_input.extend(case.oracle_input());
+            ported_results.extend(case.ported_results().0);
+        }
+        assert_matches_original("AboutBox", &oracle_input, &ported_results);
     }
 }
 

@@ -300,3 +300,6 @@ UpdateStats
 StatWin_LeftMouseClick
 AboutWin_DoCredits
 AboutWin_ctor
+AboutWin_dtor
+AboutBox
+animate_unit_move
