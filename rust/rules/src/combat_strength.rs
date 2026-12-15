@@ -12,13 +12,27 @@ pub const DEFENDING_SIDE: usize = 1;
 pub const ATTACKS_FLAG: i16 = 0x0001;
 pub const VETERAN_FLAG: i16 = 0x0002;
 pub const CARRIES_CARGO_FLAG: i16 = 0x0004;
+pub const TIRED_FLAG: i16 = 0x0100;
+/// The side is a colonist whose speciality is named in place of its kind.
+pub const SPECIALIST_FLAG: i16 = 0x0200;
+pub const MUSKETS_TAKEN_UP_FLAG: i16 = 0x0400;
+pub const ARTILLERY_IN_THE_OPEN_FLAG: i16 = 0x0800;
+pub const SPANISH_CONQUEST_FLAG: i16 = 0x1000;
 pub const DRAKE_FLAG: i16 = 0x4000;
+pub const BOMBARDS_FLAG: i16 = 0x8000_u16 as i16;
+
+pub const ARTILLERY_AGAINST_RAID_FLAG: i16 = 0x0001;
+pub const TORY_UNREST_FLAG: i16 = 0x0002;
+pub const REBEL_UNREST_FLAG: i16 = 0x0004;
+pub const EXHAUSTED_FLAG: i16 = 0x0008;
 
 /// What the game remembers about the attacker and the defender for its combat report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CombatSides {
     /// The bonuses and penalties that applied to each side, one bit each.
     pub flags: [i16; 2],
+    /// More of them, in a second word.
+    pub second_flags: [i16; 2],
     /// Each side's strength before any bonus.
     pub base_strengths: [i16; 2],
     /// The terrain's defence when it did not apply to the defender, for the report to say so.
@@ -31,6 +45,7 @@ pub struct CombatSides {
 impl CombatSides {
     pub const NOTHING_NOTED: CombatSides = CombatSides {
         flags: [0; 2],
+        second_flags: [0; 2],
         base_strengths: [0; 2],
         unused_terrain_defence: 0,
         defending_settlement: 0,

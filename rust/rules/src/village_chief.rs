@@ -414,6 +414,11 @@ fn show_boredom(
 /// The word for one settlement of the current tribe's level, read as `reader`.
 pub(crate) fn settlement_word(game: &Game, reader: &str) -> i16 {
     let level = i16::from(game.tribes[game.current.tribe_record].level());
+    settlement_word_of_level(game, level, reader)
+}
+
+/// The word for one settlement of a level, read as `reader`.
+pub(crate) fn settlement_word_of_level(game: &Game, level: i16, reader: &str) -> i16 {
     table_i16(
         &game.data_tables.settlement_levels,
         field_position::<SettlementLevel>(level, SETTLEMENT_WORD_OFFSET),
