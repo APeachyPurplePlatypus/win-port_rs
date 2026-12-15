@@ -17023,6 +17023,56 @@ static void run_MainWin_ctor_cases(void)
     }
 }
 
+/* MainWin_dtor: the main window object made from bytes of nought, its window the case's,
+ * its menu's handle the case's, each child window's, in the order the object holds them,
+ * the window after the one before, the buttons that make them small and the report
+ * window's close button handles of their own, and let go of.
+ * case:   what the system answers and the main window's window (32-bit each), and the
+ *         menu's handle (16-bit)
+ * answer: how many calls the letting go made on the system (one byte) and the calls */
+#define MAIN_WINDOW_CHILDREN 7
+/* The handles of the child windows' buttons that make them small, in the order the object
+ * holds them, and of the report window's close button. */
+#define FIRST_MAIN_WINDOW_BUTTON 0x0c01
+#define REPORT_CLOSE_BUTTON_HANDLE 0x0c10
+extern void unmake_main_window(void *window) __asm__("_ZN7MainWinD1Ev");
+
+static void run_MainWin_dtor_cases(void)
+{
+    static const int children[MAIN_WINDOW_CHILDREN] = {
+        MAIN_WINDOW_MAP, MAIN_WINDOW_MINI, MAIN_WINDOW_STAT, MAIN_WINDOW_REPORT,
+        MAIN_WINDOW_COLONY, MAIN_WINDOW_EUROPE, MAIN_WINDOW_PEDIA,
+    };
+    struct {
+        far_ref system_answer;
+        far_ref window;
+        i16 menu;
+    } __attribute__((packed)) ending_given;
+    int child;
+
+    while (read_exactly(&ending_given, sizeof ending_given)) {
+        __builtin_memset(main_window_object, 0, sizeof main_window_object);
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = ending_given.system_answer;
+        make_main_window(main_window_object);
+        ((DialogWin *)main_window_object)->win = (void *)ending_given.window;
+        ((MenuClass *)(main_window_object + MAIN_WINDOW_MENU))->hmenu = ending_given.menu;
+        for (child = 0; child < MAIN_WINDOW_CHILDREN; child++) {
+            ColChild *window = (ColChild *)(main_window_object + children[child]);
+            ((DialogWin *)((GameWin *)window->gamewin)->dialog)->win =
+                (void *)(ending_given.window + child + 1);
+            ((DlgControl *)window->btn)->hwnd = FIRST_MAIN_WINDOW_BUTTON + child;
+        }
+        ((DlgControl *)(main_window_object + MAIN_WINDOW_REPORT + REPORT_WINDOW_CLOSE_BUTTON))
+            ->hwnd = REPORT_CLOSE_BUTTON_HANDLE;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        unmake_main_window(main_window_object);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+}
+
 static void run_PediaWin_dtor_cases(void)
 {
     ColChild *child = (ColChild *)pedia_window_object;
@@ -30541,6 +30591,7 @@ const struct oracle_runner window_system_runners[] = {
     { "StatWin_dtor", run_StatWin_dtor_cases },
     { "Customize_ctor", run_Customize_ctor_cases },
     { "MainWin_ctor", run_MainWin_ctor_cases },
+    { "MainWin_dtor", run_MainWin_dtor_cases },
     { "EuropeWin_ctor", run_EuropeWin_ctor_cases },
     { "EuropeWin_dtor", run_EuropeWin_dtor_cases },
     { "ColonyWin_ctor", run_ColonyWin_ctor_cases },

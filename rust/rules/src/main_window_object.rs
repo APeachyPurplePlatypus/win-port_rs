@@ -2,15 +2,19 @@
 //! made together.
 
 use crate::control::Control;
+use crate::control_chain::Controls;
 use crate::event_table::EventTable;
-use crate::system_objects::menu_class_ctor;
+use crate::far_pointer::FarPointer;
+use crate::host::{Drawing, WindowSystem};
+use crate::system_objects::{menu_class_ctor, menu_class_dtor};
 use crate::window_classes::{
-    colony_win_ctor, europe_win_ctor, map_win_ctor, mini_win_ctor, pedia_win_ctor, report_win_ctor,
-    stat_win_ctor, ChildWindowParts, ColonyWindowControls, ColonyWindowParts, EuropeWindowControls,
-    EuropeWindowParts, MiniWindowObject, PediaWindowControls, PediaWindowObject, ReportWindowParts,
-    StatWindowParts,
+    colony_win_ctor, colony_win_dtor, europe_win_ctor, europe_win_dtor, map_win_ctor, map_win_dtor,
+    mini_win_ctor, mini_win_dtor, pedia_win_ctor, pedia_win_dtor, report_win_ctor, report_win_dtor,
+    stat_win_ctor, stat_win_dtor, ChildWindowParts, ColonyWindowControls, ColonyWindowParts,
+    EuropeWindowControls, EuropeWindowParts, MiniWindowObject, PediaWindowControls,
+    PediaWindowObject, ReportWindowParts, StatWindowParts,
 };
-use crate::window_making::event_win_ctor_1008_d500;
+use crate::window_making::{event_win_ctor_1008_d500, event_win_dtor_1008_d632};
 use crate::window_object::Menu;
 use crate::window_ref::{EventWindow, Screen};
 
@@ -60,4 +64,29 @@ pub fn main_win_ctor(window: &mut MainWindowObject, controls: &mut MainWindowCon
     colony_win_ctor(&mut window.colony, &mut controls.colony);
     europe_win_ctor(&mut window.europe, &mut controls.europe);
     pedia_win_ctor(&mut window.pedia, &mut controls.pedia);
+}
+
+/// The original's `MainWin_dtor`: lets go of each child window, then of the menu and the
+/// main window's own parts, in the opposite order to their making.
+pub fn main_win_dtor(
+    host: &mut (impl Drawing + WindowSystem),
+    controls: &mut Controls,
+    window: &mut MainWindowObject,
+    addresses: &MainWindowControls<FarPointer>,
+) {
+    pedia_win_dtor(host, controls, &mut window.pedia, &addresses.pedia);
+    europe_win_dtor(host, controls, &mut window.europe, &addresses.europe);
+    colony_win_dtor(host, controls, &mut window.colony, &addresses.colony);
+    report_win_dtor(
+        host,
+        controls,
+        &mut window.report,
+        addresses.report_minimize,
+        addresses.report_close,
+    );
+    stat_win_dtor(host, controls, &mut window.stat, addresses.stat_minimize);
+    mini_win_dtor(host, controls, &mut window.mini, addresses.mini_minimize);
+    map_win_dtor(host, controls, &mut window.map, addresses.map_minimize);
+    menu_class_dtor(host, &window.menu);
+    event_win_dtor_1008_d632(host, &mut window.screen, &mut window.table);
 }
