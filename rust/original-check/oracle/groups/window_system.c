@@ -14103,6 +14103,143 @@ static void run_congress_cases(void (*show)(int nation, int father))
 static void run_show_fathers_cases(void) { run_congress_cases(show_fathers); }
 static void run_ShowFloor_cases(void) { run_congress_cases(show_floor_of_the_nation); }
 
+/* AboutWin_UpdateCredits
+ * The window's own port and screen, its page, its background and its overlay are told apart
+ * by their surfaces; the logo, the tile and each word are pictures numbered by the left edge
+ * of their bounds, as wide and as high as the case gives. Seat i is at (24 * i, 40 + 12 * i).
+ * The clock gives the same ticks each time it is asked.
+ * case:   the step (16-bit); when the last step was shown and the ticks now (32-bit each);
+ *         the portraits shown (25, 16-bit each); the father in each seat (25 bytes); the
+ *         group of each step, the word above and the word below (14 each, 16-bit); the
+ *         members of each group (7 by 8, 16-bit); the page's, the logo's and the tile's
+ *         width and height (16-bit each); the area brought onto the window, the top strip
+ *         and the bottom strip (four 16-bit edges each); the game's random numbers (32-bit);
+ *         the first call noted (16-bit)
+ * answer: the step after (16-bit), when the last step was shown after (32-bit), the
+ *         portraits shown after (25, 16-bit each), the game's random numbers after (32-bit),
+ *         how many calls were noted (one byte) and the calls */
+#define CREDIT_STEPS 14
+#define CREDIT_GROUPS 7
+#define CREDIT_GROUP_SIZE 8
+#define CREDIT_WORDS 0x15
+#define ABOUT_WINDOW_SURFACE 0x1060a000
+#define ABOUT_SCREEN_WINDOW 0x1060a100
+#define ABOUT_PAGE_SURFACE 0x1060a200
+#define ABOUT_BACKGROUND_SURFACE 0x1060a300
+#define ABOUT_OVERLAY_SURFACE 0x1060a400
+#define ABOUT_LOGO_PICTURE 0x7000
+#define ABOUT_TILE_PICTURE 0x7100
+#define ABOUT_FIRST_WORD_PICTURE 0x7200
+#define CREDITS_FONT_HANDLE 0x0e0e
+
+extern void AboutWin_UpdateCredits(AboutWin *o);
+
+static struct {
+    i16 step;
+    i32 last;
+    i32 ticks;
+    i16 shown[FATHER_SEATS];
+    unsigned char seated[FATHER_SEATS];
+    i16 groups[CREDIT_STEPS];
+    i16 words_above[CREDIT_STEPS];
+    i16 words_below[CREDIT_STEPS];
+    i16 members[CREDIT_GROUPS][CREDIT_GROUP_SIZE];
+    i16 page_size[2];
+    i16 logo_size[2];
+    i16 tile_size[2];
+    i16 whole[4];
+    i16 top_strip[4];
+    i16 bottom_strip[4];
+    u32 random;
+    i16 first_call_noted;
+} __attribute__((packed)) credits_given;
+
+static void make_credits_picture(Sprite *picture, int number, const i16 *size)
+{
+    picture->bounds.left = number;
+    picture->area.right = size[0];
+    picture->area.bottom = size[1];
+}
+
+static void put_the_credit_tables(void)
+{
+    int step;
+    int group;
+    int member;
+
+    for (step = 0; step < CREDIT_STEPS; step++) {
+        g_step_group[step] = credits_given.groups[step];
+        g_step_banner[step] = credits_given.words_above[step];
+        g_step_footer[step] = credits_given.words_below[step];
+    }
+    for (group = 0; group < CREDIT_GROUPS; group++)
+        for (member = 0; member < CREDIT_GROUP_SIZE; member++)
+            g_group_members[group][member] = credits_given.members[group][member];
+    __builtin_memcpy(g_father_order, credits_given.seated, FATHER_SEATS);
+}
+
+static void put_the_about_window(AboutWin *about)
+{
+    GRPort *page = (GRPort *)about->pic;
+    int word;
+
+    __builtin_memset(about, 0, sizeof *about);
+    ((GRPort *)about)->win = (void *)ABOUT_WINDOW_SURFACE;
+    ((Screen *)((char *)about + PORT_DIALOG_BASE))->win = (void *)ABOUT_SCREEN_WINDOW;
+    page->win = (void *)ABOUT_PAGE_SURFACE;
+    page->w = credits_given.page_size[0];
+    page->h = credits_given.page_size[1];
+    ((GRPort *)about->page)->win = (void *)ABOUT_BACKGROUND_SURFACE;
+    ((GRPort *)about->overlay)->win = (void *)ABOUT_OVERLAY_SURFACE;
+    make_credits_picture((Sprite *)about->logo, ABOUT_LOGO_PICTURE, credits_given.logo_size);
+    make_credits_picture((Sprite *)about->tile, ABOUT_TILE_PICTURE, credits_given.tile_size);
+    for (word = 0; word < CREDIT_WORDS; word++)
+        ((Sprite *)about->letters[word])->bounds.left = ABOUT_FIRST_WORD_PICTURE + word;
+    set_area(&about->full, credits_given.whole);
+    set_area(&about->top_strip, credits_given.top_strip);
+    set_area(&about->bottom_strip, credits_given.bottom_strip);
+    about->last = credits_given.last;
+    __builtin_memcpy(about->shown, credits_given.shown, sizeof about->shown);
+}
+
+static void run_AboutWin_UpdateCredits_cases(void)
+{
+    static AboutWin about;
+    int seat;
+    i16 step_after;
+
+    for (seat = 0; seat < FATHER_SEATS; seat++) {
+        g_father_x[seat] = 24 * seat;
+        g_father_y[seat] = 40 + 12 * seat;
+    }
+    g_font_small.hfont = CREDITS_FONT_HANDLE;
+    copy_to_port_listener = note_copy_to_port;
+    while (read_exactly(&credits_given, sizeof credits_given)) {
+        put_the_about_window(&about);
+        put_the_credit_tables();
+        g_about_step = credits_given.step;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = (u32)credits_given.ticks;
+        ticks_to_report = credits_given.ticks;
+        generator_state = credits_given.random;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        noting_a_stretch = 1;
+        first_call_noted = credits_given.first_call_noted;
+        calls_passed_over = 0;
+        AboutWin_UpdateCredits(&about);
+        noting_a_stretch = 0;
+        step_after = (i16)g_about_step;
+        write_exactly(&step_after, 2);
+        write_exactly(&about.last, 4);
+        write_exactly(about.shown, sizeof about.shown);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    copy_to_port_listener = 0;
+}
+
 /* show_ship
  * Two pages of the opening shown one after the other, the opening's window made as the
  * program makes it when it starts. The texts are served as below; difficulty level d is
@@ -29427,6 +29564,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut_show", run_woodcut_show_cases },
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
+    { "AboutWin_UpdateCredits", run_AboutWin_UpdateCredits_cases },
     { "ShowFloor", run_ShowFloor_cases },
     { "declaration_of_independence", run_declaration_of_independence_cases },
     { "show_ship", run_show_ship_cases },
