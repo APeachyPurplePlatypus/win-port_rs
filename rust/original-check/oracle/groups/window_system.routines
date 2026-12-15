@@ -773,3 +773,5 @@ colony_plan
 foreign_colony
 ReportWin_ReportsLabor
 ReportWin_OnLaborMouseMove
+stack_ship
+find_orphan_cargo_units

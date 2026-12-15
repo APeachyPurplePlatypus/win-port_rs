@@ -9866,6 +9866,69 @@ static void draw_ReportWin_TradeRoute2(void)
 }
 static void run_ReportWin_TradeRoute2_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute2); }
 
+/* ReportWin_TradeRoutes: the trade routes page over the drawn window, as for
+ * ReportWin_TradeRoute2 and then ReportWin_TradeRoute1, noting a stretch of the calls at a
+ * time. Route label n is text FIRST_ROUTE_LABEL_TEXT + n.
+ * numbers: the route, the nation on turn, whether the close button was made before, the
+ *          background tile's width and height, the panel picture's width.
+ * more:    the first call noted, the panel picture's height.
+ * more after the case: the route's record.
+ * answer before the drawn answer: the close button made, as for ReportWin_TradeRoute2, and
+ * whether a left click on the report calls ReportWin_OnTradeRouteClick (16-bit).
+ * answer's numbers: the stop left current. */
+#define FIRST_ROUTE_LABEL_TEXT 50
+#define ROUTE_LABELS_READ 8
+#define ROUTE_PANEL_PICTURE 0x921
+
+extern void ReportWin_TradeRoutes(ReportWin *report);
+extern void ReportWin_OnTradeRouteClick(int x, int y);
+extern Sprite g_route_panel_sprite;
+
+static void draw_ReportWin_TradeRoutes(void)
+{
+    ReportWin *report = (ReportWin *)drawn_window;
+    DialogWin *dialog = (DialogWin *)(drawn_window + PORT_DIALOG_BASE);
+    EventTable *table = (EventTable *)(drawn_window + PORT_EVENT_TABLE);
+    void *made_before = drawn.numbers[2] != 0 ? CLOSE_BUTTON_MADE_BEFORE : 0;
+    i16 *labels = g_route_label;
+    int slot;
+
+    read_exactly(route_given, sizeof route_given);
+    for (slot = 0; slot < COLONY_SLOTS; slot++) {
+        __builtin_memset(&g_colonies[slot], 0, sizeof g_colonies[slot]);
+        __builtin_strcpy(g_colonies[slot].name, SLOT_NAMES[slot]);
+    }
+    for (slot = 0; slot < 4; slot++)
+        g_nation_name_word[slot] = FIRST_NATION_NAME_TEXT + slot;
+    for (slot = 0; slot < ROUTE_LABELS_READ; slot++)
+        labels[slot] = FIRST_ROUTE_LABEL_TEXT + slot;
+    g_game.turn_nation = drawn.numbers[1];
+    __builtin_memcpy(&g_routes[drawn.numbers[0]], route_given, ROUTE_BYTES);
+    set_dest(drawn.numbers[0]);
+    g_route_stop = -1;
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    g_background_tile.area.right = drawn.numbers[3];
+    g_background_tile.area.bottom = drawn.numbers[4];
+    number_pictures(&g_route_panel_sprite, 1, ROUTE_PANEL_PICTURE);
+    g_route_panel_sprite.area.right = drawn.numbers[5];
+    g_route_panel_sprite.area.bottom = drawn.more[1];
+    dialog->first_ctl = 0;
+    report->extra_btn = made_before;
+    table->on_lclick = 0;
+    init_button_listener = note_button_made;
+    noting_a_stretch = 1;
+    first_call_noted = drawn.more[0];
+    calls_passed_over = 0;
+    ReportWin_TradeRoutes(report);
+    noting_a_stretch = 0;
+    init_button_listener = 0;
+    write_made_report_button(report->extra_btn != made_before ? report->extra_btn : 0, dialog,
+                             (long)ReportWin_OnTradeRouteExtraClick);
+    write_i16(table->on_lclick == (void *)ReportWin_OnTradeRouteClick);
+    drawn_result = g_route_stop;
+}
+static void run_ReportWin_TradeRoutes_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoutes); }
+
 /* draw_colonies_view: as DrawColoniesRegion, over the part of the map the main window shows,
  * of numbers[3] columns and numbers[4] rows. */
 extern void draw_colonies_view(void);
@@ -30164,6 +30227,55 @@ static int unit_outfitted(void *name, int number, void *typed, int kind)
 }
 static void run_europe_click_unit_cases(void) { run_popup_ask_cases(unit_outfitted); }
 
+/* stack_ship and find_orphan_cargo_units
+ * Run as move_to_top's runner runs them, the unit given being the ship for stack_ship. The
+ * put-down case goes on with:
+ * case:   whether a ship is already boarding (16-bit); each of SEARCHED_RECORDS units'
+ *         orders, cargo count and owner byte (one byte each), the owner bytes in place of
+ *         the put-down case's.
+ * answer: after what put_down_unit's runner writes, whether a ship is boarding (16-bit).
+ *         stack_ship answers nought. */
+struct boarding_case {
+    i16 boarding_before;
+    unsigned char orders[SEARCHED_RECORDS];
+    unsigned char cargo_counts[SEARCHED_RECORDS];
+    unsigned char owners[SEARCHED_RECORDS];
+} __attribute__((packed));
+
+extern void stack_ship(int ship);
+extern int find_orphan_cargo_units(int unit);
+
+#define BOARDING_RUNNER(routine, call)                                                     \
+    static int routine##_asked(void *name, int number, void *typed, int kind)              \
+    {                                                                                      \
+        struct put_down_case put;                                                          \
+        struct boarding_case boarding;                                                     \
+        int x;                                                                             \
+        int y;                                                                             \
+        int index;                                                                         \
+        int answer;                                                                        \
+                                                                                           \
+        (void)name;                                                                        \
+        (void)typed;                                                                       \
+        set_up_the_square_put_down(&put, 0, number, kind, &x, &y);                         \
+        if (!read_exactly(&boarding, sizeof boarding))                                     \
+            exit(1);                                                                       \
+        for (index = 0; index < SEARCHED_RECORDS; index++) {                               \
+            g_units[index].orders = boarding.orders[index];                                \
+            g_units[index].cargo_count = boarding.cargo_counts[index];                     \
+            g_units[index].flags = boarding.owners[index];                                 \
+        }                                                                                  \
+        g_boarding_in_progress = boarding.boarding_before;                                 \
+        answer = (call);                                                                   \
+        write_what_was_put_down();                                                         \
+        write_i16(g_boarding_in_progress);                                                 \
+        return answer;                                                                     \
+    }                                                                                      \
+    static void run_##routine##_cases(void) { run_popup_ask_cases(routine##_asked); }
+
+BOARDING_RUNNER(stack_ship, (stack_ship(number), 0))
+BOARDING_RUNNER(find_orphan_cargo_units, find_orphan_cargo_units(number))
+
 /* transit_class
  * Run as put_down_unit's runner runs it on the current power's square in Europe, which is
  * the place crossed from; the power is also the one on turn, and the offset of the place
@@ -31203,6 +31315,8 @@ const struct oracle_runner window_system_runners[] = {
     { "move_to_top", run_move_to_top_cases },
     { "ColonyWin_ColonyClickUnits", run_ColonyWin_ColonyClickUnits_cases },
     { "europe_click_unit", run_europe_click_unit_cases },
+    { "stack_ship", run_stack_ship_cases },
+    { "find_orphan_cargo_units", run_find_orphan_cargo_units_cases },
     { "tribe_mission", run_tribe_mission_cases },
     { "tribe_heresy", run_tribe_heresy_cases },
     { "tribe_extortion", run_tribe_extortion_cases },
@@ -31302,6 +31416,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_ReportsContinental", run_ReportWin_ReportsContinental_cases },
     { "ReportWin_Score", run_ReportWin_Score_cases },
     { "ReportWin_TradeRoute2", run_ReportWin_TradeRoute2_cases },
+    { "ReportWin_TradeRoutes", run_ReportWin_TradeRoutes_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },
     { "InfoTerrain2", run_InfoTerrain2_cases },

@@ -753,6 +753,9 @@ pub struct Game {
     /// Not nought while a click on the trade routes report is handled, so that a click
     /// while its popups wait is let go.
     pub trade_click_busy: i16,
+    /// Not nought while units are put aboard a ship, so that the ships found on its square
+    /// meanwhile are not sorted again.
+    pub boarding_in_progress: i16,
     /// The game's own table of colours, which the system's palette for it is made for when
     /// the game starts.
     pub game_palette: ColorTable,
@@ -1166,6 +1169,7 @@ impl Game {
             modal_window: WindowRef::NONE,
             popup_parent: WindowRef::NONE,
             trade_click_busy: 0,
+            boarding_in_progress: 0,
             popup_is_current: false,
             game_palette: ColorTable::default(),
             backdrop_window: WindowRef::NONE,
