@@ -14580,6 +14580,52 @@ static void run_AboutWin_ctor_cases(void)
     super_backdrop_initialised = 0;
 }
 
+/* AboutWin::~AboutWin
+ * The window about the game made as for AboutWin::AboutWin's runner, then its page, its
+ * background and its overlay given the case's surfaces, and let go of.
+ * case:   the window the system makes and the game's random numbers (32-bit each); the
+ *         handle of the game's palette (16-bit); the surfaces of the page, the background and
+ *         the overlay (32-bit each)
+ * answer: how many calls the window's letting go made on the system (one byte) and the
+ *         calls */
+extern void unmake_about_window(void *window) __asm__("_ZN8AboutWinD1Ev");
+
+static void run_AboutWin_dtor_cases(void)
+{
+    static AboutWin unmade_about;
+    struct {
+        far_ref window_made;
+        u32 random;
+        u16 palette;
+        far_ref surfaces[3];
+    } __attribute__((packed)) unmade_given;
+
+    game_window_initialised = (char *)&unmade_about;
+    object_initialised = (char *)&unmade_about + PORT_DIALOG_BASE;
+    super_backdrop_initialised = unmade_about.win;
+    first_missing_picture = FIRST_MISSING_LETTER;
+    while (read_exactly(&unmade_given, sizeof unmade_given)) {
+        __builtin_memset(&unmade_about, UNTOUCHED_BYTE, sizeof unmade_about);
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = unmade_given.window_made;
+        generator_state = unmade_given.random;
+        g_game_palette.hpal = unmade_given.palette;
+        make_about_window(&unmade_about);
+        ((GRPort *)unmade_about.pic)->win = (void *)unmade_given.surfaces[0];
+        ((GRPort *)unmade_about.page)->win = (void *)unmade_given.surfaces[1];
+        ((GRPort *)unmade_about.overlay)->win = (void *)unmade_given.surfaces[2];
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        unmake_about_window(&unmade_about);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    first_missing_picture = 0;
+    game_window_initialised = 0;
+    object_initialised = &initialised_screen;
+    super_backdrop_initialised = 0;
+}
+
 /* show_ship
  * Two pages of the opening shown one after the other, the opening's window made as the
  * program makes it when it starts. The texts are served as below; difficulty level d is
@@ -31097,6 +31143,7 @@ const struct oracle_runner window_system_runners[] = {
     { "AboutWin_UpdateCredits", run_AboutWin_UpdateCredits_cases },
     { "AboutWin_DoCredits", run_AboutWin_DoCredits_cases },
     { "AboutWin_ctor", run_AboutWin_ctor_cases },
+    { "AboutWin_dtor", run_AboutWin_dtor_cases },
     { "ShowFloor", run_ShowFloor_cases },
     { "declaration_of_independence", run_declaration_of_independence_cases },
     { "show_ship", run_show_ship_cases },

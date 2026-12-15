@@ -60795,7 +60795,7 @@ fn sized_picture(picture: i16) -> Option<(i16, i16)> {
 /// Matches the runner of AboutWin::AboutWin in `oracle/groups/window_system.c`.
 mod about_making_check {
     use super::*;
-    use colonization_rules::about_window_making::about_win_ctor;
+    use colonization_rules::about_window_making::{about_win_ctor, about_win_dtor};
     use colonization_rules::event_table::{
         set_on_keydown_1060_867d, set_on_lbutton_down_1060_8644,
     };
@@ -60960,6 +60960,52 @@ mod about_making_check {
             }
         }
         assert_matches_original("AboutWin_ctor", &oracle_input, &ported_results);
+    }
+
+    /// Each window made, random states and palettes, and the page, the background and the
+    /// overlay on surfaces of their own, with none, and on the same one.
+    #[test]
+    fn about_win_dtor_matches_the_original() {
+        const RANDOM_STATES: [u32; 2] = [0x56da_ebe3, 0];
+        const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+        const SURFACES: [[u32; 3]; 3] = [
+            [0x1060_a200, 0x1060_a300, 0x1060_a400],
+            [0, 0, 0],
+            [0x0b0c_0007, 0x0b0c_0007, 0xffff_ffff],
+        ];
+
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        let mut variant = 0;
+        for window_made in ANSWERS {
+            for random in RANDOM_STATES {
+                for surfaces in SURFACES {
+                    variant += 1;
+                    let palette = cycled(&PALETTES, variant);
+                    oracle_input.extend(window_made.to_le_bytes());
+                    oracle_input.extend(random.to_le_bytes());
+                    oracle_input.extend(palette.to_le_bytes());
+                    oracle_input.extend(surfaces.iter().flat_map(|surface| surface.to_le_bytes()));
+
+                    let mut system = noting_system(window_made);
+                    let mut game = Game::blank();
+                    game.random.state = random;
+                    game.game_palette = colors_of_palette(palette);
+                    let mut about = about_win_ctor(&mut game, &mut system, INITIALISED_SCREEN_AT);
+                    for (port, surface) in
+                        [&mut about.page, &mut about.background, &mut about.overlay]
+                            .into_iter()
+                            .zip(surfaces)
+                    {
+                        port.window = WindowRef(surface);
+                    }
+                    system.calls.clear();
+                    about_win_dtor(&mut system, &mut about);
+                    extend_with_calls(&mut ported_results, &system);
+                }
+            }
+        }
+        assert_matches_original("AboutWin_dtor", &oracle_input, &ported_results);
     }
 }
 
