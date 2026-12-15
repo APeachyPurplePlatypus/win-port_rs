@@ -50967,6 +50967,7 @@ fn random_tribe_visit_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
     const MET: u8 = 0x20;
     const PEACE: u8 = 0x40;
     const STOCKS: [i16; 10] = [0, 10, 25, 26, 74, 75, 100, 150, 290, 300];
+    const FOOD_STOCKS: [i16; 9] = [0, 10, 25, 25, 26, 74, 75, 150, 300];
     const LEVELS: [u8; 4] = [0, 1, 2, 2];
     const TURNS: [i16; 4] = [0, 19, 20, 120];
     // The flag that keeps a unit to itself, alone and among others.
@@ -51114,7 +51115,7 @@ fn random_tribe_visit_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
         let any_tribe_nation = 4 + dice.roll(TRIBE_COUNT as u32) as u8;
         bytes[settlement::OWNER_OFFSET] = dice.pick(&[tribe_nation as u8, any_tribe_nation]);
         bytes[settlement::FLAGS_OFFSET] = dice.pick(&[0, 0, CAPITAL]);
-        bytes[settlement::SIZE_OFFSET] = dice.roll(6) as u8;
+        bytes[settlement::SIZE_OFFSET] = dice.pick(&[0, 0, 0, 1, 2, 3, 4, 5]);
         let mission_power = dice.pick(&[nation as u8, any_power as u8]);
         bytes[settlement::MISSION_OFFSET] =
             dice.pick(&[NO_MISSION, mission_power, mission_power | EXPERT_MISSION]);
@@ -51126,6 +51127,9 @@ fn random_tribe_visit_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
     });
     let mut stocks: [[i16; GOODS_KIND_COUNT]; COLONY_SLOTS] =
         std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&STOCKS)));
+    for colony_stocks in &mut stocks {
+        colony_stocks[FOOD] = dice.pick(&FOOD_STOCKS);
+    }
     // BUG(1995) B132: a village of the last tribe refused its begging raises its tribe's
     // alarm past the tribe table, which the port refuses; no colony of those cases has food
     // to beg for.
