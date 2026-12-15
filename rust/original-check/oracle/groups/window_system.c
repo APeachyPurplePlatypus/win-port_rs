@@ -30334,6 +30334,76 @@ static int course_set(void *name, int number, void *typed, int kind)
 }
 static void run_set_course_for_new_world_cases(void) { run_popup_ask_cases(course_set); }
 
+/* move_is_legal
+ * Run as stack_ship's runner runs it, the unit given being the one stepping. The boarding
+ * case goes on with:
+ * case:   the square stepped to (16-bit each) and its terrain, feature and continent bytes,
+ *         where it is on the map (one byte each); each of SEARCHED_RECORDS units' moves used
+ *         and its kind's moves (one byte each), the later units' kinds' moves kept where
+ *         kinds are shared; the unit whose kind is too big to go ashore, or below nought, and
+ *         the move reason before (16-bit each). The unit the move reason names is
+ *         MOVE_REASON_UNIT_BEFORE before.
+ * answer: after what stack_ship's runner writes, the move reason and the unit it names
+ *         (16-bit each). */
+#define MOVE_REASON_UNIT_BEFORE 0x55
+#define SIZE_OF_THE_IMMOBILE 99
+
+struct step_case {
+    i16 x;
+    i16 y;
+    unsigned char terrain;
+    unsigned char features;
+    unsigned char continent;
+    unsigned char moves_used[SEARCHED_RECORDS];
+    unsigned char kind_moves[SEARCHED_RECORDS];
+    i16 immobile;
+    i16 reason_before;
+} __attribute__((packed));
+
+extern int move_is_legal(int unit, int x, int y);
+
+static int step_judged(void *name, int number, void *typed, int kind)
+{
+    struct put_down_case put;
+    struct boarding_case boarding;
+    struct step_case step;
+    int x;
+    int y;
+    int index;
+    int answer;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_put_down(&put, 0, number, kind, &x, &y);
+    if (!read_exactly(&boarding, sizeof boarding) || !read_exactly(&step, sizeof step))
+        exit(1);
+    for (index = 0; index < SEARCHED_RECORDS; index++) {
+        g_units[index].orders = boarding.orders[index];
+        g_units[index].cargo_count = boarding.cargo_counts[index];
+        g_units[index].flags = boarding.owners[index];
+        g_units[index].moves_used = step.moves_used[index];
+        g_unit_types[g_units[index].type].moves = step.kind_moves[index];
+    }
+    if (step.immobile >= 0)
+        g_unit_types[g_units[step.immobile].type].size = SIZE_OF_THE_IMMOBILE;
+    if (step.x >= 0 && step.x < g_map_size.w && step.y >= 0 && step.y < g_map_size.h) {
+        index = step.y * g_map_size.w + step.x;
+        search_planes[0][index] = step.terrain;
+        search_planes[SEARCH_FEATURE_PLANE][index] = step.features;
+        search_planes[SEARCH_CONTINENT_PLANE][index] = step.continent;
+    }
+    g_boarding_in_progress = boarding.boarding_before;
+    g_move_reason = step.reason_before;
+    g_move_reason_unit = MOVE_REASON_UNIT_BEFORE;
+    answer = move_is_legal(number, step.x, step.y);
+    write_what_was_put_down();
+    write_i16(g_boarding_in_progress);
+    write_i16(g_move_reason);
+    write_i16(g_move_reason_unit);
+    return answer;
+}
+static void run_move_is_legal_cases(void) { run_popup_ask_cases(step_judged); }
+
 /* transit_class
  * Run as put_down_unit's runner runs it on the current power's square in Europe, which is
  * the place crossed from; the power is also the one on turn, and the offset of the place
@@ -31377,6 +31447,7 @@ const struct oracle_runner window_system_runners[] = {
     { "find_orphan_cargo_units", run_find_orphan_cargo_units_cases },
     { "stack_units", run_stack_units_cases },
     { "set_course_for_new_world", run_set_course_for_new_world_cases },
+    { "move_is_legal", run_move_is_legal_cases },
     { "tribe_mission", run_tribe_mission_cases },
     { "tribe_heresy", run_tribe_heresy_cases },
     { "tribe_extortion", run_tribe_extortion_cases },

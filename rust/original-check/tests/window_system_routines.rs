@@ -293,6 +293,7 @@ use colonization_rules::mini_window::{
 use colonization_rules::mission_burning::{mission_burned, tribe_burn_missions};
 use colonization_rules::mobilization::revolution_mobilize;
 use colonization_rules::modal_loop::{event_win_modal, ModalWindow};
+use colonization_rules::move_legality::move_is_legal;
 use colonization_rules::music_menu::game_menu_music;
 use colonization_rules::music_window::cdcontrol_win_button_proc;
 use colonization_rules::nation::{
@@ -34954,6 +34955,7 @@ struct AskCase {
     outfit: Option<OutfitCase>,
     boarding: Option<BoardingCase>,
     course: Option<CourseCase>,
+    step: Option<StepCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
     /// The map the routine draws after asking, as `DrawMapRegion`'s cases give it.
@@ -35579,6 +35581,101 @@ impl CourseCase {
         let mut bytes = game.standings.europe_land_unit_counts.to_vec();
         bytes.extend(game.random.state.to_le_bytes());
         bytes
+    }
+}
+
+/// A unit's step judged, beside its boarding's case: the square stepped to and its terrain,
+/// feature and continent bytes; each unit's moves used and its kind's moves; the unit whose
+/// kind is too big to go ashore, if any; and the move reason before.
+#[derive(Clone)]
+struct StepCase {
+    square: (i16, i16),
+    terrain: u8,
+    features: u8,
+    continent: u8,
+    moves_used: [u8; SEARCHED_RECORDS],
+    kind_moves: [u8; SEARCHED_RECORDS],
+    immobile: i16,
+    reason_before: i16,
+}
+
+thread_local! {
+    /// The square the case's unit is judged stepping onto.
+    static SQUARE_STEPPED_TO: Cell<(i16, i16)> = const { Cell::new((0, 0)) };
+}
+
+/// Matches `oracle/groups/window_system.c`: the unit the move reason names before each
+/// case, and the size of a kind too big to go ashore.
+const MOVE_REASON_UNIT_BEFORE: i16 = 0x55;
+const SIZE_OF_THE_IMMOBILE: u8 = 99;
+/// Columns stepped to: off the map, the edges, and squares inside it, among them those the
+/// stacks stand on.
+const STEP_COLUMNS: [i16; 9] = [-1, 0, 1, 2, 5, 6, 9, 56, 57];
+/// Rows stepped to: off the map, the edges, and rows inside it.
+const STEP_ROWS: [i16; 8] = [-1, 0, 1, 5, 9, 57, 70, 71];
+/// Terrain bytes: land, land with a river, the ocean, a sea lane, and land and the ocean
+/// with high bits.
+const STEP_TERRAINS: [u8; 6] = [0x03, 0x43, 0x19, 0x1a, 0xe5, 0x99];
+/// Continent bytes of the square stepped to: the open sea held by the first power, by
+/// another and by a tribe, and other bodies held by a power, a tribe and nobody.
+const STEP_CONTINENTS: [u8; 6] = [0x01, 0x11, 0x51, 0x03, 0x2c, 0xf7];
+/// Move reasons before: none, and one no step leaves.
+const STEP_REASONS_BEFORE: [i16; 2] = [0, 0x66];
+/// Moves used and moves of a kind: none, one move, and more.
+const STEP_MOVES: [u8; 4] = [0, 1, 3, 9];
+/// The unit too big to go ashore: none, or one of the stack's.
+const STEP_IMMOBILE: [i16; 5] = [-1, 0, 1, 2, 3];
+
+fn random_step_case(dice: &mut Dice) -> StepCase {
+    StepCase {
+        square: (dice.pick(&STEP_COLUMNS), dice.pick(&STEP_ROWS)),
+        terrain: dice.pick(&STEP_TERRAINS),
+        features: dice.roll(0x100) as u8,
+        continent: dice.pick(&STEP_CONTINENTS),
+        moves_used: std::array::from_fn(|_| dice.pick(&STEP_MOVES)),
+        kind_moves: std::array::from_fn(|_| dice.pick(&STEP_MOVES)),
+        immobile: dice.pick(&STEP_IMMOBILE),
+        reason_before: dice.pick(&STEP_REASONS_BEFORE),
+    }
+}
+
+impl StepCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.square.0, self.square.1]);
+        bytes.extend([self.terrain, self.features, self.continent]);
+        bytes.extend(self.moves_used);
+        bytes.extend(self.kind_moves);
+        bytes.extend(self.immobile.to_le_bytes());
+        bytes.extend(self.reason_before.to_le_bytes());
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for index in 0..SEARCHED_RECORDS {
+            let unit = &mut game.units.records[index];
+            unit.set_moves_used(self.moves_used[index]);
+            let kind = usize::from(unit.kind().0);
+            game.unit_types[kind].0[unit_type::MOVES_OFFSET] = self.kind_moves[index];
+        }
+        if self.immobile >= 0 {
+            let kind = usize::from(game.units.records[self.immobile as usize].kind().0);
+            game.unit_types[kind].0[unit_type::SIZE_OFFSET] = SIZE_OF_THE_IMMOBILE;
+        }
+        let (x, y) = self.square;
+        let size = game.map_size;
+        if (0..size.width).contains(&x) && (0..size.height).contains(&y) {
+            let place = (y * size.width + x) as usize;
+            game.map.terrain[place] = self.terrain;
+            game.map.features[place] = self.features;
+            game.map.continents[place] = self.continent;
+        }
+        game.move_reason = self.reason_before;
+        game.move_reason_unit = MOVE_REASON_UNIT_BEFORE;
+        SQUARE_STEPPED_TO.with(|square| square.set(self.square));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        numbers_bytes(&[game.move_reason, game.move_reason_unit])
     }
 }
 
@@ -46849,6 +46946,9 @@ impl AskCase {
         if let Some(course) = &self.course {
             bytes.extend(course.oracle_input());
         }
+        if let Some(step) = &self.step {
+            bytes.extend(step.oracle_input());
+        }
         if let Some(region) = &self.drawn_map {
             bytes.extend(region.drawn().bytes());
             bytes.extend(region.more_input());
@@ -47222,6 +47322,9 @@ impl AskCase {
         if let Some(course) = &self.course {
             course.set_up(&mut game);
         }
+        if let Some(step) = &self.step {
+            step.set_up(&mut game);
+        }
         if let Some(finding) = &self.city_finding {
             finding.set_up(&mut game);
         }
@@ -47578,6 +47681,9 @@ impl AskCase {
         if self.course.is_some() {
             bytes.extend(CourseCase::written(&game));
         }
+        if self.step.is_some() {
+            bytes.extend(StepCase::written(&game));
+        }
         if self.drawn_map.is_some() {
             bytes.extend(map_region_state(&game));
         }
@@ -47707,6 +47813,8 @@ enum Asking {
     /// The same as a ship's boarding, the ship one of the stack's and every owner a
     /// European power, with the ship then setting out across the high seas.
     SettingCourse,
+    /// The same as a ship's boarding, with the unit given judged stepping onto a square.
+    Stepping,
     /// A square given as the letters a box takes (its column) and the flags (its row) said
     /// to be where it is, which may run a popup once.
     SayingWhere,
@@ -48091,7 +48199,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::ClickingColonyUnit
         | Asking::OutfittingInEurope
         | Asking::BoardingShip
-        | Asking::GatheringOrphans => dice.pick(&UNITS_MOVED),
+        | Asking::GatheringOrphans
+        | Asking::Stepping => dice.pick(&UNITS_MOVED),
         Asking::SettingCourse => dice.roll(SEARCHED_RECORDS as u32) as i16,
         Asking::SortingStack => dice.pick(&UNITS_SORTED),
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
@@ -48224,7 +48333,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             | Asking::SortingStack
             | Asking::BoardingShip
             | Asking::GatheringOrphans
-            | Asking::SettingCourse => dice.roll(2) as i16,
+            | Asking::SettingCourse
+            | Asking::Stepping => dice.roll(2) as i16,
             Asking::Crossing | Asking::OutfittingInEurope => PUT_IN_EUROPE,
             _ => 0,
         };
@@ -48356,6 +48466,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::BoardingShip
         | Asking::GatheringOrphans
         | Asking::SettingCourse
+        | Asking::Stepping
         | Asking::Crossing => {
             let is_on_the_colony_square = kind == PUT_ON_THE_COLONY_SQUARE;
             let is_moving = matches!(
@@ -48367,6 +48478,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                     | Asking::BoardingShip
                     | Asking::GatheringOrphans
                     | Asking::SettingCourse
+                    | Asking::Stepping
                     | Asking::Crossing
             );
             let (mut square, mut stack, place) = loop {
@@ -48920,13 +49032,18 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let boarding = match asking {
-        Asking::BoardingShip | Asking::GatheringOrphans | Asking::SettingCourse => {
-            Some(random_boarding_case(dice, asking))
-        }
+        Asking::BoardingShip
+        | Asking::GatheringOrphans
+        | Asking::SettingCourse
+        | Asking::Stepping => Some(random_boarding_case(dice, asking)),
         _ => None,
     };
     let course = match asking {
         Asking::SettingCourse => Some(random_course_case(dice)),
+        _ => None,
+    };
+    let step = match asking {
+        Asking::Stepping => Some(random_step_case(dice)),
         _ => None,
     };
     let turns_at_sea = match asking {
@@ -49119,6 +49236,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         outfit,
         boarding,
         course,
+        step,
         is_production_written: asking == Asking::RefreshingColony,
         drawn_map: None,
         city_finding: None,
@@ -50331,6 +50449,164 @@ fn set_course_for_new_world_matches_the_original() {
         },
         cases,
     );
+}
+
+/// Units judged stepping onto squares on and off the map, of land and water. Left out as
+/// for `stack_ship`, which a ship stepping runs.
+#[test]
+fn move_is_legal_matches_the_original() {
+    let mut dice = Dice(0x5b05);
+    let cases = (0..3000)
+        .map(|_| {
+            let mut case = random_boarding_ship_case(&mut dice, Asking::Stepping);
+            vary_the_step(&mut case, &mut dice);
+            case
+        })
+        .filter(|case| case.asked(route_ship_leaves_its_square_empty).0 == 0)
+        .collect();
+    assert_asked_cases_as_the_original(
+        "move_is_legal",
+        |game, system, controls, report, text, _, fonts| {
+            let (x, y) = SQUARE_STEPPED_TO.with(Cell::get);
+            let is_legal = move_is_legal(game, system, controls, report, text.chosen, x, y, fonts);
+            i16::from(is_legal)
+        },
+        cases,
+    );
+}
+
+/// Privateers, units bound for Europe, steps onto another unit's square, ships sailing the
+/// sea lanes, units stepping aboard, and squares stepped to that are like those around
+/// them, each one time in some, for the cases are otherwise seldom met.
+fn vary_the_step(case: &mut AskCase, dice: &mut Dice) {
+    let unit = case.letter_limit as usize;
+    let square = case.square.as_ref().expect("a stepping unit's square");
+    let (features, continent) = (square.features, square.continent);
+    let records = square.records;
+    let step = case.step.as_mut().expect("a step's case");
+    if dice.one_in(2) {
+        step.features = features;
+        step.continent = continent;
+    }
+    if dice.one_in(3) {
+        let other = records[dice.roll(SEARCHED_RECORDS as u32) as usize];
+        step.square = (i16::from(other.x), i16::from(other.y));
+    }
+    if unit >= SEARCHED_RECORDS {
+        return;
+    }
+    if dice.one_in(4) {
+        case.stack.as_mut().expect("a stepping unit's stack").units[unit].kind = STEP_PRIVATEER;
+    }
+    if dice.one_in(4) {
+        case.boarding
+            .as_mut()
+            .expect("a stepping unit's boarding")
+            .orders[unit] = GO_TO_ORDERS;
+    }
+    if dice.one_in(3) {
+        sail_the_lanes(case, dice, unit);
+    } else if dice.one_in(2) {
+        land_from_a_ship(case, dice, unit);
+    } else if dice.one_in(3) {
+        step_aboard(case, dice, unit);
+    }
+}
+
+/// Matches `include/gen/colonization.h`: the kind of a privateer, a ship's orders to go to
+/// a square, and the terrain of a sea lane and of the ocean.
+const STEP_PRIVATEER: u8 = 16;
+const GO_TO_ORDERS: u8 = 3;
+const SEA_LANE_TERRAIN: u8 = 0x1a;
+const OCEAN_TERRAIN: u8 = 0x19;
+const OPEN_SEA_CONTINENT: u8 = 0x01;
+/// Terrain a ship on the lanes stands on and steps to: mostly a lane, and land or the ocean.
+const LANE_SOURCES: [u8; 3] = [SEA_LANE_TERRAIN, SEA_LANE_TERRAIN, 0x03];
+const LANE_DESTINATIONS: [u8; 3] = [SEA_LANE_TERRAIN, SEA_LANE_TERRAIN, OCEAN_TERRAIN];
+/// Orders of a ship on the lanes: none, a trade route, and going to a square.
+const LANE_ORDERS: [u8; 3] = [0, TRADE_ROUTE_ORDERS, GO_TO_ORDERS];
+/// Steps from a ship's square: west, none, east, and east and south.
+const LANE_STEPS: [(i16, i16); 4] = [(-1, 0), (0, 0), (1, 0), (1, 1)];
+
+/// The unit made a ship on a sea lane of the open sea, stepping next to it onto another.
+fn sail_the_lanes(case: &mut AskCase, dice: &mut Dice, unit: usize) {
+    let ships = [
+        STEP_PRIVATEER,
+        BOARDING_SHIP_KINDS[0],
+        BOARDING_SHIP_KINDS[1],
+    ];
+    case.stack.as_mut().expect("a ship's stack").units[unit].kind = dice.pick(&ships);
+    case.boarding.as_mut().expect("a ship's boarding").orders[unit] = dice.pick(&LANE_ORDERS);
+    case.put_down.as_mut().expect("a ship's square").terrain = dice.pick(&LANE_SOURCES);
+    let record = case.square.as_ref().expect("a ship's square").records[unit];
+    let (east, south) = dice.pick(&LANE_STEPS);
+    let step = case.step.as_mut().expect("a ship's step");
+    step.square = (i16::from(record.x) + east, i16::from(record.y) + south);
+    step.terrain = dice.pick(&LANE_DESTINATIONS);
+    step.continent = OPEN_SEA_CONTINENT;
+}
+
+/// Matches `include/gen/colonization.h`: the feature bit of a colony or settlement.
+const SETTLEMENT_FEATURE_BIT: u8 = 0x02;
+/// Terrain a ship stands on before stepping ashore: the ocean, a lane, and land, as in a
+/// colony; and the land, with a river or not, it steps onto.
+const SHORE_SOURCES: [u8; 3] = [OCEAN_TERRAIN, SEA_LANE_TERRAIN, 0x03];
+const SHORE_DESTINATIONS: [u8; 2] = [0x03, 0x43];
+
+/// The holders of a square stepped ashore to, beside the ship's own power: the first power,
+/// which is nought, and nobody.
+const FIRST_POWER: u8 = 0;
+const NOBODY_HOLDS: u8 = 0x0f;
+
+/// The unit made a ship stepping next to it onto land with no colony or settlement, held by
+/// its own power or another or nobody; standing in a colony of its power's or another's one
+/// time in two.
+fn land_from_a_ship(case: &mut AskCase, dice: &mut Dice, unit: usize) {
+    let ships = [
+        STEP_PRIVATEER,
+        BOARDING_SHIP_KINDS[0],
+        BOARDING_SHIP_KINDS[2],
+    ];
+    case.stack.as_mut().expect("a ship's stack").units[unit].kind = dice.pick(&ships);
+    case.put_down.as_mut().expect("a ship's square").terrain = dice.pick(&SHORE_SOURCES);
+    let owner = case.boarding.as_ref().expect("a ship's boarding").owners[unit] & 0x0f;
+    let square = case.square.as_mut().expect("a ship's square");
+    if dice.one_in(2) {
+        square.features |= SETTLEMENT_FEATURE_BIT;
+        let holder = dice.pick(&[owner, owner, 2]);
+        square.continent = holder << 4 | (square.continent & 0x0f);
+    }
+    let record = square.records[unit];
+    let (east, south) = dice.pick(&LANE_STEPS);
+    let step = case.step.as_mut().expect("a ship's step");
+    step.square = (i16::from(record.x) + east, i16::from(record.y) + south);
+    step.terrain = dice.pick(&SHORE_DESTINATIONS);
+    step.features = dice.roll(0x100) as u8 & !SETTLEMENT_FEATURE_BIT;
+    step.continent = dice.pick(&[owner, FIRST_POWER, 2, NOBODY_HOLDS]) << 4 | 0x03;
+}
+
+/// Holds of the ship stepped onto, sizes of the unit stepping aboard and cargo already
+/// aboard: about as much room as the unit takes, and a little more or less.
+const ABOARD_HOLDS: [u8; 3] = [1, 2, 3];
+const ABOARD_SIZES: [u8; 2] = [1, 2];
+const ABOARD_CARGO: [u8; 2] = [0, 1];
+
+/// The unit, of a power's, made a land unit stepping onto the ocean where another, made a
+/// ship of the same power's, stands.
+fn step_aboard(case: &mut AskCase, dice: &mut Dice, unit: usize) {
+    let ship = (unit + 1 + dice.roll(SEARCHED_RECORDS as u32 - 1) as usize) % SEARCHED_RECORDS;
+    let stack = case.stack.as_mut().expect("a boarding's stack");
+    stack.units[ship].kind = BOARDING_SHIP_KINDS[1];
+    stack.units[ship].holds = dice.pick(&ABOARD_HOLDS);
+    stack.units[unit].kind = 0;
+    stack.units[unit].size = dice.pick(&ABOARD_SIZES);
+    let boarding = case.boarding.as_mut().expect("a boarding's case");
+    boarding.owners[ship] = boarding.owners[unit];
+    boarding.cargo_counts[ship] = dice.pick(&ABOARD_CARGO);
+    let record = case.square.as_ref().expect("a boarding's square").records[ship];
+    let step = case.step.as_mut().expect("a boarding's step");
+    step.square = (i16::from(record.x), i16::from(record.y));
+    step.terrain = OCEAN_TERRAIN;
 }
 
 /// One where `stack_ship` lifts a ship on a trade route off a square that it then finds

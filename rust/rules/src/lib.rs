@@ -222,6 +222,7 @@ pub mod mini_window;
 pub mod mission_burning;
 pub mod mobilization;
 pub mod modal_loop;
+pub mod move_legality;
 pub mod music;
 pub mod music_menu;
 pub mod music_window;

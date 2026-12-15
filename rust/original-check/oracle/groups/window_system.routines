@@ -778,3 +778,8 @@ find_orphan_cargo_units
 stack_units
 set_course_for_new_world
 get_voyage_delay
+move_is_legal
+cargo_check
+is_anything
+is_colony
+move_to_bottom
