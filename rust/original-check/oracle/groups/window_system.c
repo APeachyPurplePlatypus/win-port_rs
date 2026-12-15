@@ -17041,6 +17041,7 @@ extern Font *g_popup_font_small;
     "INDIANFOREST\0The %STRING0 claim this forest\n@OPTIONS\nCancel the clearing\nPay %NUMBER1 gold\nClear it anyway\n\0" \
     "FINDCITY\0Find which colony?\n@PROMPT\nName:\n\0" \
     "NOCITY\0No colony named %STRING0\n\0" \
+    "DEADCONVERTS\0Converts lose faith\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22317,22 +22318,28 @@ struct unit_picking_case {
     signed char kind_jobs[UNIT_KINDS];
 } __attribute__((packed));
 
+static void set_up_the_unit_picking(struct unit_picking_case *picking)
+{
+    int index;
+
+    if (!read_exactly(picking, sizeof *picking))
+        exit(1);
+    for (index = 0; index < PICKING_POWERS; index++)
+        g_nation_adjective[index] = picking->adjectives[index];
+    for (index = 0; index < PICKING_SPECIALTIES; index++)
+        g_spec_recs[index].name = picking->specialty_names[index];
+    g_misc_words[MISC_NONE] = picking->none_word;
+    g_misc_words[MISC_EXPERT] = picking->expert_word;
+    for (index = 0; index < UNIT_KINDS; index++)
+        g_unit_type_class[index] = picking->kind_jobs[index];
+}
+
 static int unit_picked(int force)
 {
     struct unit_picking_case picking;
-    int index;
 
     (void)force;
-    if (!read_exactly(&picking, sizeof picking))
-        exit(1);
-    for (index = 0; index < PICKING_POWERS; index++)
-        g_nation_adjective[index] = picking.adjectives[index];
-    for (index = 0; index < PICKING_SPECIALTIES; index++)
-        g_spec_recs[index].name = picking.specialty_names[index];
-    g_misc_words[MISC_NONE] = picking.none_word;
-    g_misc_words[MISC_EXPERT] = picking.expert_word;
-    for (index = 0; index < UNIT_KINDS; index++)
-        g_unit_type_class[index] = picking.kind_jobs[index];
+    set_up_the_unit_picking(&picking);
     return orders_activate(picking.square[0], picking.square[1]);
 }
 
@@ -22341,6 +22348,87 @@ static void run_orders_activate_cases(void)
     unit_turn_ender = unit_picked;
     run_popup_ask_cases(unit_turn_ended);
 }
+
+/* GameBrains_UnitActivate
+ * As orders_activate, with nought for what the routine gives. */
+extern void GameBrains_UnitActivate(GameBrains *brains, int x, int y);
+
+static int unit_clicked(int force)
+{
+    struct unit_picking_case picking;
+
+    (void)force;
+    set_up_the_unit_picking(&picking);
+    GameBrains_UnitActivate(0, picking.square[0], picking.square[1]);
+    return 0;
+}
+
+static void run_GameBrains_UnitActivate_cases(void)
+{
+    unit_turn_ender = unit_clicked;
+    run_popup_ask_cases(unit_turn_ended);
+}
+
+/* unit_rules
+ * Run as unit_activate's runner runs it, on the same case, whose unit is the one ruled on; the
+ * case goes on with the selected unit (16-bit) and each power's count of units (one byte
+ * each). The text DEADCONVERTS is among the texts served, and unit_rules shows it with the
+ * original popm (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as DrawMapRegion's, then the drawn map, the first two
+ * units' records, what the routine gives, how many units there are and the selected unit
+ * (16-bit each), and each power's count of units (one byte each) */
+extern int unit_rules(int unit);
+
+struct unit_rules_case {
+    i16 selected_unit;
+    unsigned char unit_counts[EXPLORE_POWERS];
+} __attribute__((packed));
+
+static int unit_ruled(void *name, int chosen, void *typed, int kind)
+{
+    struct map_region_case region;
+    struct unit_activation_case given;
+    struct unit_rules_case ruling;
+    int power;
+    int kept;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_map_asked_over(&region);
+    if (!read_exactly(&given, sizeof given) || !read_exactly(&ruling, sizeof ruling))
+        exit(1);
+    __builtin_memcpy(g_units, given.units, sizeof given.units);
+    g_game.unit_count = given.unit_count;
+    g_game.selected_unit = ruling.selected_unit;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    for (power = 0; power < EXPLORE_POWERS; power++) {
+        g_nation_text[power].control = given.controls[power];
+        __builtin_memcpy((unsigned char *)&g_nations[power] + EXPLORE_FATHER_BITS,
+                         given.fathers[power], EXPLORE_FATHER_BYTES);
+    }
+    for (power = 0; power < EXPLORE_BUILDINGS; power++)
+        g_buildings[power].next_level = given.greater_buildings[power];
+    g_hint6_shown = 1;
+    __builtin_memcpy(g_nation_unit_count, ruling.unit_counts, EXPLORE_POWERS);
+    copy_to_port_listener = note_copy_to_port;
+    kept = unit_rules(given.unit);
+    copy_to_port_listener = 0;
+    write_the_map_region();
+    write_exactly(drawn_map, sizeof drawn_map);
+    write_exactly(g_units, sizeof given.units);
+    write_i16((i16)kept);
+    write_i16(g_game.unit_count);
+    write_i16(g_game.selected_unit);
+    write_exactly(g_nation_unit_count, EXPLORE_POWERS);
+    return 0;
+}
+
+static void run_unit_rules_cases(void) { run_popup_ask_cases(unit_ruled); }
 
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
@@ -28036,6 +28124,8 @@ const struct oracle_runner window_system_runners[] = {
     { "GameBrains_EndUnitTurn", run_GameBrains_EndUnitTurn_cases },
     { "orders_wait", run_orders_wait_cases },
     { "orders_activate", run_orders_activate_cases },
+    { "GameBrains_UnitActivate", run_GameBrains_UnitActivate_cases },
+    { "unit_rules", run_unit_rules_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

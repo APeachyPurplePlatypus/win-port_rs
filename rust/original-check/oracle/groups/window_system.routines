@@ -755,3 +755,4 @@ find_city
 unit_activate
 GameBrains_EndUnitTurn
 orders_wait
+GameBrains_UnitActivate

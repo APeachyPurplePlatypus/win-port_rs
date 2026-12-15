@@ -246,3 +246,29 @@ fn unit_record(game: &Game, unit: i16) -> &Unit {
         .and_then(|place| game.units.records.get(place))
         .unwrap_or_else(|| panic!("{ROUTINE} reads unit {unit}, outside the unit table"))
 }
+
+/// The original's `GameBrains_UnitActivate`: the player clicked the square `x`, `y` to give
+/// orders to a unit there, so the turn is the player's, and the unit is picked as
+/// [`orders_activate`] picks it.
+#[allow(clippy::too_many_arguments)]
+pub fn game_brains_unit_activate(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + Handlers
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    windows: &TurnEndWindows,
+    x: i16,
+    y: i16,
+    fonts: PopupFonts,
+) {
+    game.is_turn_handed_to_player = true;
+    orders_activate(game, host, clock, controls, report, windows, x, y, fonts);
+}

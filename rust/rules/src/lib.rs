@@ -171,6 +171,7 @@ pub mod leader;
 pub mod leaving_game;
 pub mod line_reading;
 pub mod list_window;
+pub mod lost_converts;
 pub mod main_screen_layout;
 pub mod make_list;
 pub mod map;
