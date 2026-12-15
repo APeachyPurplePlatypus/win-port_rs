@@ -293,3 +293,4 @@ orders_activate
 AboutWin_UpdateCredits
 ReportWin_DoExtendedLaborReport
 get_game_options
+ReportWin_OnLaborClick

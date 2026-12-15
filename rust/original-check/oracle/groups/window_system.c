@@ -13098,10 +13098,13 @@ CHILD_WINDOW_MAKING_RUNNER(ReportWin_ctor, report_window_object, make_report_win
  * first afterwards, as for ReportWin_dtor, and the report shown afterwards.
  *
  * ReportWin_Close, ReportWin_OnOKClick, ReportWin_LeftMouseClick,
- * ReportWin_OnTradeRouteExtraClick: as ReportWin_Done, with the report the window whose
+ * ReportWin_OnTradeRouteExtraClick, ReportWin_OnLaborClick_on_empty_rows: as
+ * ReportWin_Done, with the report the window whose
  * event is handled when the window given is not nought and no window's event handled
  * otherwise; for ReportWin_OnTradeRouteExtraClick, which needs one, always the report. The
- * answer's number adds sixteen times what the routine gives. */
+ * answer's number adds sixteen times what the routine gives. The labour report's click is
+ * at the place of labor_misses that the third number given picks where the report is the
+ * window whose event is handled, and inside its rows where no window's is. */
 #define REPORT_MADE_BUTTONS 3
 #define REPORT_WINDOW_CONTROLS (2 + REPORT_MADE_BUTTONS)
 #define REPORT_SHOWN 4
@@ -13195,6 +13198,22 @@ static int click_report_ok(void) { ReportWin_OnOKClick(); return 0; }
 static int click_on_report(void) { ReportWin_LeftMouseClick(0, 0); return 0; }
 static int click_trade_route_extra(void) { ReportWin_OnTradeRouteExtraClick(); return 0; }
 
+/* Places on each edge of the report's labour rows, all at nought, which miss them, and a
+ * place inside them. */
+#define LABOR_MISSES 4
+static const i16 labor_misses[LABOR_MISSES][2] = { { 0, 5 }, { 0xce, 5 }, { 5, -1 }, { 5, 0x24 } };
+static const i16 labor_row_hit[2] = { 5, 5 };
+
+static int click_on_the_empty_labor_rows(void)
+{
+    const i16 *place = labor_misses[(u16)given.numbers[2] % LABOR_MISSES];
+
+    if (g_current_window == 0)
+        place = labor_row_hit;
+    ReportWin_OnLaborClick(place[0], place[1]);
+    return 0;
+}
+
 static void run_ReportWin_Done_cases(void) { run_report_closing_cases(close_report, 1); }
 static void run_ReportWin_Close_cases(void) { run_report_closing_cases(ask_report_to_close, 0); }
 static void run_ReportWin_OnOKClick_cases(void) { run_report_closing_cases(click_report_ok, 0); }
@@ -13205,6 +13224,10 @@ static void run_ReportWin_LeftMouseClick_cases(void)
 static void run_ReportWin_OnTradeRouteExtraClick_cases(void)
 {
     run_report_closing_cases(click_trade_route_extra, 1);
+}
+static void run_labor_clicks_on_empty_rows(void)
+{
+    run_report_closing_cases(click_on_the_empty_labor_rows, 0);
 }
 
 /* label_remove_label, europe_remove_label: as a system case, on the colony screen's and the
@@ -18696,7 +18719,11 @@ static void run_ReportWin_ReportsForeign_cases(void)
  *          specialities of its first LABOR_PEOPLE people (one byte each); how many units
  *          the game counts (16-bit); for each of LABOR_UNITS units its column, row, owner
  *          and flags, kind and speciality (one byte each).
- * answer:  noughts for the drawn case's two numbers. */
+ * answer:  noughts for the drawn case's two numbers.
+ *
+ * ReportWin_OnLaborClick
+ * As ReportWin_DoExtendedLaborReport, the drawn window being the window whose event is
+ * handled: its dialog part is the event window, as for ReportWin_Done. */
 #define LABOR_ROWS 29
 #define LABOR_MAP_BYTES 0x40
 #define LABOR_COLONIES 48
@@ -18746,6 +18773,7 @@ static struct labor_detail_case labor;
 static unsigned char labor_planes[4][LABOR_MAP_BYTES];
 
 extern void ReportWin_DoExtendedLaborReport(ReportWin *o, int mx, int my);
+extern void ReportWin_OnLaborClick(int x, int y);
 
 static void put_the_labor_report(ReportWin *report)
 {
@@ -18806,7 +18834,7 @@ static void put_the_labor_units(void)
     }
 }
 
-static void draw_ReportWin_DoExtendedLaborReport(void)
+static void click_the_labor_report_with(void (*click)(int x, int y))
 {
     int number;
 
@@ -18827,21 +18855,54 @@ static void draw_ReportWin_DoExtendedLaborReport(void)
     noting_a_stretch = 1;
     first_call_noted = drawn.more[0];
     calls_passed_over = 0;
-    ReportWin_DoExtendedLaborReport((ReportWin *)drawn_window, drawn.numbers[0],
-                                    drawn.numbers[1]);
+    click(drawn.numbers[0], drawn.numbers[1]);
     noting_a_stretch = 0;
     drawn_result = 0;
     second_drawn_result = 0;
 }
 
-static void run_ReportWin_DoExtendedLaborReport_cases(void)
+static void detail_the_labor_row(int x, int y)
+{
+    ReportWin_DoExtendedLaborReport((ReportWin *)drawn_window, x, y);
+}
+
+static void click_the_labor_report_handled(int x, int y)
+{
+    void *handled_before = g_current_window;
+
+    g_current_window = ((GameWin *)((ColChild *)drawn_window)->gamewin)->dialog;
+    ReportWin_OnLaborClick(x, y);
+    g_current_window = handled_before;
+}
+
+static void draw_ReportWin_DoExtendedLaborReport(void)
+{
+    click_the_labor_report_with(detail_the_labor_row);
+}
+
+static void draw_ReportWin_OnLaborClick(void)
+{
+    click_the_labor_report_with(click_the_labor_report_handled);
+}
+
+static void run_labor_report_clicks(void (*draw)(void))
 {
     adopting_a_stack_window = 1;
     made_ports_take_their_size = 1;
-    run_drawn_cases(draw_ReportWin_DoExtendedLaborReport);
+    run_drawn_cases(draw);
     made_ports_take_their_size = 0;
     adopting_a_stack_window = 0;
     adopted_dialog_part = 0;
+}
+
+static void run_ReportWin_DoExtendedLaborReport_cases(void)
+{
+    run_labor_report_clicks(draw_ReportWin_DoExtendedLaborReport);
+}
+
+static void run_ReportWin_OnLaborClick_cases(void)
+{
+    run_labor_report_clicks(draw_ReportWin_OnLaborClick);
 }
 
 /* DrawVillages and DrawVillagesRegion
@@ -29415,6 +29476,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_OnOKClick", run_ReportWin_OnOKClick_cases },
     { "ReportWin_LeftMouseClick", run_ReportWin_LeftMouseClick_cases },
     { "ReportWin_OnTradeRouteExtraClick", run_ReportWin_OnTradeRouteExtraClick_cases },
+    { "ReportWin_OnLaborClick_on_empty_rows", run_labor_clicks_on_empty_rows },
     { "label_remove_label", run_label_remove_label_cases },
     { "europe_remove_label", run_europe_remove_label_cases },
     { "CloseBackdrop", run_CloseBackdrop_cases },
@@ -30148,6 +30210,7 @@ const struct oracle_runner window_system_runners[] = {
     { "combat_analysis", run_combat_analysis_cases },
     { "ReportWin_ReportsForeign", run_ReportWin_ReportsForeign_cases },
     { "ReportWin_DoExtendedLaborReport", run_ReportWin_DoExtendedLaborReport_cases },
+    { "ReportWin_OnLaborClick", run_ReportWin_OnLaborClick_cases },
     { "DrawVillages", run_DrawVillages_cases },
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },

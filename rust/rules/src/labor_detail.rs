@@ -1,4 +1,5 @@
-//! The labour report's detail window: where every colonist of one trade is.
+//! The labour report's detail window, which a click on a row of the report opens: where
+//! every colonist of the row's trade is.
 
 use crate::colonist::{
     colonist_icon, COLONIST, COLONIST_FROM_DOCKS, EXPERT_NAME_OFFSET, SPECIALTY_COUNT,
@@ -24,6 +25,7 @@ use crate::popup_text::PopupFonts;
 use crate::port_making::grport_ctor;
 use crate::port_setup::grport_init_wh_1058_c064;
 use crate::record::table_i16;
+use crate::report_closing::report_win_left_mouse_click;
 use crate::screen_area::{Rect, ScreenBox};
 use crate::text::{say_number, say_string, strings, terminated_text};
 use crate::unit_facts::is_colonist;
@@ -140,6 +142,29 @@ pub fn report_win_do_extended_labor_report(
     }
     host.dispose_port(&mut picture);
     game_win_dtor_1058_bfc1(host, &mut window);
+}
+
+/// The original's `ReportWin_OnLaborClick`: a click on the labour report, when it is the
+/// window whose event is handled, opens the detail of the row under the mouse as
+/// [`report_win_do_extended_labor_report`] does, and anywhere else is a click on the report,
+/// which may close it.
+pub fn report_win_on_labor_click(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &mut ReportWindowParts,
+    mouse_x: i16,
+    mouse_y: i16,
+    fonts: PopupFonts,
+) {
+    if game.event_window == WindowRef::NONE {
+        return;
+    }
+    if row_under_the_mouse(&report.report.labor_rows, mouse_x, mouse_y).is_none() {
+        report_win_left_mouse_click(game, host, controls, report);
+        return;
+    }
+    report_win_do_extended_labor_report(game, host, controls, report, mouse_x, mouse_y, fonts);
 }
 
 fn row_under_the_mouse(rows: &LaborRows, mouse_x: i16, mouse_y: i16) -> Option<i16> {

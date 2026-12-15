@@ -209,6 +209,7 @@ use colonization_rules::job_moves::try_to_set_job;
 use colonization_rules::job_objections::job_change_legal;
 use colonization_rules::job_setting::set_job;
 use colonization_rules::king_room::{king_howdy, king_room};
+use colonization_rules::labor_detail::report_win_on_labor_click;
 use colonization_rules::land_claims::colony_indian_table;
 use colonization_rules::land_taking::{pick_up_colonist, pick_up_invalid_colonists, set_field};
 use colonization_rules::landfall::land_ho;
@@ -3366,8 +3367,11 @@ const MODAL_WINDOW_MARK: u32 = 0x1060_7700;
 
 /// Where a test's report window is, for the window whose event is handled.
 const REPORT_WINDOW_OBJECT: WindowRef = WindowRef(0x1060_7a00);
-
-type ReportCloser = fn(&mut Game, &mut NotingSystem, &mut Controls, &mut ReportWindowParts) -> i16;
+/// Matches `labor_misses` and `labor_row_hit` in `oracle/groups/window_system.c`: places on
+/// each edge of the labour rows of a report that has them all at nought, which miss them,
+/// and a place inside them.
+const LABOR_MISSES: [(i16, i16); 4] = [(0, 5), (0xce, 5), (5, -1), (5, 0x24)];
+const LABOR_ROW_HIT: (i16, i16) = (5, 5);
 
 /// A report window as [`report_window_to_end`] makes it, showing a report, whose modal loop
 /// runs, and which runs as a modal window when the long number's low byte is not nought,
@@ -3379,7 +3383,7 @@ fn close_report_with(
     objects: &mut Objects,
     given: &Given,
     needs_event_window: bool,
-    close: ReportCloser,
+    close: impl FnOnce(&mut Game, &mut NotingSystem, &mut Controls, &mut ReportWindowParts) -> i16,
 ) -> Outcome {
     let (mut window, mut controls, order) = report_window_to_end(objects, given);
     window.report.is_modal = given.long_number as u8;
@@ -14953,7 +14957,7 @@ fn each_routine_that_gives_a_control_the_keyboard_matches_the_original() {
     }
 }
 
-const THUNKS: [(&str, Thunk); 293] = [
+const THUNKS: [(&str, Thunk); 294] = [
     ("win_disable_1010_e459", |system, objects, _| {
         win_disable_1010_e459(system, &mut objects.screen);
         nothing()
@@ -15387,6 +15391,26 @@ const THUNKS: [(&str, Thunk); 293] = [
                 true,
                 |game, system, controls, report| {
                     report_win_on_trade_route_extra_click(game, system, controls, report);
+                    0
+                },
+            )
+        },
+    ),
+    (
+        "ReportWin_OnLaborClick_on_empty_rows",
+        |system, objects, given| {
+            let (x, y) = if objects.screen.window == WindowRef::NONE {
+                LABOR_ROW_HIT
+            } else {
+                LABOR_MISSES[given.numbers[2] as u16 as usize % LABOR_MISSES.len()]
+            };
+            close_report_with(
+                system,
+                objects,
+                given,
+                false,
+                |game, system, controls, report| {
+                    report_win_on_labor_click(game, system, controls, report, x, y, START_FONTS[0]);
                     0
                 },
             )
@@ -59680,10 +59704,54 @@ mod labor_detail_check {
         number_the_misc_words(game);
     }
 
+    /// A click on the labour report window given, at the place given.
+    type LaborClick =
+        fn(&mut Game, &mut NotingSystem, &mut Controls, &mut ReportWindowParts, i16, i16);
+
+    fn detail_the_row(
+        game: &mut Game,
+        system: &mut NotingSystem,
+        controls: &mut Controls,
+        report: &mut ReportWindowParts,
+        mouse_x: i16,
+        mouse_y: i16,
+    ) {
+        report_win_do_extended_labor_report(
+            game,
+            system,
+            controls,
+            report,
+            mouse_x,
+            mouse_y,
+            START_FONTS[0],
+        );
+    }
+
+    fn click_the_handled_report(
+        game: &mut Game,
+        system: &mut NotingSystem,
+        controls: &mut Controls,
+        report: &mut ReportWindowParts,
+        mouse_x: i16,
+        mouse_y: i16,
+    ) {
+        game.event_window = REPORT_WINDOW_OBJECT;
+        report_win_on_labor_click(
+            game,
+            system,
+            controls,
+            report,
+            mouse_x,
+            mouse_y,
+            START_FONTS[0],
+        );
+    }
+
     fn click_the_labor_report(
         case: &LaborCase,
         game: &mut Game,
         system: &mut NotingSystem,
+        click: LaborClick,
     ) -> ([i16; 2], Vec<u8>) {
         system.made_ports_take_their_size = true;
         put_the_labor_case(game, case);
@@ -59705,15 +59773,7 @@ mod labor_detail_check {
         window.child.frame = case.drawn.frame();
         let mut controls = Controls::default();
         let [mouse_x, mouse_y, ..] = case.drawn.numbers;
-        report_win_do_extended_labor_report(
-            game,
-            system,
-            &mut controls,
-            &window,
-            mouse_x,
-            mouse_y,
-            START_FONTS[0],
-        );
+        click(game, system, &mut controls, &mut window, mouse_x, mouse_y);
         ([0, 0], Vec::new())
     }
 
@@ -59892,8 +59952,53 @@ mod labor_detail_check {
     /// counts past the tables.
     #[test]
     fn report_win_do_extended_labor_report_matches_the_original() {
+        assert_labor_clicks_as_the_original(
+            "ReportWin_DoExtendedLaborReport",
+            detail_the_row,
+            Dice(0x1abe),
+            |_| true,
+        );
+    }
+
+    /// As `ReportWin_DoExtendedLaborReport`'s check, the report being the window whose event
+    /// is handled, and the mouse over a row.
+    ///
+    /// Left out here: a click away from the rows, which closes the report on a small
+    /// desktop, and a click on a row of a report that is not the window whose event is
+    /// handled; `ReportWin_OnLaborClick_on_empty_rows` runs both with the report-closing
+    /// routines.
+    #[test]
+    fn report_win_on_labor_click_matches_the_original() {
+        assert_labor_clicks_as_the_original(
+            "ReportWin_OnLaborClick",
+            click_the_handled_report,
+            Dice(0x1ab1),
+            is_over_a_row,
+        );
+    }
+
+    fn is_over_a_row(case: &LaborCase) -> bool {
+        const ROW_WIDTH: i16 = 0xce;
+        const ROW_REACH_ABOVE_ITS_TOP: i16 = 1;
+        const ROW_HEIGHT_BELOW_ITS_TOP: i16 = 0x24;
+        let [mouse_x, mouse_y, ..] = case.drawn.numbers;
+        case.lefts.iter().zip(&case.tops).any(|(&left, &top)| {
+            mouse_x > left
+                && mouse_x < left + ROW_WIDTH
+                && mouse_y > top - ROW_REACH_ABOVE_ITS_TOP
+                && mouse_y < top + ROW_HEIGHT_BELOW_ITS_TOP
+        })
+    }
+
+    /// Compares `routine`, clicking as `click` does, over cases drawn with `dice` that
+    /// `is_wanted` keeps, a stretch of calls at a time.
+    fn assert_labor_clicks_as_the_original(
+        routine: &str,
+        click: LaborClick,
+        mut dice: Dice,
+        is_wanted: fn(&LaborCase) -> bool,
+    ) {
         const CASES_WANTED: usize = 1500;
-        let mut dice = Dice(0x1abe);
         let windows = drawn_windows();
         let mut cases = Vec::new();
         for number in 0..CASES_WANTED {
@@ -59902,24 +60007,23 @@ mod labor_detail_check {
                 &windows[number % windows.len()],
                 number % LABOR_ROW_COUNT,
             );
+            if !is_wanted(&case) {
+                continue;
+            }
             let mut game = case.drawn.game();
             let mut system = case.drawn.system();
-            click_the_labor_report(&case, &mut game, &mut system);
+            click_the_labor_report(&case, &mut game, &mut system, click);
             for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
                 case.drawn.more[0] = first_call_noted as i16;
                 cases.push(case.clone());
             }
         }
-        assert_drawn_with_more_as_the_original(
-            "ReportWin_DoExtendedLaborReport",
-            &cases,
-            |case, game, system| {
-                let answer = click_the_labor_report(case, game, system);
-                let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
-                system.calls.drain(..first_call_noted);
-                system.calls.truncate(NOTED_CALLS);
-                answer
-            },
-        );
+        assert_drawn_with_more_as_the_original(routine, &cases, |case, game, system| {
+            let answer = click_the_labor_report(case, game, system, click);
+            let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            answer
+        });
     }
 }
