@@ -208,6 +208,14 @@ impl Unit {
         self.0[MISSION_OFFSET] = mission as u8;
     }
 
+    pub fn destination_x(&self) -> u8 {
+        self.0[DESTINATION_X_OFFSET]
+    }
+
+    pub fn destination_y(&self) -> u8 {
+        self.0[DESTINATION_Y_OFFSET]
+    }
+
     pub fn set_destination(&mut self, x: u8, y: u8) {
         self.0[DESTINATION_X_OFFSET] = x;
         self.0[DESTINATION_Y_OFFSET] = y;
