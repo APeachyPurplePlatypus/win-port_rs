@@ -4,6 +4,7 @@ use crate::arithmetic::max_int_1060_63f4;
 use crate::building::{self, Building};
 use crate::colonist::{self, Specialty};
 use crate::colony_facts::{building_of_job, job_of_building};
+use crate::control_chain::Controls;
 use crate::control_look::{set_wrap_font, HEADING_FONT_AT, INFO_LARGE_FONT_AT, NUMBER_FONT_AT};
 use crate::drawing::{
     font_height_1060_695e, port_height_1060_699d, port_width_1060_6886, sprite_height_1060_69bc,
@@ -14,17 +15,25 @@ use crate::fancy_text::draw_text_resource;
 use crate::far_pointer::FarPointer;
 use crate::fathers::{self, Father};
 use crate::game::{Game, GOODS_NAME_WORD_COUNT};
-use crate::host::{Drawing, Resources, WindowSystem};
+use crate::host::{Drawing, Resources, SystemControls, TickClock, WindowSystem};
 use crate::pedia_entries::{pedia_win_current_entry, PediaEntries};
+use crate::popup_text::PopupFonts;
 use crate::record::{field_position, table_byte, table_i16};
 use crate::resources::resource_bonus;
 use crate::screen_area::{Point, Rect};
+use crate::stack_placing::{make_fake_unit_2, Square};
 use crate::terrain::{self, TerrainFacts};
 use crate::text::{
-    append_text, close_string, colon_string, open_string, percent_string, plus_string, say_number,
-    say_string, space_string, spacer, terminated_text, times_string,
+    append_text, close_string, colon_string, minus_string, open_string, percent_string,
+    plus_string, say_number, say_string, space_string, spacer, terminated_text, times_string,
 };
 use crate::text_reader::text_search;
+use crate::unit::{Orders, Specialty as UnitSpecialty, UnitKind, DAMAGED_FLAG};
+use crate::unit_facts::job_of_unit;
+use crate::unit_piece::piece_draw;
+use crate::unit_removal::delete_unit;
+use crate::unit_type::{self, kind_name, unit_type_byte};
+use crate::window_classes::ReportWindowParts;
 use crate::window_object::ChildWindow;
 use crate::window_system::msget_text_length_1060_6977;
 
@@ -220,6 +229,53 @@ const MUSKETS: i16 = 15;
 const MADE_FROM_RAW: i16 = 8;
 /// What a line of the cargo article names for its goods or its expert where it has none.
 const NOTHING: i16 = -1;
+
+const UNITS_LINE: i16 = 1;
+/// The unit made to draw a kind's pictures: colonists, off the map, for the player.
+const COLONISTS_MADE: i16 = 0;
+const PICTURED_UNIT_SQUARE: Square = Square { x: -6, y: -6 };
+const UNIT_GAP_ABOVE_THE_PICTURES: i16 = 0xc;
+const UNIT_PICTURES_LEFT: i16 = 0x14;
+const UNIT_PICTURE_RAISED: i16 = 5;
+/// How far apart the pictures are, across and down.
+const UNIT_PICTURE_STEP: i16 = 0x20;
+/// Draws the unit itself, not the first ship on its square.
+const PIECE_FLAGS: i16 = 1;
+const PIECE_WITH_DAMAGE_MARK: i16 = 0x64;
+/// The specialty that draws a colonist with no skill, and those drawn after it.
+const PLAIN_COLONIST_PICTURE: i16 = 0x1c;
+const UNSKILLED_SPECIALTIES: [i16; 3] = [0x19, 0x1a, 0x1b];
+const LAST_EXPERT_PICTURED: i16 = 0x16;
+const JOBS_NOT_PICTURED: [i16; 2] = [0x12, 0x13];
+const COLONISTS_PER_ROW: i16 = 0x11;
+/// The kinds that are a colonist with a speciality, named with the expert they are.
+const KINDS_NAMED_WITH_THEIR_EXPERT: [UnitKind; 5] = [
+    UnitKind::SOLDIERS,
+    UnitKind::DRAGOONS,
+    UnitKind::PIONEERS,
+    UnitKind::SCOUTS,
+    UnitKind::MISSIONARIES,
+];
+const KINDS_WITH_VETERANS: [UnitKind; 2] = [UnitKind::SOLDIERS, UnitKind::DRAGOONS];
+const NAMES_ACROSS_FROM_THE_PICTURES: i16 = 0xf;
+const NAMES_LOWERED: i16 = 0xa;
+const GAP_BELOW_THE_UNIT_NAMES: i16 = 0x24;
+const CLOSING_PARENTHESIS: &[u8] = b")";
+const FIGURE_SPACING: i16 = 3;
+const DAMAGED_ARTILLERY_LOSS: i16 = 2;
+const THIRDS_IN_A_MOVE: i16 = 3;
+const MISC_VETERAN: usize = 65;
+const MISC_AND: usize = 106;
+const MISC_COMBAT: usize = 179;
+const MISC_ATTACK: usize = 180;
+const MISC_CARGO_HOLDS: usize = 181;
+const MISC_MOVES: usize = 182;
+const MISC_DAMAGED: usize = 201;
+const UNIT_ARTICLE_MARGIN_BELOW: i16 = 5;
+/// The name of each unit kind's article is this and the kind's number.
+const UNIT_ARTICLE_PREFIX: &[u8] = b"UNIT";
+/// The scale the original sets after the article, before setting it back to whole size.
+const UNIT_ARTICLE_SCALE_AFTER: (i16, i16) = (3, 4);
 
 /// The window an article is written in, and the routine writing it.
 struct Page<'a> {
@@ -1363,4 +1419,314 @@ fn write_article(
     };
     set_wrap_font(game, article.font);
     draw_text_resource(game, host, page.port, page.terminated(&name), &area);
+}
+
+/// The original's `PediaWin_DoUnitArticle`: for the chosen entry, a kind of unit, writes the
+/// kind's name and what the encyclopedia's words call units, in parentheses, from the middle
+/// of the window's top; below it pictures of the kind, drawn from a colonist made for the
+/// purpose and taken away again after; their names; a line of the kind's figures; and the
+/// kind's article below those. Nothing is written where no entry is chosen.
+///
+/// Panics for a kind past the table of unit kinds, and for a heading, a line or an
+/// article's name that does not fit the 80 bytes the original writes it in.
+#[allow(clippy::too_many_arguments)]
+pub fn pedia_win_do_unit_article(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    port: &Port,
+    frame: &ChildWindow,
+    entries: &mut PediaEntries,
+    fonts: PopupFonts,
+) {
+    let page = Page {
+        port,
+        frame,
+        routine: "PediaWin_DoUnitArticle",
+    };
+    let (numerator, denominator) = FULL_SIZE;
+    host.set_sprite_scale(numerator, denominator);
+    let Some(chosen) = pedia_win_current_entry(entries) else {
+        return;
+    };
+    let number = entries.entry(chosen).index;
+    let owner = game.header.player_nation();
+    let unit = make_fake_unit_2(
+        game,
+        host,
+        controls,
+        report,
+        COLONISTS_MADE,
+        PICTURED_UNIT_SQUARE,
+        owner,
+        fonts,
+    );
+    let kind = UnitKind(number as u8);
+    let record = &mut game.units.records[unit as usize];
+    record.set_orders(Orders::NONE);
+    record.set_kind(kind);
+    record.set_specialty(UnitSpecialty(colonist::COLONIST as i8));
+    let kind_name = kind_name(&game.unit_types, kind, page.routine);
+    let heading_bottom = write_heading(game, host, &page, kind_name, UNITS_LINE);
+
+    let mut pen = UnitPen {
+        page: &page,
+        unit,
+        across: UNIT_PICTURES_LEFT,
+        down: heading_bottom.wrapping_add(UNIT_GAP_ABOVE_THE_PICTURES),
+    };
+    let expert = draw_unit_pictures(game, host, &mut pen, kind);
+    let names = unit_names_line(game, kind, expert, page.routine);
+    write_unit_names(game, host, &mut pen, &names);
+    let figures = unit_figures_line(game, kind, page.routine);
+    pen.write_line(game, host, &figures);
+
+    let article = Article {
+        name_prefix: UNIT_ARTICLE_PREFIX,
+        number,
+        top: pen.down,
+        margin_below: UNIT_ARTICLE_MARGIN_BELOW,
+        font: NUMBER_FONT_AT,
+    };
+    write_article(game, host, &page, &article);
+    delete_unit(game, game.header.unit_count().wrapping_sub(1));
+    let (numerator_after, denominator_after) = UNIT_ARTICLE_SCALE_AFTER;
+    host.set_sprite_scale(numerator_after, denominator_after);
+    host.set_sprite_scale(numerator, denominator);
+}
+
+/// Where the next of the unit article's pictures and lines goes, and the unit drawn.
+struct UnitPen<'a> {
+    page: &'a Page<'a>,
+    unit: i16,
+    across: i16,
+    down: i16,
+}
+
+impl UnitPen<'_> {
+    /// Draws the unit as it now is, without moving on.
+    fn draw_unit(&self, game: &mut Game, host: &mut impl Drawing) {
+        let place = self
+            .page
+            .at(self.across, self.down.wrapping_sub(UNIT_PICTURE_RAISED));
+        piece_draw(
+            game,
+            host,
+            self.page.port,
+            self.unit,
+            PIECE_FLAGS,
+            place.x,
+            place.y,
+            PIECE_WITH_DAMAGE_MARK,
+        );
+    }
+
+    /// Draws the unit and moves on to the next picture's place.
+    fn draw_unit_and_move_on(&mut self, game: &mut Game, host: &mut impl Drawing) {
+        self.draw_unit(game, host);
+        self.across = self.across.wrapping_add(UNIT_PICTURE_STEP);
+    }
+
+    fn set_specialty(&self, game: &mut Game, specialty: i16) {
+        game.units.records[self.unit as usize].set_specialty(UnitSpecialty(specialty as i8));
+    }
+
+    /// Writes a line in white from the start of the row, in the heading's font, and moves
+    /// below it.
+    fn write_line(&mut self, game: &Game, host: &mut impl Drawing, line: &[u8]) {
+        let heading_font = game.fonts.heading;
+        let place = self.page.at(self.across, self.down);
+        self.page
+            .write_white(host, &heading_font, self.page.terminated(line), place);
+        self.down = self.move_below_a_line(&heading_font);
+    }
+
+    fn move_below_a_line(&self, font: &Font) -> i16 {
+        self.down
+            .wrapping_add(font_height_1060_695e(font))
+            .wrapping_add(GAP_BELOW_THE_HEADING)
+    }
+}
+
+/// Draws the pictures of a kind of unit. Gives the job of the expert a colonist of the kind
+/// is, where its names line names one.
+fn draw_unit_pictures(
+    game: &mut Game,
+    host: &mut impl Drawing,
+    pen: &mut UnitPen,
+    kind: UnitKind,
+) -> Option<i16> {
+    if kind == UnitKind::COLONISTS {
+        draw_every_colonist(game, host, pen);
+        return None;
+    }
+    if is_named_with_its_expert(kind) {
+        let expert = job_of_unit(game, pen.unit);
+        pen.set_specialty(game, colonist::COLONIST);
+        pen.draw_unit_and_move_on(game, host);
+        // A dragoon is drawn as a soldier.
+        let shown = if expert == colonist::DRAGOON {
+            colonist::SOLDIER
+        } else {
+            expert
+        };
+        pen.set_specialty(game, shown);
+        pen.draw_unit_and_move_on(game, host);
+        return Some(expert);
+    }
+    pen.draw_unit_and_move_on(game, host);
+    if kind == UnitKind::ARTILLERY {
+        set_damaged(game, pen.unit, true);
+        pen.draw_unit_and_move_on(game, host);
+        set_damaged(game, pen.unit, false);
+    }
+    None
+}
+
+/// Draws a colonist of every specialty, sixteen to a row after the first.
+fn draw_every_colonist(game: &mut Game, host: &mut impl Drawing, pen: &mut UnitPen) {
+    pen.set_specialty(game, PLAIN_COLONIST_PICTURE);
+    pen.draw_unit_and_move_on(game, host);
+    let mut column = 1;
+    for specialty in UNSKILLED_SPECIALTIES {
+        pen.set_specialty(game, specialty);
+        // BUG(1995) B20: these three are drawn without moving on, each over the last.
+        pen.draw_unit(game, host);
+        column += 1;
+    }
+    let experts = (0..=LAST_EXPERT_PICTURED).filter(|job| !JOBS_NOT_PICTURED.contains(job));
+    for specialty in experts {
+        pen.set_specialty(game, specialty);
+        pen.draw_unit_and_move_on(game, host);
+        column += 1;
+        if column >= COLONISTS_PER_ROW {
+            column = 0;
+            pen.across = UNIT_PICTURES_LEFT;
+            pen.down = pen.down.wrapping_add(UNIT_PICTURE_STEP);
+        }
+    }
+}
+
+fn set_damaged(game: &mut Game, unit: i16, is_damaged: bool) {
+    let record = &mut game.units.records[unit as usize];
+    let flags = record.condition_flags();
+    record.set_condition_flags(if is_damaged {
+        flags | DAMAGED_FLAG
+    } else {
+        flags & !DAMAGED_FLAG
+    });
+}
+
+fn is_named_with_its_expert(kind: UnitKind) -> bool {
+    KINDS_NAMED_WITH_THEIR_EXPERT.contains(&kind)
+}
+
+/// The kind's name, and in parentheses the expert it is with or its damaged form.
+fn unit_names_line(
+    game: &Game,
+    kind: UnitKind,
+    expert: Option<i16>,
+    routine: &str,
+) -> [u8; LINE_BYTES] {
+    let mut line = said(game, kind_name(&game.unit_types, kind, routine));
+    if let Some(expert) = expert {
+        space_string(&mut line);
+        open_string(&mut line);
+        say_misc_word(game, &mut line, MISC_AND);
+        space_string(&mut line);
+        let expert_name = specialty_word(game, expert, colonist::EXPERT_NAME_OFFSET, routine);
+        say_string(&mut line, &game.text_pool, expert_name);
+        close_string(&mut line);
+    }
+    if kind == UnitKind::ARTILLERY {
+        space_string(&mut line);
+        open_string(&mut line);
+        say_misc_word(game, &mut line, MISC_AND);
+        space_string(&mut line);
+        say_misc_word(game, &mut line, MISC_DAMAGED);
+        space_string(&mut line);
+        say_string(
+            &mut line,
+            &game.text_pool,
+            kind_name(&game.unit_types, kind, routine),
+        );
+        append_text(&mut line, CLOSING_PARENTHESIS, routine);
+    }
+    line
+}
+
+/// Writes the names line beside the pictures, then moves below the pictures, back to the
+/// start of the row.
+fn write_unit_names(
+    game: &Game,
+    host: &mut (impl Drawing + WindowSystem),
+    pen: &mut UnitPen,
+    names: &[u8],
+) {
+    let heading_font = game.fonts.heading;
+    let text = pen.page.terminated(names);
+    let place = pen.page.at(
+        pen.across.wrapping_add(NAMES_ACROSS_FROM_THE_PICTURES),
+        pen.down.wrapping_add(NAMES_LOWERED),
+    );
+    pen.page.write_white(host, &heading_font, text, place);
+    pen.down = pen.move_below_a_line(&heading_font);
+    msget_text_length_1060_6977(host, &heading_font, text);
+    pen.down = pen.down.wrapping_add(GAP_BELOW_THE_UNIT_NAMES);
+    pen.across = UNIT_PICTURES_LEFT;
+}
+
+/// The kind's strength in combat, with its attack and damage for artillery or its veteran
+/// strength for soldiers, its moves, and the cargo it holds if any.
+fn unit_figures_line(game: &Game, kind: UnitKind, routine: &str) -> [u8; LINE_BYTES] {
+    let figure = |offset| i16::from(unit_type_byte(&game.unit_types, kind, offset, routine));
+    let defence = figure(unit_type::DEFENCE_OFFSET);
+    let attack = figure(unit_type::ATTACK_OFFSET);
+    let mut line = [0u8; LINE_BYTES];
+    say_misc_word(game, &mut line, MISC_COMBAT);
+    colon_string(&mut line);
+    say_number(&mut line, defence);
+    if kind == UnitKind::ARTILLERY {
+        spacer(&mut line, FIGURE_SPACING);
+        open_string(&mut line);
+        say_misc_word(game, &mut line, MISC_ATTACK);
+        colon_string(&mut line);
+        plus_string(&mut line);
+        say_number(&mut line, attack.wrapping_sub(defence));
+        space_string(&mut line);
+        say_misc_word(game, &mut line, MISC_DAMAGED);
+        colon_string(&mut line);
+        minus_string(&mut line);
+        say_number(&mut line, DAMAGED_ARTILLERY_LOSS);
+        close_string(&mut line);
+    } else if KINDS_WITH_VETERANS.contains(&kind) {
+        spacer(&mut line, FIGURE_SPACING);
+        open_string(&mut line);
+        say_misc_word(game, &mut line, MISC_VETERAN);
+        colon_string(&mut line);
+        say_number(&mut line, attack.wrapping_mul(3) >> 1);
+        close_string(&mut line);
+    }
+    spacer(&mut line, FIGURE_SPACING);
+    say_misc_word(game, &mut line, MISC_MOVES);
+    colon_string(&mut line);
+    say_number(
+        &mut line,
+        figure(unit_type::MOVES_OFFSET) / THIRDS_IN_A_MOVE,
+    );
+    let holds = figure(unit_type::HOLDS_OFFSET);
+    if holds > 0 {
+        spacer(&mut line, FIGURE_SPACING);
+        open_string(&mut line);
+        say_misc_word(game, &mut line, MISC_CARGO_HOLDS);
+        colon_string(&mut line);
+        say_number(&mut line, holds);
+        close_string(&mut line);
+    }
+    line
+}
+
+fn say_misc_word(game: &Game, line: &mut [u8], word: usize) {
+    say_string(line, &game.text_pool, game.misc_words[word]);
 }

@@ -32,7 +32,7 @@ const UNIT_ABOVE_OFFSET: usize = 24;
 const UNIT_BELOW_OFFSET: usize = 26;
 
 pub const OWNER_NATION_MASK: u8 = 0x0f;
-const DAMAGED_FLAG: u8 = 0x80;
+pub const DAMAGED_FLAG: u8 = 0x80;
 const OFF_MAP: u8 = 0xff;
 
 /// What kind of unit a record is. Any byte value can occur in a record, so this is not an enum.
