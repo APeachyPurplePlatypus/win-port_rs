@@ -9,6 +9,7 @@ use crate::files::DiskFile;
 use crate::game::Game;
 use crate::game_setup_dialogs::ChoiceWindow;
 use crate::modal_loop::ModalWindow;
+use crate::opening::Opening;
 use crate::popup::Popup;
 use crate::row_wipe::WipePass;
 use crate::screen_area::{Rect, ScreenBox};
@@ -73,6 +74,10 @@ pub trait WindowSystem {
     /// whatever the event calls the game, with the handlers of that window in `table` and
     /// those of the backdrop in the game, through which a handler says the dialog is done.
     fn do_dialog_task(&mut self, game: &mut Game, table: &EventTable) -> i16;
+    /// Handles one waiting event while the opening plays, giving whatever the event calls,
+    /// the opening's timer among them, the game and the opening, through which the timer
+    /// ends it.
+    fn do_opening_task(&mut self, game: &mut Game, opening: &mut Opening) -> i16;
     /// Stops the window that owns a system's window from taking input, where there is one.
     fn disable_parent(&mut self, window: WindowRef);
     /// Lets the window that owns a system's window take input again, where there is one.
@@ -277,6 +282,10 @@ pub trait WindowSystem {
     fn disable_low_memory_check(&mut self);
     /// Stops one of the game's timers.
     fn reset_timer(&mut self, timer: i16);
+    /// Starts one of the game's timers, which calls `routine` every `interval` milliseconds,
+    /// `count` times or, for a count below nought, until it is stopped, and gives which
+    /// timer it is.
+    fn start_timer(&mut self, routine: Handler, interval: i16, count: i16) -> i16;
 }
 
 /// The routines a window object names to be called back: for laying itself out, painting

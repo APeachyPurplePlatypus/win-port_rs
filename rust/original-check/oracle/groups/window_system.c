@@ -181,6 +181,7 @@ enum system_call {
     DISABLE_LOW_MEMORY_CHECK,
     RESET_TIMER,
     DRAW_INSET_RECT,
+    START_TIMER,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -6831,6 +6832,48 @@ static void draw_Opening_TimerProc(void)
     write_i16(opening.credit_shown);
 }
 static void run_Opening_TimerProc_cases(void) { run_drawn_cases(draw_Opening_TimerProc); }
+
+/* Opening_Play
+ * The system answers the case's text length, both for the timer started and for every
+ * task; the opening's timer marks it done at that many tasks, unless it is done before.
+ * The timer is noted as START_TIMER: its interval and its count as numbers, and whether it
+ * calls Opening_TimerProc as the long number.
+ * numbers: the opening's done mark before, the mark its timer gives it.
+ * answer's numbers: the opening's done mark afterwards, nought. */
+extern void Opening_Play(void *opening);
+
+static int opening_tasks_left;
+static char opening_done_mark;
+
+static void mark_the_opening_done(struct noted_call *note)
+{
+    (void)note;
+    if (--opening_tasks_left == 0)
+        opening.sequence_done = opening_done_mark;
+}
+
+__attribute__((weak)) int start_timer(void *routine, int interval, int count)
+{
+    struct noted_call *note = note_call(START_TIMER, 0);
+
+    note->numbers[0] = (i16)interval;
+    note->numbers[1] = (i16)count;
+    note->long_number = routine == (void *)Opening_TimerProc;
+    return (i16)given.system_answer;
+}
+
+static void draw_Opening_Play(void)
+{
+    __builtin_memset(&opening, 0, sizeof opening);
+    opening.sequence_done = (char)drawn.numbers[0];
+    opening_tasks_left = (int)given.system_answer;
+    opening_done_mark = (char)drawn.numbers[1];
+    do_task_listener = mark_the_opening_done;
+    Opening_Play(&opening);
+    do_task_listener = 0;
+    drawn_result = opening.sequence_done;
+}
+static void run_Opening_Play_cases(void) { run_drawn_cases(draw_Opening_Play); }
 
 /* Opening_OpeningKeys, Opening_OpeningMouse
  * As for Opening_RefreshUpdatePort, the opening being the game's.
@@ -30428,6 +30471,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_UnDoCredits", run_Opening_UnDoCredits_cases },
     { "Opening_DoShip", run_Opening_DoShip_cases },
     { "Opening_TimerProc", run_Opening_TimerProc_cases },
+    { "Opening_Play", run_Opening_Play_cases },
     { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },
