@@ -224,7 +224,9 @@ use colonization_rules::main_screen_layout::{
     main_win_default_desktop, main_win_reset_windows, MainScreenWindow, MainScreenWindows,
     WindowsDrawnAfresh,
 };
-use colonization_rules::main_window_object::{main_win_ctor, MainWindowControls, MainWindowObject};
+use colonization_rules::main_window_object::{
+    main_win_ctor, main_win_dtor, MainWindowControls, MainWindowObject,
+};
 use colonization_rules::make_list::colony_win_draw_make_list;
 use colonization_rules::map::{on_map, CoarseGrid, MapSize};
 use colonization_rules::map_building::build_map;
@@ -29153,6 +29155,128 @@ fn main_window_of_all_bytes(byte: u8) -> (MainWindowObject, MainWindowControls<C
         pedia: pedia_controls,
     };
     (window, controls)
+}
+
+/// Where the main window's check keeps the controls its child windows made: one after
+/// another from this address, in the order the object holds them.
+const FIRST_MAIN_WINDOW_CONTROL: u32 = 0x1008_4000;
+const MAIN_WINDOW_CONTROL_SPACING: u32 = 0x100;
+
+/// Keeps each control the main window's child windows made in `controls`, each at an
+/// address of its own, and gives the addresses.
+fn keep_main_window_controls(
+    made: &MainWindowControls<Control>,
+    controls: &mut Controls,
+) -> MainWindowControls<FarPointer> {
+    let mut next_address = FIRST_MAIN_WINDOW_CONTROL;
+    let mut keep = |control: &Control| {
+        let address = FarPointer(next_address);
+        next_address += MAIN_WINDOW_CONTROL_SPACING;
+        controls.keep_at(address, *control);
+        address
+    };
+    MainWindowControls {
+        map_minimize: keep(&made.map_minimize),
+        mini_minimize: keep(&made.mini_minimize),
+        stat_minimize: keep(&made.stat_minimize),
+        report_minimize: keep(&made.report_minimize),
+        report_close: keep(&made.report_close),
+        colony: ColonyWindowControls {
+            minimize: keep(&made.colony.minimize),
+            region: keep(&made.colony.region),
+            panel_buttons: made.colony.panel_buttons.each_ref().map(&mut keep),
+            buy: keep(&made.colony.buy),
+            change: keep(&made.colony.change),
+            exit: keep(&made.colony.exit),
+        },
+        europe: EuropeWindowControls {
+            minimize: keep(&made.europe.minimize),
+            region: keep(&made.europe.region),
+            recruit: keep(&made.europe.recruit),
+            train: keep(&made.europe.train),
+            purchase: keep(&made.europe.purchase),
+            image: keep(&made.europe.image),
+        },
+        pedia: PediaWindowControls {
+            minimize: keep(&made.pedia.minimize),
+            close: keep(&made.pedia.close),
+            scroll_bar: keep(&made.pedia.scroll_bar),
+        },
+    }
+}
+
+/// Matches `oracle/groups/window_system.c`: the handles of the child windows' buttons that
+/// make them small, in the order the object holds them, and of the report window's close
+/// button.
+const FIRST_MAIN_WINDOW_BUTTON: i16 = 0x0c01;
+const REPORT_CLOSE_BUTTON_HANDLE: i16 = 0x0c10;
+
+/// Gives the child windows' buttons that make them small and the report window's close button
+/// handles of their own.
+fn give_main_window_buttons_handles(made: &mut MainWindowControls<Control>) {
+    let minimize_buttons = [
+        &mut made.map_minimize,
+        &mut made.mini_minimize,
+        &mut made.stat_minimize,
+        &mut made.report_minimize,
+        &mut made.colony.minimize,
+        &mut made.europe.minimize,
+        &mut made.pedia.minimize,
+    ];
+    for (handle, button) in (FIRST_MAIN_WINDOW_BUTTON..).zip(minimize_buttons) {
+        button.system_window = handle;
+    }
+    made.report_close.system_window = REPORT_CLOSE_BUTTON_HANDLE;
+}
+
+/// Gives the main window the window `first`, its menu the handle `menu` and each child
+/// window, in the order the object holds them, the window after the one before.
+fn give_main_window_its_windows(window: &mut MainWindowObject, first: u32, menu: i16) {
+    window.screen.window = WindowRef(first);
+    window.menu.handle = menu;
+    let child_screens = [
+        &mut window.map.window.screen,
+        &mut window.mini.child.window.screen,
+        &mut window.stat.child.window.screen,
+        &mut window.report.child.window.screen,
+        &mut window.colony.child.window.screen,
+        &mut window.europe.child.window.screen,
+        &mut window.pedia.child.window.screen,
+    ];
+    for (place, screen) in (1u32..).zip(child_screens) {
+        screen.window = WindowRef(first.wrapping_add(place));
+    }
+}
+
+/// The main window object made from bytes of nought, given its windows, its menu and handles
+/// for the buttons its child windows always have, and let go of: each answer of the system, windows at the ends of 32 bits and between, and menus at
+/// the ends of 16 bits.
+#[test]
+fn main_win_dtor_matches_the_original() {
+    const MENUS: [i16; 3] = [0x0b01, 0, -1];
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for system_answer in ANSWERS {
+        for first_window in WINDOWS {
+            variant += 1;
+            let menu = cycled(&MENUS, variant);
+            oracle_input.extend(system_answer.to_le_bytes());
+            oracle_input.extend(first_window.to_le_bytes());
+            oracle_input.extend(menu.to_le_bytes());
+
+            let mut system = noting_system(system_answer);
+            let (mut window, mut made) = main_window_of_all_bytes(0);
+            main_win_ctor(&mut window, &mut made);
+            give_main_window_its_windows(&mut window, first_window, menu);
+            give_main_window_buttons_handles(&mut made);
+            let mut controls = Controls::default();
+            let addresses = keep_main_window_controls(&made, &mut controls);
+            main_win_dtor(&mut system, &mut controls, &mut window, &addresses);
+            extend_with_calls(&mut ported_results, &system);
+        }
+    }
+    assert_matches_original("MainWin_dtor", &oracle_input, &ported_results);
 }
 
 /// Every byte of the object the same before, as for a game window object.
