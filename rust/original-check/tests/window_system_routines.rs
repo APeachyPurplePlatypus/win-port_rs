@@ -6,6 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use colonization_rules::about_credits::{
+    about_win_update_credits, AboutWindowParts, CreditSteps, CREDIT_GROUP_COUNT, CREDIT_STEP_COUNT,
+};
 use colonization_rules::about_pictures::{init_letter_sprites, AboutPictures, LETTER_COUNT};
 use colonization_rules::advisor_reports::{
     report_win_econ_report2, report_win_econ_report3, report_win_reports_religious,
@@ -58127,4 +58130,262 @@ fn start_indians_matches_the_original() {
         ported_results.extend(start_indians_answer(&game, &system));
     }
     assert_matches_original("start_indians", &oracle_input, &ported_results);
+}
+
+/// Matches the runner of AboutWin_UpdateCredits in `oracle/groups/window_system.c`.
+mod credits_check {
+    use super::*;
+
+    const ABOUT_WINDOW_SURFACE: WindowRef = WindowRef(0x1060_a000);
+    const ABOUT_SCREEN_WINDOW: WindowRef = WindowRef(0x1060_a100);
+    const ABOUT_PAGE_SURFACE: WindowRef = WindowRef(0x1060_a200);
+    const ABOUT_BACKGROUND_SURFACE: WindowRef = WindowRef(0x1060_a300);
+    const ABOUT_OVERLAY_SURFACE: WindowRef = WindowRef(0x1060_a400);
+    const ABOUT_LOGO_PICTURE: i16 = 0x7000;
+    const ABOUT_TILE_PICTURE: i16 = 0x7100;
+    const ABOUT_FIRST_WORD_PICTURE: i16 = 0x7200;
+    const CREDITS_FONT_HANDLE: i16 = 0x0e0e;
+    const TICKS_BETWEEN_STEPS: i32 = 0x3c;
+
+    /// A case of AboutWin_UpdateCredits, as the runner reads it.
+    #[derive(Clone, Copy)]
+    struct CreditsCase {
+        step: i16,
+        last: i32,
+        ticks: i32,
+        shown: [i16; FATHER_COUNT],
+        seated: [u8; FATHER_COUNT],
+        steps: CreditSteps,
+        page_size: [i16; 2],
+        logo_size: [i16; 2],
+        tile_size: [i16; 2],
+        whole: Rect,
+        top_strip: Rect,
+        bottom_strip: Rect,
+        random: u32,
+        first_call_noted: i16,
+    }
+
+    fn picture(number: i16, size: [i16; 2]) -> Sprite {
+        let mut picture = Sprite::default();
+        picture.bounds.left = number;
+        picture.area.right = size[0];
+        picture.area.bottom = size[1];
+        picture
+    }
+
+    fn edges(area: &Rect) -> [i16; 4] {
+        [area.left, area.top, area.right, area.bottom]
+    }
+
+    impl CreditsCase {
+        fn oracle_input(&self) -> Vec<u8> {
+            let steps = &self.steps;
+            let mut bytes = Vec::new();
+            bytes.extend(self.step.to_le_bytes());
+            bytes.extend(self.last.to_le_bytes());
+            bytes.extend(self.ticks.to_le_bytes());
+            bytes.extend(self.shown.iter().flat_map(|shown| shown.to_le_bytes()));
+            bytes.extend(self.seated);
+            let mut numbers = Vec::new();
+            numbers.extend(steps.groups);
+            numbers.extend(steps.words_above);
+            numbers.extend(steps.words_below);
+            numbers.extend(steps.group_members.iter().flatten());
+            numbers.extend(self.page_size);
+            numbers.extend(self.logo_size);
+            numbers.extend(self.tile_size);
+            numbers.extend(edges(&self.whole));
+            numbers.extend(edges(&self.top_strip));
+            numbers.extend(edges(&self.bottom_strip));
+            bytes.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
+            bytes.extend(self.random.to_le_bytes());
+            bytes.extend(self.first_call_noted.to_le_bytes());
+            bytes
+        }
+
+        fn game(&self) -> Game {
+            let mut game = Game::blank();
+            game.about_step = self.step;
+            game.credit_steps = self.steps;
+            game.father_seats = seats_of_the_runner(self.seated);
+            game.fonts.small.handle = CREDITS_FONT_HANDLE;
+            game.random.state = self.random;
+            game
+        }
+
+        fn about(&self) -> AboutWindowParts {
+            let mut window = GameWindowParts::default();
+            window.port.window = ABOUT_WINDOW_SURFACE;
+            window.screen.window = ABOUT_SCREEN_WINDOW;
+            let mut letters = [Sprite::default(); LETTER_COUNT];
+            for (letter, number) in letters.iter_mut().zip(ABOUT_FIRST_WORD_PICTURE..) {
+                letter.bounds.left = number;
+            }
+            AboutWindowParts {
+                window,
+                page: Port {
+                    width: self.page_size[0],
+                    height: self.page_size[1],
+                    window: ABOUT_PAGE_SURFACE,
+                    ..Port::default()
+                },
+                background: Port {
+                    window: ABOUT_BACKGROUND_SURFACE,
+                    ..Port::default()
+                },
+                overlay: Port {
+                    window: ABOUT_OVERLAY_SURFACE,
+                    ..Port::default()
+                },
+                whole: self.whole,
+                top_strip: self.top_strip,
+                bottom_strip: self.bottom_strip,
+                pictures: AboutPictures {
+                    logo: picture(ABOUT_LOGO_PICTURE, self.logo_size),
+                    letters,
+                },
+                tile: picture(ABOUT_TILE_PICTURE, self.tile_size),
+                start: 0,
+                last: self.last,
+                shown: self.shown,
+            }
+        }
+
+        /// The calls the routine makes, the case's stretch of them only, and what it
+        /// leaves behind.
+        fn ported_results(&self) -> (Vec<u8>, usize) {
+            let mut game = self.game();
+            let mut about = self.about();
+            let mut system = noting_system(self.ticks as u32);
+            about_win_update_credits(&mut game, &mut system, &mut about);
+            let calls_made = system.calls.len();
+            let first_call_noted = (self.first_call_noted as usize).min(calls_made);
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            let mut bytes = Vec::new();
+            bytes.extend(game.about_step.to_le_bytes());
+            bytes.extend(about.last.to_le_bytes());
+            bytes.extend(about.shown.iter().flat_map(|shown| shown.to_le_bytes()));
+            bytes.extend(game.random.state.to_le_bytes());
+            extend_with_calls(&mut bytes, &system);
+            (bytes, calls_made)
+        }
+    }
+
+    fn random_steps(dice: &mut Dice) -> CreditSteps {
+        let mut steps = CreditSteps::BLANK;
+        for members in &mut steps.group_members {
+            for member in members.iter_mut() {
+                *member = if dice.one_in(3) {
+                    -1
+                } else {
+                    dice.roll(FATHER_COUNT as u32) as i16
+                };
+            }
+        }
+        for step in 0..CREDIT_STEP_COUNT {
+            steps.groups[step] = if dice.one_in(4) {
+                -1
+            } else {
+                dice.roll(CREDIT_GROUP_COUNT as u32) as i16
+            };
+            steps.words_above[step] = dice.roll(LETTER_COUNT as u32) as i16;
+            steps.words_below[step] = dice.roll(LETTER_COUNT as u32) as i16;
+        }
+        steps
+    }
+
+    fn random_seats(dice: &mut Dice) -> [u8; FATHER_COUNT] {
+        let mut seated: [u8; FATHER_COUNT] = std::array::from_fn(|seat| seat as u8);
+        if dice.one_in(3) {
+            return seated.map(|_| dice.roll(FATHER_COUNT as u32) as u8);
+        }
+        for seat in (1..FATHER_COUNT).rev() {
+            seated.swap(seat, dice.roll(seat as u32 + 1) as usize);
+        }
+        seated
+    }
+
+    fn random_area(dice: &mut Dice) -> Rect {
+        let left = dice.roll(40) as i16;
+        let top = dice.roll(40) as i16;
+        Rect {
+            left,
+            top,
+            right: left + dice.roll(300) as i16,
+            bottom: top + dice.roll(120) as i16,
+        }
+    }
+
+    /// Ticks since the last step of less than, exactly and more than a step's worth.
+    fn random_ticks(dice: &mut Dice, last: i32) -> i32 {
+        let since = [
+            0,
+            TICKS_BETWEEN_STEPS - 1,
+            TICKS_BETWEEN_STEPS,
+            TICKS_BETWEEN_STEPS + 1,
+        ][dice.roll(4) as usize];
+        let since = if dice.one_in(3) {
+            since
+        } else {
+            TICKS_BETWEEN_STEPS + 1 + dice.roll(1000) as i32
+        };
+        last.wrapping_add(since)
+    }
+
+    fn random_case(dice: &mut Dice, step: i16) -> CreditsCase {
+        let last = [0, 1, 0x7fff, 0x1_2345, -100][dice.roll(5) as usize];
+        CreditsCase {
+            step,
+            last,
+            ticks: random_ticks(dice, last),
+            shown: std::array::from_fn(|_| [0, 1, 1, 2, -1][dice.roll(5) as usize]),
+            seated: random_seats(dice),
+            steps: random_steps(dice),
+            page_size: [[640, 480], [320, 200], [101, 333]][dice.roll(3) as usize],
+            logo_size: [20 + dice.roll(200) as i16, 10 + dice.roll(100) as i16],
+            tile_size: [8 + dice.roll(60) as i16, 6 + dice.roll(40) as i16],
+            whole: random_area(dice),
+            top_strip: random_area(dice),
+            bottom_strip: random_area(dice),
+            random: dice.roll(u32::MAX),
+            first_call_noted: 0,
+        }
+    }
+
+    /// Every step the routine tells apart, those past the hurried one and one before the
+    /// first; ticks short of, at and past a step's worth since the last; portraits shown,
+    /// not, and marked with other numbers; fathers seated in turn, shuffled and seated twice;
+    /// groups and members left empty; pages, logos and tiles of several sizes. The calls
+    /// are compared a stretch at a time.
+    ///
+    /// Left out: tables that name a group, a father or a letter past their ends, steps below
+    /// nought, and tiles of no width or height, for which the routine stops with a message;
+    /// ticks whose sum with a step's worth leaves 32 bits; and tiles narrower than 8 or lower
+    /// than 6, which only draw more of the same calls.
+    #[test]
+    fn about_win_update_credits_matches_the_original() {
+        let mut dice = Dice(0x0c4e);
+        let mut cases = Vec::new();
+        for step in 0..=0x12i16 {
+            for _ in 0..12 {
+                let case = random_case(&mut dice, step);
+                let (_, calls_made) = case.ported_results();
+                for first_call_noted in (0..=calls_made).step_by(NOTED_CALLS) {
+                    cases.push(CreditsCase {
+                        first_call_noted: first_call_noted as i16,
+                        ..case
+                    });
+                }
+            }
+        }
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for case in &cases {
+            oracle_input.extend(case.oracle_input());
+            ported_results.extend(case.ported_results().0);
+        }
+        assert_matches_original("AboutWin_UpdateCredits", &oracle_input, &ported_results);
+    }
 }

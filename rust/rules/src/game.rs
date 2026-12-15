@@ -1,5 +1,6 @@
 //! The whole state of one game: the original's global data as a single value.
 
+use crate::about_credits::CreditSteps;
 use crate::building::{Building, BuildingTable};
 use crate::byte_order::{NationTripleTable, NATION_TRIPLE_BYTES};
 use crate::cash_flow::{
@@ -593,6 +594,7 @@ pub struct Game {
     pub specialties: SpecialtyTable,
     pub fathers: FatherTable,
     pub father_seats: FatherSeats,
+    pub credit_steps: CreditSteps,
     pub strategies: StrategyTable,
     /// How the computer judges each European power to stand on each body of land.
     pub region_states: [[u8; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
@@ -1056,6 +1058,7 @@ impl Game {
             specialties: [Specialty::BLANK; SPECIALTY_COUNT],
             fathers: [Father::BLANK; FATHER_COUNT],
             father_seats: FatherSeats::BLANK,
+            credit_steps: CreditSteps::BLANK,
             strategies: [Plan::BLANK; STRATEGY_COUNT],
             region_states: [[0; REGION_COUNT]; EUROPEAN_NATION_COUNT as usize],
             sketch: Sketch::BLANK,
