@@ -76,6 +76,7 @@ use colonization_rules::colony_misc_panel::{
     colony_win_draw_miscellaneous, colony_win_misc_button_click, BuildingButtonsShown,
 };
 use colonization_rules::colony_options::game_colony_options;
+use colonization_rules::colony_planning::{colony_plan, foreign_colony};
 use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_removal::delete_colony;
@@ -34038,6 +34039,7 @@ struct AskCase {
     depletion: Option<DepletionCase>,
     pioneer_work: Option<PioneerWorkCase>,
     connection: Option<ConnectionCase>,
+    colony_plan: Option<ColonyPlanCase>,
     sound: Option<SoundCase>,
     music: Option<MusicCase>,
     europe_start: Option<EuropeStartCase>,
@@ -40912,6 +40914,771 @@ fn random_connection_case(dice: &mut Dice, explored: &mut ExploreCase) -> Connec
     }
 }
 
+/// The rest of a case of `colony_plan`, after the connection's: every byte of the
+/// specialities, the build needs and the buildings; each job's building and paired job, each
+/// building's job and each goods' input; each power's values of goods, each resource's value
+/// and each kind of terrain's bonus resource; each power's state, strength in the field and
+/// defence on every body of land, and each body of land's flags; each power's military
+/// power, count of each kind of unit, armed ships, colonists, holds, land defence and rank;
+/// each tribe's strength overall and on every body of land; each leader's traits; the year,
+/// the game's flags, the player's power, the speciality wanted, the colonist selected, the
+/// power and the tribe current, and the colony planned.
+#[derive(Clone)]
+struct ColonyPlanCase {
+    specialties: [[u8; PLAN_SPECIALTY_BYTES]; PLAN_SPECIALTIES],
+    build_needs: [[u8; PLAN_BUILD_NEED_BYTES]; PLAN_BUILD_NEEDS],
+    buildings: [[u8; PLAN_BUILDING_BYTES]; PLAN_BUILDINGS],
+    building_of_job: [i8; PLAN_JOBS],
+    paired_jobs: [i8; PLAN_JOBS],
+    job_of_building: [i8; PLAN_BUILDINGS],
+    goods_inputs: [i8; PLAN_TALLIED_GOODS],
+    goods_values: [[u8; PLAN_VALUED_GOODS]; 4],
+    resource_values: [u8; PLAN_RESOURCES],
+    terrain_bonuses: [i16; PLAN_TERRAIN_BONUSES],
+    region_states: [[u8; REGION_COUNT]; 4],
+    region_strengths: [[u8; REGION_COUNT]; 4],
+    region_defences: [[u8; REGION_COUNT]; 4],
+    region_flags: [u8; REGION_COUNT],
+    military_powers: [u16; 4],
+    unit_tallies: [[u8; PLAN_TALLIED_KINDS]; 4],
+    armed_ships: [u8; 4],
+    populations: [u8; 4],
+    cargo_capacities: [u8; 4],
+    land_strengths: [u8; 4],
+    ranks: [u16; 4],
+    tribe_strengths: [u8; TRIBE_COUNT],
+    tribe_regions: [[u8; REGION_COUNT]; TRIBE_COUNT],
+    leader_traits: [[u8; PLAN_LEADER_BYTES]; 4],
+    year: i16,
+    game_flags: i16,
+    player_nation: i16,
+    wanted_specialty: i16,
+    selected_colonist: i16,
+    nation: i16,
+    tribe: i16,
+    colony: i16,
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const PLAN_SPECIALTIES: usize = 28;
+const PLAN_SPECIALTY_BYTES: usize = 8;
+const PLAN_BUILD_NEEDS: usize = 6;
+const PLAN_BUILD_NEED_BYTES: usize = 4;
+const PLAN_BUILDINGS: usize = 42;
+const PLAN_BUILDING_BYTES: usize = 12;
+const PLAN_JOBS: usize = 19;
+const PLAN_TALLIED_GOODS: usize = 20;
+const PLAN_VALUED_GOODS: usize = 16;
+const PLAN_RESOURCES: usize = 14;
+const PLAN_TERRAIN_BONUSES: usize = 32;
+const PLAN_TALLIED_KINDS: usize = 19;
+const PLAN_LEADER_BYTES: usize = 4;
+
+impl ColonyPlanCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.specialties.concat();
+        bytes.extend(self.build_needs.concat());
+        bytes.extend(self.buildings.concat());
+        bytes.extend(self.building_of_job.map(|building| building as u8));
+        bytes.extend(self.paired_jobs.map(|job| job as u8));
+        bytes.extend(self.job_of_building.map(|job| job as u8));
+        bytes.extend(self.goods_inputs.map(|goods| goods as u8));
+        bytes.extend(self.goods_values.concat());
+        bytes.extend(self.resource_values);
+        bytes.extend(numbers_bytes(&self.terrain_bonuses));
+        bytes.extend(self.region_states.concat());
+        bytes.extend(self.region_strengths.concat());
+        bytes.extend(self.region_defences.concat());
+        bytes.extend(self.region_flags);
+        for power in self.military_powers {
+            bytes.extend(power.to_le_bytes());
+        }
+        bytes.extend(self.unit_tallies.concat());
+        bytes.extend(self.armed_ships);
+        bytes.extend(self.populations);
+        bytes.extend(self.cargo_capacities);
+        bytes.extend(self.land_strengths);
+        for rank in self.ranks {
+            bytes.extend(rank.to_le_bytes());
+        }
+        bytes.extend(self.tribe_strengths);
+        bytes.extend(self.tribe_regions.concat());
+        bytes.extend(self.leader_traits.concat());
+        bytes.extend(numbers_bytes(&[
+            self.year,
+            self.game_flags,
+            self.player_nation,
+            self.wanted_specialty,
+            self.selected_colonist,
+            self.nation,
+            self.tribe,
+            self.colony,
+        ]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.units.records[EXPLORE_UNITS] = Unit([0; UNIT_BYTES]);
+        for (record, bytes) in game.specialties.iter_mut().zip(&self.specialties) {
+            record.0 = *bytes;
+        }
+        for (record, bytes) in game.build_needs.iter_mut().zip(&self.build_needs) {
+            record.0 = *bytes;
+        }
+        for (record, bytes) in game.buildings.iter_mut().zip(&self.buildings) {
+            record.0 = *bytes;
+        }
+        game.building_of_job = self.building_of_job.map(|building| building as u8);
+        game.paired_jobs = self.paired_jobs;
+        game.job_of_building = self.job_of_building.map(|job| job as u8);
+        game.goods_input = self.goods_inputs;
+        game.goods_values = self.goods_values;
+        game.data_tables.resource_values = self.resource_values;
+        game.terrain_bonuses = self.terrain_bonuses;
+        game.region_states = self.region_states;
+        game.regions.field_attacks = self.region_strengths;
+        game.regions.defences = self.region_defences;
+        game.regions.flags = self.region_flags;
+        let standings = &mut game.standings;
+        standings.military_powers[..4].copy_from_slice(&self.military_powers);
+        standings.unit_tallies[..4].copy_from_slice(&self.unit_tallies);
+        standings.armed_ship_counts[..4].copy_from_slice(&self.armed_ships);
+        standings.populations[..4].copy_from_slice(&self.populations);
+        standings.cargo_capacities[..4].copy_from_slice(&self.cargo_capacities);
+        standings.defence_strengths[..4].copy_from_slice(&self.land_strengths);
+        standings.ranks[..4].copy_from_slice(&self.ranks);
+        game.tribe_strengths = self.tribe_strengths;
+        game.tribe_region_strengths = self.tribe_regions;
+        for (traits, bytes) in game.leader_traits.iter_mut().zip(self.leader_traits) {
+            traits.0 = bytes;
+        }
+        game.header.set_year(self.year);
+        game.header.set_game_flags(self.game_flags);
+        game.header.set_player_nation(self.player_nation);
+        game.wanted_specialty = self.wanted_specialty;
+        game.selected_colonist = self.selected_colonist;
+        game.steps.field_column_steps = RING_COLUMN_STEPS;
+        game.steps.field_row_steps = RING_ROW_STEPS;
+        set_europe(game, self.nation);
+        set_tribe(game, self.tribe);
+        set_village(game, -1);
+        COLONY_PLANNED.with(|colony| colony.set(self.colony));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let cash_flow = &game.cash_flow;
+        let mut bytes = Vec::new();
+        for tally in [
+            &cash_flow.production,
+            &cash_flow.consumption,
+            &cash_flow.deficit,
+            &cash_flow.shortfall,
+        ] {
+            bytes.extend(numbers_bytes(tally));
+        }
+        bytes.extend(numbers_bytes(&[
+            game.best_job_amount,
+            game.best_job_score,
+            i16::from(game.is_colony_managed_by_computer),
+            game.current.settlement_requested,
+            game.current.tribe_requested,
+            game.nearest_distance,
+            game.selected_colonist,
+            game.colony_square_carriers,
+            game.selected_carrier,
+            game.highlighted_carrier,
+            game.europe_land_units,
+            game.europe_land_picked,
+        ]));
+        for table in [game.land_claims, game.land_claims_copy, game.grid_marks] {
+            bytes.extend(table.as_flattened().iter().map(|&byte| byte as u8));
+        }
+        bytes.push(u8::from(game.current.are_grid_marks_done));
+        bytes.extend([
+            game.center_food,
+            game.center_goods as u8,
+            game.center_amount as u8,
+            game.fish_food,
+            game.depletion_rolls,
+            game.bells_extra,
+        ]);
+        bytes.extend(numbers_bytes(&[
+            i16::from(game.is_placing_on_trial),
+            i16::from(game.is_colony_left_empty),
+        ]));
+        bytes.extend(game.standings.unit_tallies[..4].as_flattened());
+        bytes
+    }
+}
+
+thread_local! {
+    static COLONY_PLANNED: Cell<i16> = const { Cell::new(0) };
+}
+
+/// Owners of the explored units the plan weighs: each power and each tribe.
+const PLAN_UNIT_OWNERS: u32 = 12;
+/// Settlements the tribes' units call home: those of the pioneer's case.
+const PLAN_HOMES: u32 = WORK_SETTLEMENTS as u32;
+/// Specialities of people and units, each of them and the plain colonist from the docks.
+const PLAN_SPECIALTY_NUMBERS: u32 = 29;
+/// Owners of the settlements: the first four tribes. The claims of the last four are left
+/// out: the port stops at them (B135).
+const PLAN_SETTLEMENT_OWNERS: std::ops::Range<u32> = 4..8;
+const PLAN_TRIBE_LEVELS: u32 = 4;
+/// Unit counts from the exploration's units on, well short of the table's end, where the
+/// throwaway pioneer is made.
+const PLAN_UNIT_COUNTS: [i16; 4] = [8, 9, 20, 100];
+/// Turns about those that buy tools, build roads, arm and preach less. Turns past 32767,
+/// read as negative, are left out: they raise a preacher's weight until his score leaves
+/// 16 bits.
+const PLAN_TURNS: [i16; 12] = [0, 1, 7, 10, 49, 50, 69, 70, 99, 100, 140, 630];
+/// Populations: one, few, the six and ten a colony's wants change at, and up to 28. More
+/// are left out: the price of a speciality past the 28th is read from the fathers' table,
+/// which follows the specialities' in the original and not in the oracle (B16).
+const PLAN_POPULATIONS: [i8; 12] = [1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 16, 28];
+/// Stocks of horses, tools and muskets about every amount the plan tells apart.
+const PLAN_EQUIPMENT_STOCKS: [i16; 16] = [
+    0, 1, 2, 19, 20, 40, 49, 50, 51, 0x34, 0x66, 99, 100, 0xc8, 250, -1,
+];
+const PLAN_STATUSES: [u8; 7] = [0, 0x10, 0x20, 0x40, 0x60, 0x70, 0xff];
+const PLAN_PLAN_FLAGS: [u8; 3] = [0, 0x80, 0x7f];
+const PLAN_IDLE_TURNS: [u8; 8] = [0, 1, 3, 5, 8, 10, 0x7f, 0x80];
+const PLAN_WANTED_GOODS: [u8; 6] = [0xff, 8, 13, 14, 15, 5];
+const PLAN_DEFENDERS_WANTED: [u8; 5] = [0xff, 0, 1, 2, 5];
+const PLAN_HAMMERS: [i16; 4] = [0, 10, 52, 300];
+const COLONY_DEFENDERS_WANTED_OFFSET: usize = 142;
+const COLONY_WANTED_GOODS_OFFSET: usize = 141;
+const COLONY_CAPITOL_LEVEL_OFFSET: usize = 150;
+/// Attacks of unit kinds: unarmed and armed. Kept low so that every threat fits 16 bits.
+const PLAN_ATTACKS: u32 = 4;
+/// The fake unit kind, whose moves byte the oracle keeps where the original keeps the kind
+/// of unit -1 (B139), byte 176 of the 48th colony, nought in every case.
+const PLAN_FAKE_KIND: usize = 23;
+/// Yields of the terrain, kept low so that every score fits 16 bits.
+const PLAN_YIELDS: u8 = 4;
+const PLAN_GOLD: [i32; 9] = [0, 9, 10, 199, 200, 400, 1999, 2000, 30000];
+const PLAN_TAXES: [i8; 5] = [0, 7, 0x19, 0x1a, 70];
+const PLAN_YEARS: [i16; 9] = [1492, 0x603, 0x604, 0x605, 0x640, 0x641, 0x6a4, 0x6a5, 1800];
+/// Years before statesmen are weighed, where a statesman's job has no input of its own. He
+/// is then held to an input counted short for the job before (B138), and a weight of up to
+/// 100 times that leaves 16 bits.
+const PLAN_YEARS_WITHOUT_STATESMEN: [i16; 2] = [1492, 0x603];
+const PLAN_STATESMAN: usize = 17;
+const PLAN_GAME_FLAGS: [i16; 3] = [0, 0, 1];
+const PLAN_SCHOOLS: [i16; 6] = [0, 1, 2, 3, -1, 5];
+const PLAN_PRICES: [i16; 5] = [0, 100, 600, 2000, 30000];
+const PLAN_BUILDING_HAMMERS: [i16; 6] = [0, 40, 52, 64, 160, 300];
+const PLAN_TRAITS: [i8; 6] = [-2, -1, 0, 1, 2, 3];
+const PLAN_REGION_STATES: u32 = 5;
+const PLAN_REGION_FLAGS: u32 = 8;
+
+/// Each kind of terrain's bonus resource: none, or one of them.
+fn random_terrain_bonus(dice: &mut Dice) -> i16 {
+    if dice.roll(3) == 0 {
+        dice.roll(PLAN_RESOURCES as u32) as i16
+    } else {
+        -1
+    }
+}
+
+/// A computer colony planned on a pioneer's and a connection's case, with a job's case for
+/// the colony: its people and units around, its fields, the tribes and the powers about.
+fn random_colony_plan_case(dice: &mut Dice) -> AskCase {
+    let mut case = loop {
+        let case = random_ask_case(dice, Asking::Connecting);
+        let explored = case
+            .exploration
+            .as_ref()
+            .expect("the connection's exploration");
+        let has_a_unit_inside = explored
+            .units
+            .iter()
+            .any(|unit| is_colony_map_inside((Unit(*unit).x(), Unit(*unit).y())));
+        if has_a_unit_inside {
+            break case;
+        }
+    };
+    let explored = case.exploration.as_mut().expect("an exploration");
+    let pioneer_work = case.pioneer_work.as_mut().expect("a pioneer's work");
+    let connection = case.connection.as_mut().expect("a connection");
+    keep_units_to_what_the_plan_reads(dice, explored);
+    keep_pioneer_work_to_what_the_plan_reads(dice, pioneer_work);
+    let mut created = random_create_case(dice);
+    keep_unit_to_what_the_plan_reads(dice, &mut created.filler);
+    created.turn = dice.pick(&PLAN_TURNS);
+    let mut job = random_job_case_inside(dice, explored, &mut created);
+    created.unit_count = dice.pick(&PLAN_UNIT_COUNTS);
+    job.population = dice.pick(&PLAN_POPULATIONS);
+    job.equipment_stocks = std::array::from_fn(|_| dice.pick(&PLAN_EQUIPMENT_STOCKS));
+    count_the_units_of_jobs_as_colonists(dice, &mut job);
+    lay_out_the_planned_colony(dice, explored, &mut job);
+    lay_out_the_neighbouring_colonies(dice, explored, &job);
+    if dice.roll(2) == 0 {
+        bring_a_settlement_near(dice, explored, pioneer_work, &job);
+    }
+    if dice.roll(2) == 0 {
+        stack_artillery_on_a_last_field(dice, explored, &job);
+    }
+    explored.controls[usize::from(job.nation)] = NationControl::COMPUTER.0;
+    connection.colony = job.colony;
+    for (kind, record) in connection.unit_kinds.iter_mut().enumerate() {
+        record[ATTACK_OFFSET] = dice.roll(PLAN_ATTACKS) as u8;
+        if kind == PLAN_FAKE_KIND {
+            record[unit_type::MOVES_OFFSET] = 0;
+        }
+    }
+    let plan = random_colony_plan(dice, explored, &job);
+    open_the_first_trade_where_a_job_has_no_input(explored, &plan);
+    if dice.roll(6) == 0 {
+        surround_the_colony_with_water(explored, pioneer_work, &job);
+    }
+    case.creation = Some(created);
+    case.job = Some(job);
+    case.colony_plan = Some(plan);
+    case
+}
+
+/// The first trades' buildings put up in every colony wherever the preacher's or the
+/// statesman's job has no input, so that an input is counted before theirs is read (B138).
+fn open_the_first_trade_where_a_job_has_no_input(
+    explored: &mut ExploreCase,
+    plan: &ColonyPlanCase,
+) {
+    let has_a_job_without_input = plan.paired_jobs[PLAN_FIRST_JOB_WITHOUT_GOODS..PLAN_TEACHER]
+        .iter()
+        .any(|&input| input < 0);
+    if !has_a_job_without_input {
+        return;
+    }
+    let first_trades =
+        PREASSIGN_FIRST_JOB_IN_A_BUILDING..PREASSIGN_FIRST_JOB_IN_A_BUILDING + PLAN_TRADES_OPENED;
+    for &building in &plan.building_of_job[first_trades] {
+        let building = building as usize;
+        for record in &mut explored.colonies {
+            record[BUILDING_BITS_OFFSET + building / 8] |= 1 << (building % 8);
+        }
+    }
+}
+
+/// Enough that the experts placed at them first do not fill them all.
+const PLAN_TRADES_OPENED: usize = 3;
+
+/// The colony's land square in a sea that yields two fish, its squares with no units or
+/// settlement on them: a field beside the colony has six or seven of water around it, which
+/// takes one fish off, so a fisherman there brings in three, the least he is kept for.
+fn surround_the_colony_with_water(
+    explored: &mut ExploreCase,
+    pioneer_work: &mut PioneerWorkCase,
+    job: &JobCase,
+) {
+    let (x, y) = (i16::from(job.square.0), i16::from(job.square.1));
+    for row in -2..=2 {
+        for column in -2..=2 {
+            let square = (y + row) as usize * EXPLORE_MAP_SIDE as usize + (x + column) as usize;
+            let is_taken = explored.planes[1][square] & (UNIT_FEATURE | EXPLORE_SETTLEMENT_FEATURE);
+            if (column, row) != (0, 0) && is_taken == 0 {
+                explored.planes[0][square] = OCEAN;
+            }
+        }
+    }
+    for water in [OCEAN, SEA_LANE] {
+        let record = &mut pioneer_work.terrain_facts[usize::from(water)];
+        record[TERRAIN_YIELDS_OFFSET + PLAN_FISH] = PLAN_COASTAL_FISH;
+    }
+}
+
+const PLAN_FISH: usize = 8;
+const PLAN_COASTAL_FISH: u8 = 2;
+
+const PLAN_FIRST_JOB_WITHOUT_GOODS: usize = 16;
+const PLAN_TEACHER: usize = 18;
+
+/// Every kind a colonist leaving for a job outside becomes counted as a colonist on the
+/// square, as the game's own kinds are, so that a colonist picked who leaves is found there.
+fn count_the_units_of_jobs_as_colonists(dice: &mut Dice, job: &mut JobCase) {
+    for kind in job.job_unit_kinds {
+        let entry = &mut job.unit_kind_jobs[kind as usize];
+        if *entry < 0 {
+            *entry = dice.roll(PLAN_UNIT_KIND_JOBS) as i8;
+        }
+    }
+}
+
+const PLAN_UNIT_KIND_JOBS: u32 = 28;
+
+/// Units owned by powers and tribes only, a tribe's calling one of the case's settlements
+/// home, each of a speciality the game numbers.
+fn keep_units_to_what_the_plan_reads(dice: &mut Dice, explored: &mut ExploreCase) {
+    for bytes in &mut explored.units {
+        keep_unit_to_what_the_plan_reads(dice, bytes);
+    }
+    hold_each_square_for_its_units(dice, explored);
+}
+
+/// Each stack of one owner, the owner the square is recorded for, as in a game: a square
+/// with units that nobody holds is never searched for them.
+fn hold_each_square_for_its_units(dice: &mut Dice, explored: &mut ExploreCase) {
+    let mut held = [false; EXPLORE_MAP_BYTES];
+    for bytes in &mut explored.units {
+        let mut unit = Unit(*bytes);
+        let square = usize::from(unit.y()) * EXPLORE_MAP_SIDE as usize + usize::from(unit.x());
+        let continent = &mut explored.planes[2][square];
+        if held[square] {
+            unit.set_owner_nation(*continent >> PLAN_OWNER_SHIFT);
+            unit.set_home(dice.roll(PLAN_HOMES) as i8);
+        } else {
+            *continent = unit.owner_nation() << PLAN_OWNER_SHIFT | (*continent & PLAN_LAND_MASK);
+            held[square] = true;
+        }
+        *bytes = unit.0;
+    }
+}
+
+/// A unit, or the filler, as [`keep_units_to_what_the_plan_reads`] keeps the units.
+fn keep_unit_to_what_the_plan_reads(dice: &mut Dice, bytes: &mut [u8; UNIT_BYTES]) {
+    let mut unit = Unit(*bytes);
+    let owner = dice.roll(PLAN_UNIT_OWNERS) as u8;
+    unit.set_owner_nation(owner);
+    if owner >= EUROPEAN_NATION_COUNT {
+        unit.set_home(dice.roll(PLAN_HOMES) as i8);
+    }
+    unit.0[SPECIALTY_OFFSET] = dice.roll(PLAN_SPECIALTY_NUMBERS) as u8;
+    *bytes = unit.0;
+}
+
+/// Settlements of the first four tribes, tribes of the levels the game has, low yields of
+/// the terrain, now and then no food anywhere, and the powers' gold and taxes about every
+/// amount the plan tells apart.
+fn keep_pioneer_work_to_what_the_plan_reads(dice: &mut Dice, pioneer_work: &mut PioneerWorkCase) {
+    for record in &mut pioneer_work.settlements {
+        let owner = PLAN_SETTLEMENT_OWNERS.start + dice.roll(PLAN_SETTLEMENT_OWNERS.len() as u32);
+        record[settlement::OWNER_OFFSET] = owner as u8;
+    }
+    for record in &mut pioneer_work.tribes {
+        record[tribe::LEVEL_OFFSET] = dice.roll(PLAN_TRIBE_LEVELS) as u8;
+    }
+    let is_barren = dice.roll(6) == 0;
+    for record in &mut pioneer_work.terrain_facts {
+        for yields in &mut record[TERRAIN_YIELDS_OFFSET..][..PLAN_YIELD_COUNT] {
+            *yields %= PLAN_YIELDS;
+        }
+        if is_barren {
+            record[TERRAIN_YIELDS_OFFSET + PLAN_FOOD] = 0;
+        }
+    }
+    for record in &mut pioneer_work.nations {
+        let gold = dice.pick(&PLAN_GOLD);
+        record[nation::GOLD_OFFSET..][..4].copy_from_slice(&gold.to_le_bytes());
+        record[nation::TAX_OFFSET] = dice.pick(&PLAN_TAXES) as u8;
+    }
+}
+
+const PLAN_FOOD: usize = 0;
+/// Every byte a yield is read from: the five yields and, for the goods past them, the
+/// lumber byte and the padding after it, which the original reads as their yields.
+const PLAN_YIELD_COUNT: usize = 9;
+
+/// The planned colony's record on land among the terrain the plan weighs, its people of
+/// every speciality, those working its fields at jobs done outside, and its buildings,
+/// stocks and plans.
+fn lay_out_the_planned_colony(dice: &mut Dice, explored: &mut ExploreCase, job: &mut JobCase) {
+    let (x, y) = job.square;
+    let square_of = |column: i16, row: i16| {
+        (i16::from(y) + row) as usize * EXPLORE_MAP_SIDE as usize + (i16::from(x) + column) as usize
+    };
+    for row in -2..=2 {
+        for column in -2..=2 {
+            explored.planes[0][square_of(column, row)] = dice.pick(&PREASSIGN_TERRAIN);
+        }
+    }
+    explored.planes[0][square_of(0, 0)] = dice.pick(&PREASSIGN_LAND);
+    let record = &mut explored.colonies[job.colony as usize];
+    lay_out_a_colony_record(dice, record, job.population, &mut job.jobs);
+}
+
+/// Two to four of the units off the colony's square made the colony's artillery, stacked on
+/// the last field of one of the colony's rings, where a large colony counts its artillery
+/// (B136).
+fn stack_artillery_on_a_last_field(dice: &mut Dice, explored: &mut ExploreCase, job: &JobCase) {
+    let last_field = usize::from(dice.pick(&PLAN_FIELDS_REACHED)) - 1;
+    let x = (i16::from(job.square.0) + i16::from(RING_COLUMN_STEPS[last_field])) as u8;
+    let y = (i16::from(job.square.1) + i16::from(RING_ROW_STEPS[last_field])) as u8;
+    let mut wanted = dice.pick(&PLAN_ARTILLERY_STACKED);
+    for bytes in &mut explored.units {
+        let mut unit = Unit(*bytes);
+        let square = (unit.x(), unit.y());
+        if square == job.square {
+            continue;
+        }
+        if square == (x, y) || wanted > 0 {
+            unit.set_position(x, y);
+            unit.set_owner_nation(job.nation);
+            if wanted > 0 {
+                unit.set_kind(UnitKind::ARTILLERY);
+                wanted -= 1;
+            }
+            *bytes = unit.0;
+        }
+    }
+    let square = usize::from(y) * EXPLORE_MAP_SIDE as usize + usize::from(x);
+    explored.planes[1][square] |= UNIT_FEATURE;
+    let continent = &mut explored.planes[2][square];
+    *continent = job.nation << PLAN_OWNER_SHIFT | (*continent & PLAN_LAND_MASK);
+    link_the_stacks(&mut explored.units);
+}
+
+/// Each unit put between the units before and after it in the table on its square, as the
+/// exploration's cases stack them.
+fn link_the_stacks(units: &mut [[u8; UNIT_BYTES]; EXPLORE_UNITS]) {
+    let squares = units.map(|bytes| (Unit(bytes).x(), Unit(bytes).y()));
+    for (index, bytes) in units.iter_mut().enumerate() {
+        let on_square = |other: &usize| squares[*other] == squares[index];
+        let above = (0..index).rev().find(on_square);
+        let below = (index + 1..EXPLORE_UNITS).find(on_square);
+        let mut unit = Unit(*bytes);
+        unit.set_unit_above(above.map_or(-1, |other| other as i16));
+        unit.set_unit_below(below.map_or(-1, |other| other as i16));
+        *bytes = unit.0;
+    }
+}
+
+const PLAN_ARTILLERY_STACKED: [u8; 4] = [2, 3, 3, 4];
+/// The fields each size of a colony's map reaches, the largest, which a colony built up
+/// has, most often.
+const PLAN_FIELDS_REACHED: [u8; 6] = [4, 8, 12, 20, 20, 20];
+
+/// The first settlement put a few squares from the colony, on the colony's land as its
+/// fields are, so that the tribe claims some of them.
+fn bring_a_settlement_near(
+    dice: &mut Dice,
+    explored: &mut ExploreCase,
+    pioneer_work: &mut PioneerWorkCase,
+    job: &JobCase,
+) {
+    let square_index = |x: i16, y: i16| y as usize * EXPLORE_MAP_SIDE as usize + x as usize;
+    let (x, y) = (i16::from(job.square.0), i16::from(job.square.1));
+    let land = explored.planes[2][square_index(x, y)] & PLAN_LAND_MASK;
+    let mut hold_for_the_land = |x: i16, y: i16| {
+        let continent = &mut explored.planes[2][square_index(x, y)];
+        *continent = *continent & !PLAN_LAND_MASK | land;
+    };
+    for row in -2..=2 {
+        for column in -2..=2 {
+            hold_for_the_land(x + column, y + row);
+        }
+    }
+    let side = EXPLORE_MAP_SIDE;
+    let near = |place: i16, step: i16| (place + step).clamp(0, side - 1);
+    let settlement_x = near(x, dice.pick(&PLAN_SETTLEMENT_STEPS));
+    let settlement_y = near(y, dice.pick(&PLAN_SETTLEMENT_STEPS));
+    hold_for_the_land(settlement_x, settlement_y);
+    explored.planes[1][square_index(settlement_x, settlement_y)] |= EXPLORE_SETTLEMENT_FEATURE;
+    let record = &mut pioneer_work.settlements[0];
+    record[settlement::X_OFFSET] = settlement_x as u8;
+    record[settlement::Y_OFFSET] = settlement_y as u8;
+    pioneer_work.settlement_count = pioneer_work.settlement_count.max(1);
+}
+
+/// A colony built up has every building but up to three, so that the chain of what to
+/// build reaches its end.
+const PLAN_BUILDINGS_MISSING: [u32; 5] = [0, 0, 1, 2, 3];
+/// Units of a kind a power has: none, one, two, and about the eight galleons wanted.
+const PLAN_UNIT_TALLIES: [u8; 7] = [0, 1, 2, 0, 1, 8, 9];
+/// A square's owner and body of land share its byte of the third map plane.
+const PLAN_OWNER_SHIFT: u8 = 4;
+const PLAN_LAND_MASK: u8 = 0x0f;
+const PLAN_SETTLEMENT_STEPS: [i16; 6] = [-3, -2, -1, 1, 2, 3];
+
+/// Every other colony's record as the planned one's, for the land's improvement makes the
+/// colony nearest the field current, and the plan goes on with it (B140). Each has its map
+/// on the map and at least the planned colony's people.
+fn lay_out_the_neighbouring_colonies(dice: &mut Dice, explored: &mut ExploreCase, job: &JobCase) {
+    for colony in 0..EXPLORE_COLONIES {
+        let record = &mut explored.colonies[colony];
+        if colony == job.colony as usize {
+            continue;
+        }
+        let square = (record[colony::X_OFFSET], record[colony::Y_OFFSET]);
+        if !is_colony_map_inside(square) {
+            let inside = EXPLORE_MAP_SIDE as u32 - 2 * u32::from(CLAIMED_AROUND);
+            let x = CLAIMED_AROUND + dice.roll(inside) as u8;
+            let y = CLAIMED_AROUND + dice.roll(inside) as u8;
+            record[colony::X_OFFSET] = x;
+            record[colony::Y_OFFSET] = y;
+            let square = usize::from(y) * EXPLORE_MAP_SIDE as usize + usize::from(x);
+            explored.planes[1][square] |= EXPLORE_SETTLEMENT_FEATURE;
+        }
+        let population = dice.pick(&PLAN_POPULATIONS).max(job.population);
+        record[colony::POPULATION_OFFSET] = population as u8;
+        record[colony::NATION_OFFSET] = dice.roll(u32::from(EUROPEAN_NATION_COUNT)) as u8;
+        let mut jobs: [u8; JOB_PEOPLE] = std::array::from_fn(|_| dice.pick(&JOB_INSIDE_JOBS));
+        lay_out_a_colony_record(dice, record, population, &mut jobs);
+        record[JOBS_OFFSET..][..JOB_PEOPLE].copy_from_slice(&jobs);
+    }
+}
+
+/// A colony's people of every speciality, those working its fields at jobs done outside,
+/// and its buildings, stocks and plans.
+fn lay_out_a_colony_record(
+    dice: &mut Dice,
+    record: &mut [u8; COLONY_BYTES],
+    population: i8,
+    jobs: &mut [u8; JOB_PEOPLE],
+) {
+    let population = population as u32;
+    record[colony::STATUS_OFFSET] = dice.pick(&PLAN_STATUSES);
+    record[colony::AI_PLAN_FLAGS_OFFSET] = dice.pick(&PLAN_PLAN_FLAGS);
+    for person in 0..PREASSIGN_PEOPLE {
+        record[SPECIALTIES_OFFSET + person] = dice.roll(PLAN_SPECIALTY_NUMBERS) as u8;
+    }
+    for place in 0..WORKPLACE_BYTES {
+        let worker = dice.roll(population) as usize;
+        record[colony::WORKPLACES_OFFSET + place] = if dice.roll(3) == 0 {
+            jobs[worker] = dice.roll(PREASSIGN_OUTDOOR_JOBS) as u8;
+            worker as u8
+        } else {
+            NOBODY_WORKING as u8
+        };
+    }
+    let is_built_up = dice.roll(3) == 0;
+    for byte in 0..BUILDING_BIT_BYTES {
+        record[BUILDING_BITS_OFFSET + byte] = if is_built_up {
+            0xff
+        } else {
+            dice.pick(&PREASSIGN_BUILDING_BYTES)
+        };
+    }
+    if is_built_up {
+        for _ in 0..dice.pick(&PLAN_BUILDINGS_MISSING) {
+            let building = dice.roll(8 * BUILDING_BIT_BYTES as u32) as usize;
+            record[BUILDING_BITS_OFFSET + building / 8] &= !(1 << (building % 8));
+        }
+    }
+    record[colony::AI_IDLE_TURNS_OFFSET] = dice.pick(&PLAN_IDLE_TURNS);
+    record[COLONY_WANTED_GOODS_OFFSET] = dice.pick(&PLAN_WANTED_GOODS);
+    record[COLONY_DEFENDERS_WANTED_OFFSET] = dice.pick(&PLAN_DEFENDERS_WANTED);
+    record[COLONY_TURNS_SINCE_SHIP_OFFSET] = dice.pick(&PLAN_IDLE_TURNS);
+    let hammers = dice.pick(&PLAN_HAMMERS);
+    record[colony::HAMMERS_OFFSET..][..2].copy_from_slice(&hammers.to_le_bytes());
+    record[COLONY_CONSTRUCTION_ITEM_OFFSET] = dice.pick(&PREASSIGN_CONSTRUCTION_ITEMS);
+    record[COLONY_WAREHOUSE_LEVEL_OFFSET] = dice.roll(3) as u8;
+    record[COLONY_CAPITOL_LEVEL_OFFSET] = dice.roll(4) as u8;
+    for goods in 0..PREASSIGN_STOCKED_GOODS {
+        let stock = dice.pick(&PREASSIGN_STOCKS);
+        record[STOCK_OFFSET + 2 * goods..][..2].copy_from_slice(&stock.to_le_bytes());
+    }
+    let (bells, bells_for_full_support) = dice.pick(&PREASSIGN_BELLS);
+    record[COLONY_BELLS_OFFSET..][..4].copy_from_slice(&bells.to_le_bytes());
+    record[COLONY_BELLS_OFFSET + 4..][..4].copy_from_slice(&bells_for_full_support.to_le_bytes());
+}
+
+/// The plan's own case: the game's tables kept to what the plan reads, each building the
+/// greater building of the one before it in its line as the exploration has them.
+fn random_colony_plan(dice: &mut Dice, explored: &ExploreCase, job: &JobCase) -> ColonyPlanCase {
+    let greater = explored.greater_buildings;
+    let buildings = std::array::from_fn(|building| {
+        let mut record = [0u8; PLAN_BUILDING_BYTES];
+        record[..2].copy_from_slice(&(dice.roll(0x100) as i16).to_le_bytes());
+        let lesser = (0..PLAN_BUILDINGS).find(|&other| greater[other] as usize == building);
+        let prerequisite = dice.roll(PLAN_BUILDINGS as u32) as u8;
+        record[2] = dice.pick(&[0xff, prerequisite]);
+        record[3] = lesser.map_or(0xff, |other| other as u8);
+        record[GREATER_BUILDING_OFFSET] = greater[building] as u8;
+        record[5] = dice.roll(4) as u8;
+        record[6] = dice.roll(6) as u8;
+        record[7] = dice.roll(8) as u8;
+        record[8] = dice.roll(9) as u8;
+        record[BUILDING_UPKEEP_OFFSET] = dice.pick(&PREASSIGN_UPKEEPS) as u8;
+        let hammers = dice.pick(&PLAN_BUILDING_HAMMERS);
+        record[10..].copy_from_slice(&hammers.to_le_bytes());
+        record
+    });
+    let mut paired_jobs: [i8; PLAN_JOBS] = std::array::from_fn(|job| {
+        if (PREASSIGN_FIRST_JOB_IN_A_BUILDING..PREASSIGN_FIRST_JOB_IN_A_BUILDING + 7).contains(&job)
+            || dice.roll(3) != 0
+        {
+            dice.roll(PLAN_VALUED_GOODS as u32) as i8
+        } else {
+            -1
+        }
+    });
+    let building_of_job: [i8; PLAN_JOBS] = std::array::from_fn(|job| {
+        let is_a_job_without_goods = job >= PLAN_FIRST_JOB_WITHOUT_GOODS;
+        if job < PREASSIGN_FIRST_JOB_IN_A_BUILDING || (is_a_job_without_goods && dice.roll(4) == 0)
+        {
+            -1
+        } else {
+            ((job - PREASSIGN_FIRST_JOB_IN_A_BUILDING + 1) * PREASSIGN_BUILDINGS_IN_A_LINE) as i8
+        }
+    });
+    paired_jobs[PLAN_TEACHER] = dice.pick(&[-1, 0]);
+    ColonyPlanCase {
+        specialties: std::array::from_fn(|_| {
+            let mut record = [0u8; PLAN_SPECIALTY_BYTES];
+            record[..4].copy_from_slice(&[dice.roll(0x100) as u8, 0, dice.roll(0x100) as u8, 0]);
+            record[4..6].copy_from_slice(&dice.pick(&PLAN_SCHOOLS).to_le_bytes());
+            record[6..].copy_from_slice(&dice.pick(&PLAN_PRICES).to_le_bytes());
+            record
+        }),
+        build_needs: std::array::from_fn(|_| {
+            [
+                dice.roll(PLAN_BUILDINGS as u32) as u8,
+                dice.roll(25) as u8,
+                dice.roll(PLAN_TALLIED_GOODS as u32) as u8,
+                dice.roll(0x100) as u8,
+            ]
+        }),
+        buildings,
+        building_of_job,
+        paired_jobs,
+        job_of_building: std::array::from_fn(|building| {
+            let job =
+                building / PREASSIGN_BUILDINGS_IN_A_LINE + PREASSIGN_FIRST_JOB_IN_A_BUILDING - 1;
+            if building < PREASSIGN_BUILDINGS_IN_A_LINE || job >= PLAN_JOBS {
+                -1
+            } else {
+                job as i8
+            }
+        }),
+        goods_inputs: std::array::from_fn(|_| dice.roll(PLAN_VALUED_GOODS as u32) as i8),
+        goods_values: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(6) as u8)),
+        resource_values: std::array::from_fn(|_| dice.roll(10) as u8),
+        terrain_bonuses: std::array::from_fn(|_| random_terrain_bonus(dice)),
+        region_states: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.roll(PLAN_REGION_STATES) as u8)
+        }),
+        region_strengths: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(5) as u8)),
+        region_defences: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(4) as u8)),
+        region_flags: std::array::from_fn(|_| dice.roll(PLAN_REGION_FLAGS) as u8),
+        military_powers: std::array::from_fn(|_| dice.roll(40) as u16),
+        unit_tallies: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&PLAN_UNIT_TALLIES))
+        }),
+        armed_ships: std::array::from_fn(|_| dice.roll(10) as u8),
+        populations: std::array::from_fn(|_| dice.roll(60) as u8),
+        cargo_capacities: std::array::from_fn(|_| dice.roll(60) as u8),
+        land_strengths: std::array::from_fn(|_| dice.roll(4) as u8),
+        ranks: std::array::from_fn(|_| dice.roll(4) as u16),
+        tribe_strengths: std::array::from_fn(|_| dice.roll(100) as u8),
+        tribe_regions: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(20) as u8)),
+        leader_traits: std::array::from_fn(|_| {
+            std::array::from_fn(|_| dice.pick(&PLAN_TRAITS) as u8)
+        }),
+        year: if paired_jobs[PLAN_STATESMAN] < 0 {
+            dice.pick(&PLAN_YEARS_WITHOUT_STATESMEN)
+        } else {
+            dice.pick(&PLAN_YEARS)
+        },
+        game_flags: dice.pick(&PLAN_GAME_FLAGS),
+        player_nation: dice.roll(4) as i16,
+        wanted_specialty: dice.roll(PLAN_SPECIALTY_NUMBERS) as i16 - 1,
+        selected_colonist: dice.roll(job.population as u32) as i16,
+        nation: i16::from(job.nation),
+        tribe: dice.roll(TRIBE_COUNT as u32) as i16,
+        colony: job.colony,
+    }
+}
+
 /// A pioneer's case for its orders: the pioneer is the selected unit, and a power is on
 /// turn, as when a player gives orders.
 fn random_pioneer_orders_case(dice: &mut Dice, explored: &mut ExploreCase) -> PioneerWorkCase {
@@ -44739,6 +45506,9 @@ impl AskCase {
         if let Some(rebels) = &self.rebel_turn {
             bytes.extend(rebels.oracle_input());
         }
+        if let Some(plan) = &self.colony_plan {
+            bytes.extend(plan.oracle_input());
+        }
         bytes
     }
 
@@ -44975,6 +45745,9 @@ impl AskCase {
         }
         if let Some(connection) = &self.connection {
             connection.set_up(&mut game);
+        }
+        if let Some(plan) = &self.colony_plan {
+            plan.set_up(&mut game);
         }
         if let Some(sound) = &self.sound {
             sound.set_up(&mut game);
@@ -45420,6 +46193,9 @@ impl AskCase {
         }
         if self.unit_turn_end.is_some() {
             bytes.extend(UnitTurnEndCase::written(&game));
+        }
+        if self.colony_plan.is_some() {
+            bytes.extend(ColonyPlanCase::written(&game));
         }
         bytes.extend(numbers_bytes(&[
             answer,
@@ -46845,6 +47621,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         depletion,
         pioneer_work,
         connection,
+        colony_plan: None,
         sound,
         music,
         europe_start,
@@ -57399,6 +58176,91 @@ fn try_connect_matches_the_original() {
         0x40b1,
     );
 }
+
+/// A computer colony's whole turn of planning: threats of powers and tribes around it near
+/// and far, its garrison and quota of units, colonists on its square brought in and sent
+/// out, goods asked for, muskets banked, tools bought and the land worked by a throwaway
+/// pioneer, which may leave a neighbouring colony current (B140), every colonist placed on
+/// food, fields, lumber, carpentry, their trades and the jobs that score best, what it
+/// builds, a colonist trained and a farmer or fisherman and horses bought.
+///
+/// Left out: colonies of more than 28 people, whose price of a speciality is read past the
+/// specialities' table (B16); claims of the last four tribes, where the port stops (B135);
+/// a colony of a power a person plays, whose tax rise is announced; yields of more than
+/// three, goods priced above five, stocks past 250 and turns past 32767, so that every score
+/// fits 16 bits; statesmen weighed after 1540 where their job has no input of its own, whose
+/// score is then a short input counted for another job (B138) times a weight that leaves 16
+/// bits; a preacher or a statesman weighed before any job counted an input, which the
+/// original reads from its stack (B138); and a colonist sent out whom the square's units do
+/// not count, which the original reads before the unit table.
+#[test]
+fn colony_plan_matches_the_original() {
+    for seed in COLONY_PLAN_SEEDS {
+        let mut dice = Dice(seed);
+        let cases: Vec<AskCase> = (0..COLONY_PLAN_CASES)
+            .map(|_| random_colony_plan_case(&mut dice))
+            .collect();
+        assert_asked_cases_as_the_original(
+            "colony_plan",
+            |game, system, controls, report, _, _, fonts| {
+                plan_the_colony_with(colony_plan, game, system, controls, report, fonts)
+            },
+            cases,
+        );
+    }
+}
+
+const COLONY_PLAN_SEEDS: [u32; 3] = [0x6c01, 0x1234, 0xbeef];
+const COLONY_PLAN_CASES: usize = 2000;
+
+type ColonyPlanning =
+    fn(&mut Game, &mut NotingSystem, &mut dyn TickClock, &mut Controls, &LandingWindows, i16);
+
+fn plan_the_colony_with(
+    planning: ColonyPlanning,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) -> i16 {
+    let colony = COLONY_PLANNED.with(Cell::get);
+    let mut clock = ClockReporting { ticks: 0 };
+    CREATE_MADE.with(|made| made.set(0));
+    let mini_map = MiniMapPicture {
+        port: &Port::default(),
+        screen: &Screen::default(),
+        frame: &Rect::default(),
+        map_area: &Rect::default(),
+    };
+    let windows = LandingWindows {
+        report,
+        mini_map: &mini_map,
+        fonts,
+    };
+    planning(game, system, &mut clock, controls, &windows, colony);
+    0
+}
+
+/// A computer power's turn for one of its colonies, on colony_plan's cases: one seed's
+/// worth, since the routine only passes the colony on.
+#[test]
+fn foreign_colony_matches_the_original() {
+    let mut dice = Dice(FOREIGN_COLONY_SEED);
+    let cases: Vec<AskCase> = (0..FOREIGN_COLONY_CASES)
+        .map(|_| random_colony_plan_case(&mut dice))
+        .collect();
+    assert_asked_cases_as_the_original(
+        "foreign_colony",
+        |game, system, controls, report, _, _, fonts| {
+            plan_the_colony_with(foreign_colony, game, system, controls, report, fonts)
+        },
+        cases,
+    );
+}
+
+const FOREIGN_COLONY_SEED: u32 = 0xf0c1;
+const FOREIGN_COLONY_CASES: usize = 300;
 
 /// The selected pioneer ordered to build a road, on squares a road or a settlement already and not, on land
 /// claimed by settlements of tribes at peace and not, paid for and not, with the price

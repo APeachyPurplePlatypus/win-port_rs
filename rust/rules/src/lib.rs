@@ -57,6 +57,7 @@ pub mod colony_name;
 pub mod colony_options;
 pub mod colony_panels;
 pub mod colony_people;
+pub mod colony_planning;
 pub mod colony_production;
 pub mod colony_raids;
 pub mod colony_refreshing;

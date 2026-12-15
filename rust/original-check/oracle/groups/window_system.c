@@ -26481,6 +26481,334 @@ static int colonies_connected(void *name, int chosen, void *typed, int kind)
 
 static void run_try_connect_cases(void) { run_popup_ask_cases(colonies_connected); }
 
+/* colony_plan
+ * Run on a job's case, read first, as set_job's runner reads it; then on the case of
+ * PIONEER_WORK_CASE above, read as perform_orders_road's runner reads it but after the
+ * job's exploration rather than one of its own; then on the case of CONNECTION above, set
+ * up as try_connect's runner sets it up. The fields' and the compass's steps are laid out,
+ * the colony's tables of claims and marks start clear and the cash flow, the best job and
+ * the colony square's counts start at nought. The create case's counts of colonies and of
+ * free colonists are the powers' own. The plan's own case follows:
+ * case:   every byte of the specialities, the build needs and the buildings; each job's
+ *         building and paired job, each building's job and each goods' input (one byte
+ *         each); each power's values of goods, each kind of resource's value (one byte
+ *         each), each kind of terrain's bonus resource (16-bit each); each power's state,
+ *         attack in the field and defence on every body of land, each body of land's flags
+ *         (one byte each); each power's military power (16-bit), count of each kind of unit,
+ *         armed ships, colonists, holds and land defence (one byte each), and rank (16-bit);
+ *         each tribe's strength and strength on every body of land (one byte each); each
+ *         leader's traits; the year, the game's flags, the player's power, the speciality
+ *         wanted, the colonist selected, the power and the tribe made current and the
+ *         colony planned (16-bit each).
+ * answer: the job's answer, its made unit given as nought; the pioneer's answer without the
+ *         exploration's; the connection's answer, its routine's answer given as nought;
+ *         what is made, used, short and lacking, twenty numbers each; the best amount and
+ *         score, whether the computer manages the colony, the settlement, the tribe and
+ *         the distance last made current or noted, the colonist selected, the carriers
+ *         counted, picked and lit, and the land units counted and picked (16-bit each); both
+ *         tables of claims and the marks, by column and then row, and whether the marks are
+ *         noted as done (one byte each); the colony square's food, goods and amount, the
+ *         catch, the rolls counted and the bells the press adds (one byte each); whether
+ *         colonists are only tried and whether the colony was left empty (16-bit each); each
+ *         power's count of each kind of unit (one byte each).
+ */
+extern void colony_plan(int colony);
+extern void foreign_colony(int colony);
+
+#define PLAN_SPECIALTIES 28
+#define PLAN_BUILD_NEEDS 6
+#define PLAN_BUILDINGS 42
+#define PLAN_JOBS 19
+#define PLAN_TALLIED_GOODS 20
+#define PLAN_VALUED_GOODS 16
+#define PLAN_RESOURCES 14
+#define PLAN_TERRAIN_BONUSES 32
+#define PLAN_POWERS 4
+#define PLAN_REGIONS 16
+#define PLAN_TRIBES 8
+#define PLAN_TALLIED_KINDS 19
+#define PLAN_COLONY_COUNTS_AT 4
+#define PLAN_FREE_COLONISTS_AT 8
+
+struct colony_plan_case {
+    unsigned char specialties[PLAN_SPECIALTIES][sizeof(SpecRec)];
+    unsigned char build_needs[PLAN_BUILD_NEEDS][sizeof(BuildNeed)];
+    unsigned char buildings[PLAN_BUILDINGS][sizeof(BuildingRec)];
+    signed char building_of_job[PLAN_JOBS];
+    signed char paired_jobs[PLAN_JOBS];
+    signed char job_of_building[PLAN_BUILDINGS];
+    signed char goods_inputs[PLAN_TALLIED_GOODS];
+    unsigned char goods_values[PLAN_POWERS][PLAN_VALUED_GOODS];
+    unsigned char resource_values[PLAN_RESOURCES];
+    i16 terrain_bonuses[PLAN_TERRAIN_BONUSES];
+    unsigned char region_states[PLAN_POWERS][PLAN_REGIONS];
+    unsigned char region_strengths[PLAN_POWERS][PLAN_REGIONS];
+    unsigned char region_defences[PLAN_POWERS][PLAN_REGIONS];
+    unsigned char region_flags[PLAN_REGIONS];
+    u16 military_powers[PLAN_POWERS];
+    unsigned char unit_tallies[PLAN_POWERS][PLAN_TALLIED_KINDS];
+    unsigned char armed_ships[PLAN_POWERS];
+    unsigned char populations[PLAN_POWERS];
+    unsigned char cargo_capacities[PLAN_POWERS];
+    unsigned char land_strengths[PLAN_POWERS];
+    u16 ranks[PLAN_POWERS];
+    unsigned char tribe_strengths[PLAN_TRIBES];
+    unsigned char tribe_regions[PLAN_TRIBES][PLAN_REGIONS];
+    unsigned char leader_traits[PLAN_POWERS][sizeof(LeaderFace)];
+    i16 year;
+    i16 game_flags;
+    i16 player_nation;
+    i16 wanted_specialty;
+    i16 selected_colonist;
+    i16 nation;
+    i16 tribe;
+    i16 colony;
+} __attribute__((packed));
+
+/* Sets up the pioneer's work as set_up_the_pioneer_work does, on the exploration already set
+ * up. */
+static void set_up_the_explored_pioneer_work(void)
+{
+    int index;
+
+    if (!read_exactly(&pioneer_work, sizeof pioneer_work))
+        exit(1);
+    g_game.settlement_count = pioneer_work.settlement_count;
+    __builtin_memcpy(g_settlements, pioneer_work.settlements, sizeof pioneer_work.settlements);
+    __builtin_memcpy(g_tribes, pioneer_work.tribes, sizeof pioneer_work.tribes);
+    __builtin_memcpy(g_nations, pioneer_work.nations, sizeof pioneer_work.nations);
+    __builtin_memcpy(g_terrain_rows, pioneer_work.terrain_rows, sizeof pioneer_work.terrain_rows);
+    for (index = 0; index < WORK_TRIBES; index++) {
+        g_tribe[index].name = NAME_WORD;
+        g_tribe[index].adjective = ADJECTIVE_WORD;
+    }
+    for (index = 0; index < WORK_POWERS; index++) {
+        g_nation_name_word[index] = POWER_NAME_WORD(index);
+        g_nation_adjective[index] = POWER_ADJECTIVE_WORD(index);
+    }
+    g_game.turn_nation = pioneer_work.turn_nation;
+    g_game.view_nation = pioneer_work.view_nation;
+    g_game.difficulty = pioneer_work.difficulty;
+    g_game.selected_unit = pioneer_work.selected_unit;
+    g_game.reveal_all = 0;
+    g_game.game_flags = 0;
+    generator_state = pioneer_work.generator_state;
+    g_cur_colony_idx = 0;
+}
+
+/* Writes what write_the_pioneer_work writes after the exploration's answer. */
+static void write_the_explored_pioneer_work(void)
+{
+    u32 state = (u32)generator_state;
+
+    write_exactly(explore_planes[0], EXPLORE_MAP_BYTES);
+    write_exactly(explore_planes[1], EXPLORE_MAP_BYTES);
+    write_exactly(g_settlements, sizeof pioneer_work.settlements);
+    write_exactly(g_tribes, sizeof pioneer_work.tribes);
+    write_exactly(g_nations, sizeof pioneer_work.nations);
+    write_exactly(&state, 4);
+    write_i16(g_cur_colony_idx);
+}
+
+static void set_up_the_planned_connection(void)
+{
+    struct connection_case connection;
+
+    if (!read_exactly(&connection, sizeof connection))
+        exit(1);
+    set_colony(connection.colony);
+    __builtin_memset(&g_units[EXPLORE_UNITS], 0, sizeof(Unit));
+    g_near_last_x = connection.last_target[0];
+    g_near_last_y = connection.last_target[1];
+    __builtin_memcpy(g_region_colony_count, connection.region_colony_counts,
+                     sizeof connection.region_colony_counts);
+    __builtin_memcpy(g_unit_types, connection.unit_kinds, sizeof connection.unit_kinds);
+    __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
+    __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
+    __builtin_memset(g_near_depth, 0, sizeof g_near_depth);
+    __builtin_memset(g_queue_x, 0, PATH_QUEUE_SQUARES);
+    __builtin_memset(g_queue_y, 0, PATH_QUEUE_SQUARES);
+    g_queue_head = g_queue_tail = 0;
+    g_path_result = 0;
+    g_path_shown = 0;
+    g_debug_flags = 0;
+    g_grid_x = g_grid_y = 0;
+    g_flat_step_cost = 0;
+    g_moving_nation = 0;
+    g_path_unit_type = 0;
+}
+
+static void write_the_planned_connection(void)
+{
+    write_i16(0);
+    write_i16((i16)g_game.unit_count);
+    write_exactly(&g_units[EXPLORE_UNITS], sizeof(Unit));
+    write_exactly(g_unit_types, CONNECTION_UNIT_KINDS * sizeof(UnitType));
+    write_i16(g_path_result);
+    write_i16(g_grid_x);
+    write_i16(g_grid_y);
+    write_i16(g_near_last_x);
+    write_i16(g_near_last_y);
+    write_i16(g_queue_head);
+    write_i16(g_queue_tail);
+    write_i16(g_flat_step_cost);
+    write_i16(g_moving_nation);
+    write_i16(g_path_unit_type);
+    write_exactly(g_near_depth, sizeof g_near_depth);
+}
+
+static void set_up_the_plan(const struct create_case *created, const struct colony_plan_case *plan)
+{
+    int index;
+
+    __builtin_memcpy(g_nation_colony_count, created->tallies + PLAN_COLONY_COUNTS_AT, PLAN_POWERS);
+    __builtin_memcpy(g_nation_free_colonists, created->tallies + PLAN_FREE_COLONISTS_AT,
+                     PLAN_POWERS);
+    __builtin_memcpy(g_spec_recs, plan->specialties, sizeof plan->specialties);
+    __builtin_memcpy(g_build_needs, plan->build_needs, sizeof plan->build_needs);
+    __builtin_memcpy(g_buildings, plan->buildings, sizeof plan->buildings);
+    __builtin_memcpy(g_building_of_job, plan->building_of_job, PLAN_JOBS);
+    __builtin_memcpy(g_paired_job, plan->paired_jobs, PLAN_JOBS);
+    __builtin_memcpy(g_job_of_building, plan->job_of_building, PLAN_BUILDINGS);
+    __builtin_memcpy(g_goods_input, plan->goods_inputs, PLAN_TALLIED_GOODS);
+    __builtin_memcpy(g_goods_value, plan->goods_values, sizeof plan->goods_values);
+    __builtin_memcpy(g_resource_value, plan->resource_values, PLAN_RESOURCES);
+    for (index = 0; index < PLAN_TERRAIN_BONUSES; index++)
+        g_terrain_bonus[index] = plan->terrain_bonuses[index];
+    __builtin_memcpy(g_region_state, plan->region_states, sizeof plan->region_states);
+    __builtin_memcpy(g_nation_region_strength, plan->region_strengths,
+                     sizeof plan->region_strengths);
+    __builtin_memcpy(g_nation_region, plan->region_defences, sizeof plan->region_defences);
+    __builtin_memcpy(g_region_flags, plan->region_flags, PLAN_REGIONS);
+    __builtin_memcpy(g_unit_tally, plan->unit_tallies, sizeof plan->unit_tallies);
+    for (index = 0; index < PLAN_POWERS; index++) {
+        g_military_power[index] = plan->military_powers[index];
+        g_rank[index] = plan->ranks[index];
+    }
+    __builtin_memcpy(g_nation_armed_ships, plan->armed_ships, PLAN_POWERS);
+    __builtin_memcpy(g_nation_population, plan->populations, PLAN_POWERS);
+    __builtin_memcpy(g_nation_cargo_capacity, plan->cargo_capacities, PLAN_POWERS);
+    __builtin_memcpy(g_nation_land_strength, plan->land_strengths, PLAN_POWERS);
+    __builtin_memcpy(g_tribe_strength, plan->tribe_strengths, PLAN_TRIBES);
+    __builtin_memcpy(g_tribe_region, plan->tribe_regions, sizeof plan->tribe_regions);
+    __builtin_memcpy(g_leader_traits, plan->leader_traits, sizeof plan->leader_traits);
+    g_game.year = plan->year;
+    g_game.game_flags = plan->game_flags;
+    g_game.player_nation = plan->player_nation;
+    g_wanted_specialty = plan->wanted_specialty;
+    g_selected_colonist = plan->selected_colonist;
+    __builtin_memcpy(g_ring_dx, ring_columns, RING_STEPS);
+    __builtin_memcpy(g_ring_dy, ring_rows, RING_STEPS);
+    set_europe(plan->nation);
+    set_tribe(plan->tribe);
+    set_village(-1);
+    g_nearest_dist = 0;
+    __builtin_memset(g_tile_tribe, 0, sizeof g_tile_tribe);
+    __builtin_memset(g_cell_claim, 0, sizeof g_cell_claim);
+    __builtin_memset(g_grid_marks, 0, sizeof g_grid_marks);
+    g_grid_marks_done = 0;
+    for (index = 0; index < PLAN_TALLIED_GOODS; index++) {
+        g_prod[index] = 0;
+        g_consumption[index] = 0;
+        g_deficit[index] = 0;
+        g_shortfall[index] = 0;
+    }
+    g_best_job_amount = 0;
+    g_best_job_score = 0;
+    g_ai_managing_colony = 0;
+    g_trial_placement = 0;
+    g_carrier_count = 0;
+    g_selected_carrier = 0;
+    g_carrier_highlight = 0;
+    g_land_unit_count = 0;
+    g_land_unit_index = 0;
+    g_center_food = 0;
+    g_center_kind = 0;
+    g_center_amount = 0;
+    g_fish_food = 0;
+    g_depletion_rolls = 0;
+    g_bells_extra = 0;
+}
+
+static void write_the_plan(void)
+{
+    write_preassign_tally(g_prod);
+    write_preassign_tally(g_consumption);
+    write_preassign_tally(g_deficit);
+    write_preassign_tally(g_shortfall);
+    write_i16((i16)g_best_job_amount);
+    write_i16((i16)g_best_job_score);
+    write_i16((i16)g_ai_managing_colony);
+    write_i16((i16)g_cur_settlement);
+    write_i16((i16)g_cur_tribe);
+    write_i16((i16)g_nearest_dist);
+    write_i16((i16)g_selected_colonist);
+    write_i16((i16)g_carrier_count);
+    write_i16((i16)g_selected_carrier);
+    write_i16((i16)g_carrier_highlight);
+    write_i16((i16)g_land_unit_count);
+    write_i16((i16)g_land_unit_index);
+    write_exactly(g_tile_tribe, sizeof g_tile_tribe);
+    write_exactly(g_cell_claim, sizeof g_cell_claim);
+    write_exactly(g_grid_marks, sizeof g_grid_marks);
+    write_exactly(&g_grid_marks_done, 1);
+    write_exactly(&g_center_food, 1);
+    write_exactly(&g_center_kind, 1);
+    write_exactly(&g_center_amount, 1);
+    write_exactly(&g_fish_food, 1);
+    write_exactly(&g_depletion_rolls, 1);
+    write_exactly(&g_bells_extra, 1);
+    write_i16((i16)g_trial_placement);
+    write_i16((i16)g_abandon_flag);
+    write_exactly(g_unit_tally, PLAN_POWERS * PLAN_TALLIED_KINDS);
+}
+
+static void plan_a_colony_with(void (*planning)(int colony))
+{
+    struct create_case created;
+    struct job_case given;
+    struct colony_plan_case plan;
+
+    set_up_the_job(&created, &given);
+    set_up_the_explored_pioneer_work();
+    set_up_the_planned_connection();
+    if (!read_exactly(&plan, sizeof plan))
+        exit(1);
+    set_up_the_plan(&created, &plan);
+    planning(plan.colony);
+    write_the_job(&created, 0);
+    write_the_explored_pioneer_work();
+    write_the_planned_connection();
+    write_the_plan();
+}
+
+static int colony_planned(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    plan_a_colony_with(colony_plan);
+    return 0;
+}
+
+static void run_colony_plan_cases(void) { run_popup_ask_cases(colony_planned); }
+
+/* foreign_colony
+ * Run as colony_plan's runner runs it.
+ */
+static int foreign_colony_planned(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    plan_a_colony_with(foreign_colony);
+    return 0;
+}
+
+static void run_foreign_colony_cases(void) { run_popup_ask_cases(foreign_colony_planned); }
+
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
  * original's pissed is replaced by one that reads the tribe table where the original's memory
@@ -29428,6 +29756,8 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_road", run_orders_road_cases },
     { "orders_clear", run_orders_clear_cases },
     { "try_connect", run_try_connect_cases },
+    { "colony_plan", run_colony_plan_cases },
+    { "foreign_colony", run_foreign_colony_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
     { "MapWin_SlideIcon", run_MapWin_SlideIcon_cases },

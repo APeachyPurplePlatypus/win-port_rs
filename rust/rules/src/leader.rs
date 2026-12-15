@@ -7,6 +7,7 @@ pub struct LeaderTraits(pub [u8; LEADER_TRAITS_BYTES]);
 pub const LEADER_TRAITS_BYTES: usize = 4;
 const AGGRESSION_OFFSET: usize = 0;
 const EXPANSION_OFFSET: usize = 1;
+const RESTRAINT_OFFSET: usize = 2;
 /// The three traits the game's files give, in the order the files list them.
 pub const LOADED_TRAIT_OFFSETS: [usize; 3] = [0, 1, 2];
 
@@ -25,5 +26,10 @@ impl LeaderTraits {
     /// How eagerly the leader founds colonies.
     pub fn expansion(&self) -> i8 {
         self.0[EXPANSION_OFFSET] as i8
+    }
+
+    /// How few armed units the leader keeps in a colony.
+    pub fn restraint(&self) -> i8 {
+        self.0[RESTRAINT_OFFSET] as i8
     }
 }
