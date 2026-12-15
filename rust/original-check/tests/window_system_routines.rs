@@ -303,6 +303,7 @@ use colonization_rules::opening::*;
 use colonization_rules::opening_credits::*;
 use colonization_rules::opening_monsters::*;
 use colonization_rules::opening_pages::{build_check, show_ship};
+use colonization_rules::opening_play::{opening_play, OPENING_TIMER_PROC};
 use colonization_rules::opening_ship::opening_do_ship;
 use colonization_rules::opening_tick::opening_timer_proc;
 use colonization_rules::orders_menu::{
@@ -720,6 +721,7 @@ enum SystemCall {
     DisableLowMemoryCheck,
     ResetTimer,
     DrawInsetRect,
+    StartTimer,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -878,6 +880,9 @@ struct NotingSystem {
     focus_noted_by_id: bool,
     /// How the oracle's runner of `Popup_exec` answers a popup, while one runs.
     popup_run: Option<PopupRun>,
+    /// How many tasks the opening plays for, as the oracle's runner of `Opening_Play` has
+    /// it, and what its timer marks the opening done with at the last of them.
+    opening_ending: Option<(usize, i8)>,
 }
 
 /// Matches the oracle's runners of `Popup_exec` and `popup_ask`: how many tasks the popup's
@@ -1852,6 +1857,18 @@ impl WindowSystem for NotingSystem {
     /// and whether closing the window sends the work buffer away. Once as many tasks as the
     /// answer says have been handled, the window is closed where that sends the work buffer
     /// away, and otherwise a handler says the dialog is done.
+    /// Matches the oracle's runner of `Opening_Play`: each task is noted as `MSDoTask`
+    /// notes one, and the opening is marked done at the last of the tasks it plays for.
+    fn do_opening_task(&mut self, _game: &mut Game, opening: &mut Opening) -> i16 {
+        self.note(SystemCall::DoTask, WindowRef::NONE);
+        if let Some((tasks_played, done_with)) = self.opening_ending {
+            if self.tasks_handled() == tasks_played {
+                opening.sequence_done = done_with;
+            }
+        }
+        self.answer as i16
+    }
+
     fn do_dialog_task(&mut self, game: &mut Game, table: &EventTable) -> i16 {
         let backdrop_sends_away = match game.backdrop {
             Some(backdrop) if game.backdrop_window != WindowRef::NONE => {
@@ -2462,6 +2479,15 @@ impl WindowSystem for NotingSystem {
 
     fn reset_timer(&mut self, timer: i16) {
         self.note(SystemCall::ResetTimer, WindowRef::NONE).numbers[0] = timer;
+    }
+
+    /// Notes the interval and the count, and whether the timer calls the opening's tick as
+    /// the long number; the timer is the answer.
+    fn start_timer(&mut self, routine: Handler, interval: i16, count: i16) -> i16 {
+        let noted = self.note(SystemCall::StartTimer, WindowRef::NONE);
+        noted.numbers = [interval, count, 0];
+        noted.long_number = u32::from(routine == OPENING_TIMER_PROC);
+        self.answer as i16
     }
 }
 
@@ -4426,6 +4452,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 focus_object: None,
                 focus_noted_by_id: false,
                 popup_run: None,
+                opening_ending: None,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -4849,6 +4876,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     focus_object: None,
                     focus_noted_by_id: false,
                     popup_run: None,
+                    opening_ending: None,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -4956,6 +4984,7 @@ fn map_win_show_map_matches_the_original() {
                             focus_object: None,
                             focus_noted_by_id: false,
                             popup_run: None,
+                            opening_ending: None,
                         };
                         map_win_show_map(
                             &mut system,
@@ -5093,6 +5122,7 @@ fn show_map_region_matches_the_original() {
                                 focus_object: None,
                                 focus_noted_by_id: false,
                                 popup_run: None,
+                                opening_ending: None,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -5263,6 +5293,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 focus_object: None,
                                 focus_noted_by_id: false,
                                 popup_run: None,
+                                opening_ending: None,
                             };
                             ported_routine(
                                 &mut game,
@@ -5354,6 +5385,7 @@ fn the_scroll_page_routines_match_the_original() {
                         focus_object: None,
                         focus_noted_by_id: false,
                         popup_run: None,
+                        opening_ending: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -5430,6 +5462,7 @@ fn set_bar_page_matches_the_original() {
                     focus_object: None,
                     focus_noted_by_id: false,
                     popup_run: None,
+                    opening_ending: None,
                 };
                 let control = Control {
                     system_window: handle,
@@ -5529,6 +5562,7 @@ fn the_closing_screens_match_the_original() {
                         focus_object: None,
                         focus_noted_by_id: false,
                         popup_run: None,
+                        opening_ending: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -5627,6 +5661,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             focus_object: None,
                             focus_noted_by_id: false,
                             popup_run: None,
+                            opening_ending: None,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -5713,6 +5748,7 @@ fn win_clamp_client_size_matches_the_original() {
                         focus_object: None,
                         focus_noted_by_id: false,
                         popup_run: None,
+                        opening_ending: None,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -5802,6 +5838,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     focus_object: None,
                     focus_noted_by_id: false,
                     popup_run: None,
+                    opening_ending: None,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -6050,6 +6087,7 @@ fn assert_placement_handler_matches(
                                 focus_object: None,
                                 focus_noted_by_id: false,
                                 popup_run: None,
+                                opening_ending: None,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -6123,6 +6161,7 @@ fn quiet_system() -> NotingSystem {
         focus_object: None,
         focus_noted_by_id: false,
         popup_run: None,
+        opening_ending: None,
     }
 }
 
@@ -6784,6 +6823,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         focus_object: None,
         focus_noted_by_id: false,
         popup_run: None,
+        opening_ending: None,
     }
 }
 
@@ -8589,6 +8629,7 @@ fn the_ok_clicks_match_the_original() {
                             focus_object: None,
                             focus_noted_by_id: false,
                             popup_run: None,
+                            opening_ending: None,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -8667,6 +8708,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     focus_object: None,
                     focus_noted_by_id: false,
                     popup_run: None,
+                    opening_ending: None,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -8970,6 +9012,7 @@ fn script_system(script: &Script) -> NotingSystem {
         focus_object: None,
         focus_noted_by_id: false,
         popup_run: None,
+        opening_ending: None,
     }
 }
 
@@ -10141,6 +10184,7 @@ impl DrawnCase {
             focus_object: None,
             focus_noted_by_id: false,
             popup_run: None,
+            opening_ending: None,
         }
     }
 
@@ -16341,6 +16385,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         focus_object: None,
         focus_noted_by_id: false,
         popup_run: None,
+        opening_ending: None,
     };
     list_hide_items(&mut system, &list);
 }
@@ -30963,6 +31008,39 @@ fn opening_timer_proc_matches_the_original() {
             tick_answer(game, &opening, system)
         },
     );
+}
+
+/// An opening done before it plays and one done after one, two and five tasks; done marks
+/// of one, below nought and above one, before and from its timer.
+///
+/// Left out: an opening its timer never marks done, which the original plays forever.
+#[test]
+fn opening_play_matches_the_original() {
+    const MARKS_BEFORE: [i16; 4] = [0, 0, 1, -128];
+    const MARKS_GIVEN: [i16; 3] = [1, -1, 0x40];
+    const TASKS: [i16; 3] = [1, 2, 5];
+    let mut cases = Vec::new();
+    for mark_before in MARKS_BEFORE {
+        for mark_given in MARKS_GIVEN {
+            for tasks in TASKS {
+                cases.push(DrawnCase {
+                    numbers: [mark_before, mark_given, 0, 0, 0, 0],
+                    text_length: tasks,
+                    ..DrawnCase::PLAIN
+                });
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original("Opening_Play", &cases, |case, game, system| {
+        let [mark_before, mark_given, ..] = case.numbers;
+        let mut opening = Opening {
+            sequence_done: mark_before as i8,
+            ..blank_opening()
+        };
+        system.opening_ending = Some((case.text_length as usize, mark_given as i8));
+        opening_play(game, system, &mut opening);
+        ([i16::from(opening.sequence_done), 0], Vec::new())
+    });
 }
 
 /// Map ports of the screen's size, of no size, below nought across, as large as 16 bits
@@ -46189,6 +46267,7 @@ impl AskCase {
             picture_heights: Some(frame_picture_height),
             focus_noted_by_id: true,
             popup_run: Some(self.run),
+            opening_ending: None,
             ..script_system(&Script::of(&[]))
         }
     }
