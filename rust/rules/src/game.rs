@@ -450,6 +450,10 @@ impl GameHeader {
         read_i16(&self.0, REBEL_SENTIMENT_OFFSET)
     }
 
+    pub fn set_rebel_sentiment(&mut self, sentiment: i16) {
+        write_i16(&mut self.0, REBEL_SENTIMENT_OFFSET, sentiment);
+    }
+
     /// The foreign power that comes to the rebels' aid.
     pub fn intervention_nation(&self) -> i16 {
         read_i16(&self.0, INTERVENTION_NATION_OFFSET)

@@ -386,7 +386,7 @@ use colonization_rules::record::{field_position, table_i16, write_table_i16};
 use colonization_rules::region_numbering::map_find_continents;
 use colonization_rules::regions::REGION_COUNT;
 use colonization_rules::report_closing::*;
-use colonization_rules::revolution::revolution;
+use colonization_rules::revolution::{liberty_declared, revolution};
 use colonization_rules::route::{self, set_dest, set_route};
 use colonization_rules::route_box::route_box_parse;
 use colonization_rules::route_deleting::route_delete;
@@ -1099,7 +1099,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 289] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 293] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1526,6 +1526,16 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 289] = [
         b"%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0",
     ),
     (b"INDEPENDENCE", b"%STRING0 signs the Declaration\n\0"),
+    (b"ALREADYREVOLUTION", b"Independence is declared\n\0"),
+    (b"NONETOOTORY", b"No colonist backs independence\n\0"),
+    (
+        b"TOOTORY",
+        b"Only %NUMBER0 in a hundred back independence\n\0",
+    ),
+    (
+        b"DECLARE",
+        b"Declare for the %STRING0?\n@OPTIONS\nNo.\nNot yet.\nDeclare.\n\0",
+    ),
     (
         b"TRIBES",
         b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
@@ -33996,6 +34006,7 @@ struct AskCase {
     allied_landing: Option<AlliedLandingCase>,
     mercenary_offer: Option<MercenaryOfferCase>,
     revolution: Option<RevolutionCase>,
+    liberty: Option<LibertyCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -36542,12 +36553,16 @@ struct RevolutionCase {
     difficulty: i16,
     year: i16,
     leaders: [u8; 4],
+    bells: [i16; 4],
+    unused_words: [i16; 4],
 }
 
 impl RevolutionCase {
     fn oracle_input(&self) -> Vec<u8> {
         let mut bytes = numbers_bytes(&[self.intervention_nation, self.difficulty, self.year]);
         bytes.extend(self.leaders);
+        bytes.extend(numbers_bytes(&self.bells));
+        bytes.extend(numbers_bytes(&self.unused_words));
         bytes
     }
 
@@ -36563,6 +36578,13 @@ impl RevolutionCase {
             nation_text.0[..name.len()].copy_from_slice(name);
             nation_text.0[name.len()] = 0;
             game.nation_colours[power] = FIRST_POWER_COLOUR + power as u8;
+        }
+        for (record, (bells, unused_word)) in game.nations[..4]
+            .iter_mut()
+            .zip(self.bells.into_iter().zip(self.unused_words))
+        {
+            record.0[nation::BELLS_OFFSET..][..2].copy_from_slice(&bells.to_le_bytes());
+            record.0[nation::UNUSED_WORD_OFFSET..][..2].copy_from_slice(&unused_word.to_le_bytes());
         }
         game.brains.phase = REVOLUTION_PHASE_BEFORE;
     }
@@ -36622,6 +36644,8 @@ fn random_revolution_case(dice: &mut Dice) -> AskCase {
         difficulty: dice.pick(&[0, 1, 2, 3, 4, 4, 9, 0xff]),
         year: dice.pick(&[1492, 1600, 1699, 1700, 1776, 1850, 0, 99, -5, -1776]),
         leaders: std::array::from_fn(|_| dice.roll(LEADER_NAMES.len() as u32) as u8),
+        bells: std::array::from_fn(|_| dice.roll(0x8000) as i16),
+        unused_words: std::array::from_fn(|_| dice.roll(0x8000) as i16),
     });
     case
 }
@@ -36641,6 +36665,49 @@ fn revolution_matches_the_original() {
         "revolution",
         |game, system, controls, report, _, _, fonts| {
             revolution(game, system, controls, report, fonts);
+            0
+        },
+        cases,
+    );
+}
+
+/// The command's own case, laid over the declaration's: the game's flags and the share of
+/// the player's colonists who back independence.
+#[derive(Clone, Copy)]
+struct LibertyCase {
+    game_flags: i16,
+    rebel_sentiment: i16,
+}
+
+/// Flags with independence declared and not, beside the others; shares of none, one, just
+/// short of half, half and more, and some past a hundred and below nought.
+const LIBERTY_GAME_FLAGS: [i16; 5] = [0, 0, 0x2002, 1, 0x0009];
+const LIBERTY_SENTIMENTS: [i16; 10] = [0, 1, 49, 50, 50, 51, 100, 300, -1, -50];
+/// What DECLARE is answered: nothing chosen, its three items and one past them.
+const DECLARE_ANSWERS: [i16; 6] = [-1, 0, 1, 2, 2, 3];
+
+fn random_liberty_case(dice: &mut Dice) -> AskCase {
+    let mut case = random_revolution_case(dice);
+    case.run.answer = dice.pick(&DECLARE_ANSWERS);
+    case.run.flipped_checks = 0;
+    case.liberty = Some(LibertyCase {
+        game_flags: dice.pick(&LIBERTY_GAME_FLAGS),
+        rebel_sentiment: dice.pick(&LIBERTY_SENTIMENTS),
+    });
+    case
+}
+
+/// The command refused once independence is declared, and for too few rebels with none and
+/// some, and asked otherwise, every answer given, the one that declares starting the
+/// revolution over the declaration's cases.
+#[test]
+fn liberty_declared_matches_the_original() {
+    let mut dice = Dice(0x7a1e);
+    let cases = (0..400).map(|_| random_liberty_case(&mut dice)).collect();
+    assert_asked_cases_as_the_original(
+        "liberty_declared",
+        |game, system, controls, report, _, _, fonts| {
+            liberty_declared(game, system, controls, report, fonts);
             0
         },
         cases,
@@ -44330,6 +44397,12 @@ impl AskCase {
         if let Some(declared) = &self.revolution {
             bytes.extend(declared.oracle_input());
         }
+        if let Some(liberty) = &self.liberty {
+            bytes.extend(numbers_bytes(&[
+                liberty.game_flags,
+                liberty.rebel_sentiment,
+            ]));
+        }
         if let Some(mobilization) = &self.mobilization {
             bytes.extend(mobilization.oracle_input());
         }
@@ -44661,6 +44734,10 @@ impl AskCase {
         }
         if let Some(declared) = &self.revolution {
             declared.set_up(&mut game);
+        }
+        if let Some(liberty) = &self.liberty {
+            game.header.set_game_flags(liberty.game_flags);
+            game.header.set_rebel_sentiment(liberty.rebel_sentiment);
         }
         if let Some(mobilization) = &self.mobilization {
             mobilization.set_up(&mut game);
@@ -46702,6 +46779,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         allied_landing: None,
         mercenary_offer: None,
         revolution: None,
+        liberty: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);

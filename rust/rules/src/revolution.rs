@@ -15,7 +15,8 @@ use crate::host::{
 use crate::independence::revolution_setup;
 use crate::intervention::play_the_mood_of_war;
 use crate::map_redraw::draw_map;
-use crate::message_arguments::set_name_slot_1038_8775;
+use crate::message_arguments::{set_name_slot_1038_8775, set_text_arg_i_1038_86cc};
+use crate::named_lines::popup_country;
 use crate::nation::{
     leader_name, Nation, NationControl, BELLS_OFFSET, EUROPEAN_NATION_COUNT, FLAGS_OFFSET,
     INDEPENDENT_FLAG, UNUSED_WORD_OFFSET,
@@ -59,6 +60,75 @@ const TERMS_OF_THE_REBELLION: i16 = 0x22;
 const LEADER_SLOT: i16 = 0;
 const INDEPENDENCE_TEXT: &[u8] = b"INDEPENDENCE";
 const INDEPENDENCE_FIGURE: i16 = 1;
+
+/// Independence may be declared once half the player's colonists back it.
+const SENTIMENT_NEEDED: i16 = 50;
+const ALREADY_DECLARED_TEXT: &[u8] = b"ALREADYREVOLUTION";
+const NO_REBELS_TEXT: &[u8] = b"NONETOOTORY";
+const TOO_FEW_REBELS_TEXT: &[u8] = b"TOOTORY";
+const DECLARE_TEXT: &[u8] = b"DECLARE";
+const COMMAND_FIGURE: i16 = 1;
+const SENTIMENT_ARGUMENT: i16 = 0;
+const COUNTRY_SLOT: i16 = 0;
+const CAPITAL_KEPT: i16 = 0;
+/// The answer that declares independence.
+const DECLARED: i16 = 2;
+
+/// The original's `liberty_declared`: the command to declare independence. It is refused
+/// once independence has been declared, and while fewer than half the player's colonists
+/// back it, the player being told the share; otherwise the player is asked, and the answer
+/// that declares it starts the revolution.
+pub fn liberty_declared(
+    game: &mut Game,
+    host: &mut (impl Drawing
+              + WindowSystem
+              + SystemControls
+              + TickClock
+              + Resources
+              + CdPlayer
+              + SoundPlayer),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) {
+    let refusal = if game.header.is_independence_declared() {
+        Some(ALREADY_DECLARED_TEXT)
+    } else {
+        refusal_for_too_few_rebels(game)
+    };
+    if let Some(refusal) = refusal {
+        popm(game, host, controls, report, refusal, COMMAND_FIGURE, fonts);
+        return;
+    }
+    let player = game.header.player_nation();
+    popup_country(game, COUNTRY_SLOT, CAPITAL_KEPT, player);
+    let answer = popm(
+        game,
+        host,
+        controls,
+        report,
+        DECLARE_TEXT,
+        COMMAND_FIGURE,
+        fonts,
+    );
+    if answer == DECLARED {
+        revolution(game, host, controls, report, fonts);
+    }
+}
+
+/// The text that refuses the declaration while too few colonists back it, with the share
+/// given where there are any.
+fn refusal_for_too_few_rebels(game: &mut Game) -> Option<&'static [u8]> {
+    let sentiment = game.header.rebel_sentiment();
+    if sentiment >= SENTIMENT_NEEDED {
+        return None;
+    }
+    if sentiment == 0 {
+        return Some(NO_REBELS_TEXT);
+    }
+    set_text_arg_i_1038_86cc(&mut game.message_arguments, SENTIMENT_ARGUMENT, sentiment);
+    Some(TOO_FEW_REBELS_TEXT)
+}
 
 /// The original's `revolution`: declares the player's independence. The year is kept, the
 /// player's bells toward the next founding father are spent, and where the War of Spanish

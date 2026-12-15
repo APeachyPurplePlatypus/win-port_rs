@@ -17046,6 +17046,10 @@ extern Font *g_popup_font_small;
     "MERCS\0%STRING1 mercenaries land near %STRING0\n\0" \
     "MERCENARIES\0%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0" \
     "INDEPENDENCE\0%STRING0 signs the Declaration\n\0" \
+    "ALREADYREVOLUTION\0Independence is declared\n\0" \
+    "NONETOOTORY\0No colonist backs independence\n\0" \
+    "TOOTORY\0Only %NUMBER0 in a hundred back independence\n\0" \
+    "DECLARE\0Declare for the %STRING0?\n@OPTIONS\nNo.\nNot yet.\nDeclare.\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -19952,7 +19956,17 @@ struct revolution_case {
     i16 difficulty;
     i16 year;
     unsigned char leaders[EUROPEAN_NATIONS];
+    i16 bells[EUROPEAN_NATIONS];
+    i16 unused_words[EUROPEAN_NATIONS];
 } __attribute__((packed));
+
+#define NATION_BELLS_AT 12
+#define NATION_UNUSED_WORD_AT 22
+
+static void set_nation_word(int nation, int at, i16 word)
+{
+    __builtin_memcpy((unsigned char *)&g_nations[nation] + at, &word, sizeof word);
+}
 
 static const char *const leader_names[] = {"Peter Minuit", "Hernan Cortes", "A", ""};
 static int signing_the_declaration_now;
@@ -19984,31 +19998,38 @@ static void answer_the_popup_or_end_the_signing(struct noted_call *note)
     asking_round_started_at = tasks_handled;
 }
 
-static int revolution_declared(void *name, int chosen, void *typed, int flags)
+/* Sets up the declaration as revolution's case gives it, with the case of the succession
+ * before it. */
+static void set_up_the_declaration(void)
 {
     struct revolution_case declared;
     int nation;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)flags;
     set_up_the_succession();
     if (!read_exactly(&declared, sizeof declared))
         exit(1);
     g_game.intervention_nation = declared.intervention_nation;
     g_game.difficulty = (unsigned char)declared.difficulty;
     g_game.year = declared.year;
+    g_game.year_hi = 0;
+    g_game.year_lo = 0;
+    g_game.merc_nation = 0;
     for (nation = 0; nation < EUROPEAN_NATIONS; nation++) {
+        g_game.force[nation] = 0;
+        set_nation_word(nation, NATION_BELLS_AT, declared.bells[nation]);
+        set_nation_word(nation, NATION_UNUSED_WORD_AT, declared.unused_words[nation]);
         __builtin_strcpy(g_nation_text[nation].leader, leader_names[declared.leaders[nation]]);
         g_nation_colour[nation] = (unsigned char)(FIRST_POWER_COLOUR + nation);
     }
     g_game_brains.phase = REVOLUTION_PHASE_BEFORE;
     g_modal_win = 0;
     class_the_letters();
-    do_task_listener = answer_the_popup_or_end_the_signing;
-    revolution();
-    do_task_listener = answer_the_asked_popup;
+}
+
+static void write_the_declaration(void)
+{
+    int nation;
+
     write_the_succession();
     write_exactly(g_nations, EUROPEAN_NATIONS * sizeof g_nations[0]);
     write_exactly(&g_game.year_hi, 1);
@@ -20020,10 +20041,58 @@ static int revolution_declared(void *name, int chosen, void *typed, int flags)
         write_i16(g_game.force[nation]);
     write_exactly(g_nation_colour, EUROPEAN_NATIONS);
     write_i16(g_game_brains.phase);
+}
+
+static int revolution_declared(void *name, int chosen, void *typed, int flags)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    set_up_the_declaration();
+    do_task_listener = answer_the_popup_or_end_the_signing;
+    revolution();
+    do_task_listener = answer_the_asked_popup;
+    write_the_declaration();
     return 0;
 }
 
 static void run_revolution_cases(void) { run_popup_ask_cases(revolution_declared); }
+
+/* liberty_declared
+ * Run as revolution's runner runs it, on the same case, which goes on with the game's flags
+ * and the rebels' share in percent (16-bit each). ALREADYREVOLUTION, NONETOOTORY, TOOTORY
+ * and DECLARE are among START_TEXTS, shown with the original popm
+ * (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as revolution's */
+extern void liberty_declared(void);
+
+struct liberty_case {
+    i16 game_flags;
+    i16 rebel_sentiment;
+} __attribute__((packed));
+
+static int liberty_asked_for(void *name, int chosen, void *typed, int flags)
+{
+    struct liberty_case asked;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    set_up_the_declaration();
+    if (!read_exactly(&asked, sizeof asked))
+        exit(1);
+    g_game.game_flags = asked.game_flags;
+    g_game.rebel_sentiment = asked.rebel_sentiment;
+    do_task_listener = answer_the_popup_or_end_the_signing;
+    liberty_declared();
+    do_task_listener = answer_the_asked_popup;
+    write_the_declaration();
+    return 0;
+}
+
+static void run_liberty_declared_cases(void) { run_popup_ask_cases(liberty_asked_for); }
 
 /* revolution_mobilize
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
@@ -28106,6 +28175,7 @@ const struct oracle_runner window_system_runners[] = {
     { "intervention", run_intervention_cases },
     { "conquest", run_conquest_cases },
     { "revolution", run_revolution_cases },
+    { "liberty_declared", run_liberty_declared_cases },
     { "revolution_mobilize", run_revolution_mobilize_cases },
     { "tory_unrest", run_tory_unrest_cases },
     { "produce_something", run_produce_something_cases },
