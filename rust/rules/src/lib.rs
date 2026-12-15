@@ -361,6 +361,7 @@ pub mod title_bar;
 pub mod tory_uprising;
 pub mod trade_route_background;
 pub mod trade_route_click;
+pub mod trade_routes_page;
 pub mod transit;
 pub mod treasure_delivery;
 pub mod treasury;

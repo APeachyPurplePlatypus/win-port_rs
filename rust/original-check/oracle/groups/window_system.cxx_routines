@@ -307,3 +307,4 @@ AboutBox
 animate_unit_move
 MainWin_ctor
 MainWin_dtor
+ReportWin_TradeRoutes

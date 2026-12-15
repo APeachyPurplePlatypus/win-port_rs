@@ -485,7 +485,10 @@ use colonization_rules::text_dialogs::{
 use colonization_rules::title_bar::{col_child_draw_non_client, col_child_draw_title_bar};
 use colonization_rules::tory_uprising::tory_unrest;
 use colonization_rules::trade_route_background::report_win_trade_route2;
-use colonization_rules::trade_route_click::report_win_on_trade_route_click;
+use colonization_rules::trade_route_click::{
+    report_win_on_trade_route_click, REPORT_WIN_ON_TRADE_ROUTE_CLICK,
+};
+use colonization_rules::trade_routes_page::report_win_trade_routes;
 use colonization_rules::treasure_delivery::free_galleon2;
 use colonization_rules::tribe::{self, anger_position, pissed, set_anger, Tribe, TRIBE_COUNT};
 use colonization_rules::tribe_alarm::piss_off;
@@ -24491,6 +24494,7 @@ const ROUTE_STOPS_OFFSET: usize = 34;
 const ROUTE_STOP_BYTES: usize = 10;
 const EUROPE_STOP: i16 = 0x3e7;
 
+#[derive(Clone)]
 struct RouteCase {
     drawn: DrawnCase,
     route: [u8; ROUTE_BYTES],
@@ -24648,6 +24652,155 @@ fn report_win_trade_route2_matches_the_original() {
             ([0, 0], answer)
         },
     );
+}
+
+/// The trade routes page over each drawn window, with the background tiles of
+/// ReportWin_TradeRoute2's check, panel pictures that fit, that do not, of no size and of a
+/// negative width, the close button made before and not, and routes of none to four stops
+/// by land and by sea, some named in full and some whose name runs on into the record. A
+/// stretch of the calls is compared at a time.
+///
+/// Left out: tiles small enough to draw more pictures than the stretches are cut into in a
+/// reasonable time, and a background tile of no width, at which the original faults.
+#[test]
+fn report_win_trade_routes_matches_the_original() {
+    const TILE_SIZES: [(i16, i16); 6] = [
+        (64, 64),
+        (100, 37),
+        (588, 388),
+        (700, 500),
+        (700, 0),
+        (-64, 64),
+    ];
+    const PANEL_SIZES: [(i16, i16); 5] = [(32, 32), (300, 75), (77, 41), (0, 0), (-5, 7)];
+    const BY_SEA_BYTES: [u8; 3] = [0, 1, 0x80];
+    const BY_SEA_AT: usize = 32;
+
+    let mut dice = Dice(0x7a05);
+    let mut cases = Vec::new();
+    for window in drawn_windows() {
+        for (tile_width, tile_height) in TILE_SIZES {
+            for made_before in [0, 1] {
+                for _ in 0..4 {
+                    let route_number = dice.pick(&[0i16, 10]);
+                    let stop_count = dice.roll(5) as u8;
+                    let mut route = drawn_route(&mut dice, stop_count);
+                    if dice.one_in(2) {
+                        route[dice.roll(BY_SEA_AT as u32) as usize] = 0;
+                    }
+                    route[BY_SEA_AT] = dice.pick(&BY_SEA_BYTES);
+                    let (panel_width, panel_height) = dice.pick(&PANEL_SIZES);
+                    let mut case = RouteCase {
+                        drawn: DrawnCase {
+                            numbers: [
+                                route_number,
+                                dice.roll(4) as i16,
+                                made_before,
+                                tile_width,
+                                tile_height,
+                                panel_width,
+                            ],
+                            ..window
+                        },
+                        route,
+                    };
+                    case.drawn.more[1] = panel_height;
+                    let mut game = case.drawn.game();
+                    let mut system = case.drawn.system();
+                    draw_the_trade_routes_page(&case, &mut game, &mut system);
+                    for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+                        case.drawn.more[0] = first_call_noted as i16;
+                        cases.push(case.clone());
+                    }
+                }
+            }
+        }
+    }
+    assert_drawn_with_more_as_the_original(
+        "ReportWin_TradeRoutes",
+        &cases,
+        |case, game, system| {
+            let answer = draw_the_trade_routes_page(case, game, system);
+            let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            ([game.current.route_stop, 0], answer)
+        },
+    );
+}
+
+/// Draws the case's trade routes page, and gives the close button made and whether a left
+/// click on the report calls the trade route click handler.
+fn draw_the_trade_routes_page(
+    case: &RouteCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> Vec<u8> {
+    use colonization_rules::colony::NAME_OFFSET;
+    const FIRST_ROUTE_LABEL_TEXT: i16 = 50;
+    const ROUTE_LABELS_READ: usize = 8;
+    const ROUTE_PANEL_PICTURE: i16 = 0x921;
+    const CLOSE_BUTTON_MADE_BEFORE: FarPointer = FarPointer(0x0c10_5e00);
+
+    let [route, turn_nation, made_before, tile_width, tile_height, panel_width] =
+        case.drawn.numbers;
+    for (slot, name) in SLOT_NAMES.iter().enumerate() {
+        let colony = &mut game.colonies[slot].0;
+        colony.fill(0);
+        colony[NAME_OFFSET..][..name.len()].copy_from_slice(name);
+    }
+    for (nation, word) in game.data_words.home_ports.iter_mut().enumerate() {
+        *word = FIRST_NATION_NAME_TEXT + nation as i16;
+    }
+    for (label, word) in game.data_words.route_labels[..ROUTE_LABELS_READ]
+        .iter_mut()
+        .enumerate()
+    {
+        *word = FIRST_ROUTE_LABEL_TEXT + label as i16;
+    }
+    game.header.0[HEADER_TURN_NATION_OFFSET..][..2].copy_from_slice(&turn_nation.to_le_bytes());
+    game.routes[route as usize].0 = case.route;
+    set_dest(game, route);
+    game.current.route_stop = -1;
+    number_pictures(
+        std::slice::from_mut(&mut game.background_tile),
+        BACKGROUND_TILE_PICTURE,
+    );
+    game.background_tile.area.right = tile_width;
+    game.background_tile.area.bottom = tile_height;
+    number_pictures(
+        std::slice::from_mut(&mut game.route_panel_sprite),
+        ROUTE_PANEL_PICTURE,
+    );
+    game.route_panel_sprite.area.right = panel_width;
+    game.route_panel_sprite.area.bottom = case.drawn.more[1];
+    let mut window = ReportWindowParts {
+        child: child_window_of_all_bytes(0).0,
+        close_button: filled_image_button(0),
+        report: ReportWindow::default(),
+    };
+    window.child.window.port = case.drawn.port();
+    window.child.frame = case.drawn.frame();
+    window.child.window.dialog.first_control = FarPointer::NONE;
+    window.child.window.table.handlers[Event::LeftClick as usize] = Handler::NONE;
+    let given_button = if made_before != 0 {
+        CLOSE_BUTTON_MADE_BEFORE
+    } else {
+        FarPointer::NONE
+    };
+    window.report.made_buttons.extra = given_button;
+    let mut controls = Controls::default();
+    report_win_trade_routes(game, system, &mut controls, &mut window);
+    let made = window.report.made_buttons.extra;
+    let mut answer = made_report_button_answer(
+        &controls,
+        &window.child.window.dialog,
+        (made != given_button).then_some(made),
+        TRADE_ROUTE_EXTRA_CLICK,
+    );
+    let handler = window.child.window.table.handlers[Event::LeftClick as usize];
+    answer.extend(i16::from(handler == REPORT_WIN_ON_TRADE_ROUTE_CLICK).to_le_bytes());
+    answer
 }
 
 /// The congress's report as a case gives it, beyond the drawn case's numbers.

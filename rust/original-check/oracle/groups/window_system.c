@@ -9866,6 +9866,69 @@ static void draw_ReportWin_TradeRoute2(void)
 }
 static void run_ReportWin_TradeRoute2_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoute2); }
 
+/* ReportWin_TradeRoutes: the trade routes page over the drawn window, as for
+ * ReportWin_TradeRoute2 and then ReportWin_TradeRoute1, noting a stretch of the calls at a
+ * time. Route label n is text FIRST_ROUTE_LABEL_TEXT + n.
+ * numbers: the route, the nation on turn, whether the close button was made before, the
+ *          background tile's width and height, the panel picture's width.
+ * more:    the first call noted, the panel picture's height.
+ * more after the case: the route's record.
+ * answer before the drawn answer: the close button made, as for ReportWin_TradeRoute2, and
+ * whether a left click on the report calls ReportWin_OnTradeRouteClick (16-bit).
+ * answer's numbers: the stop left current. */
+#define FIRST_ROUTE_LABEL_TEXT 50
+#define ROUTE_LABELS_READ 8
+#define ROUTE_PANEL_PICTURE 0x921
+
+extern void ReportWin_TradeRoutes(ReportWin *report);
+extern void ReportWin_OnTradeRouteClick(int x, int y);
+extern Sprite g_route_panel_sprite;
+
+static void draw_ReportWin_TradeRoutes(void)
+{
+    ReportWin *report = (ReportWin *)drawn_window;
+    DialogWin *dialog = (DialogWin *)(drawn_window + PORT_DIALOG_BASE);
+    EventTable *table = (EventTable *)(drawn_window + PORT_EVENT_TABLE);
+    void *made_before = drawn.numbers[2] != 0 ? CLOSE_BUTTON_MADE_BEFORE : 0;
+    i16 *labels = g_route_label;
+    int slot;
+
+    read_exactly(route_given, sizeof route_given);
+    for (slot = 0; slot < COLONY_SLOTS; slot++) {
+        __builtin_memset(&g_colonies[slot], 0, sizeof g_colonies[slot]);
+        __builtin_strcpy(g_colonies[slot].name, SLOT_NAMES[slot]);
+    }
+    for (slot = 0; slot < 4; slot++)
+        g_nation_name_word[slot] = FIRST_NATION_NAME_TEXT + slot;
+    for (slot = 0; slot < ROUTE_LABELS_READ; slot++)
+        labels[slot] = FIRST_ROUTE_LABEL_TEXT + slot;
+    g_game.turn_nation = drawn.numbers[1];
+    __builtin_memcpy(&g_routes[drawn.numbers[0]], route_given, ROUTE_BYTES);
+    set_dest(drawn.numbers[0]);
+    g_route_stop = -1;
+    number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
+    g_background_tile.area.right = drawn.numbers[3];
+    g_background_tile.area.bottom = drawn.numbers[4];
+    number_pictures(&g_route_panel_sprite, 1, ROUTE_PANEL_PICTURE);
+    g_route_panel_sprite.area.right = drawn.numbers[5];
+    g_route_panel_sprite.area.bottom = drawn.more[1];
+    dialog->first_ctl = 0;
+    report->extra_btn = made_before;
+    table->on_lclick = 0;
+    init_button_listener = note_button_made;
+    noting_a_stretch = 1;
+    first_call_noted = drawn.more[0];
+    calls_passed_over = 0;
+    ReportWin_TradeRoutes(report);
+    noting_a_stretch = 0;
+    init_button_listener = 0;
+    write_made_report_button(report->extra_btn != made_before ? report->extra_btn : 0, dialog,
+                             (long)ReportWin_OnTradeRouteExtraClick);
+    write_i16(table->on_lclick == (void *)ReportWin_OnTradeRouteClick);
+    drawn_result = g_route_stop;
+}
+static void run_ReportWin_TradeRoutes_cases(void) { run_drawn_cases(draw_ReportWin_TradeRoutes); }
+
 /* draw_colonies_view: as DrawColoniesRegion, over the part of the map the main window shows,
  * of numbers[3] columns and numbers[4] rows. */
 extern void draw_colonies_view(void);
@@ -31302,6 +31365,7 @@ const struct oracle_runner window_system_runners[] = {
     { "ReportWin_ReportsContinental", run_ReportWin_ReportsContinental_cases },
     { "ReportWin_Score", run_ReportWin_Score_cases },
     { "ReportWin_TradeRoute2", run_ReportWin_TradeRoute2_cases },
+    { "ReportWin_TradeRoutes", run_ReportWin_TradeRoutes_cases },
     { "Popup_do_colors", run_Popup_do_colors_cases },
     { "InfoTerrain", run_InfoTerrain_cases },
     { "InfoTerrain2", run_InfoTerrain2_cases },

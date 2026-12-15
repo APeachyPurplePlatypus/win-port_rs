@@ -32,7 +32,7 @@ const NO_ROUTES_OF_THE_KIND_TEXT: &[u8] = b"TRADENONE2";
 const EVERY_ROUTE: i16 = 0;
 const SEA_ROUTES: i16 = 2;
 /// Where a route record keeps whether it goes by sea.
-const BY_SEA_OFFSET: u16 = 0x20;
+pub(crate) const BY_SEA_OFFSET: u16 = 0x20;
 
 /// The route labels told when no route is of the kind asked for: the one for routes of
 /// that kind where the last route is of it, and otherwise the other.

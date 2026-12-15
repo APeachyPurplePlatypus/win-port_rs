@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::control_chain::Controls;
 use crate::drawing::font_height_1058_be4f;
+use crate::event_table::Handler;
 use crate::game::Game;
 use crate::game_window::game_win_redraw;
 use crate::host::{Drawing, Handlers, Resources, SystemControls, TickClock, WindowSystem};
@@ -19,6 +20,10 @@ use crate::window_ref::{
 use crate::window_system::msdo_all_tasks_1058_bc15;
 
 const ROUTINE: &str = "ReportWin_OnTradeRouteClick";
+
+/// The original's `ReportWin_OnTradeRouteClick`, which the trade routes report has a left
+/// click call.
+pub const REPORT_WIN_ON_TRADE_ROUTE_CLICK: Handler = Handler(0x1058_8868);
 
 /// The rows of the report that show the route's stops, counted from the window's top.
 const STOP_ROWS: Range<i16> = 0x69..0x195;
