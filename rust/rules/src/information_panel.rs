@@ -46,11 +46,18 @@ use crate::village_icon::teepee_draw;
 use crate::village_threat::village_anger;
 use crate::window_caption::{set_window_caption, TitledWindow};
 use crate::window_classes::ReportWindowParts;
+use crate::window_ref::{get_event_window, WindowRef};
 use crate::window_system::{
     col_child_is_small_desktop, copy_rect_to_screen_1058_c340, msget_text_length_1058_be29,
 };
 
 const ROUTINE: &str = "StatWin_Stats";
+const REPAINT_ROUTINE: &str = "UpdateStats";
+
+/// Where the original keeps the information window's window object, as
+/// `import/addresses.json` records it: the number of its segment above its place in that
+/// segment.
+pub const INFORMATION_WINDOW_OBJECT: WindowRef = WindowRef((20 << 16) | 5516);
 
 const LINE_BYTES: usize = 0x50;
 type Line = [u8; LINE_BYTES];
@@ -320,6 +327,26 @@ pub fn stat_win_stats(
         caption_the_turn_end(game, host, panel.window);
     }
     copy_rect_to_screen_1058_c340(host, port, screen, Some(&area));
+}
+
+/// The original's `UpdateStats`, the information window's repaint handler: redraws the
+/// panel, then draws pictures at the size they were drawn at before.
+pub fn update_stats(
+    game: &mut Game,
+    host: &mut (impl Drawing + WindowSystem + SystemControls + TickClock + Resources),
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    panel: InformationPanel,
+    fonts: PopupFonts,
+) {
+    let (numerator, denominator) = host.sprite_scale();
+    let event_window = get_event_window(game);
+    assert!(
+        event_window == INFORMATION_WINDOW_OBJECT,
+        "{REPAINT_ROUTINE} reads the window whose event is handled, {event_window:?}, as the information window"
+    );
+    stat_win_stats(game, host, controls, report, panel, fonts);
+    host.set_sprite_scale(numerator, denominator);
 }
 
 fn pen_for_the_desktop<'port>(

@@ -296,3 +296,4 @@ get_game_options
 ReportWin_OnLaborClick
 Opening_Play
 StatWin_Stats
+UpdateStats

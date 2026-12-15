@@ -49867,8 +49867,11 @@ mod stat_win_stats_check {
         TRIBE_BEFORE_THE_ANALYSIS,
     };
     use super::*;
-    use colonization_rules::information_panel::{stat_win_stats, InformationPanel};
+    use colonization_rules::information_panel::{
+        stat_win_stats, update_stats, InformationPanel, INFORMATION_WINDOW_OBJECT,
+    };
     use colonization_rules::nation::{COUNTRY_OFFSET, GOLD_OFFSET, TAX_OFFSET};
+    use colonization_rules::popup_text::PopupFonts;
     use colonization_rules::unit::{
         CARGO_COUNT_OFFSET, CARGO_OFFSET, HOLD_OFFSET, SPECIALTY_OFFSET,
     };
@@ -50142,6 +50145,65 @@ mod stat_win_stats_check {
         game: &mut Game,
         system: &mut NotingSystem,
     ) -> ([i16; 2], Vec<u8>) {
+        redraw_panel_case(
+            case,
+            game,
+            system,
+            |game, system, controls, report, panel, fonts| {
+                stat_win_stats(game, system, controls, report, panel, fonts)
+            },
+        )
+    }
+
+    /// A panel case repainted, with the scale pictures are drawn at as it starts.
+    struct RepaintCase {
+        panel: PanelCase,
+        scale: (i16, i16),
+    }
+
+    impl DrawnCaseWithMore for RepaintCase {
+        fn drawn(&self) -> &DrawnCase {
+            self.panel.drawn()
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let mut bytes = self.panel.more_input();
+            bytes.extend(numbers_bytes(&[self.scale.0, self.scale.1]));
+            bytes
+        }
+    }
+
+    fn draw_repaint_case(
+        case: &RepaintCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        let redraw = |game: &mut Game,
+                      system: &mut NotingSystem,
+                      controls: &mut Controls,
+                      report: &ReportWindowParts,
+                      panel: InformationPanel,
+                      fonts: PopupFonts| {
+            system.pair = case.scale;
+            game.event_window = INFORMATION_WINDOW_OBJECT;
+            update_stats(game, system, controls, report, panel, fonts)
+        };
+        redraw_panel_case(&case.panel, game, system, redraw)
+    }
+
+    fn redraw_panel_case(
+        case: &PanelCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+        redraw: impl FnOnce(
+            &mut Game,
+            &mut NotingSystem,
+            &mut Controls,
+            &ReportWindowParts,
+            InformationPanel,
+            PopupFonts,
+        ),
+    ) -> ([i16; 2], Vec<u8>) {
         let teepee = &case.teepee;
         let two_letter_texts = game.text_pool.clone();
         teepee.village.set_up(game);
@@ -50184,7 +50246,7 @@ mod stat_win_stats_check {
         };
         let mut controls = Controls::default();
         let report = report_window_showing(-1);
-        stat_win_stats(game, system, &mut controls, &report, panel, START_FONTS[0]);
+        redraw(game, system, &mut controls, &report, panel, START_FONTS[0]);
         (
             [game.current.colony_requested, weighted_title(&title) as i16],
             game.current.tribe_nation.to_le_bytes().to_vec(),
@@ -50223,6 +50285,56 @@ mod stat_win_stats_check {
             }
         }
         assert_drawn_with_more_as_the_original("StatWin_Stats", &cases, draw_panel_case);
+    }
+
+    /// The information window's object is where `import/addresses.json` says the original
+    /// keeps it.
+    #[test]
+    fn the_information_window_is_where_the_original_keeps_it() {
+        const ADDRESSES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../import/addresses.json");
+        const ENTRY: &str = "\"g_info_win_dlg\": [";
+        let addresses = std::fs::read_to_string(ADDRESSES)
+            .unwrap_or_else(|error| panic!("could not read {ADDRESSES}: {error}"));
+        let entry = addresses
+            .split(ENTRY)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{ADDRESSES} has no {ENTRY}"));
+        let segment_and_place: Vec<u32> = entry
+            .split(']')
+            .next()
+            .unwrap_or_default()
+            .split(',')
+            .map(|number| number.trim().parse().expect("a number"))
+            .collect();
+        let [segment, place] = segment_and_place[..] else {
+            panic!("{ENTRY} holds {segment_and_place:?}, not a segment and a place");
+        };
+        assert_eq!(
+            INFORMATION_WINDOW_OBJECT,
+            WindowRef((segment << 16) | place)
+        );
+    }
+
+    /// Panels as `stat_win_stats_matches_the_original` draws them, each at a scale of its
+    /// own, the whole size among them. Left out: what that test leaves out.
+    #[test]
+    fn update_stats_matches_the_original() {
+        const CASES_WANTED: usize = 500;
+        const SCALES: [(i16, i16); 4] = [(1, 1), (3, 8), (8, 4), (-2, 5)];
+        let mut dice = Dice(0x5ca1);
+        let mut cases = Vec::new();
+        let windows = drawn_windows();
+        while cases.len() < CASES_WANTED {
+            let window = windows[cases.len() % windows.len()];
+            let case = RepaintCase {
+                panel: random_panel_case(&mut dice, &window),
+                scale: SCALES[cases.len() % SCALES.len()],
+            };
+            if is_drawn_in_calls_compared(&case, draw_repaint_case) {
+                cases.push(case);
+            }
+        }
+        assert_drawn_with_more_as_the_original("UpdateStats", &cases, draw_repaint_case);
     }
 
     const PANEL_TRIBE_LEVELS: u32 = 4;

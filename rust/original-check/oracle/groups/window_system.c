@@ -18903,7 +18903,7 @@ static void put_the_panel_window(void)
     number_pictures(&g_background_tile, 1, BACKGROUND_TILE_PICTURE);
 }
 
-static void draw_StatWin_Stats(void)
+static void put_the_panel_case(void)
 {
     struct panel_case panel;
 
@@ -18920,12 +18920,39 @@ static void draw_StatWin_Stats(void)
     put_the_panel_window();
     set_colony(COMBAT_COLONY_BEFORE);
     set_tribe(COMBAT_TRIBE_BEFORE);
-    StatWin_Stats(drawn_window);
+}
+
+static void write_the_panel_answer(void)
+{
     write_i16((i16)g_cur_tribe_nation);
     drawn_result = (i16)g_cur_colony_idx;
     second_drawn_result = weighted_title((ColChild *)drawn_window);
 }
+
+static void draw_StatWin_Stats(void)
+{
+    put_the_panel_case();
+    StatWin_Stats(drawn_window);
+    write_the_panel_answer();
+}
 static void run_StatWin_Stats_cases(void) { run_drawn_cases(draw_StatWin_Stats); }
+
+/* UpdateStats
+ * As StatWin_Stats, with the drawn window the window whose event is handled. The case goes
+ * on with the scale pictures are drawn at, which the system answers (16-bit each).
+ * answer: as StatWin_Stats's. */
+extern void UpdateStats(void);
+
+static void draw_UpdateStats(void)
+{
+    put_the_panel_case();
+    if (!read_exactly(given.pair, sizeof given.pair))
+        exit(1);
+    g_current_window = dialog_part_of(drawn_window);
+    UpdateStats();
+    write_the_panel_answer();
+}
+static void run_UpdateStats_cases(void) { run_drawn_cases(draw_UpdateStats); }
 
 /* ReportWin_ReportsForeign
  * Draws the foreign affairs report on the drawn window for the power drawn.numbers[0], a
@@ -30559,6 +30586,7 @@ const struct oracle_runner window_system_runners[] = {
     { "TeepeeDraw", run_TeepeeDraw_cases },
     { "combat_analysis", run_combat_analysis_cases },
     { "StatWin_Stats", run_StatWin_Stats_cases },
+    { "UpdateStats", run_UpdateStats_cases },
     { "ReportWin_ReportsForeign", run_ReportWin_ReportsForeign_cases },
     { "ReportWin_DoExtendedLaborReport", run_ReportWin_DoExtendedLaborReport_cases },
     { "ReportWin_OnLaborClick", run_ReportWin_OnLaborClick_cases },
