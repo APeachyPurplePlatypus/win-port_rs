@@ -771,3 +771,5 @@ GameBrains_UnitActivate
 negotiate_tribe
 colony_plan
 foreign_colony
+ReportWin_ReportsLabor
+ReportWin_OnLaborMouseMove

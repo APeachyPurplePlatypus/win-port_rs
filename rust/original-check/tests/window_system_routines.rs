@@ -59586,6 +59586,9 @@ mod labor_detail_check {
     };
     use colonization_rules::fathers::{CATEGORY_OFFSET, WEIGHTS_OFFSET};
     use colonization_rules::labor_detail::report_win_do_extended_labor_report;
+    use colonization_rules::labor_report::{
+        report_win_reports_labor, REPORT_WIN_ON_LABOR_CLICK, REPORT_WIN_ON_LABOR_MOUSE_MOVE,
+    };
     use colonization_rules::window_object::{LaborRows, LABOR_ROW_COUNT};
 
     const MAP_BYTES: usize = 0x40;
@@ -59755,6 +59758,14 @@ mod labor_detail_check {
     ) -> ([i16; 2], Vec<u8>) {
         system.made_ports_take_their_size = true;
         put_the_labor_case(game, case);
+        let mut window = labor_report_window(case);
+        let mut controls = Controls::default();
+        let [mouse_x, mouse_y, ..] = case.drawn.numbers;
+        click(game, system, &mut controls, &mut window, mouse_x, mouse_y);
+        ([0, 0], Vec::new())
+    }
+
+    fn labor_report_window(case: &LaborCase) -> ReportWindowParts {
         let mut window = ReportWindowParts {
             child: child_window_of_all_bytes(0).0,
             close_button: filled_image_button(0),
@@ -59771,10 +59782,7 @@ mod labor_detail_check {
         window.child.window.port = case.drawn.port();
         window.child.window.screen = case.drawn.screen();
         window.child.frame = case.drawn.frame();
-        let mut controls = Controls::default();
-        let [mouse_x, mouse_y, ..] = case.drawn.numbers;
-        click(game, system, &mut controls, &mut window, mouse_x, mouse_y);
-        ([0, 0], Vec::new())
+        window
     }
 
     /// Places a row is drawn at, some of them overlapping.
@@ -59975,6 +59983,125 @@ mod labor_detail_check {
             Dice(0x1ab1),
             is_over_a_row,
         );
+    }
+
+    /// Each power's report over colonies and units of every speciality the rows count,
+    /// the docks' plain colonists among them; colonies of the power and of others, with
+    /// populations of nought, below nought, and past the people given, whose specialities
+    /// are then noughts; units of the power and of others, with flags above the owner, of
+    /// kinds that are colonists and that are not; up to 48 colonies and 24 units. Each case
+    /// is compared a stretch of calls at a time.
+    ///
+    /// Left out: a power past the four, which `set_europe` refuses, and a speciality past
+    /// the rows, which the two tests after this one show the port refuses.
+    #[test]
+    fn report_win_reports_labor_matches_the_original() {
+        const CASES_WANTED: usize = 400;
+        let mut dice = Dice(0x1ab0);
+        let windows = drawn_windows();
+        let mut cases = Vec::new();
+        for number in 0..CASES_WANTED {
+            let mut case = random_labor_report_case(&mut dice, &windows[number % windows.len()]);
+            let mut game = case.drawn.game();
+            let mut system = case.drawn.system();
+            draw_the_labor_report(&case, &mut game, &mut system);
+            for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+                case.drawn.more[0] = first_call_noted as i16;
+                cases.push(case.clone());
+            }
+        }
+        assert_drawn_with_more_as_the_original(
+            "ReportWin_ReportsLabor",
+            &cases,
+            |case, game, system| {
+                let answer = draw_the_labor_report(case, game, system);
+                let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
+                system.calls.drain(..first_call_noted);
+                system.calls.truncate(NOTED_CALLS);
+                ([0, 0], answer)
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ReportWin_ReportsLabor counts a colonist of speciality 29, past its rows"
+    )]
+    fn a_colony_speciality_past_the_labor_rows_is_refused() {
+        let mut case = random_labor_report_case(&mut Dice(7), &DrawnCase::PLAIN);
+        case.colony_count = 1;
+        case.colonies[0].nation = case.nation as u8;
+        case.colonies[0].population = 1;
+        case.colonies[0].specialities[0] = LABOR_ROW_COUNT as u8;
+        draw_the_labor_report(&case, &mut case.drawn.game(), &mut case.drawn.system());
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ReportWin_ReportsLabor counts a colonist of speciality -1, past its rows"
+    )]
+    fn a_unit_speciality_before_the_labor_rows_is_refused() {
+        let mut case = random_labor_report_case(&mut Dice(7), &DrawnCase::PLAIN);
+        case.colony_count = 0;
+        case.unit_count = 1;
+        case.units[0].flags = case.nation as u8;
+        case.units[0].speciality = -1;
+        case.jobs[case.units[0].kind as usize] = 0;
+        draw_the_labor_report(&case, &mut case.drawn.game(), &mut case.drawn.system());
+    }
+
+    /// Draws the case's report, and gives each row's left, top and count afterwards and
+    /// whether a left click and a move of the mouse call the labour report's routines.
+    fn draw_the_labor_report(
+        case: &LaborCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> Vec<u8> {
+        put_the_labor_case(game, case);
+        let mut window = labor_report_window(case);
+        report_win_reports_labor(game, system, &mut window, case.nation);
+        let rows = &window.report.labor_rows;
+        let handlers = &window.child.window.table.handlers;
+        let mut answer = numbers_bytes(&rows.lefts);
+        answer.extend(numbers_bytes(&rows.tops));
+        answer.extend(numbers_bytes(&rows.counts));
+        answer.extend(numbers_bytes(&[
+            i16::from(handlers[Event::LeftClick as usize] == REPORT_WIN_ON_LABOR_CLICK),
+            i16::from(handlers[Event::MouseMove as usize] == REPORT_WIN_ON_LABOR_MOUSE_MOVE),
+        ]));
+        answer
+    }
+
+    /// A labour case whose power is one of the four and whose colonists all have a
+    /// speciality the report's rows count.
+    fn random_labor_report_case(dice: &mut Dice, window: &DrawnCase) -> LaborCase {
+        const OTHER_OWNERS: [u8; 3] = [1, 3, 0xff];
+        const POPULATIONS: [i8; 7] = [0, 1, 3, 8, 8, 12, -1];
+        const OWNER_FLAGS: [u8; 3] = [0, 0x10, 0xf0];
+        let speciality_count = LABOR_ROW_COUNT as u32;
+        let clicked = dice.roll(speciality_count) as usize;
+        let mut case = random_labor_case(dice, window, clicked);
+        case.nation = dice.roll(4) as i16;
+        let nation = case.nation as u8;
+        for colony in &mut case.colonies {
+            colony.nation = if dice.roll(3) == 0 {
+                dice.pick(&OTHER_OWNERS)
+            } else {
+                nation
+            };
+            colony.population = dice.pick(&POPULATIONS);
+            colony.specialities = std::array::from_fn(|_| dice.roll(speciality_count) as u8);
+        }
+        for unit in &mut case.units {
+            let owner = if dice.roll(3) == 0 {
+                dice.pick(&OTHER_OWNERS) & 0x0f
+            } else {
+                nation
+            };
+            unit.flags = owner | dice.pick(&OWNER_FLAGS);
+            unit.speciality = dice.roll(speciality_count) as i8;
+        }
+        case
     }
 
     fn is_over_a_row(case: &LaborCase) -> bool {
