@@ -200,6 +200,7 @@ pub mod map_window;
 pub mod map_window_repaint;
 pub mod market;
 pub mod menu_items;
+pub mod mercenary_offer;
 pub mod message_arguments;
 pub mod message_buffer;
 pub mod mine_depletion;

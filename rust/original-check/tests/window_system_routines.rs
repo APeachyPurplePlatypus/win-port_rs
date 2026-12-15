@@ -264,6 +264,7 @@ use colonization_rules::market::{
     RISE_OFFSET, STARTING_PRICE_HIGH_OFFSET, STARTING_PRICE_LOW_OFFSET,
 };
 use colonization_rules::menu_items::{freeze_menus, start_cheat};
+use colonization_rules::mercenary_offer::buy_mercs;
 use colonization_rules::message_arguments::{set_name_slot, NAME_SLOT_COUNT};
 use colonization_rules::mine_depletion::colony_depletion;
 use colonization_rules::mini_map_highlight::{
@@ -1094,7 +1095,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 287] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 288] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1516,6 +1517,10 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 287] = [
     (b"DEADCONVERTS", b"Converts lose faith\n\0"),
     (b"INTERVENE", b"The %STRING1 land near %STRING0\n\0"),
     (b"MERCS", b"%STRING1 mercenaries land near %STRING0\n\0"),
+    (
+        b"MERCENARIES",
+        b"%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0",
+    ),
     (
         b"TRIBES",
         b"Arawak,3,1,1,9\nAztec,9,9,2,9\nCherokee,1,1,3,1\nInca,4,4,4,4\nIroquois,0,0,300,0\nSioux,7,7,0,7\nApache,2,2,255,2\nTupi,5,5,7,5\n",
@@ -33972,6 +33977,7 @@ struct AskCase {
     unit_picking: Option<UnitPickingCase>,
     unit_rules: Option<UnitRulesCase>,
     allied_landing: Option<AlliedLandingCase>,
+    mercenary_offer: Option<MercenaryOfferCase>,
 }
 
 /// Matches `oracle/groups/window_system.c`: the records searched, and the text pool the
@@ -44423,6 +44429,9 @@ impl AskCase {
         if let Some(landing) = &self.allied_landing {
             bytes.extend(landing.oracle_input());
         }
+        if let Some(offer) = &self.mercenary_offer {
+            bytes.extend(offer.oracle_input());
+        }
         bytes
     }
 
@@ -44745,6 +44754,9 @@ impl AskCase {
             if let Some(landing) = &self.allied_landing {
                 landing.set_up(&mut game, activation.unit);
             }
+            if let Some(offer) = &self.mercenary_offer {
+                offer.set_up(&mut game);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -45059,6 +45071,9 @@ impl AskCase {
             bytes.extend(UnitRulesCase::written(&game));
         } else if self.allied_landing.is_some() {
             bytes.extend(AlliedLandingCase::written(&game));
+            if self.mercenary_offer.is_some() {
+                bytes.extend(MercenaryOfferCase::written(&game));
+            }
         } else if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
         }
@@ -46530,6 +46545,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         unit_picking: None,
         unit_rules: None,
         allied_landing: None,
+        mercenary_offer: None,
     };
     if asking == Asking::ChoosingDefender && !are_defence_scores_within_16_bits(&case) {
         return random_ask_case(dice, asking);
@@ -50063,6 +50079,143 @@ fn allied_invasion_matches_the_original() {
                     fonts,
                 };
                 allied_invasion(game, system, &mut clock, controls, &windows, mercenaries);
+            });
+            0
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `buy_mercs`, after `allied_invasion`'s: the difficulty, the current
+/// power and its gold, what each power holds its treaty with each to be, and the names of
+/// dragoons, cavalry and artillery.
+#[derive(Clone, Copy)]
+struct MercenaryOfferCase {
+    difficulty: i16,
+    current_nation: i16,
+    gold: i32,
+    treaties: [[u8; 4]; 4],
+    kind_names: [i16; 3],
+}
+
+/// Matches `oracle/groups/window_system.c`: dragoons, cavalry and artillery.
+const KINDS_NAMED_IN_AN_OFFER: [UnitKind; 3] =
+    [UnitKind::DRAGOONS, UnitKind::CAVALRY, UnitKind::ARTILLERY];
+
+impl MercenaryOfferCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.difficulty, self.current_nation]);
+        bytes.extend(self.gold.to_le_bytes());
+        bytes.extend(self.treaties.concat());
+        bytes.extend(numbers_bytes(&self.kind_names));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        use colonization_rules::nation::{GOLD_OFFSET, TREATIES_OFFSET};
+        use colonization_rules::unit_type::NAME_OFFSET;
+
+        game.header.set_difficulty(self.difficulty as u8);
+        game.current.nation = self.current_nation;
+        game.nations[self.current_nation as usize].0[GOLD_OFFSET..][..4]
+            .copy_from_slice(&self.gold.to_le_bytes());
+        for (record, treaties) in game.nations.iter_mut().zip(self.treaties) {
+            record.0[TREATIES_OFFSET..][..4].copy_from_slice(&treaties);
+        }
+        for (kind, name) in KINDS_NAMED_IN_AN_OFFER.into_iter().zip(self.kind_names) {
+            game.unit_types[usize::from(kind.0)].0[NAME_OFFSET..][..2]
+                .copy_from_slice(&name.to_le_bytes());
+        }
+        serve_the_search_pool(game);
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        use colonization_rules::nation::GOLD_OFFSET;
+
+        let mut bytes = numbers_bytes(&[game.header.mercenary_nation()]);
+        bytes.extend(numbers_bytes(&game.mercenaries_offered));
+        bytes.extend(&game.nations[game.current.nation as usize].0[GOLD_OFFSET..][..4]);
+        bytes
+    }
+}
+
+/// A generator's state whose next draw makes an offer of mercenaries, one turn in
+/// twenty-one.
+fn state_that_offers(dice: &mut Dice) -> u32 {
+    const TURNS_BETWEEN_OFFERS: i16 = 20;
+    loop {
+        let state = dice.roll(0x10000) | dice.roll(0x10000) << 16;
+        if rand_range(&mut RandomGenerator { state }, 0, TURNS_BETWEEN_OFFERS) == 0 {
+            return state;
+        }
+    }
+}
+
+/// `allied_invasion`'s case, most often before independence and with a generator about to
+/// make an offer; the current power the player most often, with gold below each price, at
+/// it and above it; each power at peace with the player and not; at each level of
+/// difficulty.
+fn random_mercenary_offer_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const INDEPENDENCE_DECLARED: i16 = 0x0001;
+    const TREATIES: [u8; 4] = [0, 0x40, 0x60, 0x20];
+    const GOLD: [i32; 8] = [0, 799, 800, 2400, 5000, 9000, 20000, -5];
+    const NAMES: [i16; 4] = [0, 1, 2, 5];
+    // The offer's popup has options and no check boxes.
+    const NO_CHECK_BOXES_FLIPPED: u16 = 0;
+    let mut case = random_allied_landing_case(dice, region);
+    case.run.flipped_checks = NO_CHECK_BOXES_FLIPPED;
+    let landing = case
+        .allied_landing
+        .as_mut()
+        .expect("allied_invasion's case");
+    landing.mercenaries = 0;
+    landing.game_flags &= !INDEPENDENCE_DECLARED;
+    if dice.roll(6) == 0 {
+        landing.game_flags |= INDEPENDENCE_DECLARED;
+    }
+    if dice.roll(5) != 0 {
+        landing.generator_state = state_that_offers(dice);
+    }
+    let player = landing.player_nation;
+    let any_power = dice.roll(4) as i16;
+    case.mercenary_offer = Some(MercenaryOfferCase {
+        difficulty: dice.roll(5) as i16,
+        current_nation: dice.pick(&[player, player, player, any_power]),
+        gold: dice.pick(&GOLD),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&TREATIES))),
+        kind_names: std::array::from_fn(|_| dice.pick(&NAMES)),
+    });
+    case
+}
+
+/// Offers made and not, before independence and after; by the player's own power and by
+/// others at peace with it and not; every size of offer, at every level of difficulty, to
+/// treasuries that hold the price and do not; paid for, refused and not answered, and
+/// landed as `allied_invasion`'s cases land.
+///
+/// Left out: as for `allied_invasion`; levels of difficulty past the last, whose prices
+/// pass 16 bits.
+#[test]
+fn buy_mercs_matches_the_original() {
+    let mut dice = Dice(0x5f9a);
+    let cases: Vec<AskCase> = [0x5f9b, 0x5f9c]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_mercenary_offer_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("buy_mercs cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "buy_mercs",
+        |game, system, controls, report, _, _, fonts| {
+            let mut clock = ClockReporting { ticks: 0 };
+            with_the_map_asked_over(|mini_map, _| {
+                let windows = LandingWindows {
+                    report,
+                    mini_map,
+                    fonts,
+                };
+                buy_mercs(game, system, &mut clock, controls, &windows);
             });
             0
         },

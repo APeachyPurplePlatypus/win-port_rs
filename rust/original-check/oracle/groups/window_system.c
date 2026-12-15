@@ -17044,6 +17044,7 @@ extern Font *g_popup_font_small;
     "DEADCONVERTS\0Converts lose faith\n\0" \
     "INTERVENE\0The %STRING1 land near %STRING0\n\0" \
     "MERCS\0%STRING1 mercenaries land near %STRING0\n\0" \
+    "MERCENARIES\0%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -22467,22 +22468,22 @@ struct allied_landing_case {
     i16 mood;
 } __attribute__((packed));
 
-static int allied_landed(void *name, int chosen, void *typed, int kind)
+static struct allied_landing_case landing_given;
+
+/* Reads the sound's, the map's, unit_activate's and the landing's cases, and sets the game
+ * up for them. */
+static void set_up_the_landing(void)
 {
     struct sound_case sound;
     struct map_region_case region;
     struct unit_activation_case given;
-    struct allied_landing_case landing;
+    struct allied_landing_case *landing = &landing_given;
     int power;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
     if (!read_exactly(&sound, sizeof sound))
         exit(1);
     set_up_the_map_asked_over(&region);
-    if (!read_exactly(&given, sizeof given) || !read_exactly(&landing, sizeof landing))
+    if (!read_exactly(&given, sizeof given) || !read_exactly(landing, sizeof *landing))
         exit(1);
     g_sound_music = sound.music;
     g_sound_event_music = sound.event_music;
@@ -22501,27 +22502,30 @@ static int allied_landed(void *name, int chosen, void *typed, int kind)
         g_nation_text[power].control = given.controls[power];
         __builtin_memcpy((unsigned char *)&g_nations[power] + EXPLORE_FATHER_BITS,
                          given.fathers[power], EXPLORE_FATHER_BYTES);
-        g_game.force[power] = landing.forces[power];
-        g_merc[power] = landing.offered[power];
-        g_nation_adjective[power] = landing.adjectives[power];
+        g_game.force[power] = landing->forces[power];
+        g_merc[power] = landing->offered[power];
+        g_nation_adjective[power] = landing->adjectives[power];
     }
     for (power = 0; power < EXPLORE_BUILDINGS; power++)
         g_buildings[power].next_level = given.greater_buildings[power];
     g_hint6_shown = 1;
-    __builtin_memcpy(g_nation_unit_count, landing.unit_counts, EXPLORE_POWERS);
-    g_game.player_nation = landing.player_nation;
-    g_game.mother_country_idx = landing.mother_country;
-    g_game.intervention_nation = landing.intervention_nation;
-    g_game.merc_nation = landing.mercenary_nation;
-    g_game.game_flags = landing.game_flags;
-    generator_state = landing.generator_state;
-    g_mood = landing.mood;
+    __builtin_memcpy(g_nation_unit_count, landing->unit_counts, EXPLORE_POWERS);
+    g_game.player_nation = landing->player_nation;
+    g_game.mother_country_idx = landing->mother_country;
+    g_game.intervention_nation = landing->intervention_nation;
+    g_game.merc_nation = landing->mercenary_nation;
+    g_game.game_flags = landing->game_flags;
+    generator_state = landing->generator_state;
+    g_mood = landing->mood;
     g_cur_colony_rec = g_colonies;
     __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
     __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
-    copy_to_port_listener = note_copy_to_port;
-    allied_invasion(landing.mercenaries);
-    copy_to_port_listener = 0;
+}
+
+static void write_the_landing(void)
+{
+    int power;
+
     write_i16(g_sound_music);
     write_i16(g_sound_event_music);
     write_i16(g_sound_effects);
@@ -22543,10 +22547,77 @@ static int allied_landed(void *name, int chosen, void *typed, int kind)
         write_i16(g_game.force[power]);
     write_exactly(g_nation_unit_count, EXPLORE_POWERS);
     write_exactly(&generator_state, 4);
+}
+
+static int allied_landed(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    copy_to_port_listener = note_copy_to_port;
+    allied_invasion(landing_given.mercenaries);
+    copy_to_port_listener = 0;
+    write_the_landing();
     return 0;
 }
 
 static void run_allied_invasion_cases(void) { run_popup_ask_cases(allied_landed); }
+
+/* buy_mercs
+ * Run as allied_invasion's runner runs it, on the same case, which goes on with the
+ * difficulty, the current power (16-bit each), its gold (32-bit), what each power holds its
+ * treaty with each to be (one byte each, by power), and the names of dragoons, cavalry and
+ * artillery (16-bit each). The texts served are the search's, and MERCENARIES is among the
+ * texts served, shown with the original popm (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as allied_invasion's, then the mercenaries' power, the
+ * mercenaries offered (16-bit each) and the current power's gold (32-bit) */
+extern void buy_mercs(void);
+
+struct mercenary_offer_case {
+    i16 difficulty;
+    i16 current_nation;
+    i32 gold;
+    unsigned char treaties[EXPLORE_POWERS][EXPLORE_POWERS];
+    i16 kind_names[3];
+} __attribute__((packed));
+
+/* Dragoons, cavalry and artillery. */
+static const int kinds_named[3] = {4, 8, 11};
+
+static int mercenaries_offered(void *name, int chosen, void *typed, int kind)
+{
+    struct mercenary_offer_case offer;
+    int power;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    if (!read_exactly(&offer, sizeof offer))
+        exit(1);
+    g_game.difficulty = (unsigned char)offer.difficulty;
+    g_cur_nation_rec = &g_nations[offer.current_nation];
+    g_cur_nation_rec->gold = offer.gold;
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        __builtin_memcpy(g_nations[power].rel, offer.treaties[power], EXPLORE_POWERS);
+    for (power = 0; power < 3; power++)
+        g_unit_types[kinds_named[power]].name = offer.kind_names[power];
+    serve_the_search_pool();
+    copy_to_port_listener = note_copy_to_port;
+    buy_mercs();
+    copy_to_port_listener = 0;
+    write_the_landing();
+    write_i16(g_game.merc_nation);
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        write_i16((i16)g_merc[power]);
+    write_exactly(&g_cur_nation_rec->gold, 4);
+    return 0;
+}
+
+static void run_buy_mercs_cases(void) { run_popup_ask_cases(mercenaries_offered); }
 
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
@@ -28245,6 +28316,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GameBrains_UnitActivate", run_GameBrains_UnitActivate_cases },
     { "unit_rules", run_unit_rules_cases },
     { "allied_invasion", run_allied_invasion_cases },
+    { "buy_mercs", run_buy_mercs_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
