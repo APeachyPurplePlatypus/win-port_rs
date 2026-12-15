@@ -18325,6 +18325,91 @@ static void draw_combat_analysis(void)
 }
 static void run_combat_analysis_cases(void) { run_drawn_cases(draw_combat_analysis); }
 
+/* ReportWin_ReportsForeign
+ * Draws the foreign affairs report on the drawn window for the power drawn.numbers[0], a
+ * stretch of its calls at a time as ReportWin_EconReport2's runner does, from the call
+ * drawn.more[0] on. The game's flags are nought, so independence is not declared. Misc
+ * words are numbered as number_the_misc_words does; power p's name is text
+ * FOREIGN_NAME_WORDS + p and its adjective text FOREIGN_ADJECTIVE_WORDS + p. The case goes
+ * on after the drawn case with:
+ * case:    each power's leader (FOREIGN_LEADER_BYTES bytes each, the rest of the name
+ *          noughts); each power's flags, support and first byte of its fathers (one byte
+ *          each); each power's treaty with each power (one byte each); the power withdrawn
+ *          and whether the whole map is shown (16-bit each); each power's colonies (one
+ *          byte), average colony (16-bit), population (one byte), military power (16-bit),
+ *          privateers, frigates and holds (one byte each)
+ * answer:  noughts for the drawn case's two numbers. */
+#define FOREIGN_POWERS 4
+#define FOREIGN_LEADER_BYTES 8
+#define FOREIGN_NAME_WORDS 40
+#define FOREIGN_ADJECTIVE_WORDS 44
+#define FOREIGN_PRIVATEER 16
+#define FOREIGN_FRIGATE 17
+#define FOREIGN_TREATIES 52
+
+struct foreign_report_case {
+    char leaders[FOREIGN_POWERS][FOREIGN_LEADER_BYTES];
+    unsigned char flags[FOREIGN_POWERS];
+    unsigned char supports[FOREIGN_POWERS];
+    unsigned char fathers[FOREIGN_POWERS];
+    unsigned char treaties[FOREIGN_POWERS][FOREIGN_POWERS];
+    i16 mother_country;
+    i16 reveal_all;
+    unsigned char colonies[FOREIGN_POWERS];
+    i16 average_colonies[FOREIGN_POWERS];
+    unsigned char populations[FOREIGN_POWERS];
+    u16 military_powers[FOREIGN_POWERS];
+    unsigned char privateers[FOREIGN_POWERS];
+    unsigned char frigates[FOREIGN_POWERS];
+    unsigned char holds[FOREIGN_POWERS];
+} __attribute__((packed));
+
+extern void ReportWin_ReportsForeign(ReportWin *w, int nation);
+
+static void draw_ReportWin_ReportsForeign(void)
+{
+    struct foreign_report_case foreign;
+    int power;
+    int other;
+
+    if (!read_exactly(&foreign, sizeof foreign))
+        exit(1);
+    for (power = 0; power < FOREIGN_POWERS; power++) {
+        __builtin_memset(g_nation_text[power].leader, 0, sizeof g_nation_text[power].leader);
+        __builtin_memcpy(g_nation_text[power].leader, foreign.leaders[power], FOREIGN_LEADER_BYTES);
+        g_nations[power].flags = foreign.flags[power];
+        g_nations[power].support = foreign.supports[power];
+        g_nations[power].father_bits[0] = foreign.fathers[power];
+        for (other = 0; other < FOREIGN_POWERS; other++)
+            ((unsigned char *)&g_nations[power])[FOREIGN_TREATIES + other] =
+                foreign.treaties[power][other];
+        g_nation_name[power] = FOREIGN_NAME_WORDS + power;
+        g_nation_adjective[power] = FOREIGN_ADJECTIVE_WORDS + power;
+        g_nation_colony_count[power] = foreign.colonies[power];
+        g_avg_colony_size[power] = foreign.average_colonies[power];
+        g_nation_population[power] = foreign.populations[power];
+        g_military_power[power] = foreign.military_powers[power];
+        g_unit_tally[power][FOREIGN_PRIVATEER] = foreign.privateers[power];
+        g_unit_tally[power][FOREIGN_FRIGATE] = foreign.frigates[power];
+        g_nation_cargo_capacity[power] = foreign.holds[power];
+    }
+    g_game.game_flags = 0;
+    g_game.mother_country_idx = foreign.mother_country;
+    g_game.reveal_all = foreign.reveal_all;
+    number_the_misc_words();
+    noting_a_stretch = 1;
+    first_call_noted = drawn.more[0];
+    calls_passed_over = 0;
+    ReportWin_ReportsForeign((ReportWin *)drawn_window, drawn.numbers[0]);
+    noting_a_stretch = 0;
+    drawn_result = 0;
+    second_drawn_result = 0;
+}
+static void run_ReportWin_ReportsForeign_cases(void)
+{
+    run_drawn_cases(draw_ReportWin_ReportsForeign);
+}
+
 /* DrawVillages and DrawVillagesRegion
  * Draw the settlements of the village's case, read after the drawn case, as TeepeeDraw's
  * runner draws one. The village's case goes on with the villages' own case:
@@ -29075,6 +29160,7 @@ const struct oracle_runner window_system_runners[] = {
     { "FortDraw", run_FortDraw_cases },
     { "TeepeeDraw", run_TeepeeDraw_cases },
     { "combat_analysis", run_combat_analysis_cases },
+    { "ReportWin_ReportsForeign", run_ReportWin_ReportsForeign_cases },
     { "DrawVillages", run_DrawVillages_cases },
     { "DrawVillagesRegion", run_DrawVillagesRegion_cases },
     { "draw_settlements_view", run_draw_settlements_view_cases },

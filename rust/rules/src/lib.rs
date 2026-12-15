@@ -137,6 +137,7 @@ pub mod file_names;
 pub mod files;
 pub mod fixed_answers;
 pub mod fixed_tables;
+pub mod foreign_affairs_report;
 pub mod foreign_trade;
 pub mod fortification;
 pub mod fortify_orders;

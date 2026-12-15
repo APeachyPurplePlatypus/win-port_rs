@@ -48654,6 +48654,208 @@ mod combat_analysis_check {
     }
 }
 
+/// Matches `struct foreign_report_case` in `oracle/groups/window_system.c`: what a foreign affairs
+/// report case gives beyond the drawn case.
+mod foreign_report_check {
+    use super::*;
+    use colonization_rules::foreign_affairs_report::report_win_reports_foreign;
+    use colonization_rules::nation::{
+        FATHER_BITS_OFFSET, FLAGS_OFFSET as NATION_FLAGS_OFFSET, SUPPORT_OFFSET, TREATIES_OFFSET,
+    };
+
+    const POWERS: usize = 4;
+    const LEADER_BYTES: usize = 8;
+    const NAME_WORDS: i16 = 40;
+    const ADJECTIVE_WORDS: i16 = 44;
+    const PRIVATEER: usize = 16;
+    const FRIGATE: usize = 17;
+    const HEADER_WHOLE_MAP_SHOWN_OFFSET: usize = 34;
+
+    #[derive(Clone)]
+    struct ForeignCase {
+        drawn: DrawnCase,
+        leaders: [[u8; LEADER_BYTES]; POWERS],
+        flags: [u8; POWERS],
+        supports: [u8; POWERS],
+        fathers: [u8; POWERS],
+        treaties: [[u8; POWERS]; POWERS],
+        mother_country: i16,
+        whole_map_shown: i16,
+        colonies: [u8; POWERS],
+        average_colonies: [i16; POWERS],
+        populations: [u8; POWERS],
+        military_powers: [u16; POWERS],
+        privateers: [u8; POWERS],
+        frigates: [u8; POWERS],
+        holds: [u8; POWERS],
+    }
+
+    impl DrawnCaseWithMore for ForeignCase {
+        fn drawn(&self) -> &DrawnCase {
+            &self.drawn
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let mut bytes = self.leaders.concat();
+            bytes.extend(self.flags);
+            bytes.extend(self.supports);
+            bytes.extend(self.fathers);
+            bytes.extend(self.treaties.concat());
+            bytes.extend(numbers_bytes(&[self.mother_country, self.whole_map_shown]));
+            bytes.extend(self.colonies);
+            bytes.extend(numbers_bytes(&self.average_colonies));
+            bytes.extend(self.populations);
+            bytes.extend(
+                self.military_powers
+                    .iter()
+                    .flat_map(|power| power.to_le_bytes()),
+            );
+            bytes.extend(self.privateers);
+            bytes.extend(self.frigates);
+            bytes.extend(self.holds);
+            bytes
+        }
+    }
+
+    fn put_the_foreign_case(game: &mut Game, case: &ForeignCase) {
+        for power in 0..POWERS {
+            let leader = &mut game.nation_texts[power].0[..LEADER_BYTES];
+            leader.copy_from_slice(&case.leaders[power]);
+            let nation = &mut game.nations[power].0;
+            nation[NATION_FLAGS_OFFSET] = case.flags[power];
+            nation[SUPPORT_OFFSET] = case.supports[power];
+            nation[FATHER_BITS_OFFSET] = case.fathers[power];
+            nation[TREATIES_OFFSET..][..POWERS].copy_from_slice(&case.treaties[power]);
+            game.nation_names[power] = NAME_WORDS + power as i16;
+            game.nation_adjectives[power] = ADJECTIVE_WORDS + power as i16;
+            let standings = &mut game.standings;
+            standings.colony_counts[power] = case.colonies[power];
+            standings.average_colony_sizes[power] = case.average_colonies[power];
+            standings.populations[power] = case.populations[power];
+            standings.military_powers[power] = case.military_powers[power];
+            standings.unit_tallies[power][PRIVATEER] = case.privateers[power];
+            standings.unit_tallies[power][FRIGATE] = case.frigates[power];
+            standings.cargo_capacities[power] = case.holds[power];
+        }
+        game.header.set_game_flags(0);
+        game.header.set_mother_country(case.mother_country);
+        game.header.0[HEADER_WHOLE_MAP_SHOWN_OFFSET..][..2]
+            .copy_from_slice(&case.whole_map_shown.to_le_bytes());
+        number_the_misc_words(game);
+    }
+
+    fn draw_foreign_report(
+        case: &ForeignCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        put_the_foreign_case(game, case);
+        let mut window = ReportWindowParts {
+            child: child_window_of_all_bytes(0).0,
+            close_button: filled_image_button(0),
+            report: ReportWindow::default(),
+        };
+        window.child.window.port = case.drawn.port();
+        window.child.frame = case.drawn.frame();
+        let mut controls = Controls::default();
+        report_win_reports_foreign(
+            game,
+            system,
+            &mut controls,
+            &mut window,
+            case.drawn.numbers[0],
+            START_FONTS[0],
+        );
+        ([0, 0], Vec::new())
+    }
+
+    /// A leader's name of no letters up to seven, ended by noughts.
+    fn random_leader(dice: &mut Dice) -> [u8; LEADER_BYTES] {
+        let length = dice.roll(LEADER_BYTES as u32) as usize;
+        std::array::from_fn(|place| {
+            if place < length {
+                b'a' + dice.roll(26) as u8
+            } else {
+                0
+            }
+        })
+    }
+
+    fn random_foreign_case(dice: &mut Dice, window: &DrawnCase) -> ForeignCase {
+        const VIEWERS: [i16; 6] = [0, 1, 2, 3, 3, 4];
+        const FLAGS: [u8; 5] = [0, 4, 0xff, 0xfb, 1];
+        const SUPPORTS: [u8; 7] = [0, 1, 33, 50, 99, 100, 127];
+        const FATHERS: [u8; 4] = [0, 0x10, 0xff, 0xef];
+        const TREATIES: [u8; 9] = [0, 0x20, 0x60, 0x40, 0xff, 0x22, 0x21, 0x5f, 0xdf];
+        const MOTHER_COUNTRIES: [i16; 6] = [-1, -1, 0, 1, 2, 3];
+        const WHOLE_MAP_SHOWN: [i16; 4] = [0, 0, 1, -1];
+        const COUNTS: [u8; 6] = [0, 1, 7, 99, 200, 255];
+        const AVERAGES: [i16; 5] = [0, 1, -1, 12, 300];
+        const MILITARY_POWERS: [u16; 6] = [0, 7, 8, 800, 0xffff, 0x8000];
+
+        let pick_each = |dice: &mut Dice, given: &[u8]| -> [u8; POWERS] {
+            std::array::from_fn(|_| dice.pick(given))
+        };
+        let numbers = [dice.pick(&VIEWERS), 0, 0, 0, 0, 0];
+        ForeignCase {
+            drawn: DrawnCase { numbers, ..*window },
+            leaders: std::array::from_fn(|_| random_leader(dice)),
+            flags: pick_each(dice, &FLAGS),
+            supports: pick_each(dice, &SUPPORTS),
+            fathers: pick_each(dice, &FATHERS),
+            treaties: std::array::from_fn(|_| pick_each(dice, &TREATIES)),
+            mother_country: dice.pick(&MOTHER_COUNTRIES),
+            whole_map_shown: dice.pick(&WHOLE_MAP_SHOWN),
+            colonies: pick_each(dice, &COUNTS),
+            average_colonies: std::array::from_fn(|_| dice.pick(&AVERAGES)),
+            populations: pick_each(dice, &COUNTS),
+            military_powers: std::array::from_fn(|_| dice.pick(&MILITARY_POWERS)),
+            privateers: pick_each(dice, &COUNTS),
+            frigates: pick_each(dice, &COUNTS),
+            holds: pick_each(dice, &COUNTS),
+        }
+    }
+
+    /// Each power the report is for, and one past them; leaders of each length; each
+    /// power free and not, with and without Jan de Witt, met and not, at war and at peace,
+    /// with each power withdrawn and none; the whole map shown and not; figures of every
+    /// size a byte or a word gives them. Each case is compared a stretch of calls at a
+    /// time, until a stretch the port leaves short.
+    ///
+    /// Left out: independence declared, for which the report is not drawn but says so
+    /// through `popm` and closes the window, which the checks of those two routines
+    /// cover; a support and a population whose product leaves 16 bits, where the oracle's
+    /// 32-bit arithmetic does not wrap as the original's does.
+    #[test]
+    fn report_win_reports_foreign_matches_the_original() {
+        const CASES_WANTED: usize = 400;
+        let mut dice = Dice(0xf0e1);
+        let windows = drawn_windows();
+        let mut cases = Vec::new();
+        for number in 0..CASES_WANTED {
+            let mut case = random_foreign_case(&mut dice, &windows[number % windows.len()]);
+            let mut game = case.drawn.game();
+            let mut system = case.drawn.system();
+            draw_foreign_report(&case, &mut game, &mut system);
+            for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+                case.drawn.more[0] = first_call_noted as i16;
+                cases.push(case.clone());
+            }
+        }
+        assert_drawn_with_more_as_the_original(
+            "ReportWin_ReportsForeign",
+            &cases,
+            |case, game, system| {
+                let answer = draw_foreign_report(case, game, system);
+                let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
+                system.calls.drain(..first_call_noted);
+                system.calls.truncate(NOTED_CALLS);
+                answer
+            },
+        );
+    }
+}
+
 /// Matches `struct villages_case` in `oracle/groups/window_system.c`: the settlements of a
 /// village's case drawn over a view of its map.
 struct VillagesCase {
