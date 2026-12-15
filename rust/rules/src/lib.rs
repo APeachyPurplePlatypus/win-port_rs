@@ -5,6 +5,7 @@
 
 pub mod about_credits;
 pub mod about_pictures;
+pub mod about_window_making;
 pub mod advisor_reports;
 pub mod allied_landing;
 pub mod arithmetic;

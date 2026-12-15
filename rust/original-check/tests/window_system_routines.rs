@@ -2532,8 +2532,8 @@ impl Drawing for NotingSystem {
         noted.long_number = u32::from(height as u16) | u32::from(transparent) << 16;
     }
 
-    /// Matches the oracle's stand-in: the picture is as large as `pair` says, and its
-    /// surface is `PICTURE_SURFACE`.
+    /// Matches the oracle's stand-in: the picture is as large as the runner sizes it, or
+    /// else as `pair` says, and its surface is `PICTURE_SURFACE`.
     fn load_picture(
         &mut self,
         port: &mut Port,
@@ -2549,7 +2549,7 @@ impl Drawing for NotingSystem {
         } else {
             2 * u32::from(colors == GAME_PALETTE_AT)
         };
-        (port.width, port.height) = self.pair;
+        (port.width, port.height) = sized_picture(picture).unwrap_or(self.pair);
         port.window = PICTURE_SURFACE;
         port.pixels = PICTURE_PIXELS;
         port.rows = PICTURE_ROWS;
@@ -2699,8 +2699,9 @@ impl Drawing for NotingSystem {
 
     /// Matches the oracle's stand-in: the picture is marked with its resource, as a picture
     /// is numbered by the left edge of its bounds, and has no memory of its own.
+    /// Matches the oracle's stand-in, which clears every byte of the picture.
     fn init_sprite(&mut self, sprite: &mut Sprite, resource: i16) {
-        *sprite = Sprite::EMPTY;
+        *sprite = Sprite::default();
         sprite.bounds.left = resource;
         if let Some(width_of) = self.picture_widths {
             sprite.area.right = width_of(resource);
@@ -3094,6 +3095,12 @@ thread_local! {
     /// While a routine is given a clock of its own beside the system, the ticks the two
     /// read in turn, as the oracle's one clock gives them.
     static TICKS_LENT_TO_A_CLOCK: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+thread_local! {
+    /// Matches the oracle's `sized_pictures`: the sizes a runner gives pictures by their
+    /// numbers; the others are as large as `pair` says.
+    static SIZED_PICTURES: RefCell<Vec<(i16, (i16, i16))>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A clock that reads the popup's ticks with the system, moving them on by the popup's step
@@ -60512,7 +60519,12 @@ mod credits_check {
             }
             AboutWindowParts {
                 window,
-                backdrop: Screen::default(),
+                backdrop: EventWindowParts {
+                    screen: Screen::default(),
+                    table: EventTable::EMPTY,
+                    events: EventWindow::default(),
+                },
+                colors: ColorTable::default(),
                 saved_colors: [0; GAME_COLOR_BYTES],
                 page: Port {
                     width: self.page_size[0],
@@ -60700,7 +60712,7 @@ mod credits_check {
 
         fn about(&self) -> AboutWindowParts {
             let mut about = self.credits.about();
-            about.backdrop.window = ABOUT_BACKDROP_WINDOW;
+            about.backdrop.screen.window = ABOUT_BACKDROP_WINDOW;
             about.window.table.handlers[Event::KeyDown as usize] = ABOUT_WIN_KEYS;
             for (color, value) in about.saved_colors.iter_mut().zip(self.first_saved_color..) {
                 *color = value as u8;
@@ -60766,6 +60778,188 @@ mod credits_check {
             ported_results.extend(case.ported_results().0);
         }
         assert_matches_original("AboutWin_DoCredits", &oracle_input, &ported_results);
+    }
+}
+
+fn sized_picture(picture: i16) -> Option<(i16, i16)> {
+    SIZED_PICTURES.with(|sized| {
+        sized
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(number, _)| *number == picture)
+            .map(|(_, size)| *size)
+    })
+}
+
+/// Matches the runner of AboutWin::AboutWin in `oracle/groups/window_system.c`.
+mod about_making_check {
+    use super::*;
+    use colonization_rules::about_window_making::about_win_ctor;
+    use colonization_rules::event_table::{
+        set_on_keydown_1060_867d, set_on_lbutton_down_1060_8644,
+    };
+    use colonization_rules::window_marks::{ABOUT_WIN_KEYS, ABOUT_WIN_MOUSE};
+
+    const PAGE_PICTURE: i16 = 0x2ee;
+    const TILE_PICTURE: i16 = 0xcb;
+
+    struct MakingCase {
+        window_made: u32,
+        random: u32,
+        desktop: Rect,
+        palette: u16,
+        page_size: (i16, i16),
+        tile_size: (i16, i16),
+        step: i16,
+        is_done: bool,
+    }
+
+    impl MakingCase {
+        fn oracle_input(&self) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            bytes.extend(self.window_made.to_le_bytes());
+            bytes.extend(self.random.to_le_bytes());
+            extend_with_edges(&mut bytes, self.desktop);
+            bytes.extend(self.palette.to_le_bytes());
+            for number in [
+                self.page_size.0,
+                self.page_size.1,
+                self.tile_size.0,
+                self.tile_size.1,
+                self.step,
+            ] {
+                bytes.extend(number.to_le_bytes());
+            }
+            bytes.push(u8::from(self.is_done));
+            bytes
+        }
+
+        fn ported_results(&self) -> Vec<u8> {
+            let mut system = noting_system(self.window_made);
+            system.desktop = self.desktop;
+            let mut game = Game::blank();
+            game.random.state = self.random;
+            game.game_palette = colors_of_palette(self.palette);
+            game.about_step = self.step;
+            game.is_about_done = self.is_done;
+            SIZED_PICTURES.with(|sized| {
+                *sized.borrow_mut() = vec![
+                    (PAGE_PICTURE, self.page_size),
+                    (TILE_PICTURE, self.tile_size),
+                ];
+            });
+            let about = about_win_ctor(&mut game, &mut system, INITIALISED_SCREEN_AT);
+            SIZED_PICTURES.with(|sized| sized.borrow_mut().clear());
+
+            let mut bytes = Vec::new();
+            bytes.extend(game.about_step.to_le_bytes());
+            bytes.push(u8::from(game.is_about_done));
+            bytes.extend(game.random.state.to_le_bytes());
+            bytes.extend(about.colors.palette.to_le_bytes());
+            bytes.extend(about.colors.seed.to_le_bytes());
+            bytes.extend(about.saved_colors);
+            extend_with_window_part(&mut bytes, &about.window.screen, &about.window.table);
+            extend_with_window_part(&mut bytes, &about.backdrop.screen, &about.backdrop.table);
+            for port in [
+                &about.window.port,
+                &about.page,
+                &about.background,
+                &about.overlay,
+            ] {
+                bytes.extend(port.width.to_le_bytes());
+                bytes.extend(port.height.to_le_bytes());
+                bytes.extend(port.window.0.to_le_bytes());
+            }
+            for area in [about.whole, about.top_strip, about.bottom_strip] {
+                extend_with_edges(&mut bytes, area);
+            }
+            extend_with_picture(&mut bytes, &about.pictures.logo);
+            for letter in &about.pictures.letters {
+                extend_with_picture(&mut bytes, letter);
+            }
+            extend_with_picture(&mut bytes, &about.tile);
+            bytes.extend(about.shown.iter().flat_map(|shown| shown.to_le_bytes()));
+            extend_with_calls(&mut bytes, &system);
+            bytes
+        }
+    }
+
+    fn extend_with_window_part(bytes: &mut Vec<u8>, screen: &Screen, table: &EventTable) {
+        bytes.extend(screen.window.0.to_le_bytes());
+        bytes.extend(screen.style.to_le_bytes());
+        bytes.push(u8::from(screen.color_table == GAME_PALETTE_AT));
+        let mut others = *table;
+        let click = set_on_lbutton_down_1060_8644(&mut others, Handler::NONE);
+        let key = set_on_keydown_1060_867d(&mut others, Handler::NONE);
+        bytes.push(u8::from(click == ABOUT_WIN_MOUSE));
+        bytes.push(u8::from(key == ABOUT_WIN_KEYS));
+        let other_bytes = others
+            .handlers
+            .iter()
+            .filter(|handler| **handler != Handler::NONE)
+            .count()
+            * size_of::<Handler>();
+        bytes.extend((other_bytes as i16).to_le_bytes());
+    }
+
+    fn extend_with_picture(bytes: &mut Vec<u8>, picture: &Sprite) {
+        extend_with_edges(bytes, picture.bounds);
+        extend_with_edges(bytes, picture.area);
+        for number in [
+            picture.hot_spot.x,
+            picture.hot_spot.y,
+            picture.scale_x,
+            picture.scale_y,
+        ] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.push(picture.key);
+        bytes.extend(picture.handle.to_le_bytes());
+    }
+
+    /// Each window made and each desktop, with random numbers that draw nought before the
+    /// colour table's seed and that do not, palettes with handles at the ends of 16 bits and
+    /// between, pages and tiles of sizes at the ends of 16 bits and between, among them
+    /// pages lower than a strip, and credits at their first step and later, done and not.
+    #[test]
+    fn about_win_ctor_matches_the_original() {
+        const RANDOM_STATES: [u32; 3] = [0x56da_ebe3, 0, 0xfffe_7fff];
+        const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+        const SIZES: [(i16, i16); 5] = [
+            (0x280, 0x1e0),
+            (0x140, 0x64),
+            (0x10, 0x20),
+            (i16::MAX, i16::MIN),
+            (0, 0),
+        ];
+        const STEPS: [i16; 3] = [0, 0x10, -1];
+
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        let mut variant = 0;
+        for window_made in ANSWERS {
+            for desktop in DESKTOPS {
+                for page_size in SIZES {
+                    for is_done in [false, true] {
+                        variant += 1;
+                        let case = MakingCase {
+                            window_made,
+                            random: cycled(&RANDOM_STATES, variant),
+                            desktop,
+                            palette: cycled(&PALETTES, variant / 2),
+                            page_size,
+                            tile_size: cycled(&SIZES, variant / 3),
+                            step: cycled(&STEPS, variant / 5),
+                            is_done,
+                        };
+                        oracle_input.extend(case.oracle_input());
+                        ported_results.extend(case.ported_results());
+                    }
+                }
+            }
+        }
+        assert_matches_original("AboutWin_ctor", &oracle_input, &ported_results);
     }
 }
 

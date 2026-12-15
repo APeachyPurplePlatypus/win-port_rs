@@ -14,8 +14,8 @@ use crate::host::{Drawing, TickClock, WindowSystem};
 use crate::row_wipe::{do_fizzle, Wipe};
 use crate::screen_area::{rect_width_1060_8865, Rect};
 use crate::window_classes::{FIRST_GAME_COLOR, GAME_COLOR_BYTES, GAME_COLOR_COUNT};
-use crate::window_making::GameWindowParts;
-use crate::window_ref::Screen;
+use crate::window_making::{EventWindowParts, GameWindowParts};
+use crate::window_ref::ColorTable;
 use crate::window_system::{
     msdo_all_tasks_1060_86b6, msget_ticks_1060_87d0, mshide_window_of_1060_87fe,
     show_window_1060_87b1,
@@ -79,7 +79,9 @@ impl CreditSteps {
 pub struct AboutWindowParts {
     pub window: GameWindowParts,
     /// The black window over the whole screen that the window about the game stands on.
-    pub backdrop: Screen,
+    pub backdrop: EventWindowParts,
+    /// The colour table the original makes with the window.
+    pub colors: ColorTable,
     /// The game's colours as they were before the window changed them.
     pub saved_colors: [u8; GAME_COLOR_BYTES],
     /// The page as it is drawn, before it is brought onto the window.
@@ -122,7 +124,7 @@ pub fn about_win_do_credits(
     mshide_window_of_1060_87fe(host, &about.window.screen);
     host.fill_game_palette(FIRST_GAME_COLOR, GAME_COLOR_COUNT, &about.saved_colors);
     msdo_all_tasks_1060_86b6(host);
-    mshide_window_of_1060_87fe(host, &about.backdrop);
+    mshide_window_of_1060_87fe(host, &about.backdrop.screen);
     msdo_all_tasks_1060_86b6(host);
 }
 
