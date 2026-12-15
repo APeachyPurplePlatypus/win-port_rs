@@ -233,7 +233,7 @@ use colonization_rules::map_clicks::{
 };
 use colonization_rules::map_colonies::{draw_colonies, draw_colonies_region, draw_colonies_view};
 use colonization_rules::map_cursor_update::game_brains_cursor_update;
-use colonization_rules::map_icon_slide::map_win_slide_icon;
+use colonization_rules::map_icon_slide::{animate_unit_move, map_win_slide_icon};
 use colonization_rules::map_making::{blob, blob2, bloop, do_rivers, elevate, island, BrushBounds};
 use colonization_rules::map_marker::{draw_marker, map_draw_marker, WITH_THE_PICTURE};
 use colonization_rules::map_pictures::{
@@ -55002,6 +55002,166 @@ fn map_win_slide_icon_matches_the_original() {
         .collect();
     eprintln!("MapWin_SlideIcon cases: {}", cases.len());
     assert_drawn_with_more_as_the_original("MapWin_SlideIcon", &cases, slide_icon_case);
+}
+
+/// A case of `animate_unit_move`: as `MapWin_SlideIcon`'s, then the other unit drawn, or -1
+/// for none, and the first of the calls noted. A case's stretches share its slide.
+struct AnimateCase {
+    slide: Rc<SlideIconCase>,
+    other_unit: i16,
+    first_call_noted: i16,
+}
+
+impl DrawnCaseWithMore for AnimateCase {
+    fn drawn(&self) -> &DrawnCase {
+        self.slide.drawn()
+    }
+
+    fn more_input(&self) -> Vec<u8> {
+        let mut bytes = self.slide.more_input();
+        bytes.extend(numbers_bytes(&[self.other_unit, self.first_call_noted]));
+        bytes
+    }
+}
+
+fn animate_case(
+    case: &AnimateCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) -> ([i16; 2], Vec<u8>) {
+    animate_unit_move_making_every_call(case, game, system);
+    let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
+    system.calls.drain(..first_call_noted);
+    system.calls.truncate(NOTED_CALLS);
+    let mut answer = map_region_state(game);
+    answer.extend(numbers_bytes(&[
+        game.view.center_column,
+        game.view.center_row,
+        game.cursor.column,
+        game.cursor.row,
+        i16::from(game.is_second_blink_half),
+    ]));
+    (NO_NUMBERS, answer)
+}
+
+fn animate_unit_move_making_every_call(
+    case: &AnimateCase,
+    game: &mut Game,
+    system: &mut NotingSystem,
+) {
+    let slide = &case.slide;
+    let map_area = set_up_map_region(&slide.region, game);
+    game.units.records[0] = Unit(slide.unit);
+    game.units.records[1] = Unit(slide.carrier);
+    game.header.set_unit_count(slide.unit_count);
+    game.header.set_game_flags(slide.game_flags);
+    game.header.set_view_mode(slide.view_mode);
+    game.is_second_blink_half = slide.is_second_blink_half != 0;
+    let [column, row] = slide.cursor;
+    game.cursor = MapCursor { column, row };
+    let drawn = case.drawn();
+    let mini_map = MiniMapPicture {
+        port: &drawn.port(),
+        screen: &drawn.screen(),
+        frame: &drawn.frame().rect,
+        map_area: &map_area,
+    };
+    let [to_column, to_row] = slide.to;
+    animate_unit_move(
+        game,
+        system,
+        &mut Controls::default(),
+        &report_window_showing(-1),
+        &mini_map,
+        0,
+        slide.flags,
+        case.other_unit,
+        slide.from(),
+        (to_column, to_row),
+        START_FONTS[0],
+    );
+}
+
+/// Whether the box `animate_unit_move` shows the slide in, which the original gives in dots
+/// where squares of the map belong, stays inside 16 bits once taken for squares, with room
+/// to spare for the map window's frame.
+fn is_animation_shown_in_sixteen_bits(case: &AnimateCase) -> bool {
+    const ROOM_FOR_THE_FRAME: i32 = 0x400;
+    let mut game = case.drawn().game();
+    let mut system = case.drawn().system();
+    animate_unit_move_making_every_call(case, &mut game, &mut system);
+    let view = game.view;
+    let square_size = i32::from(map_win_tile_size(&game.map_window.map));
+    let (from, to) = (case.slide.from(), case.slide.to);
+    let spanned = |first: i16, last: i16| if first == last { 1 } else { 2 };
+    let first_column = i32::from(from.0.min(to[0]));
+    let first_row = i32::from(from.1.min(to[1]));
+    let left = (first_column - i32::from(view.first_column)) * square_size + 10;
+    let top = (first_row - i32::from(view.first_row)) * square_size + 0x20;
+    let width = spanned(from.0, to[0]) * square_size;
+    let height = spanned(from.1, to[1]) * square_size;
+    let in_dots = |square: i32, first_shown: i16, dots_a_square: i16| {
+        (square - i32::from(first_shown)) * i32::from(dots_a_square)
+    };
+    let fits = |dots: i32| dots.abs() + ROOM_FOR_THE_FRAME <= i32::from(i16::MAX);
+    [
+        (left - 1, top - 1, width + 1, height + 1),
+        (left, top, width, height),
+    ]
+    .into_iter()
+    .all(|(column, row, columns, rows)| {
+        let x = in_dots(column, view.first_column, view.square_width);
+        let y = in_dots(row, view.first_row, view.square_height);
+        let shown_width = columns * i32::from(view.square_width);
+        let shown_height = rows * i32::from(view.square_height);
+        fits(x) && fits(y) && fits(x + shown_width) && fits(y + shown_height)
+    })
+}
+
+/// The flags `animate_unit_move` is given: those the game draws a slid picture with, each
+/// with and without the flag that has the other unit drawn again.
+const ANIMATED_FLAGS: [i16; 8] = [0, 0x10, 0x40, 0x50, 0x80, 0x90, 0xc0, 0xd0];
+
+/// A unit's picture animated as `MapWin_SlideIcon`'s cases slide it, with each flag the game
+/// draws one with, and without another unit and with unit 1 as the other unit, on the same
+/// square or another. Each case is compared a stretch of calls at a time.
+///
+/// Left out: as for `MapWin_SlideIcon`; a slide whose place in dots, taken for squares of the
+/// map, comes to more than 16 bits hold on the map window, where the 1995 program wraps.
+#[test]
+fn animate_unit_move_matches_the_original() {
+    let mut dice = Dice(0x51e3);
+    let cases: Vec<AnimateCase> = [0x51e4, 0x51e5, 0x51e6, 0x51e7]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| {
+            let mut slide = random_slide_icon_case(&mut dice, region);
+            slide.flags = dice.pick(&ANIMATED_FLAGS);
+            AnimateCase {
+                slide: Rc::new(slide),
+                other_unit: dice.pick(&[-1, 1]),
+                first_call_noted: 0,
+            }
+        })
+        .filter(|case| !is_slid_unit_on_unrecorded_colony(&case.slide))
+        .filter(|case| !is_map_window_as_large_as_the_map(case.drawn()))
+        .filter(is_animation_shown_in_sixteen_bits)
+        .flat_map(|case| {
+            let mut game = case.drawn().game();
+            let mut system = case.drawn().system();
+            animate_unit_move_making_every_call(&case, &mut game, &mut system);
+            (0..=system.calls.len())
+                .step_by(NOTED_CALLS)
+                .map(move |first_call| AnimateCase {
+                    slide: Rc::clone(&case.slide),
+                    first_call_noted: first_call as i16,
+                    ..case
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    eprintln!("animate_unit_move cases: {}", cases.len());
+    assert_drawn_with_more_as_the_original("animate_unit_move", &cases, animate_case);
 }
 
 /// Matches `QUIT_NOTED` in `oracle/groups/window_system.c`: added to the answer when the

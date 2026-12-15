@@ -20319,6 +20319,43 @@ static void draw_MapWin_SlideIcon(void)
 }
 static void run_MapWin_SlideIcon_cases(void) { run_drawn_cases(draw_MapWin_SlideIcon); }
 
+/* animate_unit_move
+ * As MapWin_SlideIcon, then the other unit drawn, -1 for none, and the first of the calls
+ * noted (16-bit each).
+ * answer: as MapWin_SlideIcon's, the calls from the first noted on */
+extern void animate_unit_move(int u, int flags, int other, int x1, int y1, int x2, int y2);
+
+static void draw_animate_unit_move(void)
+{
+    struct map_region_case region;
+    struct slide_case given;
+    i16 other_and_first_call[2];
+
+    set_up_the_map_region(&region);
+    if (!read_exactly(&given, sizeof given)
+        || !read_exactly(other_and_first_call, sizeof other_and_first_call))
+        exit(1);
+    g_units[0] = given.unit;
+    g_units[1] = given.carrier;
+    g_game.unit_count = given.unit_count;
+    g_game.view_mode = given.view_mode;
+    g_cycle_flag = given.cycle_flag;
+    g_game.game_flags = given.game_flags;
+    g_cursor_x = given.cursor[0];
+    g_cursor_y = given.cursor[1];
+    note_from(other_and_first_call[1]);
+    animate_unit_move(0, given.flags, other_and_first_call[0], given.unit.x, given.unit.y,
+                      given.to[0], given.to[1]);
+    noting_a_stretch = 0;
+    write_the_map_region();
+    write_i16(g_map_center_x);
+    write_i16(g_map_center_y);
+    write_i16(g_cursor_x);
+    write_i16(g_cursor_y);
+    write_i16((i16)g_cycle_flag);
+}
+static void run_animate_unit_move_cases(void) { run_drawn_cases(draw_animate_unit_move); }
+
 /* find_city
  * Run as popup_ask's runner runs it, the case's text, letters, typed text and flags unused.
  * The case goes on with a drawn case and DrawMapRegion's, whose region and numbers[0] are not
@@ -31140,6 +31177,7 @@ const struct oracle_runner window_system_runners[] = {
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
     { "MapWin_SlideIcon", run_MapWin_SlideIcon_cases },
+    { "animate_unit_move", run_animate_unit_move_cases },
     { "find_city", run_find_city_cases },
     { "unit_activate", run_unit_activate_cases },
     { "GameBrains_EndUnitTurn", run_GameBrains_EndUnitTurn_cases },
