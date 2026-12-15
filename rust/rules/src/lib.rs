@@ -243,6 +243,7 @@ pub mod opening_tick;
 pub mod orders_menu;
 pub mod ownership;
 pub mod palette_chart;
+pub mod panel_click;
 pub mod path_search;
 pub mod pedia_articles;
 pub mod pedia_entries;

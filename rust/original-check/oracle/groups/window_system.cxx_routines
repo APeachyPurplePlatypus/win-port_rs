@@ -297,3 +297,4 @@ ReportWin_OnLaborClick
 Opening_Play
 StatWin_Stats
 UpdateStats
+StatWin_LeftMouseClick
