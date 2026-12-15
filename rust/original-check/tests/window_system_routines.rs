@@ -726,6 +726,8 @@ enum SystemCall {
     ResetTimer,
     DrawInsetRect,
     StartTimer,
+    OpenResourceFile,
+    CloseResourceFile,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -1706,12 +1708,16 @@ impl Resources for NotingSystem {
         into.copy_from_slice(&served_text(held_at.0)[..into.len()]);
     }
 
-    fn open_resource_file(&mut self, _: &[u8]) -> i16 {
-        unreachable!("no routine checked here opens a file of resources")
+    /// Matches the oracle's `open_noted_resource_file`: the file opens with
+    /// `RESOURCE_FILE_OPENED`.
+    fn open_resource_file(&mut self, name: &[u8]) -> i16 {
+        self.note_text(SystemCall::OpenResourceFile, WindowRef::NONE, name);
+        RESOURCE_FILE_OPENED
     }
 
-    fn close_resource_file(&mut self, _: i16) {
-        unreachable!("no routine checked here closes a file of resources")
+    fn close_resource_file(&mut self, file: i16) {
+        self.note(SystemCall::CloseResourceFile, WindowRef::NONE)
+            .long_number = u32::from(file as u16);
     }
 }
 
@@ -22339,6 +22345,9 @@ fn seats_of_the_runner(fathers: [u8; FATHER_COUNT]) -> FatherSeats {
         tops: std::array::from_fn(|seat| 40 + 12 * seat as i16),
     }
 }
+
+/// Matches the oracle's `ABOUT_RESOURCE_FILE`: the handle a file of resources opens with.
+const RESOURCE_FILE_OPENED: i16 = 0x0b0d;
 
 /// Matches `oracle/groups/window_system.c`.
 const SIZED_PORT_ROWS: FarPointer = FarPointer(0x1060_3700);
@@ -60795,6 +60804,8 @@ fn sized_picture(picture: i16) -> Option<(i16, i16)> {
 /// Matches the runner of AboutWin::AboutWin in `oracle/groups/window_system.c`.
 mod about_making_check {
     use super::*;
+    use colonization_rules::about_box::about_box;
+    use colonization_rules::about_credits::CreditSteps;
     use colonization_rules::about_window_making::{about_win_ctor, about_win_dtor};
     use colonization_rules::event_table::{
         set_on_keydown_1060_867d, set_on_lbutton_down_1060_8644,
@@ -61006,6 +61017,127 @@ mod about_making_check {
             }
         }
         assert_matches_original("AboutWin_dtor", &oracle_input, &ported_results);
+    }
+
+    const CREDITS_FONT_HANDLE: i16 = 0x0e0e;
+
+    #[derive(Clone, Copy)]
+    struct BoxCase {
+        window_made: u32,
+        random: u32,
+        desktop: Rect,
+        palette: u16,
+        page_size: (i16, i16),
+        tile_size: (i16, i16),
+        scale: (i16, i16),
+        first_key_task: i16,
+        first_call_noted: i16,
+    }
+
+    impl BoxCase {
+        fn oracle_input(&self) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            bytes.extend(self.window_made.to_le_bytes());
+            bytes.extend(self.random.to_le_bytes());
+            extend_with_edges(&mut bytes, self.desktop);
+            bytes.extend(self.palette.to_le_bytes());
+            for number in [
+                self.page_size.0,
+                self.page_size.1,
+                self.tile_size.0,
+                self.tile_size.1,
+                self.scale.0,
+                self.scale.1,
+                self.first_key_task,
+                self.first_call_noted,
+            ] {
+                bytes.extend(number.to_le_bytes());
+            }
+            bytes
+        }
+
+        /// The calls the routine makes, the case's stretch of them only, and what it
+        /// leaves behind.
+        fn ported_results(&self) -> (Vec<u8>, usize) {
+            let mut system = noting_system(self.window_made);
+            system.desktop = self.desktop;
+            system.pair = self.scale;
+            let mut game = Game::blank();
+            game.random.state = self.random;
+            game.game_palette = colors_of_palette(self.palette);
+            game.credit_steps = CreditSteps::BLANK;
+            game.father_seats = seats_of_the_runner(std::array::from_fn(|seat| seat as u8));
+            game.fonts.small.handle = CREDITS_FONT_HANDLE;
+            SIZED_PICTURES.with(|sized| {
+                *sized.borrow_mut() = vec![
+                    (PAGE_PICTURE, self.page_size),
+                    (TILE_PICTURE, self.tile_size),
+                ];
+            });
+            FIRST_ABOUT_KEY_TASK.with(|task| task.set(self.first_key_task as usize));
+            about_box(&mut game, &mut system, &Controls::default());
+            FIRST_ABOUT_KEY_TASK.with(|task| task.set(usize::MAX));
+            SIZED_PICTURES.with(|sized| sized.borrow_mut().clear());
+            let calls_made = system.calls.len();
+            let first_call_noted = (self.first_call_noted as usize).min(calls_made);
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            let mut bytes = Vec::new();
+            bytes.extend(game.about_step.to_le_bytes());
+            bytes.push(u8::from(game.is_about_done));
+            bytes.extend(game.random.state.to_le_bytes());
+            extend_with_calls(&mut bytes, &system);
+            (bytes, calls_made)
+        }
+    }
+
+    /// The box with each window made, which is also the clock, the first key pressed at the
+    /// first task, the second or the third, desktops, palettes, pages, tiles and scales of
+    /// several sizes. The calls are compared a stretch at a time.
+    ///
+    /// Left out: tables of the credits other than nought, which
+    /// `about_win_update_credits_matches_the_original` covers.
+    #[test]
+    fn about_box_matches_the_original() {
+        const RANDOM_STATES: [u32; 2] = [0x56da_ebe3, 0];
+        const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+        const SIZES: [(i16, i16); 3] = [(0x280, 0x1e0), (0x10, 0x20), (0, 0)];
+        const SCALES: [(i16, i16); 3] = [(1, 1), (2, 3), (-1, i16::MAX)];
+
+        let mut cases = Vec::new();
+        let mut variant = 0;
+        for window_made in ANSWERS {
+            for first_key_task in 1..=3 {
+                for desktop in DESKTOPS {
+                    variant += 1;
+                    let case = BoxCase {
+                        window_made,
+                        random: cycled(&RANDOM_STATES, variant),
+                        desktop,
+                        palette: cycled(&PALETTES, variant),
+                        page_size: cycled(&SIZES, variant / 2),
+                        tile_size: cycled(&SIZES, variant / 3),
+                        scale: cycled(&SCALES, variant),
+                        first_key_task,
+                        first_call_noted: 0,
+                    };
+                    let (_, calls_made) = case.ported_results();
+                    for first_call_noted in (0..=calls_made).step_by(NOTED_CALLS) {
+                        cases.push(BoxCase {
+                            first_call_noted: first_call_noted as i16,
+                            ..case
+                        });
+                    }
+                }
+            }
+        }
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for case in &cases {
+            oracle_input.extend(case.oracle_input());
+            ported_results.extend(case.ported_results().0);
+        }
+        assert_matches_original("AboutBox", &oracle_input, &ported_results);
     }
 }
 

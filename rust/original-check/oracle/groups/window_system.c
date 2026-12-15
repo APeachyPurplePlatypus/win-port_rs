@@ -182,6 +182,8 @@ enum system_call {
     RESET_TIMER,
     DRAW_INSET_RECT,
     START_TIMER,
+    OPEN_RESOURCE_FILE,
+    CLOSE_RESOURCE_FILE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -274,6 +276,32 @@ static void note_text(struct noted_call *note, const char *text)
 
     for (position = 0; position < TITLE_BYTES - 1 && text[position] != 0; position++)
         note->title[position] = text[position];
+}
+
+/* ResourceFile's constructor and destructor reach these, which hand the file on to the
+ * resource group's stand-ins. While a runner notes files of resources, opening one is also
+ * noted with its name and answered with resource_file_opened, and closing one is noted with
+ * its handle as the long number. */
+extern unsigned MSOpenResFile(const char *name);
+extern void close_resource_dll(unsigned file);
+static int noting_resource_files;
+static u16 resource_file_opened;
+
+unsigned open_noted_resource_file(const char *name)
+{
+    unsigned file = MSOpenResFile(name);
+
+    if (!noting_resource_files)
+        return file;
+    note_text(note_call(OPEN_RESOURCE_FILE, 0), name);
+    return resource_file_opened;
+}
+
+void close_noted_resource_file(unsigned file)
+{
+    close_resource_dll(file);
+    if (noting_resource_files)
+        note_call(CLOSE_RESOURCE_FILE, 0)->long_number = (u16)file;
 }
 
 __attribute__((weak)) void MSDoAllTasks(void) { note_call(DO_ALL_TASKS, 0); }
@@ -14624,6 +14652,111 @@ static void run_AboutWin_dtor_cases(void)
     game_window_initialised = 0;
     object_initialised = &initialised_screen;
     super_backdrop_initialised = 0;
+}
+
+/* AboutBox
+ * The window about the game, made on the routine's stack as for AboutWin::AboutWin's runner,
+ * its credits run with the father seated at each place the runner's father of that number,
+ * every step's group, words and members nought, and from the case's task on each task
+ * pressing a key, as for AboutWin_DoCredits's runner. Files of resources are noted, and open
+ * with ABOUT_RESOURCE_FILE.
+ * case:   the window the system makes, which is also the clock's ticks, and the game's random
+ *         numbers (32-bit each); the desktop's edges, the handle of the game's palette, the
+ *         page's and the tile's width and height, the scale pictures are drawn at, the task
+ *         the first key is pressed at and the first call noted (16-bit each)
+ * answer: the step after (16-bit), whether the credits are done (one byte), the game's
+ *         random numbers after (32-bit), how many calls were noted (one byte) and the calls */
+#define ABOUT_RESOURCE_FILE 0x0b0d
+
+extern void AboutBox(void);
+
+static i16 first_about_box_key_task;
+
+static void press_a_key_in_the_about_box(struct noted_call *note)
+{
+    if (adopted_super_window != 0)
+        note->numbers[0] = sends_away_on_click_or_key(adopted_super_window + PORT_DIALOG_BASE);
+    if (++tasks_handled >= first_about_box_key_task)
+        AboutWin_Keys();
+}
+
+static void run_AboutBox_cases(void)
+{
+    struct {
+        far_ref window_made;
+        u32 random;
+        i16 desktop[4];
+        u16 palette;
+        i16 page_size[2];
+        i16 tile_size[2];
+        i16 scale[2];
+        i16 first_key_task;
+        i16 first_call_noted;
+    } __attribute__((packed)) box_given;
+    int seat, group, member;
+    i16 step;
+    unsigned char done;
+
+    for (seat = 0; seat < FATHER_SEATS; seat++) {
+        g_father_x[seat] = 24 * seat;
+        g_father_y[seat] = 40 + 12 * seat;
+        g_father_order[seat] = (unsigned char)seat;
+    }
+    for (step = 0; step < CREDIT_STEPS; step++)
+        g_step_group[step] = g_step_banner[step] = g_step_footer[step] = 0;
+    for (group = 0; group < CREDIT_GROUPS; group++)
+        for (member = 0; member < CREDIT_GROUP_SIZE; member++)
+            g_group_members[group][member] = 0;
+    g_font_small.hfont = CREDITS_FONT_HANDLE;
+    copy_to_port_listener = note_copy_to_port;
+    do_task_listener = press_a_key_in_the_about_box;
+    first_missing_picture = FIRST_MISSING_LETTER;
+    sized_picture_count = 2;
+    sized_pictures[0].picture = ABOUT_PAGE_PICTURE;
+    sized_pictures[1].picture = ABOUT_TILE_PICTURE_NUMBER;
+    noting_resource_files = 1;
+    resource_file_opened = ABOUT_RESOURCE_FILE;
+    while (read_exactly(&box_given, sizeof box_given)) {
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = box_given.window_made;
+        ticks_to_report = (long)box_given.window_made;
+        __builtin_memcpy(given.desktop, box_given.desktop, sizeof given.desktop);
+        given.pair[0] = box_given.scale[0];
+        given.pair[1] = box_given.scale[1];
+        generator_state = box_given.random;
+        g_game_palette.hpal = box_given.palette;
+        sized_pictures[0].width = box_given.page_size[0];
+        sized_pictures[0].height = box_given.page_size[1];
+        sized_pictures[1].width = box_given.tile_size[0];
+        sized_pictures[1].height = box_given.tile_size[1];
+        first_about_box_key_task = box_given.first_key_task;
+        g_about_step = 0;
+        g_about_done = 0;
+        tasks_handled = 0;
+        adopting_a_stack_super_window = 1;
+        adopted_super_window = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        noting_a_stretch = 1;
+        first_call_noted = box_given.first_call_noted;
+        calls_passed_over = 0;
+        AboutBox();
+        noting_a_stretch = 0;
+        adopting_a_stack_super_window = 0;
+        adopted_super_window = 0;
+        step = (i16)g_about_step;
+        done = g_about_done != 0;
+        write_i16(step);
+        write_exactly(&done, 1);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    noting_resource_files = 0;
+    sized_picture_count = 0;
+    first_missing_picture = 0;
+    do_task_listener = 0;
+    copy_to_port_listener = 0;
 }
 
 /* show_ship
@@ -31144,6 +31277,7 @@ const struct oracle_runner window_system_runners[] = {
     { "AboutWin_DoCredits", run_AboutWin_DoCredits_cases },
     { "AboutWin_ctor", run_AboutWin_ctor_cases },
     { "AboutWin_dtor", run_AboutWin_dtor_cases },
+    { "AboutBox", run_AboutBox_cases },
     { "ShowFloor", run_ShowFloor_cases },
     { "declaration_of_independence", run_declaration_of_independence_cases },
     { "show_ship", run_show_ship_cases },
