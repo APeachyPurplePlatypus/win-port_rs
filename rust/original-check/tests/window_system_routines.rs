@@ -204,6 +204,7 @@ use colonization_rules::icon_drag::{
 use colonization_rules::icon_row::IconRowPlace;
 use colonization_rules::independence_war::revolution_check;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
+use colonization_rules::information_panel::{InformationPanel, INFORMATION_WINDOW_OBJECT};
 use colonization_rules::intervention::intervention;
 use colonization_rules::job_moves::try_to_set_job;
 use colonization_rules::job_objections::job_change_legal;
@@ -311,6 +312,7 @@ use colonization_rules::orders_menu::{
     ORDER_COUNT,
 };
 use colonization_rules::palette_chart::draw_palette_chart;
+use colonization_rules::panel_click::{stat_win_left_mouse_click, ClickedPanel};
 use colonization_rules::pedia_articles::{
     pedia_win_do_buildings_article, pedia_win_do_cargo_article, pedia_win_do_fathers_article,
     pedia_win_do_job_article, pedia_win_do_terrain_article,
@@ -34258,6 +34260,7 @@ struct AskCase {
     unit_activation: Option<UnitActivationCase>,
     unit_turn_end: Option<UnitTurnEndCase>,
     unit_picking: Option<UnitPickingCase>,
+    panel_click: Option<PanelTurnClickCase>,
     unit_rules: Option<UnitRulesCase>,
     allied_landing: Option<AlliedLandingCase>,
     mercenary_offer: Option<MercenaryOfferCase>,
@@ -45872,6 +45875,9 @@ impl AskCase {
         if let Some(picking) = &self.unit_picking {
             bytes.extend(picking.oracle_input());
         }
+        if let Some(click) = &self.panel_click {
+            bytes.extend(click.oracle_input());
+        }
         if let Some(ruling) = &self.unit_rules {
             bytes.extend(ruling.oracle_input());
         }
@@ -46227,6 +46233,9 @@ impl AskCase {
             }
             if let Some(picking) = &self.unit_picking {
                 picking.set_up(&mut game);
+            }
+            if let Some(click) = &self.panel_click {
+                click.set_up(&mut game);
             }
             if let Some(ruling) = &self.unit_rules {
                 ruling.set_up(&mut game);
@@ -48061,6 +48070,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         unit_activation: None,
         unit_turn_end: None,
         unit_picking: None,
+        panel_click: None,
         unit_rules: None,
         allied_landing: None,
         mercenary_offer: None,
@@ -49871,6 +49881,7 @@ mod stat_win_stats_check {
         stat_win_stats, update_stats, InformationPanel, INFORMATION_WINDOW_OBJECT,
     };
     use colonization_rules::nation::{COUNTRY_OFFSET, GOLD_OFFSET, TAX_OFFSET};
+    use colonization_rules::panel_click::{stat_win_left_mouse_click, ClickedPanel};
     use colonization_rules::popup_text::PopupFonts;
     use colonization_rules::unit::{
         CARGO_COUNT_OFFSET, CARGO_OFFSET, HOLD_OFFSET, SPECIALTY_OFFSET,
@@ -50335,6 +50346,149 @@ mod stat_win_stats_check {
             }
         }
         assert_drawn_with_more_as_the_original("UpdateStats", &cases, draw_repaint_case);
+    }
+
+    /// A panel case clicked, with no unit selected: the point clicked, the view mode before,
+    /// whether the human turn is active and the handle of the menu owner's menu.
+    struct PanelClickCase {
+        panel: PanelCase,
+        point: [i16; 2],
+        view_mode: i16,
+        is_human_turn_active: i16,
+        menu_handle: i16,
+    }
+
+    impl DrawnCaseWithMore for PanelClickCase {
+        fn drawn(&self) -> &DrawnCase {
+            self.panel.drawn()
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let mut bytes = self.panel.more_input();
+            bytes.extend(numbers_bytes(&self.point));
+            bytes.extend(numbers_bytes(&[
+                self.view_mode,
+                self.is_human_turn_active,
+                self.menu_handle,
+            ]));
+            bytes
+        }
+    }
+
+    fn draw_panel_click_case(
+        case: &PanelClickCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        const NO_UNIT: i16 = -1;
+        let drawn = case.drawn();
+        let mini_map_port = drawn.port();
+        let mini_map_screen = drawn.screen();
+        let mini_map_area = drawn.frame().rect;
+        let mini_map = MiniMapPicture {
+            port: &mini_map_port,
+            screen: &mini_map_screen,
+            frame: &mini_map_area,
+            map_area: &mini_map_area,
+        };
+        let menu = Menu {
+            handle: case.menu_handle,
+        };
+        let panel_parts = GameWindowParts::default();
+        let unit_panel = MainScreenWindow {
+            object: INFORMATION_WINDOW_OBJECT,
+            parts: &panel_parts,
+        };
+        let windows = TurnEndWindows {
+            mini_map: &mini_map,
+            menu: &menu,
+            panel: &unit_panel,
+        };
+        let redraw = |game: &mut Game,
+                      system: &mut NotingSystem,
+                      controls: &mut Controls,
+                      report: &ReportWindowParts,
+                      panel: InformationPanel,
+                      fonts: PopupFonts| {
+            game.header.set_selected_unit(NO_UNIT);
+            game.header.set_view_mode(case.view_mode);
+            game.header
+                .set_human_turn_active(case.is_human_turn_active != 0);
+            game.event_window = INFORMATION_WINDOW_OBJECT;
+            let clicked = ClickedPanel {
+                panel,
+                dialog: &DialogWindow::default(),
+            };
+            let [x, y] = case.point;
+            stat_win_left_mouse_click(
+                game,
+                system,
+                &mut ClockReporting { ticks: 0 },
+                controls,
+                report,
+                &windows,
+                clicked,
+                x,
+                y,
+                fonts,
+            );
+        };
+        let (numbers, mut answer) = redraw_panel_case(&case.panel, game, system, redraw);
+        answer.extend(game.header.view_mode().to_le_bytes());
+        answer.extend(i16::from(game.header.is_human_turn_active()).to_le_bytes());
+        (numbers, answer)
+    }
+
+    /// A point on each side of each edge of a window's area and on the edge, or well inside.
+    pub(super) fn random_point_about(dice: &mut Dice, area: [i16; 4]) -> [i16; 2] {
+        let [left, top, right, bottom] = area;
+        let across = [left - 1, left, left + 1, right - 1, right, right + 1];
+        let down = [top - 1, top, top + 1, bottom - 1, bottom, bottom + 1];
+        if dice.roll(3) == 0 {
+            return [dice.pick(&across), dice.pick(&down)];
+        }
+        [(left + right) / 2, (top + bottom) / 2]
+    }
+
+    /// Clicks on each side of each edge of the panel and inside it; the turn waiting to end
+    /// and not; each view mode but the one that ends a unit's turn, which
+    /// `stat_win_left_mouse_click_ending_unit_turns_matches_the_original` checks, and that one
+    /// while the turn waits to end; the human turn active and not.
+    ///
+    /// Left out: what `stat_win_stats_matches_the_original` leaves out; a unit selected, whose
+    /// square `GameBrains_SetViewMode` draws on a map these cases do not set up, and which
+    /// `game_brains_set_view_mode_matches_the_original` checks.
+    #[test]
+    fn stat_win_left_mouse_click_matches_the_original() {
+        const CASES_WANTED: usize = 600;
+        const VIEW_MODES: [i16; 4] = [0, 0, 2, VIEWING_THE_MAP];
+        const VIEWING_THE_MAP: i16 = 1;
+        let mut dice = Dice(0x5c1c);
+        let mut cases = Vec::new();
+        let windows = drawn_windows();
+        while cases.len() < CASES_WANTED {
+            let window = windows[cases.len() % windows.len()];
+            let panel = random_panel_case(&mut dice, &window);
+            let mut view_mode = dice.pick(&VIEW_MODES);
+            if view_mode == VIEWING_THE_MAP && panel.end_of_turn_pending == 0 {
+                view_mode = 0;
+            }
+            let case = PanelClickCase {
+                point: random_point_about(&mut dice, window.inside),
+                view_mode,
+                is_human_turn_active: dice.pick(&[0, 1]),
+                menu_handle: dice.pick(&[0x31, 0x77]),
+                panel,
+            };
+            if is_drawn_in_calls_compared(&case, draw_panel_click_case) {
+                cases.push(case);
+            }
+        }
+        assert_drawn_with_more_as_the_original(
+            "StatWin_LeftMouseClick",
+            &cases,
+            draw_panel_click_case,
+        );
     }
 
     const PANEL_TRIBE_LEVELS: u32 = 4;
@@ -54394,6 +54548,111 @@ fn assert_unit_turns_ended_as_the_original(
             0
         },
         cases,
+    );
+}
+
+/// The rest of a case of `StatWin_LeftMouseClick` ending units' turns, after
+/// `GameBrains_EndUnitTurn`'s: the information window's area and the point clicked.
+#[derive(Clone, Copy)]
+struct PanelTurnClickCase {
+    area: [i16; 4],
+    point: [i16; 2],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const CLICKED_PANEL_WINDOW: WindowRef = WindowRef(0x0b0c_0007);
+const VIEWING_THE_MAP: i16 = 1;
+
+thread_local! {
+    static PANEL_CLICKED: Cell<PanelTurnClickCase> = const {
+        Cell::new(PanelTurnClickCase {
+            area: [0; 4],
+            point: [0; 2],
+        })
+    };
+}
+
+impl PanelTurnClickCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&self.area);
+        bytes.extend(numbers_bytes(&self.point));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        game.header.set_view_mode(VIEWING_THE_MAP);
+        PANEL_CLICKED.with(|click| click.set(*self));
+    }
+}
+
+/// `GameBrains_EndUnitTurn`'s case with the information window somewhere on the screen and
+/// a point clicked on each side of its edges or inside it.
+fn random_panel_turn_click_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    let mut case = random_unit_turn_end_case(dice, region);
+    let left = dice.roll(200) as i16;
+    let top = dice.roll(200) as i16;
+    let area = [
+        left,
+        top,
+        left + 2 + dice.roll(200) as i16,
+        top + 2 + dice.roll(200) as i16,
+    ];
+    case.panel_click = Some(PanelTurnClickCase {
+        area,
+        point: stat_win_stats_check::random_point_about(dice, area),
+    });
+    case
+}
+
+/// As `GameBrains_EndUnitTurn`'s cases, the map viewed, clicked inside the information
+/// window and on each side of its edges.
+///
+/// Left out: as for `GameBrains_EndUnitTurn`.
+#[test]
+fn stat_win_left_mouse_click_ending_unit_turns_matches_the_original() {
+    const NOTHING_GIVEN: i16 = 0;
+    assert_unit_turns_ended_as_the_original(
+        "StatWin_LeftMouseClick_ending_unit_turns",
+        0x5f7a,
+        random_panel_turn_click_case,
+        |game, system, clock, controls, report, windows, fonts| {
+            let click = PANEL_CLICKED.with(Cell::get);
+            let [left, top, right, bottom] = click.area;
+            let port = Port::default();
+            let screen = Screen {
+                window: CLICKED_PANEL_WINDOW,
+                ..Screen::default()
+            };
+            let child = ChildWindow {
+                rect: Rect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+                ..ChildWindow::default()
+            };
+            let mut title = [0; TITLE_BYTES_OF_A_CHILD];
+            let panel = InformationPanel {
+                window: TitledWindow {
+                    port: &port,
+                    screen: &screen,
+                    child: &child,
+                    title: &mut title,
+                },
+                picture: &port,
+            };
+            let clicked = ClickedPanel {
+                panel,
+                dialog: &DialogWindow::default(),
+            };
+            game.event_window = INFORMATION_WINDOW_OBJECT;
+            let [x, y] = click.point;
+            stat_win_left_mouse_click(
+                game, system, clock, controls, report, windows, clicked, x, y, fonts,
+            );
+            NOTHING_GIVEN
+        },
     );
 }
 

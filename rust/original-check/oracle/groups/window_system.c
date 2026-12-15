@@ -23903,6 +23903,91 @@ static void run_GameBrains_UnitActivate_cases(void)
     run_popup_ask_cases(unit_turn_ended);
 }
 
+/* StatWin_LeftMouseClick
+ * As UpdateStats, with no unit selected. The case goes on with the point clicked, the view
+ * mode, whether the human turn is active and the handle of the menu owner's menu (16-bit
+ * each). The drawn window's dialog part has no controls.
+ * answer: as StatWin_Stats's, then the view mode and whether the human turn is active
+ * (16-bit each). */
+extern void StatWin_LeftMouseClick(int x, int y);
+
+struct panel_click_case {
+    i16 point[2];
+    i16 view_mode;
+    i16 is_human_turn_active;
+    i16 menu_handle;
+} __attribute__((packed));
+
+static void forget_the_controls_of(DialogWin *dialog)
+{
+    dialog->first_ctl = 0;
+    dialog->ok_btn = 0;
+    dialog->cancel_btn = 0;
+}
+
+static void draw_StatWin_LeftMouseClick(void)
+{
+    struct panel_click_case click;
+    DialogWin *dialog = dialog_part_of(drawn_window);
+
+    put_the_panel_case();
+    if (!read_exactly(&click, sizeof click))
+        exit(1);
+    g_game.selected_unit = -1;
+    g_game.view_mode = click.view_mode;
+    g_game.human_turn_active = click.is_human_turn_active;
+    g_menu_owner.hmenu = click.menu_handle;
+    forget_the_controls_of(dialog);
+    g_current_window = dialog;
+    StatWin_LeftMouseClick(click.point[0], click.point[1]);
+    write_the_panel_answer();
+    write_i16(g_game.view_mode);
+    write_i16(g_game.human_turn_active);
+}
+static void run_StatWin_LeftMouseClick_cases(void) { run_drawn_cases(draw_StatWin_LeftMouseClick); }
+
+/* StatWin_LeftMouseClick_ending_unit_turns
+ * As GameBrains_EndUnitTurn, whose case says nothing of the move on, with the map viewed;
+ * the case goes on with the information window's area and the point clicked (16-bit each).
+ * The information window object is nought but its window, CLICKED_PANEL_WINDOW, and its
+ * area.
+ * answer: as GameBrains_EndUnitTurn's, with 0 for what the routine gives. */
+#define CLICKED_PANEL_WINDOW 0x0b0c0007
+
+struct panel_turn_click_case {
+    i16 area[4];
+    i16 point[2];
+} __attribute__((packed));
+
+static unsigned char clicked_panel_object[STAT_WINDOW_BYTES];
+
+static int panel_clicked(int force)
+{
+    struct panel_turn_click_case click;
+    ColChild *child = (ColChild *)clicked_panel_object;
+    DialogWin *dialog = dialog_part_of(clicked_panel_object);
+
+    (void)force;
+    if (!read_exactly(&click, sizeof click))
+        exit(1);
+    __builtin_memset(clicked_panel_object, 0, sizeof clicked_panel_object);
+    child->rect.left = click.area[0];
+    child->rect.top = click.area[1];
+    child->rect.right = click.area[2];
+    child->rect.bottom = click.area[3];
+    dialog->win = (void *)CLICKED_PANEL_WINDOW;
+    g_game.view_mode = 1;
+    g_current_window = dialog;
+    StatWin_LeftMouseClick(click.point[0], click.point[1]);
+    return 0;
+}
+
+static void run_StatWin_LeftMouseClick_ending_unit_turns_cases(void)
+{
+    unit_turn_ender = panel_clicked;
+    run_popup_ask_cases(unit_turn_ended);
+}
+
 /* unit_rules
  * Run as unit_activate's runner runs it, on the same case, whose unit is the one ruled on; the
  * case goes on with the selected unit (16-bit) and each power's count of units (one byte
@@ -30587,6 +30672,8 @@ const struct oracle_runner window_system_runners[] = {
     { "combat_analysis", run_combat_analysis_cases },
     { "StatWin_Stats", run_StatWin_Stats_cases },
     { "UpdateStats", run_UpdateStats_cases },
+    { "StatWin_LeftMouseClick", run_StatWin_LeftMouseClick_cases },
+    { "StatWin_LeftMouseClick_ending_unit_turns", run_StatWin_LeftMouseClick_ending_unit_turns_cases },
     { "ReportWin_ReportsForeign", run_ReportWin_ReportsForeign_cases },
     { "ReportWin_DoExtendedLaborReport", run_ReportWin_DoExtendedLaborReport_cases },
     { "ReportWin_OnLaborClick", run_ReportWin_OnLaborClick_cases },
