@@ -198,6 +198,7 @@ use colonization_rules::icon_drag::{
     DRAG_ON_MOUSE_MOVE, DRAG_ON_MOUSE_UP,
 };
 use colonization_rules::icon_row::IconRowPlace;
+use colonization_rules::independence_war::revolution_check;
 use colonization_rules::indian_advisor_report::report_win_reports_indian;
 use colonization_rules::intervention::intervention;
 use colonization_rules::job_moves::try_to_set_job;
@@ -287,6 +288,7 @@ use colonization_rules::nation::{
 };
 use colonization_rules::nation_census::{collect_stats, SiegeTally};
 use colonization_rules::native_trade::{indian_supply_and_demand, VillagePrices};
+use colonization_rules::native_visit::negotiate_tribe;
 use colonization_rules::native_world::start_indians;
 use colonization_rules::neighbour_threats::menaced;
 use colonization_rules::next_unit::{game_brains_end_unit_turn, orders_wait, TurnEndWindows};
@@ -1100,7 +1102,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 294] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 303] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1523,6 +1525,30 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 294] = [
     (b"INTERVENE", b"The %STRING1 land near %STRING0\n\0"),
     (b"MERCS", b"%STRING1 mercenaries land near %STRING0\n\0"),
     (b"INVASION", b"The crown's troops land near %STRING0\n\0"),
+    (
+        b"INDIANWELCOME",
+        b"The %STRING0 of %NUMBER0 %STRING1 greet you\n@OPTIONS\nPeace.\nTalk.\nShun.\n\0",
+    ),
+    (b"INDIANSHUN", b"The %STRING0 are shunned\n\0"),
+    (
+        b"INDIANBEGFOOD",
+        b"The %STRING0 beg %NUMBER0 of %NUMBER1 food in %STRING1\n@OPTIONS\nNo.\nLater.\nGive.\n\0",
+    ),
+    (b"INDIANSCONVERT", b"A convert joins %STRING0\n\0"),
+    (b"INDIANGIVEFOOD", b"The %STRING0 give %NUMBER0 food\n\0"),
+    (
+        b"INDIANGIVESTUFF",
+        b"The %STRING0 give %NUMBER0 %STRING2 to %STRING1\n\0",
+    ),
+    (b"INDIANCOMMENT", b"The %STRING0 greet the %STRING1\n\0"),
+    (
+        b"INDIANCITY",
+        b"The %STRING1 ask the %STRING0 of %STRING3 for %NUMBER0 %STRING2\n@OPTIONS\nNo.\nMaybe.\nGive.\n\0",
+    ),
+    (
+        b"INDIANWAGONS",
+        b"The %STRING1 ask the %STRING0 for %NUMBER0 %STRING2\n@OPTIONS\nNo.\nGive.\n\0",
+    ),
     (
         b"MERCENARIES",
         b"%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0",
@@ -34008,6 +34034,8 @@ struct AskCase {
     allied_landing: Option<AlliedLandingCase>,
     mercenary_offer: Option<MercenaryOfferCase>,
     king_invasion: Option<KingInvasionCase>,
+    tribe_visit: Option<TribeVisitCase>,
+    war_turn: Option<WarTurnCase>,
     revolution: Option<RevolutionCase>,
     liberty: Option<LibertyCase>,
 }
@@ -44660,6 +44688,12 @@ impl AskCase {
         if let Some(invasion) = &self.king_invasion {
             bytes.extend(invasion.oracle_input());
         }
+        if let Some(visit) = &self.tribe_visit {
+            bytes.extend(visit.oracle_input());
+        }
+        if let Some(turn) = &self.war_turn {
+            bytes.extend(turn.oracle_input());
+        }
         bytes
     }
 
@@ -44995,6 +45029,12 @@ impl AskCase {
             if let Some(invasion) = &self.king_invasion {
                 invasion.set_up(&mut game);
             }
+            if let Some(visit) = &self.tribe_visit {
+                visit.set_up(&mut game);
+            }
+            if let Some(turn) = &self.war_turn {
+                turn.set_up(&mut game);
+            }
         }
         if self.is_production_written {
             for building in &mut game.buildings {
@@ -45317,6 +45357,12 @@ impl AskCase {
             }
             if self.king_invasion.is_some() {
                 bytes.extend(numbers_bytes(&game.header.royal_forces()));
+            }
+            if self.tribe_visit.is_some() {
+                bytes.extend(TribeVisitCase::written(&game));
+            }
+            if self.war_turn.is_some() {
+                bytes.extend(WarTurnCase::written(&game));
             }
         } else if self.unit_activation.is_some() {
             bytes.extend(UnitActivationCase::written(&game));
@@ -46791,6 +46837,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         allied_landing: None,
         mercenary_offer: None,
         king_invasion: None,
+        tribe_visit: None,
+        war_turn: None,
         revolution: None,
         liberty: None,
     };
@@ -50713,6 +50761,566 @@ fn king_invasion_matches_the_original() {
                     fonts,
                 };
                 king_invasion(game, system, &mut clock, controls, &windows, nation);
+            });
+            0
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `negotiate_tribe`, after `allied_invasion`'s: the visiting power,
+/// the tribe's nation number, the unit that moves and the direction it steps in, the level
+/// of difficulty, the turn, how many settlements there are, the word the original reads
+/// before the names of goods (B133), the tribes' and the first settlements' records, each
+/// power's treaties, values of goods, each tribe's count of settlements, each kind's attack,
+/// and each colony's stocks and warehouse level.
+#[derive(Clone, Copy)]
+struct TribeVisitCase {
+    nation: i16,
+    tribe_nation: i16,
+    unit: i16,
+    direction: i16,
+    difficulty: i16,
+    turn: i16,
+    settlement_count: i16,
+    word_before_goods_names: i16,
+    tribes: [Tribe; TRIBE_COUNT],
+    settlements: [Settlement; VISIT_SETTLEMENTS],
+    treaties: [[u8; VISIT_TREATY_BYTES]; 4],
+    goods_values: [[u8; GOODS_KIND_COUNT]; 4],
+    settlement_counts: [u8; TRIBE_COUNT],
+    attacks: [u8; UNIT_TYPE_COUNT],
+    stocks: [[i16; GOODS_KIND_COUNT]; COLONY_SLOTS],
+    warehouse_levels: [u8; COLONY_SLOTS],
+}
+
+/// Matches `oracle/groups/window_system.c`.
+const VISIT_SETTLEMENTS: usize = 4;
+const VISIT_TREATY_BYTES: usize = 12;
+const VISIT_LEVELS: usize = 4;
+const VISIT_UNSET: i16 = 0x5a5a;
+const VISIT_WOODCUTS: [i16; 3] = [3, 4, 5];
+/// The resource values the original reads as the word before the names of goods (B133).
+const RESOURCES_BEFORE_GOODS_NAMES: usize = 12;
+
+thread_local! {
+    static VISIT_CALL: Cell<[i16; 4]> = const { Cell::new([0; 4]) };
+}
+
+impl TribeVisitCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[
+            self.nation,
+            self.tribe_nation,
+            self.unit,
+            self.direction,
+            self.difficulty,
+            self.turn,
+            self.settlement_count,
+            self.word_before_goods_names,
+        ]);
+        bytes.extend(self.tribes.iter().flat_map(|tribe| tribe.0));
+        bytes.extend(self.settlements.iter().flat_map(|village| village.0));
+        bytes.extend(self.treaties.concat());
+        bytes.extend(self.goods_values.concat());
+        bytes.extend(self.settlement_counts);
+        bytes.extend(self.attacks);
+        for stocks in &self.stocks {
+            bytes.extend(numbers_bytes(stocks));
+        }
+        bytes.extend(self.warehouse_levels);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        use colonization_rules::nation::TREATIES_OFFSET;
+
+        serve_the_search_pool(game);
+        game.debug_options = 0;
+        game.header.set_difficulty(self.difficulty as u8);
+        game.header.set_turn_counter(self.turn);
+        game.header.set_settlement_count(self.settlement_count);
+        game.tribes = self.tribes;
+        game.settlements[..VISIT_SETTLEMENTS].copy_from_slice(&self.settlements);
+        for (record, treaties) in game.nations.iter_mut().zip(self.treaties) {
+            record.0[TREATIES_OFFSET..][..VISIT_TREATY_BYTES].copy_from_slice(&treaties);
+        }
+        game.goods_values = self.goods_values;
+        game.tribe_settlement_counts = self.settlement_counts;
+        for (kind, (record, attack)) in game.unit_types.iter_mut().zip(self.attacks).enumerate() {
+            record.0.fill(0);
+            record.0[ATTACK_OFFSET] = attack;
+            record.0[unit_type::MOVES_OFFSET] = king_moves_of(kind);
+        }
+        for (slot, colony) in game.colonies[..COLONY_SLOTS].iter_mut().enumerate() {
+            for (goods, &amount) in self.stocks[slot].iter().enumerate() {
+                colony.set_stock(goods, amount);
+            }
+            colony.set_warehouse_level(self.warehouse_levels[slot]);
+        }
+        for (tribe, words) in game.tribe_words.iter_mut().enumerate() {
+            let name = (tribe % 2) as i16;
+            let adjective = ((tribe + 1) % 2) as i16;
+            words.0[..2].copy_from_slice(&name.to_le_bytes());
+            words.0[TRIBE_ADJECTIVE_OFFSET..][..2].copy_from_slice(&adjective.to_le_bytes());
+        }
+        for (level, record) in game.data_tables.settlement_levels[..VISIT_LEVELS]
+            .iter_mut()
+            .enumerate()
+        {
+            let word = (level % 2) as i16;
+            record.0[colonization_rules::data_words::SETTLEMENT_LEVEL_WORD_OFFSETS[2]..][..2]
+                .copy_from_slice(&word.to_le_bytes());
+        }
+        for (goods, word) in game.goods_name_words.iter_mut().enumerate() {
+            *word = (goods % 2) as i16;
+        }
+        game.misc_words[MISC_REBELS] = 0;
+        game.misc_words[MISC_REBELS + 1] = 1;
+        for woodcut in VISIT_WOODCUTS {
+            woodcut_set(game, woodcut, 1);
+        }
+        game.village_prices = VillagePrices {
+            asked: [VISIT_UNSET; GOODS_KIND_COUNT],
+            paid: [VISIT_UNSET; GOODS_KIND_COUNT],
+        };
+        game.data_tables.resource_values[RESOURCES_BEFORE_GOODS_NAMES..][..2]
+            .copy_from_slice(&self.word_before_goods_names.to_le_bytes());
+        VISIT_CALL
+            .with(|call| call.set([self.nation, self.tribe_nation, self.unit, self.direction]));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        use colonization_rules::nation::TREATIES_OFFSET;
+
+        let mut bytes: Vec<u8> = game.tribes.iter().flat_map(|tribe| tribe.0).collect();
+        bytes.extend(
+            game.settlements[..VISIT_SETTLEMENTS]
+                .iter()
+                .flat_map(|village| village.0),
+        );
+        for record in &game.nations {
+            bytes.extend(&record.0[TREATIES_OFFSET..][..VISIT_TREATY_BYTES]);
+        }
+        for colony in &game.colonies[..COLONY_SLOTS] {
+            let stocks: Vec<i16> = (0..GOODS_KIND_COUNT)
+                .map(|goods| colony.stock(goods))
+                .collect();
+            bytes.extend(numbers_bytes(&stocks));
+        }
+        bytes.extend(numbers_bytes(&game.village_prices.asked));
+        bytes.extend(numbers_bytes(&game.village_prices.paid));
+        bytes
+    }
+}
+
+/// Matches the tribe record's layout: where a tribe keeps its mood toward each power, its
+/// treaties and its anger.
+const TRIBE_MOOD_AT: usize = 46;
+const TRIBE_TREATIES_AT: usize = 58;
+const TRIBE_ANGER_AT: usize = 70;
+
+/// `allied_invasion`'s case with its first unit a tribe's, stepping onto the first colony
+/// or anywhere, or the power's own unit stepping onto a wagon train; the tribe met and not,
+/// at every alarm, mood and level the visit tells apart; villages angry and not, capitals
+/// and not, with the power's mission and an expert's; colonies short of food, with food to
+/// beg for and with goods to demand and give, full and not; wagon trains loaded, emptied
+/// and empty; each level of difficulty and turns before and after the plain meetings.
+fn random_tribe_visit_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const NATIVE_KINDS: [UnitKind; 5] = [
+        UnitKind::BRAVES,
+        UnitKind::ARMED_BRAVES,
+        UnitKind::MOUNTED_BRAVES,
+        UnitKind::MOUNTED_WARRIORS,
+        UnitKind::BRAVES,
+    ];
+    // Alarms past the hostile level matter where the caller's home village is another
+    // tribe's (B132).
+    const ALARMS: [i16; 12] = [0, 10, 20, 24, 25, 49, 50, 70, 74, 75, 80, 100];
+    const HOSTILE_ALARMS: [i16; 4] = [76, 80, 95, 100];
+    const ANGERS: [i16; 8] = [0, 0x20, 0x7f, 0x80, 0xa0, 0x100, 0x140, -3];
+    const MOODS: [i16; 4] = [0, 1, 2, 2];
+    const MET: u8 = 0x20;
+    const PEACE: u8 = 0x40;
+    const STOCKS: [i16; 10] = [0, 10, 25, 26, 74, 75, 100, 150, 290, 300];
+    const LEVELS: [u8; 4] = [0, 1, 2, 2];
+    const TURNS: [i16; 4] = [0, 19, 20, 120];
+    // The flag that keeps a unit to itself, alone and among others.
+    const CONDITION_FLAGS: [u8; 4] = [0x08, 0x08, 0x01, 0xf7];
+    const CAPITAL: u8 = 0x04;
+    const EXPERT_MISSION: u8 = 0x10;
+    const NO_MISSION: u8 = 0xff;
+    const NO_HOME: u8 = 0xff;
+    const NO_UNIT: [u8; 2] = [0xff, 0xff];
+    const TRIBE_LEVEL_AT: usize = 2;
+    const TRIBE_MUSKETS_AT: usize = 7;
+    const TRIBE_HERDS_AT: usize = 8;
+    const TRIBE_HORSES_AT: usize = 10;
+    const LAST_TRIBE: usize = TRIBE_COUNT - 1;
+    const FOOD: usize = 0;
+    const FOOD_THAT_IS_BEGGED: i16 = 75;
+    // Just past the drawn map, where the villages are not drawn but count the land at its
+    // edge; drawing them is TeepeeDraw's own check.
+    const VILLAGE_COLUMNS: [u8; 2] = [DRAWN_MAP_COLUMNS as u8, DRAWN_MAP_COLUMNS as u8 + 1];
+
+    // The visit's popups have options and no check boxes.
+    const NO_CHECK_BOXES_FLIPPED: u16 = 0;
+
+    let mut case = random_allied_landing_case(dice, region);
+    case.run.flipped_checks = NO_CHECK_BOXES_FLIPPED;
+    let landing = case
+        .allied_landing
+        .as_mut()
+        .expect("allied_invasion's case");
+    let player = landing.player_nation;
+    let any_power = dice.roll(4) as i16;
+    let nation = dice.pick(&[player, player, player, any_power]);
+    let tribe = dice.roll(TRIBE_COUNT as u32) as usize;
+    let tribe_nation = (tribe + 4) as i16;
+    let region = Rc::get_mut(case.drawn_map.as_mut().expect("a map")).expect("the case's own map");
+    let colony_count = region.map.colony_count as usize;
+    let first_colony = if colony_count > 0 {
+        let colony = &region.map.colonies[0].0;
+        [colony[0], colony[1]]
+    } else {
+        [2, 2]
+    };
+    let [_, features, continents, _] = &mut region.map.map.planes;
+    let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+    activation.unit_count = 2;
+    let is_native_mover = dice.roll(4) != 0;
+    let direction = dice.roll(8) as usize;
+    let step = [
+        COMPASS_COLUMN_STEPS[direction],
+        COMPASS_ROW_STEPS[direction],
+    ];
+    let target = if dice.roll(4) == 0 {
+        [
+            dice.roll(DRAWN_MAP_COLUMNS as u32) as u8,
+            dice.roll(DRAWN_MAP_ROWS as u32) as u8,
+        ]
+    } else {
+        first_colony
+    };
+    let mover_square = [
+        target[0].wrapping_add_signed(-step[0]),
+        target[1].wrapping_add_signed(-step[1]),
+    ];
+    let other_owner = dice.pick(&[
+        nation as u8,
+        nation as u8,
+        any_power as u8,
+        tribe_nation as u8,
+    ]);
+    let [mover, other] = &mut activation.units;
+    [mover[0], mover[1]] = mover_square;
+    [other[0], other[1]] = target;
+    for unit in [&mut *mover, &mut *other] {
+        unit[24..28].copy_from_slice(&[NO_UNIT, NO_UNIT].concat());
+        unit[colonization_rules::unit::CONDITION_FLAGS_OFFSET] = 0;
+        unit[colonization_rules::unit::HOME_OFFSET] = dice.pick(&[0, 1, 2, 3, NO_HOME]);
+    }
+    if dice.roll(8) == 0 {
+        mover[colonization_rules::unit::CONDITION_FLAGS_OFFSET] = dice.pick(&CONDITION_FLAGS);
+    }
+    if is_native_mover {
+        mover[2] = dice.pick(&NATIVE_KINDS).0;
+        mover[3] = mover[3] & 0xf0 | tribe_nation as u8;
+        other[2] = dice.pick(&[UnitKind::WAGON_TRAIN.0, UnitKind::WAGON_TRAIN.0, 1, 0]);
+    } else {
+        mover[2] = dice.pick(&[UnitKind::WAGON_TRAIN.0, 0, 1]);
+        mover[3] = mover[3] & 0xf0 | nation as u8;
+        other[2] = dice.pick(&[UnitKind::WAGON_TRAIN.0, UnitKind::WAGON_TRAIN.0, 19]);
+    }
+    other[3] = other[3] & 0xf0 | other_owner;
+    other[colonization_rules::unit::CARGO_COUNT_OFFSET] = dice.pick(&[0, 1, 1, 2]);
+    other[colonization_rules::unit::CARGO_OFFSET] = dice.roll(0x100) as u8;
+    other[colonization_rules::unit::HOLD_OFFSET] = dice.pick(&[0, 5, 50, 100]);
+    let squares_held = [(&*mover, mover_square), (&*other, target)];
+    let is_target_held = dice.roll(5) != 0;
+    for (unit, square) in squares_held {
+        let is_on_the_map =
+            i16::from(square[0]) < DRAWN_MAP_COLUMNS && i16::from(square[1]) < DRAWN_MAP_ROWS;
+        if !is_on_the_map || (square == target && !is_target_held) {
+            continue;
+        }
+        let place = drawn_square(square[0], square[1]);
+        features[place] |= UNIT_FEATURE;
+        continents[place] = continents[place] & 0x0f | (unit[3] & 0x0f) << 4;
+    }
+    let is_in_a_village = dice.roll(10) == 0;
+    let mover_on_the_map = i16::from(mover_square[0]) < DRAWN_MAP_COLUMNS
+        && i16::from(mover_square[1]) < DRAWN_MAP_ROWS;
+    if is_in_a_village && mover_on_the_map {
+        let place = drawn_square(mover_square[0], mover_square[1]);
+        features[place] |= SETTLEMENT_FEATURE;
+        continents[place] = continents[place] & 0x0f | (tribe_nation as u8) << 4;
+    }
+
+    let mut tribes = [Tribe::BLANK; TRIBE_COUNT];
+    for (other_tribe, record) in tribes.iter_mut().enumerate() {
+        let alarms: &[i16] = if other_tribe != tribe && dice.roll(2) == 0 {
+            &HOSTILE_ALARMS
+        } else {
+            &ALARMS
+        };
+        let bytes = &mut record.0;
+        bytes[TRIBE_LEVEL_AT] = dice.pick(&LEVELS);
+        bytes[TRIBE_MUSKETS_AT] = dice.pick(&[0, 3, 0x7f]);
+        bytes[TRIBE_HERDS_AT] = dice.pick(&[0, 5, 9, 10, 20]);
+        bytes[TRIBE_HORSES_AT..][..2].copy_from_slice(&dice.pick(&[0i16, 25, 400]).to_le_bytes());
+        for power in 0..4 {
+            bytes[TRIBE_MOOD_AT + 2 * power..][..2]
+                .copy_from_slice(&dice.pick(&MOODS).to_le_bytes());
+            bytes[TRIBE_ANGER_AT + 2 * power..][..2]
+                .copy_from_slice(&dice.pick(alarms).to_le_bytes());
+        }
+        for treaty in &mut bytes[TRIBE_TREATIES_AT..][..VISIT_TREATY_BYTES] {
+            *treaty = dice.pick(&[0, MET, MET | PEACE, 0x62]);
+        }
+    }
+    let treaties: [[u8; VISIT_TREATY_BYTES]; 4] = std::array::from_fn(|_| {
+        std::array::from_fn(|_| dice.pick(&[MET, MET, MET, 0, MET | PEACE]))
+    });
+    let settlements = std::array::from_fn(|_| {
+        let mut record = Settlement::BLANK;
+        let bytes = &mut record.0;
+        bytes[settlement::X_OFFSET] = dice.pick(&VILLAGE_COLUMNS);
+        bytes[settlement::Y_OFFSET] = dice.roll(DRAWN_MAP_ROWS as u32) as u8;
+        let any_tribe_nation = 4 + dice.roll(TRIBE_COUNT as u32) as u8;
+        bytes[settlement::OWNER_OFFSET] = dice.pick(&[tribe_nation as u8, any_tribe_nation]);
+        bytes[settlement::FLAGS_OFFSET] = dice.pick(&[0, 0, CAPITAL]);
+        bytes[settlement::SIZE_OFFSET] = dice.roll(6) as u8;
+        let mission_power = dice.pick(&[nation as u8, any_power as u8]);
+        bytes[settlement::MISSION_OFFSET] =
+            dice.pick(&[NO_MISSION, mission_power, mission_power | EXPERT_MISSION]);
+        for power in 0..4 {
+            bytes[settlement::ANGER_OFFSET + 2 * power..][..2]
+                .copy_from_slice(&dice.pick(&ANGERS).to_le_bytes());
+        }
+        record
+    });
+    let mut stocks: [[i16; GOODS_KIND_COUNT]; COLONY_SLOTS] =
+        std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&STOCKS)));
+    // BUG(1995) B132: a village of the last tribe refused its begging raises its tribe's
+    // alarm past the tribe table, which the port refuses; no colony of those cases has food
+    // to beg for.
+    let last_tribe_nation = (LAST_TRIBE + 4) as u8;
+    let is_a_village_of_the_last_tribe = settlements
+        .iter()
+        .any(|village: &Settlement| village.0[settlement::OWNER_OFFSET] == last_tribe_nation);
+    if is_a_village_of_the_last_tribe {
+        for colony_stocks in &mut stocks {
+            colony_stocks[FOOD] = colony_stocks[FOOD].min(FOOD_THAT_IS_BEGGED - 1);
+        }
+    }
+    case.tribe_visit = Some(TribeVisitCase {
+        nation,
+        tribe_nation,
+        unit: 0,
+        direction: direction as i16,
+        difficulty: dice.roll(5) as i16,
+        turn: dice.pick(&TURNS),
+        settlement_count: VISIT_SETTLEMENTS as i16,
+        word_before_goods_names: dice.pick(&[0, 1, 5]),
+        tribes,
+        settlements,
+        treaties,
+        goods_values: std::array::from_fn(|_| std::array::from_fn(|_| dice.roll(21) as u8)),
+        settlement_counts: std::array::from_fn(|_| dice.roll(12) as u8),
+        attacks: std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3])),
+        stocks,
+        warehouse_levels: std::array::from_fn(|_| dice.roll(3) as u8),
+    });
+    case
+}
+
+/// Tribes meeting a power, welcomed and shunned, by a person and the computer; and calls
+/// after the meeting from a tribe's units and onto wagon trains: hostile, angry and
+/// forgiving villages, begging food given and refused, converts, food and goods given, and
+/// goods demanded of colonies and of wagon trains, given and refused, arming and mounting
+/// the caller.
+///
+/// Left out: as for `allied_invasion`; a village of the last tribe refused its begging, whose
+/// tribe's alarm the original raises past the tribe table (B132); the first power asked for
+/// an emptied wagon train's goods, whose value the original reads before the table of values
+/// (B133).
+#[test]
+fn negotiate_tribe_matches_the_original() {
+    let mut dice = Dice(0x5fca);
+    let cases: Vec<AskCase> = [
+        0x5fcb, 0x5fcc, 0x5fcd, 0x5fce, 0x5fcf, 0x5fd0, 0x5fd1, 0x5fd2,
+    ]
+    .into_iter()
+    .flat_map(map_region_cases)
+    .map(|region| random_tribe_visit_case(&mut dice, region))
+    .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+    .collect();
+    eprintln!("negotiate_tribe cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "negotiate_tribe",
+        |game, system, controls, report, _, _, fonts| {
+            let [nation, tribe_nation, unit, direction] = VISIT_CALL.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            let has_acted = with_the_map_asked_over(|mini_map, _| {
+                let windows = LandingWindows {
+                    report,
+                    mini_map,
+                    fonts,
+                };
+                negotiate_tribe(
+                    game,
+                    system,
+                    &mut clock,
+                    controls,
+                    &windows,
+                    nation,
+                    tribe_nation,
+                    unit,
+                    direction,
+                )
+            });
+            i16::from(has_acted)
+        },
+        cases,
+    );
+}
+
+/// The rest of a case of `revolution_check`, after `allied_invasion`'s, `buy_mercs`'s and
+/// `king_invasion`'s: the nation whose turn it is, each power's flags and the name of
+/// regulars.
+#[derive(Clone, Copy)]
+struct WarTurnCase {
+    nation: i16,
+    flags: [u8; 4],
+    regulars_name: i16,
+}
+
+thread_local! {
+    static WAR_TURN_NATION: Cell<i16> = const { Cell::new(0) };
+}
+
+impl WarTurnCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = numbers_bytes(&[self.nation]);
+        bytes.extend(self.flags);
+        bytes.extend(numbers_bytes(&[self.regulars_name]));
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        use colonization_rules::nation::FLAGS_OFFSET;
+        use colonization_rules::unit_type::NAME_OFFSET;
+
+        for (record, flags) in game.nations.iter_mut().zip(self.flags) {
+            record.0[FLAGS_OFFSET] = flags;
+        }
+        game.unit_types[usize::from(UnitKind::REGULARS.0)].0[NAME_OFFSET..][..2]
+            .copy_from_slice(&self.regulars_name.to_le_bytes());
+        WAR_TURN_NATION.with(|nation| nation.set(self.nation));
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        use colonization_rules::nation::FLAGS_OFFSET;
+
+        game.nations[..4]
+            .iter()
+            .map(|record| record.0[FLAGS_OFFSET])
+            .collect()
+    }
+}
+
+/// `king_invasion`'s case after independence, often with nothing left of the crown's
+/// force but ships, the intervening power declared or not with men-of-war or none, and
+/// `buy_mercs`'s offer as wartime's; the turn the crown's, the player's or another power's,
+/// with the Continental Army raised or not.
+fn random_war_turn_case(dice: &mut Dice, region: MapRegionCase) -> AskCase {
+    const INDEPENDENCE_DECLARED: i16 = 0x0001;
+    const INTERVENTION_DECLARED: i16 = 0x0002;
+    const MEN_O_WAR: usize = 2;
+    const INTERVENTION_SHIPS: [i16; 4] = [0, 1, 2, -1];
+    const FLAGS: [u8; 6] = [0, 0x08, 0x08, 0x0c, 0xf7, 0xff];
+    // Prices of six hundred to two thousand a soldier, for up to six shares.
+    const GOLD: [i32; 8] = [0, 1199, 1200, 3000, 6000, 12000, 20000, -5];
+    const NAMES: [i16; 4] = [0, 1, 2, 5];
+    const TREATIES: [u8; 4] = [0, 0x40, 0x60, 0x20];
+    // The offer's popup has options and no check boxes.
+    const NO_CHECK_BOXES_FLIPPED: u16 = 0;
+    // Kind 23's picture is one of the bytes the case puts before the unit table (B10).
+    const KIND_WITH_A_PICTURE_GIVEN: u8 = 22;
+    const KIND_BYTE: usize = 2;
+    let mut case = random_king_invasion_case(dice, region);
+    case.run.flipped_checks = NO_CHECK_BOXES_FLIPPED;
+    let activation = case.unit_activation.as_mut().expect("unit_activate's case");
+    for unit in &mut activation.units {
+        unit[KIND_BYTE] = unit[KIND_BYTE].min(KIND_WITH_A_PICTURE_GIVEN);
+    }
+    let invasion = case.king_invasion.as_mut().expect("king_invasion's case");
+    if dice.roll(3) == 0 {
+        invasion.forces = [0, 0, invasion.forces[MEN_O_WAR], 0];
+    }
+    let landing = case
+        .allied_landing
+        .as_mut()
+        .expect("allied_invasion's case");
+    landing.mercenaries = 0;
+    landing.game_flags |= INDEPENDENCE_DECLARED;
+    landing.game_flags &= !INTERVENTION_DECLARED;
+    if dice.roll(2) == 0 {
+        landing.game_flags |= INTERVENTION_DECLARED;
+    }
+    landing.forces[MEN_O_WAR] = dice.pick(&INTERVENTION_SHIPS);
+    let [player, crown] = [landing.player_nation, landing.mother_country];
+    let any_power = dice.roll(4) as i16;
+    let nation = dice.pick(&[crown, crown, player, player, player, any_power]);
+    // The treasury given is the current power's, which the turn's nation becomes.
+    case.mercenary_offer = Some(MercenaryOfferCase {
+        difficulty: dice.roll(5) as i16,
+        current_nation: nation,
+        gold: dice.pick(&GOLD),
+        treaties: std::array::from_fn(|_| std::array::from_fn(|_| dice.pick(&TREATIES))),
+        kind_names: std::array::from_fn(|_| dice.pick(&NAMES)),
+    });
+    case.war_turn = Some(WarTurnCase {
+        nation,
+        flags: std::array::from_fn(|_| dice.pick(&FLAGS)),
+        regulars_name: dice.pick(&NAMES),
+    });
+    case
+}
+
+/// The crown's turns, with the Continental Army raised and not, landing a wave while any
+/// regulars, cavalry or artillery are left and raising the Tories with none; the rebels'
+/// turns, raising the Continental Army the first time, landing the intervening power's
+/// force once it has declared and kept a man-of-war, and otherwise offering mercenaries
+/// one turn in three, of every size, at every level of difficulty, to treasuries that hold
+/// the price and do not, paid for and refused.
+///
+/// Left out: as for `allied_invasion` and `king_invasion`; turns before independence, on
+/// which the original never calls it, so the crown's edicts it makes are never more than
+/// making the crown the current power, which it already is.
+#[test]
+fn revolution_check_matches_the_original() {
+    let mut dice = Dice(0x5fda);
+    let cases: Vec<AskCase> = [0x5fdb, 0x5fdc, 0x5fdd, 0x5fde]
+        .into_iter()
+        .flat_map(map_region_cases)
+        .map(|region| random_war_turn_case(&mut dice, region))
+        .filter(|case| !is_map_window_of_the_case_as_large_as_the_map(case))
+        .collect();
+    eprintln!("revolution_check cases: {}", cases.len());
+    assert_asked_cases_as_the_original(
+        "revolution_check",
+        |game, system, controls, report, _, _, fonts| {
+            let nation = WAR_TURN_NATION.with(Cell::get);
+            let mut clock = ClockReporting { ticks: 0 };
+            with_the_map_asked_over(|mini_map, _| {
+                let windows = LandingWindows {
+                    report,
+                    mini_map,
+                    fonts,
+                };
+                revolution_check(game, system, &mut clock, controls, &windows, nation);
             });
             0
         },

@@ -20,6 +20,8 @@ const SILVER_BASE_OFFSET: usize = 12;
 const GOODS_DRIFT_OFFSET: usize = 14;
 const GOODS_DRIFT_ENTRY_BYTES: usize = 2;
 const GOODS_DRIFT_COUNT: usize = 16;
+const MOOD_OFFSET: usize = 46;
+const MOOD_ENTRY_BYTES: usize = 2;
 const ANGER_OFFSET: usize = 70;
 const ANGER_ENTRY_BYTES: usize = 2;
 const X_OFFSET: usize = 0;
@@ -113,6 +115,16 @@ impl Tribe {
 
     pub fn set_silver_base(&mut self, silver: i16) {
         self.set_i16_at(SILVER_BASE_OFFSET, silver);
+    }
+
+    /// How the tribe's calls on a European power last went: 1 once it made a demand, 2 once
+    /// it was content.
+    pub fn mood_toward(&self, nation: usize) -> i16 {
+        self.i16_at(MOOD_OFFSET + nation * MOOD_ENTRY_BYTES)
+    }
+
+    pub fn set_mood_toward(&mut self, nation: usize, mood: i16) {
+        self.set_i16_at(MOOD_OFFSET + nation * MOOD_ENTRY_BYTES, mood);
     }
 
     pub fn x(&self) -> u8 {

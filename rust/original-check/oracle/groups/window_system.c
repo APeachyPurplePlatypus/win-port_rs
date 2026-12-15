@@ -17045,6 +17045,15 @@ extern Font *g_popup_font_small;
     "INTERVENE\0The %STRING1 land near %STRING0\n\0" \
     "MERCS\0%STRING1 mercenaries land near %STRING0\n\0" \
     "INVASION\0The crown's troops land near %STRING0\n\0" \
+    "INDIANWELCOME\0The %STRING0 of %NUMBER0 %STRING1 greet you\n@OPTIONS\nPeace.\nTalk.\nShun.\n\0" \
+    "INDIANSHUN\0The %STRING0 are shunned\n\0" \
+    "INDIANBEGFOOD\0The %STRING0 beg %NUMBER0 of %NUMBER1 food in %STRING1\n@OPTIONS\nNo.\nLater.\nGive.\n\0" \
+    "INDIANSCONVERT\0A convert joins %STRING0\n\0" \
+    "INDIANGIVEFOOD\0The %STRING0 give %NUMBER0 food\n\0" \
+    "INDIANGIVESTUFF\0The %STRING0 give %NUMBER0 %STRING2 to %STRING1\n\0" \
+    "INDIANCOMMENT\0The %STRING0 greet the %STRING1\n\0" \
+    "INDIANCITY\0The %STRING1 ask the %STRING0 of %STRING3 for %NUMBER0 %STRING2\n@OPTIONS\nNo.\nMaybe.\nGive.\n\0" \
+    "INDIANWAGONS\0The %STRING1 ask the %STRING0 for %NUMBER0 %STRING2\n@OPTIONS\nNo.\nGive.\n\0" \
     "MERCENARIES\0%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0" \
     "INDEPENDENCE\0%STRING0 signs the Declaration\n\0" \
     "ALREADYREVOLUTION\0Independence is declared\n\0" \
@@ -22785,12 +22794,54 @@ struct king_invasion_case {
 
 static unsigned char oracle_bytes_before_the_units[sizeof(Unit)];
 
-static int king_invaded(void *name, int chosen, void *typed, int kind)
+/* Puts the invasion's case in place, the bytes before the unit table among it, until
+ * put_back_the_bytes_before_the_units. */
+static void set_up_the_king_invasion(const struct king_invasion_case *invasion)
 {
-    struct king_invasion_case invasion;
     unsigned char *last_colony_end = (unsigned char *)&g_colonies[KING_COLONY_CAPACITY];
     unsigned char *before_the_units = (unsigned char *)g_units - sizeof(Unit);
     int index;
+
+    for (index = 0; index < EXPLORE_POWERS; index++) {
+        g_game.royal_forces[index] = invasion->forces[index];
+        g_unit_tally[index][KING_MAN_O_WAR] = invasion->man_o_war_tallies[index];
+    }
+    __builtin_memset(g_unit_types, 0, KING_UNIT_KINDS * sizeof(UnitType));
+    for (index = 0; index < KING_UNIT_KINDS; index++) {
+        g_unit_types[index].attack = invasion->attacks[index];
+        g_unit_types[index].moves = KING_MOVES_OF(index);
+    }
+    g_unit_types[KING_MAN_O_WAR].holds = invasion->man_o_war_holds;
+    for (index = 0; index < KING_COLONY_SLOTS; index++) {
+        unsigned char *colony = (unsigned char *)&g_colonies[index];
+
+        __builtin_memcpy(colony + KING_COLONY_BELLS_AT, &invasion->bells[index], 4);
+        __builtin_memcpy(colony + KING_COLONY_BELLS_NEEDED_AT, &invasion->bells_needed[index], 4);
+        __builtin_memcpy(colony + KING_COLONY_MUSKETS_AT, &invasion->muskets[index], 2);
+    }
+    __builtin_memcpy(last_colony_end - sizeof(Unit), invasion->last_colony_bytes, sizeof(Unit));
+    __builtin_memcpy(oracle_bytes_before_the_units, before_the_units, sizeof(Unit));
+    __builtin_memcpy(before_the_units, invasion->last_colony_bytes, sizeof(Unit));
+}
+
+static void put_back_the_bytes_before_the_units(void)
+{
+    unsigned char *before_the_units = (unsigned char *)g_units - sizeof(Unit);
+
+    __builtin_memcpy(before_the_units, oracle_bytes_before_the_units, sizeof(Unit));
+}
+
+static void write_the_royal_forces(void)
+{
+    int index;
+
+    for (index = 0; index < EXPLORE_POWERS; index++)
+        write_i16(g_game.royal_forces[index]);
+}
+
+static int king_invaded(void *name, int chosen, void *typed, int kind)
+{
+    struct king_invasion_case invasion;
 
     (void)name;
     (void)chosen;
@@ -22799,33 +22850,13 @@ static int king_invaded(void *name, int chosen, void *typed, int kind)
     set_up_the_landing();
     if (!read_exactly(&invasion, sizeof invasion))
         exit(1);
-    for (index = 0; index < EXPLORE_POWERS; index++) {
-        g_game.royal_forces[index] = invasion.forces[index];
-        g_unit_tally[index][KING_MAN_O_WAR] = invasion.man_o_war_tallies[index];
-    }
-    __builtin_memset(g_unit_types, 0, KING_UNIT_KINDS * sizeof(UnitType));
-    for (index = 0; index < KING_UNIT_KINDS; index++) {
-        g_unit_types[index].attack = invasion.attacks[index];
-        g_unit_types[index].moves = KING_MOVES_OF(index);
-    }
-    g_unit_types[KING_MAN_O_WAR].holds = invasion.man_o_war_holds;
-    for (index = 0; index < KING_COLONY_SLOTS; index++) {
-        unsigned char *colony = (unsigned char *)&g_colonies[index];
-
-        __builtin_memcpy(colony + KING_COLONY_BELLS_AT, &invasion.bells[index], 4);
-        __builtin_memcpy(colony + KING_COLONY_BELLS_NEEDED_AT, &invasion.bells_needed[index], 4);
-        __builtin_memcpy(colony + KING_COLONY_MUSKETS_AT, &invasion.muskets[index], 2);
-    }
-    __builtin_memcpy(last_colony_end - sizeof(Unit), invasion.last_colony_bytes, sizeof(Unit));
-    __builtin_memcpy(oracle_bytes_before_the_units, before_the_units, sizeof(Unit));
-    __builtin_memcpy(before_the_units, invasion.last_colony_bytes, sizeof(Unit));
+    set_up_the_king_invasion(&invasion);
     copy_to_port_listener = note_copy_to_port;
     king_invasion(invasion.nation);
     copy_to_port_listener = 0;
-    __builtin_memcpy(before_the_units, oracle_bytes_before_the_units, sizeof(Unit));
+    put_back_the_bytes_before_the_units();
     write_the_landing();
-    for (index = 0; index < EXPLORE_POWERS; index++)
-        write_i16(g_game.royal_forces[index]);
+    write_the_royal_forces();
     return 0;
 }
 
@@ -22852,10 +22883,33 @@ struct mercenary_offer_case {
 /* Dragoons, cavalry and artillery. */
 static const int kinds_named[3] = {4, 8, 11};
 
+static void set_up_the_mercenary_offer(const struct mercenary_offer_case *offer)
+{
+    int power;
+
+    g_game.difficulty = (unsigned char)offer->difficulty;
+    g_cur_nation_rec = &g_nations[offer->current_nation];
+    g_cur_nation_rec->gold = offer->gold;
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        __builtin_memcpy(g_nations[power].rel, offer->treaties[power], EXPLORE_POWERS);
+    for (power = 0; power < 3; power++)
+        g_unit_types[kinds_named[power]].name = offer->kind_names[power];
+    serve_the_search_pool();
+}
+
+static void write_the_mercenary_offer(void)
+{
+    int power;
+
+    write_i16(g_game.merc_nation);
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        write_i16((i16)g_merc[power]);
+    write_exactly(&g_cur_nation_rec->gold, 4);
+}
+
 static int mercenaries_offered(void *name, int chosen, void *typed, int kind)
 {
     struct mercenary_offer_case offer;
-    int power;
 
     (void)name;
     (void)chosen;
@@ -22864,26 +22918,219 @@ static int mercenaries_offered(void *name, int chosen, void *typed, int kind)
     set_up_the_landing();
     if (!read_exactly(&offer, sizeof offer))
         exit(1);
-    g_game.difficulty = (unsigned char)offer.difficulty;
-    g_cur_nation_rec = &g_nations[offer.current_nation];
-    g_cur_nation_rec->gold = offer.gold;
-    for (power = 0; power < EXPLORE_POWERS; power++)
-        __builtin_memcpy(g_nations[power].rel, offer.treaties[power], EXPLORE_POWERS);
-    for (power = 0; power < 3; power++)
-        g_unit_types[kinds_named[power]].name = offer.kind_names[power];
-    serve_the_search_pool();
+    set_up_the_mercenary_offer(&offer);
     copy_to_port_listener = note_copy_to_port;
     buy_mercs();
     copy_to_port_listener = 0;
     write_the_landing();
-    write_i16(g_game.merc_nation);
-    for (power = 0; power < EXPLORE_POWERS; power++)
-        write_i16((i16)g_merc[power]);
-    write_exactly(&g_cur_nation_rec->gold, 4);
+    write_the_mercenary_offer();
     return 0;
 }
 
 static void run_buy_mercs_cases(void) { run_popup_ask_cases(mercenaries_offered); }
+
+/* revolution_check
+ * Run as allied_invasion's runner runs it, on the same case, which goes on with buy_mercs's
+ * case, then king_invasion's, then the war's turn: the nation whose turn it is, each power's
+ * flags (one byte each) and the name of regulars (16-bit). The invasion's case is put in
+ * place before the offer's, whose names it would otherwise clear. MERCENARIES, INVASION,
+ * TORYUPRISING, MOBILIZE and MOBILIZE2 are among the texts served, shown with the original
+ * popm (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as buy_mercs's, then the crown's force (16-bit each),
+ * then each power's flags (one byte each) */
+extern void revolution_check(int nation);
+
+#define WAR_REGULARS 6
+
+struct war_turn_case {
+    i16 nation;
+    unsigned char flags[EXPLORE_POWERS];
+    i16 regulars_name;
+} __attribute__((packed));
+
+static int war_turn_taken(void *name, int chosen, void *typed, int kind)
+{
+    struct mercenary_offer_case offer;
+    struct king_invasion_case invasion;
+    struct war_turn_case turn;
+    int power;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    if (!read_exactly(&offer, sizeof offer) || !read_exactly(&invasion, sizeof invasion)
+        || !read_exactly(&turn, sizeof turn))
+        exit(1);
+    set_up_the_king_invasion(&invasion);
+    set_up_the_mercenary_offer(&offer);
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        g_nations[power].flags = turn.flags[power];
+    g_unit_types[WAR_REGULARS].name = turn.regulars_name;
+    copy_to_port_listener = note_copy_to_port;
+    revolution_check(turn.nation);
+    copy_to_port_listener = 0;
+    put_back_the_bytes_before_the_units();
+    write_the_landing();
+    write_the_mercenary_offer();
+    write_the_royal_forces();
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        write_exactly(&g_nations[power].flags, 1);
+    return 0;
+}
+
+static void run_revolution_check_cases(void) { run_popup_ask_cases(war_turn_taken); }
+
+/* negotiate_tribe
+ * Run as allied_invasion's runner sets up its case, which goes on with the visiting power,
+ * the tribe's nation number, the unit that moves, the direction it steps in, the level of
+ * difficulty, the turn, how many settlements there are, and the word the original reads
+ * before the names of goods (16-bit each); the tribes' records, the first
+ * NEGOTIATE_SETTLEMENTS settlements' records; each power's treaties (NEGOTIATE_TREATY_BYTES
+ * each); what each power values each goods at, how many settlements each tribe counts and
+ * each unit kind's attack (one byte each); each colony's stock of each goods (16-bit each);
+ * and each colony's warehouse level (one byte each). The unit types are otherwise nought
+ * but for their moves, as king_invasion's. The woodcuts of the tribes have been shown.
+ * Tribe t's plural noun is word t % 2 and its adjective (t + 1) % 2, the settlements' word
+ * of level l is l % 2 and goods name g is g % 2, words of the search pool. The word before
+ * the names of goods and the byte before the values of goods, nought, are put where the
+ * original reads them while the routine runs, and the oracle's own bytes there are put back
+ * afterwards (B133). The prices asked and paid are NEGOTIATE_UNSET before the routine runs.
+ * The visit's texts are among the texts served.
+ * answer: before popup_ask's answer, which is whether the visit did something, as
+ * allied_invasion's; then the tribes' and the settlements' records, each power's treaties,
+ * each colony's stock (16-bit each), and the prices asked and paid (16-bit each) */
+extern int negotiate_tribe(int nation, int tribe_nation, int unit, int dir);
+
+/* The port keeps the map's seam block in the game, not in the host's memory, so letting go
+ * of it is no call to the host; GenerateTerrainMapRegion's unlock of it is not counted among
+ * the unlocks a disposal of radio buttons notes (window_system.redirected_routines). */
+__attribute__((weak)) void *seam_unlock_not_counted(int handle)
+{
+    (void)handle;
+    return 0;
+}
+extern void woodcut_set(int picture, int shown);
+extern int g_debug_flags;
+
+#define NEGOTIATE_TRIBES 8
+#define NEGOTIATE_SETTLEMENTS 4
+#define NEGOTIATE_TREATY_BYTES 12
+#define NEGOTIATE_TREATIES_AT 52
+#define NEGOTIATE_GOODS 16
+#define NEGOTIATE_GOODS_NAMES 20
+#define NEGOTIATE_LEVELS 4
+#define NEGOTIATE_WAREHOUSE_AT 149
+#define NEGOTIATE_UNSET 0x5a5a
+#define NEGOTIATE_FIRST_WOODCUT 3
+#define NEGOTIATE_LAST_WOODCUT 5
+
+struct negotiate_case {
+    i16 nation;
+    i16 tribe_nation;
+    i16 unit;
+    i16 direction;
+    i16 difficulty;
+    i16 turn;
+    i16 settlement_count;
+    i16 word_before_goods_names;
+    unsigned char tribes[NEGOTIATE_TRIBES][sizeof(Tribe)];
+    unsigned char settlements[NEGOTIATE_SETTLEMENTS][sizeof(Settlement)];
+    unsigned char treaties[EXPLORE_POWERS][NEGOTIATE_TREATY_BYTES];
+    unsigned char goods_values[EXPLORE_POWERS][NEGOTIATE_GOODS];
+    unsigned char settlement_counts[NEGOTIATE_TRIBES];
+    unsigned char attacks[KING_UNIT_KINDS];
+    i16 stocks[KING_COLONY_SLOTS][NEGOTIATE_GOODS];
+    unsigned char warehouse_levels[KING_COLONY_SLOTS];
+} __attribute__((packed));
+
+static void set_up_the_negotiation(const struct negotiate_case *visit)
+{
+    int index;
+
+    serve_the_search_pool();
+    g_debug_flags = 0;
+    g_game.difficulty = visit->difficulty;
+    g_game.turn_counter = visit->turn;
+    g_game.settlement_count = visit->settlement_count;
+    __builtin_memcpy(g_tribes, visit->tribes, sizeof visit->tribes);
+    __builtin_memcpy(g_settlements, visit->settlements, sizeof visit->settlements);
+    for (index = 0; index < EXPLORE_POWERS; index++)
+        __builtin_memcpy((unsigned char *)&g_nations[index] + NEGOTIATE_TREATIES_AT,
+                         visit->treaties[index], NEGOTIATE_TREATY_BYTES);
+    __builtin_memcpy(g_goods_value, visit->goods_values, sizeof visit->goods_values);
+    __builtin_memcpy(g_tribe_settlement_count, visit->settlement_counts, NEGOTIATE_TRIBES);
+    __builtin_memset(g_unit_types, 0, KING_UNIT_KINDS * sizeof(UnitType));
+    for (index = 0; index < KING_UNIT_KINDS; index++) {
+        g_unit_types[index].attack = visit->attacks[index];
+        g_unit_types[index].moves = KING_MOVES_OF(index);
+    }
+    for (index = 0; index < KING_COLONY_SLOTS; index++) {
+        __builtin_memcpy(g_colonies[index].stock, visit->stocks[index], sizeof visit->stocks[index]);
+        ((unsigned char *)&g_colonies[index])[NEGOTIATE_WAREHOUSE_AT] = visit->warehouse_levels[index];
+    }
+    for (index = 0; index < NEGOTIATE_TRIBES; index++) {
+        g_tribe[index].name = index % 2;
+        g_tribe[index].adjective = (index + 1) % 2;
+    }
+    for (index = 0; index < NEGOTIATE_LEVELS; index++)
+        g_level[index].settlements = index % 2;
+    for (index = 0; index < NEGOTIATE_GOODS_NAMES; index++)
+        g_goods_name_word[index] = index % 2;
+    g_misc_words[MISC_REBELS] = 0;
+    g_misc_words[MISC_TORIES] = 1;
+    for (index = NEGOTIATE_FIRST_WOODCUT; index <= NEGOTIATE_LAST_WOODCUT; index++)
+        woodcut_set(index, 1);
+    for (index = 0; index < NEGOTIATE_GOODS; index++) {
+        g_native_sell[index] = NEGOTIATE_UNSET;
+        g_native_buy[index] = NEGOTIATE_UNSET;
+    }
+}
+
+static int negotiated(void *name, int chosen, void *typed, int kind)
+{
+    struct negotiate_case visit;
+    unsigned char *word_before_goods_names = (unsigned char *)g_goods_name_word - 2;
+    unsigned char *byte_before_goods_values = (unsigned char *)g_goods_value - 1;
+    unsigned char oracle_word[2];
+    unsigned char oracle_byte;
+    int outcome;
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    if (!read_exactly(&visit, sizeof visit))
+        exit(1);
+    set_up_the_negotiation(&visit);
+    __builtin_memcpy(oracle_word, word_before_goods_names, 2);
+    oracle_byte = *byte_before_goods_values;
+    __builtin_memcpy(word_before_goods_names, &visit.word_before_goods_names, 2);
+    *byte_before_goods_values = 0;
+    copy_to_port_listener = note_copy_to_port;
+    outcome = negotiate_tribe(visit.nation, visit.tribe_nation, visit.unit, visit.direction);
+    copy_to_port_listener = 0;
+    __builtin_memcpy(word_before_goods_names, oracle_word, 2);
+    *byte_before_goods_values = oracle_byte;
+    write_the_landing();
+    write_exactly(g_tribes, sizeof visit.tribes);
+    write_exactly(g_settlements, sizeof visit.settlements);
+    for (index = 0; index < EXPLORE_POWERS; index++)
+        write_exactly((unsigned char *)&g_nations[index] + NEGOTIATE_TREATIES_AT,
+                      NEGOTIATE_TREATY_BYTES);
+    for (index = 0; index < KING_COLONY_SLOTS; index++)
+        write_exactly(g_colonies[index].stock, sizeof visit.stocks[index]);
+    for (index = 0; index < NEGOTIATE_GOODS; index++)
+        write_i16((i16)g_native_sell[index]);
+    for (index = 0; index < NEGOTIATE_GOODS; index++)
+        write_i16((i16)g_native_buy[index]);
+    return outcome;
+}
+
+static void run_negotiate_tribe_cases(void) { run_popup_ask_cases(negotiated); }
 
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
@@ -28586,6 +28833,8 @@ const struct oracle_runner window_system_runners[] = {
     { "allied_invasion", run_allied_invasion_cases },
     { "king_invasion", run_king_invasion_cases },
     { "buy_mercs", run_buy_mercs_cases },
+    { "revolution_check", run_revolution_check_cases },
+    { "negotiate_tribe", run_negotiate_tribe_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },
