@@ -775,3 +775,6 @@ ReportWin_ReportsLabor
 ReportWin_OnLaborMouseMove
 stack_ship
 find_orphan_cargo_units
+stack_units
+set_course_for_new_world
+get_voyage_delay

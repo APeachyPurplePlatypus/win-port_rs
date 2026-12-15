@@ -115,6 +115,7 @@ use colonization_rules::control_look::{
 use colonization_rules::control_making::sedit_box_ctor_1050_89e7;
 use colonization_rules::control_release::*;
 use colonization_rules::control_setups::*;
+use colonization_rules::crossing_start::set_course_for_new_world;
 use colonization_rules::crossings::transit_class;
 use colonization_rules::crown_demands::europe_new_taxes;
 use colonization_rules::crown_grants::king_grant_funds;
@@ -429,7 +430,7 @@ use colonization_rules::scroll_bar_setup::{scrollbar_init, ScrollBarSetup};
 use colonization_rules::settlement::{self, Settlement};
 use colonization_rules::settlement_turn::indian_village;
 use colonization_rules::sheet_pictures::init_sprites;
-use colonization_rules::ship_boarding::{find_orphan_cargo_units, stack_ship};
+use colonization_rules::ship_boarding::{find_orphan_cargo_units, stack_ship, stack_units};
 use colonization_rules::sieges::{siege_check, siege_check_2};
 use colonization_rules::sprite_drag::{dispatch_click, drag_sprite};
 use colonization_rules::sprite_sheet::{sprite_extract_from_sheet, SheetPlace};
@@ -34952,6 +34953,7 @@ struct AskCase {
     colony_click: Option<ColonyClickCase>,
     outfit: Option<OutfitCase>,
     boarding: Option<BoardingCase>,
+    course: Option<CourseCase>,
     /// Whether the colony's production is written after the stack's counts.
     is_production_written: bool,
     /// The map the routine draws after asking, as `DrawMapRegion`'s cases give it.
@@ -35507,6 +35509,76 @@ impl BoardingCase {
 
     fn written(game: &Game) -> Vec<u8> {
         game.boarding_in_progress.to_le_bytes().to_vec()
+    }
+}
+
+/// A ship setting out across the high seas, beside its boarding's case: each power's ships
+/// and land units in Europe and its fathers, and each unit's destination column.
+#[derive(Clone)]
+struct CourseCase {
+    ship_counts: [u8; COURSE_POWERS],
+    land_units: [u8; COURSE_POWERS],
+    father_bits: [[u8; COURSE_FATHER_BYTES]; COURSE_POWERS],
+    destination_columns: [u8; SEARCHED_RECORDS],
+}
+
+/// Matches `oracle/groups/window_system.c`: the powers a course's case gives, and the
+/// bytes of each power's fathers.
+const COURSE_POWERS: usize = 4;
+const COURSE_FATHER_BYTES: usize = 4;
+/// Ships a power has: none, fewer than make a long crossing possible, and enough.
+const COURSE_SHIP_COUNTS: [u8; 4] = [0, 2, 3, 9];
+/// Land units in Europe: none, which the count wraps from, some, and every bit.
+const COURSE_LAND_UNITS: [u8; 4] = [0, 1, 5, 0xff];
+/// Fathers: none, Ferdinand Magellan alone, all but him, and all.
+const COURSE_FATHERS: [[u8; COURSE_FATHER_BYTES]; 4] = [
+    [0, 0, 0, 0],
+    [0x20, 0, 0, 0],
+    [0xdf, 0xff, 0xff, 0xff],
+    [0xff, 0xff, 0xff, 0xff],
+];
+/// Destination columns: those on either side of the last at which a second number is
+/// drawn, and one far from it.
+const COURSE_COLUMNS: [u8; 5] = [0, 1, 2, 3, 57];
+
+fn random_course_case(dice: &mut Dice) -> CourseCase {
+    CourseCase {
+        ship_counts: std::array::from_fn(|_| dice.pick(&COURSE_SHIP_COUNTS)),
+        land_units: std::array::from_fn(|_| dice.pick(&COURSE_LAND_UNITS)),
+        father_bits: std::array::from_fn(|_| dice.pick(&COURSE_FATHERS)),
+        destination_columns: std::array::from_fn(|_| dice.pick(&COURSE_COLUMNS)),
+    }
+}
+
+impl CourseCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = self.ship_counts.to_vec();
+        bytes.extend(self.land_units);
+        bytes.extend(self.father_bits.iter().flatten());
+        bytes.extend(self.destination_columns);
+        bytes
+    }
+
+    fn set_up(&self, game: &mut Game) {
+        for (index, unit) in game.units.records[..SEARCHED_RECORDS]
+            .iter_mut()
+            .enumerate()
+        {
+            let row = unit.destination_y();
+            unit.set_destination(self.destination_columns[index], row);
+        }
+        for power in 0..COURSE_POWERS {
+            game.standings.ship_counts[power] = self.ship_counts[power];
+            game.standings.europe_land_unit_counts[power] = self.land_units[power];
+            game.nations[power].0[NATION_FATHER_BITS_OFFSET..][..COURSE_FATHER_BYTES]
+                .copy_from_slice(&self.father_bits[power]);
+        }
+    }
+
+    fn written(game: &Game) -> Vec<u8> {
+        let mut bytes = game.standings.europe_land_unit_counts.to_vec();
+        bytes.extend(game.random.state.to_le_bytes());
+        bytes
     }
 }
 
@@ -46774,6 +46846,9 @@ impl AskCase {
         if let Some(boarding) = &self.boarding {
             bytes.extend(boarding.oracle_input());
         }
+        if let Some(course) = &self.course {
+            bytes.extend(course.oracle_input());
+        }
         if let Some(region) = &self.drawn_map {
             bytes.extend(region.drawn().bytes());
             bytes.extend(region.more_input());
@@ -47144,6 +47219,9 @@ impl AskCase {
         if let Some(boarding) = &self.boarding {
             boarding.set_up(&mut game);
         }
+        if let Some(course) = &self.course {
+            course.set_up(&mut game);
+        }
         if let Some(finding) = &self.city_finding {
             finding.set_up(&mut game);
         }
@@ -47497,6 +47575,9 @@ impl AskCase {
         if self.boarding.is_some() {
             bytes.extend(BoardingCase::written(&game));
         }
+        if self.course.is_some() {
+            bytes.extend(CourseCase::written(&game));
+        }
         if self.drawn_map.is_some() {
             bytes.extend(map_region_state(&game));
         }
@@ -47623,6 +47704,9 @@ enum Asking {
     BoardingShip,
     /// The same, while a ship is already boarding.
     GatheringOrphans,
+    /// The same as a ship's boarding, the ship one of the stack's and every owner a
+    /// European power, with the ship then setting out across the high seas.
+    SettingCourse,
     /// A square given as the letters a box takes (its column) and the flags (its row) said
     /// to be where it is, which may run a popup once.
     SayingWhere,
@@ -48008,6 +48092,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::OutfittingInEurope
         | Asking::BoardingShip
         | Asking::GatheringOrphans => dice.pick(&UNITS_MOVED),
+        Asking::SettingCourse => dice.roll(SEARCHED_RECORDS as u32) as i16,
         Asking::SortingStack => dice.pick(&UNITS_SORTED),
         Asking::SayingWhere => dice.pick(&PLACES_SAID),
         Asking::BurningMissions | Asking::BurningMission => dice.pick(&TRIBES_BURNING),
@@ -48138,7 +48223,8 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
             | Asking::ClickingColonyUnit
             | Asking::SortingStack
             | Asking::BoardingShip
-            | Asking::GatheringOrphans => dice.roll(2) as i16,
+            | Asking::GatheringOrphans
+            | Asking::SettingCourse => dice.roll(2) as i16,
             Asking::Crossing | Asking::OutfittingInEurope => PUT_IN_EUROPE,
             _ => 0,
         };
@@ -48269,6 +48355,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         | Asking::SortingStack
         | Asking::BoardingShip
         | Asking::GatheringOrphans
+        | Asking::SettingCourse
         | Asking::Crossing => {
             let is_on_the_colony_square = kind == PUT_ON_THE_COLONY_SQUARE;
             let is_moving = matches!(
@@ -48279,6 +48366,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
                     | Asking::SortingStack
                     | Asking::BoardingShip
                     | Asking::GatheringOrphans
+                    | Asking::SettingCourse
                     | Asking::Crossing
             );
             let (mut square, mut stack, place) = loop {
@@ -48832,7 +48920,13 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         _ => None,
     };
     let boarding = match asking {
-        Asking::BoardingShip | Asking::GatheringOrphans => Some(random_boarding_case(dice, asking)),
+        Asking::BoardingShip | Asking::GatheringOrphans | Asking::SettingCourse => {
+            Some(random_boarding_case(dice, asking))
+        }
+        _ => None,
+    };
+    let course = match asking {
+        Asking::SettingCourse => Some(random_course_case(dice)),
         _ => None,
     };
     let turns_at_sea = match asking {
@@ -49024,6 +49118,7 @@ fn random_ask_case(dice: &mut Dice, asking: Asking) -> AskCase {
         colony_click,
         outfit,
         boarding,
+        course,
         is_production_written: asking == Asking::RefreshingColony,
         drawn_map: None,
         city_finding: None,
@@ -50120,7 +50215,7 @@ fn tribe_incite_matches_the_original() {
 fn stack_ship_matches_the_original() {
     let mut dice = Dice(0x5b01);
     let cases = (0..3000)
-        .map(|_| random_boarding_ship_case(&mut dice))
+        .map(|_| random_boarding_ship_case(&mut dice, Asking::BoardingShip))
         .filter(|case| case.asked(route_ship_leaves_its_square_empty).0 == 0)
         .collect();
     assert_asked_cases_as_the_original(
@@ -50141,8 +50236,8 @@ const BOARDING_SHIP_KINDS: [u8; 3] = [13, 15, 18];
 /// A ship's boarding where, half the time each, the ship is on a trade route and a unit
 /// next to it in the table stands in its stack as another ship on a trade route, for the
 /// trade routes' boarding is otherwise seldom met.
-fn random_boarding_ship_case(dice: &mut Dice) -> AskCase {
-    let mut case = random_ask_case(dice, Asking::BoardingShip);
+fn random_boarding_ship_case(dice: &mut Dice, asking: Asking) -> AskCase {
+    let mut case = random_ask_case(dice, asking);
     let ship = case.letter_limit as usize;
     if ship >= SEARCHED_RECORDS {
         return case;
@@ -50194,6 +50289,50 @@ fn find_orphan_cargo_units_matches_the_original() {
     );
 }
 
+/// Units stacked, ships through `stack_ship` and others put on the boarding square. Left
+/// out as for `stack_ship`.
+#[test]
+fn stack_units_matches_the_original() {
+    let mut dice = Dice(0x5b03);
+    let cases = (0..1500)
+        .map(|_| {
+            let mut case = random_boarding_ship_case(&mut dice, Asking::BoardingShip);
+            if dice.one_in(8) {
+                case.letter_limit = NO_FRAME;
+            }
+            case
+        })
+        .filter(|case| case.asked(route_ship_leaves_its_square_empty).0 == 0)
+        .collect();
+    assert_asked_cases_as_the_original(
+        "stack_units",
+        |game, system, controls, report, text, _, fonts| {
+            stack_units(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        cases,
+    );
+}
+
+/// Ships setting out across the high seas with what they take aboard. Left out as for
+/// `stack_ship`.
+#[test]
+fn set_course_for_new_world_matches_the_original() {
+    let mut dice = Dice(0x5b04);
+    let cases = (0..1500)
+        .map(|_| random_boarding_ship_case(&mut dice, Asking::SettingCourse))
+        .filter(|case| case.asked(route_ship_leaves_its_square_empty).0 == 0)
+        .collect();
+    assert_asked_cases_as_the_original(
+        "set_course_for_new_world",
+        |game, system, controls, report, text, _, fonts| {
+            set_course_for_new_world(game, system, controls, report, text.chosen, fonts);
+            0
+        },
+        cases,
+    );
+}
+
 /// One where `stack_ship` lifts a ship on a trade route off a square that it then finds
 /// empty, as the original does before it reads the square of no unit.
 fn route_ship_leaves_its_square_empty(
@@ -50209,7 +50348,7 @@ fn route_ship_leaves_its_square_empty(
     const OWNER_BITS: u8 = 0x0f;
     const LIFTED_OFF: Square = Square { x: -4, y: -4 };
     let ship = text.chosen;
-    if game.boarding_in_progress != 0 {
+    if ship < 0 || game.boarding_in_progress != 0 {
         return 0;
     }
     sort_stack_by_class(game, system, controls, report, ship, fonts);

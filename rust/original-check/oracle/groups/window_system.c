@@ -30244,6 +30244,7 @@ struct boarding_case {
 
 extern void stack_ship(int ship);
 extern int find_orphan_cargo_units(int unit);
+extern void stack_units(int unit);
 
 #define BOARDING_RUNNER(routine, call)                                                     \
     static int routine##_asked(void *name, int number, void *typed, int kind)              \
@@ -30275,6 +30276,63 @@ extern int find_orphan_cargo_units(int unit);
 
 BOARDING_RUNNER(stack_ship, (stack_ship(number), 0))
 BOARDING_RUNNER(find_orphan_cargo_units, find_orphan_cargo_units(number))
+BOARDING_RUNNER(stack_units, (stack_units(number), 0))
+
+/* set_course_for_new_world
+ * Run as stack_ship's runner runs it, the unit given being the ship, every unit's owner one
+ * of the four powers. The boarding case goes on with:
+ * case:   each power's ships and land units in Europe (one byte each) and its fathers
+ *         (COURSE_FATHER_BYTES each); each of SEARCHED_RECORDS units' destination column
+ *         (one byte).
+ * answer: after what stack_ship's runner writes, each power's land units in Europe (one
+ *         byte each) and the random numbers' state (32-bit). */
+#define COURSE_POWERS 4
+#define COURSE_FATHER_BYTES 4
+
+struct course_case {
+    unsigned char ship_counts[COURSE_POWERS];
+    unsigned char land_units[COURSE_POWERS];
+    unsigned char father_bits[COURSE_POWERS][COURSE_FATHER_BYTES];
+    unsigned char destination_columns[SEARCHED_RECORDS];
+} __attribute__((packed));
+
+extern void set_course_for_new_world(int ship);
+
+static int course_set(void *name, int number, void *typed, int kind)
+{
+    struct put_down_case put;
+    struct boarding_case boarding;
+    struct course_case course;
+    int x;
+    int y;
+    int index;
+
+    (void)name;
+    (void)typed;
+    set_up_the_square_put_down(&put, 0, number, kind, &x, &y);
+    if (!read_exactly(&boarding, sizeof boarding) || !read_exactly(&course, sizeof course))
+        exit(1);
+    for (index = 0; index < SEARCHED_RECORDS; index++) {
+        g_units[index].orders = boarding.orders[index];
+        g_units[index].cargo_count = boarding.cargo_counts[index];
+        g_units[index].flags = boarding.owners[index];
+        g_units[index].dest_x = course.destination_columns[index];
+    }
+    g_boarding_in_progress = boarding.boarding_before;
+    for (index = 0; index < COURSE_POWERS; index++) {
+        g_nation_ship_count[index] = course.ship_counts[index];
+        g_europe_land_units[index] = course.land_units[index];
+        __builtin_memcpy(g_nations[index].father_bits, course.father_bits[index],
+                         COURSE_FATHER_BYTES);
+    }
+    set_course_for_new_world(number);
+    write_what_was_put_down();
+    write_i16(g_boarding_in_progress);
+    write_exactly(g_europe_land_units, COURSE_POWERS);
+    write_generator_state();
+    return 0;
+}
+static void run_set_course_for_new_world_cases(void) { run_popup_ask_cases(course_set); }
 
 /* transit_class
  * Run as put_down_unit's runner runs it on the current power's square in Europe, which is
@@ -31317,6 +31375,8 @@ const struct oracle_runner window_system_runners[] = {
     { "europe_click_unit", run_europe_click_unit_cases },
     { "stack_ship", run_stack_ship_cases },
     { "find_orphan_cargo_units", run_find_orphan_cargo_units_cases },
+    { "stack_units", run_stack_units_cases },
+    { "set_course_for_new_world", run_set_course_for_new_world_cases },
     { "tribe_mission", run_tribe_mission_cases },
     { "tribe_heresy", run_tribe_heresy_cases },
     { "tribe_extortion", run_tribe_extortion_cases },
