@@ -17044,6 +17044,13 @@ extern Font *g_popup_font_small;
     "DEADCONVERTS\0Converts lose faith\n\0" \
     "INTERVENE\0The %STRING1 land near %STRING0\n\0" \
     "MERCS\0%STRING1 mercenaries land near %STRING0\n\0" \
+    "INVASION\0The crown's troops land near %STRING0\n\0" \
+    "MERCENARIES\0%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0" \
+    "INDEPENDENCE\0%STRING0 signs the Declaration\n\0" \
+    "ALREADYREVOLUTION\0Independence is declared\n\0" \
+    "NONETOOTORY\0No colonist backs independence\n\0" \
+    "TOOTORY\0Only %NUMBER0 in a hundred back independence\n\0" \
+    "DECLARE\0Declare for the %STRING0?\n@OPTIONS\nNo.\nNot yet.\nDeclare.\n\0" \
     "\0"
 static const char *const start_text_names[] = {
     "POPTEXT", "POPOPTS", "POPCHECK", "POPLIST", "POPEDIT", "POPCASE", "POPDEFAULT",
@@ -19868,17 +19875,14 @@ struct conquest_case {
     signed char controls[EUROPEAN_NATIONS];
 } __attribute__((packed));
 
-static int conquest_made(void *name, int chosen, void *typed, int flags)
+/* Sets up the census and the succession as conquest's case gives them. */
+static void set_up_the_succession(void)
 {
     struct tax_case tax;
     struct stats_census census;
     struct conquest_case succession;
     int nation;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)flags;
     if (!read_exactly(&tax, sizeof tax))
         exit(1);
     set_up_the_tax_case(&tax);
@@ -19893,7 +19897,12 @@ static int conquest_made(void *name, int chosen, void *typed, int flags)
         g_nation_adjective[nation] = (nation + 1) % 2;
     }
     __builtin_memset(&g_map_window, 0, sizeof g_map_window);
-    conquest();
+}
+
+static void write_the_succession(void)
+{
+    int nation;
+
     write_the_tax_case();
     write_the_stats_census();
     write_i16(g_game.unit_count);
@@ -19908,10 +19917,183 @@ static int conquest_made(void *name, int chosen, void *typed, int flags)
         write_exactly(&g_nation_text[nation].control, 1);
     write_i16(g_game.mother_country_idx);
     write_i16(g_game.selected_unit);
+}
+
+static int conquest_made(void *name, int chosen, void *typed, int flags)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    set_up_the_succession();
+    conquest();
+    write_the_succession();
     return 0;
 }
 
 static void run_conquest_cases(void) { run_popup_ask_cases(conquest_made); }
+
+/* revolution
+ * Run as conquest's runner runs it, on the same case, which goes on with the intervening
+ * power, the difficulty and the year (16-bit each), and which of leader_names each power's
+ * leader is named (a byte each). Each power is drawn in colour 10 and its number, and the
+ * turn's phase is REVOLUTION_PHASE_BEFORE. The texts SUCCESSION, the seizures' and
+ * INDEPENDENCE are among START_TEXTS, shown with the original popm
+ * (window_system.redirected_routines). Capitals and small letters are classed as for
+ * declaration_of_independence, and while the declaration is signed its window is adopted as
+ * the stack's super window, its wait ending after the case's modal tasks counted from the
+ * round's start, as a popup's does, and starting the next round.
+ * answer: before popup_ask's answer, what conquest writes, then the four powers' records,
+ *         the hundreds and the rest of the year of the declaration (a byte each), the game's
+ *         flags, the intervening power, the mercenaries' power and the intervention's force
+ *         (16-bit each), each power's colour (a byte each) and the turn's phase (16-bit) */
+#define REVOLUTION_PHASE_BEFORE 5
+#define FIRST_POWER_COLOUR 10
+
+extern void revolution(void);
+
+struct revolution_case {
+    i16 intervention_nation;
+    i16 difficulty;
+    i16 year;
+    unsigned char leaders[EUROPEAN_NATIONS];
+    i16 bells[EUROPEAN_NATIONS];
+    i16 unused_words[EUROPEAN_NATIONS];
+} __attribute__((packed));
+
+#define NATION_BELLS_AT 12
+#define NATION_UNUSED_WORD_AT 22
+
+static void set_nation_word(int nation, int at, i16 word)
+{
+    __builtin_memcpy((unsigned char *)&g_nations[nation] + at, &word, sizeof word);
+}
+
+static const char *const leader_names[] = {"Peter Minuit", "Hernan Cortes", "A", ""};
+static int signing_the_declaration_now;
+
+/* Where revolution calls declaration_of_independence (window_system.redirected_routines). */
+__attribute__((weak)) void signing_the_declaration(void)
+{
+    adopting_a_stack_super_window = 1;
+    adopted_super_window = 0;
+    signing_the_declaration_now = 1;
+    declaration_of_independence();
+    signing_the_declaration_now = 0;
+    adopted_super_window = 0;
+    adopting_a_stack_super_window = 0;
+}
+
+static void answer_the_popup_or_end_the_signing(struct noted_call *note)
+{
+    if (!signing_the_declaration_now) {
+        answer_the_asked_popup(note);
+        return;
+    }
+    note->long_number = modal_window_mark();
+    tasks_handled++;
+    if (tasks_handled - asking_round_started_at != ask_given.modal_tasks)
+        return;
+    EventWin_EndModal((EventWin *)(adopted_super_window + PORT_DIALOG_BASE));
+    g_modal_done = 1;
+    asking_round_started_at = tasks_handled;
+}
+
+/* Sets up the declaration as revolution's case gives it, with the case of the succession
+ * before it. */
+static void set_up_the_declaration(void)
+{
+    struct revolution_case declared;
+    int nation;
+
+    set_up_the_succession();
+    if (!read_exactly(&declared, sizeof declared))
+        exit(1);
+    g_game.intervention_nation = declared.intervention_nation;
+    g_game.difficulty = (unsigned char)declared.difficulty;
+    g_game.year = declared.year;
+    g_game.year_hi = 0;
+    g_game.year_lo = 0;
+    g_game.merc_nation = 0;
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++) {
+        g_game.force[nation] = 0;
+        set_nation_word(nation, NATION_BELLS_AT, declared.bells[nation]);
+        set_nation_word(nation, NATION_UNUSED_WORD_AT, declared.unused_words[nation]);
+        __builtin_strcpy(g_nation_text[nation].leader, leader_names[declared.leaders[nation]]);
+        g_nation_colour[nation] = (unsigned char)(FIRST_POWER_COLOUR + nation);
+    }
+    g_game_brains.phase = REVOLUTION_PHASE_BEFORE;
+    g_modal_win = 0;
+    class_the_letters();
+}
+
+static void write_the_declaration(void)
+{
+    int nation;
+
+    write_the_succession();
+    write_exactly(g_nations, EUROPEAN_NATIONS * sizeof g_nations[0]);
+    write_exactly(&g_game.year_hi, 1);
+    write_exactly(&g_game.year_lo, 1);
+    write_i16(g_game.game_flags);
+    write_i16(g_game.intervention_nation);
+    write_i16(g_game.merc_nation);
+    for (nation = 0; nation < EUROPEAN_NATIONS; nation++)
+        write_i16(g_game.force[nation]);
+    write_exactly(g_nation_colour, EUROPEAN_NATIONS);
+    write_i16(g_game_brains.phase);
+}
+
+static int revolution_declared(void *name, int chosen, void *typed, int flags)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    set_up_the_declaration();
+    do_task_listener = answer_the_popup_or_end_the_signing;
+    revolution();
+    do_task_listener = answer_the_asked_popup;
+    write_the_declaration();
+    return 0;
+}
+
+static void run_revolution_cases(void) { run_popup_ask_cases(revolution_declared); }
+
+/* liberty_declared
+ * Run as revolution's runner runs it, on the same case, which goes on with the game's flags
+ * and the rebels' share in percent (16-bit each). ALREADYREVOLUTION, NONETOOTORY, TOOTORY
+ * and DECLARE are among START_TEXTS, shown with the original popm
+ * (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as revolution's */
+extern void liberty_declared(void);
+
+struct liberty_case {
+    i16 game_flags;
+    i16 rebel_sentiment;
+} __attribute__((packed));
+
+static int liberty_asked_for(void *name, int chosen, void *typed, int flags)
+{
+    struct liberty_case asked;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)flags;
+    set_up_the_declaration();
+    if (!read_exactly(&asked, sizeof asked))
+        exit(1);
+    g_game.game_flags = asked.game_flags;
+    g_game.rebel_sentiment = asked.rebel_sentiment;
+    do_task_listener = answer_the_popup_or_end_the_signing;
+    liberty_declared();
+    do_task_listener = answer_the_asked_popup;
+    write_the_declaration();
+    return 0;
+}
+
+static void run_liberty_declared_cases(void) { run_popup_ask_cases(liberty_asked_for); }
 
 /* revolution_mobilize
  * Run as popup_ask's runner runs its routines, the case's text, letters and flags unused.
@@ -22467,22 +22649,22 @@ struct allied_landing_case {
     i16 mood;
 } __attribute__((packed));
 
-static int allied_landed(void *name, int chosen, void *typed, int kind)
+static struct allied_landing_case landing_given;
+
+/* Reads the sound's, the map's, unit_activate's and the landing's cases, and sets the game
+ * up for them. */
+static void set_up_the_landing(void)
 {
     struct sound_case sound;
     struct map_region_case region;
     struct unit_activation_case given;
-    struct allied_landing_case landing;
+    struct allied_landing_case *landing = &landing_given;
     int power;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
     if (!read_exactly(&sound, sizeof sound))
         exit(1);
     set_up_the_map_asked_over(&region);
-    if (!read_exactly(&given, sizeof given) || !read_exactly(&landing, sizeof landing))
+    if (!read_exactly(&given, sizeof given) || !read_exactly(landing, sizeof *landing))
         exit(1);
     g_sound_music = sound.music;
     g_sound_event_music = sound.event_music;
@@ -22501,27 +22683,30 @@ static int allied_landed(void *name, int chosen, void *typed, int kind)
         g_nation_text[power].control = given.controls[power];
         __builtin_memcpy((unsigned char *)&g_nations[power] + EXPLORE_FATHER_BITS,
                          given.fathers[power], EXPLORE_FATHER_BYTES);
-        g_game.force[power] = landing.forces[power];
-        g_merc[power] = landing.offered[power];
-        g_nation_adjective[power] = landing.adjectives[power];
+        g_game.force[power] = landing->forces[power];
+        g_merc[power] = landing->offered[power];
+        g_nation_adjective[power] = landing->adjectives[power];
     }
     for (power = 0; power < EXPLORE_BUILDINGS; power++)
         g_buildings[power].next_level = given.greater_buildings[power];
     g_hint6_shown = 1;
-    __builtin_memcpy(g_nation_unit_count, landing.unit_counts, EXPLORE_POWERS);
-    g_game.player_nation = landing.player_nation;
-    g_game.mother_country_idx = landing.mother_country;
-    g_game.intervention_nation = landing.intervention_nation;
-    g_game.merc_nation = landing.mercenary_nation;
-    g_game.game_flags = landing.game_flags;
-    generator_state = landing.generator_state;
-    g_mood = landing.mood;
+    __builtin_memcpy(g_nation_unit_count, landing->unit_counts, EXPLORE_POWERS);
+    g_game.player_nation = landing->player_nation;
+    g_game.mother_country_idx = landing->mother_country;
+    g_game.intervention_nation = landing->intervention_nation;
+    g_game.merc_nation = landing->mercenary_nation;
+    g_game.game_flags = landing->game_flags;
+    generator_state = landing->generator_state;
+    g_mood = landing->mood;
     g_cur_colony_rec = g_colonies;
     __builtin_memcpy(g_dir_dx, compass_columns, COMPASS_STEPS);
     __builtin_memcpy(g_dir_dy, compass_rows, COMPASS_STEPS);
-    copy_to_port_listener = note_copy_to_port;
-    allied_invasion(landing.mercenaries);
-    copy_to_port_listener = 0;
+}
+
+static void write_the_landing(void)
+{
+    int power;
+
     write_i16(g_sound_music);
     write_i16(g_sound_event_music);
     write_i16(g_sound_effects);
@@ -22543,10 +22728,162 @@ static int allied_landed(void *name, int chosen, void *typed, int kind)
         write_i16(g_game.force[power]);
     write_exactly(g_nation_unit_count, EXPLORE_POWERS);
     write_exactly(&generator_state, 4);
+}
+
+static int allied_landed(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    copy_to_port_listener = note_copy_to_port;
+    allied_invasion(landing_given.mercenaries);
+    copy_to_port_listener = 0;
+    write_the_landing();
     return 0;
 }
 
 static void run_allied_invasion_cases(void) { run_popup_ask_cases(allied_landed); }
+
+/* king_invasion
+ * Run as allied_invasion's runner runs it, on the same case, which goes on with the rebels'
+ * power and the crown's force (16-bit each, by kind); each power's tally of men-of-war and
+ * the hold of a man-of-war (one byte each); each kind's attack (one byte each); the bells
+ * and the bells for full support of each of KING_COLONY_SLOTS colonies (32-bit each) and
+ * their muskets (16-bit each); and the last bytes of the colony table, as many as a unit
+ * record has. The unit types are otherwise
+ * nought. Those last bytes are also put before the unit table while the routine runs, where
+ * the original has them, and the oracle's own bytes there are put back afterwards (B10).
+ * INVASION is among the texts served, shown with the original popm
+ * (window_system.redirected_routines).
+ * answer: as allied_invasion's, then the crown's force (16-bit each) */
+extern void king_invasion(int nation);
+
+#define KING_COLONY_CAPACITY 48
+#define KING_UNIT_KINDS 24
+#define KING_MAN_O_WAR 18
+#define KING_COLONY_SLOTS 6
+#define KING_COLONY_MUSKETS_AT 184
+#define KING_COLONY_BELLS_AT 194
+#define KING_COLONY_BELLS_NEEDED_AT 198
+
+struct king_invasion_case {
+    i16 nation;
+    i16 forces[EXPLORE_POWERS];
+    unsigned char man_o_war_tallies[EXPLORE_POWERS];
+    unsigned char man_o_war_holds;
+    unsigned char attacks[KING_UNIT_KINDS];
+    i32 bells[KING_COLONY_SLOTS];
+    i32 bells_needed[KING_COLONY_SLOTS];
+    i16 muskets[KING_COLONY_SLOTS];
+    unsigned char last_colony_bytes[sizeof(Unit)];
+} __attribute__((packed));
+
+/* Every kind moves, so a unit whose turn is ended is told from one made: one to three. */
+#define KING_MOVES_OF(kind) (1 + (kind) % 3)
+
+static unsigned char oracle_bytes_before_the_units[sizeof(Unit)];
+
+static int king_invaded(void *name, int chosen, void *typed, int kind)
+{
+    struct king_invasion_case invasion;
+    unsigned char *last_colony_end = (unsigned char *)&g_colonies[KING_COLONY_CAPACITY];
+    unsigned char *before_the_units = (unsigned char *)g_units - sizeof(Unit);
+    int index;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    if (!read_exactly(&invasion, sizeof invasion))
+        exit(1);
+    for (index = 0; index < EXPLORE_POWERS; index++) {
+        g_game.royal_forces[index] = invasion.forces[index];
+        g_unit_tally[index][KING_MAN_O_WAR] = invasion.man_o_war_tallies[index];
+    }
+    __builtin_memset(g_unit_types, 0, KING_UNIT_KINDS * sizeof(UnitType));
+    for (index = 0; index < KING_UNIT_KINDS; index++) {
+        g_unit_types[index].attack = invasion.attacks[index];
+        g_unit_types[index].moves = KING_MOVES_OF(index);
+    }
+    g_unit_types[KING_MAN_O_WAR].holds = invasion.man_o_war_holds;
+    for (index = 0; index < KING_COLONY_SLOTS; index++) {
+        unsigned char *colony = (unsigned char *)&g_colonies[index];
+
+        __builtin_memcpy(colony + KING_COLONY_BELLS_AT, &invasion.bells[index], 4);
+        __builtin_memcpy(colony + KING_COLONY_BELLS_NEEDED_AT, &invasion.bells_needed[index], 4);
+        __builtin_memcpy(colony + KING_COLONY_MUSKETS_AT, &invasion.muskets[index], 2);
+    }
+    __builtin_memcpy(last_colony_end - sizeof(Unit), invasion.last_colony_bytes, sizeof(Unit));
+    __builtin_memcpy(oracle_bytes_before_the_units, before_the_units, sizeof(Unit));
+    __builtin_memcpy(before_the_units, invasion.last_colony_bytes, sizeof(Unit));
+    copy_to_port_listener = note_copy_to_port;
+    king_invasion(invasion.nation);
+    copy_to_port_listener = 0;
+    __builtin_memcpy(before_the_units, oracle_bytes_before_the_units, sizeof(Unit));
+    write_the_landing();
+    for (index = 0; index < EXPLORE_POWERS; index++)
+        write_i16(g_game.royal_forces[index]);
+    return 0;
+}
+
+static void run_king_invasion_cases(void) { run_popup_ask_cases(king_invaded); }
+
+/* buy_mercs
+ * Run as allied_invasion's runner runs it, on the same case, which goes on with the
+ * difficulty, the current power (16-bit each), its gold (32-bit), what each power holds its
+ * treaty with each to be (one byte each, by power), and the names of dragoons, cavalry and
+ * artillery (16-bit each). The texts served are the search's, and MERCENARIES is among the
+ * texts served, shown with the original popm (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as allied_invasion's, then the mercenaries' power, the
+ * mercenaries offered (16-bit each) and the current power's gold (32-bit) */
+extern void buy_mercs(void);
+
+struct mercenary_offer_case {
+    i16 difficulty;
+    i16 current_nation;
+    i32 gold;
+    unsigned char treaties[EXPLORE_POWERS][EXPLORE_POWERS];
+    i16 kind_names[3];
+} __attribute__((packed));
+
+/* Dragoons, cavalry and artillery. */
+static const int kinds_named[3] = {4, 8, 11};
+
+static int mercenaries_offered(void *name, int chosen, void *typed, int kind)
+{
+    struct mercenary_offer_case offer;
+    int power;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_landing();
+    if (!read_exactly(&offer, sizeof offer))
+        exit(1);
+    g_game.difficulty = (unsigned char)offer.difficulty;
+    g_cur_nation_rec = &g_nations[offer.current_nation];
+    g_cur_nation_rec->gold = offer.gold;
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        __builtin_memcpy(g_nations[power].rel, offer.treaties[power], EXPLORE_POWERS);
+    for (power = 0; power < 3; power++)
+        g_unit_types[kinds_named[power]].name = offer.kind_names[power];
+    serve_the_search_pool();
+    copy_to_port_listener = note_copy_to_port;
+    buy_mercs();
+    copy_to_port_listener = 0;
+    write_the_landing();
+    write_i16(g_game.merc_nation);
+    for (power = 0; power < EXPLORE_POWERS; power++)
+        write_i16((i16)g_merc[power]);
+    write_exactly(&g_cur_nation_rec->gold, 4);
+    return 0;
+}
+
+static void run_buy_mercs_cases(void) { run_popup_ask_cases(mercenaries_offered); }
 
 /* create_unit
  * Run on an exploration's case, read first, as explore_map_square's runner reads it. Every
@@ -27923,6 +28260,8 @@ const struct oracle_runner window_system_runners[] = {
     { "king_welcome", run_king_welcome_cases },
     { "intervention", run_intervention_cases },
     { "conquest", run_conquest_cases },
+    { "revolution", run_revolution_cases },
+    { "liberty_declared", run_liberty_declared_cases },
     { "revolution_mobilize", run_revolution_mobilize_cases },
     { "tory_unrest", run_tory_unrest_cases },
     { "produce_something", run_produce_something_cases },
@@ -28245,6 +28584,8 @@ const struct oracle_runner window_system_runners[] = {
     { "GameBrains_UnitActivate", run_GameBrains_UnitActivate_cases },
     { "unit_rules", run_unit_rules_cases },
     { "allied_invasion", run_allied_invasion_cases },
+    { "king_invasion", run_king_invasion_cases },
+    { "buy_mercs", run_buy_mercs_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },
     { "set_window_caption", run_set_window_caption_cases },

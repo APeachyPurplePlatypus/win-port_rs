@@ -365,6 +365,16 @@ impl GameHeader {
         write_i16(&mut self.0, MOTHER_COUNTRY_OFFSET, nation);
     }
 
+    /// Marks independence as declared.
+    pub fn declare_independence(&mut self) {
+        let flags = read_i16(&self.0, GAME_FLAGS_OFFSET);
+        write_i16(
+            &mut self.0,
+            GAME_FLAGS_OFFSET,
+            flags | INDEPENDENCE_DECLARED_FLAG,
+        );
+    }
+
     /// Whether the foreign power has come to the rebels' aid.
     pub fn is_intervention_declared(&self) -> bool {
         read_i16(&self.0, GAME_FLAGS_OFFSET) & INTERVENTION_DECLARED_FLAG != 0
@@ -396,6 +406,11 @@ impl GameHeader {
             self.0[DECLARATION_HUNDREDS_OFFSET] as i8,
             self.0[DECLARATION_REST_OFFSET] as i8,
         )
+    }
+
+    pub fn set_declaration_year(&mut self, hundreds: i8, rest: i8) {
+        self.0[DECLARATION_HUNDREDS_OFFSET] = hundreds as u8;
+        self.0[DECLARATION_REST_OFFSET] = rest as u8;
     }
 
     /// Before independence is declared: how many times the king has married, a signed byte.
@@ -433,6 +448,10 @@ impl GameHeader {
     /// The share of the player's colonists, in percent, who back independence.
     pub fn rebel_sentiment(&self) -> i16 {
         read_i16(&self.0, REBEL_SENTIMENT_OFFSET)
+    }
+
+    pub fn set_rebel_sentiment(&mut self, sentiment: i16) {
+        write_i16(&mut self.0, REBEL_SENTIMENT_OFFSET, sentiment);
     }
 
     /// The foreign power that comes to the rebels' aid.

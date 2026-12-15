@@ -101,7 +101,7 @@ fn choose_succession(game: &Game) -> Succession {
     Succession { loser, winner }
 }
 
-fn powers_weakest_first(game: &Game) -> [i16; EUROPEAN_NATION_COUNT as usize] {
+pub(crate) fn powers_weakest_first(game: &Game) -> [i16; EUROPEAN_NATION_COUNT as usize] {
     let standings = &game.standings;
     let mut powers = [0, 1, 2, 3];
     let mut strengths = powers.map(|power| {
