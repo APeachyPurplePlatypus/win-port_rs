@@ -15609,6 +15609,120 @@ static void run_PediaWin_DoTerrainArticle_cases(void)
     run_drawn_cases(draw_PediaWin_DoTerrainArticle);
 }
 
+/* PediaWin_DoUnitArticle
+ * The game's units and the pictures they are drawn with are set up as for PieceDraw, from the
+ * case's numbers 0, 1, 4 and 5 and its more: units 0 and 1 are the game's units, and the
+ * colonist the article makes for its pictures is the third. Every kind's figures, the job a
+ * colonist of each kind does and the player's nation are read after the case. Experts are
+ * named as for PediaWin_DoJobArticle and misc words as number_the_misc_words does. The
+ * encyclopedia's words and every kind's article of UNIT_TEXTS are served by name.
+ * The calls are noted a stretch at a time, from the case's first call noted.
+ * The record the colonist takes is blank, or holds what unit 0 does, as the record past the
+ * last a deleted unit leaves behind.
+ * case:    after the drawn case, every kind's name (16-bit each), then its moves, defence,
+ *          attack, holds and job (a byte each, kind by kind for each figure), the
+ *          player's nation, the first call noted and whether the colonist's record holds
+ *          unit 0's (16-bit each).
+ * numbers: [2] the kind the only entry is about, [3] the place of the entry chosen (-1 for
+ *          none).
+ * answer:  the unit count (16-bit), the four powers' unit counts (a byte each) and the
+ *          records of the first UNIT_ARTICLE_RECORDS units; then the calls. */
+#define UNIT_TEXTS                                                                             \
+    "PEDIA\0Cargo\nUnits\nTerrain\nJobs\nBuildings\nFounding Father\nConcepts\n\0"             \
+    "UNIT0\0Colonists build\0"                                                                 \
+    "UNIT1\0{Soldiers} fight\0"                                                                \
+    "UNIT2\0Pioneers^clear\0"                                                                  \
+    "UNIT3\0\0"                                                                                \
+    "UNIT4\0Dragoons ride\0"                                                                   \
+    "UNIT5\0Scouts scout\0"                                                                    \
+    "UNIT6\0Regulars\0"                                                                        \
+    "UNIT7\0Continental cavalry\0"                                                             \
+    "UNIT8\0Cavalry\0"                                                                         \
+    "UNIT9\0Continental army\0"                                                                \
+    "UNIT10\0Treasure\0"                                                                       \
+    "UNIT11\0Artillery^is {heavy}\0"                                                           \
+    "UNIT12\0Wagon train\0"                                                                    \
+    "UNIT13\0Caravel\0"                                                                        \
+    "UNIT14\0Merchantman\0"                                                                    \
+    "UNIT15\0Galleon\0"                                                                        \
+    "UNIT16\0Privateer\0"                                                                      \
+    "UNIT17\0Frigate\0"                                                                        \
+    "UNIT18\0Man-o-war\0"                                                                      \
+    "UNIT19\0Braves\0"                                                                         \
+    "UNIT20\0Armed braves\0"                                                                   \
+    "UNIT21\0Mounted braves\0"                                                                 \
+    "UNIT22\0Mounted warriors\0"                                                               \
+    "UNIT23\0The last kind\0"                                                                  \
+    "\0"
+#define UNIT_GROUP 1
+#define UNITS_BEFORE_THE_ARTICLE 2
+#define UNIT_ARTICLE_RECORDS 4
+#define POWER_UNIT_COUNT_BEFORE 10
+extern void PediaWin_DoUnitArticle(PediaWin *o);
+
+struct unit_article_case {
+    i16 names[UNIT_KINDS];
+    unsigned char moves[UNIT_KINDS];
+    unsigned char defences[UNIT_KINDS];
+    unsigned char attacks[UNIT_KINDS];
+    unsigned char holds[UNIT_KINDS];
+    signed char jobs[UNIT_KINDS];
+    i16 player_nation;
+    i16 first_call_noted;
+    i16 is_unit_left_behind;
+} __attribute__((packed));
+
+static void draw_PediaWin_DoUnitArticle(void)
+{
+    struct unit_article_case unit_case;
+    PediaWin *window = (PediaWin *)drawn_window;
+    VList *list = (VList *)window->list;
+    int number;
+
+    if (!read_exactly(&unit_case, sizeof unit_case))
+        exit(1);
+    put_piece_case();
+    for (number = 0; number < UNIT_KINDS; number++) {
+        g_unit_types[number].name = unit_case.names[number];
+        g_unit_types[number].moves = unit_case.moves[number];
+        g_unit_types[number].defence = unit_case.defences[number];
+        g_unit_types[number].attack = unit_case.attacks[number];
+        g_unit_types[number].holds = unit_case.holds[number];
+        g_unit_type_class[number] = unit_case.jobs[number];
+    }
+    for (number = 0; number < SPECIALTIES; number++)
+        g_spec_recs[number].expert = (i16)(SPECIALTIES + number);
+    number_the_misc_words();
+    for (number = 0; number < EUROPEAN_NATIONS; number++)
+        g_nation_unit_count[number] = (unsigned char)(POWER_UNIT_COUNT_BEFORE + number);
+    g_game.player_nation = unit_case.player_nation;
+    g_game.unit_count = UNITS_BEFORE_THE_ARTICLE;
+    __builtin_memset(&g_units[UNITS_BEFORE_THE_ARTICLE], 0,
+                     (UNIT_ARTICLE_RECORDS - UNITS_BEFORE_THE_ARTICLE) * sizeof g_units[0]);
+    if (unit_case.is_unit_left_behind)
+        g_units[UNITS_BEFORE_THE_ARTICLE] = g_units[0];
+    construct_index_list(list);
+    PediaWin_AddString(window, 0, UNIT_GROUP, drawn.numbers[2]);
+    window->sel = drawn.numbers[3];
+    serve_named_texts(UNIT_TEXTS);
+    noting_a_stretch = 1;
+    first_call_noted = unit_case.first_call_noted;
+    calls_passed_over = 0;
+    PediaWin_DoUnitArticle(window);
+    noting_a_stretch = 0;
+    serve_named_texts(0);
+    g_wrap_font = 0;
+    PediaWin_EmptyStringList(window);
+    destroy_index_list(list);
+    write_i16(g_game.unit_count);
+    write_exactly(g_nation_unit_count, EUROPEAN_NATIONS);
+    write_exactly(g_units, UNIT_ARTICLE_RECORDS * sizeof g_units[0]);
+}
+static void run_PediaWin_DoUnitArticle_cases(void)
+{
+    run_drawn_cases(draw_PediaWin_DoUnitArticle);
+}
+
 /* ColonyWin_DoBuildingFizzle
  * The colony screen names its colony as for ColonyWin_DrawMarket. The window's port has the
  * pixels DRAWN_PIXELS and the rows DRAWN_ROWS. Place i of the colony screen holds the
@@ -28460,6 +28574,7 @@ const struct oracle_runner window_system_runners[] = {
     { "PediaWin_DoFathersArticle", run_PediaWin_DoFathersArticle_cases },
     { "PediaWin_DoJobArticle", run_PediaWin_DoJobArticle_cases },
     { "PediaWin_DoTerrainArticle", run_PediaWin_DoTerrainArticle_cases },
+    { "PediaWin_DoUnitArticle", run_PediaWin_DoUnitArticle_cases },
     { "PediaWin_Init", run_PediaWin_Init_cases },
     { "PediaWin_Init_default", run_PediaWin_Init_default_cases },
     { "MainWin_DefaultDesktop", run_MainWin_DefaultDesktop_cases },

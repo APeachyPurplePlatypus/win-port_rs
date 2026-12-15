@@ -1103,7 +1103,7 @@ impl FileSystem for NotingSystem {
 /// Matches `serve_named_texts` as the runners of HallOfFame, woodcut_show, KingRoom and Popup_start in
 /// `oracle/groups/window_system.c` set it: each text served as the resource of its number,
 /// counted from one.
-const SERVED_TEXTS: [(&[u8], &[u8]); 306] = [
+const SERVED_TEXTS: [(&[u8], &[u8]); 330] = [
     (b"INDEPENDENT", b"Republica\nFreeState\nUnion\nLiberty\n"),
     (
         b"WOODCUT",
@@ -1181,6 +1181,30 @@ const SERVED_TEXTS: [(&[u8], &[u8]); 306] = [
     (b"TERRAIN26", b"Sea lane\0"),
     (b"TERRAIN27", b"Mountains\0"),
     (b"TERRAIN28", b"Hills\0"),
+    (b"UNIT0", b"Colonists build\0"),
+    (b"UNIT1", b"{Soldiers} fight\0"),
+    (b"UNIT2", b"Pioneers^clear\0"),
+    (b"UNIT3", b"\0"),
+    (b"UNIT4", b"Dragoons ride\0"),
+    (b"UNIT5", b"Scouts scout\0"),
+    (b"UNIT6", b"Regulars\0"),
+    (b"UNIT7", b"Continental cavalry\0"),
+    (b"UNIT8", b"Cavalry\0"),
+    (b"UNIT9", b"Continental army\0"),
+    (b"UNIT10", b"Treasure\0"),
+    (b"UNIT11", b"Artillery^is {heavy}\0"),
+    (b"UNIT12", b"Wagon train\0"),
+    (b"UNIT13", b"Caravel\0"),
+    (b"UNIT14", b"Merchantman\0"),
+    (b"UNIT15", b"Galleon\0"),
+    (b"UNIT16", b"Privateer\0"),
+    (b"UNIT17", b"Frigate\0"),
+    (b"UNIT18", b"Man-o-war\0"),
+    (b"UNIT19", b"Braves\0"),
+    (b"UNIT20", b"Armed braves\0"),
+    (b"UNIT21", b"Mounted braves\0"),
+    (b"UNIT22", b"Mounted warriors\0"),
+    (b"UNIT23", b"The last kind\0"),
     (b"BUILD1", b"The credits\n"),
     (b"BUILD2", b"You are\nunread\n"),
     (b"BUILD3", b"Sailing from\nfor riches\n"),
@@ -48848,6 +48872,190 @@ mod foreign_report_check {
             |case, game, system| {
                 let answer = draw_foreign_report(case, game, system);
                 let first_call_noted = (case.drawn.more[0] as usize).min(system.calls.len());
+                system.calls.drain(..first_call_noted);
+                system.calls.truncate(NOTED_CALLS);
+                answer
+            },
+        );
+    }
+}
+
+mod unit_article_check {
+    use super::*;
+    use colonization_rules::colonist::SPECIALTY_COUNT;
+    use colonization_rules::pedia_articles::pedia_win_do_unit_article;
+    use colonization_rules::unit_type::{DEFENCE_OFFSET, MOVES_OFFSET, NAME_OFFSET};
+
+    const UNIT_GROUP: i16 = 1;
+    const UNITS_BEFORE_THE_ARTICLE: i16 = 2;
+    const UNIT_ARTICLE_RECORDS: usize = 4;
+    const POWER_UNIT_COUNT_BEFORE: u8 = 10;
+    const KINDS: usize = UNIT_TYPE_COUNT;
+    /// The square the article puts its colonist down on, (-6, -6), as bytes.
+    const SQUARE_OF_THE_ARTICLE: i16 = 0xfafa_u16 as i16;
+
+    /// Matches `struct unit_article_case` in `oracle/groups/window_system.c`.
+    #[derive(Clone)]
+    struct UnitArticleCase {
+        drawn: DrawnCase,
+        names: [i16; KINDS],
+        moves: [u8; KINDS],
+        defences: [u8; KINDS],
+        attacks: [u8; KINDS],
+        holds: [u8; KINDS],
+        jobs: [i8; KINDS],
+        player_nation: i16,
+        first_call_noted: i16,
+        /// Whether the record the colonist takes holds unit 0's bytes, as the record past
+        /// the last a deleted unit leaves behind.
+        is_unit_left_behind: bool,
+    }
+
+    impl DrawnCaseWithMore for UnitArticleCase {
+        fn drawn(&self) -> &DrawnCase {
+            &self.drawn
+        }
+
+        fn more_input(&self) -> Vec<u8> {
+            let mut bytes = numbers_bytes(&self.names);
+            bytes.extend(self.moves);
+            bytes.extend(self.defences);
+            bytes.extend(self.attacks);
+            bytes.extend(self.holds);
+            bytes.extend(self.jobs.map(|job| job as u8));
+            bytes.extend(numbers_bytes(&[
+                self.player_nation,
+                self.first_call_noted,
+                i16::from(self.is_unit_left_behind),
+            ]));
+            bytes
+        }
+    }
+
+    fn put_the_unit_article_case(
+        game: &mut Game,
+        system: &mut NotingSystem,
+        case: &UnitArticleCase,
+    ) {
+        put_piece_case_into(game, system, &case.drawn);
+        for kind in 0..KINDS {
+            let record = &mut game.unit_types[kind].0;
+            record[NAME_OFFSET..][..2].copy_from_slice(&case.names[kind].to_le_bytes());
+            record[MOVES_OFFSET] = case.moves[kind];
+            record[DEFENCE_OFFSET] = case.defences[kind];
+            record[ATTACK_OFFSET] = case.attacks[kind];
+            record[HOLDS_OFFSET] = case.holds[kind];
+            game.unit_type_jobs[kind].0[0] = case.jobs[kind] as u8;
+        }
+        for (specialty, number) in game.specialties.iter_mut().zip(0i16..) {
+            let expert_name = SPECIALTY_COUNT as i16 + number;
+            specialty.0[SPECIALTY_EXPERT_NAME_OFFSET..][..2]
+                .copy_from_slice(&expert_name.to_le_bytes());
+        }
+        number_the_misc_words(game);
+        for (count, power) in game.standings.unit_counts.iter_mut().zip(0u8..) {
+            *count = POWER_UNIT_COUNT_BEFORE + power;
+        }
+        game.header.set_player_nation(case.player_nation);
+        game.header.set_unit_count(UNITS_BEFORE_THE_ARTICLE);
+        game.units.records[UNITS_BEFORE_THE_ARTICLE as usize..UNIT_ARTICLE_RECORDS]
+            .fill(Unit::BLANK);
+        if case.is_unit_left_behind {
+            game.units.records[UNITS_BEFORE_THE_ARTICLE as usize] = game.units.records[0];
+        }
+    }
+
+    fn draw_unit_article(
+        case: &UnitArticleCase,
+        game: &mut Game,
+        system: &mut NotingSystem,
+    ) -> ([i16; 2], Vec<u8>) {
+        put_the_unit_article_case(game, system, case);
+        let mut entries = PediaEntries::new();
+        pedia_win_add_string(&mut entries, 0, UNIT_GROUP, case.drawn.numbers[2]);
+        entries.chosen = case.drawn.numbers[3];
+        pedia_win_do_unit_article(
+            game,
+            system,
+            &mut Controls::default(),
+            &report_window_showing(-1),
+            &case.drawn.port(),
+            &case.drawn.frame(),
+            &mut entries,
+            START_FONTS[0],
+        );
+        let mut answer = game.header.unit_count().to_le_bytes().to_vec();
+        answer.extend(game.standings.unit_counts);
+        for record in &game.units.records[..UNIT_ARTICLE_RECORDS] {
+            answer.extend(record.0);
+        }
+        (NO_NUMBERS, answer)
+    }
+
+    /// A job a colonist of a kind does, within the table of specialties: the plain
+    /// colonist's, the soldier's, the dragoon's, drawn as a soldier's, and others.
+    fn random_job(dice: &mut Dice) -> i8 {
+        dice.pick(&[0, 5, 19, 20, 21, 22, 23, 23, 24, 27])
+    }
+
+    fn random_unit_article_case(dice: &mut Dice, piece: &DrawnCase, kind: i16) -> UnitArticleCase {
+        let mut drawn = *piece;
+        drawn.numbers[2] = kind;
+        drawn.numbers[3] = dice.pick(&[0, 0, 0, 0, -1, 1]);
+        if dice.roll(4) == 0 {
+            drawn.numbers[5] = SQUARE_OF_THE_ARTICLE;
+        }
+        UnitArticleCase {
+            drawn,
+            names: std::array::from_fn(|_| dice.roll(STORED_TEXTS as u32) as i16),
+            moves: std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3, 4, 6, 9, 12, 0xff])),
+            defences: std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3, 5, 0xff])),
+            attacks: std::array::from_fn(|_| dice.pick(&[0, 1, 2, 3, 5, 7, 0xff])),
+            holds: std::array::from_fn(|_| dice.pick(&[0, 0, 1, 2, 4, 6, 0xff])),
+            jobs: std::array::from_fn(|_| random_job(dice)),
+            player_nation: dice.pick(&[0, 1, 2, 3, 4]),
+            first_call_noted: 0,
+            is_unit_left_behind: dice.roll(2) == 0,
+        }
+    }
+
+    /// Every kind of unit, among them the colonists with their whole gallery, each kind
+    /// named with its expert, and artillery with its damaged picture; the entry chosen,
+    /// none, and one past it; experts of every kind, the dragoon's among them; figures of
+    /// nought and of every size a byte holds; the player each power and a tribe; the game's
+    /// units on the square the article's colonist is put down on, and elsewhere; the
+    /// colonist's record blank and holding a unit left behind; and pieces drawn as
+    /// `PieceDraw`'s cases draw them. Each case is compared a stretch of
+    /// calls at a time, to the end of the article.
+    ///
+    /// Left out: kinds past the table, and jobs below nought or past the specialties for
+    /// the kinds named with their expert, where the original reads past its tables and the
+    /// port refuses.
+    #[test]
+    fn pedia_win_do_unit_article_matches_the_original() {
+        const CASES_PER_KIND: usize = 12;
+        let mut dice = Dice(0x0a17);
+        let pieces = piece_cases();
+        let mut cases = Vec::new();
+        for kind in 0..KINDS as i16 {
+            for _ in 0..CASES_PER_KIND {
+                let piece = &pieces[dice.roll(pieces.len() as u32) as usize];
+                let mut case = random_unit_article_case(&mut dice, piece, kind);
+                let mut game = case.drawn.game();
+                let mut system = case.drawn.system();
+                draw_unit_article(&case, &mut game, &mut system);
+                for first_call_noted in (0..=system.calls.len()).step_by(NOTED_CALLS) {
+                    case.first_call_noted = first_call_noted as i16;
+                    cases.push(case.clone());
+                }
+            }
+        }
+        assert_drawn_with_more_as_the_original(
+            "PediaWin_DoUnitArticle",
+            &cases,
+            |case, game, system| {
+                let answer = draw_unit_article(case, game, system);
+                let first_call_noted = (case.first_call_noted as usize).min(system.calls.len());
                 system.calls.drain(..first_call_noted);
                 system.calls.truncate(NOTED_CALLS);
                 answer
