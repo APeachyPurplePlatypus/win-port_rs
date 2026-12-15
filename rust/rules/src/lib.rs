@@ -5,6 +5,7 @@
 
 pub mod about_pictures;
 pub mod advisor_reports;
+pub mod allied_landing;
 pub mod arithmetic;
 pub mod army;
 pub mod backdrop_window;

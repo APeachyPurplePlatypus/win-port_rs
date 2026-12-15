@@ -32,3 +32,4 @@ perform_orders_clear use_tools use_tools_and_tell
 orders_road popm original_popm
 orders_clear popm original_popm
 unit_rules popm original_popm
+allied_invasion popm original_popm
