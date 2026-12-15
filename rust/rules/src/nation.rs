@@ -81,6 +81,8 @@ pub const TRADE_AMOUNT_OFFSET: usize = 188;
 /// A second count kept in step with the first.
 pub const SOLD_AMOUNT_OFFSET: usize = 252;
 pub const CONTROL_OFFSET: usize = 49;
+/// Marks the game sets once each, a bit each, such as the tutorial's.
+pub const ONCE_FLAGS_OFFSET: usize = 48;
 const COLONY_NAMES_USED_OFFSET: usize = 50;
 pub const COUNTRY_OFFSET: usize = 24;
 pub const LEADER_NAME_OFFSET: usize = 0;

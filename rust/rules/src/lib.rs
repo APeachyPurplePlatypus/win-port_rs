@@ -228,6 +228,7 @@ pub mod native_visit;
 pub mod native_world;
 pub mod nearest;
 pub mod neighbour_threats;
+pub mod new_game_options;
 pub mod next_unit;
 pub mod numbered_units;
 pub mod opening;

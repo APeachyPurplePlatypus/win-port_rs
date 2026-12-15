@@ -3,7 +3,10 @@
 //! until one of its two buttons is clicked, and gives what was chosen.
 
 use crate::button_setup::{ctl_init_button_1030_e55b, ButtonPlace, ButtonSetup};
-use crate::choice_presses::{ChoiceOfOne, CustomizeState};
+use crate::choice_presses::{
+    customize_left_mouse_click, set_difficulty_left_mouse_click, set_nations_left_mouse_click,
+    ChoiceOfOne, CustomizeState,
+};
 use crate::control::{set_button_action_1030_e5bf, Control};
 use crate::control_chain::Controls;
 use crate::desktop_backdrop::GAME_PALETTE_AT;
@@ -87,6 +90,15 @@ pub trait ChoiceWindow {
     /// What the dialog's buttons do when the button numbered `button` is clicked, while
     /// the dialog is the window whose event is being handled.
     fn click_button(&mut self, game: &Game, button: i16);
+    /// What a press of the left button at `x`, `y` does, while the dialog is the window
+    /// whose event is being handled.
+    fn press_at(
+        &mut self,
+        game: &mut Game,
+        host: &mut (impl Drawing + WindowSystem),
+        x: i16,
+        y: i16,
+    );
 }
 
 impl ChoiceWindow for SetNationsDialog {
@@ -100,6 +112,24 @@ impl ChoiceWindow for SetNationsDialog {
 
     fn click_button(&mut self, game: &Game, button: i16) {
         set_nations_ok_button_click(game, &mut self.ending, button);
+    }
+
+    fn press_at(
+        &mut self,
+        game: &mut Game,
+        host: &mut (impl Drawing + WindowSystem),
+        x: i16,
+        y: i16,
+    ) {
+        set_nations_left_mouse_click(
+            game,
+            host,
+            &self.window,
+            &self.boxes,
+            &mut self.choice,
+            x,
+            y,
+        );
     }
 }
 
@@ -115,6 +145,24 @@ impl ChoiceWindow for SetDifficultyDialog {
     fn click_button(&mut self, game: &Game, button: i16) {
         set_difficulty_ok_button_click(game, &mut self.ending, button);
     }
+
+    fn press_at(
+        &mut self,
+        game: &mut Game,
+        host: &mut (impl Drawing + WindowSystem),
+        x: i16,
+        y: i16,
+    ) {
+        set_difficulty_left_mouse_click(
+            game,
+            host,
+            &self.window,
+            &self.boxes,
+            &mut self.choice,
+            x,
+            y,
+        );
+    }
 }
 
 impl ChoiceWindow for CustomizeDialog {
@@ -128,6 +176,16 @@ impl ChoiceWindow for CustomizeDialog {
 
     fn click_button(&mut self, game: &Game, button: i16) {
         customize_ok_button_click(game, &mut self.ending, button);
+    }
+
+    fn press_at(
+        &mut self,
+        game: &mut Game,
+        host: &mut (impl Drawing + WindowSystem),
+        x: i16,
+        y: i16,
+    ) {
+        customize_left_mouse_click(game, host, &self.window, &self.boxes, &mut self.state, x, y);
     }
 }
 
